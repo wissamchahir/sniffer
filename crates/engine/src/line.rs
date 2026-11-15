@@ -1,4 +1,3 @@
-use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -140,13 +139,13 @@ impl LineService {
 }
 
 impl Service for LineService {
-    type Command = Infallible;
+    type Command = !;
     type Event = Feed;
     type State = LineState;
 
     const THREAD: &str = "line";
 
-    fn command(&mut self, command: Infallible, _now: Moment) {
+    fn command(&mut self, command: !, _now: Moment) {
         match command {}
     }
 

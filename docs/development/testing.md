@@ -48,6 +48,8 @@ Anyone can run the same Clippy lints:
 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings -W clippy::expect_used -W clippy::indexing_slicing -W clippy::panic -W clippy::string_slice -W clippy::unwrap_used
 ```
 
+Cargo itself refuses a dependency that no target uses, through the `[workspace.lints.cargo]` table in `Cargo.toml`, which every crate inherits.
+
 ## Fuzzing
 
 Six readers have a fuzz target on the Mac, built with cargo-fuzz 0.13.2 and libFuzzer, which needs nightly and does not run on Windows.

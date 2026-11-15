@@ -175,5 +175,5 @@ Both get checked again on real captures.
 
 | Number                                    | Value            | From                                                                                                                                                                                                      |
 | ----------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sniffer.exe`'s size in the release build | 12,863,488 bytes | Measured on the PC on 2026-11-14 with rustc 1.99.1, from a clean `cargo build --release --locked --target x86_64-pc-windows-msvc` under `lto = "fat"` and `codegen-units = 1` |
-| A clean release build's time              | 106.0 seconds    | The same clean build                                                                                                                                     |
+| `sniffer.exe`'s size in the release build | 12,946,944 bytes | Measured on the PC on 2026-11-15 with rustc 1.100.0, from a clean `cargo build --release --locked --target x86_64-pc-windows-msvc` under `lto = "fat"` and `codegen-units = 1` |
+| A clean release build's time              | 106.7 seconds    | The median of five such clean builds, from 103.8 to 107.2 seconds                                                                                       |

@@ -7,7 +7,7 @@ How to test it is in [testing.md](testing.md).
 
 | Need                    | For                                                                                      |
 | ----------------------- | ---------------------------------------------------------------------------------------- |
-| Rust 1.99 or newer      | The workspace's edition 2024, with the MSVC toolchain on Windows                         |
+| Rust 1.100 or newer     | The workspace's edition 2024, with the MSVC toolchain on Windows                         |
 | Visual Studio C++ tools | Linking each Windows target, x64 and ARM64                                               |
 
 ## Commands
@@ -26,7 +26,7 @@ How to test it is in [testing.md](testing.md).
 Without the ARM64 target, Rust stops on every crate with "can't find crate for `core`", so the script adds it first.
 
 `Cargo.lock` is committed, so `--locked` builds the same versions every time, and the release profile sets `lto = "fat"` with `codegen-units = 1`.
-On 2026-11-14 `sniffer.exe` measured 12,863,488 bytes, and a clean build took 106.0 seconds.
+On 2026-11-15, with rustc 1.100.0, `sniffer.exe` measured 12,946,944 bytes, and a clean build took 106.7 seconds at the median of five.
 
 ## What the build does
 
@@ -50,5 +50,5 @@ Every other crate in `sniffer.exe` comes with these, and [notices.md](../referen
 
 ## On a Mac or Linux
 
-Sniffer builds, and every test that isn't Windows-only runs, but `sniffer.exe` only prints that it runs on Windows 11.
+Sniffer builds, and every test that isn't Windows-only runs, but `sniffer.exe` only prints that it runs on Windows 11, and leaves the engine out.
 Windows-only code is still checked there, by Clippy for the `x86_64-pc-windows-msvc` target, which needs no linker.

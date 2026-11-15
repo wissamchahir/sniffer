@@ -1,4 +1,5 @@
 use std::io::{self, Cursor, Read};
+use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -881,16 +882,6 @@ impl Default for Shared {
     }
 }
 
-struct WatchGuard(Weak<Shared>);
-
-impl Drop for WatchGuard {
-    fn drop(&mut self) {
-        if let Some(shared) = self.0.upgrade() {
-            *shared.watch.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct TestCapture {
     pub npcap: Option<Result<Npcap, NpcapProblem>>,
@@ -1181,7 +1172,14 @@ impl CaptureSystem for TestCapture {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(changes.clone());
         changes.has_delivered(());
-        Some(Box::new(WatchGuard(Arc::downgrade(&self.shared))))
+        Some(Box::new(DropGuard::new(
+            Arc::downgrade(&self.shared),
+            |shared: Weak<Shared>| {
+                if let Some(shared) = shared.upgrade() {
+                    *shared.watch.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                }
+            },
+        )))
     }
 
     fn open(

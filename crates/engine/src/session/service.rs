@@ -1,4 +1,3 @@
-use std::convert::Infallible;
 use std::net::IpAddr;
 use std::time::{Instant, SystemTime};
 
@@ -41,13 +40,13 @@ impl SessionService {
 }
 
 impl Service for SessionService {
-    type Command = Infallible;
+    type Command = !;
     type Event = Vec<Feed>;
     type State = Session;
 
     const THREAD: &str = "session";
 
-    fn command(&mut self, command: Infallible, _now: Moment) {
+    fn command(&mut self, command: !, _now: Moment) {
         match command {}
     }
 
