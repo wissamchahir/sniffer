@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::service::StartError;
@@ -13,30 +13,8 @@ use crate::{capture, devices, lists, lookups, recording, storage, wording};
 
 type StaticText<'text> = &'text str;
 
-pub(crate) trait Pacer: Sync {
-    fn now(&self) -> Instant;
-
-    fn wait(&self, sniffer: &Sniffer, duration: Duration);
-}
-
-pub(crate) struct RealPacer;
-
-impl Pacer for RealPacer {
-    fn now(&self) -> Instant {
-        Instant::now()
-    }
-
-    fn wait(&self, sniffer: &Sniffer, duration: Duration) {
-        sniffer.wait(duration);
-    }
-}
-
-pub(crate) const REAL_PACER: RealPacer = RealPacer;
-
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
-    pub(crate) clock: &'host dyn Fn() -> SystemTime,
-    pub(crate) pacer: &'host dyn Pacer,
     pub(crate) typed: &'host Mutex<Option<Box<dyn BufRead + Send>>>,
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
     pub(crate) link: &'host dyn Fn(&str, &str) -> io::Result<()>,
@@ -348,10 +326,6 @@ pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, Command
         .transpose()
 }
 
-pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, CommandFailure> {
-    deadline_at(Instant::now(), duration)
-}
-
 pub(crate) fn deadline_at(now: Instant, duration: Duration) -> Result<Instant, CommandFailure> {
     now.checked_add(duration)
         .ok_or_else(|| CommandFailure::Usage(wording::too_long()))
@@ -382,7 +356,6 @@ fn about(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use sniffer_engine::test_support::TestEngine;
     use std::collections::HashSet;
     use std::ffi::OsString;
     use std::io::{self, Write};
@@ -403,7 +376,7 @@ pub(crate) mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{
-        ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, commands, deadline_after, main, options,
+        ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, commands, deadline_at, main, options,
         positional, run, unable_to_start, with_engine,
     };
     use crate::capture::tests::{Opening, Scratch, TestCapture, wi_fi};
@@ -451,14 +424,17 @@ pub(crate) mod tests {
         let typed = typed.to_owned();
         thread::spawn(move || {
             let (mut output, mut errors) = (Vec::new(), Vec::new());
-            let typed: Mutex<Option<Box<dyn io::BufRead + Send>>> =
-                Mutex::new(Some(Box::new(io::Cursor::new(typed))));
+            let typed = crate::test_support::TypedLines::new(&typed);
+            let is_interrupted_once_read = || {
+                typed.wait_once_taken();
+                is_interrupted()
+            };
             let host = crate::test_support::host()
                 .assembling(&parts)
-                .typing(&typed)
+                .typing(&typed.typed)
                 .creating(&create)
                 .linking(&link)
-                .interrupted_by(&is_interrupted);
+                .interrupted_by(&is_interrupted_once_read);
             let code = run(&arguments, &mut output, &mut errors, &host);
             let _ = sender.send(Outcome {
                 code,
@@ -727,7 +703,7 @@ pub(crate) mod tests {
     #[test]
     fn refuses_a_deadline_no_instant_can_hold() {
         assert_eq!(
-            deadline_after(Duration::MAX),
+            deadline_at(std::time::Instant::now(), Duration::MAX),
             Err(CommandFailure::Usage(
                 "--for is longer than Sniffer can wait.".to_owned()
             ))
@@ -784,7 +760,7 @@ pub(crate) mod tests {
         let address = "203.0.113.7";
         let peer = address.parse().expect("an address");
         let storage = Sniffer::assemble(
-            TestEngine::default()
+            crate::test_support::stepped()
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(Vec::new()),
@@ -802,7 +778,7 @@ pub(crate) mod tests {
         let (release, gate) = mpsc::channel();
         let gate = Mutex::new(Some(gate));
         let parts = move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .capturing(TestCapture {
                     npcap: None,
                     should_panic_on_detection: true,
@@ -851,7 +827,7 @@ pub(crate) mod tests {
         let written_in_thread = Arc::clone(&written);
         let command = thread::spawn(move || {
             let parts = move || {
-                TestEngine::default()
+                crate::test_support::stepped()
                     .capturing(TestCapture {
                         gate: Some(Arc::clone(&gate)),
                         ..TestCapture::with(vec![wi_fi()], Opening::Panics)
@@ -892,11 +868,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_failed_command_waits_for_a_last_save_that_takes_longer_than_a_second() {
+    fn a_failed_command_waits_for_a_last_save_still_running_when_it_stops() {
         let folder = Scratch::new();
         let folders = folder.folders();
         let parts = move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(Vec::new()),
@@ -909,9 +885,10 @@ pub(crate) mod tests {
         let (finished, is_finished) = mpsc::channel();
         let host = crate::test_support::host().assembling(&parts);
         let outcome = with_engine(&host, |sniffer| {
+            let storage = sniffer.storage_commands();
             let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerHistory>, Problem>| {
                 let _ = started.send(());
-                thread::sleep(Duration::from_secs(2));
+                crate::test_support::busy_until_asked_to_stop(&storage);
                 let _ = finished.send(());
                 true
             }));

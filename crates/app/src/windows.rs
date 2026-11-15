@@ -1,7 +1,6 @@
 use std::io;
 use std::process::ExitCode;
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::SystemTime;
 
 use sniffer_bindings::BOOL;
 use sniffer_bindings::{CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler};
@@ -71,8 +70,6 @@ pub(crate) fn main() -> ExitCode {
         &mut io::stderr(),
         &Host {
             parts: &Parts::windows,
-            clock: &SystemTime::now,
-            pacer: &command::REAL_PACER,
             typed: &Mutex::new(Some(Box::new(io::BufReader::new(io::stdin())))),
             create: &recording::create,
             link: &crate::recording::link,

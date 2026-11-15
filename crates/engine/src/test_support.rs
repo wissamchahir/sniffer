@@ -30,7 +30,7 @@ use crate::message::Message;
 use crate::network::{Network, UnpluggedNetwork};
 use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
 use crate::service::Doorbell;
-use crate::service::{Cause, Clock, Moment, Sink, StartError};
+use crate::service::{Cause, Clock, Moment, Sink, StartError, Stepping};
 use crate::session::{Numbers, Owners};
 use crate::sniffer::{Parts, SessionParts, Sniffer};
 use crate::special::Registry;
@@ -38,6 +38,7 @@ use crate::special::Registry;
 mod wait;
 
 pub use crate::connectivity::Reach;
+pub use crate::service::waiting_outside;
 pub use crate::sizes::Sizes;
 pub use crate::sniffer::waiting_for;
 pub use wait::{PATIENCE, has_rung, has_rung_already, settle, until};
@@ -56,6 +57,7 @@ pub struct ManualClock {
     base: Moment,
     elapsed: Arc<Mutex<Duration>>,
     reads: Arc<AtomicU64>,
+    stepping: Option<Arc<Stepping>>,
 }
 
 impl Default for ManualClock {
@@ -64,11 +66,25 @@ impl Default for ManualClock {
             base: Clock::system().now(),
             elapsed: Arc::new(Mutex::new(Duration::ZERO)),
             reads: Arc::default(),
+            stepping: None,
         }
     }
 }
 
 impl ManualClock {
+    #[must_use]
+    pub fn stepped_by_waits() -> Self {
+        let clock = Self {
+            base: moment(),
+            ..Self::default()
+        };
+        let advanced = clock.clone();
+        Self {
+            stepping: Some(Arc::new(Stepping::new(move |by| advanced.advance(by)))),
+            ..clock
+        }
+    }
+
     pub fn advance(&self, by: Duration) {
         let mut elapsed = self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
         *elapsed = elapsed.checked_add(by).unwrap_or(*elapsed);
@@ -87,7 +103,11 @@ impl ManualClock {
     #[must_use]
     pub(crate) fn clock(&self) -> Clock {
         let followed = self.clone();
-        Clock::from(move || followed.now())
+        let read = move || followed.now();
+        match &self.stepping {
+            Some(stepping) => Clock::stepped(read, Arc::clone(stepping)),
+            None => Clock::from(read),
+        }
     }
 
     #[must_use]
@@ -297,13 +317,13 @@ impl TestEngine {
             lists: self.lists,
             line: self.line,
             neighbours: self.neighbours,
+            clock: self.clock.clock(),
         }
     }
 
     pub fn build(mut self) -> Result<Sniffer, StartError> {
         let session = self.session.take();
-        let clock = self.clock.clock();
-        Sniffer::assemble_on(self.parts(), session, clock)
+        Sniffer::assemble(self.parts(), session)
     }
 }
 
@@ -746,7 +766,7 @@ struct Trickle;
 
 impl Read for Trickle {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        thread::sleep(Duration::from_millis(1));
+        crate::service::waiting_outside(|| thread::sleep(Duration::from_millis(1)));
         Ok(bytes.first_mut().map_or(0, |first| {
             *first = b'[';
             1
@@ -758,7 +778,7 @@ struct Slow;
 
 impl Read for Slow {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        thread::sleep(Duration::from_millis(200));
+        crate::service::waiting_outside(|| thread::sleep(Duration::from_millis(200)));
         Ok(bytes.first_mut().map_or(0, |first| {
             *first = b'[';
             1
@@ -854,7 +874,6 @@ pub enum Opening {
     DeliversWhen(Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
     Fails(CaptureFailure),
     Lists(Vec<Adapter>),
-    ListsAfter(Duration, Vec<Adapter>),
     Panics,
 }
 
@@ -1150,7 +1169,9 @@ impl CaptureSystem for TestCapture {
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
         self.touched.store(true, Ordering::Release);
         if let Some(gate) = &self.gate {
-            let _ = gate.lock().unwrap_or_else(PoisonError::into_inner).recv();
+            let _ = crate::service::waiting_outside(|| {
+                gate.lock().unwrap_or_else(PoisonError::into_inner).recv()
+            });
         }
         assert!(
             !self.should_panic_on_detection,
@@ -1232,7 +1253,9 @@ impl CaptureSystem for TestCapture {
                 .send(());
         }
         if let Some(gate) = &self.opening_gate {
-            let _ = gate.lock().unwrap_or_else(PoisonError::into_inner).recv();
+            let _ = crate::service::waiting_outside(|| {
+                gate.lock().unwrap_or_else(PoisonError::into_inner).recv()
+            });
         }
         if let Some(reason) = self
             .shared
@@ -1289,16 +1312,6 @@ impl CaptureSystem for TestCapture {
             }
             Opening::Lists(adapters) => {
                 change_adapters(&self.shared, adapters);
-                false
-            }
-            Opening::ListsAfter(delay, adapters) => {
-                let shared = Arc::downgrade(&self.shared);
-                later(move || {
-                    thread::sleep(delay);
-                    if let Some(shared) = shared.upgrade() {
-                        change_adapters(&shared, adapters);
-                    }
-                })?;
                 false
             }
         };
@@ -1531,38 +1544,6 @@ mod tests {
         drop(watch);
         computer.change_adapters(vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]);
         assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
-    }
-
-    #[test]
-    fn lists_the_adapters_again_after_a_delay() {
-        let computer = TestCapture::with(
-            vec![wi_fi()],
-            Opening::ListsAfter(
-                Duration::from_millis(10),
-                vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)],
-            ),
-        );
-        let (rings, heard) = mpsc::channel();
-        let watch = computer.watch_addresses(
-            Sink::new(move |()| rings.send(()).is_ok()),
-            Sink::new(|_| true),
-        );
-        assert!(watch.is_some());
-        assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
-        assert!(
-            computer
-                .open(
-                    &capture(),
-                    Sink::new(|_| true),
-                    Arc::new(Registry::built_in())
-                )
-                .is_ok()
-        );
-        assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
-        assert_eq!(
-            computer.list_adapters().expect("the adapters list"),
-            vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]
-        );
     }
 
     #[test]

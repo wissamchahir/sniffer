@@ -292,12 +292,16 @@ impl Sniffer {
             if wait.deadline.is_some_and(|deadline| now >= deadline) {
                 return Readiness::Late(wait.need.clone());
             }
-            self.changes
-                .wait(wait.deadline.map_or(STATISTICS_INTERVAL, |deadline| {
+            match wait.deadline {
+                Some(deadline) => self.changes.wait(
                     deadline
                         .saturating_duration_since(now)
-                        .min(STATISTICS_INTERVAL)
-                }));
+                        .min(STATISTICS_INTERVAL),
+                ),
+                None => {
+                    let _ = self.changes.has_woken_within(STATISTICS_INTERVAL);
+                }
+            }
         }
     }
 }

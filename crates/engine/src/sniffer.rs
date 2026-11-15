@@ -21,7 +21,7 @@ use crate::network::WindowsNetwork;
 use crate::recorder::{Recording, RecordingError};
 use crate::service::Sink;
 use crate::service::{
-    self, Changes, Clock, Commands, Doorbell, FinishError, Handle, Mailbox, Reply, Service,
+    self, Changes, Clock, Commands, Doorbell, FinishError, Handle, Mailbox, Moment, Reply, Service,
     StartError, StartFailure, Step, Stopped, Waited, start,
 };
 use crate::session::{Numbers, Owners, Session, SessionService};
@@ -70,6 +70,7 @@ pub struct Parts {
     pub lists: Arc<dyn ListsSystem>,
     pub line: Box<dyn Pinger>,
     pub neighbours: Box<dyn Neighbours>,
+    pub clock: Clock,
 }
 
 pub struct SessionParts {
@@ -89,6 +90,7 @@ impl Parts {
             lists: Arc::new(crate::lists::WindowsLists),
             line: Box::new(crate::line::WindowsPinger),
             neighbours: Box::new(devices::WindowsNeighbours),
+            clock: Clock::system(),
         }
     }
 }
@@ -265,14 +267,6 @@ fn start_line(
 
 impl Sniffer {
     pub fn assemble(parts: Parts, session: Option<SessionParts>) -> Result<Self, StartError> {
-        Self::assemble_on(parts, session, Clock::system())
-    }
-
-    pub(crate) fn assemble_on(
-        parts: Parts,
-        session: Option<SessionParts>,
-        clock: Clock,
-    ) -> Result<Self, StartError> {
         let Parts {
             capture: capture_system,
             folders,
@@ -281,6 +275,7 @@ impl Sniffer {
             lists: lists_system,
             line: line_system,
             neighbours,
+            clock,
         } = parts;
         let changes = Changes::with_clock(clock);
         let wiring = Arc::new(Wiring::default());
@@ -367,6 +362,11 @@ impl Sniffer {
 
     pub fn wait(&self, longest: Duration) {
         self.changes.wait(longest);
+    }
+
+    #[must_use]
+    pub fn now(&self) -> Moment {
+        self.changes.clock().now()
     }
 
     #[must_use]
@@ -575,7 +575,11 @@ fn wait_for_answer<T>(
                 .saturating_duration_since(clock.now().instant)
                 .min(STATISTICS_INTERVAL)
         });
-        match answers.recv_timeout(wait) {
+        let answered = match deadline {
+            Some(_) => clock.receive(answers, wait),
+            None => answers.recv_timeout(wait),
+        };
+        match answered {
             Ok(answer) => break Waited::Ready(answer),
             Err(RecvTimeoutError::Timeout) => {
                 if deadline.is_some_and(|deadline| clock.now().instant >= deadline) {

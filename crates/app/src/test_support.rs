@@ -1,37 +1,6 @@
 pub(crate) use sniffer_engine::test_support::{UnpluggedLookups, UnpluggedPinger};
 
 #[cfg(test)]
-pub(crate) struct TestPacer {
-    now: std::sync::Mutex<std::time::Instant>,
-}
-
-#[cfg(test)]
-impl Default for TestPacer {
-    fn default() -> Self {
-        Self {
-            now: std::sync::Mutex::new(std::time::Instant::now()),
-        }
-    }
-}
-
-#[cfg(test)]
-impl crate::command::Pacer for TestPacer {
-    fn now(&self) -> std::time::Instant {
-        *self
-            .now
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn wait(&self, _sniffer: &sniffer_engine::sniffer::Sniffer, duration: std::time::Duration) {
-        *self
-            .now
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) += duration;
-    }
-}
-
-#[cfg(test)]
 pub(crate) fn until(
     sniffer: &sniffer_engine::sniffer::Sniffer,
     is_done: impl Fn(&sniffer_engine::capturing::Capturing) -> bool,
@@ -51,10 +20,91 @@ pub(crate) fn until_true(
 pub(crate) fn engine(
     capture: sniffer_engine::test_support::TestCapture,
 ) -> sniffer_engine::test_support::TestEngine {
-    sniffer_engine::test_support::TestEngine::default()
+    stepped()
         .capturing(capture)
         .with_folders(Ok(sniffer_engine::test_support::Scratch::new().folders()))
         .watching(sniffer_engine::network::UnpluggedNetwork)
+}
+
+#[cfg(test)]
+pub(crate) fn stepped() -> sniffer_engine::test_support::TestEngine {
+    sniffer_engine::test_support::TestEngine::default()
+        .on(&sniffer_engine::test_support::ManualClock::stepped_by_waits())
+}
+
+#[cfg(test)]
+pub(crate) fn busy_until_asked_to_stop<S: sniffer_engine::service::Service>(
+    commands: &sniffer_engine::service::Commands<S>,
+) {
+    let deadline = std::time::Instant::now() + sniffer_engine::test_support::PATIENCE;
+    while commands.is_accepting() && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct TypedLines {
+    pub(crate) typed: Typed,
+    has_read: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+#[cfg(test)]
+impl TypedLines {
+    pub(crate) fn new(text: &str) -> Self {
+        let (is_read, has_read) = std::sync::mpsc::channel();
+        Self {
+            typed: std::sync::Mutex::new(Some(Box::new(Typing {
+                text: std::io::Cursor::new(text.to_owned()),
+                _is_read: is_read,
+            }))),
+            has_read: std::sync::Mutex::new(Some(has_read)),
+        }
+    }
+
+    pub(crate) fn wait_once_taken(&self) {
+        let is_taken = self
+            .typed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_none();
+        if is_taken
+            && let Some(has_read) = self
+                .has_read
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        {
+            assert_eq!(
+                has_read.recv_timeout(sniffer_engine::test_support::PATIENCE),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+                "the command reads every typed line"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+struct Typing {
+    text: std::io::Cursor<String>,
+    _is_read: std::sync::mpsc::Sender<()>,
+}
+
+#[cfg(test)]
+impl std::io::Read for Typing {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.text.read(bytes)
+    }
+}
+
+#[cfg(test)]
+impl std::io::BufRead for Typing {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        self.text.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.text.consume(amount);
+    }
 }
 
 #[cfg(test)]
@@ -77,8 +127,6 @@ pub(crate) fn is_never_interrupted() -> bool {
 pub(crate) fn host() -> crate::command::Host<'static> {
     crate::command::Host {
         parts: &no_engine,
-        clock: &sniffer_engine::test_support::clock,
-        pacer: &crate::command::REAL_PACER,
         typed: &NOTHING_TYPED,
         create: &crate::recording::create,
         link: &crate::recording::link,
@@ -94,16 +142,6 @@ impl<'host> crate::command::Host<'host> {
         parts: &'host dyn Fn() -> sniffer_engine::sniffer::Parts,
     ) -> Self {
         self.parts = parts;
-        self
-    }
-
-    pub(crate) fn on_clock(mut self, clock: &'host dyn Fn() -> std::time::SystemTime) -> Self {
-        self.clock = clock;
-        self
-    }
-
-    pub(crate) fn pacing(mut self, pacer: &'host dyn crate::command::Pacer) -> Self {
-        self.pacer = pacer;
         self
     }
 

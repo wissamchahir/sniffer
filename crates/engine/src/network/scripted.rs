@@ -32,11 +32,12 @@ impl Hold {
 
     fn wait(&self) {
         let _ = self.entered.send(());
-        let _ = self
-            .release
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .recv();
+        let _ = crate::service::waiting_outside(|| {
+            self.release
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv()
+        });
     }
 }
 

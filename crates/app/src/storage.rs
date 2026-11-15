@@ -376,7 +376,6 @@ fn history(
 
 #[cfg(test)]
 mod tests {
-    use sniffer_engine::test_support::TestEngine;
     use std::io::{self, ErrorKind, Write};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::Arc;
@@ -407,7 +406,7 @@ mod tests {
     fn parts_of(scratch: &Scratch) -> impl Fn() -> Parts + Send + 'static {
         let folders = scratch.folders();
         move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .watching(sniffer_engine::network::ScriptedNetwork::offline())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
@@ -423,7 +422,7 @@ mod tests {
         run_creating(
             arguments,
             move || {
-                TestEngine::default()
+                crate::test_support::stepped()
                     .watching(sniffer_engine::network::ScriptedNetwork::offline())
                     .capturing(TestCapture::with(
                         vec![wi_fi()],
@@ -486,7 +485,7 @@ mod tests {
     ) -> impl Fn() -> Parts + Send + 'static {
         let folders = scratch.folders();
         move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .watching(crate::lists::tests::served_network())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
@@ -1147,7 +1146,7 @@ mod tests {
         let scratch = Scratch::new();
         let folders = scratch.folders();
         let parts = move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .watching(hostile_registry())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
@@ -1365,7 +1364,7 @@ mod tests {
         let peer = "74.125.250.129";
         let event = CaptureEvent::Datagram(Datagram {
             bytes: 48,
-            time: SystemTime::now() - Duration::from_secs(3_600),
+            time: sniffer_engine::test_support::clock() - Duration::from_secs(3_600),
             ..Datagram::sample(peer.parse().expect("an address"))
         });
         let watched = run_on(&scratch, &["watch", "--for", "1"], vec![event]);
@@ -1734,7 +1733,7 @@ mod tests {
     fn a_command_that_fails_lets_go_of_the_storage_before_it_returns() {
         let scratch = Scratch::new();
         let parts = || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .watching(sniffer_engine::network::ScriptedNetwork::offline())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
@@ -1746,10 +1745,11 @@ mod tests {
         let host = crate::test_support::host().assembling(&parts);
         let (started, is_started) = std::sync::mpsc::channel();
         let outcome = with_engine(&host, |sniffer| {
+            let storage = sniffer.storage_commands();
             let busy = StorageReply::to(Sink::new(
                 move |_: Result<Vec<super::PeerHistory>, Problem>| {
                     let _ = started.send(());
-                    std::thread::sleep(Duration::from_secs(1));
+                    crate::test_support::busy_until_asked_to_stop(&storage);
                     true
                 },
             ));
@@ -1778,7 +1778,7 @@ mod tests {
         let added = run(&scratch, &hiding);
         assert_eq!(added.code, 0, "{}", added.errors);
         let sniffer = Sniffer::assemble(
-            TestEngine::default()
+            crate::test_support::stepped()
                 .watching(sniffer_engine::network::ScriptedNetwork::offline())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
@@ -1812,7 +1812,7 @@ mod tests {
     fn says_when_another_sniffer_holds_the_storage() {
         let scratch = Scratch::new();
         let holder = Sniffer::assemble(
-            TestEngine::default()
+            crate::test_support::stepped()
                 .watching(sniffer_engine::network::ScriptedNetwork::offline())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
