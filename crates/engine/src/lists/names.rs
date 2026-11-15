@@ -8,15 +8,21 @@ pub(super) const GAME_NETWORKS: [(&str, &[u32]); 6] = [
     ("Riot", &[6_507]),
     ("Bungie", &[394_073]),
 ];
-pub(super) const SATELLITE_NETWORKS: [(&str, &[u32]); 8] = [
+pub(super) const SATELLITE_NETWORKS: [(&str, &[u32]); 14] = [
     ("Starlink", &[14_593]),
     ("Viasat", &[7_155]),
     ("Hughes", &[6_621, 28_613, 265_705, 17_648]),
     ("Eutelsat", &[29_286, 800]),
     ("SES", &[12_684, 60_725]),
     ("Kacific", &[135_409]),
-    ("Yahsat", &[206_283]),
-    ("Hispasat", &[197_991]),
+    ("Yahsat", &[206_283, 208_428]),
+    ("Hispasat", &[197_991, 39_151]),
+    ("Avanti", &[39_356]),
+    ("Inmarsat", &[31_515]),
+    ("Marlink", &[5_377]),
+    ("Speedcast", &[4_913, 5_666]),
+    ("Panasonic Avionics", &[64_294]),
+    ("Hispamar", &[28_273]),
 ];
 pub(super) const HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT: u32 = 100;
 pub(super) const FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT: u32 = 300;

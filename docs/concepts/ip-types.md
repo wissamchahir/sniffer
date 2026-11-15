@@ -63,16 +63,22 @@ The address is on a VPN company's list.
 
 The address is in Starlink's feed, or its network is one of these.
 
-| Company   | Networks                            |
-| --------- | ----------------------------------- |
-| Starlink  | AS14593                             |
-| Viasat    | AS7155                              |
-| Hughes    | AS6621, AS28613, AS265705, AS17648  |
-| Eutelsat  | AS29286, AS800                      |
-| SES       | AS12684, AS60725                    |
-| Kacific   | AS135409                            |
-| Yahsat    | AS206283                            |
-| Hispasat  | AS197991                            |
+| Company            | Networks                           |
+| ------------------ | ---------------------------------- |
+| Starlink           | AS14593                            |
+| Viasat             | AS7155                             |
+| Hughes             | AS6621, AS28613, AS265705, AS17648 |
+| Eutelsat           | AS29286, AS800                     |
+| SES                | AS12684, AS60725                   |
+| Kacific            | AS135409                           |
+| Yahsat             | AS206283, AS208428                 |
+| Hispasat           | AS197991, AS39151                  |
+| Avanti             | AS39356                            |
+| Inmarsat           | AS31515                            |
+| Marlink            | AS5377                             |
+| Speedcast          | AS4913, AS5666                     |
+| Panasonic Avionics | AS64294                            |
+| Hispamar           | AS28273                            |
 
 Sniffer never matches satellite networks by name, because unrelated networks also carry names like Starlink or EchoStar.
 
