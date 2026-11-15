@@ -219,7 +219,6 @@ impl Every {
                 .is_ok_and(|wait| !wait.is_zero() && wait <= self.interval())
         });
         let has_come = match self {
-            Self::Never => false,
             Self::Days(_) => memory.confirmed.is_none_or(|confirmed| {
                 now.duration_since(confirmed)
                     .ok()
@@ -232,7 +231,6 @@ impl Every {
 
     pub(crate) fn is_stale(self, memory: &Memory, now: SystemTime) -> bool {
         match self {
-            Self::Never => false,
             Self::Days(_) => memory.confirmed.is_some_and(|confirmed| {
                 now.duration_since(confirmed)
                     .is_ok_and(|age| age >= self.interval().saturating_mul(MISSED_FOR_STALE))
@@ -246,7 +244,7 @@ impl Every {
     fn interval(self) -> Duration {
         let days = match self {
             Self::Days(days) => days,
-            Self::Month | Self::Never => LONGEST_MONTH_IN_DAYS,
+            Self::Month => LONGEST_MONTH_IN_DAYS,
         };
         Duration::from_secs(days.saturating_mul(SECONDS_PER_DAY.unsigned_abs()))
     }
@@ -275,8 +273,8 @@ pub(crate) fn next_to_start<'list, 'memory>(
     now: SystemTime,
 ) -> Option<(&'list CatalogueEntry, Downloadable)> {
     lists.find_map(|(entry, memory)| {
-        let download = entry.downloadable()?;
-        (state.can_start(entry) && entry.every.is_due(memory, now)).then_some((entry, download))
+        (state.can_start(entry) && entry.every.is_due(memory, now))
+            .then(|| (entry, entry.downloadable()))
     })
 }
 
@@ -327,7 +325,9 @@ mod tests {
     };
     use crate::cache::FileName;
     use crate::http::FetchError;
-    use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, Every, ListKind, ListSource};
+    use crate::lists::catalogue::{
+        Bytes, CATALOGUE, CatalogueEntry, Every, Expected, Freshness, ListKind, ListSource, Remote,
+    };
     use crate::lists::failure::Failure;
     use crate::lists::month::Month;
     use crate::message::Message;
@@ -528,7 +528,6 @@ mod tests {
             at(NOW + 4 * 365 * DAY),
         ));
         assert!(daily.is_due(&ahead, now));
-        assert!(!Every::Never.is_due(&Memory::default(), now));
         assert!(Every::Month.is_due(&Memory::default(), now));
         assert!(Every::Month.is_due(
             &Memory::default().with_stamp(Stamp::Month(month("2026-10"))),
@@ -552,7 +551,6 @@ mod tests {
         assert!(!daily.is_stale(&confirmed(NOW - 3 * DAY + 1), now));
         assert!(daily.is_stale(&confirmed(NOW - 3 * DAY), now));
         assert!(!daily.is_stale(&confirmed(NOW + DAY), now));
-        assert!(!Every::Never.is_stale(&confirmed(0), now));
         assert!(!Every::Month.is_stale(&Memory::default(), now));
         assert!(!Every::Month.is_stale(
             &Memory::default().with_stamp(Stamp::Month(month("2026-09"))),
@@ -631,9 +629,15 @@ mod tests {
             kind: ListKind::Special {
                 family: crate::lookups::Family::Ipv4,
             },
-            source: ListSource::BuiltIn,
-            is_built_in: true,
-            every: Every::Never,
+            source: ListSource::Feed(Remote {
+                address: "https://example.com/bad",
+                expected: Expected {
+                    measured: Bytes::of(1),
+                    conditional: Freshness::Unconditional,
+                },
+            }),
+            is_built_in: false,
+            every: Every::Days(1),
             credit: None,
         };
         assert_eq!(file_name(&broken, None), None);
@@ -660,10 +664,6 @@ mod tests {
         );
         assert_eq!(
             start(entry("ipverse"), &due, DownloadState::Capturing),
-            None
-        );
-        assert_eq!(
-            start(entry("cloudflare-warp"), &due, DownloadState::Ready),
             None
         );
         assert_eq!(

@@ -71,7 +71,7 @@ pub(super) fn order<'order>(
 ) -> Order<'order> {
     Order {
         entry,
-        download: entry.downloadable().expect("a downloadable entry"),
+        download: entry.downloadable(),
         held: Existing {
             validators,
             records: held_records,

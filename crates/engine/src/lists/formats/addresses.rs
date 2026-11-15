@@ -13,7 +13,6 @@ pub(crate) enum AddressFormat {
     },
     Geofeed,
     Lines,
-    Fixed(&'static [&'static str]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,14 +44,6 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
             line.split_once(',').map(|(block, _)| block.trim())
         })?,
         AddressFormat::Lines => lines(text(download)?, Some)?,
-        AddressFormat::Fixed(blocks) => blocks
-            .iter()
-            .map(|block| {
-                let parsed = AddressBlock::try_from(*block)
-                    .map_err(|_| ParseError::NotAnAddress((*block).to_owned()))?;
-                range(parsed, block)
-            })
-            .collect::<Result<Vec<_>, _>>()?,
     };
     Ok(Blocks::new(ranges))
 }

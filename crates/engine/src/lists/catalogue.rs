@@ -31,6 +31,7 @@ pub(crate) enum ListKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
     GameServer,
+    Relay,
     Vpn,
     Satellite,
     Hosting,
@@ -68,7 +69,6 @@ pub(crate) enum Freshness {
 }
 
 pub(crate) enum ListSource {
-    BuiltIn,
     Feed(Remote),
     Page {
         page: Remote,
@@ -108,9 +108,8 @@ pub(crate) enum Downloadable {
 }
 
 impl ListSource {
-    pub(crate) fn downloadable(&self) -> Option<Downloadable> {
-        Some(match self {
-            Self::BuiltIn => return None,
+    pub(crate) fn downloadable(&self) -> Downloadable {
+        match self {
             Self::Feed(download) => Downloadable::Feed(*download),
             Self::Page { page, link, file } => Downloadable::Page {
                 page: *page,
@@ -132,7 +131,7 @@ impl ListSource {
                 packed: *packed,
                 unpacked: *unpacked,
             },
-        })
+        }
     }
 }
 
@@ -146,7 +145,6 @@ pub(crate) struct CatalogueLink {
 pub(crate) enum Every {
     Days(u64),
     Month,
-    Never,
 }
 
 impl Expected {
@@ -158,7 +156,6 @@ impl Expected {
 impl CatalogueEntry {
     fn largest_measured(&self) -> Bytes {
         match self.source {
-            ListSource::BuiltIn => Bytes::of(0),
             ListSource::Feed(download) => download.expected.measured,
             ListSource::Page { page, file, .. } => page.expected.measured.max(file.measured),
             ListSource::Checksummed { file, .. } => file.expected.measured,
@@ -172,7 +169,6 @@ impl CatalogueEntry {
 
     pub(crate) fn ceiling(&self) -> u64 {
         match self.source {
-            ListSource::BuiltIn => 0,
             ListSource::Feed(download) => download.expected.ceiling(),
             ListSource::Page { file, .. } => file.ceiling(),
             ListSource::Checksummed { file, .. } => file.expected.ceiling(),
@@ -180,7 +176,7 @@ impl CatalogueEntry {
         }
     }
 
-    pub(crate) fn downloadable(&self) -> Option<Downloadable> {
+    pub(crate) fn downloadable(&self) -> Downloadable {
         self.source.downloadable()
     }
 }
@@ -189,7 +185,7 @@ const DAILY: Every = Every::Days(1);
 const WEEKLY: Every = Every::Days(7);
 const MONTHLY: Every = Every::Days(30);
 use Freshness::{IfChanged, Unconditional};
-use Role::{GameServer, Hosting, Satellite, Vpn};
+use Role::{GameServer, Hosting, Relay, Satellite, Vpn};
 
 pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
     CatalogueEntry {
@@ -241,6 +237,24 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             expected: Expected {
                 measured: Bytes::of(28_807),
                 conditional: Unconditional,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: None,
+    },
+    CatalogueEntry {
+        key: "cloudflare-egress",
+        owner: "Cloudflare",
+        kind: ListKind::Addresses {
+            role: Relay,
+            format: AddressFormat::Geofeed,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://api.cloudflare.com/local-ip-ranges.csv",
+            expected: Expected {
+                measured: Bytes::of(5_864_535),
+                conditional: IfChanged,
             },
         }),
         is_built_in: false,
@@ -380,18 +394,6 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         }),
         is_built_in: false,
         every: DAILY,
-        credit: None,
-    },
-    CatalogueEntry {
-        key: "cloudflare-warp",
-        owner: "Cloudflare",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: AddressFormat::Fixed(&["104.28.0.0/14"]),
-        },
-        source: ListSource::BuiltIn,
-        is_built_in: true,
-        every: Every::Never,
         credit: None,
     },
     CatalogueEntry {
@@ -780,6 +782,11 @@ mod tests {
             "155.133.248.36",
         ),
         (
+            "cloudflare-egress",
+            "104.28.88.130/32,ES,ES-MD,Madrid,\n2a09:bac1:180::/64,AD,AD-07,Andorra la Vella,\n",
+            "104.28.88.130",
+        ),
+        (
             "nordvpn",
             r#"[{"ipv6_station":"","station":"89.35.28.131"}]"#,
             "89.35.28.131",
@@ -809,7 +816,6 @@ mod tests {
             "# <pre>\n136.23.48.0/25,US,US-NY,New York City,\n2606:40:2950::/54,US,,,\n# </pre>\n",
             "136.23.48.1",
         ),
-        ("cloudflare-warp", "", "104.31.255.255"),
         (
             "aws",
             r#"{"syncToken":"1794052025","prefixes":[{"ip_prefix":"3.5.140.0/22","region":"ap-northeast-2"}],"ipv6_prefixes":[{"ipv6_prefix":"2406:daba:f000::/40"}]}"#,
@@ -868,6 +874,11 @@ mod tests {
     ];
 
     const IPV6_EXCERPTS: &[(&str, &str, &str)] = &[
+        (
+            "cloudflare-egress",
+            "2a09:bac1:180::/64,AD,AD-07,Andorra la Vella,\n",
+            "2a09:bac1:180::1",
+        ),
         (
             "mullvad",
             r#"[{"ipv6_addr_in":"2a04:27c0:0:e::f001"}]"#,
@@ -966,7 +977,6 @@ mod tests {
             assert!(FileName::new(entry.key).is_some(), "{}", entry.key);
             assert!(keys.insert(entry.key), "{} twice", entry.key);
             let addresses = match &entry.source {
-                ListSource::BuiltIn => vec![],
                 ListSource::Feed(download) => vec![download.address.to_owned()],
                 ListSource::Page { page, .. } => vec![page.address.to_owned()],
                 ListSource::Checksummed { file, checksum } => {
@@ -983,16 +993,6 @@ mod tests {
     }
 
     #[test]
-    fn offers_a_download_for_every_list_but_the_built_in_one() {
-        let built_in: Vec<&str> = CATALOGUE
-            .iter()
-            .filter(|entry| entry.downloadable().is_none())
-            .map(|entry| entry.key)
-            .collect();
-        assert_eq!(built_in, ["cloudflare-warp"]);
-    }
-
-    #[test]
     fn waits_for_the_capture_to_stop_for_every_list_that_can_pass_five_megabytes() {
         let large: HashSet<&str> = CATALOGUE
             .iter()
@@ -1005,6 +1005,7 @@ mod tests {
                 "apnic",
                 "aws",
                 "azure",
+                "cloudflare-egress",
                 "dbip-city-lite",
                 "ieee-oui",
                 "ipverse",
@@ -1073,10 +1074,9 @@ mod tests {
             .find(|entry| entry.key == "dbip-city-lite")
             .and_then(|entry| match &entry.source {
                 ListSource::Monthly { unpacked, .. } => Some(unpacked.value()),
-                ListSource::BuiltIn
-                | ListSource::Feed(_)
-                | ListSource::Page { .. }
-                | ListSource::Checksummed { .. } => None,
+                ListSource::Feed(_) | ListSource::Page { .. } | ListSource::Checksummed { .. } => {
+                    None
+                }
             })
             .expect("the city list is a monthly download");
         assert_eq!(
@@ -1087,7 +1087,7 @@ mod tests {
 
     #[test]
     fn ip_data_names_every_list_a_capture_holds_back() {
-        const SENTENCE: &str = "- The eight lists a capture holds back are ";
+        const SENTENCE: &str = "- The nine lists a capture holds back are ";
         let sentence = include_str!("../../../../docs/reference/ip-data.md")
             .lines()
             .find_map(|line| line.strip_prefix(SENTENCE))

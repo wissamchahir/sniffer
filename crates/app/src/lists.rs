@@ -786,6 +786,7 @@ pub(crate) mod tests {
                 "192.168.1.1",
                 "8.8.8.8",
                 "2001:db8::1",
+                "104.28.0.5",
             ],
             kept(root, Vec::new(), Vec::new()),
             "",
@@ -793,7 +794,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             outcome.output,
-            "173.245.48.1     Hosting, Cloudflare\n192.168.1.1      Local, IANA\n8.8.8.8          Unknown (provisional)\n2001:db8::1      Local, IANA\n"
+            "173.245.48.1     Hosting, Cloudflare\n192.168.1.1      Local, IANA\n8.8.8.8          Unknown (provisional)\n2001:db8::1      Local, IANA\n104.28.0.5       Unknown (provisional)\n"
         );
         for (arguments, error) in [
             (vec!["type"], "Give at least one IPv4 or IPv6 address."),
@@ -1290,7 +1291,7 @@ pub(crate) mod tests {
             ),
             (
                 ["--hide-type", "robots"],
-                "--hide-type takes one of local, game-server, vpn, satellite, hosting, mobile, isp, unknown, not robots.",
+                "--hide-type takes one of local, game-server, relay, vpn, satellite, hosting, mobile, isp, unknown, not robots.",
             ),
         ] {
             let mut arguments = vec!["types", "--for", "0"];
@@ -1410,7 +1411,7 @@ pub(crate) mod tests {
         assert!(
             lines
                 .iter()
-                .any(|line| line.starts_with("cloudflare-warp ") && line.contains("Built in"))
+                .any(|line| line.starts_with("iana ") && line.contains("Built in"))
         );
         assert!(
             outcome

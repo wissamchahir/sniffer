@@ -749,7 +749,7 @@ if let Some(answers) = answers {
 ## IP types and lists
 
 `Sniffer::lists(read)` is one read of the lists service's state, `lists::Lists`.
-It loads the built-in data at once, then downloads and refreshes every list in [ip-data.md](../reference/ip-data.md) that isn't built in only, on its own schedule; a list that fails keeps its last good copy.
+It loads the built-in data at once, then downloads and refreshes every list in [ip-data.md](../reference/ip-data.md), on its own schedule; a list that fails keeps its last good copy.
 `Need::Lists` and `Need::Refreshed` wait for it.
 
 ```rust

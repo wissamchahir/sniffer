@@ -49,5 +49,5 @@ Some carriers' records don't say mobile, and some VPNs have no public server lis
 
 ## Why does the first run download so much?
 
-On its first run, Sniffer downloads every list in [ip-data.md](../reference/ip-data.md) that isn't built in only, DB-IP's 60 MB file included, and a list whose size ceiling would pass 5 MB waits until no capture runs.
+On its first run, Sniffer downloads every list in [ip-data.md](../reference/ip-data.md), DB-IP's 60 MB file included, and a list whose size ceiling would pass 5 MB waits until no capture runs.
 After that, each list refreshes only when it is due.

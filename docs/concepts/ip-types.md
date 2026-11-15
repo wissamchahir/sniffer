@@ -9,15 +9,17 @@ The lists behind each type are in [ip-data.md](../reference/ip-data.md).
 | ----- | ----------- | ------------------------------------------------------------ |
 | 1     | Local       | A private or reserved address                                |
 | 2     | Game server | A game company's server or relay                             |
-| 3     | VPN         | A VPN company's server                                       |
-| 4     | Satellite   | A satellite internet connection                              |
-| 5     | Hosting     | A cloud or hosting company's server, from its published list |
-| 6     | Mobile      | A phone or router on a mobile carrier                        |
-| 7     | Hosting     | A network registered to a hosting company                    |
-| 8     | ISP         | A home or office internet connection                         |
-| 9     | Unknown     | None of the above                                            |
+| 3     | Relay       | An exit that many users share to hide their own address      |
+| 4     | VPN         | A VPN company's server                                       |
+| 5     | Satellite   | A satellite internet connection                              |
+| 6     | Hosting     | A cloud or hosting company's server, from its published list |
+| 7     | Mobile      | A phone or router on a mobile carrier                        |
+| 8     | Hosting     | A network registered to a hosting company                    |
+| 9     | ISP         | A home or office internet connection                         |
+| 10    | Unknown     | None of the above                                            |
 
 Game server and Satellite come before Hosting, because several game and satellite networks are also listed as hosting.
+Relay comes before Hosting, because relay exits sit on cloud networks whose published lists cover them too.
 Mobile comes before registered hosting networks, because those lists wrongly count some mobile carriers as hosting.
 
 ## Rules
@@ -43,6 +45,12 @@ The address is on Valve's Steam relay list, or its network is one of these.
 
 Activision, Epic, Nintendo, EA, Bandai Namco and Behaviour stay off the list until a capture shows game traffic from their networks.
 Ubisoft, Xbox, Capcom, FromSoftware, Psyonix and Innersloth have no network of their own, so their servers show as Hosting.
+
+### Relay
+
+The address is in a row of Cloudflare's egress geofeed, and shows as Relay, Cloudflare.
+Cloudflare doesn't say which of its products, like WARP, Gateway or a relay it runs for another company, uses which row, so Sniffer names only Cloudflare.
+A row also counts inside Cloudflare's own server ranges, since the geofeed lists those addresses as egress too.
 
 ### VPN
 
