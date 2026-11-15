@@ -1,13 +1,17 @@
 use std::net::IpAddr;
 
-use super::Lists;
-use super::ip_types::{Answer, Classification, CompanyNetwork, IpType, LookupAnswers};
 use crate::block::AddressBlock;
+use crate::lists::Observed;
+use crate::lists::ip_types::{Classification, CompanyNetwork, IpType};
 use crate::location::{AsNumber, Locations};
-use crate::source::Source;
+use crate::storage::Problem;
 
 mod filter;
+mod kind;
 mod proposal;
+
+pub use kind::RuleKind;
+pub(crate) use proposal::approve;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -74,59 +78,33 @@ pub struct Approved {
     target: Target,
 }
 
-impl Approved {
-    #[must_use]
-    pub fn target(&self) -> &Target {
-        &self.target
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Unconfirmed {
+        target: Target,
+        networks: Vec<CompanyNetwork>,
+    },
+    Stray(Target),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    AlreadyOn(RuleId),
+    TurnedOn(RuleId),
+    Added(RuleId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Warned {
-    pub networks: Vec<CompanyNetwork>,
-    approved: Approved,
-}
-
-impl Warned {
-    #[must_use]
-    pub fn confirm(self) -> Approved {
-        self.approved
-    }
+pub enum HideError {
+    Refused(Refusal),
+    Unsaved(Problem),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Proposal {
-    Clear(Approved),
-    Warn(Warned),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Observed {
-    pub address: IpAddr,
-    pub network: Option<AsNumber>,
-    pub organization: Option<String>,
-    pub classification: Classification<'static>,
-    pub classification_source: Option<Source>,
-}
-
-impl Lists {
-    #[must_use]
-    pub fn observe(&self, address: impl Into<IpAddr>, lookups: &dyn LookupAnswers) -> Observed {
-        let address = address.into();
-        let network = self.network(address);
-        let (classification, classification_source) =
-            self.classify_with_source(address, network, lookups);
-        Observed {
-            address,
-            network,
-            organization: match lookups.registered(address) {
-                Answer::Found(registered) => registered.organization().map(str::to_owned),
-                _ => None,
-            },
-            classification,
-            classification_source,
-        }
-    }
+pub(crate) enum Step {
+    Keep(RuleId),
+    TurnOn(RuleId),
+    Add(Target),
 }
 
 pub struct SortedPeers<'book> {
@@ -143,6 +121,21 @@ impl RuleBook {
     #[must_use]
     pub fn rules(&self) -> &[Rule] {
         &self.rules
+    }
+
+    pub(crate) fn plan(&self, approved: Vec<Approved>) -> Vec<Step> {
+        let mut steps: Vec<Step> = Vec::with_capacity(approved.len());
+        for Approved { target } in approved {
+            let step = match self.rules.iter().find(|rule| rule.target == target) {
+                Some(rule) if rule.is_on => Step::Keep(rule.id),
+                Some(rule) => Step::TurnOn(rule.id),
+                None => Step::Add(target),
+            };
+            if !steps.contains(&step) {
+                steps.push(step);
+            }
+        }
+        steps
     }
 
     pub(crate) fn from_rules(rules: Vec<Rule>) -> Self {
@@ -177,31 +170,13 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
 
-    use super::{Observed, Proposal, Rule, RuleBook, RuleId, Target, Warned};
+    use super::{Approved, Refusal, Rule, RuleBook, RuleId, Step, Target, approve};
     use crate::block::AddressBlock;
-    use crate::lists::Lists;
-    use crate::lists::ip_types::{
-        Answer, Classification, CompanyNetwork, Hostname, IpType, LookupAnswers, Matched,
-        Registered, Typing,
-    };
+    use crate::lists::Observed;
+    use crate::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched, Typing};
     use crate::location::{AsNumber, Locations, MaxMindDatabase, MaxMindLayout};
     use crate::test_support::GOOGLE;
     use crate::test_support::fixtures::NETWORKS;
-
-    struct Registry(Answer<Registered>);
-
-    impl LookupAnswers for Registry {
-        fn hostname(&self, _address: IpAddr) -> Answer<Hostname<'_>> {
-            Answer::Nothing
-        }
-
-        fn registered(&self, _address: IpAddr) -> Answer<&Registered> {
-            match &self.0 {
-                Answer::Found(registered) => Answer::Found(registered),
-                _ => Answer::Waiting,
-            }
-        }
-    }
 
     fn block(text: &str) -> AddressBlock {
         AddressBlock::try_from(text).expect("a valid block")
@@ -246,11 +221,27 @@ mod tests {
         }
     }
 
-    fn warning(target: Target) -> Option<Warned> {
-        match RuleBook::propose(target, &Locations::built_in()) {
-            Proposal::Warn(warned) => Some(warned),
-            Proposal::Clear(_) => None,
+    fn warning_within(target: Target, locations: &Locations) -> Option<Vec<CompanyNetwork>> {
+        match approve(vec![target.clone()], &[], locations) {
+            Ok(approved) => {
+                assert_eq!(approved, [Approved { target }]);
+                None
+            }
+            Err(refusal) => match refusal {
+                Refusal::Unconfirmed {
+                    target: warned,
+                    networks,
+                } => {
+                    assert_eq!(warned, target);
+                    Some(networks)
+                }
+                Refusal::Stray(stray) => panic!("no confirmation was given, yet {stray} strays"),
+            },
         }
+    }
+
+    fn warning(target: Target) -> Option<Vec<CompanyNetwork>> {
+        warning_within(target, &Locations::built_in())
     }
 
     fn book(targets: Vec<Target>) -> RuleBook {
@@ -369,29 +360,18 @@ mod tests {
     fn warns_before_a_rule_hides_a_game_company_network() {
         assert_eq!(warning(Target::Network(AsNumber(16_509))), None);
         let warned = warning(Target::Network(AsNumber(46_555))).expect("a game network warns");
-        assert_eq!(
-            warned.networks,
-            [company_network("Rockstar", AsNumber(46_555))]
-        );
+        assert_eq!(warned, [company_network("Rockstar", AsNumber(46_555))]);
         let every = warning(Target::Type(IpType::GameServer)).expect("game servers warn");
-        assert_eq!(every.networks.len(), 8);
-        assert!(
-            every
-                .networks
-                .contains(&company_network("Bungie", AsNumber(394_073)))
-        );
+        assert_eq!(every.len(), 8);
+        assert!(every.contains(&company_network("Bungie", AsNumber(394_073))));
         assert_eq!(warning(Target::Type(IpType::Hosting)), None);
-        assert_eq!(
-            warned.confirm().target(),
-            &Target::Network(AsNumber(46_555))
-        );
     }
 
     #[test]
     fn warns_before_a_rule_hides_a_block_of_a_game_company_network() {
         let relay = AddressBlock::new(Ipv4Addr::new(104, 255, 104, 0), 24).expect("a block");
         assert_eq!(
-            warning(Target::Block(relay)).map(|warned| warned.networks),
+            warning(Target::Block(relay)),
             Some(vec![company_network("Rockstar", AsNumber(46_555))])
         );
         let elsewhere = AddressBlock::new(Ipv4Addr::new(8, 8, 8, 0), 24).expect("a block");
@@ -405,21 +385,17 @@ mod tests {
             .expect("the fixture is an ASN database");
         locations.set_networks(Arc::new(networks));
         let relay = AddressBlock::try_from("104.255.104.0/24").expect("a block");
-        assert!(matches!(
-            RuleBook::propose(Target::Block(relay), &locations),
-            Proposal::Clear(_)
-        ));
-        assert!(matches!(
-            RuleBook::propose(Target::Block(relay), &Locations::built_in()),
-            Proposal::Warn(_)
-        ));
+        assert_eq!(warning_within(Target::Block(relay), &locations), None);
+        assert_eq!(
+            warning(Target::Block(relay)),
+            Some(vec![company_network("Rockstar", AsNumber(46_555))])
+        );
     }
 
     #[test]
     fn warns_before_a_rule_hides_a_game_company_address() {
         assert_eq!(
-            warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10).into()))
-                .map(|warned| warned.networks),
+            warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10).into())),
             Some(vec![company_network("Rockstar", AsNumber(46_555))])
         );
         assert_eq!(warning(Target::Address(GOOGLE.into())), None);
@@ -451,10 +427,7 @@ mod tests {
         let networks = MaxMindDatabase::open(NETWORKS_V6_GAME.to_vec(), MaxMindLayout::Networks)
             .expect("the fixture is an ASN database");
         locations.set_networks(Arc::new(networks));
-        let warning = |target| match RuleBook::propose(target, &locations) {
-            Proposal::Warn(warned) => Some(warned.networks),
-            Proposal::Clear(_) => None,
-        };
+        let warning = |target| warning_within(target, &locations);
         assert_eq!(
             warning(Target::Address(
                 "2a00:1450:4001:82f::200e".parse().expect("an address")
@@ -482,10 +455,7 @@ mod tests {
             "both IPv6 networks that share a terminal record are found"
         );
         assert_eq!(
-            match RuleBook::propose(target, &locations) {
-                Proposal::Warn(warned) => Some(warned.networks),
-                Proposal::Clear(_) => None,
-            },
+            warning_within(target, &locations),
             Some(vec![company_network("Sony", AsNumber(33_353))])
         );
     }
@@ -493,7 +463,7 @@ mod tests {
     #[test]
     fn warns_before_a_rule_hides_a_game_company_organization() {
         assert_eq!(
-            warning(Target::Organization("Rockstar".to_owned())).map(|warned| warned.networks),
+            warning(Target::Organization("Rockstar".to_owned())),
             Some(vec![
                 company_network("Rockstar", AsNumber(46_555)),
                 company_network("Rockstar", AsNumber(202_021)),
@@ -502,8 +472,7 @@ mod tests {
         assert_eq!(
             warning(Target::Organization(
                 "Sony Interactive Entertainment LLC".to_owned()
-            ))
-            .map(|warned| warned.networks),
+            )),
             Some(vec![
                 company_network("Sony", AsNumber(33_353)),
                 company_network("Sony", AsNumber(25_562)),
@@ -531,44 +500,71 @@ mod tests {
     }
 
     #[test]
-    fn observes_the_network_organization_and_type_of_a_peer() {
-        let lists = Lists::default();
-        let registered = Registered {
-            organization: Some("Example Hosting".to_owned()),
-            ..Registered::default()
-        };
-        let observed = lists.observe(
-            Ipv4Addr::new(10, 0, 0, 1),
-            &Registry(Answer::Found(registered)),
+    fn approves_a_warned_rule_only_with_its_confirmation_and_refuses_the_first_stray() {
+        let locations = Locations::built_in();
+        let relay = || Target::Network(AsNumber(46_555));
+        let every = || Target::Type(IpType::GameServer);
+        let quiet = || Target::Address(Ipv4Addr::new(1, 1, 1, 1).into());
+        let elsewhere = || Target::Address(Ipv4Addr::new(9, 9, 9, 9).into());
+        assert_eq!(
+            approve(vec![quiet(), relay()], &[relay(), relay()], &locations),
+            Ok(vec![
+                Approved { target: quiet() },
+                Approved { target: relay() }
+            ])
         );
-        assert_eq!(observed.organization.as_deref(), Some("Example Hosting"));
-        assert_eq!(observed.classification.typing().ip_type, IpType::Local);
-        let waiting = lists.observe(Ipv4Addr::new(7, 7, 7, 7), &Registry(Answer::Waiting));
-        assert_eq!(waiting.organization, None);
-        assert!(matches!(
-            waiting.classification,
-            Classification::Provisional(_)
-        ));
+        assert_eq!(approve(Vec::new(), &[], &locations), Ok(Vec::new()));
+        assert_eq!(
+            approve(vec![quiet(), relay(), every()], &[every()], &locations),
+            Err(Refusal::Unconfirmed {
+                target: relay(),
+                networks: vec![company_network("Rockstar", AsNumber(46_555))],
+            })
+        );
+        assert_eq!(
+            approve(vec![relay()], &[elsewhere()], &locations),
+            Err(Refusal::Stray(elsewhere()))
+        );
+        assert_eq!(
+            approve(vec![relay(), quiet()], &[relay(), quiet()], &locations),
+            Err(Refusal::Stray(quiet()))
+        );
+        assert_eq!(
+            approve(Vec::new(), &[relay()], &locations),
+            Err(Refusal::Stray(relay()))
+        );
     }
 
     #[test]
-    fn takes_the_organization_the_registration_names_so_a_rule_hides_it() {
-        let registered = Registered {
-            name: Some("GOGL".to_owned()),
-            remarks: Vec::new(),
-            organization: None,
-        };
-        let observed = Lists::default().observe(GOOGLE, &Registry(Answer::Found(registered)));
-        assert_eq!(observed.organization.as_deref(), Some("GOGL"));
-        let book = book(vec![
-            Target::Organization("Rockstar".to_owned()),
-            Target::Organization("gogl".to_owned()),
+    fn plans_to_keep_a_rule_already_on_turn_on_one_off_and_add_the_rest_once() {
+        let on = Target::Address(Ipv4Addr::new(1, 1, 1, 1).into());
+        let off = Target::Type(IpType::Hosting);
+        let new = Target::Organization("Example Hosting".to_owned());
+        let book = RuleBook::from_rules(vec![
+            Rule {
+                id: RuleId(3),
+                target: on.clone(),
+                is_on: true,
+            },
+            Rule {
+                id: RuleId(7),
+                target: off.clone(),
+                is_on: false,
+            },
         ]);
-        let sorted = book.sort([observed]);
-        assert_eq!(sorted.hidden.len(), 1);
+        let approved = [&new, &off, &on, &new, &off]
+            .map(|target| Approved {
+                target: target.clone(),
+            })
+            .to_vec();
         assert_eq!(
-            sorted.hidden.first().map(|(_, rule)| rule.target.clone()),
-            Some(Target::Organization("gogl".to_owned()))
+            book.plan(approved),
+            [
+                Step::Add(new),
+                Step::TurnOn(RuleId(7)),
+                Step::Keep(RuleId(3))
+            ]
         );
+        assert_eq!(book.plan(Vec::new()), []);
     }
 }

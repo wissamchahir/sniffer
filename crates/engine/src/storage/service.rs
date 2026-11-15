@@ -6,10 +6,11 @@ use crate::capturing::Feed;
 use crate::database::Database;
 use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
-use crate::lists::hiding::{Approved, Rule, RuleId};
+use crate::hiding::RuleBook;
+use crate::hiding::{Approved, Outcome, Rule, RuleId, Step};
 use crate::service::{Moment, Publisher, Service};
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory};
-use crate::storage::notebook::{Change, Edit, Lists, Loaded, Notes, RuleKey, Rules, Settings};
+use crate::storage::notebook::{Change, Edit, Lists, Loaded, Notes, Settings};
 use crate::storage::notebook_file::{ImportReport, NotebookFile};
 
 use super::{history, notebook};
@@ -30,8 +31,7 @@ pub enum Command {
         is_replace: bool,
         reply: StorageReply<ImportReport>,
     },
-    AddRule(Approved, StorageReply<RuleId>),
-    TurnRuleOn(RuleId, StorageReply<()>),
+    Hide(Vec<Approved>, StorageReply<Vec<Outcome>>),
     TurnRuleOff(RuleId, StorageReply<()>),
     RemoveRule(RuleId, StorageReply<()>),
     History(Query, StorageReply<Vec<PeerHistory>>),
@@ -113,10 +113,9 @@ impl Storage {
         Ok(notebook::import(database, file, is_replace)?)
     }
 
-    fn add_rule(&self, approved: &Approved) -> Result<Rule, Problem> {
+    fn hide(&self, steps: Vec<Step>) -> Result<notebook::Hidden, Problem> {
         let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        let key = RuleKey::of(approved.target());
-        Ok(notebook::add_rule(database, &key)?)
+        Ok(notebook::hide(database, steps)?)
     }
 
     fn change_rule(&self, id: RuleId, is_on: bool) -> Result<Rule, Problem> {
@@ -201,7 +200,7 @@ impl StorageService {
                     stored.notebook_problem = Some(problem);
                     stored.notes = Notes::default();
                     stored.lists = Lists::default();
-                    stored.rules = Rules::default();
+                    stored.rules = RuleBook::default();
                     stored.settings = Settings::default();
                 }
             }
@@ -211,6 +210,27 @@ impl StorageService {
 
     fn apply(&mut self, change: Change) {
         self.stored.update(|stored| stored.apply(change));
+    }
+
+    fn hide(&mut self, approved: Vec<Approved>) -> Result<Vec<Outcome>, Problem> {
+        let steps = self.stored.read(|stored| stored.rules.plan(approved));
+        if let Some(kept) = steps
+            .iter()
+            .map(|step| match step {
+                Step::Keep(id) => Some(Outcome::AlreadyOn(*id)),
+                Step::TurnOn(_) | Step::Add(_) => None,
+            })
+            .collect::<Option<Vec<Outcome>>>()
+        {
+            return Ok(kept);
+        }
+        let hidden = self.storage.hide(steps)?;
+        self.stored.update(|stored| {
+            for change in hidden.changes {
+                stored.apply(change);
+            }
+        });
+        Ok(hidden.outcomes)
     }
 
     fn switch(&mut self, id: RuleId, is_on: bool, reply: StorageReply<()>) {
@@ -289,15 +309,7 @@ impl Service for StorageService {
                 }
                 Err(problem) => reply.send(Err(problem)),
             },
-            Command::AddRule(approved, reply) => match self.storage.add_rule(&approved) {
-                Ok(rule) => {
-                    let id = rule.id;
-                    self.apply(Change::AddedRule(rule));
-                    reply.send(Ok(id));
-                }
-                Err(problem) => reply.send(Err(problem)),
-            },
-            Command::TurnRuleOn(id, reply) => self.switch(id, true, reply),
+            Command::Hide(approved, reply) => reply.send(self.hide(approved)),
             Command::TurnRuleOff(id, reply) => self.switch(id, false, reply),
             Command::RemoveRule(id, reply) => match self.storage.remove_rule(id) {
                 Ok(id) => {

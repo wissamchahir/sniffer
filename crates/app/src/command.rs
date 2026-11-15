@@ -404,9 +404,8 @@ pub(crate) mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use sniffer_engine::lists::hiding::Target;
+    use sniffer_engine::hiding::Target;
     use sniffer_engine::sniffer::{Parts, Sniffer};
-    use sniffer_engine::test_support::approved;
 
     use sniffer_engine::message::Message;
     use sniffer_engine::service::{Sink, StartError, StartFailure};
@@ -840,7 +839,7 @@ pub(crate) mod tests {
         )
         .expect("the engine opens");
         storage
-            .add_rule(approved(Target::Address(peer)))
+            .hide(vec![Target::Address(peer)], &[])
             .expect("a saved rule");
         assert!(storage.stop().is_ok());
         let (release, gate) = mpsc::channel();

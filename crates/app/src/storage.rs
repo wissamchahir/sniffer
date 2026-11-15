@@ -6,7 +6,7 @@ use std::io::Write;
 use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::lists::hiding::Rule;
+use sniffer_engine::hiding::Rule;
 use sniffer_engine::sniffer::{Sniffer, StorageOnly};
 use sniffer_engine::storage::{
     AddressList, Edit, ImportFailure, LONGEST_FILE, NonEmptyText, NotebookFile, PeerHistory, Query,
@@ -451,7 +451,7 @@ mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::folders::Folders;
-    use sniffer_engine::lists::hiding::RuleId;
+    use sniffer_engine::hiding::RuleId;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
     use sniffer_engine::storage::{

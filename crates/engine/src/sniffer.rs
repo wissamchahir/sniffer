@@ -11,9 +11,9 @@ use crate::capturing::{
 };
 use crate::devices::{self, Device, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
+use crate::hiding::{self, HideError, Outcome, Rule, RuleId, Target};
 use crate::http::HttpsAddress;
 use crate::line::{LineService, LineState, Pinger};
-use crate::lists::hiding::{Approved, Rule, RuleId};
 use crate::lists::{Lists, ListsService, ListsSystem, Sources, TrialAnswer};
 use crate::lookups::{self, LookUpAnswer, LookUpRefusal, LookupService, LookupSystem, Lookups};
 use crate::network::Network;
@@ -560,14 +560,16 @@ impl Sniffer {
         }
     }
 
-    pub fn add_rule(&self, approved: Approved) -> Result<RuleId, Problem> {
-        ask(&self.storage, |reply| {
-            StorageCommand::AddRule(approved, reply)
-        })
-    }
-
-    pub fn turn_rule_on(&self, id: RuleId) -> Result<(), Problem> {
-        ask(&self.storage, |reply| StorageCommand::TurnRuleOn(id, reply))
+    pub fn hide(
+        &self,
+        targets: Vec<Target>,
+        confirmations: &[Target],
+    ) -> Result<Vec<Outcome>, HideError> {
+        let locations = self.lists.read(Lists::locations);
+        let approved =
+            hiding::approve(targets, confirmations, &locations).map_err(HideError::Refused)?;
+        ask(&self.storage, |reply| StorageCommand::Hide(approved, reply))
+            .map_err(HideError::Unsaved)
     }
 
     pub fn turn_rule_off(&self, id: RuleId) -> Result<(), Problem> {
@@ -813,10 +815,10 @@ mod tests {
     use crate::datagram::Datagram;
     use crate::devices::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
     use crate::folders::Folders;
+    use crate::hiding::{Outcome, RuleId, Target};
     use crate::http::Exchange;
     use crate::line::Pinger;
     use crate::lists::Lists;
-    use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::lists::tests::Computer;
     use crate::lookups::Command as LookupCommand;
@@ -1465,13 +1467,10 @@ mod tests {
         assert!(row.label.is_none());
         assert!(row.session.is_none());
         assert_eq!(row.traffic.map(|traffic| traffic.sent.packets), Some(1));
-        let added = ask(&sniffer.storage, |reply| {
-            StorageCommand::AddRule(
-                crate::test_support::approved(Target::Address(player)),
-                reply,
-            )
-        });
-        assert_eq!(added, Ok(RuleId(1)));
+        assert_eq!(
+            sniffer.hide(vec![Target::Address(player)], &[]),
+            Ok(vec![Outcome::Added(RuleId(1))])
+        );
         let sightings = sniffer.sightings();
         assert_eq!(
             sightings

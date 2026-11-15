@@ -38,4 +38,5 @@ A type is one of `local`, `game-server`, `vpn`, `satellite`, `hosting`, `mobile`
 Rules are numbered in the order you give them, and a rule keeps its number for life, so removing one leaves the others' numbers as they are.
 Sniffer keeps them, so `sniffer watch` and `sniffer types` leave hidden peers out of their lists and say how many they hide and by which rule, until `sniffer unhide KIND RULE` removes it.
 A rule also keeps whether it is on, and `sniffer types` with the same rule turns it back on.
+A command that can't save every rule it was given saves none of them.
 A rule that warns runs only with `--confirm`, such as `--confirm network:AS46555`, with several rules separated by commas.

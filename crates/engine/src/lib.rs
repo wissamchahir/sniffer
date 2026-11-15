@@ -22,6 +22,7 @@ pub mod folders;
 #[cfg(feature = "fuzzing")]
 pub mod fuzzing;
 mod gaps;
+pub mod hiding;
 pub mod http;
 mod json;
 mod libpcap;

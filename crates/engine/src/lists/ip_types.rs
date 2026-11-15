@@ -633,8 +633,8 @@ mod tests {
         Registered, Typing, has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
     };
     use crate::block::IpRange;
+    use crate::lists::Observed;
     use crate::lists::catalogue::CATALOGUE;
-    use crate::lists::hiding::Observed;
     use crate::lists::index::{Blocks, Categories, Category, Networks, Share, Shares};
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};

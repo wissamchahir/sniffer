@@ -784,9 +784,9 @@ mod tests {
         matched_network, state_key,
     };
     use crate::analysis::Spread;
+    use crate::hiding::{Rule, RuleId, Target};
     use crate::json;
     use crate::json::Json;
-    use crate::lists::hiding::{Rule, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::{AsNumber, Country, NetworkName, Place};
     use crate::lookups::ResolvedHostname;

@@ -2,9 +2,9 @@ use std::fmt::Write as _;
 use std::iter;
 use std::time::SystemTime;
 
+use sniffer_engine::hiding::Target;
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::{Age, ListStatus, Lists, Trial};
-use sniffer_engine::storage::RuleKey;
 
 use crate::table;
 use crate::wording;
@@ -20,8 +20,8 @@ pub(super) fn lists(
     text
 }
 
-pub(super) fn unhidden(key: &RuleKey) -> String {
-    format!("The rule for {key} hides no peer from now on.")
+pub(super) fn unhidden(target: &Target) -> String {
+    format!("The rule for {target} hides no peer from now on.")
 }
 
 fn layout(lists: &Lists, now: SystemTime) -> String {

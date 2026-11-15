@@ -19,9 +19,10 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 
 ## Tests that stay independent
 
-Three ways a test once broke another test, or passed only by timing, and what to do instead:
+Four ways a test once broke another test, or passed only by timing, and what to do instead:
 
 - A test that waits for a service waits through `crate::test_support::until` or `crate::test_support::settle`, which wait before they look, so the same lines run in every run.
+- A test capture from `crate::test_support::TestCapture` queues its scripted events inside `open`, so the capture service holds them before its start answer, and it sends no `Idle`; only `Opening::DeliversWhen`, behind a gate the test opens, and `Opening::ListsAfter`, after the delay the test names, deliver later.
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.
 - A test on Windows replaces a file the way `replace` in `crates/engine/src/replacing/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
 

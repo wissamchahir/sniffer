@@ -12,14 +12,17 @@ use std::time::SystemTime;
 use crate::adapter::Choice;
 use crate::watching::DeviceChoice;
 
+use crate::hiding::RuleBook;
+#[cfg(any(test, feature = "test-support"))]
+use files::File;
 #[cfg(test)]
-use files::{File, Unopened};
+use files::Unopened;
 pub use files::{FileFailure, sweep_parts, write_atomically};
 pub use history::{PeerHistory, SeenCounts, StoredJoin};
-use notebook::{Change, Lists, Notes, RuleChange, Rules, Settings};
+use notebook::{Change, Lists, Notes, Settings};
 pub use notebook::{
     Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, NonEmptyText, PeerNotes,
-    RuleKey, RuleKind, Stamped, TextKind, check_list_name, has_words,
+    Stamped, TextKind, check_list_name, has_words,
 };
 pub use notebook_file::{
     AddressList, AddressListFailure, Counts, EntryProblem, FORMAT, ImportFailure, ImportReport,
@@ -32,7 +35,7 @@ pub use service::{Command, Event, Query, StorageService};
 pub struct Stored {
     pub(crate) notes: Notes,
     pub(crate) lists: Lists,
-    pub(crate) rules: Rules,
+    pub(crate) rules: RuleBook,
     pub(crate) settings: Settings,
     pub skipped: usize,
     pub notebook_problem: Option<Problem>,
@@ -117,14 +120,23 @@ impl Stored {
         match change {
             Change::Note(change) => self.notes.apply(change),
             Change::List(change) => self.lists.apply(change),
-            Change::AddedRule(rule) => self.rules.apply(RuleChange::Added(rule)),
-            Change::ChangedRule(rule) => self.rules.apply(RuleChange::Changed(rule)),
-            Change::RemovedRule(id) => self.rules.apply(RuleChange::Removed(id)),
+            Change::AddedRule(rule) => self.rules.insert(rule),
+            Change::ChangedRule(rule) => self.rules.update(&rule),
+            Change::RemovedRule(id) => self.rules.remove(id),
             Change::Chose(choice) => self.settings.apply_choice(choice),
             Change::ChoseDevice(device) => self.settings.apply_device(device),
             Change::ChoseTarget(target) => self.settings.apply_line_target(target),
         }
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn refuse_rule(folders: &crate::folders::Folders, pattern: &str) -> Result<(), Problem> {
+    let pattern = pattern.replace('\'', "''");
+    File::Notebook.open(folders.local())?.execute(&format!(
+        "CREATE TRIGGER refuse BEFORE INSERT ON rules WHEN new.value = '{pattern}' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;"
+    ))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -134,21 +146,22 @@ pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::mpsc;
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::{
         Command, Counts, Edit, EditError, Event, File, FileFailure, ImportFailure, LONGEST_LABEL,
         LONGEST_LIST_NAME, LONGEST_NOTE, LastSave, NonEmptyText, NotebookFile, Problem,
         ProblemFailure, Query, StorageReply, StorageService, Stored, TextKind, ask,
-        check_list_name,
+        check_list_name, refuse_rule,
     };
     use crate::adapter::Choice;
     use crate::block::AddressBlock;
     use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed, Subscription};
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
+    use crate::hiding::{HideError, Outcome, Rule, RuleId, Target};
     use crate::line::Pinger;
-    use crate::lists::hiding::{Observed, RuleId, Target};
+    use crate::lists::Observed;
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::AsNumber;
     use crate::message::Message;
@@ -204,10 +217,14 @@ pub(crate) mod tests {
 
     fn saved_rules(sniffer: &Sniffer) -> [RuleId; 5] {
         rule_targets().map(|target| {
-            ask(sniffer.storage_handle(), |reply| {
-                Command::AddRule(approved(target), reply)
+            match ask(sniffer.storage_handle(), |reply| {
+                Command::Hide(approved(target), reply)
             })
-            .expect("a saved rule")
+            .as_deref()
+            {
+                Ok([Outcome::Added(id)]) => *id,
+                saved => panic!("one rule is added, not {saved:?}"),
+            }
         })
     }
 
@@ -287,11 +304,11 @@ pub(crate) mod tests {
         let targets = rule_targets();
         let ids = saved_rules(&first);
         assert_eq!(
-            ask(first.storage_handle(), |reply| Command::AddRule(
+            ask(first.storage_handle(), |reply| Command::Hide(
                 approved(Target::Network(AsNumber(13_335))),
                 reply
             )),
-            Err(Problem::Edit(EditError::DuplicateRule))
+            Ok(vec![Outcome::AlreadyOn(ids[2])])
         );
         assert_eq!(
             ask(first.storage_handle(), |reply| {
@@ -341,29 +358,124 @@ pub(crate) mod tests {
             saved_rules(&first),
             [RuleId(1), RuleId(2), RuleId(3), RuleId(4), RuleId(5),]
         );
-        let added = ask(first.storage_handle(), |reply| {
-            Command::AddRule(
-                approved(Target::Address(Ipv4Addr::new(203, 0, 113, 8).into())),
-                reply,
-            )
-        })
-        .expect("a saved rule");
-        assert_eq!(added, RuleId(6));
+        let added = RuleId(6);
+        assert_eq!(
+            first.hide(
+                vec![Target::Address(Ipv4Addr::new(203, 0, 113, 8).into())],
+                &[]
+            ),
+            Ok(vec![Outcome::Added(added)])
+        );
         assert_eq!(
             ask(first.storage_handle(), |reply| {
                 Command::RemoveRule(added, reply)
             }),
             Ok(())
         );
-        let reused = ask(first.storage_handle(), |reply| {
-            Command::AddRule(
-                approved(Target::Address(Ipv4Addr::new(203, 0, 113, 9).into())),
-                reply,
-            )
-        })
-        .expect("a saved rule");
-        assert_eq!(reused, RuleId(7));
+        assert_eq!(
+            first.hide(
+                vec![Target::Address(Ipv4Addr::new(203, 0, 113, 9).into())],
+                &[]
+            ),
+            Ok(vec![Outcome::Added(RuleId(7))])
+        );
         assert!(first.stop().is_ok());
+    }
+
+    #[test]
+    fn hiding_keeps_a_rule_already_on_turns_on_one_off_and_adds_the_rest() {
+        const QUIET: Duration = Duration::from_millis(300);
+        let scratch = Scratch::new();
+        let sniffer = sniffer(Ok(folders(&scratch)), TestCapture::opened());
+        let friend = || Target::Address(FRIEND.into());
+        let hosting = || Target::Type(IpType::Hosting);
+        assert_eq!(
+            sniffer.hide(vec![friend()], &[]),
+            Ok(vec![Outcome::Added(RuleId(1))])
+        );
+        assert_eq!(
+            ask(sniffer.storage_handle(), |reply| {
+                Command::TurnRuleOff(RuleId(1), reply)
+            }),
+            Ok(())
+        );
+        assert_eq!(
+            sniffer.hide(vec![hosting(), friend()], &[]),
+            Ok(vec![
+                Outcome::Added(RuleId(2)),
+                Outcome::TurnedOn(RuleId(1))
+            ])
+        );
+        let rules = sniffer.rules().expect("the rules");
+        assert_eq!(
+            rules,
+            [
+                Rule {
+                    id: RuleId(1),
+                    target: friend(),
+                    is_on: true,
+                },
+                Rule {
+                    id: RuleId(2),
+                    target: hosting(),
+                    is_on: true,
+                },
+            ]
+        );
+        loop {
+            let started = Instant::now();
+            sniffer.wait(QUIET);
+            if started.elapsed() >= QUIET {
+                break;
+            }
+        }
+        assert_eq!(
+            sniffer.hide(vec![friend(), hosting()], &[]),
+            Ok(vec![
+                Outcome::AlreadyOn(RuleId(1)),
+                Outcome::AlreadyOn(RuleId(2))
+            ])
+        );
+        let started = Instant::now();
+        sniffer.wait(QUIET);
+        assert!(
+            started.elapsed() >= QUIET,
+            "a rule already on was written again"
+        );
+        assert_eq!(sniffer.rules(), Ok(rules));
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn a_hide_that_fails_partway_changes_no_rule() {
+        let scratch = Scratch::new();
+        let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
+        let friend = || Target::Address(FRIEND.into());
+        let hosting = || Target::Type(IpType::Hosting);
+        let refused = || Target::Address(Ipv4Addr::new(203, 0, 113, 9).into());
+        assert_eq!(
+            first.hide(vec![friend()], &[]),
+            Ok(vec![Outcome::Added(RuleId(1))])
+        );
+        assert_eq!(
+            ask(first.storage_handle(), |reply| {
+                Command::TurnRuleOff(RuleId(1), reply)
+            }),
+            Ok(())
+        );
+        let before = first.rules().expect("the rules");
+        assert!(first.stop().is_ok());
+        assert_eq!(refuse_rule(&folders(&scratch), "203.0.113.9"), Ok(()));
+        let second = sniffer(Ok(folders(&scratch)), TestCapture::opened());
+        assert_eq!(
+            second.hide(vec![friend(), hosting(), refused()], &[]),
+            Err(HideError::Unsaved(Problem::Edit(EditError::DuplicateRule)))
+        );
+        assert_eq!(second.rules().as_ref(), Ok(&before));
+        assert!(second.stop().is_ok());
+        let third = sniffer(Ok(folders(&scratch)), TestCapture::opened());
+        assert_eq!(third.rules(), Ok(before));
+        assert!(third.stop().is_ok());
     }
 
     #[test]
@@ -384,7 +496,7 @@ pub(crate) mod tests {
             classification_source: None,
         };
         let (shown, hidden) = first.storage_handle().read(|stored| {
-            let sorted = stored.rules.book().sort([
+            let sorted = stored.rules.sort([
                 peer(Ipv4Addr::new(192, 0, 2, 1), None),
                 peer(Ipv4Addr::new(81, 2, 69, 160), Some("Example Mobile")),
             ]);
@@ -416,7 +528,7 @@ pub(crate) mod tests {
         let commands = first.storage_handle().commands();
         let (reply, answer) = StorageReply::channel();
         assert!(first.stop().is_ok());
-        commands.has_sent(Command::AddRule(
+        commands.has_sent(Command::Hide(
             approved(Target::Address(FRIEND.into())),
             reply,
         ));
@@ -475,11 +587,10 @@ pub(crate) mod tests {
             Ok(())
         );
         let block = AddressBlock::try_from("2001:4860::/32").expect("an IPv6 block");
-        let id = ask(first.storage_handle(), |reply| {
-            Command::AddRule(approved(Target::Block(block)), reply)
-        })
-        .expect("a saved rule");
-        assert_eq!(id, RuleId(1));
+        assert_eq!(
+            first.hide(vec![Target::Block(block)], &[]),
+            Ok(vec![Outcome::Added(RuleId(1))])
+        );
         assert!(first.stop().is_ok());
         let second = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         let kept = second
@@ -493,7 +604,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|rule| (rule.id, rule.target.clone()))
                 .collect::<Vec<_>>();
-            let sorted = stored.rules.book().sort([Observed {
+            let sorted = stored.rules.sort([Observed {
                 address: IpAddr::V6(FRIEND6),
                 network: None,
                 organization: None,

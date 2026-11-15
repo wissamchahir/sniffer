@@ -83,6 +83,7 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 - The device list is shared with a snapshot whole, so only a device that sends for the first time while a reader holds a snapshot copies the list.
 - Rings in a burst merge into one, so a reader wakes once for many changes.
 - `Handle::stop` asks the thread to stop at once and waits for it; `Handle::finish` drains what was already queued and runs `end`, waiting up to 30 seconds for the thread to end; dropping a `Handle` only asks.
+- A service asked to stop, by `Handle::stop` or a dropped `Handle`, handles no command after it is asked, even one queued before, whichever path of the loop takes its commands.
 - A `finish` that runs past its deadline answers `service::FinishError::StillRunning` with the thread's name, and does not join that thread.
 - A service that panics still runs `end`, and when a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
 - Every worker thread is a `service::Worker`, which names the thread and gives the worker a `Stop`, and dropping it asks the worker to stop and joins it, so a service's workers end before its `finish` returns.
@@ -131,3 +132,5 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 | Downloaded lists, RDAP and DNS answers                         | `%LOCALAPPDATA%\Sniffer\Cache\`         | Yes                |
 
 Where each file lives is in [storage.md](../reference/storage.md).
+
+A hide rule is one module, `crates/engine/src/hiding.rs`: it names a rule's target, approves targets with their confirmations, plans which rules to keep, turn on or add, and sorts a sightings read, while the storage service writes a plan in one SQLite transaction.

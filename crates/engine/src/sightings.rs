@@ -5,9 +5,10 @@ use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
 use crate::devices::{Device, Devices};
+use crate::hiding::{Rule, RuleBook};
 use crate::lists::Lists;
+use crate::lists::Observed;
 use crate::lists::details::Located;
-use crate::lists::hiding::{Observed, Rule, RuleBook};
 use crate::lists::ip_types::Classification;
 use crate::location::{Country, NetworkName, Place};
 use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname};
@@ -83,9 +84,7 @@ pub struct Sightings {
 impl Sniffer {
     #[must_use]
     pub fn sightings(&self) -> Sightings {
-        let book = self
-            .storage_handle()
-            .read(|stored| stored.rules.book().clone());
+        let book = self.storage_handle().read(|stored| stored.rules.clone());
         let (peers, devices) = self
             .capture_handle()
             .read(|capturing| (capturing.peers().clone(), capturing.devices().clone()));
@@ -338,8 +337,8 @@ mod tests {
     use super::{classification_source, located, organization_of, sourced_maps};
     use crate::connectivity::Link;
     use crate::lists::Lists;
+    use crate::lists::Observed;
     use crate::lists::details::{Located, holding_at};
-    use crate::lists::hiding::Observed;
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::Place;
     use crate::lookups::{

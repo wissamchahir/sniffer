@@ -491,7 +491,6 @@ let choice = sniffer.choice();                     // the remembered adapter Cho
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `storage::PeerNotes`      | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                                                                                                 |
 | `storage::Stamped`        | `text`                                                                                                                                                                                                                                                                                                                                                       |
-| `storage::RuleKind`       | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                                                                                                        |
 | `storage::Problem`        | `NoFolders(FolderError)`, Windows named no AppData folder or a cache file had no name; `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(ProblemFailure)`; `Stopped`; the app words it in `wording::storage_problem` |
 | `storage::ProblemFailure` | `Database(Message)`, a SQLite failure; `Unreadable`, a file SQLite can't read; `File(FileFailure)`, a file error's kind and its `reason()`; `Foreign(String)`, another program's file; or `Refused(Message)`, an edit the storage refused                                                                                                                    |
 | `storage::EditError`      | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, `TooLong { kind, longest }`, `RuleNotReturned`, a stored rule SQLite didn't hand back, or `Failed(Message)` for a storage failure; the app words it in `wording::edit_error`                                                                                                                    |
@@ -508,12 +507,12 @@ Every edit is saved the moment it is made.
 | `Sniffer::history(Query)`                                 | the same history while the other services run      |
 | `Sniffer::notes(peer)`                                    | the same label, note and lists                     |
 | `Sniffer::rules()`                                        | the saved rules, or the `Problem`                  |
-| `Sniffer::add_rule(Approved)`                             | the saved rule's number, or the `Problem`          |
-| `Sniffer::turn_rule_on(RuleId)` / `turn_rule_off(RuleId)` | `Ok(())`, or the `Problem`                         |
+| `Sniffer::hide(targets, confirmations)`                   | each rule's `hiding::Outcome`, or a `HideError`    |
+| `Sniffer::turn_rule_off(RuleId)`                          | `Ok(())`, or the `Problem`                         |
 | `Sniffer::remove_rule(RuleId)`                            | `Ok(())`, or the `Problem`                         |
 
 `storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`, `ChooseDevice(DeviceChoice)`; and `LineTarget(IpAddr)`.
-A rule is added, switched or removed only through `Sniffer::add_rule`, `turn_rule_on`, `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
+A rule is added or turned on only through `Sniffer::hide`, and turned off or removed only through `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
 
 ```rust
 use sniffer_engine::storage::{Edit, Query};
@@ -758,26 +757,36 @@ Rules are kept in `Sniffer.sqlite` through `Sniffer::rules()`, saved the moment 
 `Sniffer::rules()` refuses with the notebook's `Problem` when the notebook didn't open, so a window can't read an empty rule list as no rules.
 A saved rule Sniffer can't read is skipped and counted with the notebook's other bad rows.
 Each rule keeps its number for life, a number is never reused, and a rule keeps whether it is on.
-`storage::RuleKey` parses and prints a rule's kind and pattern, so the command line, the saved row and the shown line share one grammar.
+`hiding::Target` parses and prints a rule's kind and pattern, through `Target::parse(kind, text)`, `Target::from_entry` and `entry` for `kind:pattern`, and `Display`, so the command line, the saved row and the shown line share one grammar.
+
+`Sniffer::hide(targets, confirmations)` is the one way to hide, and `crates/engine/src/hiding.rs` owns all of it.
+It refuses a confirmation of no given target, then each target in turn that would hide a Game server network without its own confirmation, then a confirmation of a target that warns of nothing.
+An approved target keeps its rule when that rule is on, turns it on when it is off, and adds a rule otherwise, and the storage service writes the whole plan in one SQLite transaction and publishes it once, so a failure partway changes no rule.
+A plan that only keeps rules writes nothing and publishes nothing.
 
 ```rust
-use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
+use sniffer_engine::hiding::{HideError, Refusal, Target};
 
-let locations = sniffer.lists(|lists| lists.locations());
-match RuleBook::propose(Target::Block(block), &locations) {
-    Proposal::Clear(approved) => { sniffer.add_rule(approved)?; }
-    Proposal::Warn(warned) => { /* say a Game server network carries relays and players; then */ sniffer.add_rule(warned.confirm())?; }
+match sniffer.hide(vec![Target::Block(block)], &confirmations) {
+    Ok(outcomes) => { /* AlreadyOn, TurnedOn or Added, each with the rule's number */ }
+    Err(HideError::Refused(Refusal::Unconfirmed { target, networks })) => { /* say a Game server network carries relays and players, and ask for target among the confirmations */ }
+    Err(HideError::Refused(Refusal::Stray(target))) => { /* a confirmation that confirms no rule that warns */ }
+    Err(HideError::Unsaved(problem)) => { /* the notebook's Problem; no rule changed */ }
 }
 let rules = sniffer.rules()?;              // Vec<hiding::Rule>
 let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 ```
 
-| Type               | Values                                                                                                                 |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)` |
-| `hiding::Rule`     | `id: RuleId`, `target`, `is_on`                                                                                        |
-| `hiding::RuleBook` | `propose(target, locations)`; the storage service owns the one instance that sorts a sightings read                    |
-| `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`, `classification_source`                                |
+| Type                | Values                                                                                                                 |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `hiding::Target`    | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)` |
+| `hiding::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                  |
+| `hiding::Rule`      | `id: RuleId`, `target`, `is_on`                                                                                        |
+| `hiding::RuleBook`  | the storage service owns the one instance that sorts a sightings read                                                  |
+| `hiding::Outcome`   | `AlreadyOn(RuleId)`, `TurnedOn(RuleId)` or `Added(RuleId)`                                                             |
+| `hiding::Refusal`   | `Unconfirmed { target, networks }`, with the `CompanyNetwork`s it would hide, or `Stray(target)`                       |
+| `hiding::HideError` | `Refused(Refusal)`, or `Unsaved(Problem)`                                                                              |
+| `lists::Observed`   | `address: IpAddr`, `network`, `organization`, `classification`, `classification_source`                                |
 
 ## One read of a peer
 
