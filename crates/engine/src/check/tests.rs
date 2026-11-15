@@ -628,6 +628,8 @@ fn row(
         hostname: None,
         hostname_source: None,
         label: None,
+        note: None,
+        seen_before: None,
         hidden_by,
         session: None,
         process: None,

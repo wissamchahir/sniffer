@@ -40,6 +40,7 @@ pub enum Command {
     TurnRuleOff(RuleId, StorageReply<()>),
     RemoveRule(RuleId, StorageReply<()>),
     History(Query, StorageReply<Vec<PeerHistory>>),
+    SessionsBefore(IpAddr, StorageReply<u64>),
 }
 
 pub enum Event {
@@ -151,6 +152,15 @@ impl Storage {
                 .into_iter()
                 .collect(),
         })
+    }
+
+    fn sessions_before(&self, peer: IpAddr) -> Result<u64, Problem> {
+        let database = self.history.as_ref().map_err(Clone::clone)?;
+        Ok(history::sessions_before(
+            database,
+            peer,
+            self.recorder.current_number(),
+        )?)
     }
 
     pub(super) fn hear(&mut self, feed: &Feed, now: Moment) -> Option<Health> {
@@ -350,6 +360,7 @@ impl Service for StorageService {
                 self.report(&self.storage.health());
                 reply.send(found);
             }
+            Command::SessionsBefore(peer, reply) => reply.send(self.storage.sessions_before(peer)),
         }
     }
 

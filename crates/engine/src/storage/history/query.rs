@@ -137,6 +137,25 @@ pub(crate) fn everyone(
     )
 }
 
+pub(crate) fn sessions_before(
+    history: &Database,
+    peer: IpAddr,
+    current: Option<SniffNumber>,
+) -> Result<u64, DatabaseError> {
+    let text = peer.to_string();
+    let current = current.map_or(Value::Null, |number| Value::Integer(number.value()));
+    let mut count = 0;
+    history
+        .prepare(
+            "SELECT count(DISTINCT sniff) FROM joins WHERE address = ?1 AND (?2 IS NULL OR sniff != ?2)",
+        )?
+        .rows(&[Value::Text(&text), current], |row| {
+            count = counted(row.required_integer(0)?)?;
+            Ok(())
+        })?;
+    Ok(count)
+}
+
 struct Summary {
     address: IpAddr,
     first_seen: SystemTime,

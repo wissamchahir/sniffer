@@ -29,6 +29,12 @@ Without the ARM64 target, Rust stops on every crate with "can't find crate for `
 `Cargo.lock` is committed, so `--locked` builds the same versions every time, and the release profile sets `lto = "fat"` with `codegen-units = 1`.
 On 2026-11-15, with rustc 1.100.0 and the generated bindings, `sniffer.exe` measured 12,949,504 bytes for x64 and 12,584,960 bytes for ARM64, and one clean build took 78.6 seconds for x64 and 82.1 seconds for ARM64, against 99.8 and 103.6 seconds with the `windows` crate the same night.
 
+`.cargo/config.toml` sets `-C target-feature=+crt-static` for both Windows targets, so `sniffer.exe` links the C runtime in and needs no Visual C++ Redistributable.
+Without it the exe imports `VCRUNTIME140.dll`, which Windows doesn't ship, and six `api-ms-win-crt-*.dll` forwarders to the Universal CRT that Windows does.
+On 2026-11-16, with rustc 1.100.0 for x64, `dumpbin /dependents` listed those seven without the flag and none with it, and the exe grew from 15,840,768 to 15,945,728 bytes, 0.66% more.
+A WinUI 3 app outside an MSIX package needs the Visual C++ Redistributable itself, as [Microsoft's deployment guide](https://learn.microsoft.com/windows/apps/windows-app-sdk/deploy-unpackaged-apps#prerequisites) lists, so the flag keeps Sniffer's exe independent of it.
+[`/MD`, `/MT`](https://learn.microsoft.com/cpp/build/reference/md-mt-ld-use-run-time-library) describes the two linkings.
+
 `cargo build --profile profiling --target x86_64-pc-windows-msvc` builds the same optimized code with full debug information, no stripping and no LTO, for a profiler or a benchmark, into `target\x86_64-pc-windows-msvc\profiling\sniffer.exe`.
 That profile inherits `release`, so a change to the shipped settings reaches it too, and [Cargo's profiles](https://doc.rust-lang.org/cargo/reference/profiles.html) has the settings themselves.
 
@@ -86,6 +92,7 @@ Without `SNIFFER_SIGN_CERTIFICATE`, the step prints that Sniffer is not signed a
 | <https://crates.io/crates/etherparse>      | Reading Ethernet, IPv4 and UDP headers                       |
 | <https://crates.io/crates/maxminddb>       | Reading the GeoIP `.mmdb` files, and mapping the city file   |
 | <https://crates.io/crates/flate2>          | Unpacking downloaded lists, with its zlib-rs backend         |
+| <https://crates.io/crates/memchr>          | Finding where a field ends in the CSV lists                  |
 | <https://crates.io/crates/windows-core>    | The types the Windows bindings use, on Windows only          |
 | <https://crates.io/crates/windows-bindgen> | Writing the Windows bindings, in their test and example only |
 | <https://crates.io/crates/proptest>        | Property tests of the parsers, in the tests only             |

@@ -275,6 +275,7 @@ dependencies = [
  "flate2",
  "ipnetwork",
  "maxminddb",
+ "memchr",
  "proptest",
  "sniffer-bindings",
 ]

@@ -534,6 +534,12 @@ impl Sniffer {
         ask(&self.storage, |reply| StorageCommand::History(query, reply))
     }
 
+    pub fn sessions_before(&self, peer: IpAddr) -> Result<u64, Problem> {
+        ask(&self.storage, |reply| {
+            StorageCommand::SessionsBefore(peer, reply)
+        })
+    }
+
     pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
         self.storage.read(|stored| stored.notes(peer))
     }

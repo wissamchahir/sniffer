@@ -1400,7 +1400,9 @@ mod tests {
         );
         assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
         assert!(
-            watched.output.contains("Google  Unmeasured  Unknown\n"),
+            watched
+                .output
+                .contains("Google  Never              Unmeasured  Unknown\n"),
             "{}",
             watched.output
         );
@@ -1575,6 +1577,44 @@ mod tests {
             .expect("a Time stayed line");
         assert!(stayed.contains("10 seconds"), "{stayed}");
         assert!(stayed.contains("30 seconds"), "{stayed}");
+    }
+
+    #[test]
+    fn watch_shows_a_returning_peers_seen_before_and_note_on_its_row() {
+        let scratch = Scratch::new();
+        let peer = "74.125.250.129";
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+        let event = |seconds: u64| {
+            CaptureEvent::Datagram(Datagram {
+                bytes: 48,
+                time: base + Duration::from_secs(seconds),
+                ..Datagram::sample(peer.parse().expect("an address"))
+            })
+        };
+        let first = run_on(&scratch, &["watch", "--for", "1"], vec![event(0)]);
+        assert_eq!(first.code, 0, "{}{}", first.output, first.errors);
+        let noted = run(
+            &scratch,
+            &["note", "--peer", peer, "--text", "modder from Tuesday"],
+        );
+        assert_eq!(noted.code, 0, "{}", noted.errors);
+        let second = run_on(&scratch, &["watch", "--for", "1"], vec![event(120)]);
+        assert_eq!(second.code, 0, "{}{}", second.output, second.errors);
+        let header = second
+            .output
+            .lines()
+            .find(|line| line.contains("Seen before"))
+            .expect("a Seen before header");
+        assert!(header.contains("Note"), "{header}");
+        assert!(
+            second.output.lines().any(|line| {
+                line.contains(peer)
+                    && line.contains("1 time")
+                    && line.contains("modder from Tuesday")
+            }),
+            "{}",
+            second.output
+        );
     }
 
     #[test]
@@ -1756,8 +1796,8 @@ mod tests {
         assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
         assert!(watched.output.contains("\n2 peers\n"), "{}", watched.output);
         for line in [
-            "  Type                   Owner     Organization  Label   Session     Stayed\n",
-            "  Unknown (provisional)  Unlisted  Unknown       Google  Unmeasured  Unknown\n",
+            "  Type                   Owner     Organization  Label   Seen before  Note  Session     Stayed\n",
+            "  Unknown (provisional)  Unlisted  Unknown       Google  Never              Unmeasured  Unknown\n",
             "1 hidden\n",
             "198.51.100.7     Local, IANA, hidden by rule 1: address 198.51.100.7\n",
         ] {

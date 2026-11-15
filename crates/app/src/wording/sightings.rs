@@ -5,9 +5,9 @@ use sniffer_engine::source::Sourced;
 
 use crate::command::SAVE_FLAG;
 
-use super::general::{counted, shown, source};
+use super::general::{UNKNOWN, counted, shown, source};
 
-pub(crate) const SIGHTINGS_HEADINGS: [&str; 16] = [
+pub(crate) const SIGHTINGS_HEADINGS: [&str; 18] = [
     "Country",
     "City",
     "Address",
@@ -22,6 +22,8 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 16] = [
     "Owner",
     "Organization",
     "Label",
+    "Seen before",
+    "Note",
     "Session",
     "Stayed",
 ];
@@ -41,6 +43,7 @@ pub(crate) const PEER_DETAIL_LABELS: [&str; 6] = [
 pub(crate) const LOOKUPS_HEADING: &str = "Lookups";
 pub(crate) const UNMEASURED: &str = "Unmeasured";
 pub(crate) const NEW_SESSION: &str = "New";
+pub(crate) const NEVER: &str = "Never";
 
 pub(crate) fn device(address: impl Display, maker: Option<&Sourced<String>>) -> String {
     match maker {
@@ -72,6 +75,14 @@ pub(crate) fn rejoins(rejoins: u32) -> String {
     }
 }
 
+pub(crate) fn seen_before(count: Option<u64>) -> String {
+    match count {
+        None => UNKNOWN.to_owned(),
+        Some(0) => NEVER.to_owned(),
+        Some(count) => counted(count, "time", "times"),
+    }
+}
+
 pub(crate) fn not_a_table_file(path: &str) -> String {
     format!("{SAVE_FLAG} takes a .csv or .json file, not {path}.")
 }
@@ -88,4 +99,17 @@ pub(crate) fn rate_factor(factors: Factors) -> Option<String> {
         })
         .collect();
     (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::seen_before;
+
+    #[test]
+    fn words_a_peer_seen_before_this_session_and_one_never_seen() {
+        assert_eq!(seen_before(None), "Unknown");
+        assert_eq!(seen_before(Some(0)), "Never");
+        assert_eq!(seen_before(Some(1)), "1 time");
+        assert_eq!(seen_before(Some(4)), "4 times");
+    }
 }

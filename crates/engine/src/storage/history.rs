@@ -20,7 +20,7 @@ mod table;
 use self::query::{JoinNumber, SniffNumber};
 use self::table::write_run;
 pub use query::{PeerHistory, StoredJoin};
-pub(crate) use query::{everyone, peer};
+pub(crate) use query::{everyone, peer, sessions_before};
 pub use seen::SeenCounts;
 #[cfg(test)]
 use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6};
@@ -224,6 +224,13 @@ impl HistoryRecorder {
         &self.health
     }
 
+    pub(crate) fn current_number(&self) -> Option<SniffNumber> {
+        match self.pending.last() {
+            Some(Pending::Open(run)) => run.number,
+            Some(Pending::Closed(_)) | None => None,
+        }
+    }
+
     pub(crate) fn due(&self) -> Option<Instant> {
         self.health.due()
     }
@@ -381,7 +388,8 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{
-        Health, HistoryRecorder, SAVE_INTERVAL, SeenCounts, SniffNumber, StoredJoin, everyone, peer,
+        Health, HistoryRecorder, SAVE_INTERVAL, SeenCounts, SniffNumber, StoredJoin, everyone,
+        peer, sessions_before,
     };
     use crate::analysis::Spread;
     use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
@@ -613,6 +621,27 @@ pub(crate) mod tests {
                 all_time: 1,
             }
         );
+    }
+
+    #[test]
+    fn counts_only_the_sessions_before_the_current_run() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        let peer: IpAddr = FRIEND.into();
+        saved_session(&mut recorder, &history, &clock, &run, peer, wall(1));
+        let mut current = HistoryRecorder::default();
+        saved_session(&mut current, &history, &clock, &run, peer, wall(2));
+        assert_eq!(current.current_number(), Some(SniffNumber::of(2)));
+        assert_eq!(
+            sessions_before(&history, peer, current.current_number()),
+            Ok(1)
+        );
+        assert_eq!(sessions_before(&history, peer, None), Ok(2));
     }
 
     #[test]

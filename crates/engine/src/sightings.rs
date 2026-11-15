@@ -66,6 +66,8 @@ pub struct Sighting {
     pub hostname: Option<ResolvedHostname>,
     pub hostname_source: Option<Source>,
     pub label: Option<String>,
+    pub note: Option<String>,
+    pub seen_before: Option<u64>,
     pub hidden_by: Option<Rule>,
     pub session: Option<SessionSighting>,
     pub process: Option<ProcessName>,
@@ -117,7 +119,7 @@ impl Sniffer {
                 .get(peer.address)
                 .map_or_else(Vec::new, |found| found.remote_ports.all().collect());
         }
-        let (labels, problems) = self.labels(addresses);
+        let (labels, notes, problems) = self.labels_and_notes(addresses);
         let session = self.sessions(addresses);
         let (shown, hidden): (Vec<Observed>, Vec<(Observed, &Rule)>) = match book {
             Some(book) => {
@@ -174,6 +176,8 @@ impl Sniffer {
                     hostname: hostname.map(|hostname| hostname.value.clone()),
                     hostname_source: hostname.map(|hostname| hostname.source),
                     label: labels.get(&address).cloned(),
+                    note: notes.get(&address).cloned(),
+                    seen_before: None,
                     hidden_by: hidden_by.cloned(),
                     session: session
                         .as_ref()
@@ -224,13 +228,27 @@ impl Sniffer {
         })
     }
 
-    fn labels(&self, addresses: &[IpAddr]) -> (HashMap<IpAddr, String>, Vec<Problem>) {
+    fn labels_and_notes(
+        &self,
+        addresses: &[IpAddr],
+    ) -> (
+        HashMap<IpAddr, String>,
+        HashMap<IpAddr, String>,
+        Vec<Problem>,
+    ) {
         self.storage_handle().read(|stored| {
             let labels: HashMap<IpAddr, String> = addresses
                 .iter()
                 .filter_map(|address| {
                     let label = stored.label(*address)?;
                     Some((*address, label.text.clone()))
+                })
+                .collect();
+            let notes: HashMap<IpAddr, String> = addresses
+                .iter()
+                .filter_map(|address| {
+                    let note = stored.note(*address)?;
+                    Some((*address, note.text.clone()))
                 })
                 .collect();
             let problems: Vec<Problem> = stored
@@ -240,7 +258,7 @@ impl Sniffer {
                 .chain(&stored.warnings)
                 .cloned()
                 .collect();
-            (labels, problems)
+            (labels, notes, problems)
         })
     }
 

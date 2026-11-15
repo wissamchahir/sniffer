@@ -182,9 +182,9 @@ Capturing, run 1, kernel drops 0
 Watching A4:FC:77:01:02:03, Sony Interactive Entertainment Inc.
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
-Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Rate factor               Last packet   Type                      Owner     Organization      Label  Session     Stayed
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, ipverse AS15169  Unlisted  Google LLC               Unmeasured  Unknown
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Cloudflare       Unlisted  Cloudflare, Inc.         Unmeasured  Unknown
+Country  City                       Address         Network                     Sent               Sent rate              Received            Received rate           Rate factor               Last packet   Type                      Owner     Organization      Label  Seen before  Note  Session     Stayed
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, ipverse AS15169  Unlisted  Google LLC               Never              Unmeasured  Unknown
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Cloudflare       Unlisted  Cloudflare, Inc.         Never              Unmeasured  Unknown
 ```
 
 | Line      | Shows                                                                                                                                                                         |
@@ -198,7 +198,9 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | Peers     | How many, with the packets and distinct addresses from before your console sent to them, those left out past 20000 peers, and those left out because another device sent them |
 | Watching  | The chosen device and its maker, once `sniffer choose --device` names one, and the process `--process` names                                                                 |
 | Devices   | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                                                         |
-| Table     | Each shown peer in the order it first appeared, with its city, its rate factor, its IP type, its owner, its RDAP organization or block name, and your label                                               |
+| Table     | Each shown peer in the order it first appeared, with its city, its rate factor, its IP type, its owner, its RDAP organization or block name, your label, the sessions it was seen in before this one, and your note                                               |
+| Seen before | How many earlier sessions in `History.sqlite` the peer appeared in, `Never` for a peer in no earlier session, or `Unknown` when history can't be read                                                       |
+| Note      | Your note for the peer, from `sniffer note --peer`, or an empty cell without one                                                                                              |
 | Stayed    | How long the peer stayed this session, summed over its stays, with time away left out, or `Unknown` without `--numbers`                                                       |
 | Process   | On this PC's own traffic, the program that owns the port the peer's latest packet used, a column shown only once one peer has one                                             |
 
@@ -217,6 +219,9 @@ Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no ma
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin`, `Unconfirmed, left`, `Service, active` or `Relay, active`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
 With `--numbers REPORT`, the `Stayed` column adds the time the peer stayed this session, summed over its stays, so time away is left out; without a report it says `Unknown`.
+The `Seen before` column counts the sessions in `History.sqlite` before the one being captured, read once when the peer first appears, so it does not change when the current session saves.
+A peer in no earlier session says `Never`, and `Unknown` means history could not be read.
+The `Note` column shows the note `sniffer note` saved for the peer, the same text `sniffer peer` prints after `Note:`, and stays empty without one.
 Peers a kept hide rule hides stay out of the table, and `watch` prints how many they are and names each one's rule under it, as `types` does.
 
 Under the frame, `watch` adds a `Lookups` block with each peer's organization and hostname once RDAP and reverse DNS answer.

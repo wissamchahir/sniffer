@@ -198,6 +198,8 @@ fn header(layout: SightingsLayout) -> Vec<String> {
         owner,
         organization,
         label,
+        seen_before,
+        note,
         session,
         stayed,
     ] = wording::SIGHTINGS_HEADINGS;
@@ -215,7 +217,7 @@ fn header(layout: SightingsLayout) -> Vec<String> {
     }
     header.push(last_packet);
     if is_watch {
-        header.extend([kind, owner, organization, label]);
+        header.extend([kind, owner, organization, label, seen_before, note]);
     }
     header.push(session);
     if is_watch {
@@ -280,6 +282,13 @@ fn row(
         cells.push(
             sighting
                 .label
+                .as_deref()
+                .map_or_else(String::new, wording::shown),
+        );
+        cells.push(wording::seen_before(sighting.seen_before));
+        cells.push(
+            sighting
+                .note
                 .as_deref()
                 .map_or_else(String::new, wording::shown),
         );
@@ -497,6 +506,8 @@ mod tests {
             hostname: Some(ResolvedHostname::Verified("dns.google".to_owned())),
             hostname_source: Some(source),
             label: None,
+            note: None,
+            seen_before: None,
             hidden_by: None,
             session: None,
             process: None,

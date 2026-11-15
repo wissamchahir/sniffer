@@ -643,6 +643,7 @@ Every edit is saved the moment it is made.
 | `StorageOnly::history(Query)`                             | every peer, or one, with its joins and seen counts |
 | `StorageOnly::notes(peer)`                                | one peer's label, note and lists                   |
 | `Sniffer::history(Query)`                                 | the same history while the other services run      |
+| `Sniffer::sessions_before(peer)`                          | how many sessions it appeared in before this run, or the `Problem` |
 | `Sniffer::notes(peer)`                                    | the same label, note and lists                     |
 | `Sniffer::rules()`                                        | the saved rules, or the `Problem`                  |
 | `Sniffer::hide(targets, confirmations)`                   | each rule's `hiding::Outcome`, or a `HideError`    |
@@ -957,11 +958,11 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 
 ## One read of a peer
 
-`Sniffer::sightings()` reads the capture, lookups, lists and session once each, reads storage for the rules and then for the labels, and joins the snapshots into one `sightings::Sightings`.
+`Sniffer::sightings()` reads the capture, lookups, lists and session once each, reads storage for the rules and then for the labels and notes, and joins the snapshots into one `sightings::Sightings`.
 From the capture it keeps the peer table and the devices of that one read, shared and not copied, so every row's traffic comes from the same snapshot.
 The rules it sorts by come from the storage service's published notebook, so no caller builds a rule book.
 `Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
-`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates`, `remote_ports`, `local_ports`, `received_gaps` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `is_tunnel`, true for a 6to4 or Teredo address by the IANA IPv6 special registry, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>`, `session: Option<SessionSighting>`, the live kind, state, rejoins and times, and `process: Option<ProcessName>`, the program behind the peer on this PC's own traffic.
+`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates`, `remote_ports`, `local_ports`, `received_gaps` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `is_tunnel`, true for a 6to4 or Teredo address by the IANA IPv6 special registry, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `note`, `seen_before: Option<u64>`, the sessions it appeared in before this run, `hidden_by: Option<Rule>`, `session: Option<SessionSighting>`, the live kind, state, rejoins and times, and `process: Option<ProcessName>`, the program behind the peer on this PC's own traffic.
 Each of `country`, `place`, `network`, `classification`, `organization` and `hostname` has a `*_source: Option<Source>` beside it, and `DeviceSighting.maker` is an `Option<Sourced<String>>`.
 `DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
 `Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.
@@ -1015,7 +1016,8 @@ for alert in sniffer.alerts(&sightings) {
 `arp_warnings` holds the ARP warnings this `Watcher` has not handed over yet, so each one reaches a view once, and the revision moves when one arrives.
 `alerts` holds the `alerts::Alert`s that `Sniffer::alerts` answered for this look, which are the ones that happened since the last look, so each reaches a view once, and the revision moves when one arrives even when nothing else on the screen changed.
 Each view carries a `watch::Revision`, which moves exactly when what the view shows changes, so a front end renders a view only when its revision moved since the one it last showed.
-The revision compares what the watch shows, not the state behind it: kernel drops but not the packets the kernel received, the line's delay in whole milliseconds and its jitter in tenths of one, `line::tenths_of_a_millisecond`, its sent count only once an echo was lost, a hidden peer's address, type and rule but not its traffic, and each rate at the view's `now`.
+The revision compares what the watch shows, not the state behind it: kernel drops but not the packets the kernel received, the line's delay in whole milliseconds and its jitter in tenths of one, `line::tenths_of_a_millisecond`, its sent count only once an echo was lost, a hidden peer's address, type and rule but not its traffic, a peer's note and seen-before count, and each rate at the view's `now`.
+`Watcher` reads `Sniffer::sessions_before` once for each address the first time a view shows it, and fills the row's `seen_before`, so the count stays at the sessions before this run while the current run saves.
 A peer's last packet is a time, so `now` moving on alone, which changes only how long ago it reads, keeps the revision; until Npcap is ready, only Npcap's state, the watched device and the recording count, as nothing else shows.
 Each `Watcher` counts its own revisions, so two front ends that watch at once each keep their own.
 
