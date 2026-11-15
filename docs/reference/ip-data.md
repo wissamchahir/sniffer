@@ -98,6 +98,8 @@ Oracle's [page on its address ranges](https://docs.oracle.com/en-us/iaas/Content
 | Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer, retried after a failure, then kept 24 hours, Sniffer's choice   |
 | Each network                 | Reverse DNS                                  | Once per peer, retried after a failure, then kept as long as its record allows |
 
+Sniffer also matches the mobile networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
+
 ### Satellite
 
 | Owner    | Source                                                 | Refreshed               |
