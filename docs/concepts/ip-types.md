@@ -14,14 +14,17 @@ The lists behind each type are in [ip-data.md](../reference/ip-data.md).
 | 5     | Satellite   | A satellite internet connection                              |
 | 6     | Hosting     | A cloud or hosting company's server, on its list or network  |
 | 7     | Mobile      | A phone or router on a mobile carrier                        |
-| 8     | Hosting     | A network registered to a hosting company                    |
-| 9     | Education   | A network registered to a university or research network     |
-| 10    | ISP         | A home or office internet connection                         |
-| 11    | Unknown     | None of the above                                            |
+| 8     | Education   | A research network on the Education table below              |
+| 9     | ISP         | A home or office network on the ISP table below              |
+| 10    | Hosting     | A network registered to a hosting company                    |
+| 11    | Education   | A network registered to a university or research network     |
+| 12    | ISP         | A home or office internet connection                         |
+| 13    | Unknown     | None of the above                                            |
 
 Game server and Satellite come before Hosting, because several game and satellite networks are also listed as hosting.
 Relay comes before Hosting, because relay exits sit on cloud networks whose published lists cover them too.
 Mobile comes before registered hosting networks, because those lists wrongly count some mobile carriers as hosting.
+The Education and ISP tables come before registered hosting networks too, because ipverse files some research and home networks, like JANET and three of Comcast's, as hosting.
 Education comes before ISP, because APNIC counts users on university networks too, like 2,726 on MIT's AS3 in its report of 2026-11-13.
 
 ## Rules
@@ -213,7 +216,17 @@ Until APNIC's counts are downloaded, no network counts as hosting this way.
 
 ### Education
 
-ipverse lists the network as `education_research`, as it does MIT's AS3 and 7,061 networks in all on 2026-11-15.
+The network is one of these research networks, or ipverse lists it as `education_research`, as it does MIT's AS3 and 7,061 networks in all on 2026-11-15.
+
+| Company | Networks |
+| ------- | -------- |
+| Jisc    | AS786    |
+| SURF    | AS1103   |
+
+ipverse filed both as `hosting` on 2026-11-15, and both serve under 1% of their country's users in APNIC's counts, so without this table they read Hosting.
+JANET's AS786 is held by Jisc Services Limited in [RIPE's record](https://rdap.db.ripe.net/autnum/786), and [Jisc](https://www.jisc.ac.uk/janet) says "The Janet Network is the UK's national research and education network".
+SURFnet's AS1103 is held by SURF B.V. in [RIPE's record](https://rdap.db.ripe.net/autnum/1103), and [SURF](https://www.surf.nl/en) says "This is how we innovate IT in education and research".
+Both were read on 2026-11-15.
 AS11830 and AS200702 never read Education, since their registry records, checked on 2026-11-15, name no school.
 The [LACNIC record](https://rdap.lacnic.net/rdap/autnum/11830) of AS11830 names "Instituto Costarricense de Electricidad y Telecom.", a national telecom.
 The [RIPE record](https://rdap.db.ripe.net/autnum/200702) of AS200702 names "Kazakov Viktor Aleksandrovich", a person.
@@ -222,7 +235,16 @@ No cap on a network's share of users applies here, since no measured number exis
 
 ### ISP
 
-APNIC counts users on the network in any country, or APNIC doesn't list it and ipverse calls it `isp`.
+The network is one of these, or APNIC counts users on it in any country, or APNIC doesn't list it and ipverse calls it `isp`.
+
+| Company | Networks                  |
+| ------- | ------------------------- |
+| Comcast | AS33654, AS33655, AS33656 |
+
+ipverse filed all three as `hosting` on 2026-11-15, while it files Comcast's other networks, like AS7922, as `isp`, and APNIC doesn't list them, so without this table they read Hosting.
+Each one's [ARIN record](https://rdap.arin.net/registry/autnum/33654) names Comcast Cable Communications, LLC, and each announces only IPv6 blocks inside `2001:558::/29`, which [ARIN](https://rdap.arin.net/registry/ip/2001:559:24d::) lists as COMCAST6NET.
+[Comcast](https://corporate.comcast.com/company/connectivity-platforms) says "Xfinity is the largest Internet provider in the U.S." and sells broadband to businesses through Comcast Business.
+All were read on 2026-11-15.
 
 ### Unknown
 

@@ -3,10 +3,10 @@ use std::net::IpAddr;
 use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
 use super::index::{Category, Share};
 use super::names::{
-    FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS, HOSTING_NETWORKS,
-    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, MOBILE_NETWORKS, NON_EDUCATION_NETWORKS,
-    NON_SATELLITE_NETWORKS, SATELLITE_NETWORKS, VPN_NETWORKS, has_a_mobile_network,
-    is_a_fixed_line_name, is_a_mobile_line_name,
+    EDUCATION_NETWORKS, FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS,
+    HOSTING_NETWORKS, HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, ISP_NETWORKS, MOBILE_NETWORKS,
+    NON_EDUCATION_NETWORKS, NON_SATELLITE_NETWORKS, SATELLITE_NETWORKS, VPN_NETWORKS,
+    has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
 };
 use super::refresh::Index;
 use super::{Lists, Shelved};
@@ -85,7 +85,7 @@ struct Precedence {
     check: Check,
 }
 
-const PRECEDENCE: [Precedence; 15] = [
+const PRECEDENCE: [Precedence; 17] = [
     Precedence {
         ip_type: IpType::Local,
         check: Check::Local,
@@ -133,6 +133,14 @@ const PRECEDENCE: [Precedence; 15] = [
     Precedence {
         ip_type: IpType::Mobile,
         check: Check::Mobile,
+    },
+    Precedence {
+        ip_type: IpType::Education,
+        check: Check::Company(&EDUCATION_NETWORKS),
+    },
+    Precedence {
+        ip_type: IpType::Isp,
+        check: Check::Company(&ISP_NETWORKS),
     },
     Precedence {
         ip_type: IpType::Hosting,
@@ -1286,6 +1294,83 @@ mod tests {
                 lists.classify_on(address, Some(network), &unanswered),
                 known(IpType::Mobile, Matched::Company { name, network }),
                 "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_research_networks_ipverse_files_as_hosting_as_education() {
+        const IPVERSE_ROWS: &str = r#"[{"asn":786,"metadata":{"handle":"JANET","description":"Jisc Services Limited","category":"hosting"}},{"asn":1103,"metadata":{"handle":"SURFNET-NL","description":"SURF B.V.","category":"hosting"}}]"#;
+        const APNIC_ROWS: &str = r#"#Rank,AS,"AS Name",CC,"Users (est.)","% of Country","% of Internet","Samples"
+1779,"AS786","JANET - Jisc Services Limited","GB",156715,0.24,0.0038,65413
+2616,"AS1103","SURFNET-NL - SURF B.V.","NL",86767,0.53,0.0021,53770
+"#;
+        const ANNOUNCED_ON_RIPESTAT: [(&str, AsNumber, Ipv4Addr); 2] = [
+            ("Jisc", AsNumber(786), Ipv4Addr::new(152, 78, 0, 0)),
+            ("SURF", AsNumber(1_103), Ipv4Addr::new(145, 117, 0, 0)),
+        ];
+        let lists = shelves(
+            vec![
+                (
+                    "ipverse",
+                    Index::Categories(
+                        categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real rows"),
+                    ),
+                ),
+                (
+                    "apnic",
+                    Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real rows")),
+                ),
+            ],
+            &[],
+        );
+        for (name, network, address) in ANNOUNCED_ON_RIPESTAT {
+            assert_eq!(
+                lists.classify_on(address, Some(network), &SILENT),
+                known(IpType::Education, Matched::Company { name, network }),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_comcast_networks_ipverse_files_as_hosting_as_isp() {
+        const IPVERSE_ROWS: &str = r#"[{"asn":33654,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}},{"asn":33655,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}},{"asn":33656,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}}]"#;
+        const APNIC_ROWS: &str = r#"#Rank,AS,"AS Name",CC,"Users (est.)","% of Country","% of Internet","Samples"
+8,"AS7922","COMCAST-7922 - Comcast Cable Communications, LLC","US",44348401,17.73,1.0627,28798071
+"#;
+        const ANNOUNCED_ON_RIPESTAT: [(AsNumber, &str); 3] = [
+            (AsNumber(33_654), "2001:559:24d::"),
+            (AsNumber(33_655), "2001:559:8689::"),
+            (AsNumber(33_656), "2001:559:1e2::"),
+        ];
+        let lists = shelves(
+            vec![
+                (
+                    "ipverse",
+                    Index::Categories(
+                        categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real rows"),
+                    ),
+                ),
+                (
+                    "apnic",
+                    Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real rows")),
+                ),
+            ],
+            &[],
+        );
+        for (network, address) in ANNOUNCED_ON_RIPESTAT {
+            let address: Ipv6Addr = address.parse().expect("an IPv6 address");
+            assert_eq!(
+                lists.classify_on(address, Some(network), &SILENT),
+                known(
+                    IpType::Isp,
+                    Matched::Company {
+                        name: "Comcast",
+                        network
+                    }
+                ),
+                "{network}"
             );
         }
     }

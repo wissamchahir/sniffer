@@ -46,6 +46,8 @@ pub(super) const MOBILE_NETWORKS: [(&str, &[u32]); 6] = [
     ("Telcel", &[28_403]),
     ("Boost Mobile", &[398_378]),
 ];
+pub(super) const EDUCATION_NETWORKS: [(&str, &[u32]); 2] = [("Jisc", &[786]), ("SURF", &[1_103])];
+pub(super) const ISP_NETWORKS: [(&str, &[u32]); 1] = [("Comcast", &[33_654, 33_655, 33_656])];
 pub(super) const NON_SATELLITE_NETWORKS: [u32; 1] = [13_335];
 pub(super) const NON_EDUCATION_NETWORKS: [u32; 2] = [11_830, 200_702];
 pub(super) const HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT: u32 = 100;
@@ -111,7 +113,8 @@ pub(super) fn has_a_mobile_network(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        GAME_NETWORKS, HOSTING_NETWORKS, MOBILE_NETWORKS, SATELLITE_NETWORKS, VPN_NETWORKS,
+        EDUCATION_NETWORKS, GAME_NETWORKS, HOSTING_NETWORKS, ISP_NETWORKS, MOBILE_NETWORKS,
+        SATELLITE_NETWORKS, VPN_NETWORKS,
     };
 
     const IP_TYPES: &str = include_str!("../../../../docs/concepts/ip-types.md");
@@ -169,6 +172,8 @@ mod tests {
             ("### Satellite", &SATELLITE_NETWORKS[..]),
             ("### Hosting, from published lists", &HOSTING_NETWORKS[..]),
             ("### Mobile", &MOBILE_NETWORKS[..]),
+            ("### Education", &EDUCATION_NETWORKS[..]),
+            ("### ISP", &ISP_NETWORKS[..]),
         ] {
             assert_eq!(documented(heading), listed(table), "{heading}");
         }
