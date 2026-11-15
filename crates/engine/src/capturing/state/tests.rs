@@ -1309,3 +1309,64 @@ fn a_failure_announces_the_same_whether_its_listing_comes_with_it_or_after() {
     );
     assert_eq!(together.state(), apart.state());
 }
+
+#[test]
+fn has_ended_once_it_stopped_with_a_failure_or_with_no_adapter_left_to_capture() {
+    let unlisted = || {
+        let mut capturing = crate::capturing::Capturing::default();
+        capturing.detected(Ok(npcap()));
+        capturing.listed(Err(crate::adapter::ListFailure::Npcap(NpcapError::Said(
+            Message::new("access denied"),
+        ))));
+        capturing
+    };
+    let unchecked = || {
+        let mut capturing = crate::capturing::Capturing::default();
+        capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+        capturing
+    };
+    let refused = || {
+        let mut capturing = crate::capturing::Capturing::default();
+        capturing.detected(Err(crate::npcap::NpcapProblem::Missing));
+        capturing.listed(Ok(listing(Vec::new(), HOME)));
+        capturing
+    };
+    let failed = || {
+        let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+        capturing.start();
+        capturing.end(RunNumber(1), CaptureEnd::Finished, None);
+        capturing
+    };
+    let live = || {
+        let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+        capturing.start();
+        capturing
+    };
+    let cases: [(&str, crate::capturing::Capturing, bool); 7] = [
+        (
+            "stopped with an adapter",
+            ready(computer_adapters(HOME, IDLE, IDLE)),
+            false,
+        ),
+        ("capturing", live(), false),
+        ("no adapter", ready(Vec::new()), true),
+        ("unlisted", unlisted(), true),
+        ("npcap unchecked", unchecked(), true),
+        ("npcap missing", refused(), true),
+        ("failed", failed(), true),
+    ];
+    for (case, capturing, has_ended) in cases {
+        assert_eq!(capturing.has_ended(), has_ended, "{case}");
+        assert_eq!(capturing.snapshot().has_ended(), has_ended, "{case}");
+    }
+}
+
+#[test]
+fn says_npcap_is_ready_only_once_it_was_found_fit() {
+    let mut capturing = crate::capturing::Capturing::default();
+    assert!(!capturing.snapshot().is_npcap_ready());
+    capturing.detected(Err(crate::npcap::NpcapProblem::Broken));
+    assert!(!capturing.snapshot().is_npcap_ready());
+    capturing.detected(Ok(npcap()));
+    assert!(capturing.snapshot().is_npcap_ready());
+}

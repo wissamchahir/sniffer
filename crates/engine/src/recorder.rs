@@ -238,8 +238,8 @@ impl Recording {
     }
 
     #[must_use]
-    pub fn note_commands(&self) -> Commands<Recorder> {
-        self.recorder.commands()
+    pub fn note(&self, text: &str) -> bool {
+        Note::new(text).is_some_and(|note| self.recorder.has_sent(Command::Note(note)))
     }
 
     pub fn take_notes(&self, reader: Box<dyn BufRead + Send>) {
@@ -483,8 +483,8 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{
-        Command, Output, Progress, Recorder, Recording, RecordingError, RecordingFailure, Written,
-        attach, attach_on, start,
+        Output, Progress, Recorder, Recording, RecordingError, RecordingFailure, Written, attach,
+        attach_on, start,
     };
     use crate::adapter::{CaptureAdapter, Origin};
     use crate::block::AddressBlock;
@@ -494,7 +494,7 @@ mod tests {
     };
     use crate::datagram::{Datagram, Ports};
     use crate::message::Message;
-    use crate::recording::{Entry, Note, RunStatistics, Runs, entries, first_line};
+    use crate::recording::{Entry, RunStatistics, Runs, entries, first_line};
     use crate::service::{
         Cause, Changes, FinishError, Moment, Service, StartFailure, Stopped, publishing,
     };
@@ -1355,8 +1355,8 @@ mod tests {
         })
         .expect("the recorder starts");
         assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
-        let notes = recording.note_commands();
-        assert!(notes.has_sent(Command::Note(Note::new("friend left").expect("a note"))));
+        assert!(!recording.note(" \t "));
+        assert!(recording.note("friend left"));
         let view = recording.recorder.view();
         let finished = thread::spawn(move || recording.finish());
         let deadline = Instant::now() + PATIENCE;

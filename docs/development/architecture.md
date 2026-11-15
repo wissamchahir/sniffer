@@ -63,11 +63,19 @@ Each part of the engine is a service: one thread that owns its state, takes comm
               └──────────────────────────────────────────────────────────────────┘
                       │
                       ▼
-              sniffer.exe joins the services' snapshots in one read and prints a frame
+              the watch view joins the services' snapshots; sniffer.exe prints a frame
+              each time its revision moves
 ```
 
 The lists service also subscribes to the feed, and uses only a capture's start and end, to keep large downloads out of a capture.
 The line service subscribes to a run's start, resume, pause and close alone, never to its datagrams, so no peer's address can reach it.
+
+### Watching for changes
+
+The engine, not the program, decides when the watch screen changed, so the console and a window front end ask the same question the same way.
+`watch::Watcher::look` in `crates/engine/src/watch.rs` reads one `WatchView` and stamps it with a `Revision`, which moves exactly when what the view shows changes, by comparing a private copy of only the shown values with the last look's.
+The program renders a view only when its revision moved, so a frame is rendered once, and pausing, resuming and notes are the intents `Sniffer::pause`, `Sniffer::resume` and `Recording::note`.
+Whether a capture has ended for good is the engine's rule too, `Snapshot::has_ended`, so the program holds no copy of the capture's states.
 
 ### Ready to read
 
@@ -132,7 +140,7 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 2. The capture thread reads each frame into a `Datagram`: its direction, both addresses, both ports and its size, and, for a Teredo packet, the peer its tunnel carries and how its address was read.
 3. `capturing` counts packets from addresses before your console sent to them, with their distinct addresses, packets left out once the table holds 20,000 peers, and the IPv6 and Teredo packets it can't name as peers, and records the rest in the peer table.
 4. It rings `Changes`, announces each peer's address once when the table first keeps it, and sends each datagram it kept on its feed.
-5. `sniffer watch` reads a snapshot each second, adds each peer's country and network from the data built into the .exe, and prints the frame when its text changes.
+5. `sniffer watch` reads the engine's watch view each second, with each peer's country and network from the data built into the .exe, and renders and prints a frame only when the view's revision moved.
 
 ## Where the engine keeps state
 

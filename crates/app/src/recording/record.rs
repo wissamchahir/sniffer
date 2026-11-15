@@ -4,7 +4,7 @@ use std::time::Duration;
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::sniffer::Sniffer;
 
-use crate::capture::follow;
+use crate::capture::{Recorded, follow};
 use crate::command::{
     ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, adapter_choice, options, seconds, unwritable,
     with_engine,
@@ -36,32 +36,17 @@ fn record_to(
     let recording = sniffer
         .record(path, host.create)
         .map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
-    let notes = recording.note_commands();
     let followed = follow(
         sniffer,
         choice,
         duration,
         output,
         host,
-        &mut || {
-            let progress = recording.progress();
-            let left_behind = recording
-                .left_behind()
-                .saturating_add(sniffer.left_behind());
-            progress.failure.map_or_else(
-                || {
-                    Ok(wording::recording_to(
-                        path,
-                        progress.datagrams,
-                        progress.notes,
-                        left_behind,
-                    ))
-                },
-                |failure| Err(CommandFailure::Unable(wording::recording_failure(&failure))),
-            )
-        },
         None,
-        Some(&notes),
+        Some(&Recorded {
+            path,
+            recording: &recording,
+        }),
     );
     let left_behind = recording
         .left_behind()

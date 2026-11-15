@@ -1,6 +1,7 @@
 use std::iter;
 use std::time::SystemTime;
 
+use sniffer_engine::capturing::Snapshot;
 use sniffer_engine::hiding::Rule;
 use sniffer_engine::line::LineState;
 use sniffer_engine::location::Locations;
@@ -10,7 +11,7 @@ use sniffer_engine::session::{Kind, State};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::source::Source;
 
-use crate::frame::Frame;
+use crate::display;
 use crate::table;
 use crate::wording::{self, UNKNOWN};
 
@@ -23,7 +24,7 @@ pub(crate) enum SightingsLayout {
 }
 
 pub(crate) fn render(
-    frame: &Frame,
+    capture: &Snapshot,
     sightings: &Sightings,
     now: SystemTime,
     locations: &Locations,
@@ -31,11 +32,11 @@ pub(crate) fn render(
     line: Option<&LineState>,
     watching: Option<&str>,
 ) -> String {
-    let mut lines = frame.lines(sightings.rows.len());
+    let mut lines = display::capture_lines(capture, sightings.rows.len());
     if let Some(watching) = watching {
         lines.extend(watching.lines().map(str::to_owned));
     }
-    if !frame.is_npcap_ready() {
+    if !capture.is_npcap_ready() {
         return format!("{}\n", lines.join("\n"));
     }
     if let Some(line) = line {
@@ -333,23 +334,6 @@ fn rate(rates: Option<Rates>, now: SystemTime) -> String {
     rates.map_or_else(|| UNKNOWN.to_owned(), |rates| wording::rate(rates.at(now)))
 }
 
-pub(crate) fn rates_at(sightings: &Sightings, now: SystemTime) -> String {
-    sightings
-        .rows
-        .iter()
-        .filter(|sighting| sighting.hidden_by.is_none())
-        .map(|sighting| {
-            let traffic = sighting.traffic;
-            format!(
-                "{} {}",
-                rate(traffic.map(|traffic| traffic.sent_rates), now),
-                rate(traffic.map(|traffic| traffic.received_rates), now)
-            )
-        })
-        .collect::<Vec<String>>()
-        .join("\n")
-}
-
 fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
     last_packet.map_or_else(
         || UNKNOWN.to_owned(),
@@ -385,7 +369,6 @@ mod tests {
     use sniffer_engine::watching::DeviceChoice;
 
     use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
-    use crate::frame::Frame;
 
     use sniffer_engine::test_support::clock as now;
 
@@ -451,28 +434,26 @@ mod tests {
         }
     }
 
-    fn frame() -> Frame {
-        Frame {
-            snapshot: Snapshot {
-                npcap: Some(Ok(Npcap {
-                    version: NpcapVersion::MINIMUM,
-                    access: CaptureAccess::StandardUser,
-                })),
-                source: Source::Unchecked,
-                is_following_adapters: true,
-                address_watch_failure: None,
-                offer: None,
-                state: CaptureState::Stopped,
-                peer_count: 0,
-                device_choice: DeviceChoice::AllDevices,
-                other_devices: 0,
-                can_tell_devices_apart: true,
-                packets_before_console_sent: 0,
-                addresses_before_console_sent: 0,
-                left_out: 0,
-                unread_ipv6: 0,
-                unread_teredo: 0,
-            },
+    fn capture() -> Snapshot {
+        Snapshot {
+            npcap: Some(Ok(Npcap {
+                version: NpcapVersion::MINIMUM,
+                access: CaptureAccess::StandardUser,
+            })),
+            source: Source::Unchecked,
+            is_following_adapters: true,
+            address_watch_failure: None,
+            offer: None,
+            state: CaptureState::Stopped,
+            peer_count: 0,
+            device_choice: DeviceChoice::AllDevices,
+            other_devices: 0,
+            can_tell_devices_apart: true,
+            packets_before_console_sent: 0,
+            addresses_before_console_sent: 0,
+            left_out: 0,
+            unread_ipv6: 0,
+            unread_teredo: 0,
         }
     }
 
@@ -495,7 +476,7 @@ mod tests {
             ..Sightings::default()
         };
         let text = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),
@@ -515,7 +496,7 @@ mod tests {
             "{text}"
         );
         let types = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),
@@ -547,7 +528,7 @@ mod tests {
             ..Sightings::default()
         };
         let text = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),
@@ -564,7 +545,7 @@ mod tests {
         assert!(text.contains("Sent rate"), "{text}");
         assert!(text.contains("Received rate"), "{text}");
         let types = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),
@@ -640,7 +621,7 @@ mod tests {
             ],
         };
         let text = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),
@@ -681,7 +662,7 @@ mod tests {
             ..Sightings::default()
         };
         let text = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),
@@ -710,7 +691,7 @@ mod tests {
             ..Sightings::default()
         };
         let text = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),
@@ -732,7 +713,7 @@ mod tests {
             ..Sightings::default()
         };
         let text = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::built_in(),
@@ -772,7 +753,7 @@ mod tests {
             ..Sightings::default()
         };
         let text = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),
@@ -798,7 +779,7 @@ mod tests {
             ..Sightings::default()
         };
         let text = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),
@@ -820,7 +801,7 @@ mod tests {
             ..Sightings::default()
         };
         let text = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::built_in(),
@@ -835,7 +816,7 @@ mod tests {
         assert!(row.starts_with("US"), "{row}");
         assert!(row.contains("Google LLC (AS15169)"), "{row}");
         let unknown = render(
-            &frame(),
+            &capture(),
             &sightings,
             now(),
             &Locations::default(),

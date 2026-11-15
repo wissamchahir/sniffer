@@ -7,7 +7,7 @@ use sniffer_engine::adapter::{
 use sniffer_engine::capture::{CaptureFailure, NpcapError, Unopened};
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot};
 use sniffer_engine::devices::{NeighbourProblem, SeenBy};
-use sniffer_engine::line::LineState;
+use sniffer_engine::line::{self, LineState};
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::peers::PEER_LIMIT;
 use sniffer_engine::service::Cause;
@@ -260,7 +260,7 @@ pub(crate) fn line(state: &LineState) -> String {
 }
 
 fn millis(duration: Duration) -> String {
-    let tenths = duration.as_nanos().saturating_add(50_000) / 100_000;
+    let tenths = line::tenths_of_a_millisecond(duration);
     format!("{}.{} ms jitter", tenths / 10, tenths % 10)
 }
 

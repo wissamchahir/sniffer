@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::capturing::{Capturing, Snapshot};
 use sniffer_engine::hiding::{HideError, Refusal, RuleKind, Target};
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::Lists;
@@ -16,7 +17,6 @@ use crate::command::{
     ADAPTER_FLAG, CONFIRM_FLAG, CommandFailure, FOR_FLAG, FROM_FLAG, Host, Options, Subcommand,
     TRY_FLAG, adapter_choice, deadline_at, options, seconds, unwritable, with_engine,
 };
-use crate::frame::Frame;
 use crate::sightings::{self, SightingsLayout};
 use crate::waiting;
 use crate::wording;
@@ -133,7 +133,7 @@ fn collect(
     choice: &Choice,
     longest: Duration,
     host: &Host<'_>,
-) -> Result<Frame, CommandFailure> {
+) -> Result<Snapshot, CommandFailure> {
     waiting::ready(sniffer, host, &[Need::Started(Some(choice.clone()))])?;
     if !sniffer.capture(|capturing| capturing.state().is_over()) {
         let deadline = Some(deadline_at(sniffer.now().instant, longest)?);
@@ -143,18 +143,18 @@ fn collect(
         }
     }
     stopped(sniffer)?;
-    Ok(sniffer.capture(Frame::of))
+    Ok(sniffer.capture(Capturing::snapshot))
 }
 
 fn report(
     sniffer: &Sniffer,
-    frame: &Frame,
+    capture: &Snapshot,
     locations: &Locations,
     output: &mut dyn Write,
 ) -> Result<(), CommandFailure> {
     let sightings = sniffer.sightings();
     let text = sightings::render(
-        frame,
+        capture,
         &sightings,
         sniffer.now().wall,
         locations,
@@ -182,9 +182,9 @@ fn capture_types(
         waiting::ready(sniffer, host, &[Need::Notebook, Need::Lists])?;
         let locations = sniffer.lists(Lists::locations);
         hide(sniffer, &approvals, &confirmations)?;
-        let frame = collect(sniffer, &choice, longest, host)?;
-        report(sniffer, &frame, &locations, output)?;
-        if frame.snapshot.state.is_over() {
+        let capture = collect(sniffer, &choice, longest, host)?;
+        report(sniffer, &capture, &locations, output)?;
+        if capture.state.is_over() {
             Err(CommandFailure::Reported)
         } else {
             Ok(())

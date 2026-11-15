@@ -16,6 +16,11 @@ pub const ECHO_INTERVAL: Duration = STATISTICS_INTERVAL;
 pub const ECHO_TIMEOUT: Duration = ECHO_INTERVAL;
 pub const LOG_LIMIT: usize = 3_600;
 
+#[must_use]
+pub fn tenths_of_a_millisecond(duration: Duration) -> u128 {
+    duration.as_nanos().saturating_add(50_000) / 100_000
+}
+
 pub trait Pinger: Send + 'static {
     fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration>;
 }

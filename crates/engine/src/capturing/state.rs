@@ -283,7 +283,36 @@ pub struct Snapshot {
     pub unread_teredo: u64,
 }
 
+impl Snapshot {
+    #[must_use]
+    pub fn is_npcap_ready(&self) -> bool {
+        is_npcap_ready(self.npcap.as_ref())
+    }
+
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        has_ended(&self.state, self.npcap.as_ref(), &self.source)
+    }
+}
+
+fn is_npcap_ready(npcap: Option<&Result<Npcap, NpcapProblem>>) -> bool {
+    matches!(npcap, Some(Ok(_)))
+}
+
+fn has_ended(
+    state: &CaptureState,
+    npcap: Option<&Result<Npcap, NpcapProblem>>,
+    source: &Source,
+) -> bool {
+    state.is_over() && (state.failure().is_some() || !is_npcap_ready(npcap) || !source.is_found())
+}
+
 impl Capturing {
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        has_ended(&self.state, self.npcap().as_ref(), &self.source())
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
