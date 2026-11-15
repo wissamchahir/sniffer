@@ -439,7 +439,7 @@ fn recording_seeds() -> Vec<(&'static str, Vec<u8>)> {
         ),
         (
             "entries",
-            b"sniffer-recording 2\n1793999534.000000 started 1 this-pc 192.168.1.0/24 {8EAF1B11}\n1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -\r\n1793999540.512000 note friend left\n".to_vec(),
+            b"sniffer-recording 2\n1793999534.000000 started 1 this-pc 192.168.1.0/24 {D2C4A6E8}\n1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -\r\n1793999540.512000 note friend left\n".to_vec(),
         ),
         (
             "newer",

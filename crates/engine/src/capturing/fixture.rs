@@ -10,7 +10,7 @@ use crate::npcap::Npcap;
 use super::discovery::Listing;
 use super::{Capturing, RunNumber};
 
-pub(crate) const WIFI: &str = "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}";
+pub(crate) const WIFI: &str = "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}";
 pub(crate) const HOTSPOT: &str = "\\Device\\NPF_{773F8938-E387-4C49-8973-E7E249562D55}";
 pub(crate) const OTHER_HOTSPOT: &str = "\\Device\\NPF_{5F6D7EB5-C054-4B7F-BDE6-06AD4C77DA12}";
 pub(crate) const PLAYER: [u8; 4] = [74, 125, 250, 129];
@@ -53,7 +53,7 @@ pub(crate) fn computer_adapters(
     ]
 }
 
-pub(crate) const HOME: [u8; 4] = [192, 168, 18, 17];
+pub(crate) const HOME: [u8; 4] = [192, 168, 1, 17];
 pub(crate) const IDLE: [u8; 4] = [169, 254, 105, 10];
 pub(crate) const SHARED: [u8; 4] = [192, 168, 137, 1];
 

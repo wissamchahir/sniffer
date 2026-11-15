@@ -676,7 +676,7 @@ mod tests {
         Run {
             number: RunNumber::of(number),
             adapter: CaptureAdapter {
-                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+                name: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
                 description: "Wi-Fi".to_owned(),
                 network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
                 origin: Origin::ThisComputer,

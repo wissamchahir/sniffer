@@ -694,14 +694,14 @@ pub(crate) mod tests {
                 peer: IpAddr::V6(FRIEND6),
             },
             Edit::Choose(Choice::Chosen(crate::adapter::AdapterId::of(
-                "{8EAF1B11-C398}",
+                "{D2C4A6E8-1B3D}",
             ))),
         ] {
             storage.edit(edit).expect("the edit is saved");
         }
         let exported = storage.export().expect("the notebook exports");
         let text = exported.write();
-        assert!(!text.contains("8EAF1B11"));
+        assert!(!text.contains("D2C4A6E8"));
         assert_eq!(NotebookFile::read(Cursor::new(&text)), Ok(exported.clone()));
         assert!(storage.stop().is_ok());
 

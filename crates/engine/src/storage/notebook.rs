@@ -521,7 +521,7 @@ mod tests {
                 peer: STRANGER,
             },
             Edit::Choose(Choice::Chosen(AdapterId::of(
-                "\\Device\\NPF_{8EAF1B11-C398}",
+                "\\Device\\NPF_{D2C4A6E8-1B3D}",
             ))),
             Edit::ChooseDevice(DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03])),
         ];
@@ -559,7 +559,7 @@ mod tests {
         );
         assert_eq!(
             loaded.settings.choice(),
-            &Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))
+            &Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D}"))
         );
         assert_eq!(
             loaded.settings.device(),
@@ -596,7 +596,7 @@ mod tests {
                 peer: STRANGER,
                 text: NonEmptyText::parse(" \t\n"),
             },
-            Edit::Choose(Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))),
+            Edit::Choose(Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D}"))),
         ] {
             assert_eq!(edit(&database, &change, 1), Ok(()));
         }
@@ -611,7 +611,7 @@ mod tests {
         assert_eq!(notes(&loaded, STRANGER), PeerNotes::default());
         assert_eq!(
             loaded.settings.choice(),
-            &Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))
+            &Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D}"))
         );
         assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
         assert_eq!(edit(&database, &Edit::Choose(Choice::Automatic), 2), Ok(()));

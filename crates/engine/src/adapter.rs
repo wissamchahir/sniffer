@@ -50,9 +50,9 @@ mod tests {
                 20,
             ),
             adapter(
-                "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}",
+                "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}",
                 "Intel(R) Wi-Fi 6 AX201 160MHz",
-                [192, 168, 18, 17],
+                [192, 168, 1, 17],
                 24,
             ),
             adapter(
@@ -94,7 +94,7 @@ mod tests {
     const SHARING_OFF: ([u8; 4], [u8; 4]) = ([169, 254, 105, 10], [169, 254, 245, 29]);
 
     fn wifi_address() -> IpAddr {
-        IpAddr::V4(Ipv4Addr::new(192, 168, 18, 17))
+        IpAddr::V4(Ipv4Addr::new(192, 168, 1, 17))
     }
 
     fn reported(address: [u8; 4], netmask: Option<[u8; 4]>) -> ReportedAddress {
@@ -106,7 +106,7 @@ mod tests {
 
     fn listed(description: &str, addresses: &[ReportedAddress]) -> Result<Adapter, ListFailure> {
         Adapter::from_reported(
-            "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+            "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
             description.to_owned(),
             addresses,
         )
@@ -137,7 +137,7 @@ mod tests {
         for netmask in [None, Some([0, 0, 0, 0]), Some([255, 0, 255, 0])] {
             let adapter = listed(
                 "Intel(R) Wi-Fi 6 AX201 160MHz",
-                &[reported([192, 168, 18, 17], netmask)],
+                &[reported([192, 168, 1, 17], netmask)],
             )
             .expect("an adapter that is not the console's");
             assert_eq!(adapter.addresses, [], "{netmask:?}");
@@ -145,7 +145,7 @@ mod tests {
         let adapter = listed(
             "Intel(R) Wi-Fi 6 AX201 160MHz",
             &[ReportedAddress {
-                address: Ipv4Addr::new(192, 168, 18, 17),
+                address: Ipv4Addr::new(192, 168, 1, 17),
                 netmask: Some(IpAddr::V6(Ipv6Addr::LOCALHOST)),
             }],
         )
@@ -171,13 +171,13 @@ mod tests {
         );
         let adapter = listed(
             "Intel(R) Wi-Fi 6 AX201 160MHz",
-            &[reported([192, 168, 18, 17], Some([255, 255, 255, 0]))],
+            &[reported([192, 168, 1, 17], Some([255, 255, 255, 0]))],
         )
         .expect("a readable adapter");
         assert_eq!(
             adapter.addresses,
             vec![InterfaceAddress {
-                address: Ipv4Addr::new(192, 168, 18, 17),
+                address: Ipv4Addr::new(192, 168, 1, 17),
                 network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
             }]
         );
@@ -297,18 +297,18 @@ mod tests {
         let wifi = adapters.get(1).expect("the Wi-Fi adapter");
         assert_eq!(
             wifi.id().to_string(),
-            "{8EAF1B11-C398-4664-A300-6F4B82485CE5}"
+            "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}"
         );
         assert_eq!(
-            AdapterId::of("{8eaf1b11-c398-4664-a300-6f4b82485ce5}"),
+            AdapterId::of("{d2c4a6e8-1b3d-4f5a-9c7e-0a2b4c6d8e1f}"),
             wifi.id()
         );
         assert_eq!(
-            AdapterId::of("\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}"),
+            AdapterId::of("\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}"),
             wifi.id()
         );
         assert_eq!(
-            AdapterId::of("\\device\\npf_{8eaf1b11-c398-4664-a300-6f4b82485ce5}"),
+            AdapterId::of("\\device\\npf_{d2c4a6e8-1b3d-4f5a-9c7e-0a2b4c6d8e1f}"),
             wifi.id()
         );
         assert_eq!(Choice::default(), Choice::Automatic);
@@ -318,9 +318,9 @@ mod tests {
     fn reads_each_choice_from_the_text_it_writes() {
         for choice in [
             Choice::Automatic,
-            Choice::Chosen(AdapterId::of("{8EAF1B11-C398-4664-A300-6F4B82485CE5}")),
+            Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}")),
             Choice::Chosen(AdapterId::of(
-                "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}",
+                "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}",
             )),
         ] {
             assert_eq!(Choice::parse(&choice.to_string()), choice, "{choice}");
@@ -386,7 +386,7 @@ mod tests {
         assert_eq!(
             choose(&adapters, Some(wifi_address())),
             Some(CaptureAdapter {
-                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+                name: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
                 description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
                 network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
                 origin: Origin::ThisComputer,

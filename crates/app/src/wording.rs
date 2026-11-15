@@ -893,19 +893,19 @@ mod tests {
             "PacketGetAdapterNames failed"
         );
         let console = |problem| ListFailure::ConsoleNetmask {
-            adapter: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+            adapter: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
             host: Ipv4Addr::new(192, 168, 137, 1),
             problem,
         };
         assert_eq!(
             listing_failure(&console(NetmaskProblem::Missing)),
-            "the console adapter \\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5} has the address 192.168.137.1, which has no netmask, so Sniffer can't tell the console's traffic from this PC's."
+            "the console adapter \\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F} has the address 192.168.137.1, which has no netmask, so Sniffer can't tell the console's traffic from this PC's."
         );
         assert_eq!(
             listing_failure(&console(NetmaskProblem::Unreadable(IpAddr::V4(
                 Ipv4Addr::new(255, 0, 255, 0)
             )))),
-            "the console adapter \\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5} has the address 192.168.137.1, which has the netmask 255.0.255.0, so Sniffer can't tell the console's traffic from this PC's."
+            "the console adapter \\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F} has the address 192.168.137.1, which has the netmask 255.0.255.0, so Sniffer can't tell the console's traffic from this PC's."
         );
     }
 

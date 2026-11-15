@@ -449,7 +449,7 @@ mod tests {
     fn reads_a_netmask_as_a_prefix_length() {
         assert_eq!(
             AddressBlock::from_netmask(
-                Ipv4Addr::new(192, 168, 18, 17),
+                Ipv4Addr::new(192, 168, 1, 17),
                 Ipv4Addr::new(255, 255, 255, 0)
             ),
             Some(block("192.168.1.0/24"))

@@ -1290,7 +1290,7 @@ pub(crate) mod tests {
     #[test]
     fn drops_private_multicast_and_broadcast_destinations() {
         for destination in [
-            [192, 168, 18, 17],
+            [192, 168, 1, 17],
             [239, 255, 255, 250],
             [255, 255, 255, 255],
         ] {

@@ -19,7 +19,7 @@ use crate::capturing::fixture::{
 
 #[test]
 fn opens_a_run_with_the_adapter_that_captured_it() {
-    let network = AddressBlock::new(Ipv4Addr::new(192, 168, 18, 0), 24).expect("a block");
+    let network = AddressBlock::new(Ipv4Addr::new(192, 168, 1, 0), 24).expect("a block");
     let run = Run {
         number: RunNumber::of(4),
         adapter: CaptureAdapter {
@@ -35,7 +35,7 @@ fn opens_a_run_with_the_adapter_that_captured_it() {
     assert_eq!(opening.network, network);
     assert_eq!(
         opening.adapter.to_string(),
-        "{8EAF1B11-C398-4664-A300-6F4B82485CE5}"
+        "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}"
     );
 }
 

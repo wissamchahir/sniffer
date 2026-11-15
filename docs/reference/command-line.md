@@ -71,7 +71,7 @@ From a real run, with some rows left out:
 ```text
 ID                                      Name                                       IPv4 addresses      Automatic
 {64573AB2-8F09-4D1C-9149-54BCD87CF97D}  Hyper-V Virtual Ethernet Adapter           172.22.160.1/20
-{8EAF1B11-C398-4664-A300-6F4B82485CE5}  Intel(R) Wi-Fi 6 AX201 160MHz              192.168.1.17/24    This PC
+{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}  Intel(R) Wi-Fi 6 AX201 160MHz              192.168.1.17/24     This PC
 {5F6D7EB5-C054-4B7F-BDE6-06AD4C77DA12}  Microsoft Wi-Fi Direct Virtual Adapter     169.254.217.144/16
 LOOPBACK                                Adapter for loopback traffic capture       127.0.0.1/8
 ```
@@ -81,12 +81,12 @@ It captures nothing.
 
 ### `sniffer devices`
 
-From a real run:
+From a real run, with made-up addresses:
 
 ```text
-Hardware address   Address                Maker    Seen by
-B4:14:E6:01:02:03  192.168.1.1, fe80::1  Unknown  neighbour table
-B2:E8:59:76:0C:90  192.168.1.61          Unknown  neighbour table
+Hardware address   Address               Maker    Seen by
+02:00:00:00:00:01  192.168.1.1, fe80::1  Unknown  neighbour table
+02:00:00:00:00:02  192.168.1.61          Unknown  neighbour table
 ```
 
 It reads Windows' neighbour table for the adapter's interface, the Mobile Hotspot client list while a hotspot runs, and the devices a capture saw send, and merges them by hardware address.

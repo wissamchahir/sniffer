@@ -1058,7 +1058,7 @@ mod snapshot_benchmark {
     }
 
     #[test]
-    #[ignore = "a measurement of a snapshot read over a full peer table, run by hand on the PC with --ignored --nocapture"]
+    #[ignore = "a measurement of a snapshot read over a full peer table, run by hand on Windows with --ignored --nocapture"]
     fn measures_a_snapshot_read_while_packets_arrive() {
         const UPDATES: usize = 200_000;
         let player = Ipv4Addr::from(0x5100_0000_u32);
