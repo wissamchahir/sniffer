@@ -32,11 +32,10 @@ pub(super) const SATELLITE_NETWORKS: [(&str, &[u32]); 14] = [
     ("Panasonic Avionics", &[64_294]),
     ("Hispamar", &[28_273]),
 ];
-pub(super) const HOSTING_NETWORKS: [(&str, &[u32]); 5] = [
+pub(super) const HOSTING_NETWORKS: [(&str, &[u32]); 4] = [
     ("Gcore", &[199_524, 202_422]),
     ("Alibaba Cloud", &[37_963]),
     ("Fly.io", &[40_509]),
-    ("Telegram", &[59_930, 44_907, 211_157]),
     ("DigitalOcean", &[393_406, 46_652]),
 ];
 pub(super) const NON_SATELLITE_NETWORKS: [u32; 1] = [13_335];
