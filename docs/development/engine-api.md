@@ -738,7 +738,7 @@ if let Some(answers) = answers {
 | `lookups::Pending`          | `Queued { host }`; `InFlight { host }`; `Retrying { reason: LookupFailure, host }`, shown with ", trying again"                                                          |
 | `lookups::Host`             | `Open`; `Spaced { until }`, waiting to ask that host again; `Refused { count, until }`, waiting out that host's refusals                                                 |
 | `lookups::LookupFailure`    | The kind of a failed lookup, such as `Status(429)`, `NoRegistry` or `Hostname(HostnameFailure)`; the app words each kind in `wording::lookup_failure`                    |
-| `lookups::HostnameFailure`  | The kind of a DNS failure: `DifferentQuestion`, `NoResult`, `Refused(STATUS)`, `Record(STATUS)` or `TimedOut(DURATION)`; the app words it in `wording::hostname_failure` |
+| `lookups::HostnameFailure`  | The kind of a DNS failure: `DifferentQuestion`, `NoResult`, `Refused(STATUS)`, `Record(STATUS)` or `TimedOut(DURATION)`; the app words it in `wording::lookups::hostname_failure` |
 | `lookups::Registration`     | `first_address`, `last_address`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`                 |
 | `lookups::ResolvedHostname` | `Verified(String)`, `Unverified(String)`                                                                                                                                 |
 
@@ -776,7 +776,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `folders::FolderError` is `Unnamed`, a cache file with no name, or `Windows(Message)`, Windows' own words for a folder it couldn't name.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `Need::Tried { key, from }` fetches one list once from another address, and `Lists::trial()` gives the last outcome.
-`Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::parse_error`.
+`Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::lists::parse_error`.
 `ParseError::NotJson { offset }` and `TooDeep { offset, deepest }` name where a JSON list stops being readable, and `NotText(Message)` carries the decoder's own words.
 `ParseError::GeoIp` carries a `location::GeoIpError`: `Unreadable(Message)`, `Loops`, a search tree that loops, `BuiltInUnreadable` or `WrongDatabase { found, expected }`, which the app words beside the rest of `ParseError`.
 `Failure::Saved { list, reason }` is a kept list that can't be read back, and its `SavedFailure` is `File(Message)`, `Unparsed(ParseError)` or `Empty`.

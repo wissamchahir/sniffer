@@ -49,20 +49,20 @@ fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "adapters",
-        usage: "sniffer adapters",
-        summary: "Lists every adapter Npcap can capture on, and the one Automatic picks",
+        usage: wording::ADAPTERS_USAGE,
+        summary: wording::ADAPTERS_SUMMARY,
         run: adapters,
     },
     Subcommand {
         name: "status",
-        usage: "sniffer status [--adapter ID]",
-        summary: "Prints Npcap's state, the adapter Sniffer would capture on and why, and exits",
+        usage: wording::STATUS_USAGE,
+        summary: wording::STATUS_SUMMARY,
         run: status,
     },
     Subcommand {
         name: "watch",
-        usage: "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]",
-        summary: "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state",
+        usage: wording::WATCH_USAGE,
+        summary: wording::WATCH_SUMMARY,
         run: watch,
     },
 ];
@@ -213,16 +213,11 @@ fn watching(sniffer: &Sniffer, frame: &Frame) -> Option<String> {
     let DeviceChoice::Device(hardware) = chosen else {
         return None;
     };
-    let mut text = format!("Watching {chosen}");
-    if let Some(maker) = sniffer.lists(|lists| lists.maker(hardware)) {
-        text.push_str(", ");
-        text.push_str(&wording::shown(&maker));
-    }
+    let maker = sniffer.lists(|lists| lists.maker(hardware));
+    let mut text = wording::watching(chosen, maker.as_deref());
     if !frame.snapshot.can_tell_devices_apart {
         text.push('\n');
-        text.push_str(
-            "This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.",
-        );
+        text.push_str(wording::NO_HARDWARE_ADDRESS);
     }
     Some(text)
 }

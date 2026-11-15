@@ -22,50 +22,50 @@ use crate::wording;
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "label",
-        usage: "sniffer label --peer ADDRESS [--text TEXT]",
-        summary: "Saves a peer's label, or clears it without --text",
+        usage: wording::LABEL_USAGE,
+        summary: wording::LABEL_SUMMARY,
         run: label,
     },
     Subcommand {
         name: "note",
-        usage: "sniffer note --peer ADDRESS [--text TEXT]",
-        summary: "Saves a peer's note, or clears it without --text",
+        usage: wording::NOTE_USAGE,
+        summary: wording::NOTE_SUMMARY,
         run: note,
     },
     Subcommand {
         name: "list",
-        usage: "sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE)",
-        summary: "Adds a peer to one of your lists, takes it off, or adds every address in a file",
+        usage: wording::LIST_USAGE,
+        summary: wording::LIST_SUMMARY,
         run: list,
     },
     Subcommand {
         name: "choose",
-        usage: "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all))",
-        summary: "Remembers the adapter and the device that watch and status count without flags",
+        usage: wording::CHOOSE_USAGE,
+        summary: wording::CHOOSE_SUMMARY,
         run: choose,
     },
     Subcommand {
         name: "peer",
-        usage: "sniffer peer --peer ADDRESS",
-        summary: "Prints a peer's label, note, lists, source-dated details, history, packet sizes and time between packets",
+        usage: wording::PEER_USAGE,
+        summary: wording::PEER_SUMMARY,
         run: peer,
     },
     Subcommand {
         name: "history",
-        usage: "sniffer history",
-        summary: "Lists every peer in your history, with its sniffs and joins",
+        usage: wording::HISTORY_USAGE,
+        summary: wording::HISTORY_SUMMARY,
         run: history,
     },
     Subcommand {
         name: "export",
-        usage: "sniffer export FILE",
-        summary: "Writes your labels, notes and lists to one new file",
+        usage: wording::EXPORT_USAGE,
+        summary: wording::EXPORT_SUMMARY,
         run: export,
     },
     Subcommand {
         name: "import",
-        usage: "sniffer import FILE [--replace]",
-        summary: "Merges a notebook file into yours, or lets the file win with --replace",
+        usage: wording::IMPORT_USAGE,
+        summary: wording::IMPORT_SUMMARY,
         run: import,
     },
 ];
@@ -79,10 +79,10 @@ pub(crate) fn rules(sniffer: &Sniffer) -> Result<Vec<Rule>, CommandFailure> {
 fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
     let given = options
         .get(PEER_FLAG)
-        .ok_or_else(|| CommandFailure::Usage(format!("{PEER_FLAG} is needed.")))?;
-    given.parse().map_err(|_| {
-        CommandFailure::Usage(format!("{PEER_FLAG} takes an IP address, not {given}."))
-    })
+        .ok_or_else(|| CommandFailure::Usage(wording::no_peer()))?;
+    given
+        .parse()
+        .map_err(|_| CommandFailure::Usage(wording::not_an_address(given)))
 }
 
 fn save(
@@ -119,8 +119,8 @@ impl TextKind {
 
     fn done(self, peer: IpAddr, text: Option<&str>) -> String {
         match self {
-            Self::Label => render::label(peer, text),
-            Self::Note => render::note(peer, text),
+            Self::Label => wording::label_saved(peer, text),
+            Self::Note => wording::note_saved(peer, text),
         }
     }
 }
@@ -161,20 +161,14 @@ fn list(
 ) -> Result<(), CommandFailure> {
     let options = options(arguments, &[PEER_FLAG, ADD_FLAG, REMOVE_FLAG, FROM_FLAG])?;
     if options.get(ADD_FLAG).is_some() && options.get(REMOVE_FLAG).is_some() {
-        return Err(CommandFailure::Usage(format!(
-            "Give {ADD_FLAG} or {REMOVE_FLAG}, not both."
-        )));
+        return Err(CommandFailure::Usage(wording::add_and_remove()));
     }
     if let Some(path) = options.get(FROM_FLAG) {
         let Some(list) = options.get(ADD_FLAG) else {
-            return Err(CommandFailure::Usage(format!(
-                "{FROM_FLAG} needs {ADD_FLAG} LIST."
-            )));
+            return Err(CommandFailure::Usage(wording::from_without_add()));
         };
         if options.get(PEER_FLAG).is_some() {
-            return Err(CommandFailure::Usage(format!(
-                "Give {FROM_FLAG} with {ADD_FLAG}, not {PEER_FLAG}."
-            )));
+            return Err(CommandFailure::Usage(wording::from_with_peer()));
         }
         return add_from(path, list, output, host);
     }
@@ -183,9 +177,7 @@ fn list(
         (Some(list), None) => (list, true),
         (None, Some(list)) => (list, false),
         _ => {
-            return Err(CommandFailure::Usage(format!(
-                "Give {ADD_FLAG} or {REMOVE_FLAG}."
-            )));
+            return Err(CommandFailure::Usage(wording::neither_add_nor_remove()));
         }
     };
     let (edit, done) = if is_add {
@@ -194,7 +186,7 @@ fn list(
                 list: list.to_owned(),
                 peer,
             },
-            render::added(peer, list),
+            wording::added(peer, list),
         )
     } else {
         (
@@ -202,7 +194,7 @@ fn list(
                 list: list.to_owned(),
                 peer,
             },
-            render::removed(peer, list),
+            wording::removed(peer, list),
         )
     };
     save(host, edit, output, &done)
@@ -216,21 +208,16 @@ fn add_from(
 ) -> Result<(), CommandFailure> {
     let list = ListName::parse(list)
         .map_err(|error| CommandFailure::Unable(wording::edit_error(&error)))?;
-    let file = File::open(path).map_err(|error| {
-        CommandFailure::Unable(format!("Sniffer couldn't read {path}: {error}"))
-    })?;
-    let addresses = AddressList::read(file).map_err(|refusal| {
-        CommandFailure::Unable(format!(
-            "Sniffer couldn't read {path}: {}",
-            wording::address_list_failure(&refusal)
-        ))
-    })?;
+    let file = File::open(path)
+        .map_err(|error| CommandFailure::Unable(wording::read_failure(path, error)))?;
+    let addresses = AddressList::read(file)
+        .map_err(|refusal| CommandFailure::Unable(wording::address_list_refused(path, &refusal)))?;
     let counts = with_storage(host, |storage| {
         storage
             .add_to_list(list.clone(), addresses)
             .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
     })?;
-    writeln!(output, "{}", render::added_from(list.text(), &counts))
+    writeln!(output, "{}", wording::added_from(list.text(), &counts))
         .map_err(|error| unwritable(&error))
 }
 
@@ -240,23 +227,20 @@ fn export(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (path, rest) = positional(arguments)
-        .ok_or_else(|| CommandFailure::Usage("Give the file to export to.".to_owned()))?;
+        .ok_or_else(|| CommandFailure::Usage(wording::NO_EXPORT_FILE.to_owned()))?;
     options(rest, &[])?;
     let export = with_storage(host, |storage| {
         storage
             .export()
             .map_err(|failure| CommandFailure::Unable(wording::export_failure(path, &failure)))
     })?;
-    let mut file = (host.create)(path).map_err(|error| {
-        CommandFailure::Unable(format!("Sniffer couldn't create {path}: {error}"))
-    })?;
-    file.write_all(export.text().as_bytes()).map_err(|error| {
-        CommandFailure::Unable(format!("Sniffer couldn't write {path}: {error}"))
-    })?;
-    file.flush().map_err(|error| {
-        CommandFailure::Unable(format!("Sniffer couldn't write {path}: {error}"))
-    })?;
-    writeln!(output, "{}", render::exported(path, export.contents()))
+    let mut file = (host.create)(path)
+        .map_err(|error| CommandFailure::Unable(wording::create_failure(path, error)))?;
+    file.write_all(export.text().as_bytes())
+        .map_err(|error| CommandFailure::Unable(wording::write_failure(path, error)))?;
+    file.flush()
+        .map_err(|error| CommandFailure::Unable(wording::write_failure(path, error)))?;
+    writeln!(output, "{}", wording::exported(path, export.contents()))
         .map_err(|error| unwritable(&error))
 }
 
@@ -271,37 +255,32 @@ fn import(
         match argument.as_str() {
             REPLACE_FLAG if !is_replace => is_replace = true,
             REPLACE_FLAG => {
-                return Err(CommandFailure::Usage(format!(
-                    "{REPLACE_FLAG} is given twice."
-                )));
+                return Err(CommandFailure::Usage(wording::replace_twice()));
             }
             given if given.starts_with(FLAG_PREFIX) => {
-                return Err(CommandFailure::Usage(format!("Unknown option {given}.")));
+                return Err(CommandFailure::Usage(wording::unknown_option(given)));
             }
             given => match path {
                 None => path = Some(given),
                 Some(_) => {
-                    return Err(CommandFailure::Usage("Give one file to import.".to_owned()));
+                    return Err(CommandFailure::Usage(
+                        wording::MORE_THAN_ONE_IMPORT_FILE.to_owned(),
+                    ));
                 }
             },
         }
     }
-    let path = path.ok_or_else(|| CommandFailure::Usage("Give the file to import.".to_owned()))?;
-    let file = File::open(path).map_err(|error| {
-        CommandFailure::Unable(format!("Sniffer couldn't read {path}: {error}"))
-    })?;
-    let notebook = NotebookFile::read_limited(file).map_err(|refusal| {
-        CommandFailure::Unable(format!(
-            "Sniffer couldn't read {path}: {}",
-            wording::import_failure(&refusal)
-        ))
-    })?;
+    let path = path.ok_or_else(|| CommandFailure::Usage(wording::NO_IMPORT_FILE.to_owned()))?;
+    let file = File::open(path)
+        .map_err(|error| CommandFailure::Unable(wording::read_failure(path, error)))?;
+    let notebook = NotebookFile::read_limited(file)
+        .map_err(|refusal| CommandFailure::Unable(wording::notebook_refused(path, &refusal)))?;
     let report = with_storage(host, |storage| {
         storage
             .import(notebook, is_replace)
             .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
     })?;
-    writeln!(output, "{}", render::imported(&report)).map_err(|error| unwritable(&error))
+    writeln!(output, "{}", wording::imported(&report)).map_err(|error| unwritable(&error))
 }
 
 fn choose(
@@ -315,24 +294,21 @@ fn choose(
         .filter(|given| has_words(given))
         .map(Choice::parse);
     let device = match options.get(DEVICE_FLAG).filter(|given| has_words(given)) {
-        Some(given) => Some(DeviceChoice::parse(given).ok_or_else(|| {
-            CommandFailure::Usage(format!(
-                "{DEVICE_FLAG} takes a hardware address, not {given}."
-            ))
-        })?),
+        Some(given) => Some(
+            DeviceChoice::parse(given)
+                .ok_or_else(|| CommandFailure::Usage(wording::not_a_hardware_address(given)))?,
+        ),
         None => None,
     };
     if adapter.is_none() && device.is_none() {
-        return Err(CommandFailure::Usage(format!(
-            "{ADAPTER_FLAG} or {DEVICE_FLAG} is needed."
-        )));
+        return Err(CommandFailure::Usage(wording::no_choice()));
     }
     let mut done = Vec::new();
     if let Some(choice) = &adapter {
-        done.push(render::chosen(choice));
+        done.push(wording::adapter_chosen(choice));
     }
     if let Some(choice) = device {
-        done.push(render::device_chosen(choice));
+        done.push(wording::device_chosen(choice));
     }
     with_storage(host, |storage| {
         if let Some(choice) = adapter {
