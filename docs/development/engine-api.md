@@ -355,7 +355,7 @@ region, city, place_source, place_source_date, network_number, network_name,
 network_source, network_source_date, type, matched_kind, matched_name, matched_network,
 is_type_stale, is_provisional, classification_source, classification_source_date,
 organization, organization_source, organization_source_date, hostname,
-is_hostname_verified, hostname_source, hostname_source_date, label, session_kind,
+is_hostname_verified, hostname_source, hostname_source_date, label, owner, session_kind,
 session_state, session_relay, session_rejoins, session_first_seen, session_last_seen,
 session_last_rejoin, session_stayed_seconds
 ```
@@ -380,12 +380,14 @@ session_last_rejoin, session_stayed_seconds
 | `organization`, `organization_source`, `organization_source_date`                                                                                                                               | the RDAP organization and its source                 |
 | `hostname`, `is_hostname_verified`, `hostname_source`, `hostname_source_date`                                                                                                                   | the reverse DNS answer and its source                |
 | `label`                                                                                                                                                                                         | your label                                           |
+| `owner`                                                                                                                                                                                         | `Sighting.owner`, `unlisted`, `company` or `party-host` |
 | `session_kind`, `session_state`, `session_relay`, `session_rejoins`, `session_first_seen`, `session_last_seen`, `session_last_rejoin`, `session_stayed_seconds`                                 | `Sighting.session`                                   |
 
 A value the row does not hold is an empty field in CSV and `null` in JSON, and a measured zero stays 0.
 `last_packet`, the session times, each `*_peak_at` and every `*_source_date` are RFC 3339 UTC, with a fraction only when the time has one, and `session_stayed_seconds` is a raw number of seconds, with a fraction when the stay has one.
 `text::rfc3339(time)` writes that form, with a fraction only when the time has one.
 `session_kind` is `unconfirmed`, `player`, `relay` or `service`; `session_state` is `active`, `quiet`, `behind-relay`, `left` or `paused`.
+`owner` is the class `sniffer analyse` gives the address from its network, `unlisted`, `company` or `party-host`.
 `matched_kind` is `list`, `company`, `network`, `hostname`, `registration` or `nothing`.
 `country_source`, `place_source`, `network_source`, `classification_source`, `organization_source` and `hostname_source` hold the origin that gave the value, as `OWNER KEY`, `RDAP` or `reverse DNS`, and the `*_source_date` column beside each holds that source's `as_of`.
 `network_number` is the AS number, and `network_name` is the name that goes with it, empty when the source named no name.
@@ -704,7 +706,8 @@ The session model says who each peer is and what it is doing, from numbers measu
 It starts only when given numbers, so without a report every peer is unmeasured.
 
 ```rust
-use sniffer_engine::session::{EveryAddressUnlisted, Numbers};
+use sniffer_engine::analysis::NetworkOwners;
+use sniffer_engine::session::Numbers;
 use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
 
 let text = std::fs::read_to_string(report_path).map_err(|error| error.to_string())?;
@@ -713,7 +716,7 @@ let sniffer = Sniffer::assemble(
     Parts::windows(),
     Some(SessionParts {
         numbers,
-        owners: Box::new(EveryAddressUnlisted),
+        owners: Box::new(NetworkOwners::built_in()),
     }),
 )
 .map_err(word_start_error)?;
@@ -742,7 +745,7 @@ for row in &sightings.rows {
 | `times::Times`               | `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                                     |
 | `times::PeerTimes`           | `last_session: Option<Times>`, `all_time: Option<Times>`                                                                                                                                                                                                                                        |
 | `session::Phase`             | `Idle`, `Live`, `Paused`, `Closed`                                                                                                                                                                                                                                                              |
-| `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, and `EveryAddressUnlisted` says `Unlisted` for all                                                                                                                                                     |
+| `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, `analysis::NetworkOwners` reads the company networks from the AS list built into the .exe, as `analysis::owner` does for `sniffer analyse`, and `EveryAddressUnlisted` says `Unlisted` for all         |
 | `session::Numbers`           | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                                                                                                                                                                          |
 | `session::Refusal`           | why a report can't be used, naming the number: `NoSection`, `NoRecording`, `Unreadable(Message)`, the line; `Unknown(Message)` and `Repeated(Message)`, the name; `Missing`, `NotMeasured { number, why }`, `NoSamples` or `Contradicts(Contradiction)`; the app words it in `wording::session::refusal` |
 
@@ -755,7 +758,7 @@ These two are the only calls that ever send a peer's address anywhere.
 ```rust
 use sniffer_engine::lookups::{Lookup, ResolvedHostname};
 
-let answered = sniffer.answers(address);   // Option<Answered>: answers, place and the lookups problem
+let answered = sniffer.answers(address);   // Option<Answered>: answers, place, the lookups problem and owner
 if let Some(answered) = answered {
     let answers = answered.answers;
     if let Lookup::Found(registration) = &answers.registration {
@@ -771,7 +774,7 @@ if let Some(answered) = answered {
 
 | Type                        | Values                                                                                                                                                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sniffer::Answered`         | `answers: Answers`; `place: Option<Place>`, from the lists; `problem: Option<LookupProblem>`                                                                             |
+| `sniffer::Answered`         | `answers: Answers`; `place: Option<Place>`, from the lists; `problem: Option<LookupProblem>`; `owner: Owner`, from the built-in AS list                                  |
 | `lookups::Answers`          | `registration: Lookup<Registration>`, `hostname: Lookup<ResolvedHostname>`                                                                                               |
 | `lookups::SourcedAnswers`   | `registration: Lookup<Sourced<Registration>>`, `hostname: Lookup<Sourced<ResolvedHostname>>`, each with the date it was kept                                             |
 | `lookups::Lookup<T>`        | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)`                             |
@@ -822,7 +825,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `Failure::kind()` gives its `FailureKind`, which the ledger keeps, and a failure read back from the ledger is `Failure::Recorded(FailureKind)`, with `FailureKind::Unknown` for a ledger an older Sniffer wrote; the app words a kind in `wording::list_failure` too.
 `Failure::Saved { list, reason }` is a kept list that can't be read back, and its `SavedFailure` is `File(Message)`, `Unparsed(ParseError)` or `Empty`.
 `Failure::Fetch(FetchError)` is a download that failed: `Stack`, `LeftHttps`, `Interrupted` and `Unsaved` carry Windows' or the server's own words as a `Message`, `Unreachable` carries an `http::Unreached`, Windows' words or `NoStatusCode` or `NoNetwork`, and `Short { promised, sent }` is a body whose length isn't the one its `Content-Length` promised.
-A `Sighting`'s place is a city from an operator geofeed or a region and city from DB-IP City Lite, `Answered::place` gives the same for one address, and a device's maker comes from the IEEE list.
+A `Sighting`'s place is a city from an operator geofeed or a region and city from DB-IP City Lite, `Answered::place` gives the same for one address, a `Sighting`'s owner is the class `analysis::owner` gives its network and `Answered::owner` gives the same for one address, and a device's maker comes from the IEEE list.
 `Datagram::hardware` carries the Ethernet source, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, which `sniffer.sightings().devices` lists, keeps the devices that send.
 `Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.
 

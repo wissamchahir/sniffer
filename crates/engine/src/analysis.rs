@@ -1,7 +1,7 @@
 pub mod numbers;
 mod owners;
 
-pub use owners::owner;
+pub use owners::{NetworkOwners, owner};
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
@@ -437,14 +437,16 @@ pub(crate) mod tests {
 
     use super::numbers::Prose;
     use super::{
-        Counts, Ending, Facts, Flow, FragmentationCounts, Owner, Packet, RunCounter, Spread, gaps,
-        gather, owner,
+        Counts, Ending, Facts, Flow, FragmentationCounts, NetworkOwners, Owner, Packet, RunCounter,
+        Spread, gaps, gather, owner,
     };
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
     use crate::datagram::{Direction, Ports};
-    use crate::location::{AsNumber, Location, NetworkName};
+    use crate::location::{AsNumber, Location, Locations, NetworkName};
     use crate::recording::RunStatistics;
+    use crate::session::Owners;
+    use crate::test_support::INTERNET_PEER;
 
     pub(crate) const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     pub(crate) const RELAY: Ipv4Addr = Ipv4Addr::new(185, 56, 65, 1);
@@ -720,6 +722,23 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(owner(&Location::default()), Owner::Unlisted);
+    }
+
+    #[test]
+    fn names_the_owner_of_a_built_in_address_as_the_analyser_does() {
+        let locations = Locations::built_in();
+        let owners = NetworkOwners::built_in();
+        for (address, expected) in [
+            (Ipv4Addr::new(104, 255, 104, 10), Owner::Company),
+            (Ipv4Addr::new(185, 56, 64, 1), Owner::Company),
+            (Ipv4Addr::new(51, 137, 137, 111), Owner::PartyHost),
+            (INTERNET_PEER, Owner::Unlisted),
+        ] {
+            assert_eq!(owners.owner(IpAddr::V4(address)), expected, "{address}");
+            assert_eq!(owner(&locations.locate(address)), expected, "{address}");
+        }
+        let unlocated = IpAddr::V6("2606:4700:4700::1111".parse().expect("an address"));
+        assert_eq!(owners.owner(unlocated), Owner::Unlisted);
     }
 
     #[test]

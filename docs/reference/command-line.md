@@ -175,9 +175,9 @@ Capturing, run 1, kernel drops 0
 Watching A4:FC:77:01:02:03, Sony Interactive Entertainment Inc.
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
-Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Organization      Label  Session     Stayed
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, ipverse AS15169  Google LLC               Unmeasured  Unknown
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured  Unknown
+Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Owner     Organization      Label  Session     Stayed
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, ipverse AS15169  Unlisted  Google LLC               Unmeasured  Unknown
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Unlisted  Cloudflare, Inc.         Unmeasured  Unknown
 ```
 
 | Line      | Shows                                                                                                                                                                         |
@@ -191,7 +191,7 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | Peers     | How many, with the packets and distinct addresses from before your console sent to them, those left out past 20000 peers, and those left out because another device sent them |
 | Watching  | The chosen device and its maker, once `sniffer choose --device` names one, and the process `--process` names                                                                 |
 | Devices   | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                                                         |
-| Table     | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization or block name, and your label                                               |
+| Table     | Each shown peer in the order it first appeared, with its city, its IP type, its owner, its RDAP organization or block name, and your label                                               |
 | Stayed    | How long the peer stayed this session, summed over its stays, with time away left out, or `Unknown` without `--numbers`                                                       |
 | Process   | On this PC's own traffic, the program that owns the port the peer's latest packet used, a column shown only once one peer has one                                             |
 
@@ -205,7 +205,7 @@ Before the first answer it says `no answer yet`; while no echo has been lost it 
 A frame waits until the line has sent the echo a run's start or resume asks for, which gives up after one second, and the line appears only once an echo has run.
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
-The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin` or `Unconfirmed, left`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
+The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin`, `Unconfirmed, left`, `Service, active` or `Relay, active`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
 With `--numbers REPORT`, the `Stayed` column adds the time the peer stayed this session, summed over its stays, so time away is left out; without a report it says `Unknown`.
 Peers a kept hide rule hides stay out of the table, and `watch` prints how many they are and names each one's rule under it, as `types` does.
 
@@ -252,9 +252,9 @@ The header names every column the engine holds for a row, and [engine-api.md](..
 From a test capture of two peers:
 
 ```text
-address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,sent_packets_peak,sent_packets_peak_bytes,sent_packets_peak_at,sent_bytes_peak_packets,sent_bytes_peak,sent_bytes_peak_at,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,received_packets_peak,received_packets_peak_bytes,received_packets_peak_at,received_bytes_peak_packets,received_bytes_peak,received_bytes_peak_at,remote_ports_first,remote_ports_last,remote_ports_between,remote_ports_has_more,remote_ports_changes,local_ports_first,local_ports_last,local_ports_between,local_ports_has_more,local_ports_changes,received_gap_count,received_gap_smallest,received_gap_lower_quartile,received_gap_median,received_gap_upper_quartile,received_gap_largest,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,session_kind,session_state,session_relay,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
-81.2.69.160,GB,ip-location-db user-country,2026-11-11T00:00:00Z,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,,,,,,,,
-198.51.100.7,,,,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,,,,,local,list,IANA,,false,false,IANA iana,2026-11-11T00:00:00Z,,,,,,,,,,,,,,,,
+address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,sent_packets_peak,sent_packets_peak_bytes,sent_packets_peak_at,sent_bytes_peak_packets,sent_bytes_peak,sent_bytes_peak_at,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,received_packets_peak,received_packets_peak_bytes,received_packets_peak_at,received_bytes_peak_packets,received_bytes_peak,received_bytes_peak_at,remote_ports_first,remote_ports_last,remote_ports_between,remote_ports_has_more,remote_ports_changes,local_ports_first,local_ports_last,local_ports_between,local_ports_has_more,local_ports_changes,received_gap_count,received_gap_smallest,received_gap_lower_quartile,received_gap_median,received_gap_upper_quartile,received_gap_largest,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,owner,session_kind,session_state,session_relay,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
+81.2.69.160,GB,ip-location-db user-country,2026-11-11T00:00:00Z,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,unlisted,,,,,,,,
+198.51.100.7,,,,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,,,,,local,list,IANA,,false,false,IANA iana,2026-11-11T00:00:00Z,,,,,,,,,unlisted,,,,,,,,
 ```
 
 ## Your labels, lists and notes
@@ -400,9 +400,11 @@ Both are in [recording.md](../guides/recording.md), and the file is in [recordin
   Region and city     Mountain View, California
   Abuse contact       network-abuse@google.com
   Hostname            dns.google, verified
+  Owner               Unlisted
 ```
 
 It exits with 0 once RDAP and reverse DNS both answered, and with 1 when one couldn't, such as `Not looked up, offline`.
+The Owner line is `Unlisted`, `Company` or `PartyHost`, the class `sniffer analyse` gives the address from the AS list built into `sniffer.exe`, so it needs no lookup.
 Before it names a place, `details` reads the lists Sniffer cached.
 When RDAP lists no organization, the Organization line names the address block, and `--hide-organization` matches that name.
 A lookup that failed and will try again puts `, trying again` after its reason.

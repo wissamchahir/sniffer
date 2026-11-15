@@ -4,6 +4,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::adapter::{CaptureAdapter, Choice};
+use crate::analysis::NetworkOwners;
 use crate::arp;
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{
@@ -28,7 +29,7 @@ use crate::service::{
     self, Changes, Clock, Commands, Doorbell, FinishError, Handle, Mailbox, Moment, Reply, Service,
     StartError, StartFailure, Step, Stopped, Waited, start,
 };
-use crate::session::{Numbers, Owners, Session, SessionService};
+use crate::session::{Numbers, Owner, Owners, Session, SessionService};
 use crate::special::Registry;
 use crate::storage::{
     AddressList, Command as StorageCommand, Counts, Edit, Event, Export, ExportFailure,
@@ -104,6 +105,7 @@ pub struct Answered {
     pub answers: Answers,
     pub place: Option<Place>,
     pub problem: Option<LookupProblem>,
+    pub owner: Owner,
 }
 
 pub struct Sniffer {
@@ -115,6 +117,7 @@ pub struct Sniffer {
     line: Handle<LineService>,
     session: Option<Handle<SessionService>>,
     neighbours: Box<dyn Neighbours>,
+    owners: NetworkOwners,
 }
 
 fn history_sink<S: Service>(
@@ -348,6 +351,7 @@ impl Sniffer {
             line,
             session,
             neighbours,
+            owners: NetworkOwners::built_in(),
         })
     }
 
@@ -473,7 +477,12 @@ impl Sniffer {
             answers: answers?,
             place: self.lists.read(|lists| lists.place(address)),
             problem,
+            owner: self.owners.owner(address),
         })
+    }
+
+    pub(crate) fn owner_of(&self, address: IpAddr) -> Owner {
+        self.owners.owner(address)
     }
 
     #[must_use]
@@ -796,6 +805,7 @@ mod tests {
     use crate::service::{
         Cause, Changes, Clock, Sink, StartError, StartFailure, Step, Stopped, Waited, start,
     };
+    use crate::session::Owner;
     use crate::special::Registry;
     use crate::storage::tests::refuse_joins;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, ask};
@@ -1309,6 +1319,51 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Some(RuleId(1))]
         );
+        assert_eq!(sniffer.stop(), Ok(()));
+    }
+
+    #[test]
+    fn a_sighting_names_the_owner_of_each_peer_by_its_company_network() {
+        let rockstar = Ipv4Addr::new(104, 255, 104, 10);
+        let microsoft = Ipv4Addr::new(51, 137, 137, 111);
+        let scratch = Scratch::new();
+        let sniffer = TestEngine::default()
+            .capturing(TestCapture::with(
+                vec![crate::test_support::wi_fi()],
+                Opening::Delivers(
+                    [rockstar, microsoft, GOOGLE]
+                        .map(|address| CaptureEvent::Datagram(datagram(address)))
+                        .to_vec(),
+                ),
+            ))
+            .keeping(&scratch)
+            .build()
+            .expect("the services start");
+        assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {
+            capturing.npcap().is_some()
+        }));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 3)
+        }));
+        let owners: Vec<(IpAddr, Owner)> = sniffer
+            .sightings()
+            .rows
+            .iter()
+            .map(|row| (row.address, row.owner))
+            .collect();
+        for (address, owner) in [
+            (rockstar, Owner::Company),
+            (microsoft, Owner::PartyHost),
+            (GOOGLE, Owner::Unlisted),
+        ] {
+            assert!(
+                owners.contains(&(IpAddr::V4(address), owner)),
+                "{address}: {owners:?}"
+            );
+        }
         assert_eq!(sniffer.stop(), Ok(()));
     }
 

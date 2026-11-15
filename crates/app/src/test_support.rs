@@ -9,6 +9,84 @@ pub(crate) fn until(
 }
 
 #[cfg(test)]
+pub(crate) const CLASSED_PEERS: [std::net::Ipv4Addr; 5] = [
+    std::net::Ipv4Addr::new(104, 255, 104, 10),
+    std::net::Ipv4Addr::new(185, 56, 64, 1),
+    std::net::Ipv4Addr::new(51, 137, 137, 111),
+    std::net::Ipv4Addr::new(74, 125, 250, 129),
+    std::net::Ipv4Addr::new(81, 2, 69, 160),
+];
+
+#[cfg(test)]
+pub(crate) fn recording_of(peers: &[std::net::Ipv4Addr]) -> String {
+    use std::fmt::Write as _;
+
+    let mut text = format!(
+        "{}\n1793999000.000000 started 1 mobile-hotspot 192.168.137.0/24 {{3C5D6B5A}}\n",
+        sniffer_engine::recording::first_line()
+    );
+    let mut milliseconds: u64 = 0;
+    for peer in peers {
+        for direction in ["sent", "received", "sent", "received"] {
+            milliseconds += 100;
+            let _ = writeln!(
+                text,
+                "{}.{:06} {direction} 192.168.137.23:6672 {peer}:6672 60 - - - - -",
+                1_793_999_001 + milliseconds / 1_000,
+                milliseconds % 1_000 * 1_000
+            );
+        }
+    }
+    text.push_str("1793999010.000000 closed 1\n1793999010.000000 ended\n");
+    text
+}
+
+#[cfg(test)]
+pub(crate) fn classes_analysed(recording: &str) -> Vec<(String, String)> {
+    let scratch = sniffer_engine::test_support::Scratch::new();
+    let path = scratch.path().join("classes.recording");
+    std::fs::write(&path, recording).expect("the recording is written");
+    let analysed = crate::command::tests::run_without_engine(&["analyse", &path.to_string_lossy()]);
+    assert_eq!(analysed.code, 0, "{}", analysed.errors);
+    analysed
+        .output
+        .lines()
+        .filter_map(|line| {
+            let (_, peer) = line.strip_prefix("### Peer ")?.split_once(": ")?;
+            Some((
+                peer.split(", ").next()?.to_owned(),
+                peer.rsplit(", ").next()?.to_owned(),
+            ))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) fn column(frame: &str, heading: &str) -> Vec<String> {
+    let mut lines = frame
+        .lines()
+        .skip_while(|line| !line.starts_with("Country "));
+    let Some(header) = lines.next() else {
+        return Vec::new();
+    };
+    let start = header
+        .split(heading)
+        .next()
+        .map_or(0, |before| before.chars().count());
+    lines
+        .map(|line| {
+            let cells: String = line.chars().skip(start).collect();
+            cells
+                .split("  ")
+                .next()
+                .unwrap_or_default()
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[cfg(test)]
 pub(crate) fn until_true(
     sniffer: &sniffer_engine::sniffer::Sniffer,
     is_done: impl Fn() -> bool,
