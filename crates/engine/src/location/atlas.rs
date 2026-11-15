@@ -125,6 +125,13 @@ impl Locations {
     }
 
     #[must_use]
+    pub fn is_tunnel(&self, address: impl Into<IpAddr>) -> bool {
+        self.special
+            .as_ref()
+            .is_some_and(|special| special.is_tunnel(address))
+    }
+
+    #[must_use]
     pub fn public(&self, address: impl Into<IpAddr>) -> Option<PublicAddress> {
         PublicAddress::parse_in(self.special.as_ref()?, address)
     }

@@ -855,7 +855,10 @@ pub(crate) mod tests {
             crate::recording::create,
         );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
-        assert_eq!(outcome.output, "81.2.69.160      Mobile, reverse DNS\n");
+        assert_eq!(
+            outcome.output,
+            "81.2.69.160      Mobile, reverse DNS (location unreliable)\n"
+        );
     }
 
     #[test]

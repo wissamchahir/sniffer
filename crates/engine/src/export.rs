@@ -889,6 +889,7 @@ mod tests {
             }),
             classification_source: Some(source()),
             owner: Owner::Unlisted,
+            is_tunnel: false,
             organization: Some("Cloudflare".to_owned()),
             organization_source: Some(source()),
             hostname: Some(ResolvedHostname::Verified("one.one.one.one".to_owned())),

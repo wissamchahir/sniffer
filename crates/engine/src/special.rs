@@ -97,6 +97,16 @@ impl SpecialBlocks {
             .sum()
     }
 
+    pub(crate) fn is_tunnel(&self, address: impl Into<IpAddr>) -> bool {
+        let address = address.into();
+        match (address, self.ipv6.as_ref()) {
+            (IpAddr::V6(_), Some(blocks)) => {
+                reachability(blocks, address) == Reachability::ByCarriedAddress
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
         match address.into() {
             IpAddr::V4(address) => {

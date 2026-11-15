@@ -11,6 +11,7 @@ pub struct Located {
     pub country: Option<Sourced<Country>>,
     pub place: Option<Sourced<Place>>,
     pub network: Option<Sourced<NetworkName>>,
+    pub is_tunnel: bool,
 }
 
 impl Lists {
@@ -23,6 +24,7 @@ impl Lists {
     pub fn located_in(&self, locations: &Locations, address: impl Into<IpAddr>) -> Located {
         let address = address.into();
         Located {
+            is_tunnel: locations.is_tunnel(address),
             country: locations
                 .country(address)
                 .and_then(|(country, origin)| self.sourced(country, origin)),

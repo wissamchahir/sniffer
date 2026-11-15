@@ -3,6 +3,11 @@
 Sniffer checks each peer from the top of the table down and keeps the first type that matches.
 Next to the type, it names whose list matched, like NordVPN, AWS or Starlink.
 The type is marked stale when a list it relied on is stale.
+A peer on a 6to4 or Teredo address is marked tunnel, beside its type and never instead of it, since the address carries an IPv4 address inside it.
+Sniffer reads which addresses those are from the [IANA IPv6 special-purpose registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml), where only `2002::/16` (6to4) and `2001::/32` (Teredo) have "N/A" as their Globally Reachable value, read on 2026-11-15.
+A peer typed Mobile or Relay is marked location unreliable, also beside its type, since many users on one carrier or relay share an address across a wide area.
+For Mobile, an [arXiv study](https://arxiv.org/abs/2605.21937) of MaxMind GeoLite2, IPinfo, IP2Location and DB-IP against RIPE Atlas found median errors of 179 to 207 km on mobile networks against 3 to 16 km on fixed ones, and that about 70% of mobile prefixes span more than 100 km, read on 2026-11-15.
+For Relay, [Apple](https://developer.apple.com/support/prepare-your-network-for-icloud-private-relay/) says a relay address "may be shared among more than one Private Relay user in the same area" and shows "coarse city-level location", read on 2026-11-15, and marking every Relay, Cloudflare and Tor ones included, is Sniffer's own reading of 2026-11-15, since no study measured relays.
 The lists behind each type are in [ip-data.md](../reference/ip-data.md).
 
 | Order | Type        | Means                                                        |

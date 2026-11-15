@@ -179,6 +179,13 @@ pub struct Typing<'list> {
     pub is_stale: bool,
 }
 
+impl Typing<'_> {
+    #[must_use]
+    pub fn is_location_unreliable(&self) -> bool {
+        matches!(self.ip_type, IpType::Mobile | IpType::Relay)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Classification<'list> {
     Known(Typing<'list>),
@@ -1017,6 +1024,58 @@ mod tests {
                 lists.classify_on(inside, None, &SILENT),
                 known(IpType::Vpn, Matched::List(owner)),
                 "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn says_a_mobile_or_relay_type_shares_one_address_across_a_wide_area() {
+        let lists = shelves(
+            vec![
+                (
+                    "icloud-private-relay",
+                    excerpt(
+                        "icloud-private-relay",
+                        "172.224.226.0/27,GB,GB-EN,London,\n2a02:26f7:b000:4000::/64,US,US-AK,Anchorage,\n",
+                    ),
+                ),
+                (
+                    "cloudflare",
+                    excerpt(
+                        "cloudflare",
+                        r#"{"result":{"ipv4_cidrs":["172.64.0.0/13"],"ipv6_cidrs":["2606:4700::/32"]}}"#,
+                    ),
+                ),
+            ],
+            &[],
+        );
+        for (address, is_unreliable) in [
+            ("172.224.226.31", true),
+            ("2a02:26f7:b000:4000::1", true),
+            ("172.64.0.1", false),
+            ("2606:4700::1", false),
+            ("8.8.8.8", false),
+        ] {
+            let address: IpAddr = address.parse().expect("an address");
+            assert_eq!(
+                lists
+                    .classify_on(address, None, &SILENT)
+                    .typing()
+                    .is_location_unreliable(),
+                is_unreliable,
+                "{address}"
+            );
+        }
+        for ip_type in IpType::ALL {
+            let typing = Typing {
+                ip_type,
+                matched: Matched::Nothing,
+                is_stale: false,
+            };
+            assert_eq!(
+                typing.is_location_unreliable(),
+                matches!(ip_type, IpType::Mobile | IpType::Relay),
+                "{ip_type:?}"
             );
         }
     }

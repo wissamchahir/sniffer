@@ -431,6 +431,7 @@ When Sniffer can't use its folder for kept answers, it prints `Sniffer couldn't 
 ```
 
 `(stale)` marks a match from a list that is stale, and `(provisional)` a type that RDAP or reverse DNS could still change.
+`(tunnel)` marks a 6to4 or Teredo address, and `(location unreliable)` a Mobile or Relay type, both beside the type, as [ip-types.md](../concepts/ip-types.md) says.
 `type` asks RDAP and reverse DNS about each public address and waits for both lookups to finish before it decides a type, so `(provisional)` stays only while a lookup still waits or will retry, such as offline.
 `types` decides a type from the lists and from the RDAP and reverse DNS answers that have arrived during its capture.
 

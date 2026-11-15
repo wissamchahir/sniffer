@@ -871,6 +871,7 @@ let Some(row) = sightings.rows.first() else { return };
 let classification = &row.classification;
 let typing = classification.typing();
 // typing.ip_type: IpType, typing.matched: Matched, typing.is_stale: bool
+// typing.is_location_unreliable(): true for Mobile and Relay
 let is_final = matches!(classification, Classification::Known(_));                   // Provisional while lookups wait
 ```
 
@@ -944,7 +945,7 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 From the capture it keeps the peer table and the devices of that one read, shared and not copied, so every row's traffic comes from the same snapshot.
 The rules it sorts by come from the storage service's published notebook, so no caller builds a rule book.
 `Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
-`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates`, `remote_ports`, `local_ports`, `received_gaps` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>`, `session: Option<SessionSighting>`, the live kind, state, rejoins and times, and `process: Option<ProcessName>`, the program behind the peer on this PC's own traffic.
+`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates`, `remote_ports`, `local_ports`, `received_gaps` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `is_tunnel`, true for a 6to4 or Teredo address by the IANA IPv6 special registry, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>`, `session: Option<SessionSighting>`, the live kind, state, rejoins and times, and `process: Option<ProcessName>`, the program behind the peer on this PC's own traffic.
 Each of `country`, `place`, `network`, `classification`, `organization` and `hostname` has a `*_source: Option<Source>` beside it, and `DeviceSighting.maker` is an `Option<Sourced<String>>`.
 `DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
 `Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.

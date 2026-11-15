@@ -75,7 +75,7 @@ pub(crate) fn ip_type_named(name: &str) -> Option<IpType> {
         .find(|named| ip_type(*named).eq_ignore_ascii_case(name))
 }
 
-pub(crate) fn classification(classification: &Classification<'_>) -> String {
+pub(crate) fn classification(classification: &Classification<'_>, is_tunnel: bool) -> String {
     let typing = classification.typing();
     let matched = match typing.matched {
         Matched::List(owner) => format!(", {}", shown(owner)),
@@ -96,6 +96,12 @@ pub(crate) fn classification(classification: &Classification<'_>) -> String {
     }
     if matches!(classification, Classification::Provisional(_)) {
         marks.push("provisional");
+    }
+    if is_tunnel {
+        marks.push("tunnel");
+    }
+    if typing.is_location_unreliable() {
+        marks.push("location unreliable");
     }
     if marks.is_empty() {
         text
@@ -898,19 +904,47 @@ mod tests {
             ),
             (
                 Classification::Known(typing(IpType::Mobile, Matched::Hostname)),
-                "Mobile, reverse DNS",
+                "Mobile, reverse DNS (location unreliable)",
             ),
             (
                 Classification::Known(typing(IpType::Mobile, Matched::Registration)),
-                "Mobile, RDAP",
+                "Mobile, RDAP (location unreliable)",
             ),
             (
                 Classification::Provisional(typing(IpType::Unknown, Matched::Nothing)),
                 "Unknown (provisional)",
             ),
+            (
+                Classification::Known(typing(IpType::Relay, Matched::List("iCloud Private Relay"))),
+                "Relay, iCloud Private Relay (location unreliable)",
+            ),
+            (
+                Classification::Provisional(Typing {
+                    is_stale: true,
+                    ..typing(IpType::Mobile, Matched::Registration)
+                }),
+                "Mobile, RDAP (stale, provisional, location unreliable)",
+            ),
         ] {
-            assert_eq!(classification(&classified), text);
+            assert_eq!(classification(&classified, false), text);
         }
+    }
+
+    #[test]
+    fn marks_a_tunnel_address_after_the_other_marks() {
+        let unknown = Classification::Provisional(Typing {
+            ip_type: IpType::Unknown,
+            matched: Matched::Nothing,
+            is_stale: true,
+        });
+        assert_eq!(
+            classification(&unknown, true),
+            "Unknown (stale, provisional, tunnel)"
+        );
+        assert_eq!(
+            classification(&Classification::unknown(), true),
+            "Unknown (tunnel)"
+        );
     }
 
     #[test]

@@ -622,6 +622,7 @@ fn row(
         classification,
         classification_source: None,
         owner: Owner::Unlisted,
+        is_tunnel: false,
         organization: None,
         organization_source: None,
         hostname: None,
