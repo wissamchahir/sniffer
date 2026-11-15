@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use ipnetwork::{IpNetwork, Ipv4Network, Ipv6Network};
 
+use super::geofeed::{Geofeed, Stated};
 use super::reader::{Cities, MaxMindDatabase, MaxMindLayout};
 use crate::block::AddressBlock;
-use crate::location::{AsNumber, Location, Place};
+use crate::location::{AsNumber, Country, Location, Place};
 use crate::special::{PublicAddress, SpecialBlocks};
 
 #[derive(Clone, Default)]
@@ -13,7 +14,15 @@ pub struct Locations {
     countries: Option<Arc<MaxMindDatabase>>,
     networks: Option<Arc<MaxMindDatabase>>,
     cities: Option<Arc<Cities>>,
+    geofeeds: Vec<(&'static str, Arc<Geofeed>)>,
     special: Option<SpecialBlocks>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Geofeed(&'static str),
+    Cities,
+    Countries,
 }
 
 impl Locations {
@@ -23,6 +32,7 @@ impl Locations {
             countries: MaxMindDatabase::built_in(MaxMindLayout::Countries).map(Arc::new),
             networks: MaxMindDatabase::built_in(MaxMindLayout::Networks).map(Arc::new),
             cities: None,
+            geofeeds: Vec::new(),
             special: Some(SpecialBlocks::built_in()),
         }
     }
@@ -39,6 +49,10 @@ impl Locations {
         self.cities = Some(cities);
     }
 
+    pub(crate) fn add_geofeed(&mut self, key: &'static str, geofeed: Arc<Geofeed>) {
+        self.geofeeds.push((key, geofeed));
+    }
+
     pub(crate) fn set_special(&mut self, special: SpecialBlocks) {
         match self.special.as_mut() {
             Some(held) => held.replace(&special),
@@ -50,10 +64,7 @@ impl Locations {
     pub fn locate(&self, address: impl Into<IpAddr>) -> Location {
         let address = address.into();
         Location {
-            country: self
-                .countries
-                .as_ref()
-                .and_then(|database| database.country(address)),
+            country: self.country(address).map(|(country, _)| country),
             network: self
                 .networks
                 .as_ref()
@@ -61,12 +72,42 @@ impl Locations {
         }
     }
 
+    pub(crate) fn country(&self, address: IpAddr) -> Option<(Country, Origin)> {
+        if let Some((key, stated)) = self.stated(address) {
+            return Some((stated.country.clone(), Origin::Geofeed(key)));
+        }
+        if let Some(country) = self
+            .cities
+            .as_ref()
+            .and_then(|cities| cities.country(address))
+        {
+            return Some((country, Origin::Cities));
+        }
+        let country = self.countries.as_ref()?.country(address)?;
+        Some((country, Origin::Countries))
+    }
+
     #[must_use]
     pub fn place(&self, address: impl Into<IpAddr>) -> Option<Place> {
-        let address = address.into();
-        let placed = self.cities.as_ref()?.place(address)?;
-        let shown = self.countries.as_ref()?.country(address)?;
-        (placed.country == Some(shown)).then_some(placed.place)
+        self.placed(address.into()).map(|(place, _)| place)
+    }
+
+    pub(crate) fn placed(&self, address: IpAddr) -> Option<(Place, Origin)> {
+        if let Some((key, stated)) = self.stated(address) {
+            let place = Place {
+                region: None,
+                city: Some(stated.city.clone()?),
+            };
+            return Some((place, Origin::Geofeed(key)));
+        }
+        let place = self.cities.as_ref()?.place(address)?;
+        Some((place, Origin::Cities))
+    }
+
+    fn stated(&self, address: IpAddr) -> Option<(&'static str, &Stated)> {
+        self.geofeeds
+            .iter()
+            .find_map(|(key, geofeed)| Some((*key, geofeed.stated(address)?)))
     }
 
     #[must_use]

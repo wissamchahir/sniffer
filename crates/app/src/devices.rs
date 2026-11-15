@@ -121,7 +121,6 @@ fn addresses(addresses: &[IpAddr]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use sniffer_engine::test_support::TestEngine;
     use std::sync::{Arc, Mutex, PoisonError};
 
     use sniffer_engine::adapter::CaptureAdapter;
@@ -184,7 +183,7 @@ mod tests {
         naming: Naming,
     ) -> impl Fn() -> Parts + Send + 'static {
         move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .capturing(TestCapture::with(adapters.clone(), Opening::Panics))
                 .keeping(&root)
                 .watching(crate::lists::tests::served_network())

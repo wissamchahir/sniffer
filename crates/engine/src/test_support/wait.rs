@@ -31,7 +31,7 @@ fn until_deadline(changes: &Changes, deadline: Instant, is_done: impl Fn() -> bo
         if left.is_zero() {
             return false;
         }
-        changes.wait(left);
+        let _ = changes.has_woken_within(left);
     }
 }
 

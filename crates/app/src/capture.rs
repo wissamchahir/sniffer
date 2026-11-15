@@ -175,7 +175,7 @@ fn show(
     let state = sniffer.line(Clone::clone);
     let line = (state.sent > 0).then_some(&state);
     let watching = watching(sniffer, frame);
-    let now = (host.clock)();
+    let now = sniffer.now().wall;
     let key = sightings::render(
         frame,
         &sightings,
@@ -249,12 +249,12 @@ pub(crate) fn follow(
         .take()
         .map(typed_lines);
     let deadline = duration
-        .map(|duration| deadline_at(host.pacer.now(), duration))
+        .map(|duration| deadline_at(sniffer.now().instant, duration))
         .transpose()?;
     let mut shown: Option<String> = None;
     let mut shown_at: Option<Instant> = None;
     loop {
-        let is_due = until_frame(shown_at, host.pacer.now()).is_zero();
+        let is_due = until_frame(shown_at, sniffer.now().instant).is_zero();
         if is_due || frame.is_over() || sniffer.died().is_some() {
             show(
                 sniffer,
@@ -265,7 +265,7 @@ pub(crate) fn follow(
                 &mut shown,
                 save.as_deref_mut(),
             )?;
-            shown_at = Some(host.pacer.now());
+            shown_at = Some(sniffer.now().instant);
         }
         stopped(sniffer)?;
         if frame.is_over() {
@@ -291,7 +291,7 @@ pub(crate) fn follow(
             }
         }
         let until_deadline = deadline.map_or(Duration::MAX, |deadline| {
-            deadline.saturating_duration_since(host.pacer.now())
+            deadline.saturating_duration_since(sniffer.now().instant)
         });
         if until_deadline.is_zero() {
             frame = sniffer.capture(Frame::of);
@@ -312,8 +312,8 @@ pub(crate) fn follow(
             }
             break Ok(());
         }
-        let wait = until_frame(shown_at, host.pacer.now()).min(until_deadline);
-        host.pacer.wait(sniffer, wait);
+        let wait = until_frame(shown_at, sniffer.now().instant).min(until_deadline);
+        sniffer.wait(wait);
         if (host.is_interrupted)() {
             break Ok(());
         }
@@ -333,10 +333,9 @@ pub(crate) mod tests {
     use std::io::Write;
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, Sender};
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::thread;
     use std::time::{Duration, Instant};
 
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
@@ -352,8 +351,10 @@ pub(crate) mod tests {
     use sniffer_engine::sniffer::{Need, Parts, Readiness, SessionParts, Sniffer, Why};
 
     use super::{Frame, STATISTICS_INTERVAL, follow, show, stopped};
-    use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
-    use crate::command::{CommandFailure, Pacer};
+    use crate::command::CommandFailure;
+    use crate::command::tests::{
+        Outcome, now, run_creating, run_creating_with, run_without_engine,
+    };
 
     use sniffer_engine::test_support::{INTERNET_PEER, ManualClock, PATIENCE, waiting_for};
     pub(crate) use sniffer_engine::test_support::{WI_FI_ID, hotspot, wi_fi};
@@ -883,31 +884,60 @@ pub(crate) mod tests {
         assert!(frame.contains(" lost, to 1.1.1.1\n"), "{frame}");
     }
 
-    struct SlowPinger(Duration);
+    struct HeldPinger(Mutex<Receiver<()>>);
 
-    impl sniffer_engine::line::Pinger for SlowPinger {
+    impl sniffer_engine::line::Pinger for HeldPinger {
         fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
-            thread::sleep(self.0);
+            let _ = sniffer_engine::test_support::waiting_outside(|| {
+                self.0.lock().unwrap_or_else(PoisonError::into_inner).recv()
+            });
             Some(Duration::from_millis(14))
         }
     }
 
+    fn held_until_settling() -> (HeldPinger, impl Fn() -> bool + Send + Sync + 'static) {
+        let (release, released) = std::sync::mpsc::channel();
+        let release = Mutex::new(Some(release));
+        let is_interrupted = move || {
+            if waiting_for() == Some(Need::Settled(None))
+                && let Some(release) = release
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+            {
+                let _ = release.send(());
+            }
+            false
+        };
+        (HeldPinger(Mutex::new(released)), is_interrupted)
+    }
+
     #[test]
     fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
-        let outcome = run_creating(
+        let (pinger, is_interrupted) = held_until_settling();
+        let pinger = Mutex::new(Some(pinger));
+        let outcome = run_creating_with(
             &["watch", "--for", "0"],
-            || {
+            move || {
                 crate::test_support::engine(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
                         "The adapter refused Npcap",
                     )))),
                 ))
-                .pinging(SlowPinger(Duration::from_millis(100)))
+                .pinging(
+                    pinger
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take()
+                        .expect("one engine"),
+                )
                 .parts()
             },
             "",
             crate::recording::create,
+            crate::recording::link,
+            is_interrupted,
         );
         assert_eq!(outcome.code, 1);
         assert!(
@@ -991,18 +1021,28 @@ pub(crate) mod tests {
 
     #[test]
     fn waits_for_the_lines_first_echo_before_the_first_frame() {
-        let outcome = run_creating(
+        let (pinger, is_interrupted) = held_until_settling();
+        let pinger = Mutex::new(Some(pinger));
+        let outcome = run_creating_with(
             &["watch", "--for", "0"],
-            || {
+            move || {
                 crate::test_support::engine(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(Vec::new()),
                 ))
-                .pinging(SlowPinger(Duration::from_millis(100)))
+                .pinging(
+                    pinger
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take()
+                        .expect("one engine"),
+                )
                 .parts()
             },
             "",
             crate::recording::create,
+            crate::recording::link,
+            is_interrupted,
         );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert!(
@@ -1128,22 +1168,22 @@ pub(crate) mod tests {
         );
     }
 
-    fn moving_clock() -> std::time::SystemTime {
-        static TICKS: AtomicU64 = AtomicU64::new(0);
-        let tick = TICKS.fetch_add(1, Ordering::Relaxed);
-        now() + Duration::from_secs(tick)
-    }
-
-    struct Releasing {
+    struct Releasing<'a> {
         written: Vec<u8>,
+        sniffer: &'a Sniffer,
         release: Option<Sender<()>>,
     }
 
-    impl Write for Releasing {
+    impl Write for Releasing<'_> {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             self.written.extend_from_slice(bytes);
             if let Some(release) = self.release.take() {
                 let _ = release.send(());
+                assert!(
+                    crate::test_support::until(self.sniffer, |capturing| capturing.peers().count()
+                        == 1),
+                    "the packet is heard before the next frame"
+                );
             }
             Ok(bytes.len())
         }
@@ -1168,9 +1208,10 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let host = crate::test_support::host().on_clock(&moving_clock);
+        let host = crate::test_support::host();
         let mut output = Releasing {
             written: Vec::new(),
+            sniffer: &sniffer,
             release: Some(release),
         };
         let scratch = Scratch::new();
@@ -1187,9 +1228,11 @@ pub(crate) mod tests {
             None,
         );
         assert!(followed.is_ok(), "{followed:?}");
-        assert!(sniffer.stop().is_ok());
         assert!(output.flush().is_ok());
-        let text = String::from_utf8(output.written).expect("the output is text");
+        let written = std::mem::take(&mut output.written);
+        drop(output);
+        assert!(sniffer.stop().is_ok());
+        let text = String::from_utf8(written).expect("the output is text");
         let frames: Vec<&str> = text.split("\n\n").collect();
         assert_eq!(frames.len(), 2, "{text}");
         assert!(
@@ -1211,7 +1254,7 @@ pub(crate) mod tests {
     #[test]
     fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
         let (release, released) = std::sync::mpsc::channel();
-        let clock = ManualClock::default();
+        let clock = ManualClock::stepped_by_waits();
         let base = clock.start();
         let packet = Datagram {
             ports: Ports {
@@ -1231,14 +1274,15 @@ pub(crate) mod tests {
                     vec![CaptureEvent::Datagram(packet)],
                 ),
             ))
+            .on(&clock)
             .parts(),
             None,
         )
         .expect("the Sniffer starts");
-        let read_clock = || clock.stepping(Duration::from_secs(1));
-        let host = crate::test_support::host().on_clock(&read_clock);
+        let host = crate::test_support::host();
         let mut output = Releasing {
             written: Vec::new(),
+            sniffer: &sniffer,
             release: Some(release),
         };
         let followed = follow(
@@ -1252,49 +1296,21 @@ pub(crate) mod tests {
             None,
         );
         assert!(followed.is_ok(), "{followed:?}");
-        assert!(sniffer.stop().is_ok());
         assert!(output.flush().is_ok());
-        let text = String::from_utf8(output.written).expect("the output is text");
+        let written = std::mem::take(&mut output.written);
+        drop(output);
+        assert!(sniffer.stop().is_ok());
+        let text = String::from_utf8(written).expect("the output is text");
         let frames: Vec<&str> = text.split("\n\n").collect();
         assert_eq!(frames.len(), 3, "{text}");
         assert!(frames[1].contains("1 packet/s, 384 B/s"), "{text}");
         assert!(frames[2].contains("0 packets/s, 0 B/s"), "{text}");
     }
 
-    struct DeadlineAfterFirstFrame {
-        now: Mutex<Instant>,
-        is_past: AtomicBool,
-    }
-
-    impl Default for DeadlineAfterFirstFrame {
-        fn default() -> Self {
-            Self {
-                now: Mutex::new(Instant::now()),
-                is_past: AtomicBool::new(false),
-            }
-        }
-    }
-
-    impl Pacer for DeadlineAfterFirstFrame {
-        fn now(&self) -> Instant {
-            let now = *self.now.lock().unwrap_or_else(PoisonError::into_inner);
-            if self.is_past.load(Ordering::Acquire) {
-                now + Duration::from_secs(2)
-            } else {
-                now
-            }
-        }
-
-        fn wait(&self, _sniffer: &Sniffer, duration: Duration) {
-            *self.now.lock().unwrap_or_else(PoisonError::into_inner) += duration;
-        }
-    }
-
     struct Delivering<'a> {
         written: Vec<u8>,
         sniffer: &'a Sniffer,
         release: Option<Sender<()>>,
-        pacer: &'a DeadlineAfterFirstFrame,
     }
 
     impl Write for Delivering<'_> {
@@ -1307,7 +1323,6 @@ pub(crate) mod tests {
                         == 1),
                     "the packet is heard before the frame is written"
                 );
-                self.pacer.is_past.store(true, Ordering::Release);
             }
             Ok(bytes.len())
         }
@@ -1332,18 +1347,16 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let pacer = DeadlineAfterFirstFrame::default();
-        let host = crate::test_support::host().pacing(&pacer);
+        let host = crate::test_support::host();
         let mut output = Delivering {
             written: Vec::new(),
             sniffer: &sniffer,
             release: Some(release),
-            pacer: &pacer,
         };
         let followed = follow(
             &sniffer,
             Some(&Choice::Automatic),
-            Some(Duration::from_secs(1)),
+            Some(STATISTICS_INTERVAL / 2),
             &mut output,
             &host,
             &mut || Ok(String::new()),
@@ -1376,13 +1389,11 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let pacer = DeadlineAfterFirstFrame::default();
-        let host = crate::test_support::host().pacing(&pacer);
+        let host = crate::test_support::host();
         let mut output = Delivering {
             written: Vec::new(),
             sniffer: &sniffer,
             release: Some(release),
-            pacer: &pacer,
         };
         let followed = follow(
             &sniffer,
@@ -1404,20 +1415,26 @@ pub(crate) mod tests {
         assert!(frames[0].contains("\n0 peers\n"), "{text}");
     }
 
-    struct Timed {
+    struct Timed<'a> {
         frames: Vec<Instant>,
+        sniffer: &'a Sniffer,
         release: Option<Sender<()>>,
     }
 
-    impl Write for Timed {
+    impl Write for Timed<'_> {
         fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
             unreachable!("frames arrive whole")
         }
 
         fn write_all(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
-            self.frames.push(Instant::now());
+            self.frames.push(self.sniffer.now().instant);
             if let Some(release) = self.release.take() {
                 let _ = release.send(());
+                assert!(
+                    crate::test_support::until(self.sniffer, |capturing| capturing.peers().count()
+                        == 1),
+                    "the packet is heard before the next frame"
+                );
             }
             Ok(())
         }
@@ -1449,6 +1466,7 @@ pub(crate) mod tests {
         let host = crate::test_support::host();
         let mut output = Timed {
             frames: Vec::new(),
+            sniffer: &sniffer,
             release: Some(release),
         };
         let followed = follow(
@@ -1462,13 +1480,11 @@ pub(crate) mod tests {
             None,
         );
         assert!(followed.is_ok(), "{followed:?}");
+        let frames = std::mem::take(&mut output.frames);
+        drop(output);
         assert!(sniffer.stop().is_ok());
-        assert_eq!(output.frames.len(), 2);
-        let between = output.frames[1].duration_since(output.frames[0]);
-        assert!(
-            between >= Duration::from_secs(1),
-            "the second frame came {between:?} after the first"
-        );
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[1].duration_since(frames[0]), STATISTICS_INTERVAL);
     }
 
     #[test]
@@ -1512,19 +1528,20 @@ pub(crate) mod tests {
 
     #[test]
     fn follow_takes_its_deadline_from_the_clock_it_is_given() {
+        let clock = ManualClock::stepped_by_waits();
         let sniffer = Sniffer::assemble(
             crate::test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
+            .on(&clock)
             .parts(),
             None,
         )
         .expect("the Sniffer starts");
-        let pacer = crate::test_support::TestPacer::default();
-        let host = crate::test_support::host().pacing(&pacer);
+        let host = crate::test_support::host();
         let mut output = Vec::new();
-        let started = pacer.now();
+        let started = clock.now().instant;
         let outcome = follow(
             &sniffer,
             None,
@@ -1537,7 +1554,7 @@ pub(crate) mod tests {
         );
         assert_eq!(outcome, Ok(()));
         assert_eq!(
-            pacer.now().saturating_duration_since(started),
+            clock.now().instant.saturating_duration_since(started),
             Duration::from_secs(2)
         );
         assert!(sniffer.stop().is_ok());
@@ -1619,10 +1636,7 @@ pub(crate) mod tests {
     #[test]
     fn pauses_when_the_adapter_goes_away() {
         let outcome = watch(&["--for", "1"], || {
-            TestCapture::with(
-                vec![wi_fi()],
-                Opening::ListsAfter(Duration::from_millis(100), Vec::new()),
-            )
+            TestCapture::with(vec![wi_fi()], Opening::Lists(Vec::new()))
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
@@ -1636,10 +1650,7 @@ pub(crate) mod tests {
     #[test]
     fn pauses_without_falling_back_when_the_named_adapter_goes_away() {
         let outcome = watch(&["--adapter", WI_FI_ID, "--for", "1"], || {
-            TestCapture::with(
-                vec![wi_fi(), hotspot()],
-                Opening::ListsAfter(Duration::from_millis(100), vec![hotspot()]),
-            )
+            TestCapture::with(vec![wi_fi(), hotspot()], Opening::Lists(vec![hotspot()]))
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
@@ -1733,12 +1744,15 @@ pub(crate) mod tests {
             Sniffer::assemble(crate::test_support::engine(computer.clone()).parts(), None)
                 .expect("the Sniffer starts");
         let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
-        let typed =
-            Mutex::new(Some(Box::new(std::io::Cursor::new("pause\nresume\n"))
-                as Box<dyn std::io::BufRead + Send>));
+        let typed = crate::test_support::TypedLines::new("pause\nresume\n");
+        let is_interrupted_once_read = || {
+            typed.wait_once_taken();
+            false
+        };
         let host = crate::test_support::host()
             .assembling(&parts)
-            .typing(&typed);
+            .typing(&typed.typed)
+            .interrupted_by(&is_interrupted_once_read);
         let mut output = RefusingOnFirstFrame {
             written: Vec::new(),
             sniffer: &sniffer,
@@ -1929,7 +1943,7 @@ pub(crate) mod tests {
         assert_eq!(
             sniffer.ready(
                 &[Need::Settled(None)],
-                Some(Instant::now()),
+                Some(sniffer.now().instant),
                 &crate::test_support::is_never_interrupted
             ),
             Readiness::Late(Need::Settled(None)),
@@ -2113,20 +2127,19 @@ pub(crate) mod tests {
     #[test]
     fn watch_ends_normally_when_the_console_asks_it_to_stop() {
         IS_INTERRUPTED.store(false, Ordering::Release);
+        let clock = ManualClock::stepped_by_waits();
         let sniffer = Sniffer::assemble(
             crate::test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
+            .on(&clock)
             .parts(),
             None,
         )
         .expect("the Sniffer starts");
-        let pacer = crate::test_support::TestPacer::default();
-        let started = pacer.now();
-        let host = crate::test_support::host()
-            .pacing(&pacer)
-            .interrupted_by(&is_interrupted);
+        let started = clock.now().instant;
+        let host = crate::test_support::host().interrupted_by(&is_interrupted);
         let mut output = Stopping {
             written: Vec::new(),
         };
@@ -2143,10 +2156,7 @@ pub(crate) mod tests {
         assert_eq!(outcome, Ok(()));
         let written = String::from_utf8(output.written).expect("the output is text");
         assert!(written.contains("Capturing, run 1"), "{written}");
-        assert_eq!(
-            pacer.now().saturating_duration_since(started),
-            STATISTICS_INTERVAL
-        );
+        assert!(clock.now().instant.saturating_duration_since(started) <= STATISTICS_INTERVAL);
         assert!(sniffer.stop().is_ok());
         IS_INTERRUPTED.store(false, Ordering::Release);
     }

@@ -11,6 +11,20 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::capture::STATISTICS_INTERVAL;
 use crate::message::Message;
 
+#[cfg(any(test, feature = "test-support"))]
+mod stepping;
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use stepping::Stepping;
+#[cfg(any(test, feature = "test-support"))]
+pub use stepping::waiting_outside;
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) type OnThisThread = stepping::Entered;
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) struct OnThisThread;
+
 pub(crate) const MAILBOX_CEILING: usize = 32_768;
 const RUN_LETTER_RESERVE: usize = 8;
 const DATAGRAM_CEILING: u64 = (MAILBOX_CEILING - RUN_LETTER_RESERVE) as u64;
@@ -24,24 +38,69 @@ pub struct Moment {
 }
 
 #[derive(Clone)]
-pub(crate) struct Clock(Arc<dyn Fn() -> Moment + Send + Sync>);
+pub struct Clock {
+    read: Arc<dyn Fn() -> Moment + Send + Sync>,
+    #[cfg(any(test, feature = "test-support"))]
+    stepping: Option<Arc<Stepping>>,
+}
 
 impl Clock {
     #[must_use]
-    pub(crate) fn system() -> Self {
-        Self(Arc::new(|| Moment {
-            instant: Instant::now(),
-            wall: SystemTime::now(),
-        }))
+    pub fn system() -> Self {
+        Self {
+            read: Arc::new(|| Moment {
+                instant: Instant::now(),
+                wall: SystemTime::now(),
+            }),
+            #[cfg(any(test, feature = "test-support"))]
+            stepping: None,
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn from(source: impl Fn() -> Moment + Send + Sync + 'static) -> Self {
-        Self(Arc::new(source))
+        Self {
+            read: Arc::new(source),
+            stepping: None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn stepped(
+        source: impl Fn() -> Moment + Send + Sync + 'static,
+        stepping: Arc<Stepping>,
+    ) -> Self {
+        Self {
+            read: Arc::new(source),
+            stepping: Some(stepping),
+        }
     }
 
     pub(crate) fn now(&self) -> Moment {
-        (self.0)()
+        (self.read)()
+    }
+
+    pub(crate) fn receive<T>(
+        &self,
+        from: &Receiver<T>,
+        longest: Duration,
+    ) -> Result<T, RecvTimeoutError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(stepping) = &self.stepping {
+            return stepping.receive(from, longest);
+        }
+        from.recv_timeout(longest)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn follow<S: Service>(
+        &self,
+        letters: SyncSender<Letter<S>>,
+        presence: Arc<stepping::Presence>,
+    ) {
+        if let Some(stepping) = &self.stepping {
+            stepping.follow(letters, presence);
+        }
     }
 }
 
@@ -78,7 +137,7 @@ enum Letter<S: Service> {
     Ring,
     #[cfg(test)]
     Barrier(Sender<()>),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Idle(Sender<()>),
 }
 
@@ -88,12 +147,14 @@ struct Inbox<S: Service> {
     sender: SyncSender<Letter<S>>,
     backlog: Arc<AtomicU64>,
     pending: Arc<AtomicU64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     errands: Arc<AtomicU64>,
     #[cfg(test)]
     drain_waits: Arc<AtomicU64>,
     #[cfg(test)]
     doorbell: Doorbell,
+    #[cfg(any(test, feature = "test-support"))]
+    presence: Arc<stepping::Presence>,
 }
 
 impl<S: Service> Inbox<S> {
@@ -238,6 +299,12 @@ pub struct Commands<S: Service> {
 }
 
 impl<S: Service> Commands<S> {
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn is_accepting(&self) -> bool {
+        self.lifecycle.is_accepting_letters()
+    }
+
     pub fn has_sent(&self, command: S::Command) -> bool {
         self.pending.fetch_add(1, Ordering::SeqCst);
         let is_sent = self.lifecycle.is_accepting_letters()
@@ -335,7 +402,7 @@ pub(crate) fn start_on<S: Service>(
     let backlog = Arc::new(AtomicU64::new(0));
     let left_behind = Arc::new(AtomicU64::new(0));
     let pending = Arc::new(AtomicU64::new(0));
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let errands = Arc::new(AtomicU64::new(0));
     #[cfg(test)]
     let drain_waits = Arc::new(AtomicU64::new(0));
@@ -345,12 +412,14 @@ pub(crate) fn start_on<S: Service>(
         sender: letters,
         backlog: Arc::clone(&backlog),
         pending: Arc::clone(&pending),
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         errands: Arc::clone(&errands),
         #[cfg(test)]
         drain_waits: Arc::clone(&drain_waits),
         #[cfg(test)]
         doorbell: doorbell.clone(),
+        #[cfg(any(test, feature = "test-support"))]
+        presence: Arc::default(),
     };
     let shared = Arc::new(RwLock::new(Arc::new(initial)));
     let publisher = Publisher::new(
@@ -368,7 +437,7 @@ pub(crate) fn start_on<S: Service>(
             lifecycle: Arc::clone(&lifecycle),
             backlog: Arc::clone(&backlog),
             left_behind: Arc::clone(&left_behind),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             errands,
         },
     );
@@ -384,6 +453,8 @@ pub(crate) fn start_on<S: Service>(
         ended,
     };
     let clock = changes.clock();
+    #[cfg(any(test, feature = "test-support"))]
+    clock.follow(inbox.sender.clone(), Arc::clone(&inbox.presence));
     thread
         .spawn(move || drive(service, &inbox, &running.lifecycle, &clock))
         .map(|thread| Handle {
@@ -403,9 +474,11 @@ pub(crate) fn start_on<S: Service>(
 }
 
 fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, clock: &Clock) {
+    #[cfg(any(test, feature = "test-support"))]
+    let here = stepping::enter_service(&inbox.presence);
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
         service.begin(clock.now());
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let mut idle_askers: Vec<Sender<()>> = Vec::new();
         while !lifecycle.is_ended() {
             if lifecycle.is_stopping() {
@@ -425,10 +498,10 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                     .filter(|wait| !wait.is_zero())
             });
             let letter = wait.and_then(|wait| {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 let is_quiet = inbox.errands.load(Ordering::SeqCst) == 0;
                 inbox.try_receive().or_else(|| {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     if is_quiet {
                         for asker in idle_askers.drain(..) {
                             let _ = asker.send(());
@@ -453,7 +526,7 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                         let _ = answered.send(());
                         break;
                     }
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     Letter::Idle(asker) => idle_askers.push(asker),
                     Letter::Ring => {}
                 }
@@ -476,6 +549,11 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
         }
     }));
     let ended = panic::catch_unwind(AssertUnwindSafe(|| service.end(clock.now())));
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        inbox.presence.leave();
+        drop(here);
+    }
     let cause = ran
         .err()
         .map(|payload| cause_of(payload.as_ref()))
@@ -660,22 +738,22 @@ pub struct Mailbox<S: Service> {
     lifecycle: Arc<Lifecycle>,
     backlog: Arc<AtomicU64>,
     left_behind: Arc<AtomicU64>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     errands: Arc<AtomicU64>,
 }
 
 impl<S: Service> Mailbox<S> {
     #[must_use]
     pub(crate) fn errand(&self) -> Errand {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.errands.fetch_add(1, Ordering::SeqCst);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let letters = self.letters.clone();
         Errand {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             errands: Arc::clone(&self.errands),
-            #[cfg(test)]
-            ring: Box::new(move || {
+            #[cfg(any(test, feature = "test-support"))]
+            ring: Arc::new(move || {
                 let _ = letters.try_send(Letter::Ring);
             }),
         }
@@ -748,6 +826,7 @@ impl<S: Service> Mailbox<S> {
         let errand = self.errand();
         Worker::spawn(name, stack, move |stop| {
             let _errand = errand;
+            let _here = _errand.on_this_thread();
             let reply = Reply::new(sink, lost);
             reply.send(work(stop));
         })
@@ -755,13 +834,23 @@ impl<S: Service> Mailbox<S> {
 }
 
 pub(crate) struct Errand {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     errands: Arc<AtomicU64>,
-    #[cfg(test)]
-    ring: Box<dyn Fn() + Send>,
+    #[cfg(any(test, feature = "test-support"))]
+    ring: Arc<dyn Fn() + Send + Sync>,
 }
 
-#[cfg(test)]
+impl Errand {
+    #[must_use]
+    pub(crate) fn on_this_thread(&self) -> OnThisThread {
+        #[cfg(any(test, feature = "test-support"))]
+        return stepping::enter_errand(&self.errands, &self.ring);
+        #[cfg(not(any(test, feature = "test-support")))]
+        OnThisThread
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for Errand {
     fn drop(&mut self) {
         self.errands.fetch_sub(1, Ordering::SeqCst);
@@ -924,7 +1013,7 @@ impl Changes {
     }
 
     pub fn wait(&self, longest: Duration) {
-        let _ = self.has_woken_within(longest);
+        let _ = self.clock.receive(&self.wakes, longest);
     }
 
     pub(crate) fn has_woken_within(&self, longest: Duration) -> bool {
@@ -2126,6 +2215,56 @@ pub(crate) mod tests {
         clock.advance(Duration::from_secs(10));
         assert!(handle.has_gone_idle());
         assert_eq!(handle.read(|tally| tally.wakes), 1);
+    }
+
+    #[test]
+    fn a_stepped_wait_lets_every_service_go_idle_then_moves_the_clock_and_wakes_the_due() {
+        let clock = ManualClock::stepped_by_waits();
+        let started = clock.now();
+        let changes = Changes::with_clock(clock.clock());
+        let handle = start(Tally::default(), &changes, counter).expect("it starts");
+        assert!(handle.has_sent(Order::WakeIn(Duration::from_secs(10))));
+        assert!(handle.has_sent(Order::Add(2)));
+        changes.wait(Duration::from_secs(10));
+        assert_eq!(clock.now().instant, started.instant);
+        assert_eq!(handle.read(|tally| (tally.added, tally.wakes)), (2, 0));
+        changes.wait(Duration::from_secs(10));
+        assert_eq!(
+            clock.now().instant.duration_since(started.instant),
+            Duration::from_secs(10)
+        );
+        assert_eq!(handle.read(|tally| tally.wakes), 1);
+        assert!(handle.stop().is_ok());
+    }
+
+    #[test]
+    fn a_stepped_wait_keeps_the_clock_still_when_something_rang() {
+        let clock = ManualClock::stepped_by_waits();
+        let started = clock.now();
+        let changes = Changes::with_clock(clock.clock());
+        changes.doorbell().ring();
+        changes.wait(Duration::from_secs(10));
+        assert_eq!(clock.now().instant, started.instant);
+        changes.wait(Duration::from_secs(10));
+        assert_eq!(
+            clock.now().instant.duration_since(started.instant),
+            Duration::from_secs(10)
+        );
+    }
+
+    #[test]
+    fn a_stepped_wait_lets_a_service_that_ended_go() {
+        let clock = ManualClock::stepped_by_waits();
+        let started = clock.now();
+        let changes = Changes::with_clock(clock.clock());
+        let handle = start(Tally::default(), &changes, counter).expect("it starts");
+        assert!(handle.has_sent(Order::Fail));
+        assert!(has_ended(&changes, &handle.view()));
+        changes.wait(Duration::from_secs(1));
+        assert_eq!(
+            clock.now().instant.duration_since(started.instant),
+            Duration::from_secs(1)
+        );
     }
 
     #[test]

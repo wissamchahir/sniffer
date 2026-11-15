@@ -106,4 +106,20 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn every_app_test_engine_runs_on_a_clock_its_waits_step() {
+        let unstepped = [
+            concat!("TestEngine", "::default()"),
+            concat!("ManualClock", "::default()"),
+        ];
+        for (name, source) in SOURCES {
+            for needle in unstepped {
+                assert!(
+                    name == "test_support.rs" || !source.contains(needle),
+                    "{name} builds an engine on {needle}, whose clock no wait steps, so a timed wait never ends"
+                );
+            }
+        }
+    }
 }

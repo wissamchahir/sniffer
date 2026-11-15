@@ -261,9 +261,9 @@ fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
 }
 
 #[test]
-fn keeps_ipverse_trimmed_to_its_hosting_and_isp_networks() {
+fn keeps_ipverse_trimmed_to_its_hosting_isp_and_education_networks() {
     let (_scratch, shelf, stop, validators) = ready();
-    let networks = br#"[{"asn":1,"metadata":{"category":"isp","handle":"LVLT-1"}},{"asn":2,"metadata":{"category":"education_research"}}]"#;
+    let networks = br#"[{"asn":1,"metadata":{"category":"isp","handle":"LVLT-1"}},{"asn":2,"metadata":{"category":"education_research"}},{"asn":3,"metadata":{"category":"business"}}]"#;
     let (mut http, _) = answering(200, networks);
     assert!(
         refresh(
@@ -275,13 +275,16 @@ fn keeps_ipverse_trimmed_to_its_hosting_and_isp_networks() {
     );
     assert_eq!(
         stored(&shelf, "ipverse").as_deref(),
-        Some(br#"[{"asn":1,"metadata":{"category":"isp"}}]"#.as_slice())
+        Some(
+            br#"[{"asn":1,"metadata":{"category":"isp"}},{"asn":2,"metadata":{"category":"education_research"}}]"#
+                .as_slice()
+        )
     );
     assert_eq!(
         load(entry("ipverse"), &shelf, None)
             .expect("the cache reads")
             .map(|index| index.records()),
-        Some(1)
+        Some(2)
     );
 }
 
@@ -565,9 +568,7 @@ fn placed(index: &Index, address: impl Into<IpAddr>) -> Option<String> {
     let Index::Cities(cities) = index else {
         return None;
     };
-    cities
-        .place(address.into())
-        .and_then(|placed| placed.place.city)
+    cities.place(address.into()).and_then(|place| place.city)
 }
 
 #[test]

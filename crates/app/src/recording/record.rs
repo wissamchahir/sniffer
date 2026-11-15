@@ -440,7 +440,9 @@ mod tests {
             if self.is_first_flush {
                 self.is_first_flush = false;
                 let _ = self.flushed.send(());
-                let _ = self.gate.recv_timeout(PATIENCE);
+                let _ = sniffer_engine::test_support::waiting_outside(|| {
+                    self.gate.recv_timeout(PATIENCE)
+                });
             }
             Ok(())
         }

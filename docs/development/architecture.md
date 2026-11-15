@@ -84,7 +84,9 @@ A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/rea
 
 - A service implements `Service`: its `Command`, `Event` and `State` types, a `THREAD` name, and `begin`, `command`, `event`, `due`, `wake` and `end`.
 - `service::start` runs it on its own thread, named after `THREAD`, reads every `Moment` from the clock `Changes` holds, and returns a `Handle`.
-- `Sniffer::assemble` hands every service the system clock, and a test assembles the whole engine through `test_support::TestEngine`, which always hands in a `ManualClock`, so a wait for a period needs no real time and no test of the whole engine waits on a real timer.
+- `Sniffer::assemble` hands every service the clock its `Parts` hold, the system clock in `Parts::windows`, and the app reads its time from `Sniffer::now` and waits with `Sniffer::wait`, so a command keeps the time its engine runs on.
+  A test assembles the whole engine through `test_support::TestEngine`, whose `Parts` always hold a `ManualClock`, so a wait for a period needs no real time and no test of the whole engine waits on a real timer.
+- A wait that ends at a time on the clock, a readiness deadline or `Sniffer::wait`, waits through the clock, and a wait for a ring alone waits in real time, so a clock that steps itself in a test moves only under a deadline.
 - The thread calls `begin`, then takes queued commands first, asks `due(now)` once for the batch with the loop's moment, waits for one event until that time, drains every event already waiting, and calls `wake` once the clock has reached that time, never on a wait that ran out before the clock did; a batch whose `due` is not a future time ends after a second, so a flood can't hold the timer back.
 - A service's events wait in a queue of at most 32,768 letters, and a full queue leaves the newest letter behind and counts it, so a service slower than the capture can't grow its queue without a number that shows it.
 - A letter can carry a batch, and then the queue counts each packet in it: the backlog, the ceiling and the count left behind are in packets, so the history route's batches of up to 64 hold no more than single packets would.

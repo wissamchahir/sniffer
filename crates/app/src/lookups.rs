@@ -90,7 +90,7 @@ fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::Duration;
 
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::location::Place;
@@ -481,7 +481,7 @@ mod tests {
         let google = Need::Addresses(vec![GOOGLE]);
         let readiness = sniffer.ready(
             std::slice::from_ref(&google),
-            Some(Instant::now()),
+            Some(sniffer.now().instant),
             &crate::test_support::is_never_interrupted,
         );
         assert_eq!(readiness, Readiness::Late(google));
@@ -596,7 +596,7 @@ mod tests {
     #[test]
     fn details_names_the_service_that_died_first() {
         let sniffer = sniffer_with_two_deaths();
-        let host = crate::test_support::host().on_clock(&SystemTime::now);
+        let host = crate::test_support::host();
         let mut output = Vec::new();
         assert_eq!(
             look_up(&sniffer, GOOGLE, &mut output, &host).err(),
@@ -627,9 +627,7 @@ mod tests {
     #[test]
     fn details_says_nothing_when_interrupted_while_it_waits_for_a_dead_service() {
         let sniffer = sniffer_with_two_deaths();
-        let host = crate::test_support::host()
-            .on_clock(&SystemTime::now)
-            .interrupted_by(&is_always_interrupted);
+        let host = crate::test_support::host().interrupted_by(&is_always_interrupted);
         let mut output = Vec::new();
         assert_eq!(
             look_up(&sniffer, GOOGLE, &mut output, &host).err(),

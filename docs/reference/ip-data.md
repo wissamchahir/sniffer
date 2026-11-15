@@ -87,7 +87,7 @@ Sniffer also matches networks registered to hosting companies, through these lis
 | ipverse   | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json)                | Every 7 days, Sniffer's choice |
 | brianhama | [Hosting networks](https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv) | Every 7 days, Sniffer's choice |
 
-The ipverse file is about 70 MB, so it is one of the lists a capture holds back, and Sniffer keeps only its hosting and ISP networks.
+The ipverse file is about 70 MB, so it is one of the lists a capture holds back, and Sniffer keeps only its hosting, ISP and education networks.
 The Azure link is a download page, and Sniffer takes the dated file named in it, which the page says "is updated weekly".
 Oracle's [page on its address ranges](https://docs.oracle.com/en-us/iaas/Content/General/Concepts/addressranges.htm) says "We recommend that you poll the published file at least weekly."
 
@@ -107,6 +107,12 @@ Oracle's [page on its address ranges](https://docs.oracle.com/en-us/iaas/Content
 Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 On 2026-11-15, 8,521 of the feed's 13,103 rows sat in prefixes Cloudflare's AS13335 announces, and Sniffer skips a feed row whose `origin-asn` network is AS13335.
 
+### Education
+
+| Owner   | Source                                                                                                                               | Refreshed                      |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
+| ipverse | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json), the networks it lists as `education_research` | Every 7 days, Sniffer's choice |
+
 ### ISP
 
 | Owner   | Source                                                                                                                 | Refreshed                      |
@@ -124,6 +130,30 @@ On 2026-11-15, 8,521 of the feed's 13,103 rows sat in prefixes Cloudflare's AS13
 
 ip-location-db's [README](https://raw.githubusercontent.com/sapics/ip-location-db/main/README.md) marks both files as updated "Daily".
 
+### Country
+
+Sniffer takes a peer's country from the first of these that has one:
+
+1. A row of an operator's geofeed that covers the address, from Apple, Cloudflare, Google, DigitalOcean, Linode, Vultr or Starlink, the lists above, taken in that order.
+2. DB-IP City Lite's country for the address.
+3. ip-location-db `user-country`, which is also the built-in copy before City Lite's first download.
+
+A geofeed is the operator's own statement of where its users are, in the format of [RFC 8805](https://www.rfc-editor.org/rfc/rfc8805).
+Sniffer reads a feed's most specific row for an address, as section 2.1.3 says, and skips a row with no country or `ZZ`, which section 2.1.2 uses for a prefix with no location.
+
+DB-IP comes before `user-country` because it was right more often against RIPE Atlas, by Sniffer's own count on 2026-11-15:
+
+| Family | Probes | `user-country` right | DB-IP right     | DB-IP file                                                                                      |
+| ------ | ------ | -------------------- | --------------- | ----------------------------------------------------------------------------------------------- |
+| IPv4   | 14,196 | 13,464 (94.84%)      | 13,810 (97.28%) | [Country Lite CSV](https://download.db-ip.com/free/dbip-country-lite-2026-11.csv.gz) of 2026-11 |
+| IPv4   | 14,196 | 13,464 (94.84%)      | 13,818 (97.34%) | City Lite of 2026-11, the one Sniffer reads                                                     |
+| IPv6   | 7,288  | 6,611 (90.71%)       | 6,992 (95.94%)  | City Lite of 2026-11, the one Sniffer reads                                                     |
+
+The probes are every connected public probe with a declared country in RIPE Atlas's [probe archive](https://ftp.ripe.net/ripe/atlas/probes/archive/meta-latest), fetched on 2026-11-15, and for IPv6 only those whose IPv6 address has an AS number.
+`user-country` is the [file Sniffer downloads](https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb), fetched on 2026-11-15.
+On IPv6, DB-IP alone was right for 467 probes and `user-country` alone for 86.
+A probe's host declares its location, and most probes are in Europe, so these counts describe Atlas hosts, not game peers.
+
 ### Region and city
 
 | Owner | Source                                                                            | Refreshed |
@@ -132,8 +162,10 @@ ip-location-db's [README](https://raw.githubusercontent.com/sapics/ip-location-d
 
 `sniffer watch` shows a peer's city and region in its City column, and `sniffer details` shows them on its Region and city line.
 The City Lite file answers for IPv4 and IPv6 addresses.
-Sniffer shows a city and region only when City Lite's country for the address is the country `user-country` gives, so a city never contradicts the country next to it.
-For 104.28.88.130, City Lite says Algiers in Algeria while `user-country` says Spain, so Sniffer shows no city there.
+Where a geofeed row gives the country, Sniffer shows that row's city, and no region, since a geofeed names a region only by its ISO 3166-2 code, like `ES-MD`.
+Otherwise Sniffer shows City Lite's region and city, from the same row as the country shown, so a city never contradicts the country next to it.
+Every one of the 14,288,137 rows of the 2026-11 City Lite file names a country, by Sniffer's own count on 2026-11-15.
+For 104.28.88.130, City Lite says Algiers in Algeria while Cloudflare's geofeed row `104.28.88.130/32,ES,ES-MD,Madrid,` says Madrid in Spain, so Sniffer shows Spain and Madrid.
 
 ### Device maker
 

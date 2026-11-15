@@ -309,7 +309,14 @@ impl Cities {
         !self.reader.has_a_record()
     }
 
-    pub(crate) fn place(&self, address: IpAddr) -> Option<Placed> {
+    pub(crate) fn country(&self, address: IpAddr) -> Option<Country> {
+        let code = self.reader.city(address)?.country.iso_code?;
+        Some(Country {
+            code: code.to_owned(),
+        })
+    }
+
+    pub(crate) fn place(&self, address: IpAddr) -> Option<Place> {
         let record = self.reader.city(address)?;
         let place = Place {
             region: record
@@ -319,19 +326,8 @@ impl Cities {
                 .map(str::to_owned),
             city: record.city.names.english.map(str::to_owned),
         };
-        (place.region.is_some() || place.city.is_some()).then(|| Placed {
-            country: record.country.iso_code.map(|code| Country {
-                code: code.to_owned(),
-            }),
-            place,
-        })
+        (place.region.is_some() || place.city.is_some()).then_some(place)
     }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Placed {
-    pub(crate) country: Option<Country>,
-    pub(crate) place: Place,
 }
 
 fn autonomous_system<'reader>(
@@ -352,7 +348,7 @@ mod tests {
     use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, Placed, WALKS};
+    use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, WALKS};
     use crate::location::{Country, Place};
     use crate::test_support::Scratch;
     use crate::test_support::fixtures::{
@@ -372,7 +368,7 @@ mod tests {
         assert!(mapped.is_mapped());
         assert!(!loaded.is_mapped());
         assert_eq!(
-            mapped.place(HELSINKI).map(|placed| placed.place.city),
+            mapped.place(HELSINKI).map(|place| place.city),
             Some(Some("Helsinki".to_owned()))
         );
         assert_eq!(mapped.place(HELSINKI), loaded.place(HELSINKI));
@@ -388,15 +384,16 @@ mod tests {
     fn reads_the_country_of_a_city_and_a_place_with_only_a_city() {
         let city_only = Cities::open(CITIES_CITY_ONLY.to_vec()).expect("the fixture opens");
         assert_eq!(
+            city_only.country(HELSINKI),
+            Some(Country {
+                code: "SG".to_owned(),
+            })
+        );
+        assert_eq!(
             city_only.place(HELSINKI),
-            Some(Placed {
-                country: Some(Country {
-                    code: "SG".to_owned(),
-                }),
-                place: Place {
-                    region: None,
-                    city: Some("Singapore (Bishan)".to_owned()),
-                },
+            Some(Place {
+                region: None,
+                city: Some("Singapore (Bishan)".to_owned()),
             })
         );
         let nameless = Cities::open(CITIES_NAMELESS.to_vec()).expect("the fixture opens");

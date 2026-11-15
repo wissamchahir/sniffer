@@ -14,7 +14,7 @@ use sniffer_engine::sniffer::{Need, Readiness, Sniffer};
 use crate::capture::stopped;
 use crate::command::{
     ADAPTER_FLAG, CONFIRM_FLAG, CommandFailure, FOR_FLAG, FROM_FLAG, Host, Options, Subcommand,
-    TRY_FLAG, adapter_choice, deadline_after, options, seconds, unwritable, with_engine,
+    TRY_FLAG, adapter_choice, deadline_at, options, seconds, unwritable, with_engine,
 };
 use crate::frame::Frame;
 use crate::sightings::{self, SightingsLayout};
@@ -67,7 +67,9 @@ fn lists(
         }
     };
     let (text, is_failed) = with_engine(host, |sniffer| {
-        let deadline = longest.map(deadline_after).transpose()?;
+        let deadline = longest
+            .map(|longest| deadline_at(sniffer.now().instant, longest))
+            .transpose()?;
         let mut needs = vec![Need::Refreshed];
         needs.extend(asked.iter().map(|(key, from)| Need::Tried {
             key: key.clone(),
@@ -84,7 +86,7 @@ fn lists(
             let trial = lists.trial().filter(|_| asked.is_none() || is_tried);
             let is_failed = asked.is_some() && trial.is_none_or(|trial| trial.outcome.is_err());
             (
-                render::lists(lists, (host.clock)(), trial, asked.as_ref()),
+                render::lists(lists, sniffer.now().wall, trial, asked.as_ref()),
                 is_failed,
             )
         });
@@ -134,7 +136,7 @@ fn collect(
 ) -> Result<Frame, CommandFailure> {
     waiting::ready(sniffer, host, &[Need::Started(Some(choice.clone()))])?;
     if !sniffer.capture(|capturing| capturing.state().is_over()) {
-        let deadline = Some(deadline_after(longest)?);
+        let deadline = Some(deadline_at(sniffer.now().instant, longest)?);
         match sniffer.ready(&[Need::Failed], deadline, host.is_interrupted) {
             Readiness::Late(_) => {}
             readiness => waiting::answer(readiness)?,
@@ -149,13 +151,12 @@ fn report(
     frame: &Frame,
     locations: &Locations,
     output: &mut dyn Write,
-    host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let sightings = sniffer.sightings();
     let text = sightings::render(
         frame,
         &sightings,
-        (host.clock)(),
+        sniffer.now().wall,
         locations,
         SightingsLayout::Types,
         None,
@@ -182,7 +183,7 @@ fn capture_types(
         let locations = sniffer.lists(Lists::locations);
         hide(sniffer, &approvals, &confirmations)?;
         let frame = collect(sniffer, &choice, longest, host)?;
-        report(sniffer, &frame, &locations, output, host)?;
+        report(sniffer, &frame, &locations, output)?;
         if frame.snapshot.state.is_over() {
             Err(CommandFailure::Reported)
         } else {
@@ -338,12 +339,11 @@ fn hide(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use sniffer_engine::test_support::TestEngine;
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
@@ -439,7 +439,7 @@ pub(crate) mod tests {
         lookups: impl Fn() -> L + Send + 'static,
     ) -> impl Fn() -> Parts + Send + 'static {
         move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .keeping(&root)
                 .watching(served_network())
                 .resolving(lookups())
@@ -506,7 +506,7 @@ pub(crate) mod tests {
         let (opened_sender, opened) = mpsc::channel();
         let opened = Arc::new(Mutex::new(opened));
         let parts = move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .keeping(&root)
                 .watching(held.clone())
                 .capturing(TestCapture {
@@ -576,7 +576,7 @@ pub(crate) mod tests {
         let (opened_sender, opened) = mpsc::channel();
         let opened = Arc::new(Mutex::new(opened));
         let parts = move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .keeping(&root)
                 .watching(held.clone())
                 .capturing(TestCapture {
@@ -641,7 +641,7 @@ pub(crate) mod tests {
         );
         let (held, entered, release) = held_root();
         let parts = move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .keeping(&root)
                 .watching(held.clone())
                 .capturing(TestCapture::with(vec![], Opening::Panics))
@@ -1198,7 +1198,7 @@ pub(crate) mod tests {
             ),
             (
                 ["--hide-type", "robots"],
-                "--hide-type takes one of local, game-server, relay, vpn, satellite, hosting, mobile, isp, unknown, not robots.",
+                "--hide-type takes one of local, game-server, relay, vpn, satellite, hosting, mobile, education, isp, unknown, not robots.",
             ),
         ] {
             let mut arguments = vec!["types", "--for", "0"];
@@ -1595,7 +1595,7 @@ pub(crate) mod tests {
         assert_eq!(
             sniffer.ready(
                 std::slice::from_ref(&slow),
-                Some(Instant::now()),
+                Some(sniffer.now().instant),
                 &crate::test_support::is_never_interrupted
             ),
             Readiness::Late(slow)
@@ -1642,7 +1642,7 @@ pub(crate) mod tests {
     fn a_lists_service_that_loaded_and_then_stopped_still_stops_a_command() {
         let root = fresh();
         let sniffer = Sniffer::assemble(
-            TestEngine::default()
+            crate::test_support::stepped()
                 .keeping(&root)
                 .watching(
                     ScriptedNetwork::refusing(NO_SERVER)
@@ -1725,10 +1725,7 @@ pub(crate) mod tests {
             || {
                 crate::test_support::engine(TestCapture {
                     panics_on_list: Some(2),
-                    ..TestCapture::with(
-                        vec![wi_fi()],
-                        Opening::ListsAfter(Duration::from_millis(100), vec![wi_fi()]),
-                    )
+                    ..TestCapture::with(vec![wi_fi()], Opening::Lists(vec![wi_fi()]))
                 })
                 .parts()
             },
@@ -1754,7 +1751,7 @@ pub(crate) mod tests {
                 "https://www.cloudflare.com/ips-v4",
             ],
             || {
-                TestEngine::default()
+                crate::test_support::stepped()
                     .with_folders(Err(sniffer_engine::folders::FolderError::Windows(
                         sniffer_engine::message::Message::new("this test keeps no history"),
                     )))
@@ -1779,7 +1776,7 @@ pub(crate) mod tests {
     fn says_when_it_cannot_hash_a_list_download() {
         let root = fresh();
         let refusing = move || {
-            TestEngine::default()
+            crate::test_support::stepped()
                 .capturing(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new())))
                 .keeping(&root)
                 .watching(served_network())

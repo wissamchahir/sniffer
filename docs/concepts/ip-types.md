@@ -15,12 +15,14 @@ The lists behind each type are in [ip-data.md](../reference/ip-data.md).
 | 6     | Hosting     | A cloud or hosting company's server, on its list or network  |
 | 7     | Mobile      | A phone or router on a mobile carrier                        |
 | 8     | Hosting     | A network registered to a hosting company                    |
-| 9     | ISP         | A home or office internet connection                         |
-| 10    | Unknown     | None of the above                                            |
+| 9     | Education   | A network registered to a university or research network     |
+| 10    | ISP         | A home or office internet connection                         |
+| 11    | Unknown     | None of the above                                            |
 
 Game server and Satellite come before Hosting, because several game and satellite networks are also listed as hosting.
 Relay comes before Hosting, because relay exits sit on cloud networks whose published lists cover them too.
 Mobile comes before registered hosting networks, because those lists wrongly count some mobile carriers as hosting.
+Education comes before ISP, because APNIC counts users on university networks too, like 2,726 on MIT's AS3 in its report of 2026-11-13.
 
 ## Rules
 
@@ -134,6 +136,15 @@ ipverse lists the network as `hosting`, and it serves under 1% of any country's 
 A network brianhama's list also counts as hosting may serve up to 3%.
 The cap keeps out home and mobile carriers that ipverse lists as hosting by mistake.
 Until APNIC's counts are downloaded, no network counts as hosting this way.
+
+### Education
+
+ipverse lists the network as `education_research`, as it does MIT's AS3 and 7,061 networks in all on 2026-11-15.
+AS11830 and AS200702 never read Education, since their registry records, checked on 2026-11-15, name no school.
+The [LACNIC record](https://rdap.lacnic.net/rdap/autnum/11830) of AS11830 names "Instituto Costarricense de Electricidad y Telecom.", a national telecom.
+The [RIPE record](https://rdap.db.ripe.net/autnum/200702) of AS200702 names "Kazakov Viktor Aleksandrovich", a person.
+Both go on to the ISP rule instead.
+No cap on a network's share of users applies here, since no measured number exists for one, so those two exceptions are the whole guard, as decided on 2026-11-15.
 
 ### ISP
 

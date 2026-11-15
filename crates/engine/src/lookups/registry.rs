@@ -129,7 +129,8 @@ pub(crate) fn start_courier(
     let (jobs, inbox) = mpsc::channel::<(Job, Errand)>();
     let mut http = Http::new(exchange);
     Worker::spawn("lookups-fetch", None, move |stop| {
-        for (job, _errand) in inbox {
+        for (job, errand) in inbox {
+            let _here = errand.on_this_thread();
             let reply = Reply::new(
                 done.clone(),
                 Fetch {

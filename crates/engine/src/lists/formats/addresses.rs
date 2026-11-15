@@ -2,6 +2,7 @@ use super::super::index::Blocks;
 use super::{ParseError, text};
 use crate::block::{AddressBlock, IpRange};
 use crate::json::{DEEPEST_NESTING, Part, texts_at};
+use crate::location::{Geofeed, Stated};
 
 const WIDEST_IPV4_PREFIX_LENGTH: u8 = 8;
 const WIDEST_IPV6_PREFIX_LENGTH: u8 = 12;
@@ -40,18 +41,35 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
                 })
                 .collect::<Result<Vec<_>, _>>()?
         }
-        AddressFormat::Geofeed => lines(text(download)?, |line| {
-            line.split_once(',').map(|(block, _)| block.trim())
-        })?,
-        AddressFormat::Lines => lines(text(download)?, Some)?,
+        AddressFormat::Geofeed => {
+            let found = lines(text(download)?, |line| {
+                line.split_once(',')
+                    .map(|(block, rest)| (block.trim(), rest))
+            })?;
+            let rows = found
+                .iter()
+                .filter_map(|(_, block, rest)| {
+                    let mut fields = rest.split(',');
+                    let country = fields.next().unwrap_or_default();
+                    let city = fields.nth(1).unwrap_or_default();
+                    Some((*block, Stated::read(country, city)?))
+                })
+                .collect();
+            let ranges = found.into_iter().map(|(range, _, _)| range).collect();
+            return Ok(Blocks::stating(ranges, Geofeed::new(rows)));
+        }
+        AddressFormat::Lines => lines(text(download)?, |line| Some((line, "")))?
+            .into_iter()
+            .map(|(range, _, _)| range)
+            .collect(),
     };
     Ok(Blocks::new(ranges))
 }
 
 fn lines<'text>(
     text: &'text str,
-    block: impl Fn(&'text str) -> Option<&'text str>,
-) -> Result<Vec<IpRange>, ParseError> {
+    split: impl Fn(&'text str) -> Option<(&'text str, &'text str)>,
+) -> Result<Vec<(IpRange, AddressBlock, &'text str)>, ParseError> {
     let mut found = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -59,9 +77,9 @@ fn lines<'text>(
             continue;
         }
         let refusal = || ParseError::NoAddressBlock { line: index + 1 };
-        let block = block(line).ok_or_else(refusal)?;
+        let (block, rest) = split(line).ok_or_else(refusal)?;
         let parsed = AddressBlock::try_from(block).map_err(|_| refusal())?;
-        found.push(range(parsed, block)?);
+        found.push((range(parsed, block)?, parsed, rest));
     }
     Ok(found)
 }

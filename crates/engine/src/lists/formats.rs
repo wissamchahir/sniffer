@@ -105,11 +105,15 @@ mod tests {
     }
 
     #[test]
-    fn keeps_only_the_hosting_and_isp_networks_of_ipverse() {
+    fn keeps_only_the_hosting_isp_and_education_networks_of_ipverse() {
         let networks = r#"[{"asn":1,"metadata":{"handle":"LVLT-1","category":"isp"},"stats":{"ipv4":{"prefixes":8}}},{"asn":2,"metadata":{"category":"education_research"}},{"metadata":{"category":"hosting"},"asn":4711},{"asn":4712,"metadata":{"category":null},"stats":null},{"asn":5,"metadata":{}}]"#;
         let categories = categories(networks.as_bytes()).expect("the sample is ipverse's list");
-        assert_eq!(categories.records(), 2);
+        assert_eq!(categories.records(), 3);
         assert_eq!(categories.of(&AsNumber(1)).copied(), Some(Category::Isp));
+        assert_eq!(
+            categories.of(&AsNumber(2)).copied(),
+            Some(Category::Education)
+        );
         assert_eq!(
             categories.of(&AsNumber(4711)).copied(),
             Some(Category::Hosting)
@@ -117,7 +121,7 @@ mod tests {
         let kept = kept_categories(&categories);
         assert_eq!(
             String::from_utf8_lossy(&kept),
-            r#"[{"asn":1,"metadata":{"category":"isp"}},{"asn":4711,"metadata":{"category":"hosting"}}]"#
+            r#"[{"asn":1,"metadata":{"category":"isp"}},{"asn":2,"metadata":{"category":"education_research"}},{"asn":4711,"metadata":{"category":"hosting"}}]"#
         );
         assert_eq!(super::categories(&kept), Ok(categories));
         assert!(super::categories(b"[{\"asn\":1,").is_err());
