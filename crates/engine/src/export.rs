@@ -895,6 +895,8 @@ mod tests {
             hostname: Some(ResolvedHostname::Verified("one.one.one.one".to_owned())),
             hostname_source: Some(source()),
             label: Some("Friend".to_owned()),
+            note: None,
+            seen_before: None,
             hidden_by: None,
             session: Some(SessionSighting {
                 kind: Kind::Player,

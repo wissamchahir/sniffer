@@ -119,6 +119,11 @@ impl Stored {
         self.notes.label(peer)
     }
 
+    #[must_use]
+    pub fn note(&self, peer: IpAddr) -> Option<&Stamped> {
+        self.notes.note(peer)
+    }
+
     pub fn file(&self) -> Result<NotebookFile, Problem> {
         self.readable()?;
         Ok(NotebookFile {

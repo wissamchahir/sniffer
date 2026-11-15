@@ -59,6 +59,7 @@ A stay behind a relay ends at its relay's last packet, so the time it spent behi
 A peer's time stayed is the sum of its stays, so the time it was away is left out.
 A stay still open ends at its last packet, not at now.
 `sniffer peer` shows the peer's newest session in your history beside every session, and `sniffer watch --numbers` shows the time stayed for the session it measures.
+`sniffer watch` shows each peer's sessions before this one in its Seen before column, and your note for the peer beside it, so a returning player stands out.
 
 ## Relays
 

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
@@ -53,12 +53,14 @@ pub struct Watcher {
     told: HashSet<arp::Warning>,
     alerts_told: u64,
     revision: Revision,
+    seen: HashMap<IpAddr, Option<u64>>,
 }
 
 impl Watcher {
     pub fn look(&mut self, sniffer: &Sniffer, recording: Option<&Recording>) -> WatchView {
         let capture = sniffer.capture();
-        let sightings = sniffer.sightings();
+        let mut sightings = sniffer.sightings();
+        self.remember_seen(&mut sightings, sniffer);
         let locations = sniffer.locations();
         let line = Some(sniffer.line()).filter(|line| line.sent > 0);
         let maker = match capture.device_choice {
@@ -92,6 +94,20 @@ impl Watcher {
             arp_warnings,
             alerts,
         })
+    }
+
+    fn remember_seen(&mut self, sightings: &mut Sightings, sniffer: &Sniffer) {
+        for sighting in sightings
+            .rows
+            .iter_mut()
+            .filter(|sighting| sighting.hidden_by.is_none())
+        {
+            let address = sighting.address;
+            sighting.seen_before = *self
+                .seen
+                .entry(address)
+                .or_insert_with(|| sniffer.sessions_before(address).ok());
+        }
     }
 
     fn revise(&mut self, mut view: WatchView) -> WatchView {
@@ -174,6 +190,8 @@ struct Listed {
     organization: Option<String>,
     hostname: Option<ResolvedHostname>,
     label: Option<String>,
+    note: Option<String>,
+    seen_before: Option<u64>,
     session: Option<(Kind, State, u32, Duration)>,
     process: Option<ProcessName>,
     rate_factors: Option<Factors>,
@@ -310,6 +328,8 @@ impl Row {
             organization: sighting.organization.clone(),
             hostname: sighting.hostname.clone(),
             label: sighting.label.clone(),
+            note: sighting.note.clone(),
+            seen_before: sighting.seen_before,
             session: sighting
                 .session
                 .map(|session| (session.kind, session.state, session.rejoins, session.stayed)),
@@ -423,6 +443,8 @@ mod tests {
             hostname: None,
             hostname_source: None,
             label: None,
+            note: None,
+            seen_before: None,
             hidden_by: None,
             session: None,
             process: None,

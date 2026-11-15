@@ -24,9 +24,9 @@ Capturing, run 1, kernel drops 0
 Watching A4:FC:77:01:02:03, Sony Interactive Entertainment Inc.
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
-Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Rate factor               Last packet   Type                      Owner     Organization      Label  Session     Stayed
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, ipverse AS15169  Unlisted  Google LLC               Unmeasured  Unknown
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Cloudflare       Unlisted  Cloudflare, Inc.         Unmeasured  Unknown
+Country  City                       Address         Network                     Sent               Sent rate              Received            Received rate           Rate factor               Last packet   Type                      Owner     Organization      Label  Seen before  Note  Session     Stayed
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, ipverse AS15169  Unlisted  Google LLC               Never              Unmeasured  Unknown
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Cloudflare       Unlisted  Cloudflare, Inc.         Never              Unmeasured  Unknown
 ```
 
 ## Read the table
@@ -50,6 +50,8 @@ It runs only while Sniffer captures, and before the first answer it says `no ans
 | Owner         | `Unlisted`, `Company` or `PartyHost`, as [peers.md](../concepts/peers.md) says                  |
 | Organization  | The organization RDAP names for the address, or its block's name, or `Unknown` until it answers |
 | Label         | Your label for it, if you gave one                                                              |
+| Seen before   | The earlier sessions in `History.sqlite` it appeared in, `Never` for none, or `Unknown` when history can't be read |
+| Note          | Your note for it, from `sniffer note --peer`, or an empty cell without one                      |
 | Session       | `Unmeasured`, until a report from a console recording measures sessions                         |
 | Stayed        | How long the peer stayed this session, summed over its stays, or `Unknown` without `--numbers`  |
 

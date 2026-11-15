@@ -12,7 +12,7 @@ A label is a short name you give a peer's address, IPv4 or IPv6, and `sniffer wa
 Saved 203.0.113.7's label, Friend from GTA.
 ```
 
-Each frame of `sniffer watch`, and of `sniffer record`, shows a labelled peer's label in its Label column, such as `Friend from GTA`.
+Each frame of `sniffer watch`, and of `sniffer record`, shows a labelled peer's label in its Label column, such as `Friend from GTA`, and its note in its Note column on the same row.
 `sniffer label --peer 203.0.113.7` without `--text` clears the label.
 
 ## Add a note
