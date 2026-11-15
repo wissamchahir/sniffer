@@ -11,6 +11,7 @@ use crate::adapter::{Absence, Adapter};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
 use crate::message::Message;
+use crate::mirroring::Mirroring;
 use crate::npcap::NpcapProblem;
 use crate::service::{
     Cause, Changes, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, start,
@@ -245,6 +246,33 @@ fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
             .first()
             .map(|adapter| adapter.name.clone()),
         Some(HOTSPOT.to_owned())
+    );
+}
+
+#[test]
+fn opens_the_adapter_promiscuously_only_when_mirroring_is_on() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(
+        bench
+            .handle
+            .has_sent(Command::ChooseMirroring(Mirroring::On))
+    );
+    assert!(bench.handle.has_sent(Command::Stop));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(2));
+    assert_eq!(
+        bench.capture.opened_mirroring(),
+        [Mirroring::Off, Mirroring::On]
+    );
+    assert!(
+        bench
+            .capture
+            .opened_mirroring()
+            .iter()
+            .map(|mirroring| mirroring.is_promiscuous())
+            .eq([false, true])
     );
 }
 

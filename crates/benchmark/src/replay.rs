@@ -9,6 +9,7 @@ use sniffer_engine::capture::{CaptureEvent, NpcapError, Unopened};
 use sniffer_engine::capturing::CaptureSystem;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::message::Message;
+use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::processes::Reading;
 use sniffer_engine::service::{Cause, Sink};
@@ -81,6 +82,7 @@ impl CaptureSystem for Replay {
     fn open(
         &self,
         _adapter: &CaptureAdapter,
+        _mirroring: Mirroring,
         events: Sink<CaptureEvent>,
         _special: Arc<Registry>,
     ) -> Result<(), Unopened> {

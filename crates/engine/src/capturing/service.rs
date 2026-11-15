@@ -7,6 +7,7 @@ use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
 use crate::message::Message;
+use crate::mirroring::Mirroring;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Admission;
 use crate::processes::{PortOwners, ProcessName, Reading};
@@ -34,6 +35,7 @@ pub enum Subscription {
 pub enum Command {
     Choose(Choice),
     ChooseDevice(DeviceChoice),
+    ChooseMirroring(Mirroring),
     ChooseProcess(Option<ProcessName>),
     Start(Reply<StartAnswer>),
     Pause(Reply<PauseAnswer>),
@@ -80,6 +82,7 @@ pub trait CaptureSystem: Send + 'static {
     fn open(
         &self,
         adapter: &CaptureAdapter,
+        mirroring: Mirroring,
         events: Sink<CaptureEvent>,
         special: Arc<Registry>,
     ) -> Result<(), Unopened>;
@@ -313,9 +316,10 @@ impl CaptureService {
             number,
             _cancel: cancel,
         });
+        let mirroring = self.capturing.read(Capturing::mirroring);
         let Some(reason) = self
             .system
-            .open(&run.adapter, events, Arc::clone(&self.special))
+            .open(&run.adapter, mirroring, events, Arc::clone(&self.special))
             .err()
         else {
             return OpeningRun::Opened;
@@ -438,6 +442,10 @@ impl Service for CaptureService {
             }),
             Command::ChooseDevice(choice) => self.apply(|capturing| {
                 capturing.choose_device(choice);
+                Vec::new()
+            }),
+            Command::ChooseMirroring(mirroring) => self.apply(|capturing| {
+                capturing.choose_mirroring(mirroring);
                 Vec::new()
             }),
             Command::ChooseProcess(choice) => self.apply(|capturing| {

@@ -1,7 +1,7 @@
 # Console sharing
 
 Sniffer sees a console's traffic only when it passes through the PC.
-Windows can share the PC's internet with the console in two ways.
+Windows can share the PC's internet with the console in two ways, and a managed switch can copy the console's traffic to the PC in a third.
 
 | Way                         | Console connects by | Windows setting                                                     |
 | --------------------------- | ------------------- | ------------------------------------------------------------------- |
@@ -21,3 +21,17 @@ Sniffer captures on the adapter the console joins.
 
 Both ways put the console behind the PC's own network address translation, which can make the console's NAT type stricter.
 A stricter NAT type makes the game fall back to a relay or Teredo more often, and Sniffer then sees the relay, or only the Teredo peers whose tunnel names an address it can read, instead of every player.
+
+## Switch port mirroring
+
+A managed switch with port mirroring copies the console's traffic to another port, and Sniffer hears the copy there.
+The console keeps its own connection to your router, so its NAT type stays as it is, and Sniffer only listens.
+
+1. In the switch's settings, mirror the console's port to the port the PC's cable is plugged into.
+2. In Sniffer, run `sniffer choose --mirror on`, which opens the adapter in promiscuous mode, so it keeps frames addressed to other devices.
+3. Run `sniffer adapters` and `sniffer choose --adapter ID` for the PC's wired adapter on that switch.
+4. Run `sniffer devices`, find the console's hardware address, and run `sniffer choose --device HARDWARE`, since the mirrored traffic also holds the PC's own and every other device's the switch copies.
+5. Run `sniffer check --for 30` while the console is in an online game.
+
+`sniffer choose --mirror off` goes back to the normal capture, and `watch` and `status` print a `Mirroring` line while it is on.
+Mirroring only makes the adapter keep the frames the switch sends to it, so a switch with no mirroring set up shows nothing more than before.

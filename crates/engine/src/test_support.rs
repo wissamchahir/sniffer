@@ -27,6 +27,7 @@ use crate::lists::{KnownDigests, ListsSystem};
 use crate::location::Locations;
 use crate::lookups::{LookupSystem, ScriptedLookups};
 use crate::message::Message;
+use crate::mirroring::Mirroring;
 use crate::network::{Network, UnpluggedNetwork};
 use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
 use crate::processes::Reading;
@@ -971,6 +972,7 @@ pub struct Shared {
     pub detection: Mutex<Option<Result<Npcap, NpcapProblem>>>,
     pub failures: Mutex<Vec<Sink<Cause>>>,
     pub opened: Mutex<Vec<CaptureAdapter>>,
+    pub opened_mirroring: Mutex<Vec<Mirroring>>,
     pub probe: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub registrations: AtomicU32,
     pub processes: Mutex<Result<Reading, Message>>,
@@ -988,6 +990,7 @@ impl Default for Shared {
             detection: Mutex::new(None),
             failures: Mutex::new(Vec::new()),
             opened: Mutex::new(Vec::new()),
+            opened_mirroring: Mutex::new(Vec::new()),
             probe: Mutex::new(None),
             registrations: AtomicU32::new(0),
             processes: Mutex::new(Ok(Reading::default())),
@@ -1183,6 +1186,15 @@ impl TestCapture {
     }
 
     #[must_use]
+    pub fn opened_mirroring(&self) -> Vec<Mirroring> {
+        self.shared
+            .opened_mirroring
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    #[must_use]
     pub fn opened_adapters(&self) -> Vec<CaptureAdapter> {
         self.shared
             .opened
@@ -1342,6 +1354,7 @@ impl CaptureSystem for TestCapture {
     fn open(
         &self,
         adapter: &CaptureAdapter,
+        mirroring: Mirroring,
         events: Sink<CaptureEvent>,
         _special: Arc<Registry>,
     ) -> Result<(), Unopened> {
@@ -1381,6 +1394,11 @@ impl CaptureSystem for TestCapture {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(adapter.clone());
+        self.shared
+            .opened_mirroring
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(mirroring);
         if let Some(doorbell) = &self.doorbell {
             doorbell.ring();
         }
@@ -1454,6 +1472,7 @@ mod tests {
         Validators,
     };
     use crate::message::Message;
+    use crate::mirroring::Mirroring;
     use crate::service::Sink;
     use crate::special::Registry;
 
@@ -1482,7 +1501,12 @@ mod tests {
         let (events, heard) = mpsc::channel();
         let sink = Sink::new(move |event| events.send(event).is_ok());
         assert_eq!(
-            computer.open(&capture(), sink.clone(), Arc::new(Registry::built_in())),
+            computer.open(
+                &capture(),
+                Mirroring::Off,
+                sink.clone(),
+                Arc::new(Registry::built_in())
+            ),
             Ok(())
         );
         (heard, sink)
@@ -1575,6 +1599,7 @@ mod tests {
         assert_eq!(
             computer.open(
                 &capture(),
+                Mirroring::Off,
                 Sink::new(|_| true),
                 Arc::new(Registry::built_in())
             ),
@@ -1592,6 +1617,7 @@ mod tests {
         let died = catch_unwind(AssertUnwindSafe(|| {
             let _ = computer.open(
                 &capture(),
+                Mirroring::Off,
                 Sink::new(|_| true),
                 Arc::new(Registry::built_in()),
             );
@@ -1659,6 +1685,7 @@ mod tests {
         assert_eq!(
             computer.open(
                 &capture(),
+                Mirroring::Off,
                 Sink::new(|_| true),
                 Arc::new(Registry::built_in())
             ),

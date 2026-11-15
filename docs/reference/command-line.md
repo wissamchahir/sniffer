@@ -18,7 +18,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer note --peer ADDRESS [--text TEXT]`                                     | Saves a peer's note, or clears it without `--text`                                                                                                                          |
 | `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                                                                           |
 | `sniffer list --add LIST --from FILE`                                           | Adds every address in a plain text file to that list                                                                                                                        |
-| `sniffer choose (--adapter (ID \| automatic) \| --device (HARDWARE \| all))`    | Remembers the adapter that `status`, `watch` and `record` capture on and the device whose packets count                                                                     |
+| `sniffer choose (--adapter (ID \| automatic) \| --device (HARDWARE \| all) \| --mirror (on \| off))` | Remembers the adapter that `status`, `watch` and `record` capture on, the device whose packets count, and whether the adapter opens in promiscuous mode for a switch's mirror port |
 | `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets                                                             |
 | `sniffer history`                                                               | Lists every peer in your history                                                                                                                                            |
 | `sniffer export FILE`                                                           | Writes your labels, notes and lists to one new file                                                                                                                         |
@@ -184,6 +184,7 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Npcap     | Its version, and whether a capture asks for administrator approval                                                                                                            |
 | Adapter   | Its name, why Sniffer picked it, and its network                                                                                                                              |
+| Mirroring | `Mirroring: on`, only while `sniffer choose --mirror on` has the adapter open in promiscuous mode                                                                             |
 | Notice    | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                                                                 |
 | State     | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N`, `Paused by you, run N` or `Stopped, run N`                                         |
 | Your line | Your own last delay and jitter, this session's lost echoes out of the ones sent, and the target, once an echo has run                                                         |
@@ -334,6 +335,17 @@ Sniffer will count every device's packets.
 `sniffer choose --device` saves the device beside the adapter for `watch`, `record` and `types`, and Sniffer accepts any hardware address whether it has been seen or not.
 The chosen device's packets count in both directions, while the packets from every other device never reach the table, the feed, history or a recording.
 `sniffer choose --device all` goes back to counting every device.
+
+```text
+> sniffer choose --mirror on
+Sniffer will open the adapter in promiscuous mode, to hear what a switch mirrors to it.
+> sniffer choose --mirror off
+Sniffer will open the adapter without promiscuous mode.
+```
+
+`sniffer choose --mirror` saves the choice for `status`, `watch`, `record` and `check`, which opens the adapter in promiscuous mode from the next capture start, and the default is off.
+It takes `on` or `off` in any case and refuses any other word.
+Promiscuous mode only makes the adapter keep frames the network sends to it for other devices, so Sniffer still only listens.
 Changing the choice during a capture applies to the packets after it and doesn't clear the table.
 A link layer with no hardware address can't tell devices apart, so a chosen device counts none of its packets and `watch` says so.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`

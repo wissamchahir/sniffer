@@ -28,6 +28,7 @@ pub mod location;
 pub mod lookups;
 pub mod message;
 pub mod microseconds;
+pub mod mirroring;
 pub mod network;
 mod notification;
 pub mod npcap;
@@ -199,6 +200,7 @@ mod tests {
                 "MeasuredValue",
                 "Measurement",
                 "Microseconds",
+                "Mirroring",
                 "Note",
                 "NpcapVersion",
                 "Opening",

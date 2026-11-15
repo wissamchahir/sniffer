@@ -17,11 +17,12 @@ mod tests;
 pub(crate) use analysis::{numbers, report};
 pub(crate) use capture::{
     ADAPTER_HEADINGS, ADAPTERS_SUMMARY, ADAPTERS_USAGE, CHECKING_NPCAP, DEVICE_HEADINGS,
-    DEVICES_SUMMARY, DEVICES_USAGE, LISTING_ADAPTERS, NO_ADAPTER_LISTED, NO_HARDWARE_ADDRESS,
-    NO_PROCESS_NAME, NOT_FOLLOWING, STATUS_SUMMARY, STATUS_USAGE, THIS_COMPUTER, WATCH_SUMMARY,
-    WATCH_USAGE, absence, adapter, address_watch_failure, arp_warning, capture_state, line,
-    neighbour_problem, no_automatic_adapter, npcap, npcap_problem, offer, origin, process_failure,
-    seen_by, summary, unlisted, watching, watching_process,
+    DEVICES_SUMMARY, DEVICES_USAGE, LISTING_ADAPTERS, MIRRORING_ON, NO_ADAPTER_LISTED,
+    NO_HARDWARE_ADDRESS, NO_PROCESS_NAME, NOT_FOLLOWING, STATUS_SUMMARY, STATUS_USAGE,
+    THIS_COMPUTER, WATCH_SUMMARY, WATCH_USAGE, absence, adapter, address_watch_failure,
+    arp_warning, capture_state, line, neighbour_problem, no_automatic_adapter, npcap,
+    npcap_problem, offer, origin, process_failure, seen_by, summary, unlisted, watching,
+    watching_process,
 };
 pub(crate) use check::{CHECK_SUMMARY, CHECK_USAGE, Captured, check};
 #[cfg(test)]
@@ -68,7 +69,8 @@ pub(crate) use storage::{
     MORE_THAN_ONE_IMPORT_FILE, NO_EXPORT_FILE, NO_IMPORT_FILE, NOTE_SUMMARY, NOTE_USAGE,
     PEER_SUMMARY, PEER_USAGE, adapter_chosen, add_and_remove, added, added_from,
     address_list_refused, create_failure, device_chosen, edit_error, export_failure, exported,
-    from_with_peer, from_without_add, imported, label_saved, neither_add_nor_remove, no_choice,
-    no_peer, not_a_hardware_address, not_an_address, note_saved, notebook_refused, read_failure,
-    removed, replace_twice, storage_problem, write_failure,
+    from_with_peer, from_without_add, imported, label_saved, mirroring_chosen,
+    neither_add_nor_remove, no_choice, no_peer, not_a_hardware_address, not_an_address,
+    not_on_or_off, note_saved, notebook_refused, read_failure, removed, replace_twice,
+    storage_problem, write_failure,
 };

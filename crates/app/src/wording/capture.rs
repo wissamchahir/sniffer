@@ -46,6 +46,9 @@ pub(crate) const DEVICE_HEADINGS: [&str; 4] = ["Hardware address", "Address", "M
 
 pub(super) const DOWNLOAD: &str = "https://npcap.com/#download";
 
+pub(crate) const MIRRORING_ON: &str =
+    "Mirroring: on, so the adapter hears the devices a switch mirrors to it, not only this PC.";
+
 pub(crate) fn watching(chosen: DeviceChoice, maker: Option<&str>) -> String {
     match maker {
         Some(maker) => format!("Watching {chosen}, {}", shown(maker)),

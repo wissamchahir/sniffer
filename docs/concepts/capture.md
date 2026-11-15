@@ -9,6 +9,7 @@ Sniffer captures on the adapter the console joins, as set up in [console-sharing
 With no console adapter, it captures this PC's own traffic instead.
 The capture only listens, and never sends, spoofs or redirects traffic; what Sniffer itself sends is in [privacy.md's table](privacy.md#what-leaves-the-pc).
 Sniffer opens that adapter with promiscuous mode off, so it sees only frames addressed to or sent by the PC's adapter, and a console on the same Wi-Fi that does not share through the PC shows nothing.
+`sniffer choose --mirror on` opens it in promiscuous mode instead, for a console whose traffic a managed switch copies to the PC, as [console-sharing.md](../getting-started/console-sharing.md#switch-port-mirroring) says.
 
 | Kept                                                   | Dropped                                              |
 | ------------------------------------------------------ | ---------------------------------------------------- |
@@ -50,7 +51,7 @@ Sniffer remembers the hardware address each IPv4 address last claimed and the ad
 The warning names both hardware addresses, or both IPv4 addresses, and prints once for each pair in a capture run, however often the claim repeats.
 A claim from an address of 0.0.0.0, a hardware address of zeros and a multicast hardware address is ignored.
 Sniffer only listens: it never answers, blocks or repairs anything.
-Without promiscuous mode the adapter sees broadcast ARP and the frames addressed to the PC, so a spoofer's reply to another device may go unseen.
+With promiscuous mode off, which is the default, the adapter sees broadcast ARP and the frames addressed to the PC, so a spoofer's reply to another device may go unseen.
 A new address from DHCP, or a device that swaps its network card, makes the same claims a spoofer does, and Sniffer can't tell them apart without a time limit no source gives.
 Sniffer keeps at most 20,000 addresses and 20,000 warnings in a run, as it does peers.
 

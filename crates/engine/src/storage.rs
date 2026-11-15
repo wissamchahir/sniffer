@@ -10,6 +10,7 @@ use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::adapter::Choice;
+use crate::mirroring::Mirroring;
 use crate::watching::DeviceChoice;
 
 pub use crate::database::{DatabaseFailure, DatabaseRefusal};
@@ -77,6 +78,11 @@ impl Stored {
     }
 
     #[must_use]
+    pub fn mirroring(&self) -> Mirroring {
+        self.settings.mirroring()
+    }
+
+    #[must_use]
     pub fn line_target(&self) -> IpAddr {
         self.settings.line_target()
     }
@@ -138,6 +144,7 @@ impl Stored {
             Change::RemovedRule(id) => self.rules.remove(id),
             Change::Chose(choice) => self.settings.apply_choice(choice),
             Change::ChoseDevice(device) => self.settings.apply_device(device),
+            Change::ChoseMirroring(mirroring) => self.settings.apply_mirroring(mirroring),
             Change::ChoseTarget(target) => self.settings.apply_line_target(target),
         }
     }

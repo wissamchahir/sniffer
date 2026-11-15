@@ -8,6 +8,7 @@ use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
 use crate::datagram::{Datagram, Syn, Unread};
 use crate::devices::Devices;
 use crate::message::Message;
+use crate::mirroring::Mirroring;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::processes::ProcessName;
@@ -248,6 +249,7 @@ pub struct Capturing {
     roster: Roster,
     arp: arp::Watch,
     device_choice: DeviceChoice,
+    mirroring: Mirroring,
     other_devices: u64,
     can_tell_devices_apart: bool,
     unread_ipv6: u64,
@@ -268,6 +270,7 @@ impl Default for Capturing {
             roster: Roster::default(),
             arp: arp::Watch::default(),
             device_choice: DeviceChoice::default(),
+            mirroring: Mirroring::default(),
             other_devices: 0,
             can_tell_devices_apart: true,
             unread_ipv6: 0,
@@ -292,6 +295,7 @@ pub struct Snapshot {
     pub state: CaptureState,
     pub peer_count: usize,
     pub device_choice: DeviceChoice,
+    pub mirroring: Mirroring,
     pub other_devices: u64,
     pub can_tell_devices_apart: bool,
     pub packets_before_console_sent: u64,
@@ -369,6 +373,7 @@ impl Capturing {
             state: self.state().clone(),
             peer_count: self.peers().count(),
             device_choice: self.device_choice,
+            mirroring: self.mirroring,
             other_devices: self.other_devices,
             can_tell_devices_apart: self.can_tell_devices_apart,
             packets_before_console_sent: self.packets_before_console_sent().packets(),
@@ -551,6 +556,15 @@ impl Capturing {
 
     pub(crate) fn choose_device(&mut self, choice: DeviceChoice) {
         self.device_choice = choice;
+    }
+
+    pub(crate) fn choose_mirroring(&mut self, mirroring: Mirroring) {
+        self.mirroring = mirroring;
+    }
+
+    #[must_use]
+    pub fn mirroring(&self) -> Mirroring {
+        self.mirroring
     }
 
     pub(crate) fn choose_process(&mut self, choice: Option<ProcessName>) {

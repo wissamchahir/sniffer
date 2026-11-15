@@ -180,6 +180,7 @@ pub enum Step {
     HistoryFeed,
     SavedAdapterChoice,
     SavedDeviceChoice,
+    SavedMirroring,
     LookupPeers,
     ListFeed,
     LineFeed,
