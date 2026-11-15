@@ -1,4 +1,5 @@
 use crate::adapter::{Absence, Adapter, AdapterId, Choice, ListFailure};
+use crate::capture::NpcapError;
 use crate::message::Message;
 use crate::npcap::NpcapProblem;
 
@@ -89,7 +90,9 @@ fn settles_once_npcap_and_the_adapters_are_known() {
     broken.detected(Err(NpcapProblem::Missing));
     assert!(broken.is_settled());
     let mut unlisted = ready(Vec::new());
-    unlisted.listed(Err(ListFailure::Npcap(Message::new("access denied"))));
+    unlisted.listed(Err(ListFailure::Npcap(NpcapError::Said(Message::new(
+        "access denied",
+    )))));
     assert!(unlisted.is_settled());
     assert!(ready(Vec::new()).is_settled());
 }
@@ -140,14 +143,14 @@ fn answers_why_a_start_was_refused_and_which_run_it_started() {
     );
 
     let mut unlisted = ready(Vec::new());
-    unlisted.listed(Err(ListFailure::Npcap(Message::new(
+    unlisted.listed(Err(ListFailure::Npcap(NpcapError::Said(Message::new(
         "PacketGetAdapterNames failed",
-    ))));
+    )))));
     assert_eq!(
         unlisted.start_run().0,
-        StartAnswer::Refused(StartRefusal::Unlisted(ListFailure::Npcap(Message::new(
-            "PacketGetAdapterNames failed"
-        ))))
+        StartAnswer::Refused(StartRefusal::Unlisted(ListFailure::Npcap(
+            NpcapError::Said(Message::new("PacketGetAdapterNames failed"))
+        )))
     );
 
     let mut started = ready(computer_adapters(HOME, SHARED, IDLE));
@@ -193,7 +196,9 @@ fn lists_every_adapter_and_what_automatic_would_pick() {
     assert_eq!(Capturing::default().adapters(), []);
     assert_eq!(Capturing::default().automatic(), None);
     let mut unlisted = Capturing::default();
-    unlisted.listed(Err(ListFailure::Npcap(Message::new("access denied"))));
+    unlisted.listed(Err(ListFailure::Npcap(NpcapError::Said(Message::new(
+        "access denied",
+    )))));
     assert_eq!(unlisted.adapters(), []);
 }
 
@@ -240,14 +245,18 @@ fn a_failed_listing_changes_nothing_but_the_source() {
     assert_eq!(Capturing::default().source(), Source::Unchecked);
     assert_eq!(Capturing::default().offer(), None);
     capturing.start();
-    capturing.listed(Err(ListFailure::Npcap(Message::new("access denied"))));
+    capturing.listed(Err(ListFailure::Npcap(NpcapError::Said(Message::new(
+        "access denied",
+    )))));
     assert_eq!(
         running(&capturing),
         Some((RunNumber(1), HOTSPOT.to_owned()))
     );
     assert_eq!(
         capturing.source(),
-        Source::Unlisted(ListFailure::Npcap(Message::new("access denied")))
+        Source::Unlisted(ListFailure::Npcap(NpcapError::Said(Message::new(
+            "access denied"
+        ))))
     );
     assert_eq!(capturing.offer(), None);
 }

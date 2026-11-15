@@ -5,7 +5,7 @@ use std::thread;
 
 use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
 use sniffer_engine::block::AddressBlock;
-use sniffer_engine::capture::{CaptureEvent, Unopened};
+use sniffer_engine::capture::{CaptureEvent, NpcapError, Unopened};
 use sniffer_engine::capturing::CaptureSystem;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::message::Message;
@@ -37,8 +37,11 @@ impl Replay {
 }
 
 fn adapter(address: Ipv4Addr, prefix_length: u8) -> Result<Adapter, ListFailure> {
-    let network = AddressBlock::new(address, prefix_length)
-        .ok_or_else(|| ListFailure::Npcap(Message::new("the replay's adapter has no network")))?;
+    let network = AddressBlock::new(address, prefix_length).ok_or_else(|| {
+        ListFailure::Npcap(NpcapError::Said(Message::new(
+            "the replay's adapter has no network",
+        )))
+    })?;
     Ok(Adapter {
         name: ADAPTER_NAME.to_owned(),
         description: ADAPTER_DESCRIPTION.to_owned(),

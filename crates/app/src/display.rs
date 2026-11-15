@@ -63,7 +63,7 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
             adapter.addresses_text(),
             automatic
                 .filter(|pick| pick.name == adapter.name)
-                .map(|pick| pick.origin.to_string())
+                .map(|pick| wording::origin(pick.origin).to_owned())
                 .unwrap_or_default(),
         ]
     });

@@ -4,14 +4,37 @@ use sniffer_engine::analysis::Spread;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::ports::PortTrail;
 use sniffer_engine::rates::{Peak, Peaks};
-use sniffer_engine::storage::{PeerNotes, StoredJoin};
+use sniffer_engine::storage::{PeerHistory, PeerNotes, SeenCounts, StoredJoin};
 use sniffer_engine::text;
 use sniffer_engine::times::PeerTimes;
 
+use super::general::counted;
 use super::{UNKNOWN, duration, shown, traffic, utc};
 
 pub(crate) const NEVER_SEEN: &str = "Never seen.";
 pub(crate) const EMPTY_HISTORY: &str = "Your history is empty.";
+
+pub(crate) fn peer_summary(found: &PeerHistory) -> String {
+    format!(
+        "Seen in {}, {}, {}, first {}, last {}",
+        counted(found.sniffs, "sniff", "sniffs"),
+        counted(found.join_count, "join", "joins"),
+        counted(found.rejoins(), "rejoin", "rejoins"),
+        utc(found.first_seen),
+        utc(found.last_seen)
+    )
+}
+
+pub(crate) fn seen(seen: SeenCounts) -> String {
+    format!(
+        "Seen in {} in the last 24 hours, {} in 7 days, {} in 30 days, {} in 365 days, {} in all",
+        counted(seen.day, "session", "sessions"),
+        seen.week,
+        seen.month,
+        seen.year,
+        seen.all_time
+    )
+}
 
 pub(crate) fn peer_notes(notes: &PeerNotes) -> [String; 3] {
     let lists: Vec<String> = notes.lists.iter().map(|list| shown(list)).collect();
@@ -112,9 +135,29 @@ pub(crate) fn join_lines(join: &StoredJoin) -> [String; 8] {
     ]
 }
 
+pub(crate) fn port_trail(trail: &PortTrail) -> String {
+    let between = if trail.between.count() == 0 {
+        "none".to_owned()
+    } else {
+        trail
+            .between
+            .ports()
+            .map(|port| port.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let more = if trail.has_more { ", and more" } else { "" };
+    format!(
+        "first {}, last {}, between {between}{more}, {}",
+        trail.first,
+        trail.last,
+        counted(trail.changes, "change", "changes")
+    )
+}
+
 fn ports(side: &str, trail: Option<PortTrail>) -> String {
     match trail {
-        Some(trail) => format!("  {side} ports: {trail}"),
+        Some(trail) => format!("  {side} ports: {}", port_trail(&trail)),
         None => format!("  {side} ports: none"),
     }
 }
@@ -127,7 +170,7 @@ fn peaks(direction: &str, peaks: Peaks) -> String {
         "  Highest {direction}: {}, {}",
         peak(peaks.packets, |peak| format!(
             "{}/s at {}",
-            text::counted(peak.rate.packets, "packet", "packets"),
+            counted(peak.rate.packets, "packet", "packets"),
             text::utc(peak.start)
         )),
         peak(peaks.bytes, |peak| format!(
@@ -182,15 +225,84 @@ fn milliseconds(microseconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::time::SystemTime;
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::time::{Duration, SystemTime};
 
     use sniffer_engine::analysis::Spread;
     use sniffer_engine::peers::Traffic;
     use sniffer_engine::ports::PortTrail;
     use sniffer_engine::rates::{Peak, Rate};
+    use sniffer_engine::storage::{PeerHistory, SeenCounts};
     use sniffer_engine::test_support::Sizes;
 
-    use super::{Peaks, gaps_line, milliseconds, peaks, ports, size_line};
+    use super::{
+        Peaks, gaps_line, milliseconds, peaks, peer_summary, port_trail, ports, seen, size_line,
+    };
+
+    #[test]
+    fn words_the_ports_a_peer_used_and_how_often_they_changed() {
+        let mut trail = PortTrail::of(50_000);
+        assert_eq!(
+            port_trail(&trail),
+            "first 50000, last 50000, between none, 0 changes"
+        );
+        trail.add(50_001);
+        assert_eq!(
+            port_trail(&trail),
+            "first 50000, last 50001, between none, 1 change"
+        );
+        let mut busy = PortTrail::of(1);
+        for port in 2..=12 {
+            busy.add(port);
+        }
+        assert_eq!(
+            port_trail(&busy),
+            "first 1, last 12, between 2 3 4 5 6 7 8 9, and more, 11 changes"
+        );
+    }
+
+    #[test]
+    fn words_the_seen_line_with_sessions_and_each_period() {
+        assert_eq!(
+            seen(SeenCounts {
+                day: 2,
+                week: 5,
+                month: 9,
+                year: 9,
+                all_time: 14,
+            }),
+            "Seen in 2 sessions in the last 24 hours, 5 in 7 days, 9 in 30 days, 9 in 365 days, 14 in all"
+        );
+        assert_eq!(
+            seen(SeenCounts {
+                day: 1,
+                week: 1,
+                month: 1,
+                year: 1,
+                all_time: 1,
+            }),
+            "Seen in 1 session in the last 24 hours, 1 in 7 days, 1 in 30 days, 1 in 365 days, 1 in all"
+        );
+    }
+
+    #[test]
+    fn words_a_peer_history_with_its_counts_and_dates() {
+        let first = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_527_385);
+        let last = first + Duration::from_secs(3_600);
+        let found = PeerHistory {
+            address: IpAddr::V4(Ipv4Addr::new(74, 125, 250, 129)),
+            first_seen: first,
+            last_seen: last,
+            sniffs: 1,
+            joins: Vec::new(),
+            join_count: 3,
+            seen: SeenCounts::default(),
+        };
+        assert_eq!(
+            peer_summary(&found),
+            "Seen in 1 sniff, 3 joins, 2 rejoins, first 2025-11-07 14:56:25 UTC, last 2025-11-07 15:56:25 UTC"
+        );
+    }
 
     #[test]
     fn words_the_gaps_between_the_packets_a_peer_sent() {

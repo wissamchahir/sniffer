@@ -90,7 +90,7 @@ fn adapter_list() -> Result<Vec<u8>, Message> {
         return Err(win32(first));
     }
     let length = usize::try_from(size)
-        .map_err(|_| Message::new("Windows returned an adapter list too large to hold"))?;
+        .map_err(|_| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
     let mut buffer = vec![0_u8; length];
     let mut written = size;
     let status = unsafe {

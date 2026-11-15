@@ -10,10 +10,8 @@ pub use scripted::{Hold, NO_SERVER, ScriptedNetwork};
 pub use windows::WindowsNetwork;
 
 use crate::connectivity::Reach;
-use crate::http::{Exchange, Incoming, Outgoing};
+use crate::http::{Exchange, Incoming, Outgoing, Unreached};
 use crate::service::Sink;
-
-const UNPLUGGED: &str = "Sniffer looks nothing up without a network";
 
 pub trait Network: Send + Sync + 'static {
     fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
@@ -35,8 +33,8 @@ impl Network for UnpluggedNetwork {
 }
 
 impl Exchange for UnpluggedNetwork {
-    fn exchange(&mut self, _outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-        Err(UNPLUGGED.to_owned())
+    fn exchange(&mut self, _outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached> {
+        Err(Unreached::NoNetwork)
     }
 }
 
@@ -47,7 +45,7 @@ mod tests {
 
     use super::{Network, UnpluggedNetwork};
     use crate::connectivity::Reach;
-    use crate::http::{HttpsAddress, Outgoing};
+    use crate::http::{HttpsAddress, Outgoing, Unreached};
     use crate::service::Sink;
 
     #[test]
@@ -76,9 +74,6 @@ mod tests {
         let failed = exchange
             .exchange(&Outgoing::new(&address, Vec::new(), Duration::from_secs(1)))
             .err();
-        assert_eq!(
-            failed,
-            Some("Sniffer looks nothing up without a network".to_owned())
-        );
+        assert_eq!(failed, Some(Unreached::NoNetwork));
     }
 }

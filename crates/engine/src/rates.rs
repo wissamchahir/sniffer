@@ -1,7 +1,4 @@
-use std::fmt;
 use std::time::{Duration, SystemTime};
-
-use crate::text;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rate {
@@ -20,17 +17,6 @@ impl Rate {
     fn add(&mut self, bytes: u16) {
         self.packets = self.packets.saturating_add(1);
         self.bytes = self.bytes.saturating_add(u64::from(bytes));
-    }
-}
-
-impl fmt::Display for Rate {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "{}/s, {}/s",
-            text::counted(self.packets, "packet", "packets"),
-            text::size(self.bytes)
-        )
     }
 }
 
@@ -387,14 +373,5 @@ mod tests {
                 bytes: u64::MAX
             }
         );
-    }
-
-    #[test]
-    fn words_a_rate_in_packets_and_bytes_a_second() {
-        let written = |packets, bytes| Rate { packets, bytes }.to_string();
-        assert_eq!(written(0, 0), "0 packets/s, 0 B/s");
-        assert_eq!(written(1, 999), "1 packet/s, 999 B/s");
-        assert_eq!(written(12, 1_437), "12 packets/s, 1.4 kB/s");
-        assert_eq!(written(3, 4_512_000), "3 packets/s, 4.5 MB/s");
     }
 }

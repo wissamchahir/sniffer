@@ -17,7 +17,10 @@ use sniffer_bindings::{
 };
 use sniffer_bindings::{PCWSTR, w};
 
-use super::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, PLATFORM_PATIENCE};
+use super::{
+    Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, PLATFORM_PATIENCE, Unreached,
+};
+use crate::message::Message;
 
 const EVERY_ENCODING: i32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
 
@@ -276,17 +279,21 @@ impl WinHttp {
 }
 
 impl Exchange for WinHttp {
-    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-        let exchanged = self.send(outgoing)?;
+    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached> {
+        let exchanged = self.send(outgoing).map_err(said)?;
         let request = &exchanged.request;
         Ok(Incoming {
-            status: request.status().ok_or("WinHTTP gave no status code")?,
-            final_address: request.final_address()?,
+            status: request.status().ok_or(Unreached::NoStatusCode)?,
+            final_address: request.final_address().map_err(said)?,
             received: SystemTime::now(),
             headers: request.headers(),
             body: Box::new(Body(exchanged)),
         })
     }
+}
+
+fn said(reason: String) -> Unreached {
+    Unreached::Said(Message::new(reason))
 }
 
 struct Exchanged {

@@ -38,8 +38,8 @@ pub(super) fn analyse(
         locations.locate(address)
     })
     .map_err(|error| unable(&wording::read_error(&error)))?;
-    let numbers = facts.section();
-    write!(output, "{}\n{numbers}", facts.render()).map_err(|error| unwritable(&error))?;
+    let numbers = wording::numbers(&facts);
+    write!(output, "{}\n{numbers}", wording::report(&facts)).map_err(|error| unwritable(&error))?;
     if let Some(saved) = options.get(SAVE_FLAG) {
         save_numbers(saved, &numbers, host)
             .map_err(|error| CommandFailure::Unable(wording::numbers_unsaved(saved, &error)))?;

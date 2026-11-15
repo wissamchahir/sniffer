@@ -17,6 +17,7 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 | No `unwrap`, `expect`, `panic!` or panicking indexing outside tests | A hostile packet can't crash Sniffer                                       |
 | Windows-only code stays thin, in `windows.rs` files                 | The tests on any system reach everything else through a trait they replace |
 | Every sentence the program shows comes from `crates/app/src/wording/` | A rewording is one change in one place, and `every_sentence_the_program_shows_comes_from_wording` finds a sentence literal anywhere else in the program |
+| The engine builds no sentence a user reads | `displays_only_the_values_a_file_or_a_format_holds` lists every type the engine gives a `Display`, each a value a file or a format holds, and `builds_no_error_or_message_from_words_of_its_own` finds a `Message` or `io::Error` the engine makes from its own words |
 
 ## Tests that stay independent
 

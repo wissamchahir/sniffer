@@ -334,7 +334,6 @@ mod tests {
         let idle_hotspot = AdapterId::of("{773F8938-E387-4C49-8973-E7E249562D55}");
         let named = chosen(&adapters, &idle_hotspot).expect("the named adapter");
         assert_eq!(named.origin, Origin::Chosen);
-        assert_eq!(named.origin.to_string(), "Your choice");
         assert_eq!(
             named.network,
             AddressBlock::try_from("169.254.105.0/24").expect("a block")
@@ -440,19 +439,6 @@ mod tests {
             chosen.description,
             "Intel(R) Ethernet Connection (10) I219-LM"
         );
-    }
-
-    #[test]
-    fn names_each_origin_as_windows_settings_does() {
-        assert_eq!(
-            Origin::Console(Sharing::MobileHotspot).to_string(),
-            "Mobile Hotspot"
-        );
-        assert_eq!(
-            Origin::Console(Sharing::InternetConnectionSharing).to_string(),
-            "Internet Connection Sharing"
-        );
-        assert_eq!(Origin::ThisComputer.to_string(), "This PC");
     }
 
     #[cfg(windows)]

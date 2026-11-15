@@ -1,8 +1,27 @@
 use std::io;
 
-use sniffer_engine::session::{Contradiction, HEADING, Refusal};
+use sniffer_engine::session::{Contradiction, HEADING, Kind, Refusal, State};
 
 use super::general::shown;
+
+pub(crate) fn peer_kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Unconfirmed => "Unconfirmed",
+        Kind::Player => "Player",
+        Kind::Relay => "Relay",
+        Kind::Service => "Service",
+    }
+}
+
+pub(crate) fn peer_state(state: State) -> String {
+    match state {
+        State::Active => "active".to_owned(),
+        State::Quiet => "quiet".to_owned(),
+        State::BehindRelay(relay) => format!("behind relay {relay}"),
+        State::Left => "left".to_owned(),
+        State::Paused => "paused".to_owned(),
+    }
+}
 
 pub(crate) fn unreadable_report(report: &str, error: &io::Error) -> String {
     format!("Sniffer couldn't read the report {report}: {error}")

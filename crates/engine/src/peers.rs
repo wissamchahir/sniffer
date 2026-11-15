@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -10,7 +9,6 @@ use crate::gaps::Gaps;
 use crate::ports::PortTrail;
 use crate::rates::Rates;
 use crate::sizes::{Average, Sizes};
-use crate::text;
 
 pub const PEER_LIMIT: usize = 20_000;
 
@@ -59,17 +57,6 @@ impl Traffic {
     #[must_use]
     pub fn average_size(&self) -> Option<Average> {
         Average::of(self.bytes, self.packets)
-    }
-}
-
-impl fmt::Display for Traffic {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "{}, {}",
-            text::size(self.bytes),
-            text::counted(self.packets, "packet", "packets")
-        )
     }
 }
 
@@ -303,6 +290,7 @@ impl Roster {
 
 #[cfg(test)]
 mod tests {
+    use crate::ports::tests::trail_parts;
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
     use std::time::{Duration, SystemTime};
@@ -485,12 +473,12 @@ mod tests {
         }
         let peer = roster.peers().iter().next().cloned().expect("a peer");
         assert_eq!(
-            peer.remote_ports.to_string(),
-            "first 30740, last 30742, between 30741, 2 changes"
+            trail_parts(&peer.remote_ports),
+            (30740, 30742, vec![30741], false, 2)
         );
         assert_eq!(
-            peer.local_ports.to_string(),
-            "first 50000, last 50002, between 50001, 2 changes"
+            trail_parts(&peer.local_ports),
+            (50000, 50002, vec![50001], false, 2)
         );
     }
 
@@ -710,27 +698,6 @@ mod tests {
             Admission::Kept { is_new: false }
         );
         assert_eq!(roster.devices().count(), 2);
-    }
-
-    #[test]
-    fn words_traffic_in_its_size_and_count() {
-        let written = |bytes, packets| {
-            Traffic {
-                packets,
-                bytes,
-                sizes: None,
-            }
-            .to_string()
-        };
-        assert_eq!(written(0, 0), "0 B, 0 packets");
-        assert_eq!(written(999, 1), "999 B, 1 packet");
-        assert_eq!(written(1_000, 2), "1.0 kB, 2 packets");
-        assert_eq!(written(11_437, 17), "11.4 kB, 17 packets");
-        assert_eq!(written(999_999, 17), "999.9 kB, 17 packets");
-        assert_eq!(written(1_000_000, 17), "1.0 MB, 17 packets");
-        assert_eq!(written(26_583_120, 17), "26.5 MB, 17 packets");
-        assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
-        assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
     }
 
     fn host(number: usize) -> [u8; 4] {

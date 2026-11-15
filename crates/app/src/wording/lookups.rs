@@ -2,10 +2,12 @@ use std::fmt::Display;
 use std::net::IpAddr;
 
 use sniffer_engine::http::AddressError;
-use sniffer_engine::location::{AsNumber, Place};
-use sniffer_engine::lookups::{HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending};
+use sniffer_engine::location::{AsNumber, NetworkName, Place};
+use sniffer_engine::lookups::{
+    HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending, ResolvedHostname,
+};
 
-use super::general::{UNKNOWN, folder_error, shown};
+use super::general::{UNKNOWN, folder_error, shown, unreached};
 
 pub(crate) const DETAILS_USAGE: &str = "sniffer details ADDRESS";
 pub(crate) const DETAILS_SUMMARY: &str =
@@ -42,7 +44,30 @@ pub(crate) fn as_number(number: AsNumber) -> String {
 }
 
 pub(crate) fn place_text(place: Option<Place>) -> String {
-    place.map_or_else(|| UNKNOWN.to_owned(), |place| place.to_string())
+    place.map_or_else(|| UNKNOWN.to_owned(), |place| self::place(&place))
+}
+
+pub(crate) fn place(place: &Place) -> String {
+    match (&place.city, &place.region) {
+        (Some(city), Some(region)) => format!("{}, {}", shown(city), shown(region)),
+        (Some(text), None) | (None, Some(text)) => shown(text),
+        (None, None) => UNKNOWN.to_owned(),
+    }
+}
+
+pub(crate) fn network_name(network: &NetworkName) -> String {
+    if network.name.is_empty() {
+        as_number(network.number)
+    } else {
+        format!("{} ({})", shown(&network.name), as_number(network.number))
+    }
+}
+
+pub(crate) fn hostname(hostname: &ResolvedHostname) -> String {
+    match hostname {
+        ResolvedHostname::Verified(name) => format!("{}, verified", shown(name)),
+        ResolvedHostname::Unverified(name) => format!("{}, not verified", shown(name)),
+    }
 }
 
 fn address_error(error: AddressError) -> String {
@@ -69,7 +94,7 @@ fn lookup_failure(failure: &LookupFailure) -> String {
         ),
         LookupFailure::Hostname(reason) => hostname_failure(*reason),
         LookupFailure::Unreachable(reason) => {
-            format!("Couldn't reach the registry: {}", reason.text())
+            format!("Couldn't reach the registry: {}", unreached(reason))
         }
         LookupFailure::RedirectRefused | LookupFailure::LeftHttps => {
             "The registry sent Sniffer away from HTTPS".to_owned()
@@ -164,19 +189,20 @@ pub(crate) fn lookup<T>(
 
 #[cfg(test)]
 mod tests {
+    use sniffer_engine::http::Unreached;
     use std::time::Duration;
 
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::http::{AddressError, Ceiling};
-    use sniffer_engine::location::{AsNumber, Place};
+    use sniffer_engine::location::{AsNumber, NetworkName, Place};
     use sniffer_engine::lookups::{
-        Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending,
+        Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending, ResolvedHostname,
     };
     use sniffer_engine::message::Message;
 
     use super::{
-        address_error, as_number, hostname_failure, lookup, lookup_failure, lookup_problem,
-        place_text,
+        address_error, as_number, hostname, hostname_failure, lookup, lookup_failure,
+        lookup_problem, network_name, place_text,
     };
 
     #[test]
@@ -208,7 +234,7 @@ mod tests {
                 "Windows gave no DNS result",
             ),
             (
-                LookupFailure::Unreachable(Message::new("timed out")),
+                LookupFailure::Unreachable(Unreached::Said(Message::new("timed out"))),
                 "Couldn't reach the registry: timed out",
             ),
             (
@@ -392,5 +418,35 @@ mod tests {
             ]
         );
         assert_eq!(place_text(None), "Unknown");
+    }
+
+    #[test]
+    fn names_a_network_without_a_name_by_its_number() {
+        assert_eq!(
+            network_name(&NetworkName {
+                number: AsNumber(64_512),
+                name: String::new()
+            }),
+            "AS64512"
+        );
+        assert_eq!(
+            network_name(&NetworkName {
+                number: AsNumber(15_169),
+                name: "Google LLC".to_owned()
+            }),
+            "Google LLC (AS15169)"
+        );
+    }
+
+    #[test]
+    fn says_whether_a_hostname_points_back_at_its_address() {
+        assert_eq!(
+            hostname(&ResolvedHostname::Verified("dns.google".to_owned())),
+            "dns.google, verified"
+        );
+        assert_eq!(
+            hostname(&ResolvedHostname::Unverified("a\nb".to_owned())),
+            "a\\nb, not verified"
+        );
     }
 }

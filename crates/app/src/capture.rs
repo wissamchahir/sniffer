@@ -340,7 +340,9 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
-    use sniffer_engine::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
+    use sniffer_engine::capture::{
+        CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Statistics, Unopened,
+    };
     use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
     use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::message::Message;
@@ -437,7 +439,7 @@ pub(crate) mod tests {
     fn with_adapter_problem(problem: &str) -> TestCapture {
         let computer = TestCapture::with(Vec::new(), Opening::Panics);
         *computer.shared.adapters.lock().expect("the adapters") =
-            Err(ListFailure::Npcap(Message::new(problem)));
+            Err(ListFailure::Npcap(NpcapError::Said(Message::new(problem))));
         computer
     }
 
@@ -448,7 +450,7 @@ pub(crate) mod tests {
         assert_eq!(
             outcome.output,
             "Npcap 1.86, captures as a standard user\n\
-             Sniffer couldn't list the network adapters: PacketGetAdapterNames failed\n\
+             Sniffer couldn't list the network adapters: libpcap error: PacketGetAdapterNames failed\n\
              Stopped\n0 peers\n"
         );
     }
@@ -897,9 +899,9 @@ pub(crate) mod tests {
             || {
                 crate::test_support::engine(TestCapture::with(
                     vec![wi_fi()],
-                    Opening::Fails(CaptureFailure::Npcap(Message::new(
+                    Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
                         "The adapter refused Npcap",
-                    ))),
+                    )))),
                 ))
                 .pinging(SlowPinger(Duration::from_millis(100)))
                 .parts()
@@ -950,7 +952,9 @@ pub(crate) mod tests {
                 Opening::DeliversWhen(
                     Arc::new(Mutex::new(released)),
                     vec![CaptureEvent::Ended(CaptureEnd::Failed(
-                        CaptureFailure::Npcap(Message::new("The adapter refused Npcap")),
+                        CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                            "The adapter refused Npcap",
+                        ))),
                     ))],
                 ),
             ))
@@ -980,7 +984,7 @@ pub(crate) mod tests {
         drop(output);
         assert!(sniffer.stop().is_ok());
         assert!(
-            last_frame(&text).contains("Stopped, run 1: The adapter refused Npcap"),
+            last_frame(&text).contains("Stopped, run 1: libpcap error: The adapter refused Npcap"),
             "{text}"
         );
     }
@@ -1607,7 +1611,7 @@ pub(crate) mod tests {
         assert_eq!(
             outcome.output,
             format!(
-                "{STANDARD_LINE}Sniffer couldn't list the network adapters: PacketGetAdapterNames failed\nStopped\n0 peers\n"
+                "{STANDARD_LINE}Sniffer couldn't list the network adapters: libpcap error: PacketGetAdapterNames failed\nStopped\n0 peers\n"
             )
         );
     }
@@ -1667,16 +1671,16 @@ pub(crate) mod tests {
         let outcome = watch(&[], || {
             TestCapture::with(
                 vec![wi_fi()],
-                Opening::Fails(CaptureFailure::Npcap(Message::new(
+                Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
                     "The adapter refused Npcap",
-                ))),
+                )))),
             )
         });
         assert_eq!(outcome.code, 1);
         let last = last_frame(&outcome.output);
         assert!(
             last.contains(&format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1: The adapter refused Npcap\n0 peers\n"
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1: libpcap error: The adapter refused Npcap\n0 peers\n"
             )),
             "{last}"
         );

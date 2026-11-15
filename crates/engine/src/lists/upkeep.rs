@@ -315,6 +315,7 @@ fn later(now: SystemTime, delay: Duration) -> SystemTime {
 
 #[cfg(test)]
 mod tests {
+    use crate::http::Unreached;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use proptest::prelude::*;
@@ -455,13 +456,15 @@ mod tests {
     #[test]
     fn a_failure_backs_off_and_keeps_the_wait_the_server_asked_for() {
         let mut memory = Memory::default();
-        let unreachable = Failure::Fetch(FetchError::Unreachable(Message::new("0x80072EE7")));
+        let unreachable = Failure::Fetch(FetchError::Unreachable(Unreached::Said(Message::new(
+            "0x80072EE7",
+        ))));
         memory.failed(&unreachable, Every::Days(1), at(NOW));
         assert_eq!(memory.retry, Some(waiting(NOW + 60)));
         assert_eq!(
             memory.error.as_ref(),
-            Some(&Failure::Fetch(FetchError::Unreachable(Message::new(
-                "0x80072EE7"
+            Some(&Failure::Fetch(FetchError::Unreachable(Unreached::Said(
+                Message::new("0x80072EE7")
             ))))
         );
         memory.failed(&unreachable, Every::Days(1), at(NOW + 60));

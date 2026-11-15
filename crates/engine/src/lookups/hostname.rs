@@ -1,9 +1,6 @@
 use std::collections::VecDeque;
-use std::fmt;
 use std::net::IpAddr;
 use std::time::Duration;
-
-use crate::text;
 
 const LONGEST_NAME: usize = 253;
 const LONGEST_LABEL: usize = 63;
@@ -14,15 +11,6 @@ pub(super) const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsi
 pub enum ResolvedHostname {
     Unverified(String),
     Verified(String),
-}
-
-impl fmt::Display for ResolvedHostname {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Verified(name) => write!(formatter, "{}, verified", text::shown(name)),
-            Self::Unverified(name) => write!(formatter, "{}, not verified", text::shown(name)),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

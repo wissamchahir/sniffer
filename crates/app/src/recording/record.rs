@@ -307,7 +307,9 @@ mod tests {
                 crate::test_support::engine(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Fails(CaptureFailure::Npcap(
-                        sniffer_engine::message::Message::new("the adapter is gone"),
+                        sniffer_engine::capture::NpcapError::Said(
+                            sniffer_engine::message::Message::new("the adapter is gone"),
+                        ),
                     )),
                 ))
                 .parts()

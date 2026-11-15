@@ -1,10 +1,12 @@
 use std::iter;
 use std::time::Duration;
 
-use sniffer_engine::adapter::{Absence, CaptureAdapter, ListFailure, NetmaskProblem};
-use sniffer_engine::capture::{CaptureFailure, Unopened};
+use sniffer_engine::adapter::{
+    Absence, CaptureAdapter, ListFailure, NetmaskProblem, Origin, Sharing,
+};
+use sniffer_engine::capture::{CaptureFailure, NpcapError, Unopened};
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot};
-use sniffer_engine::devices::NeighbourProblem;
+use sniffer_engine::devices::{NeighbourProblem, SeenBy};
 use sniffer_engine::line::LineState;
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::peers::PEER_LIMIT;
@@ -77,11 +79,32 @@ pub(crate) fn npcap_problem(problem: NpcapProblem) -> String {
     }
 }
 
+pub(crate) fn origin(origin: Origin) -> &'static str {
+    match origin {
+        Origin::Console(Sharing::MobileHotspot) => "Mobile Hotspot",
+        Origin::Console(Sharing::InternetConnectionSharing) => "Internet Connection Sharing",
+        Origin::ThisComputer => "This PC",
+        Origin::Chosen => "Your choice",
+    }
+}
+
+pub(crate) fn seen_by(seen_by: SeenBy) -> String {
+    [
+        (seen_by.is_mobile_hotspot, "Mobile Hotspot"),
+        (seen_by.is_neighbour_table, "neighbour table"),
+        (seen_by.is_captured, "captured packets"),
+    ]
+    .into_iter()
+    .filter_map(|(is_named, name)| is_named.then_some(name))
+    .collect::<Vec<_>>()
+    .join(", ")
+}
+
 pub(crate) fn adapter(adapter: &CaptureAdapter) -> String {
     format!(
         "Adapter: {}, {}, {}",
         adapter.name(),
-        adapter.origin,
+        origin(adapter.origin),
         adapter.network
     )
 }
@@ -115,7 +138,7 @@ pub(crate) fn offer(console: &CaptureAdapter) -> String {
     format!(
         "{} appeared for a console, with {}. Run sniffer watch again to capture it.",
         console.name(),
-        console.origin
+        origin(console.origin)
     )
 }
 
@@ -256,11 +279,27 @@ pub(crate) fn neighbour_problem(problem: &NeighbourProblem) -> String {
     }
 }
 
+fn npcap_error(error: &NpcapError) -> String {
+    match error {
+        NpcapError::Said(message) => format!("libpcap error: {}", message.text()),
+        NpcapError::NoText => "libpcap returned a null string".to_owned(),
+        NpcapError::NulInText => "invalid input string (internal null)".to_owned(),
+        NpcapError::TimedOut => "timeout expired while reading from a live capture".to_owned(),
+        NpcapError::NoMorePackets => "no more packets to read from the file".to_owned(),
+        NpcapError::NoHeader => {
+            "libpcap error: wpcap.dll reported a packet without its header".to_owned()
+        }
+        NpcapError::NoData => {
+            "libpcap error: wpcap.dll reported a packet without its data".to_owned()
+        }
+        NpcapError::NoExport(name) => format!("libpcap error: wpcap.dll has no {name}"),
+    }
+}
+
 pub(crate) fn capture_failure(failure: &CaptureFailure) -> String {
     match failure {
-        CaptureFailure::Npcap(message) | CaptureFailure::Panicked(message) => {
-            message.text().to_owned()
-        }
+        CaptureFailure::Npcap(error) => npcap_error(error),
+        CaptureFailure::Panicked(message) => message.text().to_owned(),
         CaptureFailure::PanickedUnsaid => "it didn't say why".to_owned(),
         CaptureFailure::UnreadableLink(link_type) => {
             format!("Sniffer can't read this adapter's packets, whose link type is {link_type}")
@@ -279,7 +318,7 @@ pub(crate) fn capture_failure(failure: &CaptureFailure) -> String {
 pub(crate) fn listing_failure(failure: &ListFailure) -> String {
     match failure {
         ListFailure::NotLoaded => "Sniffer hasn't loaded Npcap yet".to_owned(),
-        ListFailure::Npcap(message) => message.text().to_owned(),
+        ListFailure::Npcap(error) => npcap_error(error),
         ListFailure::ConsoleNetmask {
             adapter,
             host,
@@ -302,12 +341,14 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::Duration;
 
-    use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
-    use sniffer_engine::capture::{CaptureFailure, Unopened};
+    use sniffer_engine::adapter::{ListFailure, NetmaskProblem, Origin};
+    use sniffer_engine::capture::{CaptureFailure, NpcapError, Unopened};
     use sniffer_engine::line::{Delay, LineState};
     use sniffer_engine::message::Message;
 
-    use super::{capture_failure, line, listing_failure};
+    use sniffer_engine::devices::SeenBy;
+
+    use super::{capture_failure, line, listing_failure, origin, seen_by};
 
     #[test]
     fn words_the_line_with_the_last_delay_jitter_and_both_loss_counts() {
@@ -355,9 +396,47 @@ mod tests {
     }
 
     #[test]
+    fn words_what_npcap_said_or_left_out() {
+        for (error, text) in [
+            (
+                NpcapError::Said(Message::new("read error")),
+                "libpcap error: read error",
+            ),
+            (NpcapError::Said(Message::new("")), "libpcap error: "),
+            (NpcapError::NoText, "libpcap returned a null string"),
+            (
+                NpcapError::NulInText,
+                "invalid input string (internal null)",
+            ),
+            (
+                NpcapError::TimedOut,
+                "timeout expired while reading from a live capture",
+            ),
+            (
+                NpcapError::NoMorePackets,
+                "no more packets to read from the file",
+            ),
+            (
+                NpcapError::NoHeader,
+                "libpcap error: wpcap.dll reported a packet without its header",
+            ),
+            (
+                NpcapError::NoData,
+                "libpcap error: wpcap.dll reported a packet without its data",
+            ),
+            (
+                NpcapError::NoExport("pcap_create"),
+                "libpcap error: wpcap.dll has no pcap_create",
+            ),
+        ] {
+            assert_eq!(capture_failure(&CaptureFailure::Npcap(error)), text);
+        }
+    }
+
+    #[test]
     fn words_why_a_capture_failed() {
         let sentences = [
-            CaptureFailure::Npcap(Message::new("libpcap error: read error")),
+            CaptureFailure::Npcap(NpcapError::Said(Message::new("read error"))),
             CaptureFailure::UnreadableLink(113),
             CaptureFailure::Unopened(Unopened::NotLoaded),
             CaptureFailure::Unopened(Unopened::Thread(Message::new("no thread"))),
@@ -389,10 +468,10 @@ mod tests {
             "Sniffer hasn't loaded Npcap yet"
         );
         assert_eq!(
-            listing_failure(&ListFailure::Npcap(Message::new(
+            listing_failure(&ListFailure::Npcap(NpcapError::Said(Message::new(
                 "PacketGetAdapterNames failed"
-            ))),
-            "PacketGetAdapterNames failed"
+            )))),
+            "libpcap error: PacketGetAdapterNames failed"
         );
         let console = |problem| ListFailure::ConsoleNetmask {
             adapter: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
@@ -408,6 +487,46 @@ mod tests {
                 Ipv4Addr::new(255, 0, 255, 0)
             )))),
             "the console adapter \\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F} has the address 192.168.137.1, which has the netmask 255.0.255.0, so Sniffer can't tell the console's traffic from this PC's."
+        );
+    }
+
+    #[test]
+    fn names_each_origin_as_windows_settings_does() {
+        assert_eq!(
+            Origin::ALL.map(origin),
+            [
+                "This PC",
+                "Mobile Hotspot",
+                "Internet Connection Sharing",
+                "Your choice",
+            ]
+        );
+    }
+
+    #[test]
+    fn names_each_way_a_device_was_seen_in_one_order() {
+        let every = SeenBy {
+            is_neighbour_table: true,
+            is_mobile_hotspot: true,
+            is_captured: true,
+        };
+        assert_eq!(
+            seen_by(every),
+            "Mobile Hotspot, neighbour table, captured packets"
+        );
+        assert_eq!(
+            seen_by(SeenBy {
+                is_neighbour_table: true,
+                ..SeenBy::default()
+            }),
+            "neighbour table"
+        );
+        assert_eq!(
+            seen_by(SeenBy {
+                is_mobile_hotspot: false,
+                ..every
+            }),
+            "neighbour table, captured packets"
         );
     }
 }

@@ -411,7 +411,7 @@ impl<W: Write> Write for Capped<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if length > self.left {
-            return Err(io::Error::other("the unpacked file passed its ceiling"));
+            return Err(io::Error::from(io::ErrorKind::FileTooLarge));
         }
         let written = self.inner.write(bytes)?;
         self.left -= u64::try_from(written).unwrap_or(u64::MAX).min(self.left);
@@ -465,7 +465,7 @@ impl<W: Write> Unpacking<W> {
         let decoder = self
             .decoder
             .take()
-            .ok_or_else(|| io::Error::other("the unpacking has no file"))?;
+            .ok_or_else(|| io::Error::from(io::ErrorKind::Other))?;
         Ok(decoder.finish()?.inner)
     }
 
@@ -475,7 +475,7 @@ impl<W: Write> Unpacking<W> {
         }
         match self.capped.as_mut() {
             Some(capped) => capped.write(bytes),
-            None => Err(io::Error::other("the unpacking has no file")),
+            None => Err(io::Error::from(io::ErrorKind::Other)),
         }
     }
 }
@@ -499,7 +499,7 @@ impl<W: Write> Write for Unpacking<W> {
         let capped = self
             .capped
             .take()
-            .ok_or_else(|| io::Error::other("the unpacking has no file"))?;
+            .ok_or_else(|| io::Error::from(io::ErrorKind::Other))?;
         self.is_deciding = false;
         if is_packed {
             let mut decoder = GzDecoder::new(capped);

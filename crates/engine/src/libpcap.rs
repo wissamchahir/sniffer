@@ -84,29 +84,16 @@ mod bindings {
         clippy::enum_variant_names,
         reason = "libpcap's own name for the error"
     )]
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum Error {
         InvalidString,
         InvalidInputString,
         PcapError(String),
         TimeoutExpired,
         NoMorePackets,
-    }
-
-    impl std::fmt::Display for Error {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            match self {
-                Self::InvalidString => formatter.write_str("libpcap returned a null string"),
-                Self::InvalidInputString => {
-                    formatter.write_str("invalid input string (internal null)")
-                }
-                Self::PcapError(message) => write!(formatter, "libpcap error: {message}"),
-                Self::TimeoutExpired => {
-                    formatter.write_str("timeout expired while reading from a live capture")
-                }
-                Self::NoMorePackets => formatter.write_str("no more packets to read from the file"),
-            }
-        }
+        NoHeader,
+        NoData,
+        NoExport(&'static str),
     }
 
     #[cfg(windows)]
@@ -475,15 +462,11 @@ mod bindings {
         header: *mut PacketHeader,
         data: *const u8,
     ) -> Result<Packet<'frame>, Error> {
-        let header = unsafe { header.as_ref() }.ok_or_else(|| {
-            Error::PcapError("wpcap.dll reported a packet without its header".to_owned())
-        })?;
+        let header = unsafe { header.as_ref() }.ok_or(Error::NoHeader)?;
         if header.caplen == 0 {
             return Ok(Packet { header, data: &[] });
         }
-        let data = NonNull::new(data.cast_mut()).ok_or_else(|| {
-            Error::PcapError("wpcap.dll reported a packet without its data".to_owned())
-        })?;
+        let data = NonNull::new(data.cast_mut()).ok_or(Error::NoData)?;
         Ok(Packet {
             header,
             data: unsafe { std::slice::from_raw_parts(data.as_ptr(), header.caplen as usize) },
@@ -546,11 +529,11 @@ mod bindings {
 
     #[cfg(windows)]
     fn functions(library: &crate::npcap::NpcapLibrary) -> Result<&'static Functions, Error> {
-        static FUNCTIONS: OnceLock<Result<Functions, String>> = OnceLock::new();
+        static FUNCTIONS: OnceLock<Result<Functions, Error>> = OnceLock::new();
         FUNCTIONS
             .get_or_init(|| unsafe { Functions::load(library.module()) })
             .as_ref()
-            .map_err(|message| Error::PcapError(message.clone()))
+            .map_err(Clone::clone)
     }
 
     #[cfg(not(windows))]
@@ -561,14 +544,14 @@ mod bindings {
 
     #[cfg(windows)]
     impl Functions {
-        unsafe fn load(module: sniffer_bindings::HMODULE) -> Result<Self, String> {
+        unsafe fn load(module: sniffer_bindings::HMODULE) -> Result<Self, Error> {
             use sniffer_bindings::GetProcAddress;
             use sniffer_bindings::s;
 
             macro_rules! export {
                 ($name:literal, $type:ty) => {{
                     let pointer = unsafe { GetProcAddress(module, s!($name)) }
-                        .ok_or_else(|| format!("wpcap.dll has no {}", $name))?;
+                        .ok_or(Error::NoExport($name))?;
                     unsafe {
                         std::mem::transmute::<unsafe extern "system" fn() -> isize, $type>(pointer)
                     }
@@ -956,9 +939,7 @@ mod bindings {
                 capture_with(functions)
                     .next_packet()
                     .map(|packet| packet.data.len()),
-                Err(Error::PcapError(
-                    "wpcap.dll reported a packet without its header".to_owned()
-                ))
+                Err(Error::NoHeader)
             );
         }
 
@@ -970,9 +951,7 @@ mod bindings {
                 capture_with(functions)
                     .next_packet()
                     .map(|packet| packet.data.len()),
-                Err(Error::PcapError(
-                    "wpcap.dll reported a packet without its data".to_owned()
-                ))
+                Err(Error::NoData)
             );
         }
 
@@ -1025,7 +1004,6 @@ mod bindings {
                 .map(|packet| packet.data.len())
                 .expect_err("an error");
             assert_eq!(error, Error::PcapError(String::new()));
-            assert_eq!(error.to_string(), "libpcap error: ");
         }
 
         unsafe extern "C" fn statistics_with_numbers(
@@ -1127,30 +1105,6 @@ mod bindings {
         }
 
         #[test]
-        fn writes_what_went_wrong_the_way_the_capture_reports_it() {
-            assert_eq!(
-                Error::InvalidString.to_string(),
-                "libpcap returned a null string"
-            );
-            assert_eq!(
-                Error::InvalidInputString.to_string(),
-                "invalid input string (internal null)"
-            );
-            assert_eq!(
-                Error::TimeoutExpired.to_string(),
-                "timeout expired while reading from a live capture"
-            );
-            assert_eq!(
-                Error::NoMorePackets.to_string(),
-                "no more packets to read from the file"
-            );
-            assert_eq!(
-                Error::PcapError("read error".to_owned()).to_string(),
-                "libpcap error: read error"
-            );
-        }
-
-        #[test]
         fn binds_no_function_that_sends_injects_or_redirects_a_packet() {
             let production = include_str!("libpcap.rs")
                 .split("#[cfg(test)]")
@@ -1178,8 +1132,7 @@ mod bindings {
             let module = unsafe { GetModuleHandleW(w!("kernel32.dll")) };
             assert!(!module.0.is_null(), "kernel32 is loaded");
             let loaded = unsafe { Functions::load(module) };
-            let message = loaded.err().expect("kernel32 exports no pcap function");
-            assert!(message.contains("pcap_create"), "{message}");
+            assert_eq!(loaded.err(), Some(Error::NoExport("pcap_create")));
         }
     }
 }

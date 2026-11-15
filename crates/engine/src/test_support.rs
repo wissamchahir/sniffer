@@ -20,7 +20,7 @@ use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, Approved, Target};
 use crate::http::{
-    EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter,
+    EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter, Unreached,
 };
 use crate::line::Pinger;
 use crate::lists::{KnownDigests, ListsSystem};
@@ -649,7 +649,7 @@ impl ServedPages {
         }
     }
 
-    fn page_for(shared: &Served, address: &str) -> Result<Page, String> {
+    fn page_for(shared: &Served, address: &str) -> Result<Page, Unreached> {
         let served = shared.pages.iter().find(|page| match page.matched {
             Matched::Whole => address == page.text,
             Matched::Part => address.contains(&page.text),
@@ -661,14 +661,14 @@ impl ServedPages {
             },
             None => match &shared.missing {
                 Missing::NotFound => Ok(Page::empty(NOT_FOUND)),
-                Missing::Failing(reason) => Err(reason.clone()),
+                Missing::Failing(reason) => Err(Unreached::Said(Message::new(reason.clone()))),
             },
         }
     }
 }
 
 impl Exchange for ServedPages {
-    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
+    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached> {
         let address = outgoing.address().text().to_owned();
         let headers = outgoing.headers().to_vec();
         if let Some(observer) = &self.observer {
@@ -696,7 +696,9 @@ impl Exchange for ServedPages {
             page = Self::page_for(&shared, &final_address)?;
         }
         if page.redirect.is_some() {
-            return Err("the fake redirected too many times".to_owned());
+            return Err(Unreached::Said(Message::new(
+                "the fake redirected too many times",
+            )));
         }
         let received = page.received;
         let is_not_modified = answers_not_modified(&page, &headers, received);
@@ -1332,11 +1334,12 @@ mod tests {
     };
     use crate::adapter::CaptureAdapter;
     use crate::block::AddressBlock;
-    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
+    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Unopened};
     use crate::capturing::CaptureSystem;
     use crate::datagram::Datagram;
     use crate::http::{
-        Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Validators,
+        Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Unreached,
+        Validators,
     };
     use crate::message::Message;
     use crate::service::Sink;
@@ -1441,13 +1444,15 @@ mod tests {
     fn reports_a_refused_adapter_through_ended_failed() {
         let computer = TestCapture::with(
             vec![wi_fi()],
-            Opening::Fails(CaptureFailure::Npcap(Message::new("the adapter is gone"))),
+            Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                "the adapter is gone",
+            )))),
         );
         let (heard, _sink) = opened(&computer);
         assert_eq!(
             heard.try_recv(),
             Ok(CaptureEvent::Ended(CaptureEnd::Failed(
-                CaptureFailure::Npcap(Message::new("the adapter is gone"))
+                CaptureFailure::Npcap(NpcapError::Said(Message::new("the adapter is gone")))
             )))
         );
     }
@@ -1681,9 +1686,9 @@ mod tests {
         pages.failing_missing("no such page in the fake");
         assert_eq!(
             fetch(&pages, PAGE, None).0,
-            Err(FetchError::Unreachable(Message::new(
+            Err(FetchError::Unreachable(Unreached::Said(Message::new(
                 "no such page in the fake"
-            )))
+            ))))
         );
     }
 
@@ -1747,9 +1752,9 @@ mod tests {
         );
         assert_eq!(
             fetch(&pages, "https://example.com/loop-one", None).0,
-            Err(FetchError::Unreachable(Message::new(
+            Err(FetchError::Unreachable(Unreached::Said(Message::new(
                 "the fake redirected too many times"
-            )))
+            ))))
         );
     }
 

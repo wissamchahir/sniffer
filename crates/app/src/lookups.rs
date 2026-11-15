@@ -77,7 +77,7 @@ fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
         registration(|found| wording::listed(found.country.as_deref())),
         wording::place_text(place),
         registration(|found| wording::listed(found.abuse.as_deref())),
-        wording::lookup(&answers.hostname, ToString::to_string, wording::NO_HOSTNAME),
+        wording::lookup(&answers.hostname, wording::hostname, wording::NO_HOSTNAME),
     ];
     let body: Vec<String> = wording::DETAILS_LABELS
         .iter()

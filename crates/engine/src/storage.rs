@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use crate::adapter::Choice;
 use crate::watching::DeviceChoice;
 
+pub use crate::database::{DatabaseFailure, DatabaseRefusal};
 use crate::hiding::{Rule, RuleBook};
 #[cfg(any(test, feature = "test-support"))]
 use files::File;
@@ -153,6 +154,7 @@ pub fn refuse_rule(folders: &crate::folders::Folders, pattern: &str) -> Result<(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::database::DatabaseFailure;
     use std::collections::{BTreeMap, BTreeSet};
     use std::io::Cursor;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -997,9 +999,9 @@ pub(crate) mod tests {
                 ListName::parse("Friends").expect("a list name"),
                 addresses("198.51.100.20\n203.0.113.7\n")
             ),
-            Err(Problem::Failed(ProblemFailure::Refused(Message::new(
-                "the disk said no"
-            ))))
+            Err(Problem::Failed(ProblemFailure::Refused(
+                DatabaseFailure::Said(Message::new("the disk said no"))
+            )))
         );
         assert_eq!(read_back(&storage), NotebookFile::default());
         assert_eq!(
@@ -1716,8 +1718,12 @@ pub(crate) mod tests {
     #[test]
     fn an_edit_failure_reads_like_a_storage_failure() {
         assert_eq!(
-            Problem::from(EditError::Failed(Message::new("disk I/O error"))),
-            Problem::Failed(ProblemFailure::Refused(Message::new("disk I/O error")))
+            Problem::from(EditError::Failed(DatabaseFailure::Said(Message::new(
+                "disk I/O error"
+            )))),
+            Problem::Failed(ProblemFailure::Refused(DatabaseFailure::Said(
+                Message::new("disk I/O error")
+            )))
         );
     }
 

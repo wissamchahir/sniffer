@@ -235,7 +235,7 @@ mod tests {
                     assert_eq!(warned, target);
                     Some(networks)
                 }
-                Refusal::Stray(stray) => panic!("no confirmation was given, yet {stray} strays"),
+                Refusal::Stray(stray) => panic!("no confirmation was given, yet {stray:?} strays"),
             },
         }
     }

@@ -1,3 +1,4 @@
+use crate::capture::NpcapError;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -516,8 +517,8 @@ fn a_failed_capture_lists_again_and_pauses_if_its_adapter_is_gone() {
     let listings = bench.capture.listing_count();
     assert!(bench.has_captured(
         0,
-        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
-            "read error"
+        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+            Message::new("read error")
         ))))
     ));
     assert!(
@@ -545,8 +546,8 @@ fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
     });
     assert!(bench.has_captured(
         0,
-        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
-            "read error"
+        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+            Message::new("read error")
         ))))
     ));
     assert!(
@@ -582,8 +583,8 @@ fn the_same_hotspot_loss_announces_the_same_in_either_order() {
         if is_failure_first {
             assert!(bench.has_captured(
                 0,
-                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
-                    "read error"
+                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+                    Message::new("read error")
                 ))))
             ));
             assert!(
@@ -644,8 +645,8 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
         if is_failure_first {
             assert!(bench.has_captured(
                 0,
-                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
-                    "read error"
+                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+                    Message::new("read error")
                 ))))
             ));
             assert!(
@@ -661,8 +662,8 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
                 .set_adapters(computer_adapters(HOME, IDLE, SHARED));
             assert!(bench.has_captured(
                 0,
-                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
-                    "read error"
+                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+                    Message::new("read error")
                 ))))
             ));
         }
@@ -739,8 +740,8 @@ fn stops_listing_adapters_once_npcap_breaks() {
     bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
     assert!(bench.has_captured(
         0,
-        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
-            "read error"
+        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+            Message::new("read error")
         ))))
     ));
     assert!(

@@ -1,5 +1,6 @@
 use std::fmt::{self, Write as _};
 
+use crate::analysis::Facts;
 use crate::microseconds::Microseconds;
 use crate::session::Measurement;
 use crate::session::numbers::{
@@ -7,43 +8,7 @@ use crate::session::numbers::{
     PACKETS_SUFFIX, PEERS_SUFFIX, RECORDING, SECONDS_SUFFIX, VALUE_SEPARATOR,
 };
 
-use crate::analysis::Facts;
-
-pub(super) fn how<'text>(number: Measurement) -> &'text str {
-    match number {
-        Measurement::QuietAfter => {
-            "the longest gap between two packets received from one unlisted address that went both ways, both inside one playing stretch"
-        }
-        Measurement::LeftAfter => {
-            "the longest gap between two packets received from one unlisted address that went both ways, both inside one run of playing and idle stretches"
-        }
-        Measurement::PacketsToShow => {
-            "one more than the most packets, in its scarcer direction, that an unlisted address exchanged with the console while at home"
-        }
-        Measurement::StreamGap => {
-            "the longest gap both ways in the stream of the company address with the most packets in each playing stretch"
-        }
-        Measurement::StreamLasts => {
-            "the longest burst of a company address at home with party chat off, its packets never further apart than Stream gap"
-        }
-        Measurement::TogetherWithin => {
-            "the largest distance between the last packet either way in a joining stretch from a player that then went silent and the first packet of the next playing stretch's relay"
-        }
-        Measurement::TogetherCount => {
-            "the fewest players that went silent after one joining stretch whose playing stretch had a relay"
-        }
-        Measurement::VoiceSmallest => {
-            "the smallest packet of the Sony or Microsoft address with the most packets at home with party chat on"
-        }
-        Measurement::VoiceLargest => {
-            "the largest packet of the Sony or Microsoft address with the most packets at home with party chat on"
-        }
-        Measurement::RelayingAbove => "nothing at the console tells which player relays others",
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-
 pub enum MeasuredValue {
     Microseconds(u64),
     Packets(u64),
@@ -68,25 +33,72 @@ impl fmt::Display for MeasuredValue {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sample {
+    Gaps,
+    SilentPeers,
+    BurstLengths,
+}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Players,
+    RelayStreams,
+    Joins,
+    CompanyAddresses,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evidence {
+    Of {
+        sample: Sample,
+        sources: usize,
+        source: Source,
+    },
+    UnlistedAtHome,
+    Joins,
+    PartyChat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unmeasured {
+    Nothing(Sample),
+    NoUnlistedAtHome,
+    NoStreamGap,
+    NoRelayedJoin,
+    NoPartyChat,
+    NoRelaySign,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Measured {
         value: MeasuredValue,
         count: usize,
-        counted: String,
+        evidence: Evidence,
     },
-    NotMeasured(String),
+    NotMeasured(Unmeasured),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prose {
+    UnnamedRecording,
+    Evidence(Evidence),
+    How(Measurement),
+    Unmeasured(Unmeasured),
 }
 
 impl Facts {
     #[must_use]
-    pub fn section(&self) -> String {
+    pub fn section(&self, prose: impl Fn(Prose) -> String) -> String {
         let mut text = String::new();
+        let name = self
+            .name
+            .text()
+            .map_or_else(|| prose(Prose::UnnamedRecording), str::to_owned);
         let _ = writeln!(
             text,
-            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
-            self.name.text(),
+            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{name}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
             Microseconds::of(self.observed),
             self.packets
         );
@@ -95,16 +107,18 @@ impl Facts {
                 Outcome::Measured {
                     value: measured,
                     count,
-                    counted,
+                    evidence,
                 } => writeln!(
                     text,
-                    "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {counted}{EVIDENCE_SEPARATOR}{}",
-                    how(name)
+                    "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {}{EVIDENCE_SEPARATOR}{}",
+                    prose(Prose::Evidence(evidence)),
+                    prose(Prose::How(name))
                 ),
                 Outcome::NotMeasured(why) => {
                     writeln!(
                         text,
-                        "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{NOT_MEASURED}{why}"
+                        "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{NOT_MEASURED}{}",
+                        prose(Prose::Unmeasured(why))
                     )
                 }
             };

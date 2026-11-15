@@ -179,6 +179,7 @@ impl Failure {
 #[cfg(test)]
 mod tests {
     use super::{Failure, FailureKind, SavedFailure};
+    use crate::http::Unreached;
     use crate::http::{Ceiling, FetchError};
     use crate::lists::formats::ParseError;
     use crate::location::GeoIpError;
@@ -193,7 +194,9 @@ mod tests {
                 "stack",
             ),
             (
-                Failure::Fetch(FetchError::Unreachable(Message::new("0x80072EE7"))),
+                Failure::Fetch(FetchError::Unreachable(Unreached::Said(Message::new(
+                    "0x80072EE7",
+                )))),
                 "unreachable",
             ),
             (

@@ -2,36 +2,135 @@ use std::io;
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::folders::FolderError;
+use sniffer_engine::http::Unreached;
 use sniffer_engine::peers::Traffic;
+use sniffer_engine::rates::Rate;
 use sniffer_engine::service::{Cause, StartError, StartFailure, Step, Stopped};
 use sniffer_engine::sniffer::{CAPTURE_PATIENCE, Need, StopError, Why};
-use sniffer_engine::text::{self, Counted};
+use sniffer_engine::source::{Origin, Source};
+use sniffer_engine::text;
 
 use crate::command::FOR_FLAG;
 
 use super::lists::CREDITS_HEADING;
 use super::storage::storage_problem;
 
-pub(crate) const UNKNOWN: &str = text::UNKNOWN;
+pub(crate) fn unreached(reason: &Unreached) -> String {
+    match reason {
+        Unreached::Said(reason) => reason.text().to_owned(),
+        Unreached::NoStatusCode => "WinHTTP gave no status code".to_owned(),
+        Unreached::NoNetwork => "Sniffer looks nothing up without a network".to_owned(),
+    }
+}
+
+pub(crate) const UNKNOWN: &str = "Unknown";
+
+const UNITS: [(u64, &str); 4] = [
+    (24 * 60 * 60, "day"),
+    (60 * 60, "hour"),
+    (60, "minute"),
+    (1, "second"),
+];
+
+pub(crate) trait Counted {
+    fn number(self) -> u64;
+}
+
+impl Counted for u64 {
+    fn number(self) -> u64 {
+        self
+    }
+}
+
+impl Counted for u32 {
+    fn number(self) -> u64 {
+        u64::from(self)
+    }
+}
+
+impl Counted for usize {
+    fn number(self) -> u64 {
+        u64::try_from(self).unwrap_or(u64::MAX)
+    }
+}
 
 pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> String {
-    text::counted(count, singular, plural)
+    let count = count.number();
+    let unit = if count == 1 { singular } else { plural };
+    format!("{count} {unit}")
 }
 
 pub(crate) fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
-    text::counted_grouped(count, singular, plural)
+    let count = count.number();
+    let unit = if count == 1 { singular } else { plural };
+    format!("{} {unit}", grouped(count))
 }
 
-pub(crate) fn traffic(traffic: Traffic) -> String {
-    traffic.to_string()
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    for (position, digit) in digits.chars().enumerate() {
+        if position > 0 && (digits.len() - position).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {
-    text::ago(now, then)
+    format!("{} ago", span(now.duration_since(then).unwrap_or_default()))
 }
 
 pub(crate) fn duration(duration: Duration) -> String {
-    text::duration(duration)
+    let mut seconds = duration.as_secs();
+    let mut parts = Vec::new();
+    for (size, unit) in UNITS {
+        if parts.len() == 2 {
+            break;
+        }
+        let count = seconds / size;
+        if count > 0 || (size == 1 && parts.is_empty()) {
+            parts.push(counted(count, unit, &format!("{unit}s")));
+            seconds %= size;
+        }
+    }
+    parts.join(" ")
+}
+
+fn span(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let (size, unit) = UNITS
+        .iter()
+        .find(|(size, _)| seconds >= *size)
+        .copied()
+        .unwrap_or((1, "second"));
+    counted(seconds / size, unit, &format!("{unit}s"))
+}
+
+pub(crate) fn traffic(traffic: Traffic) -> String {
+    format!(
+        "{}, {}",
+        text::size(traffic.bytes),
+        counted(traffic.packets, "packet", "packets")
+    )
+}
+
+pub(crate) fn rate(rate: Rate) -> String {
+    format!(
+        "{}/s, {}/s",
+        counted(rate.packets, "packet", "packets"),
+        text::size(rate.bytes)
+    )
+}
+
+pub(crate) fn source(source: Source) -> String {
+    let origin = match source.origin {
+        Origin::List(list) => format!("{} {}", list.owner(), list.key()),
+        Origin::Rdap => "RDAP".to_owned(),
+        Origin::ReverseDns => "reverse DNS".to_owned(),
+    };
+    format!("from {origin}, {}", text::date(source.as_of))
 }
 
 pub(crate) fn utc(time: SystemTime) -> String {
@@ -180,13 +279,40 @@ pub(crate) fn too_long() -> String {
 
 #[cfg(test)]
 mod tests {
-    use sniffer_engine::http::HttpsAddress;
+    use std::time::{Duration, SystemTime};
+
+    use sniffer_engine::http::{HttpsAddress, Unreached};
     use sniffer_engine::message::Message;
+    use sniffer_engine::peers::Traffic;
+    use sniffer_engine::rates::Rate;
     use sniffer_engine::service::{Cause, StartFailure, Step};
     use sniffer_engine::sniffer::{Need, StopError, Why};
-    use sniffer_engine::storage::{Problem, ProblemFailure};
+    use sniffer_engine::source::{Origin, Source};
+    use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
 
-    use super::{cause, late, start_failure, stop_error, why};
+    use super::{
+        ago, cause, counted, counted_grouped, duration, late, rate, source, start_failure,
+        stop_error, traffic, unreached, why,
+    };
+
+    #[test]
+    fn words_why_a_server_could_not_be_reached() {
+        assert_eq!(
+            [
+                Unreached::Said(Message::new("0x80072EE7")),
+                Unreached::NoStatusCode,
+                Unreached::NoNetwork,
+            ]
+            .iter()
+            .map(unreached)
+            .collect::<Vec<_>>(),
+            [
+                "0x80072EE7",
+                "WinHTTP gave no status code",
+                "Sniffer looks nothing up without a network",
+            ]
+        );
+    }
 
     #[test]
     fn words_why_a_service_could_not_start() {
@@ -223,7 +349,7 @@ mod tests {
     fn words_why_stopping_fell_short() {
         assert_eq!(
             stop_error(&StopError::Save(Problem::Failed(ProblemFailure::Refused(
-                Message::new("disk I/O error")
+                DatabaseFailure::Said(Message::new("disk I/O error"))
             )))),
             "Sniffer couldn't use its storage: disk I/O error"
         );
@@ -268,7 +394,7 @@ mod tests {
     fn words_a_notebook_it_cannot_read_as_the_storage_problem() {
         assert_eq!(
             why(&Why::Notebook(Problem::Failed(ProblemFailure::Refused(
-                Message::new("disk I/O error")
+                DatabaseFailure::Said(Message::new("disk I/O error"))
             )))),
             "Sniffer couldn't use its storage: disk I/O error"
         );
@@ -281,5 +407,119 @@ mod tests {
             "the disk vanished"
         );
         assert_eq!(cause(&Cause::Unsaid), "it didn't say why");
+    }
+
+    #[test]
+    fn writes_a_duration_in_its_two_largest_units() {
+        let at = |seconds| duration(Duration::from_secs(seconds));
+        assert_eq!(at(0), "0 seconds");
+        assert_eq!(at(1), "1 second");
+        assert_eq!(at(59), "59 seconds");
+        assert_eq!(at(60), "1 minute");
+        assert_eq!(at(61), "1 minute 1 second");
+        assert_eq!(at(90), "1 minute 30 seconds");
+        assert_eq!(at(3_600), "1 hour");
+        assert_eq!(at(3_661), "1 hour 1 minute");
+        assert_eq!(at(90_061), "1 day 1 hour");
+    }
+
+    #[test]
+    fn words_a_count_in_its_singular_or_plural() {
+        assert_eq!(counted(0_u64, "packet", "packets"), "0 packets");
+        assert_eq!(counted(1_u64, "packet", "packets"), "1 packet");
+        assert_eq!(counted(2_u64, "packet", "packets"), "2 packets");
+        assert_eq!(counted(1_usize, "record", "records"), "1 record");
+        assert_eq!(counted(4_usize, "record", "records"), "4 records");
+    }
+
+    #[test]
+    fn groups_a_large_count_into_thousands() {
+        assert_eq!(counted_grouped(0_u64, "packet", "packets"), "0 packets");
+        assert_eq!(counted_grouped(1_u64, "packet", "packets"), "1 packet");
+        assert_eq!(counted_grouped(999_u64, "packet", "packets"), "999 packets");
+        assert_eq!(
+            counted_grouped(1_000_u64, "packet", "packets"),
+            "1,000 packets"
+        );
+        assert_eq!(
+            counted_grouped(1_204_u64, "packet", "packets"),
+            "1,204 packets"
+        );
+        assert_eq!(
+            counted_grouped(1_234_567_u64, "packet", "packets"),
+            "1,234,567 packets"
+        );
+    }
+
+    #[test]
+    fn writes_an_age_in_whole_units() {
+        let at = |seconds| {
+            ago(
+                SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+                SystemTime::UNIX_EPOCH,
+            )
+        };
+        assert_eq!(at(0), "0 seconds ago");
+        assert_eq!(at(1), "1 second ago");
+        assert_eq!(at(61), "1 minute ago");
+        assert_eq!(at(3_600), "1 hour ago");
+        assert_eq!(at(7_200), "2 hours ago");
+        assert_eq!(at(259_200), "3 days ago");
+        assert_eq!(
+            ago(
+                SystemTime::UNIX_EPOCH,
+                SystemTime::UNIX_EPOCH + Duration::from_secs(2)
+            ),
+            "0 seconds ago",
+            "a packet stamped after the clock still has an age"
+        );
+    }
+
+    #[test]
+    fn words_traffic_in_its_size_and_count() {
+        let written = |bytes, packets| {
+            traffic(Traffic {
+                packets,
+                bytes,
+                sizes: None,
+            })
+        };
+        assert_eq!(written(0, 0), "0 B, 0 packets");
+        assert_eq!(written(999, 1), "999 B, 1 packet");
+        assert_eq!(written(1_000, 2), "1.0 kB, 2 packets");
+        assert_eq!(written(11_437, 17), "11.4 kB, 17 packets");
+        assert_eq!(written(999_999, 17), "999.9 kB, 17 packets");
+        assert_eq!(written(1_000_000, 17), "1.0 MB, 17 packets");
+        assert_eq!(written(26_583_120, 17), "26.5 MB, 17 packets");
+        assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
+        assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
+    }
+
+    #[test]
+    fn words_a_rate_in_packets_and_bytes_a_second() {
+        let written = |packets, bytes| rate(Rate { packets, bytes });
+        assert_eq!(written(0, 0), "0 packets/s, 0 B/s");
+        assert_eq!(written(1, 999), "1 packet/s, 999 B/s");
+        assert_eq!(written(12, 1_437), "12 packets/s, 1.4 kB/s");
+        assert_eq!(written(3, 4_512_000), "3 packets/s, 4.5 MB/s");
+    }
+
+    #[test]
+    fn words_each_origin_and_the_date_a_value_is_from() {
+        let as_of = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_527_385);
+        assert_eq!(
+            source(Source {
+                origin: Origin::Rdap,
+                as_of,
+            }),
+            "from RDAP, 2025-11-07"
+        );
+        assert_eq!(
+            source(Source {
+                origin: Origin::ReverseDns,
+                as_of,
+            }),
+            "from reverse DNS, 2025-11-07"
+        );
     }
 }

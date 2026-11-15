@@ -54,10 +54,11 @@ mod tests {
         assert!(!frame_of(TestCapture::with(vec![adapter.clone()], Opening::Panics)).is_over());
         assert!(frame_of(TestCapture::with(Vec::new(), Opening::Panics)).is_over());
         let unlisted = TestCapture::with(vec![adapter.clone()], Opening::Panics);
-        *unlisted.shared.adapters.lock().expect("the adapters") =
-            Err(sniffer_engine::adapter::ListFailure::Npcap(
+        *unlisted.shared.adapters.lock().expect("the adapters") = Err(
+            sniffer_engine::adapter::ListFailure::Npcap(sniffer_engine::capture::NpcapError::Said(
                 sniffer_engine::message::Message::new("access denied"),
-            ));
+            )),
+        );
         assert!(frame_of(unlisted).is_over());
         assert!(frame_of(TestCapture::with(vec![adapter], Opening::Panics).unchecked()).is_over());
         assert!(

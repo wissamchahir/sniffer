@@ -291,6 +291,7 @@ impl LookupService {
 
 #[cfg(test)]
 mod tests {
+    use crate::http::Unreached;
     use std::time::{Duration, Instant};
 
     use super::super::tests::{
@@ -825,7 +826,7 @@ mod tests {
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
-            &LookupFailure::Unreachable(Message::new("no such page in the fake"))
+            &LookupFailure::Unreachable(Unreached::Said(Message::new("no such page in the fake")))
         )));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
     }
@@ -838,7 +839,7 @@ mod tests {
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
-            &LookupFailure::Unreachable(Message::new("no such page in the fake"))
+            &LookupFailure::Unreachable(Unreached::Said(Message::new("no such page in the fake")))
         )));
         assert_eq!(fake.fetched(), [IANA]);
     }

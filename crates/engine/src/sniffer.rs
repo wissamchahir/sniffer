@@ -780,7 +780,9 @@ mod tests {
     fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service() {
         fn problem() -> crate::storage::Problem {
             crate::storage::Problem::Failed(crate::storage::ProblemFailure::Refused(
-                crate::message::Message::new("disk I/O error"),
+                crate::storage::DatabaseFailure::Said(crate::message::Message::new(
+                    "disk I/O error",
+                )),
             ))
         }
 

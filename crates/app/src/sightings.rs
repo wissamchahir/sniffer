@@ -96,17 +96,17 @@ pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
         ),
         detail(
             place,
-            sighting.place.as_ref().map(ToString::to_string),
+            sighting.place.as_ref().map(wording::place),
             sighting.place_source,
         ),
         detail(
             network,
-            sighting.network.as_ref().map(ToString::to_string),
+            sighting.network.as_ref().map(wording::network_name),
             sighting.network_source,
         ),
         detail(
             kind,
-            Some(sighting.classification.to_string()),
+            Some(wording::classification(&sighting.classification)),
             sighting.classification_source,
         ),
         detail(
@@ -116,7 +116,7 @@ pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
         ),
         detail(
             hostname,
-            sighting.hostname.as_ref().map(ToString::to_string),
+            sighting.hostname.as_ref().map(wording::hostname),
             sighting.hostname_source,
         ),
     ]
@@ -126,7 +126,7 @@ pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
 }
 
 fn detail(label: &str, shown: Option<String>, source: Option<Source>) -> Option<String> {
-    Some(format!("{label}: {}, {}", shown?, source?))
+    Some(format!("{label}: {}, {}", shown?, wording::source(source?)))
 }
 
 fn header(layout: SightingsLayout) -> Vec<String> {
@@ -190,7 +190,7 @@ fn row(
         location
             .network
             .as_ref()
-            .map_or_else(|| UNKNOWN.to_owned(), ToString::to_string),
+            .map_or_else(|| UNKNOWN.to_owned(), wording::network_name),
         traffic(sighting.traffic.map(|traffic| traffic.sent)),
     ]);
     if layout == SightingsLayout::Watch {
@@ -211,7 +211,7 @@ fn row(
         now,
     ));
     if layout == SightingsLayout::Watch {
-        cells.push(sighting.classification.to_string());
+        cells.push(wording::classification(&sighting.classification));
         cells.push(
             sighting
                 .organization
@@ -246,7 +246,7 @@ fn hidden_lines(sightings: &Sightings) -> Vec<String> {
         wording::hidden_by(
             &classification_row(sighting),
             rule.id.0,
-            &wording::shown(&rule.target.to_string()),
+            &wording::shown(&wording::rule_target(&rule.target)),
         )
     }));
     lines
@@ -266,7 +266,7 @@ fn lookups(sightings: &Sightings) -> Vec<String> {
         .iter()
         .filter(|sighting| sighting.hidden_by.is_none())
         .filter_map(|sighting| {
-            let hostname = sighting.hostname.as_ref().map(ToString::to_string);
+            let hostname = sighting.hostname.as_ref().map(wording::hostname);
             (sighting.organization.is_some() || hostname.is_some()).then(|| {
                 let parts: Vec<String> = [
                     Some(sighting.address.to_string()),
@@ -292,7 +292,7 @@ fn classification_row(sighting: &Sighting) -> String {
     format!(
         "{:<ADDRESS_WIDTH$}  {}",
         sighting.address.to_string(),
-        sighting.classification
+        wording::classification(&sighting.classification)
     )
 }
 
@@ -317,7 +317,12 @@ fn stayed(sighting: &Sighting, is_measured: bool) -> String {
 }
 
 fn session_text(kind: Kind, state: State, rejoins: u32) -> String {
-    format!("{kind}, {state}{}", wording::rejoins(rejoins))
+    format!(
+        "{}, {}{}",
+        wording::peer_kind(kind),
+        wording::peer_state(state),
+        wording::rejoins(rejoins)
+    )
 }
 
 fn traffic(traffic: Option<Traffic>) -> String {
@@ -325,7 +330,7 @@ fn traffic(traffic: Option<Traffic>) -> String {
 }
 
 fn rate(rates: Option<Rates>, now: SystemTime) -> String {
-    rates.map_or_else(|| UNKNOWN.to_owned(), |rates| rates.at(now).to_string())
+    rates.map_or_else(|| UNKNOWN.to_owned(), |rates| wording::rate(rates.at(now)))
 }
 
 pub(crate) fn rates_at(sightings: &Sightings, now: SystemTime) -> String {
@@ -375,7 +380,7 @@ mod tests {
         DeviceSighting, SessionSighting, Sighting, Sightings, TrafficSighting,
     };
     use sniffer_engine::source::{Origin, Source as ValueSource, Sourced};
-    use sniffer_engine::storage::{Problem, ProblemFailure};
+    use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
     use sniffer_engine::test_support::Sizes;
     use sniffer_engine::watching::DeviceChoice;
 
@@ -629,7 +634,9 @@ mod tests {
             is_measured: false,
             problems: vec![
                 Problem::Held,
-                Problem::Failed(ProblemFailure::Refused(Message::new("disk I/O error"))),
+                Problem::Failed(ProblemFailure::Refused(DatabaseFailure::Said(
+                    Message::new("disk I/O error"),
+                ))),
             ],
         };
         let text = render(

@@ -4,9 +4,9 @@ use std::net::IpAddr;
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::storage::{
-    AddressListFailure, Contents, Counts, EditError, EntryProblem, ExportFailure, FORMAT,
-    ImportFailure, ImportReport, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, Problem,
-    ProblemFailure, Section, VERSION,
+    AddressListFailure, Contents, Counts, DatabaseFailure, DatabaseRefusal, EditError,
+    EntryProblem, ExportFailure, FORMAT, ImportFailure, ImportReport, LONGEST_LABEL,
+    LONGEST_LIST_NAME, LONGEST_NOTE, Problem, ProblemFailure, Section, TextKind, VERSION,
 };
 use sniffer_engine::watching::DeviceChoice;
 
@@ -199,10 +199,71 @@ pub(crate) fn storage_problem(problem: &Problem) -> String {
 
 fn problem_failure(failure: &ProblemFailure) -> String {
     match failure {
-        ProblemFailure::Database(reason) | ProblemFailure::Refused(reason) => shown(reason.text()),
+        ProblemFailure::Database(failure) | ProblemFailure::Refused(failure) => {
+            database_failure(failure)
+        }
         ProblemFailure::Unreadable => "a storage file is unreadable".to_owned(),
         ProblemFailure::File(error) => shown(error.reason().text()),
         ProblemFailure::Foreign(name) => format!("{name} holds another program's data"),
+    }
+}
+
+fn database_failure(failure: &DatabaseFailure) -> String {
+    match failure {
+        DatabaseFailure::Said(reason) => shown(reason.text()),
+        DatabaseFailure::Refused(refusal) => database_refusal(*refusal).to_owned(),
+    }
+}
+
+fn database_refusal(refusal: DatabaseRefusal) -> &'static str {
+    match refusal {
+        DatabaseRefusal::NotUnicodePath => "SQLite takes only a Unicode path",
+        DatabaseRefusal::NoConnection => "SQLite couldn't open a connection",
+        DatabaseRefusal::NulInSql => "SQL holds a NUL",
+        DatabaseRefusal::NoStatement => "SQL holds no statement",
+        DatabaseRefusal::ManyStatements => "SQL holds more than one statement",
+        DatabaseRefusal::FailedRollback => "SQLite left a transaction open after a failed rollback",
+        DatabaseRefusal::EndedTransaction => "SQLite ended the transaction after an earlier error",
+        DatabaseRefusal::ValueCount => "SQL takes a different number of values",
+        DatabaseRefusal::UnknownValueName => "SQL has no such value name",
+        DatabaseRefusal::ValueNamedTwice => "SQL names one value twice",
+        DatabaseRefusal::EmptyColumn => "SQLite holds no value in a column that needs one",
+        DatabaseRefusal::NoSuchColumn => "SQL returns no such column",
+        DatabaseRefusal::OtherType => "SQLite holds another type there",
+        DatabaseRefusal::NoText => "SQLite returned no text for a text column",
+        DatabaseRefusal::NotUtf8 => "SQLite holds text that isn't UTF-8",
+        DatabaseRefusal::HalfPeak => "the storage holds half a peak",
+        DatabaseRefusal::RateAboveCount => "the storage holds a rate above its count",
+        DatabaseRefusal::SizesWithoutPacket => "the storage holds packet sizes without a packet",
+        DatabaseRefusal::SmallestAboveLargest => {
+            "the storage holds a smallest packet larger than its largest"
+        }
+        DatabaseRefusal::OneSizeEnd => "the storage holds only one end of a packet size",
+        DatabaseRefusal::NotAPort => "the storage holds a value that isn't a port",
+        DatabaseRefusal::PortsOffTrail => "the storage holds ports that do not fit a trail",
+        DatabaseRefusal::HalfPortTrail => "the storage holds half a port trail",
+        DatabaseRefusal::TooManyGaps => "the storage holds too many gaps",
+        DatabaseRefusal::GapCountOutsideRing => "the storage holds a gap count outside the ring",
+        DatabaseRefusal::GapsOutOfOrder => "the storage holds gap figures out of order",
+        DatabaseRefusal::HalfGapSpread => "the storage holds half a gap spread",
+        DatabaseRefusal::NotAPacketSize => "the storage holds a size that isn't a packet size",
+        DatabaseRefusal::GapNotACount => "the storage holds a gap that is not a count",
+        DatabaseRefusal::PortAboveRange => "the storage holds a port above its range",
+        DatabaseRefusal::CountAboveRange => "the storage holds a count above its range",
+        DatabaseRefusal::UnsavedTime => "the storage holds a time Sniffer never saved",
+        DatabaseRefusal::NotAnAddress => "the storage holds a value that isn't an address",
+        DatabaseRefusal::CountBelowZero => "the storage holds a count below zero",
+        DatabaseRefusal::RuleWithoutNumber => "the storage holds a hide rule without a number",
+        DatabaseRefusal::UnknownRuleKind => "the storage holds a hide rule of an unknown kind",
+        DatabaseRefusal::UnreadableRule => "the storage holds a hide rule Sniffer can't read",
+    }
+}
+
+fn text_kind(kind: TextKind) -> &'static str {
+    match kind {
+        TextKind::Label => "label",
+        TextKind::Note => "note",
+        TextKind::ListName => "list name",
     }
 }
 
@@ -213,13 +274,16 @@ pub(crate) fn edit_error(error: &EditError) -> String {
         EditError::DuplicateRule => "That hide rule already exists.".to_owned(),
         EditError::NoSuchRule => "There is no such hide rule.".to_owned(),
         EditError::TooLong { kind, longest } => {
-            format!("A {kind} holds at most {longest} bytes.")
+            format!("A {} holds at most {longest} bytes.", text_kind(*kind))
         }
         EditError::RuleNotReturned => {
             "Sniffer couldn't use its storage: the stored rule came back empty".to_owned()
         }
         EditError::Failed(reason) => {
-            format!("Sniffer couldn't use its storage: {}", shown(reason.text()))
+            format!(
+                "Sniffer couldn't use its storage: {}",
+                database_failure(reason)
+            )
         }
     }
 }
@@ -298,12 +362,14 @@ mod tests {
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::message::Message;
     use sniffer_engine::storage::{
-        AddressListFailure, EditError, EntryProblem, ExportFailure, FileFailure, ImportFailure,
-        LONGEST_FILE, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Problem,
-        ProblemFailure, Section, TextKind,
+        AddressListFailure, DatabaseFailure, DatabaseRefusal, EditError, EntryProblem,
+        ExportFailure, FileFailure, ImportFailure, LONGEST_FILE, LONGEST_LABEL, LONGEST_LIST_NAME,
+        LONGEST_NOTE, MOST_ADDRESSES, Problem, ProblemFailure, Section, TextKind,
     };
 
-    use super::{address_list_failure, export_failure, import_failure, storage_problem};
+    use super::{
+        address_list_failure, edit_error, export_failure, import_failure, storage_problem,
+    };
 
     #[test]
     fn words_why_storage_cannot_be_used() {
@@ -363,7 +429,9 @@ mod tests {
                 "A list name holds at most 256 bytes.",
             ),
             (
-                Problem::Edit(EditError::Failed(Message::new("disk I/O error"))),
+                Problem::Edit(EditError::Failed(DatabaseFailure::Said(Message::new(
+                    "disk I/O error",
+                )))),
                 "Sniffer couldn't use its storage: disk I/O error",
             ),
             (
@@ -378,7 +446,9 @@ mod tests {
                 "Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.",
             ),
             (
-                Problem::Failed(ProblemFailure::Database(Message::new("database is locked"))),
+                Problem::Failed(ProblemFailure::Database(DatabaseFailure::Said(
+                    Message::new("database is locked"),
+                ))),
                 "Sniffer couldn't use its storage: database is locked",
             ),
             (
@@ -386,11 +456,15 @@ mod tests {
                 "Sniffer couldn't use its storage: a storage file is unreadable",
             ),
             (
-                Problem::Failed(ProblemFailure::Refused(Message::new("disk I/O error"))),
+                Problem::Failed(ProblemFailure::Refused(DatabaseFailure::Said(
+                    Message::new("disk I/O error"),
+                ))),
                 "Sniffer couldn't use its storage: disk I/O error",
             ),
             (
-                Problem::Failed(ProblemFailure::Refused(Message::new("bad\u{1b}[2J"))),
+                Problem::Failed(ProblemFailure::Refused(DatabaseFailure::Said(
+                    Message::new("bad\u{1b}[2J"),
+                ))),
                 "Sniffer couldn't use its storage: bad\\u{1b}[2J",
             ),
             (
@@ -564,6 +638,153 @@ mod tests {
         ];
         for (failure, sentence) in failures {
             assert_eq!(address_list_failure(&failure), sentence);
+        }
+    }
+
+    #[test]
+    fn words_each_reason_the_storage_refuses_a_value() {
+        for (refusal, text) in [
+            (
+                DatabaseRefusal::NotUnicodePath,
+                "SQLite takes only a Unicode path",
+            ),
+            (
+                DatabaseRefusal::NoConnection,
+                "SQLite couldn't open a connection",
+            ),
+            (DatabaseRefusal::NulInSql, "SQL holds a NUL"),
+            (DatabaseRefusal::NoStatement, "SQL holds no statement"),
+            (
+                DatabaseRefusal::ManyStatements,
+                "SQL holds more than one statement",
+            ),
+            (
+                DatabaseRefusal::FailedRollback,
+                "SQLite left a transaction open after a failed rollback",
+            ),
+            (
+                DatabaseRefusal::EndedTransaction,
+                "SQLite ended the transaction after an earlier error",
+            ),
+            (
+                DatabaseRefusal::ValueCount,
+                "SQL takes a different number of values",
+            ),
+            (
+                DatabaseRefusal::UnknownValueName,
+                "SQL has no such value name",
+            ),
+            (
+                DatabaseRefusal::ValueNamedTwice,
+                "SQL names one value twice",
+            ),
+            (
+                DatabaseRefusal::EmptyColumn,
+                "SQLite holds no value in a column that needs one",
+            ),
+            (DatabaseRefusal::NoSuchColumn, "SQL returns no such column"),
+            (
+                DatabaseRefusal::OtherType,
+                "SQLite holds another type there",
+            ),
+            (
+                DatabaseRefusal::NoText,
+                "SQLite returned no text for a text column",
+            ),
+            (
+                DatabaseRefusal::NotUtf8,
+                "SQLite holds text that isn't UTF-8",
+            ),
+            (DatabaseRefusal::HalfPeak, "the storage holds half a peak"),
+            (
+                DatabaseRefusal::RateAboveCount,
+                "the storage holds a rate above its count",
+            ),
+            (
+                DatabaseRefusal::SizesWithoutPacket,
+                "the storage holds packet sizes without a packet",
+            ),
+            (
+                DatabaseRefusal::SmallestAboveLargest,
+                "the storage holds a smallest packet larger than its largest",
+            ),
+            (
+                DatabaseRefusal::OneSizeEnd,
+                "the storage holds only one end of a packet size",
+            ),
+            (
+                DatabaseRefusal::NotAPort,
+                "the storage holds a value that isn't a port",
+            ),
+            (
+                DatabaseRefusal::PortsOffTrail,
+                "the storage holds ports that do not fit a trail",
+            ),
+            (
+                DatabaseRefusal::HalfPortTrail,
+                "the storage holds half a port trail",
+            ),
+            (
+                DatabaseRefusal::TooManyGaps,
+                "the storage holds too many gaps",
+            ),
+            (
+                DatabaseRefusal::GapCountOutsideRing,
+                "the storage holds a gap count outside the ring",
+            ),
+            (
+                DatabaseRefusal::GapsOutOfOrder,
+                "the storage holds gap figures out of order",
+            ),
+            (
+                DatabaseRefusal::HalfGapSpread,
+                "the storage holds half a gap spread",
+            ),
+            (
+                DatabaseRefusal::NotAPacketSize,
+                "the storage holds a size that isn't a packet size",
+            ),
+            (
+                DatabaseRefusal::GapNotACount,
+                "the storage holds a gap that is not a count",
+            ),
+            (
+                DatabaseRefusal::PortAboveRange,
+                "the storage holds a port above its range",
+            ),
+            (
+                DatabaseRefusal::CountAboveRange,
+                "the storage holds a count above its range",
+            ),
+            (
+                DatabaseRefusal::UnsavedTime,
+                "the storage holds a time Sniffer never saved",
+            ),
+            (
+                DatabaseRefusal::NotAnAddress,
+                "the storage holds a value that isn't an address",
+            ),
+            (
+                DatabaseRefusal::CountBelowZero,
+                "the storage holds a count below zero",
+            ),
+            (
+                DatabaseRefusal::RuleWithoutNumber,
+                "the storage holds a hide rule without a number",
+            ),
+            (
+                DatabaseRefusal::UnknownRuleKind,
+                "the storage holds a hide rule of an unknown kind",
+            ),
+            (
+                DatabaseRefusal::UnreadableRule,
+                "the storage holds a hide rule Sniffer can't read",
+            ),
+        ] {
+            assert_eq!(
+                edit_error(&EditError::Failed(DatabaseFailure::Refused(refusal))),
+                format!("Sniffer couldn't use its storage: {text}")
+            );
         }
     }
 }

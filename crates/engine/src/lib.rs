@@ -31,7 +31,7 @@ pub mod lists;
 pub mod location;
 pub mod lookups;
 pub mod message;
-mod microseconds;
+pub mod microseconds;
 pub mod network;
 mod notification;
 pub mod npcap;
@@ -61,6 +61,9 @@ pub mod watching;
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
     const SOURCES: [(&str, &str); 9] = [
         ("capture.rs", include_str!("capture.rs")),
         ("http.rs", include_str!("http.rs")),
@@ -127,5 +130,157 @@ mod tests {
                 "{literal} is written once, but at {written:?}"
             );
         }
+    }
+
+    fn production_files(folder: &Path, files: &mut Vec<PathBuf>) {
+        let mut entries: Vec<PathBuf> = fs::read_dir(folder)
+            .expect("the source folder lists")
+            .map(|entry| entry.expect("a source folder entry reads").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if path.is_dir() {
+                if name != "tests" && name != "test_support" {
+                    production_files(&path, files);
+                }
+            } else if path.extension().is_some_and(|extension| extension == "rs")
+                && !["tests.rs", "test_support.rs"].contains(&name)
+            {
+                files.push(path);
+            }
+        }
+    }
+
+    fn displayed_types(source: &str) -> Vec<String> {
+        let production = source
+            .find("#[cfg(test)]\nmod tests {")
+            .or_else(|| source.find("#[cfg(test)]\npub(crate) mod tests {"))
+            .map_or(source, |end| source.get(..end).unwrap_or(source));
+        production
+            .lines()
+            .filter(|line| line.trim_start().starts_with("impl"))
+            .filter_map(|line| line.split_once("Display for "))
+            .filter_map(|(_, rest)| {
+                rest.split(['<', ' ', '{'])
+                    .next()
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn displays_only_the_values_a_file_or_a_format_holds() {
+        let mut files = Vec::new();
+        production_files(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut displayed: Vec<String> = files
+            .iter()
+            .flat_map(|path| {
+                displayed_types(&fs::read_to_string(path).expect("a source file reads"))
+            })
+            .collect();
+        displayed.sort();
+        assert_eq!(
+            displayed,
+            [
+                "AdapterId",
+                "AddressBlock",
+                "AsNumber",
+                "Average",
+                "Choice",
+                "DeviceChoice",
+                "Entry",
+                "Hardware",
+                "HexProblem",
+                "HttpsAddress",
+                "InterfaceAddress",
+                "ListSource",
+                "MeasuredValue",
+                "Measurement",
+                "Microseconds",
+                "Note",
+                "NpcapVersion",
+                "Opening",
+                "Origin",
+                "RunNumber",
+                "SniffNumber",
+                "Time",
+                "WrittenReport",
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_each_displayed_type_in_production_code_only() {
+        let source = "impl fmt::Display for Shown {\n}\nimpl<T> std::fmt::Display for Wrapped<T> {\n}\nfn display_for() {}\n#[cfg(test)]\nmod tests {\n    impl fmt::Display for Hidden {}\n}\n";
+        assert_eq!(displayed_types(source), ["Shown", "Wrapped"]);
+    }
+
+    fn worded_reasons(source: &str) -> Vec<String> {
+        let production = source
+            .find("#[cfg(test)]\nmod tests {")
+            .or_else(|| source.find("#[cfg(test)]\npub(crate) mod tests {"))
+            .map_or(source, |end| source.get(..end).unwrap_or(source));
+        let mut found = Vec::new();
+        for maker in ["Message::new(", "io::Error::other(", "io::Error::new("] {
+            for (start, _) in production.match_indices(maker) {
+                let argument = production
+                    .get(start + maker.len()..)
+                    .unwrap_or_default()
+                    .split([')', ';'])
+                    .next()
+                    .unwrap_or_default();
+                let Some((_, quoted)) = argument.split_once('"') else {
+                    continue;
+                };
+                let literal = quoted.split('"').next().unwrap_or_default();
+                let mut outside = String::new();
+                let mut depth = 0_u32;
+                for character in literal.chars() {
+                    match character {
+                        '{' => depth += 1,
+                        '}' => depth = depth.saturating_sub(1),
+                        _ if depth == 0 => outside.push(character),
+                        _ => {}
+                    }
+                }
+                if outside.chars().any(char::is_alphabetic) {
+                    found.push(literal.to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn builds_no_error_or_message_from_words_of_its_own() {
+        let mut files = Vec::new();
+        production_files(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let found: Vec<String> = files
+            .iter()
+            .flat_map(|path| {
+                let source = fs::read_to_string(path).expect("a source file reads");
+                worded_reasons(&source)
+                    .into_iter()
+                    .map(move |literal| format!("{}: {literal}", path.display()))
+            })
+            .collect();
+        assert_eq!(found, Vec::<String>::new());
+    }
+
+    #[test]
+    fn finds_a_worded_reason_but_not_a_format_or_a_test() {
+        let source = "fn made() {\n    Message::new(\"the disk said no\");\n    io::Error::other(format!(\"{count} left\"));\n    Message::new(format!(\"{ITEM}{line}\"));\n    Message::new(error.to_string());\n}\n#[cfg(test)]\nmod tests {\n    io::Error::other(\"a test reason\");\n}\n";
+        assert_eq!(worded_reasons(source), ["the disk said no", "{count} left"]);
     }
 }

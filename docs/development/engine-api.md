@@ -179,7 +179,7 @@ The session model stops its clock on `Paused` and starts it again on `Resumed`, 
 | `adapter::Adapter`          | `name`, `description`, `addresses: Vec<InterfaceAddress>`; `id()` gives its `AdapterId`                                                                   |
 | `adapter::InterfaceAddress` | `address: Ipv4Addr`, `network: AddressBlock`                                                                                                              |
 | `adapter::CaptureAdapter`   | `name`, `description`, `network`, `origin`; `id()`                                                                                                        |
-| `adapter::Origin`           | `Console(Sharing)`, `ThisComputer`, `Chosen`, with `Display` giving "Mobile Hotspot", "Internet Connection Sharing", "This PC" and "Your choice"          |
+| `adapter::Origin`           | `Console(Sharing)`, `ThisComputer`, `Chosen`; the app names each as Windows Settings does, in `wording::origin`                                           |
 | `adapter::Sharing`          | `MobileHotspot`, `InternetConnectionSharing`                                                                                                              |
 | `adapter::AdapterId`        | the adapter's Windows ID, the GUID in its Npcap name, shown with `Display`; `AdapterId::of(name)` puts it in capitals and drops the `\Device\NPF_` prefix |
 | `adapter::Choice`           | `Automatic` (the default), `Chosen(AdapterId)`                                                                                                            |
@@ -207,9 +207,10 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one calls `sniff
 `ResumeAnswer` is `Resumed(Run)`, `NotPaused`, `NoAdapter` or `Stopped`.
 A resume while the paused adapter is still missing answers `NoAdapter` and keeps the capture paused.
 A stop while paused closes the paused run, so the feed sends `Closed`.
-`ListFailure` is `NotLoaded`, Npcap isn't loaded yet; `Npcap(Message)`, libpcap's own words; or `ConsoleNetmask { adapter, host, problem }`, a console adapter whose netmask Sniffer can't read.
+`ListFailure` is `NotLoaded`, Npcap isn't loaded yet; `Npcap(NpcapError)`, libpcap's failure; or `ConsoleNetmask { adapter, host, problem }`, a console adapter whose netmask Sniffer can't read.
 `message::Message` is text from outside the engine, such as libpcap's error or a panic payload; the engine never writes it, and the app prints it.
-`capture::CaptureFailure` says why a run failed: `Npcap(Message)`, libpcap's error; `UnreadableLink(i32)`, a link type it can't read; `Unopened(Unopened)`, a capture that couldn't start; `Panicked(Message)`, a capture thread that panicked with text; `PanickedUnsaid`, a capture thread that panicked without a reason; `Vanished`, a thread that ended without saying why; or `EndedOnItsOwn`, a capture that ended by itself.
+`capture::CaptureFailure` says why a run failed: `Npcap(NpcapError)`, libpcap's failure; `UnreadableLink(i32)`, a link type it can't read; `Unopened(Unopened)`, a capture that couldn't start; `Panicked(Message)`, a capture thread that panicked with text; `PanickedUnsaid`, a capture thread that panicked without a reason; `Vanished`, a thread that ended without saying why; or `EndedOnItsOwn`, a capture that ended by itself.
+`capture::NpcapError` is `Said(Message)`, libpcap's own words, or a failure libpcap left without words: `NoText`, `NulInText`, `TimedOut`, `NoMorePackets`, `NoHeader`, `NoData` or `NoExport(name)`; the app words it in `wording::capture_failure`.
 `capture::Unopened` is `NotLoaded`, before Npcap is loaded, or `Thread(Message)`, the capture thread Windows couldn't start.
 The app writes every sentence for these, so the engine reports a kind and never the words a person reads.
 `Capturing::start_refusal()` answers the reason a start would give now, and `Capturing::is_settled()` says the Npcap check and the adapter list have finished.
@@ -263,10 +264,10 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                                                                                                                                                     |
 | `peers::Peer`              | `address: IpAddr`, `remote_ports: PortTrail`, `local_ports: PortTrail`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `received_gaps: Gaps`, `last_packet: SystemTime`                                                                                                   |
 | `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                                                                                                                                         |
-| `ports::PortTrail`         | `first: u16`, `last: u16`, `between: PortsBetween`, `has_more: bool`, `changes: u32`; `Display` gives `first 3074, last 61234, between 50000 50001, 3 changes`                                                                                                                                                  |
+| `ports::PortTrail`         | `first: u16`, `last: u16`, `between: PortsBetween`, `has_more: bool`, `changes: u32`; the app words it in `wording::port_trail`                                                                                                                                                  |
 | `ports::PortsBetween`      | `ports()` and `count()`, the first 8 distinct ports a side used between its first and last                                                                                                                                                                                                                     |
 | `ports::BETWEEN_LIMIT`     | 8, the ports a trail keeps between its first and last                                                                                                                                                                                                                                                          |
-| `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; `Display` gives `12 packets/s, 1.4 kB/s`                                                                                                                                                                                                               |
+| `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; the app words it in `wording::rate`                                                                                                                                                                                                               |
 | `rates::Rates`             | `add(time, bytes)`, `at(now) -> Rate`, `finish(now) -> bool`, `peaks(now) -> Peaks`                                                                                                                                                                                                                            |
 | `rates::Peak`              | `rate: Rate`, `start: SystemTime`, the whole second a peak happened                                                                                                                                                                                                                                            |
 | `rates::Peaks`             | `packets: Option<Peak>`, `bytes: Option<Peak>`                                                                                                                                                                                                                                                                 |
@@ -294,7 +295,7 @@ A `PortTrail` counts the packets whose port differs from the packet before it on
 Gaps are between packets received from the peer, by each packet's own time, and keep the latest 64, so `Gaps::spread()` is `None` until the peer has two received packets, and a packet whose time is before the previous one's adds a gap of 0.
 
 `Traffic::sizes` holds the smallest and largest `Datagram.bytes` of that direction, and `Traffic::average_size()` answers `sizes::Average { whole, tenths }`, the stored bytes divided by the stored packets with no floating point, or `None` for no packets.
-`text::size(bytes)` writes a size in the same 1,000-byte units as `Traffic`'s `Display`.
+`text::size(bytes)` writes a size in 1,000-byte units, the ones `wording::traffic` writes a `Traffic` in.
 
 ## Saving the peer table
 
@@ -393,7 +394,7 @@ if let Some(adapter) = adapter {
 | Type                        | Fields                                                                                                                                        |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `devices::Neighbour`        | `hardware: [u8; 6]`, `addresses: Vec<IpAddr>`, `seen_by: SeenBy`                                                                              |
-| `devices::SeenBy`           | `is_neighbour_table`, `is_mobile_hotspot`, `is_captured`; `Display` writes `Mobile Hotspot, neighbour table, captured packets`, in that order |
+| `devices::SeenBy`           | `is_neighbour_table`, `is_mobile_hotspot`, `is_captured`; the app words them in `wording::seen_by`, in a fixed order |
 | `devices::Neighbourhood`    | `neighbours: Vec<Neighbour>`, `problems: Vec<NeighbourProblem>`                                                                               |
 | `devices::NeighbourProblem` | `Table(Message)`, the neighbour table could not be read; `Hotspot(Message)`, the client list could not be read                                |
 | `devices::Neighbours`       | the trait a system implements, with the one method `read(&self, adapter: &CaptureAdapter) -> Reading`                                         |
@@ -435,7 +436,7 @@ It never changes with a list refresh; a `Lists` snapshot's `is_public` reads the
 
 `source::Source` says which list or lookup gave a value: `origin` is `Origin::List(ListSource)`, `Origin::Rdap` or `Origin::ReverseDns`, and `as_of` is when that list was downloaded or built into the .exe, or when that lookup answered.
 `source::ListSource` holds the catalogue entry's `key()` and `owner()`, so a source name can't drift from the list's own entry.
-Its `Display` writes `from OWNER KEY, YYYY-MM-DD`, and `source::Sourced<T>` pairs a `value` with its `source`.
+The app words a source in `wording::source`, and `source::Sourced<T>` pairs a `value` with its `source`.
 `source::built_at()` is the date written into the .exe by `crates/engine/build.rs`, and it dates every built-in list.
 
 | Type               | Values                                                                                                        |
@@ -523,8 +524,9 @@ let choice = sniffer.choice();                     // the remembered adapter Cho
 | `storage::PeerNotes`      | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                                                                                                 |
 | `storage::Stamped`        | `text`                                                                                                                                                                                                                                                                                                                                                       |
 | `storage::Problem`        | `NoFolders(FolderError)`, Windows named no AppData folder or a cache file had no name; `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(ProblemFailure)`; `Stopped`; the app words it in `wording::storage_problem` |
-| `storage::ProblemFailure` | `Database(Message)`, a SQLite failure; `Unreadable`, a file SQLite can't read; `File(FileFailure)`, a file error's kind and its `reason()`; `Foreign(String)`, another program's file; or `Refused(Message)`, an edit the storage refused                                                                                                                    |
-| `storage::EditError`      | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, `TooLong { kind, longest }`, `RuleNotReturned`, a stored rule SQLite didn't hand back, or `Failed(Message)` for a storage failure; the app words it in `wording::edit_error`                                                                                                                    |
+| `storage::ProblemFailure` | `Database(DatabaseFailure)`, a SQLite failure; `Unreadable`, a file SQLite can't read; `File(FileFailure)`, a file error's kind and its `reason()`; `Foreign(String)`, another program's file; or `Refused(DatabaseFailure)`, an edit the storage refused                                                                                                                    |
+| `storage::EditError`      | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, `TooLong { kind, longest }`, `RuleNotReturned`, a stored rule SQLite didn't hand back, or `Failed(DatabaseFailure)` for a storage failure; the app words it in `wording::edit_error`                                                                                                                    |
+| `storage::DatabaseFailure` | `Said(Message)`, SQLite's own words, or `Refused(DatabaseRefusal)`, a statement or a stored value Sniffer refused, such as `NulInSql` or `HalfPortTrail`; the app words it in `wording::storage_problem` |
 
 ### Commands
 
@@ -561,7 +563,7 @@ A request dropped unanswered reads as `Problem::Stopped`.
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()`, `last_rejoin()`, `stayed()`, `latest_session()`; `seen: SeenCounts`, its sessions in each rolling period |
 | `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`, `gaps: Option<Spread>`, `remote_ports: Option<PortTrail>`, `local_ports: Option<PortTrail>`                                          |
-| `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period, and `summary()` words them                                                                                                               |
+| `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period; the app words them in `wording::seen`                                                                                                               |
 
 Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
 Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::choose_device(choice)`.
@@ -658,7 +660,8 @@ let written = recording.progress().datagrams;
 let saved = recording.finish().map_err(|error| word_the_recording_error(error))?;
 ```
 
-A recording is analysed into a Markdown report, the same `sniffer analyse` prints, through `analysis::gather(input, name, &locate)` and `Facts::render`; [recording.md](../guides/recording.md) describes the report, and [recording-format.md](../reference/recording-format.md) the file.
+A recording is analysed into a Markdown report, the same `sniffer analyse` prints, through `analysis::gather(input, name, &locate)`, and the app writes it in `wording::report`; [recording.md](../guides/recording.md) describes the report, and [recording-format.md](../reference/recording-format.md) the file.
+`Facts::section(prose)` writes the session numbers in the format `Numbers::read` reads back, and asks `prose` for each sentence in it, an `analysis::numbers::Prose`.
 
 ## The session model
 
@@ -781,7 +784,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `ParseError::GeoIp` carries a `location::GeoIpError`: `Unreadable(Message)`, `Loops`, a search tree that loops, `BuiltInUnreadable` or `WrongDatabase { found, expected }`, which the app words beside the rest of `ParseError`.
 `Failure::kind()` gives its `FailureKind`, which the ledger keeps, and a failure read back from the ledger is `Failure::Recorded(FailureKind)`, with `FailureKind::Unknown` for a ledger an older Sniffer wrote; the app words a kind in `wording::list_failure` too.
 `Failure::Saved { list, reason }` is a kept list that can't be read back, and its `SavedFailure` is `File(Message)`, `Unparsed(ParseError)` or `Empty`.
-`Failure::Fetch(FetchError)` is a download that failed: `Stack`, `Unreachable`, `LeftHttps`, `Interrupted` and `Unsaved` carry Windows' or the server's own words as a `Message`, and `Short { promised, sent }` is a body whose length isn't the one its `Content-Length` promised.
+`Failure::Fetch(FetchError)` is a download that failed: `Stack`, `LeftHttps`, `Interrupted` and `Unsaved` carry Windows' or the server's own words as a `Message`, `Unreachable` carries an `http::Unreached`, Windows' words or `NoStatusCode` or `NoNetwork`, and `Short { promised, sent }` is a body whose length isn't the one its `Content-Length` promised.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Lists::located` and `Lists::sourced_maker` give those values with their sources.
 `Datagram::hardware` carries the Ethernet source, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
 `Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.
@@ -795,7 +798,7 @@ Rules are kept in `Sniffer.sqlite` through `Sniffer::rules()`, saved the moment 
 `Sniffer::rules()` refuses with the notebook's `Problem` when the notebook didn't open, so a window can't read an empty rule list as no rules.
 A saved rule Sniffer can't read is skipped and counted with the notebook's other bad rows.
 Each rule keeps its number for life, a number is never reused, and a rule keeps whether it is on.
-`hiding::Target` parses and prints a rule's kind and pattern, through `Target::parse(kind, text)`, `Target::from_entry` and `entry` for `kind:pattern`, and `Display`, so the command line, the saved row and the shown line share one grammar.
+`hiding::Target` parses a rule's kind and pattern, through `Target::parse(kind, text)`, `Target::from_entry` and `entry` for `kind:pattern`, so the command line and the saved row share one grammar, and the app words a rule in `wording::rule_target`.
 
 `Sniffer::hide(targets, confirmations)` is the one way to hide, and `crates/engine/src/hiding.rs` owns all of it.
 It refuses a confirmation of no given target, then each target in turn that would hide a Game server network without its own confirmation, then a confirmation of a target that warns of nothing.

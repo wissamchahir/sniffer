@@ -1,4 +1,4 @@
-use crate::database::{Database, DatabaseError, Row, Value};
+use crate::database::{Database, DatabaseError, DatabaseRefusal, Row, Value};
 use crate::hiding::{Rule, RuleBook, RuleId, RuleKind, Target};
 
 use super::{EditError, read};
@@ -15,13 +15,11 @@ pub(crate) fn load(database: &Database) -> Result<(RuleBook, usize), DatabaseErr
 
 fn read_rule(row: &Row<'_>) -> Result<Rule, DatabaseError> {
     let id = u64::try_from(row.required_integer(0)?)
-        .map_err(|_| DatabaseError::refused("the storage holds a hide rule without a number"))?;
-    let kind = RuleKind::named(&row.required_text(1)?).ok_or_else(|| {
-        DatabaseError::refused("the storage holds a hide rule of an unknown kind")
-    })?;
-    let target = Target::stored(kind, &row.required_text(2)?).ok_or_else(|| {
-        DatabaseError::refused("the storage holds a hide rule Sniffer can't read")
-    })?;
+        .map_err(|_| DatabaseError::refused(DatabaseRefusal::RuleWithoutNumber))?;
+    let kind = RuleKind::named(&row.required_text(1)?)
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::UnknownRuleKind))?;
+    let target = Target::stored(kind, &row.required_text(2)?)
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::UnreadableRule))?;
     Ok(Rule {
         id: RuleId(id),
         target,

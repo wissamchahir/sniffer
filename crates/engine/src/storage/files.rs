@@ -324,7 +324,7 @@ fn write_through(
 ) -> io::Result<()> {
     let name = path
         .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?;
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     let path = &std::path::absolute(path)?;
     let folder = folder_of(path);
     let part = Part {

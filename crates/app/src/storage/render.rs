@@ -23,7 +23,7 @@ fn history_of(found: Option<PeerHistory>) -> Vec<String> {
     match found {
         None => vec![wording::NEVER_SEEN.to_owned()],
         Some(found) => {
-            let mut lines = vec![found.summary(), found.seen.summary()];
+            let mut lines = vec![wording::peer_summary(&found), wording::seen(found.seen)];
             lines.extend(table::lines(
                 wording::times_rows(PeerTimes::of_history(&found)).into_iter(),
             ));
@@ -39,7 +39,7 @@ pub(super) fn history(found: &[PeerHistory]) -> String {
     } else {
         found
             .iter()
-            .map(|found| format!("{} {}", found.address, found.summary()))
+            .map(|found| format!("{} {}", found.address, wording::peer_summary(found)))
             .collect::<Vec<_>>()
             .join("\n")
     }

@@ -201,10 +201,10 @@ fn unhide(
     };
     let kind = RuleKind::named(kind)
         .ok_or_else(|| CommandFailure::Usage(wording::not_a_rule_kind(kind)))?;
-    let target = Target::parse(kind, given).ok_or_else(|| {
+    let target = parsed_target(kind, given).ok_or_else(|| {
         CommandFailure::Usage(wording::not_an_unhide_rule(
             kind.name(),
-            &kind.expects(),
+            &wording::rule_expects(kind),
             given,
         ))
     })?;
@@ -218,6 +218,15 @@ fn unhide(
             .remove_rule(id)
             .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
         writeln!(output, "{}", wording::unhidden(&target)).map_err(|error| unwritable(&error))
+    })
+}
+
+fn parsed_target(kind: RuleKind, given: &str) -> Option<Target> {
+    Target::parse(kind, given).or_else(|| {
+        (kind == RuleKind::Type)
+            .then(|| wording::ip_type_named(given.trim()))
+            .flatten()
+            .map(Target::Type)
     })
 }
 
@@ -237,9 +246,13 @@ fn approvals(options: &Options<'_>) -> Result<Vec<Approval>, CommandFailure> {
         .filter_map(|(name, given)| RuleKind::of_option(name).map(|kind| (kind, given)))
         .map(|(kind, given)| {
             let refused = || {
-                CommandFailure::Usage(wording::not_a_rule(kind.option(), &kind.expects(), given))
+                CommandFailure::Usage(wording::not_a_rule(
+                    kind.option(),
+                    &wording::rule_expects(kind),
+                    given,
+                ))
             };
-            let target = Target::parse(kind, given).ok_or_else(refused)?;
+            let target = parsed_target(kind, given).ok_or_else(refused)?;
             Ok(Approval {
                 named: format!("{} {given}", kind.option()),
                 target,
@@ -352,7 +365,7 @@ pub(crate) mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::Datagram;
 
-    use super::confirmed;
+    use super::{confirmed, parsed_target};
     use crate::capture::tests::{Opening, TestCapture, wi_fi};
     use crate::command::CONFIRM_FLAG;
     use crate::command::tests::{now, run_creating, run_creating_with, run_without_engine};
@@ -1194,6 +1207,24 @@ pub(crate) mod tests {
             assert_eq!(refused.code, 2);
             assert!(refused.errors.starts_with(error), "{}", refused.errors);
         }
+    }
+
+    #[test]
+    fn reads_a_hidden_type_by_its_key_or_its_shown_name() {
+        for (typed, ip_type) in [
+            ("game-server", IpType::GameServer),
+            ("Game server", IpType::GameServer),
+            ("  vpn ", IpType::Vpn),
+            ("ISP", IpType::Isp),
+        ] {
+            assert_eq!(
+                parsed_target(RuleKind::Type, typed),
+                Some(Target::Type(ip_type)),
+                "{typed}"
+            );
+        }
+        assert_eq!(parsed_target(RuleKind::Type, "robots"), None);
+        assert_eq!(parsed_target(RuleKind::Network, "Game server"), None);
     }
 
     #[test]

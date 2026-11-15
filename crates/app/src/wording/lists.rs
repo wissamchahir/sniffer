@@ -1,9 +1,9 @@
 use std::fmt::Display;
 use std::time::SystemTime;
 
-use sniffer_engine::hiding::Target;
+use sniffer_engine::hiding::{RuleKind, Target};
 use sniffer_engine::http::{FetchError, HttpsAddress};
-use sniffer_engine::lists::ip_types::CompanyNetwork;
+use sniffer_engine::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched};
 use sniffer_engine::lists::{
     Age, Failure, FailureKind, LedgerProblem, ListsProblem, ParseError, SavedFailure, Trial,
     UnreadLedger,
@@ -12,7 +12,7 @@ use sniffer_engine::location::GeoIpError;
 
 use crate::command::{CONFIRM_FLAG, FOR_FLAG, FROM_FLAG, TRY_FLAG};
 
-use super::general::{ago, counted, folder_error, shown};
+use super::general::{ago, counted, folder_error, shown, unreached};
 use super::lookups::as_number;
 
 pub(crate) const LISTS_USAGE: &str = "sniffer lists [--for N] [--try LIST --from ADDRESS]";
@@ -50,6 +50,81 @@ pub(crate) fn not_a_rule_kind(kind: &str) -> String {
     format!("{kind} is no kind of rule: address, block, network, organization or type.")
 }
 
+pub(crate) fn ip_type(ip_type: IpType) -> &'static str {
+    match ip_type {
+        IpType::Local => "Local",
+        IpType::GameServer => "Game server",
+        IpType::Relay => "Relay",
+        IpType::Vpn => "VPN",
+        IpType::Satellite => "Satellite",
+        IpType::Hosting => "Hosting",
+        IpType::Mobile => "Mobile",
+        IpType::Isp => "ISP",
+        IpType::Unknown => "Unknown",
+    }
+}
+
+pub(crate) fn ip_type_named(name: &str) -> Option<IpType> {
+    IpType::ALL
+        .into_iter()
+        .find(|named| ip_type(*named).eq_ignore_ascii_case(name))
+}
+
+pub(crate) fn classification(classification: &Classification<'_>) -> String {
+    let typing = classification.typing();
+    let mut text = ip_type(typing.ip_type).to_owned();
+    match typing.matched {
+        Matched::List(owner) => text.push_str(&format!(", {}", shown(owner))),
+        Matched::Company { name, network } => {
+            text.push_str(&format!(", {} {}", shown(name), as_number(network)));
+        }
+        Matched::Network { owner, network } => {
+            text.push_str(&format!(", {} {}", shown(owner), as_number(network)));
+        }
+        Matched::Hostname => text.push_str(", reverse DNS"),
+        Matched::Registration => text.push_str(", RDAP"),
+        Matched::Nothing => {}
+    }
+    let mut marks = Vec::new();
+    if typing.is_stale {
+        marks.push("stale");
+    }
+    if matches!(classification, Classification::Provisional(_)) {
+        marks.push("provisional");
+    }
+    if !marks.is_empty() {
+        text.push_str(&format!(" ({})", marks.join(", ")));
+    }
+    text
+}
+
+pub(crate) fn rule_expects(kind: RuleKind) -> String {
+    match kind {
+        RuleKind::Address => "an IP address".to_owned(),
+        RuleKind::Block => "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
+        RuleKind::Network => "an AS number like AS46555".to_owned(),
+        RuleKind::Organization => "an organization's name".to_owned(),
+        RuleKind::Type => format!(
+            "one of {}",
+            IpType::ALL
+                .iter()
+                .map(|ip_type| ip_type.key())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+pub(crate) fn rule_target(target: &Target) -> String {
+    match target {
+        Target::Address(address) => format!("address {address}"),
+        Target::Block(block) => format!("block {block}"),
+        Target::Network(network) => format!("network {}", as_number(*network)),
+        Target::Organization(organization) => format!("organization {organization}"),
+        Target::Type(named) => format!("type {}", ip_type(*named)),
+    }
+}
+
 pub(crate) fn not_a_rule(named: impl Display, expects: &str, given: &str) -> String {
     format!("{named} takes {expects}, not {given}.")
 }
@@ -59,7 +134,7 @@ pub(crate) fn not_an_unhide_rule(kind: impl Display, expects: &str, given: &str)
 }
 
 pub(crate) fn no_rule_hides(target: &Target) -> String {
-    format!("No kept hide rule hides {target}.")
+    format!("No kept hide rule hides {}.", rule_target(target))
 }
 
 pub(crate) fn stray_confirmation(given: &str) -> String {
@@ -85,7 +160,10 @@ pub(crate) fn unconfirmed(named: &str, networks: &[CompanyNetwork], target: &Tar
 }
 
 pub(crate) fn unhidden(target: &Target) -> String {
-    format!("The rule for {target} hides no peer from now on.")
+    format!(
+        "The rule for {} hides no peer from now on.",
+        rule_target(target)
+    )
 }
 
 pub(crate) fn unfinished_trial(key: &str, from: &HttpsAddress) -> String {
@@ -211,7 +289,7 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
             )
         }
         Failure::Fetch(FetchError::Unreachable(reason)) => {
-            format!("the server can't be reached: {}", reason.text())
+            format!("the server can't be reached: {}", unreached(reason))
         }
         Failure::Fetch(FetchError::Status { code, .. }) => {
             format!("the server answered {code}")
@@ -330,14 +408,23 @@ pub(crate) fn credits() -> String {
 #[cfg(test)]
 mod tests {
     use sniffer_engine::folders::FolderError;
+    use sniffer_engine::http::Unreached;
     use sniffer_engine::http::{Ceiling, FetchError};
     use sniffer_engine::lists::{
         Failure, FailureKind, LedgerProblem, ListsProblem, ParseError, SavedFailure, UnreadLedger,
     };
-    use sniffer_engine::location::GeoIpError;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    use sniffer_engine::block::AddressBlock;
+    use sniffer_engine::hiding::{RuleKind, Target};
+    use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
+    use sniffer_engine::location::{AsNumber, GeoIpError};
     use sniffer_engine::message::Message;
 
-    use super::{list_failure, lists_problem, parse_error};
+    use super::{
+        classification, ip_type, ip_type_named, list_failure, lists_problem, parse_error,
+        rule_expects, rule_target,
+    };
 
     #[test]
     fn words_why_the_lists_cannot_be_kept() {
@@ -411,7 +498,9 @@ mod tests {
                 "Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open",
             ),
             (
-                Failure::Fetch(FetchError::Unreachable(Message::new("0x80072EE7"))),
+                Failure::Fetch(FetchError::Unreachable(Unreached::Said(Message::new(
+                    "0x80072EE7",
+                )))),
                 "the server can't be reached: 0x80072EE7",
             ),
             (
@@ -740,5 +829,118 @@ mod tests {
         assert!(text.contains("DB-IP:\nIP Geolocation by DB-IP"));
         assert_eq!(text.matches("DB-IP:").count(), 1);
         assert!(!text.ends_with('\n'));
+    }
+
+    #[test]
+    fn words_a_classification_with_its_match_and_marks() {
+        let typing = |ip_type, matched| Typing {
+            ip_type,
+            matched,
+            is_stale: false,
+        };
+        for (classified, text) in [
+            (
+                Classification::Known(typing(IpType::Vpn, Matched::List("NordVPN"))),
+                "VPN, NordVPN",
+            ),
+            (
+                Classification::Provisional(Typing {
+                    is_stale: true,
+                    ..typing(
+                        IpType::GameServer,
+                        Matched::Company {
+                            name: "Rockstar",
+                            network: AsNumber(46_555),
+                        },
+                    )
+                }),
+                "Game server, Rockstar AS46555 (stale, provisional)",
+            ),
+            (
+                Classification::Known(Typing {
+                    is_stale: true,
+                    ..typing(
+                        IpType::Isp,
+                        Matched::Network {
+                            owner: "APNIC",
+                            network: AsNumber(3_320),
+                        },
+                    )
+                }),
+                "ISP, APNIC AS3320 (stale)",
+            ),
+            (
+                Classification::Known(typing(IpType::Mobile, Matched::Hostname)),
+                "Mobile, reverse DNS",
+            ),
+            (
+                Classification::Known(typing(IpType::Mobile, Matched::Registration)),
+                "Mobile, RDAP",
+            ),
+            (
+                Classification::Provisional(typing(IpType::Unknown, Matched::Nothing)),
+                "Unknown (provisional)",
+            ),
+        ] {
+            assert_eq!(classification(&classified), text);
+        }
+    }
+
+    #[test]
+    fn names_each_ip_type_and_reads_each_name_back() {
+        assert_eq!(
+            IpType::ALL.map(ip_type),
+            [
+                "Local",
+                "Game server",
+                "Relay",
+                "VPN",
+                "Satellite",
+                "Hosting",
+                "Mobile",
+                "ISP",
+                "Unknown",
+            ]
+        );
+        for named in IpType::ALL {
+            assert_eq!(ip_type_named(ip_type(named)), Some(named));
+        }
+        assert_eq!(ip_type_named("game SERVER"), Some(IpType::GameServer));
+        assert_eq!(ip_type_named("game-server"), None);
+    }
+
+    #[test]
+    fn words_each_hide_rule_and_what_each_kind_takes() {
+        let block = AddressBlock::try_from("203.0.113.0/24").expect("a block");
+        assert_eq!(
+            [
+                Target::Address(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7))),
+                Target::Block(block),
+                Target::Network(AsNumber(46_555)),
+                Target::Organization("Example Hosting".to_owned()),
+                Target::Type(IpType::GameServer),
+            ]
+            .iter()
+            .map(rule_target)
+            .collect::<Vec<_>>(),
+            [
+                "address 203.0.113.7",
+                "block 203.0.113.0/24",
+                "network AS46555",
+                "organization Example Hosting",
+                "type Game server",
+            ]
+        );
+        assert_eq!(
+            RuleKind::ALL.map(rule_expects),
+            [
+                "an IP address".to_owned(),
+                "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
+                "an AS number like AS46555".to_owned(),
+                "an organization's name".to_owned(),
+                "one of local, game-server, relay, vpn, satellite, hosting, mobile, isp, unknown"
+                    .to_owned(),
+            ]
+        );
     }
 }

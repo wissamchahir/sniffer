@@ -7,6 +7,7 @@ use std::time::Duration;
 #[cfg(any(windows, test))]
 use std::time::{Instant, SystemTime};
 
+use crate::StaticText;
 #[cfg(any(windows, test))]
 use crate::block::AddressBlock;
 #[cfg(any(windows, test))]
@@ -45,13 +46,41 @@ impl From<libpcap::Stat> for Statistics {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureFailure {
-    Npcap(Message),
+    Npcap(NpcapError),
     UnreadableLink(i32),
     Unopened(Unopened),
     Panicked(Message),
     PanickedUnsaid,
     Vanished,
     EndedOnItsOwn,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NpcapError {
+    Said(Message),
+    NoText,
+    NulInText,
+    TimedOut,
+    NoMorePackets,
+    NoHeader,
+    NoData,
+    NoExport(StaticText<'static>),
+}
+
+#[cfg(any(windows, test))]
+impl From<libpcap::Error> for NpcapError {
+    fn from(error: libpcap::Error) -> Self {
+        match error {
+            libpcap::Error::InvalidString => Self::NoText,
+            libpcap::Error::InvalidInputString => Self::NulInText,
+            libpcap::Error::PcapError(text) => Self::Said(Message::new(text)),
+            libpcap::Error::TimeoutExpired => Self::TimedOut,
+            libpcap::Error::NoMorePackets => Self::NoMorePackets,
+            libpcap::Error::NoHeader => Self::NoHeader,
+            libpcap::Error::NoData => Self::NoData,
+            libpcap::Error::NoExport(name) => Self::NoExport(name),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,7 +123,7 @@ impl From<libpcap::Error> for Next<'_> {
         match error {
             libpcap::Error::TimeoutExpired => Self::Idle,
             libpcap::Error::NoMorePackets => Self::Finished,
-            other => Self::Failed(CaptureFailure::Npcap(Message::new(other.to_string()))),
+            other => Self::Failed(CaptureFailure::Npcap(NpcapError::from(other))),
         }
     }
 }
@@ -127,7 +156,7 @@ impl<T: libpcap::Activated> Frames for libpcap::Capture<T> {
     fn statistics(&mut self) -> Result<Option<Statistics>, CaptureFailure> {
         self.stats()
             .map(|statistics| Some(Statistics::from(statistics)))
-            .map_err(|error| CaptureFailure::Npcap(Message::new(error.to_string())))
+            .map_err(|error| CaptureFailure::Npcap(NpcapError::from(error)))
     }
 }
 
@@ -262,8 +291,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{
-        CaptureEnd, CaptureEvent, CaptureFailure, Frames, Next, Reporter, Statistics, filter,
-        filtered, guarded, run,
+        CaptureEnd, CaptureEvent, CaptureFailure, Frames, Next, NpcapError, Reporter, Statistics,
+        filter, filtered, guarded, run,
     };
     use crate::block::AddressBlock;
     use crate::datagram::tests::{
@@ -816,9 +845,9 @@ mod tests {
         let mut script = Script {
             link_type: libpcap::Linktype::ETHERNET,
             frames: vec![Next::Idle],
-            statistics: Err(CaptureFailure::Npcap(Message::new(
-                "libpcap error: no statistics",
-            ))),
+            statistics: Err(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                "no statistics",
+            )))),
         };
         let mut events = Vec::new();
         let end = run(
@@ -833,9 +862,9 @@ mod tests {
         );
         assert_eq!(
             end,
-            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
-                "libpcap error: no statistics"
-            )))
+            CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                "no statistics"
+            ))))
         );
         assert_eq!(events, [CaptureEvent::Idle]);
     }
@@ -953,9 +982,9 @@ mod tests {
         assert_eq!(Next::from(libpcap::Error::NoMorePackets), Next::Finished);
         assert_eq!(
             Next::from(libpcap::Error::PcapError("read error".to_owned())),
-            Next::Failed(CaptureFailure::Npcap(Message::new(
-                "libpcap error: read error"
-            )))
+            Next::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                "read error"
+            ))))
         );
     }
 

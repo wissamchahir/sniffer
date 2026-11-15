@@ -4,7 +4,7 @@ use sniffer_engine::source::Sourced;
 
 use crate::command::SAVE_FLAG;
 
-use super::general::{counted, shown};
+use super::general::{counted, shown, source};
 
 pub(crate) const SIGHTINGS_HEADINGS: [&str; 14] = [
     "Country",
@@ -39,7 +39,7 @@ pub(crate) fn device(address: impl Display, maker: Option<&Sourced<String>>) -> 
         Some(maker) => format!(
             "Device {address}, {}, {}",
             shown(&maker.value),
-            maker.source
+            source(maker.source)
         ),
         None => format!("Device {address}"),
     }

@@ -4,14 +4,13 @@ use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
-use crate::database::{Database, DatabaseError, Row, Value};
+use crate::database::{Database, DatabaseError, DatabaseRefusal, Row, Value};
 use crate::gaps::CAPACITY;
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
 use crate::rates::{Peak, Peaks, Rate};
 use crate::sizes::Sizes;
 use crate::storage::columns::{address, time};
-use crate::text;
 use crate::times::Times;
 
 use super::counted;
@@ -123,18 +122,6 @@ impl PeerHistory {
             last_rejoin: (join_count > 1).then_some(last_first?),
             stayed,
         })
-    }
-
-    #[must_use]
-    pub fn summary(&self) -> String {
-        format!(
-            "Seen in {}, {}, {}, first {}, last {}",
-            text::counted(self.sniffs, "sniff", "sniffs"),
-            text::counted(self.join_count, "join", "joins"),
-            text::counted(self.rejoins(), "rejoin", "rejoins"),
-            text::utc(self.first_seen),
-            text::utc(self.last_seen)
-        )
     }
 }
 
@@ -260,13 +247,13 @@ fn peak(
             },
             start: time(start)?,
         })),
-        _ => Err(DatabaseError::refused("the storage holds half a peak")),
+        _ => Err(DatabaseError::refused(DatabaseRefusal::HalfPeak)),
     }
 }
 
 fn rate_count(count: i64) -> Result<u32, DatabaseError> {
     u32::try_from(counted(count)?)
-        .map_err(|_| DatabaseError::refused("the storage holds a rate above its count"))
+        .map_err(|_| DatabaseError::refused(DatabaseRefusal::RateAboveCount))
 }
 
 fn stored_sizes(
@@ -277,9 +264,7 @@ fn stored_sizes(
     if packets == 0 {
         return match (smallest, largest) {
             (None, None) => Ok(None),
-            _ => Err(DatabaseError::refused(
-                "the storage holds packet sizes without a packet",
-            )),
+            _ => Err(DatabaseError::refused(DatabaseRefusal::SizesWithoutPacket)),
         };
     }
     match (smallest, largest) {
@@ -289,14 +274,12 @@ fn stored_sizes(
             let largest = packet_size(largest)?;
             if smallest > largest {
                 return Err(DatabaseError::refused(
-                    "the storage holds a smallest packet larger than its largest",
+                    DatabaseRefusal::SmallestAboveLargest,
                 ));
             }
             Ok(Some(Sizes { smallest, largest }))
         }
-        _ => Err(DatabaseError::refused(
-            "the storage holds only one end of a packet size",
-        )),
+        _ => Err(DatabaseError::refused(DatabaseRefusal::OneSizeEnd)),
     }
 }
 
@@ -319,9 +302,8 @@ fn ports(
             let ports = between
                 .split_whitespace()
                 .map(|port| {
-                    port.parse::<u16>().map_err(|_| {
-                        DatabaseError::refused("the storage holds a value that isn't a port")
-                    })
+                    port.parse::<u16>()
+                        .map_err(|_| DatabaseError::refused(DatabaseRefusal::NotAPort))
                 })
                 .collect::<Result<Vec<u16>, DatabaseError>>()?;
             let trail = PortTrail::restored(
@@ -331,14 +313,10 @@ fn ports(
                 bounded_count(more)? > 0,
                 bounded_count(changes)?,
             )
-            .ok_or_else(|| {
-                DatabaseError::refused("the storage holds ports that do not fit a trail")
-            })?;
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::PortsOffTrail))?;
             Ok(Some(trail))
         }
-        _ => Err(DatabaseError::refused(
-            "the storage holds half a port trail",
-        )),
+        _ => Err(DatabaseError::refused(DatabaseRefusal::HalfPortTrail)),
     }
 }
 
@@ -376,11 +354,9 @@ fn stored_gaps(row: &Row<'_>) -> Result<Option<Spread>, DatabaseError> {
             Some(largest),
         ) => {
             let count = usize::try_from(counted(count)?)
-                .map_err(|_| DatabaseError::refused("the storage holds too many gaps"))?;
+                .map_err(|_| DatabaseError::refused(DatabaseRefusal::TooManyGaps))?;
             if count == 0 || count > CAPACITY {
-                return Err(DatabaseError::refused(
-                    "the storage holds a gap count outside the ring",
-                ));
+                return Err(DatabaseError::refused(DatabaseRefusal::GapCountOutsideRing));
             }
             let [minimum, lower_quartile, median, upper_quartile, maximum] = [
                 gap_microseconds(smallest)?,
@@ -394,9 +370,7 @@ fn stored_gaps(row: &Row<'_>) -> Result<Option<Spread>, DatabaseError> {
                 && median <= upper_quartile
                 && upper_quartile <= maximum)
             {
-                return Err(DatabaseError::refused(
-                    "the storage holds gap figures out of order",
-                ));
+                return Err(DatabaseError::refused(DatabaseRefusal::GapsOutOfOrder));
             }
             Ok(Some(Spread {
                 count,
@@ -407,31 +381,26 @@ fn stored_gaps(row: &Row<'_>) -> Result<Option<Spread>, DatabaseError> {
                 maximum,
             }))
         }
-        _ => Err(DatabaseError::refused(
-            "the storage holds half a gap spread",
-        )),
+        _ => Err(DatabaseError::refused(DatabaseRefusal::HalfGapSpread)),
     }
 }
 
 fn packet_size(size: i64) -> Result<u16, DatabaseError> {
-    u16::try_from(size)
-        .map_err(|_| DatabaseError::refused("the storage holds a size that isn't a packet size"))
+    u16::try_from(size).map_err(|_| DatabaseError::refused(DatabaseRefusal::NotAPacketSize))
 }
 
 fn gap_microseconds(saved: i64) -> Result<u64, DatabaseError> {
     u32::try_from(saved)
         .map(u64::from)
-        .map_err(|_| DatabaseError::refused("the storage holds a gap that is not a count"))
+        .map_err(|_| DatabaseError::refused(DatabaseRefusal::GapNotACount))
 }
 
 fn port(saved: i64) -> Result<u16, DatabaseError> {
-    u16::try_from(saved)
-        .map_err(|_| DatabaseError::refused("the storage holds a port above its range"))
+    u16::try_from(saved).map_err(|_| DatabaseError::refused(DatabaseRefusal::PortAboveRange))
 }
 
 fn bounded_count(saved: i64) -> Result<u32, DatabaseError> {
-    u32::try_from(saved)
-        .map_err(|_| DatabaseError::refused("the storage holds a count above its range"))
+    u32::try_from(saved).map_err(|_| DatabaseError::refused(DatabaseRefusal::CountAboveRange))
 }
 
 #[cfg(test)]
@@ -485,24 +454,5 @@ mod tests {
             seen: SeenCounts::default(),
         };
         assert_eq!(found.stayed(), Duration::ZERO);
-    }
-
-    #[test]
-    fn words_a_peer_history_with_its_counts_and_dates() {
-        let first = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_527_385);
-        let last = first + Duration::from_secs(3_600);
-        let found = PeerHistory {
-            address: IpAddr::V4(Ipv4Addr::new(74, 125, 250, 129)),
-            first_seen: first,
-            last_seen: last,
-            sniffs: 1,
-            joins: Vec::new(),
-            join_count: 3,
-            seen: SeenCounts::default(),
-        };
-        assert_eq!(
-            found.summary(),
-            "Seen in 1 sniff, 3 joins, 2 rejoins, first 2025-11-07 14:56:25 UTC, last 2025-11-07 15:56:25 UTC"
-        );
     }
 }

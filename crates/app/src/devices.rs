@@ -85,9 +85,15 @@ fn row(lists: &Lists, neighbour: &Neighbour) -> Vec<String> {
         addresses(&neighbour.addresses),
         lists.sourced_maker(neighbour.hardware).map_or_else(
             || UNKNOWN.to_owned(),
-            |maker| format!("{}, {}", wording::shown(&maker.value), maker.source),
+            |maker| {
+                format!(
+                    "{}, {}",
+                    wording::shown(&maker.value),
+                    wording::source(maker.source)
+                )
+            },
         ),
-        neighbour.seen_by.to_string(),
+        wording::seen_by(neighbour.seen_by),
     ]
 }
 
