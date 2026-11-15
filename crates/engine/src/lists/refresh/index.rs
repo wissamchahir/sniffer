@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use super::super::catalogue::{CatalogueEntry, ListKind, ListSource};
+use super::super::catalogue::{CatalogueEntry, ListKind};
 use super::super::failure::{Failure, SavedFailure};
 use super::super::formats::{self, ParseError};
 use super::super::index::{Blocks, Categories, Category, Makers, Networks, Shares};
@@ -234,9 +234,6 @@ pub(crate) fn load(
     shelf: &Shelf,
     stamp: Option<&Stamp>,
 ) -> Result<Option<Index>, Failure> {
-    if matches!(entry.source, ListSource::BuiltIn) {
-        return Ok(entry.kind.parse(Vec::new()).ok());
-    }
     let Some(name) = file_name(entry, stamp) else {
         return Ok(None);
     };

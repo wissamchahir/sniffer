@@ -337,7 +337,7 @@ mod tests {
             let range = IpRange::try_from(text).expect("a valid range");
             (range.first(), range.last())
         };
-        assert_eq!(range("104.28.0.0/14"), (v4(0x681C_0000), v4(0x681F_FFFF)));
+        assert_eq!(range("104.24.0.0/14"), (v4(0x6818_0000), v4(0x681B_FFFF)));
         assert_eq!(range("3.4.12.4/32"), (v4(0x0304_0C04), v4(0x0304_0C04)));
         assert_eq!(range("155.133.248.36"), (v4(0x9B85_F824), v4(0x9B85_F824)));
         assert_eq!(range("10.1.2.3/8"), (v4(0x0A00_0000), v4(0x0AFF_FFFF)));

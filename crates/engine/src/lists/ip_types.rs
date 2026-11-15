@@ -23,6 +23,7 @@ type CompanyTable<'text> = [(&'text str, &'text [u32])];
 pub enum IpType {
     Local,
     GameServer,
+    Relay,
     Vpn,
     Satellite,
     Hosting,
@@ -32,9 +33,10 @@ pub enum IpType {
 }
 
 impl IpType {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Local,
         Self::GameServer,
+        Self::Relay,
         Self::Vpn,
         Self::Satellite,
         Self::Hosting,
@@ -48,6 +50,7 @@ impl IpType {
         match self {
             Self::Local => "local",
             Self::GameServer => "game-server",
+            Self::Relay => "relay",
             Self::Vpn => "vpn",
             Self::Satellite => "satellite",
             Self::Hosting => "hosting",
@@ -62,6 +65,7 @@ impl IpType {
         match self {
             Self::Local => "Local",
             Self::GameServer => "Game server",
+            Self::Relay => "Relay",
             Self::Vpn => "VPN",
             Self::Satellite => "Satellite",
             Self::Hosting => "Hosting",
@@ -94,7 +98,7 @@ struct Precedence {
     check: Check,
 }
 
-const PRECEDENCE: [Precedence; 10] = [
+const PRECEDENCE: [Precedence; 11] = [
     Precedence {
         ip_type: IpType::Local,
         check: Check::Local,
@@ -106,6 +110,10 @@ const PRECEDENCE: [Precedence; 10] = [
     Precedence {
         ip_type: IpType::GameServer,
         check: Check::Company(&GAME_NETWORKS),
+    },
+    Precedence {
+        ip_type: IpType::Relay,
+        check: Check::Listed(Role::Relay),
     },
     Precedence {
         ip_type: IpType::Vpn,
@@ -640,7 +648,8 @@ mod tests {
     };
     use crate::block::IpRange;
     use crate::lists::Observed;
-    use crate::lists::catalogue::CATALOGUE;
+    use crate::lists::catalogue::{CATALOGUE, ListKind};
+    use crate::lists::formats::addresses;
     use crate::lists::index::{Blocks, Categories, Category, Networks, Share, Shares};
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};
@@ -709,6 +718,13 @@ mod tests {
                 .filter_map(|text| IpRange::try_from(*text).ok())
                 .collect(),
         ))
+    }
+
+    fn excerpt(key: &str, rows: &str) -> Index {
+        let ListKind::Addresses { format, .. } = &entry(key).kind else {
+            panic!("{key} is an address list");
+        };
+        Index::Blocks(addresses(format, rows.as_bytes()).expect("the excerpt reads"))
     }
 
     fn shelves(held: Vec<(&str, Index)>, stale: &[&str]) -> Lists {
@@ -874,6 +890,54 @@ mod tests {
                 lists.classify_on(Ipv4Addr::from(address), network, &SILENT),
                 expected,
                 "{address:?} on {network:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_an_egress_row_as_a_relay_named_by_apple_before_cloudflare() {
+        let lists = shelves(
+            vec![
+                (
+                    "icloud-private-relay",
+                    excerpt(
+                        "icloud-private-relay",
+                        "104.28.88.130/32,ES,ES-MD,Madrid,\n2a02:26f7:b000:4000::/64,US,US-AK,Anchorage,\n",
+                    ),
+                ),
+                (
+                    "cloudflare-egress",
+                    excerpt(
+                        "cloudflare-egress",
+                        "104.28.8.1/32,AD,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n172.70.220.0/24,DE,,Düsseldorf,\n2a09:bac1:180::/64,AD,AD-07,Andorra la Vella,\n",
+                    ),
+                ),
+                ("tor", excerpt("tor", "171.25.193.25\n80.67.167.81\n")),
+                (
+                    "cloudflare",
+                    excerpt(
+                        "cloudflare",
+                        "104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n",
+                    ),
+                ),
+            ],
+            &[],
+        );
+        for (address, shown) in [
+            ("104.28.88.130", "Relay, iCloud Private Relay"),
+            ("2a02:26f7:b000:4000::1", "Relay, iCloud Private Relay"),
+            ("104.28.8.1", "Relay, Cloudflare"),
+            ("80.67.167.81", "Relay, Tor"),
+            ("172.70.220.9", "Relay, Cloudflare"),
+            ("2a09:bac1:180::1", "Relay, Cloudflare"),
+            ("172.64.0.1", "Hosting, Cloudflare"),
+            ("104.28.0.5", "Unknown"),
+        ] {
+            let address: IpAddr = address.parse().expect("an address");
+            assert_eq!(
+                lists.classify_on(address, None, &SILENT).to_string(),
+                shown,
+                "{address}"
             );
         }
     }
@@ -1443,6 +1507,14 @@ mod tests {
         for text in [
             "H3GUK Mobile Broadband Service",
             "FR-FREEMOBILE-20230404",
+            "QMOBILE",
+            "IT-POSTEMOBILE",
+            "MOBILE-USERS-BLOCK",
+            "Telecom Italia Mobile",
+            "Geofeed https://raw.githubusercontent.com/tmobile/tmus-geofeed/main/tmus-geo-ip.txt",
+            "WIRELESSDATANETWORK",
+            "ATT-MOBILITY-LLC",
+            "MOBILITY",
             "MF-MOSCOW-MBB-FIXEDIP GPRS pool for APN",
             "BOUYGTEL Mobile Pool for APN 2G/3G/4G End users",
             "pool 5g",
@@ -1455,6 +1527,11 @@ mod tests {
             "CORE2",
             "AS34G4",
             "4GB storage",
+            "AUTOMOBILECLUBFIRENZE",
+            "AUTOMOBILE CLUB FIRENZE",
+            "BANCA DELL'IMMOBILE DI FRIGENI EBAN",
+            "Scheiber-Reisemobile GesmbH",
+            "DMHS PartGmbB Steuerberater",
         ] {
             assert!(!has_a_mobile_network(text), "{text}");
         }

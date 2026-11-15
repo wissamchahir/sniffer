@@ -112,7 +112,7 @@ pub(crate) fn trial(
     let expected = match entry.source {
         ListSource::Feed(download) => download.expected,
         ListSource::Page { file, .. } => file,
-        ListSource::BuiltIn | ListSource::Checksummed { .. } | ListSource::Monthly { .. } => {
+        ListSource::Checksummed { .. } | ListSource::Monthly { .. } => {
             return Err(Failure::NoTrial(entry.key.to_owned()));
         }
     };

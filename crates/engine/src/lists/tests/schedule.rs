@@ -34,11 +34,6 @@ fn fetches_what_is_due_at_each_launch() {
         nordvpn.error,
         Some(Failure::Fetch(FetchError::Status { code: 404, .. }))
     ));
-    let warp = refresher.status("cloudflare-warp");
-    assert_eq!(
-        (warp.age, warp.records, warp.error),
-        (Age::BuiltIn, Some(1), None)
-    );
     assert_eq!(refresher.status("iana").records, Some(1));
     let ipv6 = refresher.status("iana-ipv6");
     assert_eq!((ipv6.records, ipv6.error), (Some(1), None));

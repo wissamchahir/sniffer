@@ -36,8 +36,16 @@ pub(super) const FIXED_WORDS: [&str; 7] = [
     "bredband",
     "broadband",
 ];
-pub(super) const REGISTRY_WORDS: [&str; 6] = ["MOBILE", "H3G", "HI3G", "UMTS", "MBB", "GPRS"];
-pub(super) const REGISTRY_WHOLE_WORDS: [&str; 3] = ["3G", "4G", "5G"];
+pub(super) const REGISTRY_WORDS: [&str; 5] = ["MOBILE", "H3G", "HI3G", "UMTS", "GPRS"];
+pub(super) const REGISTRY_WHOLE_WORDS: [&str; 6] =
+    ["MBB", "MOBILITY", "WIRELESSDATANETWORK", "3G", "4G", "5G"];
+pub(super) const NOT_MOBILE_WORDS: [&str; 5] = [
+    "AUTOMOBIL",
+    "IMMOBIL",
+    "INMOBIL",
+    "EXXONMOBIL",
+    "REISEMOBIL",
+];
 
 pub(super) fn is_a_fixed_line_name(hostname: &str) -> bool {
     let hostname = hostname.to_ascii_lowercase();
@@ -61,8 +69,59 @@ pub(super) fn is_a_mobile_line_name(hostname: &str) -> bool {
 
 pub(super) fn has_a_mobile_network(text: &str) -> bool {
     let text = text.to_ascii_uppercase();
-    REGISTRY_WORDS.iter().any(|word| text.contains(word))
+    let cleared = NOT_MOBILE_WORDS
+        .iter()
+        .fold(text.clone(), |cleared, word| cleared.replace(word, " "));
+    REGISTRY_WORDS.iter().any(|word| cleared.contains(word))
         || text
             .split(|character: char| !character.is_ascii_alphanumeric())
             .any(|word| REGISTRY_WHOLE_WORDS.contains(&word))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GAME_NETWORKS, SATELLITE_NETWORKS};
+
+    const IP_TYPES: &str = include_str!("../../../../docs/concepts/ip-types.md");
+
+    fn documented(heading: &str) -> Vec<(String, Vec<u32>)> {
+        IP_TYPES
+            .lines()
+            .skip_while(|line| *line != heading)
+            .skip(1)
+            .take_while(|line| !line.starts_with('#'))
+            .filter(|line| line.starts_with("| ") && !line.contains("---"))
+            .skip(1)
+            .map(|line| {
+                let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+                let networks = cells[2]
+                    .split(", ")
+                    .map(|network| {
+                        network
+                            .strip_prefix("AS")
+                            .and_then(|number| number.parse().ok())
+                            .unwrap_or_else(|| panic!("{network} in {line}"))
+                    })
+                    .collect();
+                (cells[1].to_owned(), networks)
+            })
+            .collect()
+    }
+
+    fn listed(table: &[(&str, &[u32])]) -> Vec<(String, Vec<u32>)> {
+        table
+            .iter()
+            .map(|(name, networks)| ((*name).to_owned(), networks.to_vec()))
+            .collect()
+    }
+
+    #[test]
+    fn lists_every_company_network_as_the_ip_types_doc_does() {
+        for (heading, table) in [
+            ("### Game server", &GAME_NETWORKS[..]),
+            ("### Satellite", &SATELLITE_NETWORKS[..]),
+        ] {
+            assert_eq!(documented(heading), listed(table), "{heading}");
+        }
+    }
 }

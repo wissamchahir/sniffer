@@ -9,15 +9,17 @@ The lists behind each type are in [ip-data.md](../reference/ip-data.md).
 | ----- | ----------- | ------------------------------------------------------------ |
 | 1     | Local       | A private or reserved address                                |
 | 2     | Game server | A game company's server or relay                             |
-| 3     | VPN         | A VPN company's server                                       |
-| 4     | Satellite   | A satellite internet connection                              |
-| 5     | Hosting     | A cloud or hosting company's server, from its published list |
-| 6     | Mobile      | A phone or router on a mobile carrier                        |
-| 7     | Hosting     | A network registered to a hosting company                    |
-| 8     | ISP         | A home or office internet connection                         |
-| 9     | Unknown     | None of the above                                            |
+| 3     | Relay       | An exit that many users share to hide their own address      |
+| 4     | VPN         | A VPN company's server                                       |
+| 5     | Satellite   | A satellite internet connection                              |
+| 6     | Hosting     | A cloud or hosting company's server, from its published list |
+| 7     | Mobile      | A phone or router on a mobile carrier                        |
+| 8     | Hosting     | A network registered to a hosting company                    |
+| 9     | ISP         | A home or office internet connection                         |
+| 10    | Unknown     | None of the above                                            |
 
 Game server and Satellite come before Hosting, because several game and satellite networks are also listed as hosting.
+Relay comes before Hosting, because relay exits sit on cloud networks whose published lists cover them too.
 Mobile comes before registered hosting networks, because those lists wrongly count some mobile carriers as hosting.
 
 ## Rules
@@ -43,6 +45,15 @@ The address is on Valve's Steam relay list, or its network is one of these.
 
 Activision, Epic, Nintendo, EA, Bandai Namco and Behaviour stay off the list until a capture shows game traffic from their networks.
 Ubisoft, Xbox, Capcom, FromSoftware, Psyonix and Innersloth have no network of their own, so their servers show as Hosting.
+
+### Relay
+
+The address is in a row of Apple's iCloud Private Relay egress list, and shows as Relay, iCloud Private Relay.
+Otherwise, it is in a row of Cloudflare's egress geofeed, and shows as Relay, Cloudflare.
+Apple's list comes first, because Cloudflare's geofeed also lists the Private Relay exits on Cloudflare's network.
+Cloudflare doesn't say which of its products, like WARP, Gateway or a relay it runs for another company, uses which row, so Sniffer names only Cloudflare.
+A row also counts inside Cloudflare's own server ranges, since the geofeed lists those addresses as egress too.
+An address on the Tor Project's list of exits shows as Relay, Tor.
 
 ### VPN
 
@@ -73,7 +84,9 @@ The address is on a cloud or hosting company's own list, like AWS or Azure.
 
 Only a reverse DNS name that points back to the peer counts, since a name that points elsewhere or no longer resolves may come from the peer's own reverse zone.
 That verified name says mobile when it has a part `mobile`, `wireless` or `mbb`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
-Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS`, `MBB`, `GPRS`, or `3G`, `4G` or `5G` as a whole word.
+Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS` or `GPRS`, or `MBB`, `MOBILITY`, `WIRELESSDATANETWORK`, `3G`, `4G` or `5G` as a whole word.
+`MOBILITY` and `WIRELESSDATANETWORK` are the names on some AT&T, Bell and Verizon blocks, but plain `WIRELESS` isn't a word here, since fixed wireless home lines use it too.
+The words `AUTOMOBIL`, `IMMOBIL`, `INMOBIL`, `EXXONMOBIL` and `REISEMOBIL` are taken out first, so a car club or an estate agent doesn't count, while `FREEMOBILE` still does.
 Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
 An unverified name says nothing about the type, so the RDAP answers decide it.
 Until a peer's reverse DNS answer settles it, or both lookups finish, its type is provisional, and it shows what the answers so far point to.
@@ -97,7 +110,7 @@ Anything else, like a government or business network.
 
 | Peer                                                                          | Shows as  | Why                                                |
 | ----------------------------------------------------------------------------- | --------- | -------------------------------------------------- |
-| A phone on a carrier that hides it, like T-Mobile US, EE, Jio, TIM or MegaFon | ISP       | The carrier's records do not say mobile            |
+| A phone on a carrier that hides it, like EE, Jio or MegaFon                   | ISP       | The carrier's records do not say mobile            |
 | A VPN with no public server list, like ExpressVPN, Proton or IPVanish         | Hosting   | Its servers sit on cloud and hosting networks      |
 | A VPN that runs through home connections, like Mysterium                      | ISP       | Its exits are real home connections                |
 | An Xbox service                                                               | Hosting   | Xbox services run on Azure                         |

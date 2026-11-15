@@ -50,7 +50,7 @@ fn updates_the_row_a_finished_job_names_by_key() {
 }
 
 #[test]
-fn shows_a_built_in_age_only_for_the_five_lists_that_ship_inside_the_program() {
+fn shows_a_built_in_age_only_for_the_four_lists_that_ship_inside_the_program() {
     let built_in: Vec<&str> = CATALOGUE
         .iter()
         .filter(|entry| entry.is_built_in)
@@ -58,13 +58,7 @@ fn shows_a_built_in_age_only_for_the_five_lists_that_ship_inside_the_program() {
         .collect();
     assert_eq!(
         built_in,
-        [
-            "iana",
-            "iana-ipv6",
-            "cloudflare-warp",
-            "user-country",
-            "origin-asn"
-        ]
+        ["iana", "iana-ipv6", "user-country", "origin-asn"]
     );
     for entry in CATALOGUE {
         let expected = if built_in.contains(&entry.key) {

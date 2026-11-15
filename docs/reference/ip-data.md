@@ -23,6 +23,17 @@ Each list is read for IPv4 and IPv6 ranges where its source publishes both.
 
 Sniffer matches these companies by network number, so new address blocks count without a change to Sniffer.
 
+### Relay
+
+| Owner      | Source                                                                         | Refreshed |
+| ---------- | ------------------------------------------------------------------------------ | --------- |
+| Apple      | [iCloud Private Relay egress list](https://mask-api.icloud.com/egress-ip-ranges.csv) | Daily     |
+| Cloudflare | [Egress geofeed](https://api.cloudflare.com/local-ip-ranges.csv)               | Daily     |
+| Tor        | [Bulk exit list](https://check.torproject.org/torbulkexitlist), IPv4 only      | Daily     |
+
+Cloudflare names the geofeed in the remarks of [ARIN's record](https://rdap.arin.net/registry/ip/104.28.88.130) for `CLOUDFLARENET`, 104.16.0.0 to 104.31.255.255.
+Apple's list is about 12 MB and the Cloudflare geofeed about 6 MB, so both are lists a capture holds back.
+
 ### VPN
 
 | Owner                   | Source                                                                                                              | Refreshed     |
@@ -33,7 +44,6 @@ Sniffer matches these companies by network number, so new address blocks count w
 | IVPN                    | [Server list](https://api.ivpn.net/v5/servers.json)                                                                 | Daily         |
 | Windscribe              | [Server list](https://assets.windscribe.com/serverlist/desktop/1/1)                                                 | Daily         |
 | Google                  | [VPN by Google feed](https://www.gstatic.com/vpn/geofeed)                                                           | Daily         |
-| Cloudflare              | [WARP range](https://community.cloudflare.com/t/faq-changes-to-cloudflare-infrastructure-ips/259140), 104.28.0.0/14 | Built in      |
 
 ### Hosting
 
@@ -125,7 +135,7 @@ The City Lite file answers for IPv4 and IPv6 addresses.
 | Data                                                                                      | How it arrives                                                             |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | IANA special ranges                                                                       | Built into the .exe for IPv4 and IPv6                                      |
-| ip-location-db's country and AS files, Cloudflare WARP range                              | Built into the .exe for IPv4                                               |
+| ip-location-db's country and AS files                                                     | Built into the .exe for IPv4                                               |
 | DB-IP City Lite                                                                           | Downloaded on first run when no capture runs, about 60 MB, 127 MB unpacked |
 | Every other list                                                                          | Downloaded on first run, then refreshed                                    |
 
@@ -139,7 +149,7 @@ The daily country and AS downloads add IPv6 answers.
 - A list asks the server whether it changed, with `If-None-Match` or `If-Modified-Since`, only where the server answers that correctly.
 - While a capture runs, Sniffer downloads only a list whose size ceiling stays under 5 MB, so a download never competes with the game.
 - A paused capture still counts as running.
-- The eight lists a capture holds back are aws, azure, apnic, ieee-oui, ipverse, user-country, origin-asn and dbip-city-lite.
+- The ten lists a capture holds back are aws, azure, apnic, icloud-private-relay, cloudflare-egress, ieee-oui, ipverse, user-country, origin-asn and dbip-city-lite.
 - `sniffer lists` fetches them when no capture runs.
 - When the network comes back, Sniffer runs every refresh that came due while it was offline.
 - A wait the server named with `Retry-After` is kept across a launch and a network return.
