@@ -15,6 +15,7 @@ use crate::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::message::Message;
 use crate::npcap::NpcapProblem;
+use crate::session::Owner;
 use crate::sightings::{Sighting, Sightings};
 use crate::sniffer::{Need, Readiness, Sniffer};
 use crate::test_support::{
@@ -620,6 +621,7 @@ fn row(
         network_source: None,
         classification,
         classification_source: None,
+        owner: Owner::Unlisted,
         organization: None,
         organization_source: None,
         hostname: None,

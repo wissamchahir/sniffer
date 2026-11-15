@@ -329,6 +329,7 @@ mod tests {
     use crate::ports::PortTrail;
     use crate::rates::Rates;
     use crate::recorder::{Progress, RecordingFailure};
+    use crate::session::Owner;
     use crate::sightings::{Sighting, Sightings, TrafficSighting};
     use crate::sniffer::{Need, Readiness};
     use crate::test_support::{
@@ -402,6 +403,7 @@ mod tests {
                 is_stale: false,
             }),
             classification_source: None,
+            owner: Owner::Unlisted,
             organization: None,
             organization_source: None,
             hostname: None,

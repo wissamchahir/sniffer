@@ -16,7 +16,7 @@ use crate::peers::{Peers, Traffic};
 use crate::ports::PortTrail;
 use crate::processes::ProcessName;
 use crate::rates::Rates;
-use crate::session::{Kind, State};
+use crate::session::{Kind, Owner, State};
 use crate::sniffer::Sniffer;
 use crate::source::{Source, Sourced};
 use crate::storage::Problem;
@@ -59,6 +59,7 @@ pub struct Sighting {
     pub network_source: Option<Source>,
     pub classification: Classification<'static>,
     pub classification_source: Option<Source>,
+    pub owner: Owner,
     pub organization: Option<String>,
     pub organization_source: Option<Source>,
     pub hostname: Option<ResolvedHostname>,
@@ -164,6 +165,7 @@ impl Sniffer {
                         network: network.map(|network| network.value),
                         classification: observed.classification,
                         classification_source,
+                        owner: self.owner_of(address),
                         organization,
                         organization_source,
                         hostname: hostname.map(|hostname| hostname.value.clone()),

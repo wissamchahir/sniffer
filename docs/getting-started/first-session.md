@@ -24,9 +24,9 @@ Capturing, run 1, kernel drops 0
 Watching A4:FC:77:01:02:03, Sony Interactive Entertainment Inc.
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
-Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Organization      Label  Session     Stayed
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, ipverse AS15169  Google LLC               Unmeasured  Unknown
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured  Unknown
+Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Owner     Organization      Label  Session     Stayed
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, ipverse AS15169  Unlisted  Google LLC               Unmeasured  Unknown
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Unlisted  Cloudflare, Inc.         Unmeasured  Unknown
 ```
 
 ## Read the table
@@ -46,6 +46,7 @@ It runs only while Sniffer captures, and before the first answer it says `no ans
 | Received rate | The data and packets from the peer to your console, in the last whole second                    |
 | Last packet   | How long ago the last packet to or from the peer passed                                         |
 | Type          | Its IP type, and whose list matched, as [ip-types.md](../concepts/ip-types.md) says             |
+| Owner         | `Unlisted`, `Company` or `PartyHost`, as [peers.md](../concepts/peers.md) says                  |
 | Organization  | The organization RDAP names for the address, or its block's name, or `Unknown` until it answers |
 | Label         | Your label for it, if you gave one                                                              |
 | Session       | `Unmeasured`, until a report from a console recording measures sessions                         |

@@ -365,6 +365,7 @@ pub(crate) mod tests {
     use crate::command::tests::{
         Outcome, now, run_creating, run_creating_with, run_without_engine,
     };
+    use crate::test_support::{CLASSED_PEERS, classes_analysed, column, recording_of};
 
     use sniffer_engine::test_support::{INTERNET_PEER, ManualClock, PATIENCE, waiting_for};
     pub(crate) use sniffer_engine::test_support::{WI_FI_ID, hotspot, wi_fi};
@@ -657,8 +658,8 @@ pub(crate) mod tests {
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1, kernel drops 3\n1 peer\n\
                  Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-                 Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Last packet    Type                   Organization  Label  Session     Stayed\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured  Unknown\n"
+                 Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Last packet    Type                   Owner     Organization  Label  Session     Stayed\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unlisted  Unknown              Unmeasured  Unknown\n"
             )
         );
         assert_eq!(outcome.errors, "");
@@ -697,8 +698,8 @@ pub(crate) mod tests {
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Watching only CS2's traffic\nCapturing, run 1\n1 peer\n\
                  Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-                 Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Last packet    Type                   Organization  Label  Session     Stayed   Process\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured  Unknown  cs2.exe\n"
+                 Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Last packet    Type                   Owner     Organization  Label  Session     Stayed   Process\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unlisted  Unknown              Unmeasured  Unknown  cs2.exe\n"
             )
         );
         let refused = watch(&["--for", "1", "--process", " "], || {
@@ -750,9 +751,9 @@ pub(crate) mod tests {
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
                  Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-                 Country  City     Address         Network               Sent             Sent rate           Received          Received rate       Last packet    Type                   Organization  Label  Session     Stayed\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured  Unknown\n\
-                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unknown              Unmeasured  Unknown\n"
+                 Country  City     Address         Network               Sent             Sent rate           Received          Received rate       Last packet    Type                   Owner     Organization  Label  Session     Stayed\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unlisted  Unknown              Unmeasured  Unknown\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unlisted  Unknown              Unmeasured  Unknown\n"
             )
         );
     }
@@ -889,11 +890,107 @@ pub(crate) mod tests {
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers\n\
                  Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-                 Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Last packet    Type                   Organization  Label  Session              Stayed\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Player, active       0 seconds\n\
-                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unknown              Unconfirmed, active  0 seconds\n"
+                 Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Last packet    Type                   Owner     Organization  Label  Session              Stayed\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unlisted  Unknown              Player, active       0 seconds\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unlisted  Unknown              Unconfirmed, active  0 seconds\n"
             )
         );
+    }
+
+    fn datagram_at(remote: Ipv4Addr, direction: Direction, seconds: u64) -> CaptureEvent {
+        CaptureEvent::Datagram(Datagram {
+            ports: Ports {
+                local: 6672,
+                remote: 6672,
+            },
+            direction,
+            bytes: 100,
+            time: now() - Duration::from_secs(120) + Duration::from_secs(seconds),
+            ..Datagram::sample(remote.into())
+        })
+    }
+
+    #[test]
+    fn names_a_company_server_a_service_and_one_that_streams_a_relay_with_a_report() {
+        let scratch = Scratch::new();
+        let path = report(&scratch, "measured.md", REPORT);
+        let service = Ipv4Addr::new(104, 255, 104, 10);
+        let relay = Ipv4Addr::new(185, 56, 64, 1);
+        let party_host = Ipv4Addr::new(51, 137, 137, 111);
+        let player = INTERNET_PEER;
+        let outcome = watch(
+            &["--for", "1", "--numbers", &path.to_string_lossy()],
+            move || {
+                let mut events = vec![
+                    datagram_at(service, Direction::Sent, 0),
+                    datagram_at(service, Direction::Received, 0),
+                    datagram_at(party_host, Direction::Sent, 0),
+                    datagram_at(party_host, Direction::Received, 0),
+                ];
+                for second in 0..=6 {
+                    events.push(datagram_at(relay, Direction::Sent, second));
+                    events.push(datagram_at(relay, Direction::Received, second));
+                }
+                for second in 0..2 {
+                    events.push(datagram_at(player, Direction::Sent, second));
+                    events.push(datagram_at(player, Direction::Received, second));
+                }
+                TestCapture::with(vec![wi_fi()], Opening::Delivers(events))
+            },
+        );
+        fs::remove_file(&path).expect("the report is removed");
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        let frame = last_frame(&outcome.output);
+        for (address, session) in [
+            (service, "Service, active"),
+            (party_host, "Service, active"),
+            (relay, "Relay, active"),
+            (player, "Player, active"),
+        ] {
+            let row = frame
+                .lines()
+                .find(|line| line.contains(&format!("{address} ")))
+                .expect("a row for the address");
+            assert!(row.contains(session), "{address}: {row}");
+        }
+    }
+
+    #[test]
+    fn watch_gives_each_peer_the_class_analyse_gives_for_the_same_packets() {
+        let text = recording_of(&CLASSED_PEERS);
+        let by_analyse = classes_analysed(&text);
+        assert_eq!(by_analyse.len(), CLASSED_PEERS.len(), "{by_analyse:?}");
+        let events: Vec<CaptureEvent> =
+            sniffer_engine::recording::entries(std::io::Cursor::new(text))
+                .filter_map(|entry| match entry {
+                    Ok(sniffer_engine::recording::Entry::Datagram(datagram)) => {
+                        Some(CaptureEvent::Datagram(datagram))
+                    }
+                    _ => None,
+                })
+                .collect();
+        let scratch = Scratch::new();
+        let path = report(&scratch, "measured.md", REPORT);
+        let watched = watch(
+            &["--for", "1", "--numbers", &path.to_string_lossy()],
+            move || TestCapture::with(vec![wi_fi()], Opening::Delivers(events.clone())),
+        );
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        let frame = last_frame(&watched.output);
+        let owners = column(frame, "Owner");
+        let by_watch: Vec<(String, String)> = column(frame, "Address")
+            .into_iter()
+            .zip(owners.iter().cloned())
+            .collect();
+        assert_eq!(by_watch, by_analyse, "{frame}");
+        for (owner, session) in owners.iter().zip(column(frame, "Session")) {
+            let expected = if owner == "Unlisted" {
+                "Player"
+            } else {
+                "Service"
+            };
+            assert!(session.starts_with(expected), "{owner}: {session}");
+        }
     }
 
     #[test]

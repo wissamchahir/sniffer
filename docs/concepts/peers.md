@@ -16,12 +16,26 @@ Sniffer's session model sorts every address the console talks to into one of fou
 
 A Sony or Microsoft party host with a steady stream counts as a relay too, because party chat is steady.
 
+## A peer's owner
+
+Sniffer also says whose network a peer is on, the same class `sniffer analyse` gives it.
+
+| Owner     | Means                                                                              |
+| --------- | ---------------------------------------------------------------------------------- |
+| Unlisted  | A network on no company list                                                       |
+| Company   | A game company's network, Rockstar's AS46555 or AS202021                           |
+| PartyHost | A party host's network, Sony's AS33353 or AS25562, or Microsoft's AS8075           |
+
+`sniffer watch` shows it in the Owner column, with or without a report, and `sniffer details ADDRESS` prints it too.
+The class comes from the AS list built into `sniffer.exe`, so `sniffer analyse`, `sniffer watch` and `sniffer details` give one address the same owner.
+Only a Company or PartyHost network can make a peer a relay or a service, and telling which takes a report, as below.
+
 An address becomes a player only after at least Packets to show packets go each way, so one stray probe never counts as a player.
 
 Every time and count behind the kinds and states, such as Packets to show, comes from an analyser's report of a real recording, as [recording.md](../guides/recording.md) says.
 `sniffer watch --numbers REPORT` shows each peer's kind and state in its Session column, and without a report the column says Unmeasured.
-While capturing live, Sniffer counts every address as outside the company lists, so `sniffer watch` names no peer a relay or a service; only `sniffer analyse` knows the company networks.
-No shipped command ever shows the `Behind relay` state, because none names a relay.
+While capturing live, Sniffer reads the company lists as `sniffer analyse` does, from the AS list built into `sniffer.exe`, so with a report `sniffer watch` names a company server a service, and a relay once its stream turns steady.
+A peer that went quiet together with others shows `Behind relay` once its relay is named.
 
 ## Peer states
 

@@ -1752,8 +1752,8 @@ mod tests {
         assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
         assert!(watched.output.contains("\n2 peers\n"), "{}", watched.output);
         for line in [
-            "  Type                   Organization  Label   Session     Stayed\n",
-            "  Unknown (provisional)  Unknown       Google  Unmeasured  Unknown\n",
+            "  Type                   Owner     Organization  Label   Session     Stayed\n",
+            "  Unknown (provisional)  Unlisted  Unknown       Google  Unmeasured  Unknown\n",
             "1 hidden\n",
             "198.51.100.7     Local, IANA, hidden by rule 1: address 198.51.100.7\n",
         ] {

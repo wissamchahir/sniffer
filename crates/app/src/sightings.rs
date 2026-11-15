@@ -170,6 +170,7 @@ fn header(layout: SightingsLayout) -> Vec<String> {
         received_rate,
         last_packet,
         kind,
+        owner,
         organization,
         label,
         session,
@@ -189,7 +190,7 @@ fn header(layout: SightingsLayout) -> Vec<String> {
     }
     header.push(last_packet);
     if is_watch {
-        header.extend([kind, organization, label]);
+        header.extend([kind, owner, organization, label]);
     }
     header.push(session);
     if is_watch {
@@ -240,6 +241,7 @@ fn row(
     ));
     if layout == SightingsLayout::Watch {
         cells.push(wording::classification(&sighting.classification));
+        cells.push(wording::owner(sighting.owner).to_owned());
         cells.push(
             sighting
                 .organization
@@ -386,7 +388,7 @@ mod tests {
     use sniffer_engine::peers::Traffic;
     use sniffer_engine::ports::PortTrail;
     use sniffer_engine::rates::Rates;
-    use sniffer_engine::session::{Kind, State};
+    use sniffer_engine::session::{Kind, Owner, State};
     use sniffer_engine::sightings::{
         DeviceSighting, SessionSighting, Sighting, Sightings, TrafficSighting,
     };
@@ -396,6 +398,7 @@ mod tests {
     use sniffer_engine::watching::DeviceChoice;
 
     use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
+    use crate::test_support::column;
 
     use sniffer_engine::test_support::clock as now;
 
@@ -451,6 +454,7 @@ mod tests {
                 is_stale: false,
             }),
             classification_source: Some(source),
+            owner: Owner::Unlisted,
             organization_source: organization.as_ref().map(|_| source),
             organization,
             hostname: Some(ResolvedHostname::Verified("dns.google".to_owned())),
@@ -554,6 +558,49 @@ mod tests {
             None,
         );
         assert!(!types.contains("Stayed"), "{types}");
+    }
+
+    #[test]
+    fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
+        let rows: Vec<Sighting> = [
+            ([104, 255, 104, 10], Owner::Company),
+            ([51, 137, 137, 111], Owner::PartyHost),
+            ([74, 125, 250, 129], Owner::Unlisted),
+        ]
+        .into_iter()
+        .map(|(address, owner)| Sighting {
+            owner,
+            ..sighting(address, None)
+        })
+        .collect();
+        let sightings = Sightings {
+            rows,
+            ..Sightings::default()
+        };
+        let shown = |layout| {
+            render(
+                &capture(),
+                &sightings,
+                now(),
+                &Locations::default(),
+                layout,
+                None,
+                None,
+            )
+        };
+        let watch = shown(SightingsLayout::Watch);
+        let rows = |heading| {
+            column(&watch, heading)
+                .into_iter()
+                .take(sightings.rows.len())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows("Address"),
+            ["104.255.104.10", "51.137.137.111", "74.125.250.129"]
+        );
+        assert_eq!(rows("Owner"), ["Company", "PartyHost", "Unlisted"]);
+        assert!(!shown(SightingsLayout::Types).contains("Owner"));
     }
 
     #[test]

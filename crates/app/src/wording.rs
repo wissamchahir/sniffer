@@ -14,7 +14,7 @@ mod storage;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use analysis::{numbers, report};
+pub(crate) use analysis::{numbers, owner, report};
 pub(crate) use capture::{
     ADAPTER_HEADINGS, ADAPTERS_SUMMARY, ADAPTERS_USAGE, CHECKING_NPCAP, DEVICE_HEADINGS,
     DEVICES_SUMMARY, DEVICES_USAGE, LISTING_ADAPTERS, MIRRORING_ON, NO_ADAPTER_LISTED,

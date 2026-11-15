@@ -10,7 +10,7 @@ use crate::location::NetworkName;
 use crate::lookups::ResolvedHostname;
 use crate::ports::PortTrail;
 use crate::rates::{Peak, Peaks};
-use crate::session::{Kind, State};
+use crate::session::{Kind, Owner, State};
 use crate::sightings::{Sighting, Sightings, TrafficSighting};
 use crate::source::Source;
 use crate::text;
@@ -455,6 +455,10 @@ const COLUMNS: &[Column] = &[
         cell: |sighting, _| optional_text(sighting.label.as_deref()),
     },
     Column {
+        name: "owner",
+        cell: |sighting, _| Cell::Text(owner_key(sighting.owner).to_owned()),
+    },
+    Column {
         name: "session_kind",
         cell: |sighting, _| {
             sighting.session.map_or(Cell::Unknown, |session| {
@@ -757,6 +761,14 @@ fn kind_key(kind: Kind) -> StaticText<'static> {
     }
 }
 
+fn owner_key(owner: Owner) -> StaticText<'static> {
+    match owner {
+        Owner::Unlisted => "unlisted",
+        Owner::Company => "company",
+        Owner::PartyHost => "party-host",
+    }
+}
+
 fn state_key(state: State) -> StaticText<'static> {
     match state {
         State::Active => "active",
@@ -793,7 +805,7 @@ mod tests {
     use crate::peers::Traffic;
     use crate::ports::PortTrail;
     use crate::rates::Rates;
-    use crate::session::{Kind, State};
+    use crate::session::{Kind, Owner, State};
     use crate::sightings::{SessionSighting, Sighting, Sightings, TrafficSighting};
     use crate::sizes::Sizes;
     use crate::source::Source;
@@ -876,6 +888,7 @@ mod tests {
                 is_stale: false,
             }),
             classification_source: Some(source()),
+            owner: Owner::Unlisted,
             organization: Some("Cloudflare".to_owned()),
             organization_source: Some(source()),
             hostname: Some(ResolvedHostname::Verified("one.one.one.one".to_owned())),
@@ -1251,6 +1264,33 @@ mod tests {
         assert_eq!(
             row.member("session_last_rejoin").map(Json::text),
             Some(None)
+        );
+    }
+
+    #[test]
+    fn writes_the_owner_of_each_peer_as_the_class_analyse_names() {
+        let rows: Vec<Sighting> = [Owner::Unlisted, Owner::Company, Owner::PartyHost]
+            .into_iter()
+            .zip(1..)
+            .map(|(owner, last)| Sighting {
+                owner,
+                ..sighting(address(last))
+            })
+            .collect();
+        let saved = csv(&with(rows.clone()), at(1_762_527_386));
+        assert_eq!(
+            (1..=3)
+                .map(|row| cell(&saved, row, "owner"))
+                .collect::<Vec<_>>(),
+            ["unlisted", "company", "party-host"]
+        );
+        let saved = json_text(&with(rows), at(1_762_527_386));
+        assert_eq!(
+            values(&saved)
+                .iter()
+                .map(|row| row.member("owner").and_then(Json::text))
+                .collect::<Vec<_>>(),
+            [Some("unlisted"), Some("company"), Some("party-host")]
         );
     }
 

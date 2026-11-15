@@ -3,6 +3,7 @@ use std::net::IpAddr;
 
 use sniffer_engine::location::Place;
 use sniffer_engine::lookups::{Answers, Lookup, Registration};
+use sniffer_engine::session::Owner;
 use sniffer_engine::sniffer::{Answered, Need, Sniffer};
 
 use crate::command::{CommandFailure, Host, Subcommand, unwritable, with_engine};
@@ -50,12 +51,14 @@ fn look_up(
         answers,
         place,
         problem,
+        owner,
     } = answered;
     if let Some(problem) = problem {
         writeln!(output, "{}", wording::lookup_problem(&problem))
             .map_err(|error| unwritable(&error))?;
     }
-    write!(output, "{}", render(address, &answers, place)).map_err(|error| unwritable(&error))?;
+    write!(output, "{}", render(address, &answers, place, owner))
+        .map_err(|error| unwritable(&error))?;
     (is_answered(&answers.registration) && is_answered(&answers.hostname))
         .then_some(())
         .ok_or(CommandFailure::Reported)
@@ -65,7 +68,7 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
     matches!(lookup, Lookup::Found(_) | Lookup::Nothing)
 }
 
-fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
+fn render(address: IpAddr, answers: &Answers, place: Option<Place>, owner: Owner) -> String {
     let registration = |read: fn(&Registration) -> String| {
         wording::lookup(&answers.registration, read, wording::NOT_REGISTERED)
     };
@@ -82,6 +85,7 @@ fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
         wording::place_text(place),
         registration(|found| wording::listed(found.abuse.as_deref())),
         wording::lookup(&answers.hostname, wording::hostname, wording::NO_HOSTNAME),
+        wording::owner(owner).to_owned(),
     ];
     let body: Vec<String> = wording::DETAILS_LABELS
         .iter()
@@ -105,12 +109,14 @@ mod tests {
     use sniffer_engine::message::Message;
     use sniffer_engine::network::{Hold, NO_SERVER, ScriptedNetwork};
     use sniffer_engine::service::Cause;
+    use sniffer_engine::session::Owner;
     use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 
     use super::{look_up, render};
     use crate::capture::tests::{Opening, TestCapture};
     use crate::command::CommandFailure;
     use crate::command::tests::{run_creating, run_creating_with};
+    use crate::test_support::{CLASSED_PEERS, classes_analysed, recording_of};
     use sniffer_engine::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages};
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
@@ -167,8 +173,8 @@ mod tests {
             city: Some("Paris".to_owned()),
         };
         assert_eq!(
-            render(GOOGLE, &answers, Some(place)),
-            "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n"
+            render(GOOGLE, &answers, Some(place), Owner::Unlisted),
+            "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n  Owner               Unlisted\n"
         );
     }
 
@@ -193,7 +199,7 @@ mod tests {
             hostname: Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
         };
         assert_eq!(
-            render(peer, &answers, None),
+            render(peer, &answers, None, Owner::Unlisted),
             "2001:4860:4860::8888
   Organization        Google LLC
   Address block       2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff (GOGL)
@@ -201,6 +207,7 @@ mod tests {
   Region and city     Unknown
   Abuse contact       network-abuse@google.com
   Hostname            dns.google, verified
+  Owner               Unlisted
 "
         );
     }
@@ -252,6 +259,7 @@ mod tests {
   Region and city     Unknown
   Abuse contact       network-abuse@google.com
   Hostname            dns.google, verified
+  Owner               Unlisted
 "
         );
     }
@@ -271,7 +279,7 @@ mod tests {
                 "dns.google\nHostname".to_owned(),
             )),
         };
-        let text = render(GOOGLE, &answers, None);
+        let text = render(GOOGLE, &answers, None, Owner::Unlisted);
         for expected in [
             "GOGL\\nHostname",
             "BLOCK\\nHostname",
@@ -294,15 +302,25 @@ mod tests {
             registration: Lookup::Found(unnamed),
             hostname: Lookup::Found(ResolvedHostname::Unverified("spoofed.example".to_owned())),
         };
-        assert!(render(GOOGLE, &answers, None).contains("8.8.8.0 - 8.8.8.255\n"));
-        assert!(render(GOOGLE, &answers, None).contains("spoofed.example, not verified"));
+        assert!(render(GOOGLE, &answers, None, Owner::Unlisted).contains("8.8.8.0 - 8.8.8.255\n"));
+        assert!(
+            render(GOOGLE, &answers, None, Owner::Unlisted)
+                .contains("spoofed.example, not verified")
+        );
         let missing = Answers {
             registration: Lookup::Nothing,
             hostname: Lookup::Nothing,
         };
-        assert!(render(GOOGLE, &missing, None).contains("Organization        Not registered"));
-        assert!(render(GOOGLE, &missing, None).contains("Hostname            None"));
-        assert!(render(GOOGLE, &missing, None).contains("Region and city     Unknown"));
+        assert!(
+            render(GOOGLE, &missing, None, Owner::Unlisted)
+                .contains("Organization        Not registered")
+        );
+        assert!(
+            render(GOOGLE, &missing, None, Owner::Unlisted).contains("Hostname            None")
+        );
+        assert!(
+            render(GOOGLE, &missing, None, Owner::Unlisted).contains("Region and city     Unknown")
+        );
         let waiting = Answers {
             registration: Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Status(503),
@@ -313,9 +331,13 @@ mod tests {
             }),
         };
         assert!(
-            render(GOOGLE, &waiting, None).contains("Couldn't look up: The registry answered 503")
+            render(GOOGLE, &waiting, None, Owner::Unlisted)
+                .contains("Couldn't look up: The registry answered 503")
         );
-        assert!(render(GOOGLE, &waiting, None).contains("Hostname            Looking up"));
+        assert!(
+            render(GOOGLE, &waiting, None, Owner::Unlisted)
+                .contains("Hostname            Looking up")
+        );
     }
 
     #[test]
@@ -328,7 +350,9 @@ mod tests {
             registration: Lookup::Found(registration),
             hostname: Lookup::Nothing,
         };
-        assert!(render(GOOGLE, &answers, None).contains("Organization        GOGL"));
+        assert!(
+            render(GOOGLE, &answers, None, Owner::Unlisted).contains("Organization        GOGL")
+        );
     }
 
     #[test]
@@ -342,7 +366,7 @@ mod tests {
                 host: LookupHost::Open,
             }),
         };
-        let rendered = render(GOOGLE, &retrying, None);
+        let rendered = render(GOOGLE, &retrying, None, Owner::Unlisted);
         assert!(rendered.contains(
             "Organization        Couldn't look up: The registry answered 429, trying again"
         ));
@@ -354,7 +378,7 @@ mod tests {
                 host: LookupHost::Open,
             }),
         };
-        let rendered = render(GOOGLE, &failed, None);
+        let rendered = render(GOOGLE, &failed, None, Owner::Unlisted);
         assert!(
             rendered
                 .contains("Organization        Couldn't look up: No registry lists this address\n")
@@ -362,6 +386,26 @@ mod tests {
         assert!(rendered.contains(
             "Hostname            Couldn't look up: Windows didn't answer the DNS query within 10 seconds, trying again"
         ));
+    }
+
+    #[test]
+    fn details_gives_each_address_the_class_analyse_gives_for_the_same_packets() {
+        let by_analyse = classes_analysed(&recording_of(&CLASSED_PEERS));
+        assert_eq!(by_analyse.len(), CLASSED_PEERS.len(), "{by_analyse:?}");
+        for (address, class) in by_analyse {
+            let outcome = run_creating(
+                &["details", &address],
+                || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
+                "",
+                crate::recording::create,
+            );
+            let owner = outcome
+                .output
+                .lines()
+                .find_map(|line| line.trim_start().strip_prefix("Owner"))
+                .map(str::trim);
+            assert_eq!(owner, Some(class.as_str()), "{address}: {}", outcome.output);
+        }
     }
 
     #[test]

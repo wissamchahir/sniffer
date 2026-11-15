@@ -1,6 +1,7 @@
 use std::fs;
 
-use sniffer_engine::session::{EveryAddressUnlisted, Numbers};
+use sniffer_engine::analysis::NetworkOwners;
+use sniffer_engine::session::Numbers;
 use sniffer_engine::sniffer::SessionParts;
 
 use crate::command::CommandFailure;
@@ -13,6 +14,6 @@ pub(crate) fn measured(report: &str) -> Result<SessionParts, CommandFailure> {
         .map_err(|refusal| CommandFailure::Unable(wording::refused_report(report, &refusal)))?;
     Ok(SessionParts {
         numbers,
-        owners: Box::new(EveryAddressUnlisted),
+        owners: Box::new(NetworkOwners::built_in()),
     })
 }

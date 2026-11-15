@@ -6,7 +6,7 @@ use crate::command::SAVE_FLAG;
 
 use super::general::{counted, shown, source};
 
-pub(crate) const SIGHTINGS_HEADINGS: [&str; 14] = [
+pub(crate) const SIGHTINGS_HEADINGS: [&str; 15] = [
     "Country",
     "City",
     "Address",
@@ -17,6 +17,7 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 14] = [
     "Received rate",
     "Last packet",
     "Type",
+    "Owner",
     "Organization",
     "Label",
     "Session",

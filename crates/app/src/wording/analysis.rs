@@ -192,7 +192,7 @@ fn listed(entries: impl Iterator<Item = (String, u64)>) -> String {
     }
 }
 
-fn owner(owner: Owner) -> &'static str {
+pub(crate) fn owner(owner: Owner) -> &'static str {
     match owner {
         Owner::Unlisted => "Unlisted",
         Owner::Company => "Company",

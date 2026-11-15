@@ -13,13 +13,14 @@ pub(crate) const DETAILS_USAGE: &str = "sniffer details ADDRESS";
 pub(crate) const DETAILS_SUMMARY: &str =
     "Looks up one public IP address through RDAP and reverse DNS, and prints its details";
 pub(crate) const DETAILS_ARGUMENTS: &str = "details takes one address.";
-pub(crate) const DETAILS_LABELS: [&str; 6] = [
+pub(crate) const DETAILS_LABELS: [&str; 7] = [
     "Organization",
     "Address block",
     "Registered country",
     "Region and city",
     "Abuse contact",
     "Hostname",
+    "Owner",
 ];
 pub(crate) const NOT_REGISTERED: &str = "Not registered";
 pub(crate) const NO_HOSTNAME: &str = "None";
