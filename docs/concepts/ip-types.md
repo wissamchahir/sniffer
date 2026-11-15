@@ -24,7 +24,7 @@ The lists behind each type are in [ip-data.md](../reference/ip-data.md).
 Game server and Satellite come before Hosting, because several game and satellite networks are also listed as hosting.
 Relay comes before Hosting, because relay exits sit on cloud networks whose published lists cover them too.
 Mobile comes before registered hosting networks, because those lists wrongly count some mobile carriers as hosting.
-The Education and ISP tables come before registered hosting networks too, because ipverse files some research and home networks, like JANET and three of Comcast's, as hosting.
+The Education and ISP tables come before registered hosting networks too, because ipverse files some research and home networks, like JANET and four of Comcast's, as hosting.
 Education comes before ISP, because APNIC counts users on university networks too, like 2,726 on MIT's AS3 in its report of 2026-11-13.
 
 ## Rules
@@ -34,6 +34,9 @@ Education comes before ISP, because APNIC counts users on university networks to
 The address is multicast, or the most specific IANA special-purpose range it falls in isn't globally reachable.
 IANA marks 6to4 (`2002::/16`, RFC 3056) and Teredo (`2001::/32`, RFC 4380) as neither, with the footnotes "See RFC 3056 for details" and "See Section 5 of RFC 4380 for details".
 By Sniffer's own reading of those RFCs, as of 2026-11-15, such an address counts as local exactly when the IPv4 address it carries does: the one after `2002:` for 6to4, and the client's mapped address for Teredo.
+A NAT64 address (`64:ff9b::/96`, RFC 6052) counts as local exactly when the IPv4 address in its last 32 bits does, since [RFC 6052 section 3.1](https://www.rfc-editor.org/rfc/rfc6052#section-3.1) says the prefix "MUST NOT be used to represent non-global IPv4 addresses", fetched on 2026-11-15.
+IANA's special-purpose registry lists that block as globally reachable, and the `64:ff9b:1::/48` block of RFC 8215 as not.
+An IPv6 address outside `2000::/3` is local too, since [IANA's IPv6 address space registry](https://www.iana.org/assignments/ipv6-address-space/ipv6-address-space.xhtml) lists `2000::/3` as the only global unicast block and every other block as reserved by the IETF, fetched on 2026-11-15.
 If the built-in registry can't be parsed, every address counts as local until a good one is installed.
 
 ### Game server
@@ -88,7 +91,13 @@ RIPEstat's name search finds no network of theirs to match, read on 2026-11-15, 
 ### Satellite
 
 The address is in Starlink's feed, or its network is one of these.
-Starlink's feed also holds rows Cloudflare's AS13335 announces, such as `69.195.160.0/19`, which ARIN registers to Twitter, so a feed row on AS13335 is not Satellite.
+A feed row counts only when the address's network is one Starlink's own companies announce: AS14593 (SPACEX-STARLINK), AS27277 (SPACEX), both held by Space Exploration Technologies Corporation, and AS45700, which [APNIC's record](https://rdap.apnic.net/autnum/45700) names IDNIC-STARLINK-AS-ID, PT Starlink Services Indonesia.
+RIPEstat still shows AS45700 under its former holder NAP Info Lintas Nusa, so the registry's name is the one used.
+If Sniffer doesn't know the network yet, the row counts.
+On 2026-11-15 the feed held 13,103 rows: 8,521 inside prefixes Cloudflare's AS13335 announces, 4,301 inside AS14593's, 74 inside AS45700's and 7 inside AS27277's.
+The other 200 sit in no prefix of those four, and 196 of them no network announces, while AS4787 and AS149662 announce the four rows in `103.114.116.0/25`, `103.114.116.128/25`, `103.184.179.0/25` and `103.184.179.128/25`.
+Of the 8,521 rows on AS13335, 2,040 are in `69.195.160.0/19`, which [ARIN](https://rdap.arin.net/registry/ip/69.195.165.0) registers to Twitter Inc., and 6,481 are in `2605:59c7:a000::/48`, inside the block [ARIN](https://rdap.arin.net/registry/ip/2605:59c7:a000::) registers to SpaceX Services, Inc. as `SPACEX-STARLINK-IPV6-MC`.
+No page from Starlink or Cloudflare says what those two ranges are for, so Sniffer reads none of them as Satellite.
 
 | Company            | Networks                           |
 | ------------------ | ---------------------------------- |
@@ -161,7 +170,8 @@ That verified name says mobile when it has a part `mobile`, `wireless` or `mbb`,
 Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS` or `GPRS`, or `MBB`, `MOBILITY`, `WIRELESSDATANETWORK`, `3G`, `4G` or `5G` as a whole word.
 `MOBILITY` and `WIRELESSDATANETWORK` are the names on some AT&T, Bell and Verizon blocks, but plain `WIRELESS` isn't a word here, by Sniffer's own choice of 2026-11-15, which no measurement backs yet.
 A reverse DNS name's `wireless` part still counts, also by Sniffer's own choice of 2026-11-15: a verified name comes from the address's own zone, while a network name covers blocks of several kinds, and no measurement backs the difference yet.
-The words `AUTOMOBIL`, `IMMOBIL`, `INMOBIL`, `EXXONMOBIL` and `REISEMOBIL` are taken out first, so a car club or an estate agent doesn't count, while `FREEMOBILE` still does.
+The words `AUTOMOBIL`, `IMMOBIL`, `INMOBIL`, `EXXONMOBIL`, `REISEMOBIL`, `BYTEMOBILE` and `SONYMOBILE` are taken out first, so a car club, an estate agent, a mobile data vendor or a phone maker doesn't count, while `FREEMOBILE` still does.
+`BYTEMOBILE` is the netname of [RIPE's record](https://rdap.db.ripe.net/ip/194.72.124.130) for Bytemobile Europe Ltd, and `SONYMOBILE` sits in the name of [AS198538](https://rdap.db.ripe.net/autnum/198538), `SE-SONYMOBILE`, both read on 2026-11-15.
 Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
 An unverified name says nothing about the type, so the RDAP answers decide it.
 Until a peer's reverse DNS answer settles it, or both lookups finish, its type is provisional, and it shows what the answers so far point to.
@@ -249,11 +259,11 @@ No cap on a network's share of users applies here, since no measured number exis
 
 The network is one of these, or APNIC counts users on it in any country, or APNIC doesn't list it and ipverse calls it `isp`.
 
-| Company | Networks                  |
-| ------- | ------------------------- |
-| Comcast | AS33654, AS33655, AS33656 |
+| Company | Networks                           |
+| ------- | ---------------------------------- |
+| Comcast | AS33654, AS33655, AS33656, AS33665 |
 
-ipverse filed all three as `hosting` on 2026-11-15, while it files Comcast's other networks, like AS7922, as `isp`, and APNIC doesn't list them, so without this table they read Hosting.
+ipverse filed all four as `hosting` on 2026-11-15, while it files Comcast's other networks as `isp`, among them AS7922 and 15 of the 19 networks named `CMCS`, so without this table they read Hosting.
 Each one's [ARIN record](https://rdap.arin.net/registry/autnum/33654) names Comcast Cable Communications, LLC, and each announces only IPv6 blocks inside `2001:558::/29`, which [ARIN](https://rdap.arin.net/registry/ip/2001:559:24d::) lists as COMCAST6NET.
 [Comcast](https://corporate.comcast.com/company/connectivity-platforms) says "Xfinity is the largest Internet provider in the U.S." and sells broadband to businesses through Comcast Business.
 All were read on 2026-11-15.

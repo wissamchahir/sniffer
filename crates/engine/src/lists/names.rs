@@ -47,8 +47,9 @@ pub(super) const MOBILE_NETWORKS: [(&str, &[u32]); 6] = [
     ("Boost Mobile", &[398_378]),
 ];
 pub(super) const EDUCATION_NETWORKS: [(&str, &[u32]); 2] = [("Jisc", &[786]), ("SURF", &[1_103])];
-pub(super) const ISP_NETWORKS: [(&str, &[u32]); 1] = [("Comcast", &[33_654, 33_655, 33_656])];
-pub(super) const NON_SATELLITE_NETWORKS: [u32; 1] = [13_335];
+pub(super) const ISP_NETWORKS: [(&str, &[u32]); 1] =
+    [("Comcast", &[33_654, 33_655, 33_656, 33_665])];
+pub(super) const STARLINK_NETWORKS: [u32; 3] = [14_593, 27_277, 45_700];
 pub(super) const NON_EDUCATION_NETWORKS: [u32; 2] = [11_830, 200_702];
 pub(super) const HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT: u32 = 100;
 pub(super) const FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT: u32 = 300;
@@ -71,12 +72,14 @@ pub(super) const FIXED_WORDS: [&str; 7] = [
 pub(super) const REGISTRY_WORDS: [&str; 5] = ["MOBILE", "H3G", "HI3G", "UMTS", "GPRS"];
 pub(super) const REGISTRY_WHOLE_WORDS: [&str; 6] =
     ["MBB", "MOBILITY", "WIRELESSDATANETWORK", "3G", "4G", "5G"];
-pub(super) const NOT_MOBILE_WORDS: [&str; 5] = [
+pub(super) const NOT_MOBILE_WORDS: [&str; 7] = [
     "AUTOMOBIL",
     "IMMOBIL",
     "INMOBIL",
     "EXXONMOBIL",
     "REISEMOBIL",
+    "BYTEMOBILE",
+    "SONYMOBILE",
 ];
 
 pub(super) fn is_a_fixed_line_name(hostname: &str) -> bool {
