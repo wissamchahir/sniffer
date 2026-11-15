@@ -409,6 +409,7 @@ pub mod fixtures {
     pub const CITIES_V6: &[u8] = include_bytes!("lists/test-cities-v6.mmdb");
     pub const CITIES_CITY_ONLY: &[u8] = include_bytes!("lists/test-cities-city-only.mmdb");
     pub const CITIES_NAMELESS: &[u8] = include_bytes!("lists/test-cities-nameless.mmdb");
+    pub const CITIES_ATLAS: &[u8] = include_bytes!("lists/test-cities-atlas.mmdb");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1597,6 +1598,7 @@ mod tests {
             fixtures::CITIES,
             fixtures::CITIES_CITY_ONLY,
             fixtures::CITIES_NAMELESS,
+            fixtures::CITIES_ATLAS,
         ] {
             assert!(Cities::open(cities.to_vec()).is_ok());
         }

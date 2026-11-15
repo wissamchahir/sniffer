@@ -1,17 +1,20 @@
 use std::fmt;
 
 mod atlas;
+mod geofeed;
 #[cfg(test)]
 mod hex;
 mod reader;
 
 pub use atlas::Locations;
+pub(crate) use atlas::Origin;
+pub(crate) use geofeed::{Geofeed, Stated};
 pub use reader::GeoIpError;
 pub(crate) use reader::{Cities, MaxMindDatabase, MaxMindLayout};
 
 #[cfg(test)]
 use reader::BUILT_IN_NETWORKS;
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Country {
     pub code: String,
 }
@@ -310,24 +313,34 @@ mod tests {
     }
 
     #[test]
-    fn shows_a_city_only_when_its_country_is_the_country_shown() {
+    fn shows_the_city_beside_the_country_of_the_same_city_row() {
         let mut locations = Locations::built_in();
         locations.set_countries(Arc::new(
             MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
                 .expect("the fixture is a country database"),
         ));
-        let singapore = Arc::new(
+        locations.set_cities(Arc::new(
             Cities::open(CITIES_CITY_ONLY.to_vec()).expect("the fixture is a city database"),
+        ));
+        let address = Ipv4Addr::new(1, 2, 3, 4);
+        assert_eq!(
+            locations
+                .locate(address)
+                .country
+                .map(|country| country.code),
+            Some("SG".to_owned())
         );
-        locations.set_cities(Arc::clone(&singapore));
-        assert_eq!(locations.place(Ipv4Addr::new(1, 2, 3, 4)), None);
-        let mut uncountried = Locations::default();
-        uncountried.set_cities(singapore);
-        assert_eq!(uncountried.place(Ipv4Addr::new(1, 2, 3, 4)), None);
+        assert_eq!(
+            locations.place(address),
+            Some(Place {
+                region: None,
+                city: Some("Singapore (Bishan)".to_owned()),
+            })
+        );
     }
 
     #[test]
-    fn locates_an_ipv6_address_and_hides_its_city_in_another_country() {
+    fn locates_an_ipv6_address_in_the_country_and_city_of_its_city_row() {
         let mut locations = Locations::built_in();
         locations.set_countries(Arc::new(
             MaxMindDatabase::open(COUNTRIES_V6.to_vec(), MaxMindLayout::Countries)
@@ -345,7 +358,7 @@ mod tests {
             locations.locate(address),
             Location {
                 country: Some(Country {
-                    code: "IE".to_owned(),
+                    code: "DE".to_owned(),
                 }),
                 network: Some(NetworkName {
                     number: AsNumber(15_169),
@@ -353,7 +366,13 @@ mod tests {
                 }),
             }
         );
-        assert_eq!(locations.place(address), None);
+        assert_eq!(
+            locations.place(address),
+            Some(Place {
+                region: Some("Hesse".to_owned()),
+                city: Some("Frankfurt am Main".to_owned()),
+            })
+        );
         assert_eq!(locations.network_number(address), Some(AsNumber(15_169)));
         assert_eq!(
             locations.locate(Ipv4Addr::new(1, 2, 3, 4)),

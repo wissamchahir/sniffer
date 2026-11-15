@@ -59,6 +59,7 @@ pub(crate) fn ip_type(ip_type: IpType) -> &'static str {
         IpType::Satellite => "Satellite",
         IpType::Hosting => "Hosting",
         IpType::Mobile => "Mobile",
+        IpType::Education => "Education",
         IpType::Isp => "ISP",
         IpType::Unknown => "Unknown",
     }
@@ -898,6 +899,7 @@ mod tests {
                 "Satellite",
                 "Hosting",
                 "Mobile",
+                "Education",
                 "ISP",
                 "Unknown",
             ]
@@ -938,7 +940,7 @@ mod tests {
                 "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
                 "an AS number like AS46555".to_owned(),
                 "an organization's name".to_owned(),
-                "one of local, game-server, relay, vpn, satellite, hosting, mobile, isp, unknown"
+                "one of local, game-server, relay, vpn, satellite, hosting, mobile, education, isp, unknown"
                     .to_owned(),
             ]
         );

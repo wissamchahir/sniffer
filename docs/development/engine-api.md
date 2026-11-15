@@ -785,7 +785,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `Failure::kind()` gives its `FailureKind`, which the ledger keeps, and a failure read back from the ledger is `Failure::Recorded(FailureKind)`, with `FailureKind::Unknown` for a ledger an older Sniffer wrote; the app words a kind in `wording::list_failure` too.
 `Failure::Saved { list, reason }` is a kept list that can't be read back, and its `SavedFailure` is `File(Message)`, `Unparsed(ParseError)` or `Empty`.
 `Failure::Fetch(FetchError)` is a download that failed: `Stack`, `LeftHttps`, `Interrupted` and `Unsaved` carry Windows' or the server's own words as a `Message`, `Unreachable` carries an `http::Unreached`, Windows' words or `NoStatusCode` or `NoNetwork`, and `Short { promised, sent }` is a body whose length isn't the one its `Content-Length` promised.
-`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Lists::located` and `Lists::sourced_maker` give those values with their sources.
+`Lists::place(address)` gives a city from an operator geofeed or a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Lists::located` and `Lists::sourced_maker` give those values with their sources.
 `Datagram::hardware` carries the Ethernet source, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
 `Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.
 

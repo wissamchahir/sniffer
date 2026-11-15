@@ -19,10 +19,10 @@ A value no list or lookup matched has no source, and `sniffer peer` prints no li
 
 ## Location
 
-| Detail          | Source                                             |
-| --------------- | -------------------------------------------------- |
-| Country         | ip-location-db `user-country`                      |
-| Region and city | DB-IP City Lite, when its country is the one shown |
+| Detail          | Source                                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Country         | An operator geofeed row, else DB-IP City Lite, else ip-location-db `user-country`, as [ip-data.md](ip-data.md#country) says |
+| Region and city | The geofeed row's city, else DB-IP City Lite                                                                                |
 
 ## Network
 

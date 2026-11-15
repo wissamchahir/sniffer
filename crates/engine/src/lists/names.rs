@@ -39,6 +39,7 @@ pub(super) const HOSTING_NETWORKS: [(&str, &[u32]); 4] = [
     ("DigitalOcean", &[393_406, 46_652]),
 ];
 pub(super) const NON_SATELLITE_NETWORKS: [u32; 1] = [13_335];
+pub(super) const NON_EDUCATION_NETWORKS: [u32; 2] = [11_830, 200_702];
 pub(super) const HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT: u32 = 100;
 pub(super) const FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT: u32 = 300;
 pub(super) const MOBILE_PARTS: [&str; 3] = ["mobile", "wireless", "mbb"];

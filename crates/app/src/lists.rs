@@ -1198,7 +1198,7 @@ pub(crate) mod tests {
             ),
             (
                 ["--hide-type", "robots"],
-                "--hide-type takes one of local, game-server, relay, vpn, satellite, hosting, mobile, isp, unknown, not robots.",
+                "--hide-type takes one of local, game-server, relay, vpn, satellite, hosting, mobile, education, isp, unknown, not robots.",
             ),
         ] {
             let mut arguments = vec!["types", "--for", "0"];

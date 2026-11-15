@@ -1,14 +1,27 @@
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use crate::block::IpRange;
-use crate::location::AsNumber;
+use crate::location::{AsNumber, Geofeed};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Blocks {
     ranges: Vec<IpRange>,
+    geofeed: Option<Arc<Geofeed>>,
 }
 
 impl Blocks {
+    pub(crate) fn stating(ranges: Vec<IpRange>, geofeed: Geofeed) -> Self {
+        Self {
+            geofeed: Some(Arc::new(geofeed)),
+            ..Self::new(ranges)
+        }
+    }
+
+    pub(crate) fn geofeed(&self) -> Option<&Arc<Geofeed>> {
+        self.geofeed.as_ref()
+    }
+
     pub(crate) fn new(mut ranges: Vec<IpRange>) -> Self {
         ranges.sort_unstable_by_key(|range| range.first());
         let mut merged: Vec<IpRange> = Vec::with_capacity(ranges.len());
@@ -18,7 +31,10 @@ impl Blocks {
                 _ => merged.push(range),
             }
         }
-        Self { ranges: merged }
+        Self {
+            ranges: merged,
+            geofeed: None,
+        }
     }
 
     pub(crate) fn records(&self) -> usize {
@@ -39,10 +55,15 @@ impl Blocks {
 pub(crate) enum Category {
     Hosting,
     Isp,
+    Education,
 }
 
 impl Category {
-    const ALL: [(Self, &str); 2] = [(Self::Hosting, "hosting"), (Self::Isp, "isp")];
+    const ALL: [(Self, &str); 3] = [
+        (Self::Hosting, "hosting"),
+        (Self::Isp, "isp"),
+        (Self::Education, "education_research"),
+    ];
 
     pub(crate) fn named(name: &str) -> Option<Self> {
         Self::ALL
@@ -62,6 +83,7 @@ impl Category {
         match self {
             Self::Hosting => 0,
             Self::Isp => 1,
+            Self::Education => 2,
         }
     }
 }

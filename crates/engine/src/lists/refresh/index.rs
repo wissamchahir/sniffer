@@ -185,7 +185,7 @@ impl Index {
         }
     }
 
-    pub(crate) fn install(&self, locations: &mut Locations) {
+    pub(crate) fn install(&self, key: &'static str, locations: &mut Locations) {
         match self {
             Self::Database(database) => match database.layout() {
                 MaxMindLayout::Countries => locations.set_countries(Arc::clone(database)),
@@ -193,11 +193,12 @@ impl Index {
             },
             Self::Cities(cities) => locations.set_cities(Arc::clone(cities)),
             Self::Special(blocks) => locations.set_special(blocks.clone()),
-            Self::Blocks(_)
-            | Self::Categories(_)
-            | Self::Networks(_)
-            | Self::Shares(_)
-            | Self::Makers(_) => {}
+            Self::Blocks(blocks) => {
+                if let Some(geofeed) = blocks.geofeed() {
+                    locations.add_geofeed(key, Arc::clone(geofeed));
+                }
+            }
+            Self::Categories(_) | Self::Networks(_) | Self::Shares(_) | Self::Makers(_) => {}
         }
     }
 }

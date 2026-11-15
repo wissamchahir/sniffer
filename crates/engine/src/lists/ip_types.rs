@@ -4,8 +4,9 @@ use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
 use super::index::{Category, Share};
 use super::names::{
     FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS, HOSTING_NETWORKS,
-    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, NON_SATELLITE_NETWORKS, SATELLITE_NETWORKS,
-    VPN_NETWORKS, has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
+    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, NON_EDUCATION_NETWORKS, NON_SATELLITE_NETWORKS,
+    SATELLITE_NETWORKS, VPN_NETWORKS, has_a_mobile_network, is_a_fixed_line_name,
+    is_a_mobile_line_name,
 };
 use super::refresh::Index;
 use super::{Lists, Shelved};
@@ -25,12 +26,13 @@ pub enum IpType {
     Satellite,
     Hosting,
     Mobile,
+    Education,
     Isp,
     Unknown,
 }
 
 impl IpType {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Local,
         Self::GameServer,
         Self::Relay,
@@ -38,6 +40,7 @@ impl IpType {
         Self::Satellite,
         Self::Hosting,
         Self::Mobile,
+        Self::Education,
         Self::Isp,
         Self::Unknown,
     ];
@@ -52,6 +55,7 @@ impl IpType {
             Self::Satellite => "satellite",
             Self::Hosting => "hosting",
             Self::Mobile => "mobile",
+            Self::Education => "education",
             Self::Isp => "isp",
             Self::Unknown => "unknown",
         }
@@ -72,6 +76,7 @@ enum Check {
     Company(&'static CompanyTable<'static>),
     Mobile,
     RegisteredHosting,
+    RegisteredEducation,
     RegisteredIsp,
 }
 
@@ -80,7 +85,7 @@ struct Precedence {
     check: Check,
 }
 
-const PRECEDENCE: [Precedence; 13] = [
+const PRECEDENCE: [Precedence; 14] = [
     Precedence {
         ip_type: IpType::Local,
         check: Check::Local,
@@ -128,6 +133,10 @@ const PRECEDENCE: [Precedence; 13] = [
     Precedence {
         ip_type: IpType::Hosting,
         check: Check::RegisteredHosting,
+    },
+    Precedence {
+        ip_type: IpType::Education,
+        check: Check::RegisteredEducation,
     },
     Precedence {
         ip_type: IpType::Isp,
@@ -301,6 +310,11 @@ impl Lists {
                 self.registered_hosting(network)
                     .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
             }
+            Check::RegisteredEducation => {
+                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                self.registered_education(network)
+                    .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
+            }
             Check::RegisteredIsp => {
                 let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
                 self.registered_isp(network)
@@ -451,6 +465,24 @@ impl Lists {
             shelved,
             network,
             is_stale,
+        ))
+    }
+
+    fn registered_education(
+        &self,
+        network: Option<AsNumber>,
+    ) -> Option<(Typing<'static>, Option<Source>)> {
+        let network =
+            network.filter(|network| !NON_EDUCATION_NETWORKS.contains(&network.number()))?;
+        let (Category::Education, entry, shelved) = self.registered_facts(network).category? else {
+            return None;
+        };
+        Some(registered(
+            IpType::Education,
+            entry,
+            shelved,
+            network,
+            self.is_network_list_stale() || shelved.is_stale(),
         ))
     }
 
@@ -616,7 +648,7 @@ mod tests {
     use crate::lists::Observed;
     use crate::lists::catalogue::tests::EXCERPTS;
     use crate::lists::catalogue::{CATALOGUE, ListKind};
-    use crate::lists::formats::addresses;
+    use crate::lists::formats::{addresses, categories, shares};
     use crate::lists::index::{Blocks, Categories, Category, Networks, Share, Shares};
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};
@@ -1152,6 +1184,61 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_university_network_as_education_but_not_the_networks_ipverse_mislabels() {
+        const IPVERSE_ROWS: &str = r#"[{"asn":3,"metadata":{"handle":"MIT-GATEWAYS","description":"Massachusetts Institute of Technology","category":"education_research"}},{"asn":11830,"metadata":{"handle":"INSTITUTO-COSTARRICENSE-ELECTRICIDAD","description":"Instituto Costarricense de Electricidad y Telecom","category":"education_research"}},{"asn":200702,"metadata":{"handle":"SPKVA-NET","description":"Kazakov Viktor Aleksandrovich","category":"education_research"}}]"#;
+        const APNIC_ROWS: &str = r#"#Rank,AS,"AS Name",CC,"Users (est.)","% of Country","% of Internet","Samples"
+593,"AS11830","AS11830 - Instituto Costarricense de Electricidad y Telecom.","CR",884446,21.10,0.0212,549636
+623,"AS200702","SPKVA-NET - Kazakov Viktor Aleksandrovich","RU",820265,0.69,0.0197,784
+20347,"AS3","MIT-GATEWAYS - Massachusetts Institute of Technology","US",2726,0.00,0.0001,1734
+"#;
+        const ANNOUNCED_BY_MIT_ON_RIPESTAT: Ipv4Addr = Ipv4Addr::new(18, 4, 0, 0);
+        const ANNOUNCED_BY_ICE_ON_RIPESTAT: Ipv4Addr = Ipv4Addr::new(201, 201, 0, 0);
+        const ANNOUNCED_BY_SPKVA_ON_RIPESTAT: Ipv4Addr = Ipv4Addr::new(77, 120, 56, 0);
+        let lists = shelves(
+            vec![
+                (
+                    "ipverse",
+                    Index::Categories(
+                        categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real rows"),
+                    ),
+                ),
+                (
+                    "apnic",
+                    Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real rows")),
+                ),
+            ],
+            &[],
+        );
+        for (address, network, expected) in [
+            (
+                ANNOUNCED_BY_MIT_ON_RIPESTAT,
+                AsNumber(3),
+                known(IpType::Education, by("ipverse", AsNumber(3))),
+            ),
+            (
+                ANNOUNCED_BY_ICE_ON_RIPESTAT,
+                AsNumber(11_830),
+                known(IpType::Isp, by("APNIC", AsNumber(11_830))),
+            ),
+            (
+                ANNOUNCED_BY_SPKVA_ON_RIPESTAT,
+                AsNumber(200_702),
+                known(IpType::Isp, by("APNIC", AsNumber(200_702))),
+            ),
+        ] {
+            assert_eq!(
+                lists.classify_on(address, Some(network), &SILENT),
+                expected,
+                "{network}"
+            );
+        }
+        assert_eq!(
+            lists.classify_on(ANNOUNCED_BY_MIT_ON_RIPESTAT, None, &SILENT),
+            known(IpType::Unknown, Matched::Nothing)
+        );
+    }
+
+    #[test]
     fn caps_registered_hosting_by_its_share_of_a_country_users() {
         let lists = world(&[]);
         for (network, expected) in [
@@ -1470,7 +1557,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_the_country_network_and_type_of_an_ipv6_address_but_no_city_from_another_country() {
+    fn shows_the_country_city_network_and_type_of_an_ipv6_address() {
         let countries = MaxMindDatabase::open(COUNTRIES_V6.to_vec(), MaxMindLayout::Countries)
             .expect("the fixture is a country database");
         let networks = MaxMindDatabase::open(NETWORKS_V6.to_vec(), MaxMindLayout::Networks)
@@ -1506,7 +1593,7 @@ mod tests {
                 .locate(address)
                 .country
                 .map(|country| country.code),
-            Some("IE".to_owned())
+            Some("DE".to_owned())
         );
         assert_eq!(
             locations
@@ -1515,7 +1602,10 @@ mod tests {
                 .map(|network| network.number),
             Some(AsNumber(15_169))
         );
-        assert_eq!(locations.place(address), None);
+        assert_eq!(
+            locations.place(address).and_then(|place| place.city),
+            Some("Frankfurt am Main".to_owned())
+        );
         assert_eq!(
             lists.classify_on(address, lists.network(address), &SILENT),
             known(IpType::Hosting, by("ipverse", AsNumber(15_169)))

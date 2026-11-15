@@ -225,7 +225,7 @@ impl Lists {
         let mut locations = self.built_in.clone();
         for shelved in &self.shelved {
             if let Some(index) = shelved.index() {
-                index.install(&mut locations);
+                index.install(shelved.entry().key, &mut locations);
             }
         }
         locations
