@@ -344,13 +344,15 @@ mod tests {
     use crate::capturing::{CaptureState, Capturing, Command, Source};
     use crate::datagram::Datagram;
     use crate::folders::FolderError;
-    use crate::line::Pinger;
+    use crate::line::{Pinger, Reply};
     use crate::message::Message;
     use crate::service::Cause;
     use crate::session::{EveryAddressUnlisted, Numbers};
     use crate::sniffer::Sniffer;
     use crate::storage::Problem;
-    use crate::test_support::{GOOGLE, ManualClock, Opening, TestCapture, TestEngine, wi_fi};
+    use crate::test_support::{
+        GOOGLE, ManualClock, Opening, TestCapture, TestEngine, reply_after, wi_fi,
+    };
 
     const STEADY_DELAY: Duration = Duration::from_millis(14);
 
@@ -391,9 +393,9 @@ mod tests {
     struct HeldPinger(Mutex<Receiver<()>>);
 
     impl Pinger for HeldPinger {
-        fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
+        fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
             let _ = self.0.lock().unwrap_or_else(PoisonError::into_inner).recv();
-            Some(STEADY_DELAY)
+            reply_after(target, Some(STEADY_DELAY))
         }
     }
 

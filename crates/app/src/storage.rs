@@ -77,7 +77,7 @@ pub(crate) fn rules(sniffer: &Sniffer) -> Result<Vec<Rule>, CommandFailure> {
         .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
 }
 
-fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
+pub(crate) fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
     let given = options
         .get(PEER_FLAG)
         .ok_or_else(|| CommandFailure::Usage(wording::no_peer()))?;
@@ -344,7 +344,10 @@ fn choose(
     })
 }
 
-fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, CommandFailure> {
+pub(crate) fn histories(
+    storage: &StorageOnly,
+    query: Query,
+) -> Result<Vec<PeerHistory>, CommandFailure> {
     storage
         .history(query)
         .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))

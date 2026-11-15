@@ -33,6 +33,7 @@ pub mod network;
 mod notification;
 pub mod npcap;
 pub mod peers;
+pub mod ping;
 pub mod ports;
 pub mod processes;
 pub mod rates;

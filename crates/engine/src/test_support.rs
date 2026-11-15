@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::io::{self, Cursor, Read};
 use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr};
@@ -22,7 +23,7 @@ use crate::hiding::{self, Approved, Target};
 use crate::http::{
     EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter, Unreached,
 };
-use crate::line::Pinger;
+use crate::line::{Pinger, Reply};
 use crate::lists::{KnownDigests, ListsSystem};
 use crate::location::Locations;
 use crate::lookups::{LookupSystem, ScriptedLookups};
@@ -192,19 +193,78 @@ impl Drop for ScratchFolder {
 
 pub const STEADY_DELAY: Duration = Duration::from_millis(14);
 
+#[must_use]
+pub fn reply_after(target: IpAddr, delay: Option<Duration>) -> Reply {
+    delay.map_or(Reply::TimedOut, |delay| Reply::Answered {
+        from: target,
+        delay,
+    })
+}
+
 pub struct SteadyPinger;
 
 impl Pinger for SteadyPinger {
-    fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
-        Some(STEADY_DELAY)
+    fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
+        reply_after(target, Some(STEADY_DELAY))
     }
 }
 
 pub struct UnpluggedPinger;
 
 impl Pinger for UnpluggedPinger {
-    fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
-        None
+    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
+        Reply::TimedOut
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub target: IpAddr,
+    pub timeout: Duration,
+    pub hop_limit: Option<u8>,
+}
+
+#[derive(Default)]
+struct Script {
+    replies: VecDeque<Reply>,
+    asked: Vec<Asked>,
+}
+
+#[derive(Clone, Default)]
+pub struct ScriptedPinger {
+    script: Arc<Mutex<Script>>,
+}
+
+impl ScriptedPinger {
+    #[must_use]
+    pub fn replying(replies: impl IntoIterator<Item = Reply>) -> Self {
+        Self {
+            script: Arc::new(Mutex::new(Script {
+                replies: replies.into_iter().collect(),
+                asked: Vec::new(),
+            })),
+        }
+    }
+
+    #[must_use]
+    pub fn asked(&self) -> Vec<Asked> {
+        self.script
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked
+            .clone()
+    }
+}
+
+impl Pinger for ScriptedPinger {
+    fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
+        let mut script = self.script.lock().unwrap_or_else(PoisonError::into_inner);
+        script.asked.push(Asked {
+            target,
+            timeout,
+            hop_limit,
+        });
+        script.replies.pop_front().unwrap_or(Reply::TimedOut)
     }
 }
 

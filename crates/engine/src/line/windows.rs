@@ -1,18 +1,22 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::ptr;
 use std::time::Duration;
 
 use sniffer_bindings::as_u16;
 use sniffer_bindings::{ADDRESS_FAMILY, HANDLE, INVALID_HANDLE_VALUE, IPAddr, SOCKADDR_IN6};
 use sniffer_bindings::{
-    ICMPV6_ECHO_REPLY_LH, IP_SUCCESS, Icmp6CreateFile, Icmp6SendEcho2, IcmpCloseHandle,
+    ICMPV6_ECHO_REPLY_LH, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE,
+    IP_DEST_PORT_UNREACHABLE, IP_DEST_PROT_UNREACHABLE, IP_OPTION_INFORMATION, IP_REQ_TIMED_OUT,
+    IP_SUCCESS, IP_TTL_EXPIRED_TRANSIT, Icmp6CreateFile, Icmp6SendEcho2, IcmpCloseHandle,
     IcmpCreateFile, IcmpSendEcho2Ex,
 };
 
-use super::Pinger;
+use super::{Pinger, Reply, Unreachable};
 
-const REQUEST_BYTES: usize = 32;
+const REQUEST_SIZE: u16 = 32;
+const REQUEST_BYTES: usize = REQUEST_SIZE as usize;
 const TAIL_BYTES: usize = 32;
 
 #[cfg(target_pointer_width = "32")]
@@ -20,6 +24,36 @@ type EchoReply = sniffer_bindings::ICMP_ECHO_REPLY;
 
 #[cfg(target_pointer_width = "64")]
 type EchoReply = sniffer_bindings::ICMP_ECHO_REPLY32;
+
+#[repr(C, align(8))]
+struct RequestOptions {
+    time_to_live: u8,
+    type_of_service: u8,
+    flags: u8,
+    options_size: u8,
+    options_data: u32,
+}
+
+const _: () = assert!(
+    size_of::<RequestOptions>() == 8,
+    "Windows reads eight bytes of request options on 32-bit and 64-bit"
+);
+
+impl RequestOptions {
+    fn limiting(hop_limit: u8) -> Self {
+        Self {
+            time_to_live: hop_limit,
+            type_of_service: 0,
+            flags: 0,
+            options_size: 0,
+            options_data: 0,
+        }
+    }
+
+    fn pointer(options: Option<&Self>) -> Option<*const IP_OPTION_INFORMATION> {
+        options.map(|options| ptr::from_ref(options).cast::<IP_OPTION_INFORMATION>())
+    }
+}
 
 #[repr(C)]
 struct Ipv4Reply {
@@ -58,10 +92,10 @@ impl Default for Ipv6Reply {
 pub struct WindowsPinger;
 
 impl Pinger for WindowsPinger {
-    fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration> {
+    fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
         match target {
-            IpAddr::V4(address) => ping_ipv4(address, timeout),
-            IpAddr::V6(address) => ping_ipv6(address, timeout),
+            IpAddr::V4(address) => echo_ipv4(address, timeout, hop_limit),
+            IpAddr::V6(address) => echo_ipv6(address, timeout, hop_limit),
         }
     }
 }
@@ -74,15 +108,54 @@ fn opened(handle: HANDLE) -> Option<HANDLE> {
     (handle != INVALID_HANDLE_VALUE && !handle.0.is_null()).then_some(handle)
 }
 
-fn answered(replies: u32, status: u32, round_trip_milliseconds: u32) -> Option<Duration> {
-    (replies != 0 && status == IP_SUCCESS.cast_unsigned())
-        .then(|| Duration::from_millis(u64::from(round_trip_milliseconds)))
+fn last_error() -> u32 {
+    std::io::Error::last_os_error()
+        .raw_os_error()
+        .map_or(0, i32::cast_unsigned)
 }
 
-fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Option<Duration> {
+struct Heard {
+    replies: u32,
+    error: u32,
+    status: u32,
+    from: IpAddr,
+    round_trip_milliseconds: u32,
+}
+
+fn reply_from(heard: &Heard) -> Reply {
+    if heard.replies == 0 {
+        return if heard.error == IP_REQ_TIMED_OUT.cast_unsigned() {
+            Reply::TimedOut
+        } else {
+            Reply::Failed { code: heard.error }
+        };
+    }
+    let from = heard.from;
+    let delay = Duration::from_millis(u64::from(heard.round_trip_milliseconds));
+    let unreachable = |kind| Reply::Unreachable { from, delay, kind };
+    match heard.status.cast_signed() {
+        IP_SUCCESS => Reply::Answered { from, delay },
+        IP_TTL_EXPIRED_TRANSIT => Reply::HopLimitExceeded { from, delay },
+        IP_DEST_NET_UNREACHABLE => unreachable(Unreachable::Network),
+        IP_DEST_HOST_UNREACHABLE => unreachable(Unreachable::Host),
+        IP_DEST_PROT_UNREACHABLE => unreachable(Unreachable::Protocol),
+        IP_DEST_PORT_UNREACHABLE => unreachable(Unreachable::Port),
+        IP_REQ_TIMED_OUT => Reply::TimedOut,
+        _ => Reply::Failed { code: heard.status },
+    }
+}
+
+fn ipv6_from(words: [u16; 8]) -> Ipv6Addr {
+    Ipv6Addr::from(words.map(u16::from_be))
+}
+
+fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
     let request = [0_u8; REQUEST_BYTES];
     let mut reply = Ipv4Reply::default();
-    let handle = opened(unsafe { IcmpCreateFile() })?;
+    let options = hop_limit.map(RequestOptions::limiting);
+    let Some(handle) = opened(unsafe { IcmpCreateFile() }) else {
+        return Reply::Failed { code: last_error() };
+    };
     let replies = unsafe {
         IcmpSendEcho2Ex(
             handle,
@@ -92,20 +165,28 @@ fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Option<Duration> {
             IPAddr(0),
             IPAddr(u32::from_ne_bytes(address.octets())),
             request.as_ptr().cast::<c_void>(),
-            u16::try_from(REQUEST_BYTES).ok()?,
-            None,
+            REQUEST_SIZE,
+            RequestOptions::pointer(options.as_ref()),
             (&raw mut reply).cast::<c_void>(),
             u32::try_from(size_of::<Ipv4Reply>()).unwrap_or(u32::MAX),
             milliseconds(timeout),
         )
     };
+    let error = last_error();
     let _ = unsafe { IcmpCloseHandle(handle) };
-    answered(replies, reply.reply.Status, reply.reply.RoundTripTime)
+    reply_from(&Heard {
+        replies,
+        error,
+        status: reply.reply.Status,
+        from: IpAddr::V4(Ipv4Addr::from(reply.reply.Address.0.to_ne_bytes())),
+        round_trip_milliseconds: reply.reply.RoundTripTime,
+    })
 }
 
-fn ping_ipv6(address: Ipv6Addr, timeout: Duration) -> Option<Duration> {
+fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
     let request = [0_u8; REQUEST_BYTES];
     let mut reply = Ipv6Reply::default();
+    let options = hop_limit.map(RequestOptions::limiting);
     let source = SOCKADDR_IN6 {
         sin6_family: ADDRESS_FAMILY(as_u16::AF_INET6),
         ..SOCKADDR_IN6::default()
@@ -115,7 +196,9 @@ fn ping_ipv6(address: Ipv6Addr, timeout: Duration) -> Option<Duration> {
         ..SOCKADDR_IN6::default()
     };
     destination.sin6_addr.u.Byte = address.octets();
-    let handle = opened(unsafe { Icmp6CreateFile() })?;
+    let Some(handle) = opened(unsafe { Icmp6CreateFile() }) else {
+        return Reply::Failed { code: last_error() };
+    };
     let replies = unsafe {
         Icmp6SendEcho2(
             handle,
@@ -125,27 +208,53 @@ fn ping_ipv6(address: Ipv6Addr, timeout: Duration) -> Option<Duration> {
             &raw const source,
             &raw const destination,
             request.as_ptr().cast::<c_void>(),
-            u16::try_from(REQUEST_BYTES).ok()?,
-            None,
+            REQUEST_SIZE,
+            RequestOptions::pointer(options.as_ref()),
             (&raw mut reply).cast::<c_void>(),
             u32::try_from(size_of::<Ipv6Reply>()).unwrap_or(u32::MAX),
             milliseconds(timeout),
         )
     };
+    let error = last_error();
     let _ = unsafe { IcmpCloseHandle(handle) };
-    answered(replies, reply.reply.Status, reply.reply.RoundTripTime)
+    let words = reply.reply.Address.sin6_addr;
+    reply_from(&Heard {
+        replies,
+        error,
+        status: reply.reply.Status,
+        from: IpAddr::V6(ipv6_from(words)),
+        round_trip_milliseconds: reply.reply.RoundTripTime,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv6Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ptr;
     use std::time::Duration;
 
-    use sniffer_bindings::{HANDLE, INVALID_HANDLE_VALUE, IP_SUCCESS};
+    use sniffer_bindings::{
+        HANDLE, INVALID_HANDLE_VALUE, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE,
+        IP_DEST_PORT_UNREACHABLE, IP_DEST_PROT_UNREACHABLE, IP_REQ_TIMED_OUT, IP_SUCCESS,
+        IP_TTL_EXPIRED_TRANSIT,
+    };
 
-    use super::{WindowsPinger, answered, opened};
-    use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger};
+    use super::{Heard, WindowsPinger, ipv6_from, opened, reply_from};
+    use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger, Reply, Unreachable};
+
+    const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
+    const ERROR_NOT_SUPPORTED: u32 = 50;
+    const IP_GENERAL_FAILURE: u32 = 11_050;
+
+    fn heard(replies: u32, error: u32, status: u32) -> Heard {
+        Heard {
+            replies,
+            error,
+            status,
+            from: IpAddr::V4(ROUTER),
+            round_trip_milliseconds: 7,
+        }
+    }
 
     #[test]
     fn pings_cloudflares_public_resolver_over_the_internet() {
@@ -188,10 +297,111 @@ mod tests {
     }
 
     #[test]
-    fn counts_an_echo_only_when_a_reply_came_back_successful() {
+    fn hears_the_ipv6_loopback_answer_from_its_own_address() {
+        let loopback = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let reply = WindowsPinger.echo(loopback, ECHO_TIMEOUT, None);
+        assert_eq!(reply.responder(), Some(loopback), "{reply:?}");
+        assert!(matches!(reply, Reply::Answered { .. }), "{reply:?}");
+    }
+
+    #[test]
+    fn an_ipv6_echo_with_a_hop_limit_still_reaches_the_loopback() {
+        let loopback = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        let reply = WindowsPinger.echo(loopback, ECHO_TIMEOUT, Some(1));
+        assert_eq!(reply.responder(), Some(loopback), "{reply:?}");
+        assert!(matches!(reply, Reply::Answered { .. }), "{reply:?}");
+    }
+
+    #[test]
+    fn a_hop_limit_of_one_is_answered_by_a_router_before_the_target_over_the_internet() {
+        let router = (0..3)
+            .find_map(
+                |_| match WindowsPinger.echo(DEFAULT_TARGET, ECHO_TIMEOUT, Some(1)) {
+                    Reply::HopLimitExceeded { from, .. } => Some(from),
+                    Reply::Answered { .. }
+                    | Reply::Unreachable { .. }
+                    | Reply::TimedOut
+                    | Reply::Failed { .. } => None,
+                },
+            )
+            .expect("the first router answers a hop limit of 1 with its time exceeded");
+        assert_ne!(router, DEFAULT_TARGET);
+    }
+
+    #[test]
+    fn the_largest_hop_limit_still_reaches_the_target_over_the_internet() {
+        let from = (0..3)
+            .find_map(
+                |_| match WindowsPinger.echo(DEFAULT_TARGET, ECHO_TIMEOUT, Some(u8::MAX)) {
+                    Reply::Answered { from, .. } => Some(from),
+                    Reply::HopLimitExceeded { .. }
+                    | Reply::Unreachable { .. }
+                    | Reply::TimedOut
+                    | Reply::Failed { .. } => None,
+                },
+            )
+            .expect("1.1.1.1 answers an echo with the largest hop limit");
+        assert_eq!(from, DEFAULT_TARGET);
+    }
+
+    #[test]
+    fn names_what_each_status_windows_gives_means() {
+        let from = IpAddr::V4(ROUTER);
+        let delay = Duration::from_millis(7);
+        let unreachable = |kind| Reply::Unreachable { from, delay, kind };
+        let statuses = [
+            (IP_SUCCESS, Reply::Answered { from, delay }),
+            (
+                IP_TTL_EXPIRED_TRANSIT,
+                Reply::HopLimitExceeded { from, delay },
+            ),
+            (IP_DEST_NET_UNREACHABLE, unreachable(Unreachable::Network)),
+            (IP_DEST_HOST_UNREACHABLE, unreachable(Unreachable::Host)),
+            (IP_DEST_PROT_UNREACHABLE, unreachable(Unreachable::Protocol)),
+            (IP_DEST_PORT_UNREACHABLE, unreachable(Unreachable::Port)),
+            (IP_REQ_TIMED_OUT, Reply::TimedOut),
+        ];
+        for (status, expected) in statuses {
+            assert_eq!(
+                reply_from(&heard(1, 0, status.cast_unsigned())),
+                expected,
+                "status {status}"
+            );
+        }
+        assert_eq!(
+            reply_from(&heard(1, 0, IP_GENERAL_FAILURE)),
+            Reply::Failed {
+                code: IP_GENERAL_FAILURE
+            }
+        );
+    }
+
+    #[test]
+    fn a_call_with_no_reply_is_a_timeout_only_when_windows_says_so() {
         let success = IP_SUCCESS.cast_unsigned();
-        assert_eq!(answered(1, success, 7), Some(Duration::from_millis(7)));
-        assert_eq!(answered(0, success, 7), None);
+        assert_eq!(
+            reply_from(&heard(0, IP_REQ_TIMED_OUT.cast_unsigned(), success)),
+            Reply::TimedOut
+        );
+        assert_eq!(
+            reply_from(&heard(0, ERROR_NOT_SUPPORTED, success)),
+            Reply::Failed {
+                code: ERROR_NOT_SUPPORTED
+            }
+        );
+    }
+
+    #[test]
+    fn reads_an_ipv6_address_the_way_windows_writes_its_words() {
+        let address = "2001:db8:1:2:3:4:5:6"
+            .parse::<Ipv6Addr>()
+            .expect("an address");
+        let written = address.segments().map(u16::to_be);
+        assert_eq!(ipv6_from(written), address);
+        assert_eq!(
+            written.map(u16::to_ne_bytes).as_flattened(),
+            address.octets()
+        );
     }
 
     #[test]

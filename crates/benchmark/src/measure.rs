@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::devices::NoNeighbours;
 use sniffer_engine::folders::FolderError;
-use sniffer_engine::line::Pinger;
+use sniffer_engine::line::{Pinger, Reply};
 use sniffer_engine::lists::{ListsSystem, SHA_256_BYTES};
 use sniffer_engine::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
 use sniffer_engine::network::UnpluggedNetwork;
@@ -268,8 +268,8 @@ impl ListsSystem for NoLists {
 struct NoPinger;
 
 impl Pinger for NoPinger {
-    fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
-        None
+    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
+        Reply::TimedOut
     }
 }
 

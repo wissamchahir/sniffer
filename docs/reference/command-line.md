@@ -31,6 +31,8 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer unhide KIND RULE`                                                      | Removes the kept hide rule for that address, block, network, organization, type, country or port, as a hidden peer's rule names it                                           |
 | `sniffer type ADDRESS...`                                                       | Prints each IPv4 or IPv6 address's IP type, and whose list matched                                                                                                          |
 | `sniffer types --for N [--adapter ID] [--hide-KIND RULE] [--confirm KIND:RULE]` | Captures for N seconds, then prints each peer's IP type, hiding peers by your rules                                                                                         |
+| `sniffer ping (ADDRESS \| --peer ADDRESS) [--count N] [--timeout MILLISECONDS]` | Sends ICMP echoes to an IPv4 or IPv6 address, or to a peer in your history, one a second, and prints each answer and the times                                              |
+| `sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS]`                | Sends ICMP echoes to an IPv4 or IPv6 address with a hop limit that rises one hop at a time, and prints each hop's address and times                                         |
 
 With no command, Sniffer prints the help.
 
@@ -50,6 +52,8 @@ With no command, Sniffer prints the help.
 - An argument that isn't text is refused, so Sniffer never opens a file under a name other than the one you gave.
 - Without `--adapter`, `devices`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
 - `--peer ADDRESS` takes an IPv4 or IPv6 address.
+- `--count N` takes a whole number of 1 or more, and `--timeout MILLISECONDS` a whole number of milliseconds, 1 or more.
+- `--hops N` takes a whole number from 1 to 255, the largest a hop limit can be.
 - A value with spaces goes in quotes, such as `--text "Friend from GTA"`.
 - `--replace` takes no value, and `--from FILE` takes a path to a text file.
 
@@ -479,3 +483,78 @@ Beside a running `sniffer watch` or `sniffer record`, it downloads nothing and s
 A trial that can't start, or whose thread stops before it answers, says why instead of waiting.
 A trial that is refused, or that hadn't finished when Sniffer stopped waiting, exits with 1.
 A trial that read its records exits with 0.
+
+## Pinging
+
+### `sniffer ping ADDRESS`
+
+Sends ICMP echo requests to one IPv4 or IPv6 address, one a second, and prints each answer as it arrives, then how many were answered and the times.
+It starts no capture and needs neither Npcap nor administrator rights, and it sends only the echoes you ask for: 4 by default or `--count N`, each waiting up to 4000 milliseconds for its answer or `--timeout MILLISECONDS`, as Microsoft's `ping` does.
+
+From a run on a PC with a home connection:
+
+```text
+Pinging 1.1.1.1 with 4 echoes, waiting up to 4000 ms for each.
+Reply from 1.1.1.1: time 8 ms
+Reply from 1.1.1.1: time 8 ms
+Reply from 1.1.1.1: time 7 ms
+Reply from 1.1.1.1: time 7 ms
+
+Sent 4 echoes to 1.1.1.1: 4 answered, 0 lost (0%).
+Time: smallest 7 ms, average 8 ms, largest 8 ms.
+```
+
+Windows measures a reply in whole milliseconds, so `time under 1 ms` is a measured 0.
+Only the target's own answer counts as answered: a router that can't deliver the echo answers with its own address, as `Reply from 192.168.1.1: the host is unreachable.`, and the echo counts as lost.
+A line that says `No answer` doesn't prove the address is down, since a router or a console may ignore echoes.
+It exits with 0 when at least one echo was answered, and with 1 when none was, as Linux's `ping` does, so a script can ask whether an address answers.
+Ctrl+C stops it before the next echo and prints what it has.
+It refuses an address that isn't one host's, `0.0.0.0`, `::`, a multicast address and `255.255.255.255`, and sends nothing.
+It takes an address, not a name.
+
+`sniffer ping --peer ADDRESS` pings a peer Sniffer has listed, one in your history, to see whether it is still there.
+
+From a run on a PC whose history holds a Cloudflare STUN server from an earlier `sniffer watch`:
+
+```text
+Pinging peer 162.159.207.0 with 3 echoes, waiting up to 4000 ms for each.
+Seen in 2 sniffs, 2 joins, 0 rejoins, first 2026-11-15 20:53:17 UTC, last 2026-11-15 21:48:15 UTC
+Reply from 162.159.207.0: time 7 ms
+Reply from 162.159.207.0: time 15 ms
+Reply from 162.159.207.0: time 7 ms
+
+Sent 3 echoes to 162.159.207.0: 3 answered, 0 lost (0%).
+Time: smallest 7 ms, average 10 ms, largest 15 ms.
+162.159.207.0 answered, so it is still there.
+```
+
+It names the peer first with its label, if you gave it one, and the history line `sniffer peer` prints, and an address that isn't in your history is refused, so `--peer` never pings a stranger by mistake.
+After the times it says `ADDRESS answered, so it is still there.`, and when nothing answered it says that doesn't mean the peer left, since a peer's router or console often ignores echoes and only an answer proves it is up.
+Sniffer sends a peer's own address nothing but these echoes, and only when you run this command, as [privacy.md](../concepts/privacy.md) says.
+
+### `sniffer traceroute ADDRESS`
+
+Sends ICMP echoes to one IPv4 or IPv6 address with a hop limit that starts at 1 and rises by one for each hop, and prints one line for each hop: its number, the three times of its three probes, and the address of the router that answered.
+A router that has used up an echo's hop limit answers with its own address, so each hop's line names the next router on the way, and the trace ends when the target itself answers.
+It starts no capture and needs neither Npcap nor administrator rights, tries at most 30 hops or `--hops N`, and waits up to 4000 milliseconds for each probe or `--timeout MILLISECONDS`, as Microsoft's `tracert` does.
+It names each hop by its address only, as `tracert -d` does, and never looks a router's name up.
+
+From a run on a PC with a home connection, and Windows' own `tracert -d 1.1.1.1` named the same seven addresses:
+
+```text
+Tracing the route to 1.1.1.1 over at most 30 hops, waiting up to 4000 ms for each probe.
+ 1    1 ms    2 ms    1 ms  192.168.1.1
+ 2   15 ms    7 ms    6 ms  198.51.100.65
+ 3    8 ms    7 ms    7 ms  10.83.40.1
+ 4   10 ms    8 ms    7 ms  10.14.0.26
+ 5   30 ms       *       *  188.114.108.16
+ 6   10 ms    8 ms    7 ms  188.114.108.21
+ 7    8 ms    8 ms    8 ms  1.1.1.1
+
+Reached 1.1.1.1 at hop 7.
+```
+
+An asterisk is a probe nobody answered, and `No answer.` a hop where none was, since many routers never answer an echo whose hop limit ran out, as Microsoft's page says of `tracert`.
+A router that says the destination is unreachable ends the trace there, and so does a hop where Windows can send nothing, such as an IPv6 address the PC has no route to.
+It exits with 0 once the target answered, and with 1 when it ended any other way: out of hops, stopped by a router, or by Ctrl+C.
+It refuses the addresses `ping` refuses, and takes an address, not a name.

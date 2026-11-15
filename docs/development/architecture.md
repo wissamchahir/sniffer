@@ -11,7 +11,7 @@ The design keeps these, and a change that breaks one is refused.
 - Capture only listens, and never sends, spoofs or redirects traffic.
 - Sniffer never looks up usernames.
 - Labels, lists, notes and history stay on the PC.
-- Only RDAP and reverse DNS lookups see a peer's address.
+- Only RDAP and reverse DNS lookups, and the pinger's ICMP echoes that you ask for, see a peer's address.
 
 ## Crates
 
@@ -40,6 +40,7 @@ Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so
 | Downloads         | Windows' own HTTP stack, WinHTTP, through the generated bindings     |
 | Reverse DNS       | Windows' `DnsQueryRaw`                                               |
 | Console sharing   | Windows Mobile Hotspot or Internet Connection Sharing, set up by you |
+| Echoes            | Windows' IP Helper ICMP calls, `IcmpSendEcho2Ex` and `Icmp6SendEcho2`, through the generated bindings |
 
 ## Services
 
@@ -74,6 +75,7 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 
 `Sniffer` in `crates/engine/src/sniffer.rs` holds every service's handle and hands none out: a front end reads through methods that answer what it shows, such as `Sniffer::capture`, `Sniffer::lists` and `Sniffer::sightings`, and acts through intents, such as `Sniffer::ready`, `Sniffer::choose` and `Sniffer::pause`, never through a closure over a service's state.
 Only the engine's own joins reach the handles: `sightings.rs` reads each service once for a row, `Sniffer::record` hands the recorder the capture's handle, and a service's own tests may reach that service's handle.
+A command that needs one part of the engine opens that part alone, as `StorageOnly` opens the notebook and `ping::PingOnly` sends echoes, so it starts no capture, lookups or list download.
 The engine's tests need a few states no intent reaches, and `Sniffer` keeps them in test-only methods: `stop_capture`, `has_flushed_capture` and `queues`, each service's backlog and the letters it left behind.
 
 ### Watching for changes

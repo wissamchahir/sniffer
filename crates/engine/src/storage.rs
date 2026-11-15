@@ -181,7 +181,7 @@ pub(crate) mod tests {
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
     use crate::hiding::{HideError, Outcome, Protocol, Rule, RuleId, Target};
-    use crate::line::Pinger;
+    use crate::line::{Pinger, Reply};
     use crate::lists::Observed;
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::{AsNumber, Country};
@@ -310,12 +310,12 @@ pub(crate) mod tests {
     }
 
     impl Pinger for RecordingPinger {
-        fn ping(&self, target: IpAddr, _timeout: Duration) -> Option<Duration> {
+        fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
             self.asked
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(target);
-            None
+            Reply::TimedOut
         }
     }
 

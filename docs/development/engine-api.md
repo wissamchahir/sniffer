@@ -527,16 +527,78 @@ let target = sniffer.line_target();               // IpAddr, 1.1.1.1 by default
 | `line::LineState`                            | `target: IpAddr`; `sent` and `lost`, this session's echoes and unanswered ones; `delay: Option<Delay>`; `jitter: Option<Duration>`; `log: Vec<Echo>` |
 | `line::Delay`                                | `last`, `smallest` and `largest`, the session's round-trip times                                                                                     |
 | `line::Echo`                                 | `at: SystemTime`, `delay: Option<Duration>`; `None` is an unanswered echo                                                                            |
-| `line::Pinger`                               | `ping(target, timeout) -> Option<Duration>`, the trait a test replaces                                                                               |
+| `line::Pinger`                               | `echo(target, timeout, hop_limit) -> Reply`, the trait a test replaces, and `ping(target, timeout) -> Option<Duration>` over it                      |
+| `line::Reply`                                | `Answered`, `HopLimitExceeded` or `Unreachable { kind }`, each with `from` and `delay`; `TimedOut`; `Failed { code }`, Windows' own code             |
+| `line::Unreachable`                          | `Network`, `Host`, `Protocol` or `Port`, the part of the destination a router says it can't reach                                                    |
 | `line::LineState::new(target)`               | a fresh state whose `delay` and `jitter` are `None`                                                                                                  |
 | `line::DEFAULT_TARGET`                       | `1.1.1.1`, the target a notebook without one uses                                                                                                    |
 | `line::ECHO_INTERVAL` / `line::ECHO_TIMEOUT` | 1 second each, so one echo runs at a time                                                                                                            |
 | `line::LOG_LIMIT`                            | 3,600, the latest results the log keeps, one hour at one a second                                                                                    |
 
+`Reply::responder()` is the address that answered, and `Reply::delay()` the round-trip time Windows measured, whole milliseconds, so a reply from under a millisecond reads 0.
+A `hop_limit` of `Some(n)` sets the IPv4 Time to Live, or the IPv6 Hop Limit, of that one echo, and `None` leaves the host's default.
+The line sets none and counts only an `Answered` echo as answered, so a router's time exceeded or a refusal counts as lost.
 `jitter` is the RFC 3550 section 6.4.1 estimate over consecutive answered round-trip times, and it is 0 from the first answer.
 The line handles every run letter the capture sends, and a start or a resume records its first echo before the line counts the letter as handled, so `Need::Settled` waits for that echo.
 `Sniffer::line_target()` reads the target saved in `Sniffer.sqlite`, and `StorageOnly::edit(Edit::LineTarget(target))` saves a new one for the next `assemble`.
 A front end that changes the target while a capture runs keeps the old one until it starts Sniffer again, as the saved adapter choice does.
+
+## Pinging
+
+`ping::PingOnly` sends the echoes `sniffer ping` asks for, and starts no service, thread or capture, so a ping waits for no list download and no Npcap check, as `StorageOnly` opens the notebook alone.
+`PingOnly::open(pinger, clock)` takes the `line` and `clock` of the `Parts` a command builds, and `PingOnly::doorbell()` is the bell a Ctrl+C rings to wake a wait.
+
+```rust
+use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_TIMEOUT, PingOnly, PingRequest};
+
+let pinging = PingOnly::open(parts.line, parts.clock);
+let request = PingRequest { target, count: DEFAULT_COUNT, timeout: DEFAULT_TIMEOUT };
+let mut run = pinging.ping(request)?;                 // Err(NotOneHost(address)) sends nothing
+while let Some(reply) = run.next(&is_interrupted) {   // blocks for one echo, and waits the interval first
+    show(&reply);                                     // a line::Reply
+}
+let tally = run.tally();                              // sent, answered, lost(), smallest, largest, average()
+```
+
+| Type                      | Fields                                                                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ping::PingRequest`       | `target: IpAddr`, `count: u32`, `timeout: Duration`                                                                                                |
+| `ping::Ping`              | `next(is_interrupted) -> Option<line::Reply>`, which sends one echo and answers `None` once `count` echoes went or the check says to stop          |
+| `ping::Tally`             | `sent`, `answered`, `smallest` and `largest` of the answers, `is_interrupted`; `lost()` and `average()`                                            |
+| `ping::NotOneHost`        | the address `ping` refused: `0.0.0.0`, `::`, a multicast address or `255.255.255.255`                                                              |
+| `ping::DEFAULT_COUNT`     | 4, Microsoft's `ping` default                                                                                                                      |
+| `ping::DEFAULT_TIMEOUT`   | 4,000 milliseconds, Microsoft's `ping` default                                                                                                     |
+| `ping::INTERVAL`          | 1 second, the time from one echo's send to the next, the line's `ECHO_INTERVAL`                                                                    |
+
+`Ping::next` and `Trace::next` check the interrupt before every echo, and `Ping::next` again while it waits out the interval, so an interrupt ends a run before the next echo and never during one, which lasts at most the timeout.
+Only a `line::Reply::Answered` counts as answered.
+The waits go through the clock of the `Parts`, so a test steps them.
+
+`PingOnly::trace(TraceRequest)` walks the route to an address the same way, and sends nothing to an address `ping` refuses:
+
+```rust
+use sniffer_engine::ping::{DEFAULT_MAXIMUM_HOPS, Step, TraceRequest};
+
+let mut trace = pinging.trace(TraceRequest { target, maximum_hops: DEFAULT_MAXIMUM_HOPS, timeout })?;
+let ending = loop {
+    match trace.next(&is_interrupted) {   // sends the 3 probes of one hop, one after another
+        Step::Hop(hop) => show(&hop),     // hop.number, and hop.replies, one line::Reply for each probe
+        Step::Ended(ending) => break ending,
+    }
+};
+```
+
+| Type                         | Fields                                                                                                                        |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `ping::TraceRequest`         | `target: IpAddr`, `maximum_hops: u8`, `timeout: Duration`; 0 hops ends at once with `OutOfHops`                               |
+| `ping::Step`                 | `Hop(Hop)`, or `Ended(Ending)`, which every later call repeats                                                                |
+| `ping::Hop`                  | `number: u8`, the hop limit its probes carried, and `replies`, one `line::Reply` for each probe sent, up to 3                 |
+| `ping::Ending`               | `Reached`, `Unreachable { from, kind }`, `Failed { code }`, `OutOfHops` or `Interrupted`                                      |
+| `ping::DEFAULT_MAXIMUM_HOPS` | 30, Microsoft's `tracert` default                                                                                             |
+| `ping::PROBES_PER_HOP`       | 3, the round-trip times `tracert` shows for each hop                                                                          |
+
+A hop ends the trace as `Reached` when any of its probes was answered by the target, as `Unreachable` when a router says the destination can't be reached, and as `Failed` when Windows could send none of its probes.
+A hop is sent as three probes whatever the first one gets, and an interrupt cuts a hop short, so its `replies` can hold fewer than 3.
 
 ## Storage
 

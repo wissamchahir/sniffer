@@ -64,6 +64,8 @@ Under the table, `sniffer watch` names each peer's organization and hostname onc
 
 - `sniffer check` says what is wrong with Npcap, the adapters or console sharing, and what to do about it, and `sniffer check --for 30` also captures 30 seconds and says why no players show.
 - `sniffer details ADDRESS` prints what RDAP and reverse DNS say about one peer.
+- `sniffer ping ADDRESS` sends ICMP echoes to an address and prints each answer, to see whether it answers and how fast, and `sniffer ping --peer ADDRESS` does so for a peer in your history.
+- `sniffer traceroute ADDRESS` lists the routers on the way to an address, to see where a connection slows or stops.
 - `sniffer type ADDRESS` says whether it's a player's connection, a game server, a VPN or a cloud server, as [ip-types.md](../concepts/ip-types.md) says.
 - `sniffer label --peer ADDRESS --text TEXT` gives it a name, once `watch` ends, as [labels-and-lists.md](../guides/labels-and-lists.md) says.
 - `sniffer types --for 60 --hide-type hosting` hides the servers, as [hiding-peers.md](../guides/hiding-peers.md) says.
