@@ -1432,10 +1432,11 @@ pub(crate) mod tests {
                 .any(|line| line.starts_with("iana ") && line.contains("Built in"))
         );
         assert!(
-            outcome
-                .output
-                .contains("\nCredits\n\nbrianhama:\nMIT License\n")
+            outcome.output.contains(
+                "\nCredits\n\ngluetun:\nMIT License\n\nCopyright (c) 2026 Quentin McGaw\n"
+            )
         );
+        assert!(outcome.output.contains("\n\nbrianhama:\nMIT License\n"));
         assert!(
             outcome
                 .output

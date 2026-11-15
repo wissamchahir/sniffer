@@ -36,14 +36,29 @@ Apple's list is about 12 MB and the Cloudflare geofeed about 6 MB, so both are l
 
 ### VPN
 
-| Owner                   | Source                                                                                                              | Refreshed     |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------- |
-| NordVPN                 | [Server list](https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station])  | Daily         |
-| Mullvad                 | [Server list](https://api.mullvad.net/www/relays/all/)                                                              | Daily         |
-| Private Internet Access | [Server list](https://serverlist.piaservers.net/vpninfo/servers/v6)                                                 | Daily         |
-| IVPN                    | [Server list](https://api.ivpn.net/v5/servers.json)                                                                 | Daily         |
-| Windscribe              | [Server list](https://assets.windscribe.com/serverlist/desktop/1/1)                                                 | Daily         |
-| Google                  | [VPN by Google feed](https://www.gstatic.com/vpn/geofeed)                                                           | Daily         |
+| Owner                   | Source                                                                                                                             | Refreshed     |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| NordVPN                 | [Server list](https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station])                 | Daily         |
+| Mullvad                 | [Server list](https://api.mullvad.net/www/relays/all/)                                                                             | Daily         |
+| Private Internet Access | [Server list](https://serverlist.piaservers.net/vpninfo/servers/v6)                                                                | Daily         |
+| Private Internet Access | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json) | Daily         |
+| IVPN                    | [Server list](https://api.ivpn.net/v5/servers.json)                                                                                | Daily         |
+| Windscribe              | [Server list](https://assets.windscribe.com/serverlist/desktop/1/1)                                                                | Daily         |
+| Google                  | [VPN by Google feed](https://www.gstatic.com/vpn/geofeed)                                                                          | Daily         |
+| ExpressVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/expressvpn.json)                  | Daily         |
+| CyberGhost              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/cyberghost.json)                  | Daily         |
+| Proton                  | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/protonvpn.json)                   | Daily         |
+| Surfshark               | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/surfshark.json)                   | Daily         |
+| PureVPN                 | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/purevpn.json)                     | Daily         |
+| PrivateVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privatevpn.json)                  | Daily         |
+| PrivadoVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privado.json)                     | Daily         |
+| VPNSecure               | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/vpnsecure.json)                   | Daily         |
+| FastestVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/fastestvpn.json)                  | Daily         |
+
+gluetun's lists hold the servers the gluetun project finds for VPN companies that publish no list of their own, from each company's config files and DNS.
+gluetun updates them every month.
+They hold the addresses a VPN app connects to, and a company can send its users' traffic out through other addresses.
+For Private Internet Access, Sniffer reads both lists, since gluetun's held 3,261 addresses that PIA's own list left out on 2026-11-15.
 
 Sniffer also matches the VPN companies' own networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 

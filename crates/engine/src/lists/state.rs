@@ -310,8 +310,13 @@ impl Lists {
 pub fn credits() -> Vec<(StaticText<'static>, StaticText<'static>)> {
     CATALOGUE
         .iter()
-        .filter_map(|entry| entry.credit.map(|credit| (credit.owner, credit.text)))
-        .collect()
+        .filter_map(|entry| entry.credit)
+        .fold(Vec::new(), |mut credits, credit| {
+            if !credits.iter().any(|&(owner, _)| owner == credit.owner) {
+                credits.push((credit.owner, credit.text));
+            }
+            credits
+        })
 }
 
 pub(super) fn age(shelved: &Shelved) -> Age {

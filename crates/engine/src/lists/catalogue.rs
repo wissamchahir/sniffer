@@ -5,6 +5,14 @@ use crate::lookups::Family;
 const CAPTURE_LIMIT: u64 = 5_000_000;
 pub(crate) const GROWTH: u64 = 4;
 const BRIANHAMA_LICENSE: &str = include_str!("brianhama-license.txt");
+const GLUETUN: Credit = Credit {
+    owner: "gluetun",
+    text: include_str!("gluetun-license.txt"),
+};
+const GLUETUN_SERVERS: AddressFormat = AddressFormat::Json {
+    paths: &[&[Key("servers"), Each, Key("ips"), Each]],
+    after: After::Nothing,
+};
 
 pub(crate) struct CatalogueEntry {
     pub(crate) key: &'static str,
@@ -371,6 +379,24 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         credit: None,
     },
     CatalogueEntry {
+        key: "pia-gluetun",
+        owner: "Private Internet Access",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json",
+            expected: Expected {
+                measured: Bytes::of(226_810),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
+    },
+    CatalogueEntry {
         key: "ivpn",
         owner: "IVPN",
         kind: ListKind::Addresses {
@@ -419,6 +445,168 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         is_built_in: false,
         every: DAILY,
         credit: None,
+    },
+    CatalogueEntry {
+        key: "expressvpn",
+        owner: "ExpressVPN",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/expressvpn.json",
+            expected: Expected {
+                measured: Bytes::of(40_179),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
+    },
+    CatalogueEntry {
+        key: "cyberghost",
+        owner: "CyberGhost",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/cyberghost.json",
+            expected: Expected {
+                measured: Bytes::of(109_876),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
+    },
+    CatalogueEntry {
+        key: "protonvpn",
+        owner: "Proton",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/protonvpn.json",
+            expected: Expected {
+                measured: Bytes::of(653_643),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
+    },
+    CatalogueEntry {
+        key: "surfshark",
+        owner: "Surfshark",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/surfshark.json",
+            expected: Expected {
+                measured: Bytes::of(137_788),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
+    },
+    CatalogueEntry {
+        key: "purevpn",
+        owner: "PureVPN",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/purevpn.json",
+            expected: Expected {
+                measured: Bytes::of(86_022),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
+    },
+    CatalogueEntry {
+        key: "privatevpn",
+        owner: "PrivateVPN",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privatevpn.json",
+            expected: Expected {
+                measured: Bytes::of(18_916),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
+    },
+    CatalogueEntry {
+        key: "privado",
+        owner: "PrivadoVPN",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privado.json",
+            expected: Expected {
+                measured: Bytes::of(32_937),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
+    },
+    CatalogueEntry {
+        key: "vpnsecure",
+        owner: "VPNSecure",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/vpnsecure.json",
+            expected: Expected {
+                measured: Bytes::of(13_074),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
+    },
+    CatalogueEntry {
+        key: "fastestvpn",
+        owner: "FastestVPN",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/fastestvpn.json",
+            expected: Expected {
+                measured: Bytes::of(30_927),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: Some(GLUETUN),
     },
     CatalogueEntry {
         key: "google-vpn",
@@ -813,7 +1001,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
 ];
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashSet;
     use std::net::IpAddr;
 
@@ -822,7 +1010,7 @@ mod tests {
     use crate::http::HttpsAddress;
     use crate::lists::formats::addresses;
 
-    const EXCERPTS: &[(&str, &str, &str)] = &[
+    pub(crate) const EXCERPTS: &[(&str, &str, &str)] = &[
         (
             "steam",
             r#"{"revision":1793736599,"pops":{"ams":{"desc":"Amsterdam (Netherlands)","geo":[4.9,52.37],"relays":[{"ipv4":"155.133.248.36","port_range":[27015,27060]}]}}}"#,
@@ -855,6 +1043,11 @@ mod tests {
             "158.173.25.24",
         ),
         (
+            "pia-gluetun",
+            r#"{"version":1,"timestamp":1793528504,"servers":[{"vpn":"openvpn","region":"AU Adelaide","server_name":"Server-11523-2a","hostname":"au-adelaide.pvt.site","tcp":true,"udp":true,"port_forward":true,"ips":["158.173.121.220","158.173.121.144"]}]}"#,
+            "158.173.121.220",
+        ),
+        (
             "ivpn",
             r#"{"wireguard":[{"hosts":[{"host":"149.22.83.100","local_ip":"172.16.0.1/12","v2ray":"149.22.83.102"}]}],"openvpn":[{"hosts":[{"host":"149.22.83.97"}]}],"config":{"api":{"ips":["198.50.177.220"]}}}"#,
             "149.22.83.97",
@@ -863,6 +1056,51 @@ mod tests {
             "windscribe",
             r#"{"data":[{"name":"US Central","nodes":[{"ip":"198.44.138.19","ip2":"198.44.138.20","ip3":"198.44.138.21"}]}]}"#,
             "198.44.138.21",
+        ),
+        (
+            "expressvpn",
+            r#"{"version":2,"timestamp":1793528432,"servers":[{"vpn":"openvpn","country":"Albania","hostname":"albania-ca-version-2.expressnetw.com","udp":true,"ips":["31.171.152.205","31.171.153.179"]}]}"#,
+            "31.171.153.179",
+        ),
+        (
+            "cyberghost",
+            r#"{"version":5,"timestamp":1793528432,"servers":[{"vpn":"openvpn","country":"Albania","hostname":"87-1-al.cg-dialup.net","udp":true,"ips":["31.171.152.131","31.171.152.137"]}]}"#,
+            "31.171.152.137",
+        ),
+        (
+            "protonvpn",
+            r#"{"version":4,"timestamp":1793528514,"servers":[{"vpn":"openvpn","country":"Argentina","city":"Buenos Aires","server_name":"AR#27","hostname":"node-ar-04.protonvpn.net","tcp":true,"udp":true,"stream":true,"port_forward":true,"ips":["149.102.224.161","2a10:9007:3::10"]}]}"#,
+            "149.102.224.161",
+        ),
+        (
+            "surfshark",
+            r#"{"version":4,"timestamp":1793528535,"servers":[{"vpn":"openvpn","country":"Albania","region":"Europe","city":"Tirana","hostname":"al-tia.prod.surfshark.com","tcp":true,"udp":true,"retroloc":"Albania","ips":["172.216.14.21","172.216.14.211"]}]}"#,
+            "172.216.14.211",
+        ),
+        (
+            "purevpn",
+            r#"{"version":3,"timestamp":1793934602,"servers":[{"vpn":"openvpn","country":"Afghanistan","region":"Kabul","city":"Kabul","categories":["p2p"],"hostname":"af2-auto-udp-obf.ptoserver.com","udp":true,"udp_ports":[5565,1210],"obfuscated":true,"ips":["172.111.238.8","172.111.238.10"]}]}"#,
+            "172.111.238.10",
+        ),
+        (
+            "privatevpn",
+            r#"{"version":4,"timestamp":1793528507,"servers":[{"vpn":"openvpn","country":"Argentina","city":"Buenos Aires","hostname":"ar-bue.pvdata.host","tcp":true,"udp":true,"ips":["181.119.160.59"]}]}"#,
+            "181.119.160.59",
+        ),
+        (
+            "privado",
+            r#"{"version":6,"timestamp":1793528443,"servers":[{"vpn":"openvpn","country":"Albania","city":"Tirana","hostname":"tia-005.vpn.privado.io","udp":true,"ips":["91.148.245.40"]}]}"#,
+            "91.148.245.40",
+        ),
+        (
+            "vpnsecure",
+            r#"{"version":1,"timestamp":1793528539,"servers":[{"vpn":"openvpn","country":"Australia","city":"Sydney","hostname":"au1.isponeder.com","tcp":true,"udp":true,"ips":["103.75.119.47"]}]}"#,
+            "103.75.119.47",
+        ),
+        (
+            "fastestvpn",
+            r#"{"version":2,"timestamp":1793528434,"servers":[{"vpn":"openvpn","country":"Australia","city":"Sydney","hostname":"au-stream.jumptoserver.com","tcp":true,"udp":true,"ips":["46.102.153.134"]}]}"#,
+            "46.102.153.134",
         ),
         (
             "google-vpn",
@@ -943,6 +1181,11 @@ mod tests {
             "2a04:27c0:0:e::f001",
         ),
         ("google-vpn", "2606:40:2950::/54,US,,,\n", "2606:40:2950::1"),
+        (
+            "protonvpn",
+            r#"{"servers":[{"hostname":"node-ar-04.protonvpn.net","ips":["2a10:9007:3::10"]}]}"#,
+            "2a10:9007:3::10",
+        ),
         (
             "aws",
             r#"{"ipv6_prefixes":[{"ipv6_prefix":"2406:daba:f000::/40"}]}"#,
@@ -1083,7 +1326,21 @@ mod tests {
             .collect();
         assert_eq!(
             credited,
-            HashSet::from(["brianhama", "apnic", "dbip-city-lite"])
+            HashSet::from([
+                "brianhama",
+                "apnic",
+                "dbip-city-lite",
+                "expressvpn",
+                "cyberghost",
+                "protonvpn",
+                "surfshark",
+                "purevpn",
+                "privatevpn",
+                "privado",
+                "vpnsecure",
+                "fastestvpn",
+                "pia-gluetun"
+            ])
         );
         let brianhama = CATALOGUE
             .iter()
@@ -1092,6 +1349,17 @@ mod tests {
             .map(|credit| credit.text)
             .expect("brianhama's notice");
         assert!(brianhama.starts_with("MIT License\n\nCopyright (c) 2025 Brian Hamachek"));
+        let gluetun = CATALOGUE
+            .iter()
+            .find(|entry| entry.key == "expressvpn")
+            .and_then(|entry| entry.credit)
+            .expect("gluetun's notice");
+        assert_eq!(gluetun.owner, "gluetun");
+        assert!(
+            gluetun
+                .text
+                .starts_with("MIT License\n\nCopyright (c) 2026 Quentin McGaw")
+        );
     }
 
     #[test]

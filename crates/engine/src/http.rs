@@ -63,7 +63,7 @@ pub enum AddressError {
 
 impl HttpsAddress {
     pub fn parse(text: &str) -> Result<Self, AddressError> {
-        Self::parse_with(text, is_plain_text)
+        Self::parse_with(text, is_plain_address)
     }
 
     fn parse_final_address(text: &str) -> Result<Self, AddressError> {
@@ -152,9 +152,21 @@ fn has_https_scheme(text: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
 }
 
+const ESCAPED_SPACE: &str = "%20";
+
 fn is_plain_text(text: &str) -> bool {
     text.bytes()
         .all(|byte| byte.is_ascii_graphic() && byte != b'#' && byte != b'%')
+}
+
+fn is_plain_address(text: &str) -> bool {
+    let after_scheme = text.get(SCHEME.len()..).unwrap_or_default();
+    let start = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
+    let is_authority_plain = after_scheme.get(..start).is_some_and(is_plain_text);
+    let is_object_plain = after_scheme
+        .get(start..)
+        .is_some_and(|object| object.split(ESCAPED_SPACE).all(is_plain_text));
+    is_authority_plain && is_object_plain
 }
 
 fn is_plain_final_address(text: &str) -> bool {
@@ -1007,6 +1019,8 @@ mod tests {
             "https://%38.%38.%38.%38/",
             "https://8%2e8%2e8%2e8/",
             "https://data.iana.org/?ip=8%2e8%2e8%2e8",
+            "https://exa%20mple.com/",
+            "https://example.com/8%2520.json",
         ] {
             assert_eq!(
                 HttpsAddress::parse(text),
@@ -1014,6 +1028,17 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn keeps_an_escaped_space_in_the_path_of_a_list() {
+        let text = "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json";
+        let address = HttpsAddress::parse_list(text).expect("an escaped space is plain");
+        assert_eq!(address.text(), text);
+        assert_eq!(
+            address.object(),
+            "/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json"
+        );
     }
 
     #[test]
@@ -1025,6 +1050,7 @@ mod tests {
             "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
             "https://api.mullvad.net/www/relays/all/",
             "https://serverlist.piaservers.net/vpninfo/servers/v6",
+            "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json",
             "https://api.ivpn.net/v5/servers.json",
             "https://assets.windscribe.com/serverlist/desktop/1/1",
             "https://www.gstatic.com/vpn/geofeed",

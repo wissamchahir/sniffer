@@ -11,6 +11,7 @@ The beta zip holds this file as `NOTICES.md`.
 | DB-IP          | IP Geolocation by DB-IP, <https://db-ip.com>, under CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>            | Downloaded each month |
 | APNIC          | Users per network by APNIC, <https://stats.labs.apnic.net/aspop/>. (C) APNIC Pty/Ltd. Re-use with attribution permitted. | Downloaded each week  |
 | brianhama      | The bad-asn-list, under the MIT License below                                                                            | Downloaded each week  |
+| gluetun        | The gluetun-servers lists, under the MIT License below                                                                   | Downloaded each day   |
 | ip-location-db | Under the PDDL, which asks for nothing; its country and AS files are built into `sniffer.exe`                            | Built in, then daily  |
 | ipverse        | Under CC0, which asks for nothing                                                                                        | Downloaded each week  |
 
@@ -22,6 +23,32 @@ Every other list names no license, as [ip-data.md](ip-data.md) says.
 MIT License
 
 Copyright (c) 2025 Brian Hamachek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### gluetun's server lists
+
+```text
+MIT License
+
+Copyright (c) 2026 Quentin McGaw
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
