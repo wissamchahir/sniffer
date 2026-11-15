@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
-use crate::datagram::{Datagram, Direction};
+use crate::datagram::{Datagram, Direction, Syn};
 use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Admission;
@@ -28,6 +28,7 @@ pub enum Subscription {
     Runs(Sink<Feed>),
     History(Sink<Vec<Feed>>),
     Peers(Sink<IpAddr>),
+    Syns(Sink<Syn>),
 }
 
 pub enum Command {
@@ -96,6 +97,7 @@ pub struct CaptureService {
     subscribers: Vec<Sink<Feed>>,
     run_subscribers: Vec<Sink<Feed>>,
     peer_subscribers: Vec<Sink<IpAddr>>,
+    syn_subscribers: Vec<Sink<Syn>>,
     history: Option<Sink<Vec<Feed>>>,
     heard: Vec<Feed>,
     owners: PortOwners,
@@ -134,6 +136,7 @@ impl CaptureService {
             subscribers: Vec::new(),
             run_subscribers: Vec::new(),
             peer_subscribers: Vec::new(),
+            syn_subscribers: Vec::new(),
             history: None,
             heard: Vec::new(),
             owners: PortOwners::default(),
@@ -246,6 +249,17 @@ impl CaptureService {
     }
 
     fn captured(&mut self, run: RunNumber, event: &CaptureEvent, now: Instant) {
+        if let CaptureEvent::Syn(syn) = event {
+            let syn = *syn;
+            if self
+                .capturing
+                .read(|capturing| capturing.admits_syn(run, &syn))
+            {
+                self.syn_subscribers
+                    .retain(|subscriber| subscriber.has_delivered(syn));
+            }
+            return;
+        }
         let datagram = if let CaptureEvent::Datagram(datagram) = event {
             Some(*datagram)
         } else {
@@ -354,6 +368,7 @@ impl CaptureService {
             Subscription::Runs(subscriber) => self.subscribe_runs(subscriber),
             Subscription::History(history) => self.route_history(history),
             Subscription::Peers(subscriber) => self.subscribe_peers(subscriber),
+            Subscription::Syns(subscriber) => self.syn_subscribers.push(subscriber),
         }
     }
 

@@ -71,6 +71,7 @@ fn record_to(
 mod tests {
     use std::fs;
     use std::io::{self, Write};
+    use std::net::Ipv4Addr;
 
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
@@ -79,10 +80,12 @@ mod tests {
     use sniffer_engine::adapter::Choice;
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
     use sniffer_engine::capturing::RunNumber;
-    use sniffer_engine::datagram::{Datagram, Ports};
+    use sniffer_engine::datagram::{Datagram, Fragmentation, Header, Ports, Syn};
     use sniffer_engine::recording::Entry;
     use sniffer_engine::service::{Changes, Doorbell};
-    use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE, until};
+    use sniffer_engine::test_support::{
+        INTERNET_PEER, PATIENCE, THIS_COMPUTER, recorded_computer, until,
+    };
 
     use super::super::Recording;
     use super::record_to;
@@ -98,8 +101,86 @@ mod tests {
                 remote: 3478,
             },
             bytes: 48,
+            header: Some(Header {
+                hop_limit: 128,
+                differentiated_services: 0,
+                congestion: 0,
+                fragmentation: Some(Fragmentation {
+                    is_forbidden: false,
+                    has_zero_identification: false,
+                }),
+            }),
             time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
             ..Datagram::sample(INTERNET_PEER.into())
+        }
+    }
+
+    #[test]
+    fn records_every_field_of_a_real_capture_and_the_analyser_reports_them() {
+        let mut events: Vec<CaptureEvent> = recorded_computer()
+            .expect("the real capture")
+            .into_iter()
+            .map(CaptureEvent::Datagram)
+            .collect();
+        events.insert(
+            2,
+            CaptureEvent::Syn(Syn {
+                local: THIS_COMPUTER.into(),
+                ports: Ports {
+                    local: 6672,
+                    remote: 50_000,
+                },
+                time: SystemTime::UNIX_EPOCH + Duration::new(1_793_999_534, 200_000_000),
+                ..Syn::sample(Ipv4Addr::new(162, 159, 207, 0).into())
+            }),
+        );
+        let recording = Recording::new();
+        let outcome = run_creating(
+            &["record", recording.path(), "--for", "1"],
+            move || {
+                crate::test_support::engine(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(events.clone()),
+                ))
+                .parts()
+            },
+            "",
+            crate::recording::create,
+        );
+        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+        let saved = fs::read_to_string(&recording.file).expect("the recording");
+        for line in [
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 02:00:00:00:00:01 128 0 0 -",
+            "1793999534.145557 received 192.168.1.17:57365 162.159.207.0:3478 60 02:00:00:00:00:02 58 0 0 D",
+            "1793999535.462815 received 192.168.1.17:52594 74.125.250.129:19302 60 02:00:00:00:00:02 51 0 0 Z",
+            "1793999534.200000 syn 192.168.1.17:6672 162.159.207.0:50000 -",
+        ] {
+            assert!(
+                saved.lines().any(|written| written == line),
+                "{line}\n{saved}"
+            );
+        }
+        let analysed = run_without_engine(&["analyse", recording.path()]);
+        assert_eq!((analysed.code, analysed.errors.as_str()), (0, ""));
+        for expected in [
+            "### Peer 1: 162.159.207.0, ",
+            "- Sent hop limits: 128 x 4\n",
+            "- Received hop limits: 58 x 4\n",
+            "- Received Don't Fragment: set x 4\n",
+            "- Received identification: not zero x 4\n",
+            "- TCP SYN to the console: 1, first at 0.062357 s\n",
+            "### Peer 2: 74.125.250.129, ",
+            "- Sent hop limits: 128 x 8\n",
+            "- Received hop limits: 51 x 4, 52 x 4\n",
+            "- Received Don't Fragment: clear x 8\n",
+            "- Received identification: zero x 8\n",
+            "- TCP SYN to the console: none\n",
+        ] {
+            assert!(
+                analysed.output.contains(expected),
+                "{expected}\n{}",
+                analysed.output
+            );
         }
     }
 

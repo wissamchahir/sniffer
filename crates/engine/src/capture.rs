@@ -15,7 +15,7 @@ use crate::block::AddressBlock;
 use crate::datagram::LEFT_OUT_PORTS;
 #[cfg(any(windows, test))]
 use crate::datagram::LinkLayer;
-use crate::datagram::{Datagram, Unread};
+use crate::datagram::{Datagram, Syn, Unread};
 #[cfg(any(windows, test))]
 use crate::libpcap;
 use crate::message::Message;
@@ -23,11 +23,18 @@ use crate::message::Message;
 use crate::service::Cause;
 #[cfg(any(windows, test))]
 use crate::special::Registry;
+#[cfg(any(windows, test))]
+use etherparse::{IpNumber, Ipv6Header};
 
 #[cfg(windows)]
 pub use windows::start;
 
 pub const STATISTICS_INTERVAL: Duration = Duration::from_secs(1);
+
+#[cfg(any(windows, test))]
+const IPV6_NEXT_HEADER_OFFSET: usize = 6;
+#[cfg(any(windows, test))]
+const TCP_FLAGS_OFFSET: usize = 13;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Statistics {
@@ -102,6 +109,7 @@ pub enum CaptureEvent {
     Datagram(Datagram),
     Unread(Unread),
     Arp(Claim),
+    Syn(Syn),
     Statistics(Statistics),
     Idle,
     Ended(CaptureEnd),
@@ -219,11 +227,17 @@ pub(crate) fn filter(network: AddressBlock) -> String {
     let left_out = LEFT_OUT_PORTS
         .map(|port| format!("not port {port}"))
         .join(" and ");
+    let ipv6_flags = Ipv6Header::LEN + TCP_FLAGS_OFFSET;
     format!(
         "(ip and udp and ip[6:2] & 0x1fff = 0 and {left_out} and \
          ((src net {network} and not dst net {network}) or \
          (dst net {network} and not src net {network}))) or \
-         (ip6 and udp and {left_out}) or arp"
+         (ip6 and udp and {left_out}) or \
+         (ip and tcp and ip[6:2] & 0x1fff = 0 and tcp[tcpflags] & (tcp-syn|tcp-ack) = tcp-syn and \
+         dst net {network} and not src net {network}) or \
+         (ip6 and ip6[{IPV6_NEXT_HEADER_OFFSET}] = {} and \
+         ip6[{ipv6_flags}] & (tcp-syn|tcp-ack) = tcp-syn) or arp",
+        IpNumber::TCP.0
     )
 }
 
@@ -246,7 +260,10 @@ fn run(
                 let reading = Datagram::read(bytes, link, network, time, special)
                     .map(CaptureEvent::Datagram)
                     .or_else(|| Unread::of(bytes, link, network).map(CaptureEvent::Unread))
-                    .or_else(|| Claim::of(bytes, link).map(CaptureEvent::Arp));
+                    .or_else(|| Claim::of(bytes, link).map(CaptureEvent::Arp))
+                    .or_else(|| {
+                        Syn::read(bytes, link, network, time, special).map(CaptureEvent::Syn)
+                    });
                 if let Some(reading) = reading
                     && !send(reading)
                 {
@@ -302,10 +319,11 @@ mod tests {
         CONSOLE_V6, PLAYER_V6, datagram_specification, first_piece, fixed, frame_of, ipv6_udp,
         middle_piece, udp,
     };
-    use crate::datagram::{Datagram, Ports, Unread};
+    use crate::datagram::{Datagram, Direction, Fragmentation, Header, Ports, Syn, Unread};
     use crate::libpcap;
     use crate::message::Message;
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
+    use crate::recording::Entry;
     use crate::sizes::Sizes;
     use crate::special::Registry;
     use crate::test_support::{INTERNET_PEER, Scratch};
@@ -772,10 +790,182 @@ mod tests {
                     remote: 3478
                 },
                 bytes: 48,
+                header: Some(Header {
+                    hop_limit: 128,
+                    differentiated_services: 0,
+                    congestion: 0,
+                    fragmentation: Some(Fragmentation {
+                        is_forbidden: false,
+                        has_zero_identification: false,
+                    }),
+                }),
                 time: SystemTime::UNIX_EPOCH + Duration::from_micros(1_793_999_534_137_643),
                 ..Datagram::sample(Ipv4Addr::new(162, 159, 207, 0).into())
             }))
         );
+    }
+
+    fn headers_of(events: &[CaptureEvent], remote: &str, direction: Direction) -> Vec<Header> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                CaptureEvent::Datagram(datagram)
+                    if datagram.remote.to_string() == remote && datagram.direction == direction =>
+                {
+                    datagram.header
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn reads_the_ip_header_fields_of_each_packet_of_the_recorded_computer() {
+        let recording = Recording::write(0);
+        let (events, _) = replay(&mut recording.open());
+        let header = |hop_limit, is_forbidden, has_zero_identification| Header {
+            hop_limit,
+            differentiated_services: 0,
+            congestion: 0,
+            fragmentation: Some(Fragmentation {
+                is_forbidden,
+                has_zero_identification,
+            }),
+        };
+        assert_eq!(
+            headers_of(&events, "162.159.207.0", Direction::Sent),
+            vec![header(128, false, false); 4]
+        );
+        assert_eq!(
+            headers_of(&events, "162.159.207.0", Direction::Received),
+            vec![header(58, true, false); 4]
+        );
+        assert_eq!(
+            headers_of(&events, "74.125.250.129", Direction::Sent),
+            vec![header(128, false, false); 8]
+        );
+        assert_eq!(
+            headers_of(&events, "74.125.250.129", Direction::Received),
+            [
+                vec![header(51, false, true); 4],
+                vec![header(52, false, true); 4]
+            ]
+            .concat()
+        );
+        assert_eq!(
+            headers_of(&events, "1.1.1.1", Direction::Sent),
+            vec![header(128, false, false); 2]
+        );
+        assert_eq!(headers_of(&events, "1.1.1.1", Direction::Received), vec![]);
+    }
+
+    fn tcp_frame(
+        source: [u8; 4],
+        destination: [u8; 4],
+        ports: (u16, u16),
+        flags: impl FnOnce(
+            etherparse::PacketBuilderStep<etherparse::TcpHeader>,
+        ) -> etherparse::PacketBuilderStep<etherparse::TcpHeader>,
+    ) -> Vec<u8> {
+        let mut frame = Vec::new();
+        flags(
+            etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+                .ipv4(source, destination, 64)
+                .tcp(ports.0, ports.1, 1, 64_240),
+        )
+        .write(&mut frame, &[])
+        .expect("the frame is built");
+        frame
+    }
+
+    fn tcp_frame_v6(
+        source: [u8; 16],
+        destination: [u8; 16],
+        flags: impl FnOnce(
+            etherparse::PacketBuilderStep<etherparse::TcpHeader>,
+        ) -> etherparse::PacketBuilderStep<etherparse::TcpHeader>,
+    ) -> Vec<u8> {
+        let mut frame = Vec::new();
+        flags(
+            etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+                .ipv6(source, destination, 64)
+                .tcp(50_000, 6672, 1, 64_240),
+        )
+        .write(&mut frame, &[])
+        .expect("the frame is built");
+        frame
+    }
+
+    fn syns(events: Vec<CaptureEvent>) -> Vec<CaptureEvent> {
+        events
+            .into_iter()
+            .filter(|event| matches!(event, CaptureEvent::Syn(_)))
+            .collect()
+    }
+
+    #[test]
+    fn the_kernel_filter_keeps_a_tcp_syn_to_the_console_as_the_reader_does() {
+        const PEER: [u8; 4] = [162, 159, 207, 0];
+        const CONSOLE: [u8; 4] = [192, 168, 1, 17];
+        let syn = |tcp: etherparse::PacketBuilderStep<etherparse::TcpHeader>| tcp.syn();
+        let frames: Vec<(u32, u32, Vec<u8>)> = [
+            tcp_frame(PEER, CONSOLE, (50_000, 6672), syn),
+            tcp_frame(CONSOLE, PEER, (6672, 50_000), syn),
+            tcp_frame(PEER, CONSOLE, (50_000, 6672), |tcp| tcp.syn().ack(2)),
+            tcp_frame(PEER, CONSOLE, (50_000, 6672), |tcp| tcp.ack(2)),
+            tcp_frame(PEER, CONSOLE, (50_000, 6672), |tcp| tcp),
+            tcp_frame([192, 168, 1, 18], CONSOLE, (50_000, 6672), syn),
+            tcp_frame_v6(PLAYER_V6, CONSOLE_V6, syn),
+            tcp_frame_v6(PLAYER_V6, CONSOLE_V6, |tcp| tcp.syn().ack(2)),
+            tcp_frame_v6(CONSOLE_V6, PLAYER_V6, syn),
+        ]
+        .into_iter()
+        .map(|frame| (1_793_999_534, 0, frame))
+        .collect();
+        let recording = Recording::of(&frames, 0);
+        let read = syns(replay(&mut recording.open()).0);
+        assert_eq!(
+            read.first(),
+            Some(&CaptureEvent::Syn(Syn {
+                remote: Ipv4Addr::from(PEER).into(),
+                local: Ipv4Addr::from(CONSOLE).into(),
+                hardware: Some([2, 0, 0, 0, 0, 1]),
+                local_hardware: Some([2, 0, 0, 0, 0, 2]),
+                ports: Ports {
+                    local: 6672,
+                    remote: 50_000
+                },
+                time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+            }))
+        );
+        assert_eq!(read.len(), 2);
+        let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
+        assert_eq!(syns(replay(&mut capture).0), read);
+        let mut counting =
+            filtered(recording.open(), this_computer()).expect("the filter compiles");
+        let kept = std::iter::from_fn(|| match counting.next_frame() {
+            Next::Frame { .. } => Some(()),
+            Next::Idle | Next::Finished | Next::Failed(_) => None,
+        })
+        .count();
+        assert_eq!(
+            kept, 3,
+            "the kernel keeps every IPv6 SYN, as it keeps every IPv6 datagram, and the reader drops the console's own"
+        );
+    }
+
+    #[test]
+    fn writes_the_packet_lines_the_recording_format_shows() {
+        const FORMAT: &str = include_str!("../../../docs/reference/recording-format.md");
+        let recording = Recording::write(0);
+        let (events, _) = replay(&mut recording.open());
+        for index in [0, 1, 9] {
+            let Some(CaptureEvent::Datagram(datagram)) = events.get(index) else {
+                panic!("a datagram at {index}");
+            };
+            let line = Entry::Datagram(*datagram).to_string();
+            assert!(FORMAT.contains(&line), "{line}");
+        }
     }
 
     #[test]
@@ -1008,13 +1198,16 @@ mod tests {
     }
 
     #[test]
-    fn filters_udp_crossing_the_console_network_and_every_ipv6_udp_without_domain_name_or_time() {
+    fn filters_udp_and_each_tcp_syn_to_the_console_without_domain_name_or_time() {
         assert_eq!(
             filter(AddressBlock::try_from("192.168.137.0/24").expect("a block")),
             "(ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
              ((src net 192.168.137.0/24 and not dst net 192.168.137.0/24) or \
              (dst net 192.168.137.0/24 and not src net 192.168.137.0/24))) or \
-             (ip6 and udp and not port 53 and not port 123) or arp"
+             (ip6 and udp and not port 53 and not port 123) or \
+             (ip and tcp and ip[6:2] & 0x1fff = 0 and tcp[tcpflags] & (tcp-syn|tcp-ack) = tcp-syn and \
+             dst net 192.168.137.0/24 and not src net 192.168.137.0/24) or \
+             (ip6 and ip6[6] = 6 and ip6[53] & (tcp-syn|tcp-ack) = tcp-syn) or arp"
         );
     }
 
@@ -1080,6 +1273,15 @@ mod tests {
                     remote: 3478
                 },
                 bytes: 48,
+                header: Some(Header {
+                    hop_limit: 64,
+                    differentiated_services: 0,
+                    congestion: 0,
+                    fragmentation: Some(Fragmentation {
+                        is_forbidden: true,
+                        has_zero_identification: true,
+                    }),
+                }),
                 time,
                 ..Datagram::sample(INTERNET_PEER.into())
             })]

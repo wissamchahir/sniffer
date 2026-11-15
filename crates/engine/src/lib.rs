@@ -191,6 +191,7 @@ mod tests {
                 "DeviceChoice",
                 "Entry",
                 "Hardware",
+                "HeaderFields",
                 "HexProblem",
                 "HttpsAddress",
                 "InterfaceAddress",

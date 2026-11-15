@@ -46,6 +46,7 @@ fn datagram(host: u32, direction: Direction, millis: u64) -> Datagram {
         local_hardware: None,
         direction,
         bytes: 48,
+        header: None,
         time: SystemTime::UNIX_EPOCH + Duration::from_millis(millis),
     }
 }

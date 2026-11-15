@@ -4,7 +4,7 @@ use crate::adapter::{CaptureAdapter, Choice, Origin};
 use crate::block::AddressBlock;
 use crate::capture::NpcapError;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
-use crate::datagram::{Datagram, Direction, Unread};
+use crate::datagram::{Datagram, Direction, Syn, Unread};
 use crate::message::Message;
 use crate::peers::{Admission, PEER_LIMIT};
 use crate::watching::DeviceChoice;
@@ -463,6 +463,39 @@ fn changes_the_device_without_clearing_the_table() {
     );
     assert_eq!(capturing.peers().count(), 2);
     assert_eq!(capturing.other_devices(), 1);
+}
+
+#[test]
+fn admits_a_syn_only_from_a_peer_of_the_open_run_on_the_chosen_device() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    let console = Ipv4Addr::new(192, 168, 137, 23);
+    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+    let peer = Ipv4Addr::from(PLAYER);
+    let stranger = Ipv4Addr::new(74, 125, 250, 130);
+    let syn = |remote: Ipv4Addr, local_hardware: Option<[u8; 6]>| Syn {
+        local: IpAddr::V4(console),
+        local_hardware,
+        ..Syn::sample(remote.into())
+    };
+    capturing.start();
+    assert!(!capturing.admits_syn(RunNumber(1), &syn(peer, Some(sony))));
+    capturing.captured(
+        RunNumber(1),
+        &from_device_to(peer, console, sony, Direction::Sent),
+    );
+    assert!(capturing.admits_syn(RunNumber(1), &syn(peer, Some(sony))));
+    assert!(capturing.admits_syn(RunNumber(1), &syn(peer, None)));
+    assert!(!capturing.admits_syn(RunNumber(2), &syn(peer, Some(sony))));
+    assert!(!capturing.admits_syn(RunNumber(1), &syn(stranger, Some(sony))));
+    capturing.choose_device(DeviceChoice::Device(sony));
+    assert!(capturing.admits_syn(RunNumber(1), &syn(peer, Some(sony))));
+    assert!(!capturing.admits_syn(RunNumber(1), &syn(peer, Some(random))));
+    assert!(!capturing.admits_syn(RunNumber(1), &syn(peer, None)));
+    assert_eq!(capturing.other_devices(), 0);
+    assert!(capturing.can_tell_devices_apart());
+    capturing.stop();
+    assert!(!capturing.admits_syn(RunNumber(1), &syn(peer, Some(sony))));
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::str::FromStr;
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::arp::{self, Claim};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
-use crate::datagram::{Datagram, Unread};
+use crate::datagram::{Datagram, Syn, Unread};
 use crate::devices::Devices;
 use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
@@ -890,8 +890,14 @@ impl Capturing {
                 *statistics = Some(*latest);
                 None
             }
-            CaptureEvent::Idle | CaptureEvent::Ended(_) => None,
+            CaptureEvent::Syn(_) | CaptureEvent::Idle | CaptureEvent::Ended(_) => None,
         }
+    }
+
+    pub(crate) fn admits_syn(&self, number: RunNumber, syn: &Syn) -> bool {
+        matches!(&self.state, CaptureState::Capturing { run, .. } if run.number == number)
+            && self.device_choice.admit_hardware(syn.local_hardware) == DeviceMatch::Counted
+            && self.roster.peers().get(syn.remote).is_some()
     }
 
     pub(crate) fn end(

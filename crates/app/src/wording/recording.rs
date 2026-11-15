@@ -166,8 +166,8 @@ mod tests {
                 "This file isn't a Sniffer recording.",
             ),
             (
-                ReadError::Newer { found: 4, known: 3 },
-                "This recording is in version 4, and this Sniffer reads up to version 3.",
+                ReadError::Newer { found: 5, known: 4 },
+                "This recording is in version 5, and this Sniffer reads up to version 4.",
             ),
             (
                 ReadError::Unreadable { line: 5 },

@@ -130,6 +130,16 @@ fn tcp(source: [u8; 4], destination: [u8; 4], ports: (u16, u16)) -> Vec<u8> {
     finish(frame, written)
 }
 
+fn tcp_syn(source: [u8; 4], destination: [u8; 4], ports: (u16, u16)) -> Vec<u8> {
+    let mut frame = Vec::new();
+    let written = PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+        .ipv4(source, destination, 64)
+        .tcp(ports.0, ports.1, 1, 64_240)
+        .syn()
+        .write(&mut frame, &[]);
+    finish(frame, written)
+}
+
 fn fragment(whole: &[u8], offset_in_eight_bytes: u16, has_more: bool, kept: usize) -> Vec<u8> {
     let ip_bytes = IP_HEADER_BYTES + kept;
     let mut frame = match whole.get(..ETHERNET_BYTES + ip_bytes) {
@@ -225,6 +235,7 @@ fn datagram_seeds() -> Vec<(&'static str, Vec<u8>)> {
         ("ipv4_middle_fragment", fragment(&whole, 185, true, 1480)),
         ("ipv4_last_fragment", fragment(&whole, 370, false, 48)),
         ("ipv4_tcp", tcp(CONSOLE, PLAYER, (50_000, 443))),
+        ("ipv4_tcp_syn", tcp_syn(PLAYER, CONSOLE, (50_000, 6672))),
         (
             "ipv6_udp_from_console",
             ethernet_ipv6_udp(CONSOLE_V6, PLAYER_V6, (50_000, 6672), 10),
@@ -438,12 +449,16 @@ fn recording_seeds() -> Vec<(&'static str, Vec<u8>)> {
             b"sniffer-recording 3\n1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -\n".to_vec(),
         ),
         (
+            "version_four",
+            b"sniffer-recording 4\n1793999534.145557 received 192.168.1.17:57365 162.159.207.0:3478 60 02:00:00:00:00:02 58 0 0 D\n1793999534.200000 syn 192.168.1.17:6672 162.159.207.0:50000 02:00:00:00:00:02\n".to_vec(),
+        ),
+        (
             "entries",
             b"sniffer-recording 2\n1793999534.000000 started 1 this-pc 192.168.1.0/24 {D2C4A6E8}\n1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -\r\n1793999540.512000 note friend left\n".to_vec(),
         ),
         (
             "newer",
-            b"sniffer-recording 4\n1793999600.000000 ended\n".to_vec(),
+            b"sniffer-recording 5\n1793999600.000000 ended\n".to_vec(),
         ),
         ("not_a_recording", Vec::new()),
         (

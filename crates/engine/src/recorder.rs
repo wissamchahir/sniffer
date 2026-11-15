@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use crate::capture::{STATISTICS_INTERVAL, Statistics};
 use crate::capturing::{self, CaptureService, Capturing, Feed, Run, RunNumber, Subscription};
+use crate::datagram::Syn;
 use crate::message::Message;
 use crate::recording::{Entry, Note, RunStatistics, first_line};
 use crate::service::{
@@ -46,6 +47,7 @@ impl Written {
             Entry::Started { .. }
             | Entry::Resumed { .. }
             | Entry::Paused { .. }
+            | Entry::Syn(_)
             | Entry::Statistics { .. }
             | Entry::Ended { .. } => {}
         }
@@ -75,7 +77,10 @@ pub enum Command {
     Unread(io::Error),
 }
 
-pub type Event = Feed;
+pub enum Event {
+    Feed(Feed),
+    Syn(Syn),
+}
 
 struct Output {
     path: PathBuf,
@@ -307,7 +312,9 @@ impl Recorder {
     ) -> Self {
         is_joined.store(
             capture.has_subscribed(Subscription::Feed(
-                mailbox.sink_reserving_room(std::convert::identity, Feed::is_run_letter),
+                mailbox.sink_reserving_room(Event::Feed, Feed::is_run_letter),
+            )) && capture.has_subscribed(Subscription::Syns(
+                mailbox.sink_reserving_room(Event::Syn, |_: &Syn| false),
             )),
             Ordering::Release,
         );
@@ -422,7 +429,37 @@ impl Service for Recorder {
         }
     }
 
-    fn event(&mut self, feed: Feed, now: Moment) {
+    fn event(&mut self, event: Event, now: Moment) {
+        match event {
+            Event::Feed(feed) => self.hear(feed, now),
+            Event::Syn(syn) => {
+                let entry = Entry::Syn(syn);
+                if self.write(&entry) {
+                    self.written.count(&entry);
+                }
+            }
+        }
+    }
+
+    fn due(&self, _now: Moment) -> Option<Instant> {
+        self.next_save
+    }
+
+    fn wake(&mut self, now: Moment) {
+        self.statistics(now);
+        self.flush();
+        self.next_save = now.instant.checked_add(STATISTICS_INTERVAL);
+    }
+
+    fn end(&mut self, now: Moment) {
+        self.statistics(now);
+        self.write(&Entry::Ended { time: now.wall });
+        self.flush();
+    }
+}
+
+impl Recorder {
+    fn hear(&mut self, feed: Feed, now: Moment) {
         let time = now.wall;
         let should_publish = matches!(feed, Feed::Closed(_));
         let entry = match feed {
@@ -465,22 +502,6 @@ impl Service for Recorder {
             self.publish();
         }
     }
-
-    fn due(&self, _now: Moment) -> Option<Instant> {
-        self.next_save
-    }
-
-    fn wake(&mut self, now: Moment) {
-        self.statistics(now);
-        self.flush();
-        self.next_save = now.instant.checked_add(STATISTICS_INTERVAL);
-    }
-
-    fn end(&mut self, now: Moment) {
-        self.statistics(now);
-        self.write(&Entry::Ended { time: now.wall });
-        self.flush();
-    }
 }
 
 #[cfg(test)]
@@ -495,8 +516,8 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{
-        Output, Progress, Recorder, Recording, RecordingError, RecordingFailure, Written, attach,
-        attach_on,
+        Event, Output, Progress, Recorder, Recording, RecordingError, RecordingFailure, Written,
+        attach, attach_on,
     };
     use crate::adapter::{CaptureAdapter, Origin};
     use crate::block::AddressBlock;
@@ -504,7 +525,7 @@ mod tests {
     use crate::capturing::{
         CaptureService, CaptureState, Capturing, Closing, Feed, Run, RunNumber,
     };
-    use crate::datagram::{Datagram, Ports};
+    use crate::datagram::{Datagram, Ports, Syn};
     use crate::message::Message;
     use crate::recording::{Entry, RunStatistics, Runs, entries, first_line};
     use crate::service::{
@@ -671,6 +692,17 @@ mod tests {
         }
     }
 
+    fn syn(remote: Ipv4Addr) -> Syn {
+        Syn {
+            ports: Ports {
+                local: 6672,
+                remote: 50_000,
+            },
+            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_535),
+            ..Syn::sample(remote.into())
+        }
+    }
+
     fn ipv6_datagram() -> Datagram {
         Datagram {
             local: "fd00::17"
@@ -764,6 +796,7 @@ mod tests {
                 Entry::Paused { .. } => "paused",
                 Entry::Closed { .. } => "closed",
                 Entry::Datagram(_) => "datagram",
+                Entry::Syn(_) => "syn",
                 Entry::Note { .. } => "note",
                 Entry::Statistics { .. } => "statistics",
                 Entry::Ended { .. } => "ended",
@@ -798,6 +831,30 @@ mod tests {
                 ][..]
             )
         );
+    }
+
+    #[test]
+    fn records_a_syn_from_a_peer_the_console_sent_to_and_no_other() {
+        let peer = Ipv4Addr::new(162, 159, 207, 0);
+        let computer = delivering(vec![
+            CaptureEvent::Syn(syn(peer)),
+            CaptureEvent::Datagram(datagram(48)),
+            CaptureEvent::Syn(syn(peer)),
+            CaptureEvent::Syn(syn(Ipv4Addr::new(74, 125, 250, 130))),
+        ]);
+        let clock = ManualClock::default();
+        let sniffer = engine_on(&computer, &clock);
+        let file = File::default();
+        let recording = recording(&sniffer, &file);
+        assert!(has_started(&sniffer));
+        assert_eq!(saved(&sniffer, &recording, &clock, 1).datagrams, 1);
+        assert_eq!(recording.finish().map(|progress| progress.datagrams), Ok(1));
+        let saved = file.entries();
+        assert_eq!(
+            kinds(&saved),
+            ["started", "datagram", "syn", "closed", "ended"]
+        );
+        assert_eq!(saved.get(2), Some(&Entry::Syn(syn(peer))));
     }
 
     #[test]
@@ -1097,7 +1154,7 @@ mod tests {
             is_joined: Arc::new(AtomicBool::new(true)),
         };
         recorder.begin(now);
-        recorder.event(Feed::Started(run(1)), now);
+        recorder.event(Event::Feed(Feed::Started(run(1))), now);
         recorder.record_statistics(
             now,
             Some(RunStatistics {
@@ -1106,13 +1163,13 @@ mod tests {
             }),
         );
         recorder.event(
-            Feed::Paused(Closing {
+            Event::Feed(Feed::Paused(Closing {
                 run: RunNumber::of(1),
                 statistics: Some(first),
-            }),
+            })),
             now,
         );
-        recorder.event(Feed::Resumed(run(2)), now);
+        recorder.event(Event::Feed(Feed::Resumed(run(2))), now);
         recorder.record_statistics(
             now,
             Some(RunStatistics {
