@@ -14,13 +14,13 @@ impl Lists {
 
     #[must_use]
     pub fn sourced_maker(&self, hardware: [u8; 6]) -> Option<Sourced<String>> {
-        let [first, second, third, ..] = hardware;
+        let [first, ..] = hardware;
         if first & (LOCALLY_ADMINISTERED | MULTICAST) != 0 {
             return None;
         }
         let (maker, _, shelved) = self.found(|index| {
             index
-                .maker([first, second, third])
+                .maker(hardware)
                 .filter(|maker| {
                     !NOT_MAKERS
                         .iter()
@@ -44,6 +44,9 @@ mod tests {
     use crate::test_support::NOW;
     use crate::test_support::fixtures::CLOUDFLARE_ONE_NETWORK;
 
+    const IEEE_BLOCK: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,C85CE2,IEEE Registration Authority,445 Hoes Lane Piscataway NJ US 08554 \r\n";
+    const MEDIUM: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-M,C85CE27,SYNERGY SYSTEMS AND SOLUTIONS,\"A1526, GREEN FIELDS COLONY Faridabad HARYANA IN 121001 \"\r\n";
+    const SMALL: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-S,8C1F64AFA,\"DATA ELECTRONIC DEVICES, INC\",32 NORTHWESTERN DR SALEM NH US 03079 \r\n";
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\nMA-L,B84C87,IEEE Registration Authority,Piscataway\r\nMA-L,E4F14C,Private,\r\nMA-L,02608C,3COM,\r\nMA-L,111111,Private,\r\nMA-L,202020,ieee registration authority,Piscataway\r\nMA-L,303030,PRIVATE,\r\n";
 
     #[test]
@@ -83,5 +86,63 @@ mod tests {
         ] {
             assert_eq!(lists.maker(unmade), None, "{unmade:02x?}");
         }
+    }
+
+    #[test]
+    fn names_the_maker_of_a_medium_assignment_inside_an_ieee_block() {
+        let hardware = [0xc8, 0x5c, 0xe2, 0x7a, 0xbc, 0xde];
+        let lists = holding_at(
+            &[("ieee-oui", IEEE_BLOCK)],
+            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
+        );
+        assert_eq!(lists.maker(hardware), None);
+        let lists = holding_at(
+            &[("ieee-oui", IEEE_BLOCK), ("ieee-mam", MEDIUM)],
+            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
+        );
+        assert_eq!(
+            lists.maker(hardware).as_deref(),
+            Some("SYNERGY SYSTEMS AND SOLUTIONS")
+        );
+        assert_eq!(lists.maker([0xc8, 0x5c, 0xe2, 0x8a, 0xbc, 0xde]), None);
+        assert_eq!(
+            lists.sourced_maker(hardware).map(|maker| maker.source),
+            Some(Source::list(
+                crate::lists::catalogue::CATALOGUE
+                    .iter()
+                    .find(|entry| entry.key == "ieee-mam")
+                    .expect("the MA-M entry"),
+                UNIX_EPOCH + Duration::from_secs(NOW),
+            ))
+        );
+    }
+
+    #[test]
+    fn names_the_maker_of_a_small_assignment_inside_an_ieee_block() {
+        let ieee_block = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,8C1F64,IEEE Registration Authority,445 Hoes Lane Piscataway NJ US 08554 \r\n";
+        let hardware = [0x8c, 0x1f, 0x64, 0xaf, 0xa1, 0x23];
+        let lists = holding_at(
+            &[("ieee-oui", ieee_block), ("ieee-mas", SMALL)],
+            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
+        );
+        assert_eq!(
+            lists.maker(hardware).as_deref(),
+            Some("DATA ELECTRONIC DEVICES, INC")
+        );
+        assert_eq!(lists.maker([0x8c, 0x1f, 0x64, 0xaf, 0xb1, 0x23]), None);
+    }
+
+    #[test]
+    fn names_the_maker_of_an_individual_address_block_inside_an_ieee_block() {
+        let ieee_block = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,40D855,IEEE Registration Authority,445 Hoes Lane Piscataway NJ US 08554 \r\n";
+        let individual = b"Registry,Assignment,Organization Name,Organization Address\r\nIAB,40D8550D7,Avant Technologies,Road 156 Caguas West Ind. Park Caguas  PR 00726 \r\n";
+        let lists = holding_at(
+            &[("ieee-oui", ieee_block), ("ieee-iab", individual)],
+            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
+        );
+        assert_eq!(
+            lists.maker([0x40, 0xd8, 0x55, 0x0d, 0x71, 0x23]).as_deref(),
+            Some("Avant Technologies")
+        );
     }
 }

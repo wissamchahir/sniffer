@@ -1,4 +1,5 @@
 use super::formats::{AddressFormat, After};
+use super::index::AssignmentSize;
 use crate::json::Part::{Any, Each, Key};
 use crate::lookups::Family;
 
@@ -35,7 +36,7 @@ pub(crate) enum ListKind {
     Categories,
     HostingNetworks,
     Shares,
-    Makers,
+    Makers { size: AssignmentSize },
     Special { family: Family },
     Countries,
     Networks,
@@ -1038,9 +1039,62 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         }),
     },
     CatalogueEntry {
+        key: "ieee-mas",
+        owner: "IEEE",
+        kind: ListKind::Makers {
+            size: AssignmentSize::Small,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://standards-oui.ieee.org/oui36/oui36.csv",
+            expected: Expected {
+                measured: Bytes::of(676_450),
+                conditional: Unconditional,
+            },
+        }),
+        is_built_in: false,
+        every: MONTHLY,
+        credit: None,
+    },
+    CatalogueEntry {
+        key: "ieee-iab",
+        owner: "IEEE",
+        kind: ListKind::Makers {
+            size: AssignmentSize::Small,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://standards-oui.ieee.org/iab/iab.csv",
+            expected: Expected {
+                measured: Bytes::of(381_117),
+                conditional: Unconditional,
+            },
+        }),
+        is_built_in: false,
+        every: MONTHLY,
+        credit: None,
+    },
+    CatalogueEntry {
+        key: "ieee-mam",
+        owner: "IEEE",
+        kind: ListKind::Makers {
+            size: AssignmentSize::Medium,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://standards-oui.ieee.org/oui28/mam.csv",
+            expected: Expected {
+                measured: Bytes::of(764_159),
+                conditional: Unconditional,
+            },
+        }),
+        is_built_in: false,
+        every: MONTHLY,
+        credit: None,
+    },
+    CatalogueEntry {
         key: "ieee-oui",
         owner: "IEEE",
-        kind: ListKind::Makers,
+        kind: ListKind::Makers {
+            size: AssignmentSize::Large,
+        },
         source: ListSource::Feed(Remote {
             address: "https://standards-oui.ieee.org/oui/oui.csv",
             expected: Expected {
@@ -1510,6 +1564,22 @@ pub(crate) mod tests {
                 "{row}"
             );
         }
+    }
+
+    #[test]
+    fn asks_the_registry_with_the_longest_assignment_first() {
+        let sizes: Vec<u32> = CATALOGUE
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                ListKind::Makers { size } => Some(size.bits()),
+                _ => None,
+            })
+            .collect();
+        assert!(sizes.len() > 1);
+        assert!(
+            sizes.is_sorted_by(|first, second| first >= second),
+            "{sizes:?}"
+        );
     }
 
     #[test]

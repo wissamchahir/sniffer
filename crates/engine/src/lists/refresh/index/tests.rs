@@ -6,6 +6,7 @@ use crate::cache::FileName;
 use crate::lists::catalogue::ListKind;
 use crate::lists::failure::{Failure, SavedFailure};
 use crate::lists::formats::ParseError;
+use crate::lists::index::AssignmentSize;
 use crate::location::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
 use crate::test_support::fixtures::{
@@ -130,7 +131,9 @@ fn opens_each_kind_of_database_and_refuses_another_kind() {
         ),
         (ListKind::Shares, b"AS,% of Country\nAS1,0.50\n".as_slice()),
         (
-            ListKind::Makers,
+            ListKind::Makers {
+                size: AssignmentSize::Large,
+            },
             b"Registry,Assignment,Organization Name\nMA-L,286FB9,Nokia\n".as_slice(),
         ),
     ] {

@@ -93,6 +93,8 @@ Sniffer also matches networks registered to hosting companies, through these lis
 | brianhama | [Hosting networks](https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv) | Every 7 days, Sniffer's choice |
 
 The ipverse file is about 70 MB, so it is one of the lists a capture holds back, and Sniffer keeps only its hosting, ISP and education networks.
+brianhama's list is stale, since its last commit on [GitHub](https://github.com/brianhama/bad-asn-list/commits/master) is from 2026-04-12, read on 2026-11-15.
+It also lists mobile carriers as hosting, among them AS29465, held by MTN NIGERIA Communication limited in [RIPE's record](https://rdap.db.ripe.net/autnum/29465), and AS36873, held by Airtel Networks Limited in [AFRINIC's record](https://rdap.afrinic.net/rdap/autnum/36873).
 The Azure link is a download page, and Sniffer takes the dated file named in it, which the page says "is updated weekly".
 Oracle's [page on its address ranges](https://docs.oracle.com/en-us/iaas/Content/General/Concepts/addressranges.htm) says "We recommend that you poll the published file at least weekly."
 Cloudflare's address list is the one its [API reference](https://developers.cloudflare.com/api/resources/ips/methods/list/) gives, with its IPv4 and IPv6 ranges in one file.
@@ -121,12 +123,16 @@ On 2026-11-15, 8,521 of the feed's 13,103 rows sat in prefixes Cloudflare's AS13
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
 | ipverse | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json), the networks it lists as `education_research` | Every 7 days, Sniffer's choice |
 
+Sniffer also matches the research networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
+
 ### ISP
 
 | Owner   | Source                                                                                                                 | Refreshed                      |
 | ------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
 | APNIC   | [Users per network](https://stats.labs.apnic.net/aspop/?f=c)                                                           | Every 7 days, Sniffer's choice |
 | ipverse | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json), for networks APNIC doesn't list | Every 7 days, Sniffer's choice |
+
+Sniffer also matches the ISP networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 
 ## For peer details
 
@@ -177,11 +183,18 @@ For 104.28.88.130, City Lite says Algiers in Algeria while Cloudflare's geofeed 
 
 ### Device maker
 
-| Owner | Source                                                     | Refreshed                       |
-| ----- | ---------------------------------------------------------- | ------------------------------- |
-| IEEE  | [OUI registry](https://standards-oui.ieee.org/oui/oui.csv) | Every 30 days, Sniffer's choice |
+| Owner | Source                                                          | Refreshed                       |
+| ----- | --------------------------------------------------------------- | ------------------------------- |
+| IEEE  | [MA-S registry](https://standards-oui.ieee.org/oui36/oui36.csv) | Every 30 days, Sniffer's choice |
+| IEEE  | [IAB registry](https://standards-oui.ieee.org/iab/iab.csv)      | Every 30 days, Sniffer's choice |
+| IEEE  | [MA-M registry](https://standards-oui.ieee.org/oui28/mam.csv)   | Every 30 days, Sniffer's choice |
+| IEEE  | [OUI registry](https://standards-oui.ieee.org/oui/oui.csv)      | Every 30 days, Sniffer's choice |
 
 `sniffer watch` names the maker of each device on the PC's side above the peer table, since only a frame that never crossed a router carries a device's hardware address.
+The OUI registry gives the maker of a hardware address's first 24 bits, the MA-M registry of its first 28 bits, and the MA-S and IAB registries of its first 36 bits.
+On 2026-11-15, 6,560 of the 6,688 MA-M blocks, all 7,281 MA-S blocks and all 4,575 IAB blocks sat in OUI blocks named "IEEE Registration Authority", by Sniffer's own count, so those devices had no maker before.
+Sniffer asks the registry with the longest assignment first, and never shows "IEEE Registration Authority" or "Private" as a maker.
+The maintainer gave Sniffer permission to use these registries on 2026-11-15.
 
 ### Organization, address block and abuse contact
 

@@ -1,8 +1,8 @@
 use super::super::csv::{Rows, is_blank};
-use super::super::index::Makers;
+use super::super::index::{AssignmentSize, Makers};
 use super::ParseError;
 
-pub(crate) fn makers(download: &[u8]) -> Result<Makers, ParseError> {
+pub(crate) fn makers(download: &[u8], size: AssignmentSize) -> Result<Makers, ParseError> {
     let mut rows = Rows::new(download);
     let mut fields = Vec::new();
     rows.next_into(&mut fields);
@@ -18,7 +18,7 @@ pub(crate) fn makers(download: &[u8]) -> Result<Makers, ParseError> {
         let row = fields
             .get(assignment)
             .and_then(|digits| std::str::from_utf8(digits).ok())
-            .and_then(prefix)
+            .and_then(|digits| prefix(digits, size))
             .zip(
                 fields
                     .get(organization)
@@ -27,13 +27,13 @@ pub(crate) fn makers(download: &[u8]) -> Result<Makers, ParseError> {
             .ok_or(ParseError::NoAssignment { line })?;
         kept.push(row);
     }
-    Ok(Makers::keeping_the_first(kept))
+    Ok(Makers::keeping_the_first(size, kept))
 }
 
-fn prefix(digits: &str) -> Option<[u8; 3]> {
-    if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+fn prefix(digits: &str, size: AssignmentSize) -> Option<u64> {
+    let bits = u32::try_from(digits.len()).ok()?.saturating_mul(4);
+    if bits != size.bits() || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
-    let [_, first, second, third] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
-    Some([first, second, third])
+    u64::from_str_radix(digits, 16).ok()
 }

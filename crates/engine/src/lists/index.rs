@@ -109,7 +109,49 @@ pub(crate) struct Table<K, V> {
 pub(crate) type Categories = Table<AsNumber, Category>;
 pub(crate) type Networks = Table<AsNumber, ()>;
 pub(crate) type Shares = Table<AsNumber, Share>;
-pub(crate) type Makers = Table<[u8; 3], Box<str>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssignmentSize {
+    Large,
+    Medium,
+    Small,
+}
+
+impl AssignmentSize {
+    pub(crate) const fn bits(self) -> u32 {
+        match self {
+            Self::Large => 24,
+            Self::Medium => 28,
+            Self::Small => 36,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Makers {
+    size: AssignmentSize,
+    table: Table<u64, Box<str>>,
+}
+
+impl Makers {
+    pub(crate) fn keeping_the_first(size: AssignmentSize, rows: Vec<(u64, Box<str>)>) -> Self {
+        Self {
+            size,
+            table: Table::keeping_the_first(rows),
+        }
+    }
+
+    pub(crate) fn of(&self, hardware: [u8; 6]) -> Option<&str> {
+        let [first, second, third, fourth, fifth, sixth] = hardware;
+        let whole = u64::from_be_bytes([0, 0, first, second, third, fourth, fifth, sixth]);
+        let assignment = whole.checked_shr(48_u32.saturating_sub(self.size.bits()))?;
+        self.table.of(&assignment).map(|maker| &**maker)
+    }
+
+    pub(crate) fn records(&self) -> usize {
+        self.table.records()
+    }
+}
 
 impl<K: Ord, V> Table<K, V> {
     pub(crate) fn keeping_the_first(mut rows: Vec<(K, V)>) -> Self {
@@ -164,7 +206,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Blocks, Categories, Category, Makers, Networks, Share, Shares};
+    use super::{AssignmentSize, Blocks, Categories, Category, Makers, Networks, Share, Shares};
     use crate::block::{AddressBlock, IpRange};
     use crate::location::AsNumber;
 
@@ -231,16 +273,19 @@ mod tests {
         assert_eq!(shares.of(&AsNumber(24_940)).copied(), Some(Share::of(146)));
         assert_eq!(shares.of(&AsNumber(55_836)).copied(), Some(Share::of(4856)));
         assert_eq!(shares.of(&AsNumber(1)).copied(), None);
-        let makers = Makers::keeping_the_first(vec![
-            ([0xE8, 0x0A, 0xB9], "Cisco Systems, Inc".into()),
-            ([0x28, 0x6F, 0xB9], "Nokia Shanghai Bell Co., Ltd.".into()),
-        ]);
+        let makers = Makers::keeping_the_first(
+            AssignmentSize::Large,
+            vec![
+                (0xE8_0AB9, "Cisco Systems, Inc".into()),
+                (0x28_6FB9, "Nokia Shanghai Bell Co., Ltd.".into()),
+            ],
+        );
         assert_eq!(makers.records(), 2);
         assert_eq!(
-            makers.of(&[0x28, 0x6F, 0xB9]).map(|maker| &**maker),
+            makers.of([0x28, 0x6F, 0xB9, 0x12, 0x34, 0x56]),
             Some("Nokia Shanghai Bell Co., Ltd.")
         );
-        assert_eq!(makers.of(&[0x28, 0x6F, 0xBA]), None);
+        assert_eq!(makers.of([0x28, 0x6F, 0xBA, 0, 0, 0]), None);
     }
 
     #[test]
@@ -274,14 +319,17 @@ mod tests {
         assert_eq!(shares.records(), 2);
         assert_eq!(shares.of(&AsNumber(7)).copied(), Some(Share::of(9)));
         assert_eq!(shares.of(&AsNumber(8)).copied(), Some(Share::of(30)));
-        let makers = Makers::keeping_the_first(vec![
-            ([1, 2, 3], "First".into()),
-            ([1, 2, 3], "Second".into()),
-            ([4, 5, 6], "Third".into()),
-        ]);
+        let makers = Makers::keeping_the_first(
+            AssignmentSize::Large,
+            vec![
+                (0x01_0203, "First".into()),
+                (0x01_0203, "Second".into()),
+                (0x04_0506, "Third".into()),
+            ],
+        );
         assert_eq!(makers.records(), 2);
-        assert_eq!(makers.of(&[1, 2, 3]).map(|maker| &**maker), Some("First"));
-        assert_eq!(makers.of(&[4, 5, 6]).map(|maker| &**maker), Some("Third"));
+        assert_eq!(makers.of([1, 2, 3, 0, 0, 0]), Some("First"));
+        assert_eq!(makers.of([4, 5, 6, 0, 0, 0]), Some("Third"));
     }
 
     #[test]

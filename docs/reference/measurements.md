@@ -141,6 +141,9 @@ DB-IP City Lite's unpacked size was measured by unpacking its download.
 | origin-asn checksum      | 82             |
 | dbip-city-lite           | 60,125,343     |
 | dbip-city-lite unpacked  | 126,873,350    |
+| ieee-mas                 | 676,450        |
+| ieee-iab                 | 381,117        |
+| ieee-mam                 | 764,159        |
 | ieee-oui                 | 3,875,121      |
 
 ## Lookups
