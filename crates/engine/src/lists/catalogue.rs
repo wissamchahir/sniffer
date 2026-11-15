@@ -1,4 +1,5 @@
 use super::formats::{AddressFormat, After};
+use super::index::AssignmentSize;
 use crate::json::Part::{Any, Each, Key};
 use crate::lookups::Family;
 
@@ -35,7 +36,7 @@ pub(crate) enum ListKind {
     Categories,
     HostingNetworks,
     Shares,
-    Makers,
+    Makers { size: AssignmentSize },
     Special { family: Family },
     Countries,
     Networks,
@@ -447,6 +448,57 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         credit: None,
     },
     CatalogueEntry {
+        key: "airvpn",
+        owner: "AirVPN",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Json {
+                paths: &[
+                    &[Key("servers"), Each, Key("ip_v4_in1")],
+                    &[Key("servers"), Each, Key("ip_v4_in2")],
+                    &[Key("servers"), Each, Key("ip_v4_in3")],
+                    &[Key("servers"), Each, Key("ip_v4_in4")],
+                    &[Key("servers"), Each, Key("ip_v6_in1")],
+                    &[Key("servers"), Each, Key("ip_v6_in2")],
+                    &[Key("servers"), Each, Key("ip_v6_in3")],
+                    &[Key("servers"), Each, Key("ip_v6_in4")],
+                ],
+                after: After::Nothing,
+            },
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://airvpn.org/api/status/",
+            expected: Expected {
+                measured: Bytes::of(215_061),
+                conditional: Unconditional,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: None,
+    },
+    CatalogueEntry {
+        key: "ovpn",
+        owner: "OVPN",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Json {
+                paths: &[&[Key("datacenters"), Each, Key("servers"), Each, Key("ip")]],
+                after: After::Nothing,
+            },
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://www.ovpn.com/v2/api/client/entry",
+            expected: Expected {
+                measured: Bytes::of(36_210),
+                conditional: Unconditional,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: None,
+    },
+    CatalogueEntry {
         key: "expressvpn",
         owner: "ExpressVPN",
         kind: ListKind::Addresses {
@@ -627,6 +679,24 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         credit: None,
     },
     CatalogueEntry {
+        key: "google-fi-vpn",
+        owner: "Google",
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Geofeed,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://www.gstatic.com/fi/bridge/ipgeofeed.txt",
+            expected: Expected {
+                measured: Bytes::of(981),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: None,
+    },
+    CatalogueEntry {
         key: "aws",
         owner: "AWS",
         kind: ListKind::Addresses {
@@ -794,30 +864,18 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         owner: "Cloudflare",
         kind: ListKind::Addresses {
             role: Hosting,
-            format: AddressFormat::Lines,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://www.cloudflare.com/ips-v4",
-            expected: Expected {
-                measured: Bytes::of(230),
-                conditional: Unconditional,
+            format: AddressFormat::Json {
+                paths: &[
+                    &[Key("result"), Key("ipv4_cidrs"), Each],
+                    &[Key("result"), Key("ipv6_cidrs"), Each],
+                ],
+                after: After::Nothing,
             },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: None,
-    },
-    CatalogueEntry {
-        key: "cloudflare-v6",
-        owner: "Cloudflare",
-        kind: ListKind::Addresses {
-            role: Hosting,
-            format: AddressFormat::Lines,
         },
         source: ListSource::Feed(Remote {
-            address: "https://www.cloudflare.com/ips-v6",
+            address: "https://api.cloudflare.com/client/v4/ips",
             expected: Expected {
-                measured: Bytes::of(104),
+                measured: Bytes::of(505),
                 conditional: Unconditional,
             },
         }),
@@ -981,9 +1039,62 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         }),
     },
     CatalogueEntry {
+        key: "ieee-mas",
+        owner: "IEEE",
+        kind: ListKind::Makers {
+            size: AssignmentSize::Small,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://standards-oui.ieee.org/oui36/oui36.csv",
+            expected: Expected {
+                measured: Bytes::of(676_450),
+                conditional: Unconditional,
+            },
+        }),
+        is_built_in: false,
+        every: MONTHLY,
+        credit: None,
+    },
+    CatalogueEntry {
+        key: "ieee-iab",
+        owner: "IEEE",
+        kind: ListKind::Makers {
+            size: AssignmentSize::Small,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://standards-oui.ieee.org/iab/iab.csv",
+            expected: Expected {
+                measured: Bytes::of(381_117),
+                conditional: Unconditional,
+            },
+        }),
+        is_built_in: false,
+        every: MONTHLY,
+        credit: None,
+    },
+    CatalogueEntry {
+        key: "ieee-mam",
+        owner: "IEEE",
+        kind: ListKind::Makers {
+            size: AssignmentSize::Medium,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://standards-oui.ieee.org/oui28/mam.csv",
+            expected: Expected {
+                measured: Bytes::of(764_159),
+                conditional: Unconditional,
+            },
+        }),
+        is_built_in: false,
+        every: MONTHLY,
+        credit: None,
+    },
+    CatalogueEntry {
         key: "ieee-oui",
         owner: "IEEE",
-        kind: ListKind::Makers,
+        kind: ListKind::Makers {
+            size: AssignmentSize::Large,
+        },
         source: ListSource::Feed(Remote {
             address: "https://standards-oui.ieee.org/oui/oui.csv",
             expected: Expected {
@@ -1055,6 +1166,16 @@ pub(crate) mod tests {
             "198.44.138.21",
         ),
         (
+            "airvpn",
+            r#"{"deprecated_warning":"'ip_entry' and 'ip_entry_alt' are deprecated. Use 'ip_v4_in1' and 'ip_v4_in2' instead.","servers":[{"public_name":"Achernar","country_code":"ch","ip_v4_in1":"185.156.175.170","ip_v4_in2":"185.156.175.172","ip_v4_in3":"185.156.175.173","ip_v4_in4":"185.156.175.174","ip_v6_in1":"2001:ac8:28:8:c4d0:d13a:3b31:4d","ip_v6_in2":"2001:ac8:28:8:55b7:bd13:3330:e8ed","ip_v6_in3":"2001:ac8:28:8:a59c:62d3:7664:de71","ip_v6_in4":"2001:ac8:28:8:e160:155f:6fdd:e281","health":"ok"}]}"#,
+            "185.156.175.174",
+        ),
+        (
+            "ovpn",
+            r#"{"success":true,"datacenters":[{"slug":"vienna","city":"Vienna","country":"AT","ping_address":"37.120.212.227","servers":[{"ip":"37.120.212.227","ptr":"vpn44.prd.vienna.ovpn.com","name":"VPN44 - Vienna","online":true}]}]}"#,
+            "37.120.212.227",
+        ),
+        (
             "expressvpn",
             r#"{"version":2,"timestamp":1793528432,"servers":[{"vpn":"openvpn","country":"Albania","hostname":"albania-ca-version-2.expressnetw.com","udp":true,"ips":["31.171.152.205","31.171.153.179"]}]}"#,
             "31.171.153.179",
@@ -1105,6 +1226,11 @@ pub(crate) mod tests {
             "136.23.48.1",
         ),
         (
+            "google-fi-vpn",
+            "# Google Fi VPN Geofeed. Last updated: 2026-06-18T17:39:37.\n# Self-published Geofeed as defined in RFC 8805.\n192.104.160.0/26,US,US-WA,,\n2605:ef80:4000::/48,US,US-WA,,\n",
+            "192.104.160.0",
+        ),
+        (
             "aws",
             r#"{"syncToken":"1794052025","prefixes":[{"ip_prefix":"3.5.140.0/22","region":"ap-northeast-2"}],"ipv6_prefixes":[{"ipv6_prefix":"2406:daba:f000::/40"}]}"#,
             "3.5.143.255",
@@ -1141,13 +1267,8 @@ pub(crate) mod tests {
         ),
         (
             "cloudflare",
-            "173.245.48.0/20\n103.21.244.0/22",
+            r#"{"result":{"ipv4_cidrs":["173.245.48.0/20","103.21.244.0/22"],"ipv6_cidrs":["2400:cb00::/32","2606:4700::/32"],"etag":"38f79d050aa027e3be3865e495dcc9bc"},"success":true,"errors":[],"messages":[]}"#,
             "103.21.247.255",
-        ),
-        (
-            "cloudflare-v6",
-            "2400:cb00::/32\n2606:4700::/32\n",
-            "2400:cb00::1",
         ),
         (
             "fastly",
@@ -1177,7 +1298,17 @@ pub(crate) mod tests {
             r#"[{"ipv6_addr_in":"2a04:27c0:0:e::f001"}]"#,
             "2a04:27c0:0:e::f001",
         ),
+        (
+            "airvpn",
+            r#"{"servers":[{"public_name":"Achernar","ip_v6_in1":"2001:ac8:28:8:c4d0:d13a:3b31:4d","ip_v6_in4":"2001:ac8:28:8:e160:155f:6fdd:e281"}]}"#,
+            "2001:ac8:28:8:e160:155f:6fdd:e281",
+        ),
         ("google-vpn", "2606:40:2950::/54,US,,,\n", "2606:40:2950::1"),
+        (
+            "google-fi-vpn",
+            "2605:ef80:4000::/48,US,US-WA,,\n",
+            "2605:ef80:4000::",
+        ),
         (
             "protonvpn",
             r#"{"servers":[{"hostname":"node-ar-04.protonvpn.net","ips":["2a10:9007:3::10"]}]}"#,
@@ -1219,8 +1350,8 @@ pub(crate) mod tests {
             "2001:19f0:8000::1",
         ),
         (
-            "cloudflare-v6",
-            "2400:cb00::/32\n2606:4700::/32\n",
+            "cloudflare",
+            r#"{"result":{"ipv4_cidrs":[],"ipv6_cidrs":["2400:cb00::/32","2606:4700::/32"]}}"#,
             "2606:4700::1",
         ),
         (
@@ -1433,6 +1564,22 @@ pub(crate) mod tests {
                 "{row}"
             );
         }
+    }
+
+    #[test]
+    fn asks_the_registry_with_the_longest_assignment_first() {
+        let sizes: Vec<u32> = CATALOGUE
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                ListKind::Makers { size } => Some(size.bits()),
+                _ => None,
+            })
+            .collect();
+        assert!(sizes.len() > 1);
+        assert!(
+            sizes.is_sorted_by(|first, second| first >= second),
+            "{sizes:?}"
+        );
     }
 
     #[test]

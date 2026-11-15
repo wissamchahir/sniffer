@@ -29,6 +29,7 @@ pub const SHA_256_BYTES: usize = 32;
 #[must_use]
 pub(crate) fn reads_list(download: &[u8]) -> usize {
     use crate::json::Part::{Any, Each, Key};
+    use crate::lists::index::AssignmentSize;
     use crate::lookups::Family;
 
     const CEILING: u64 = 8 * 1024 * 1024;
@@ -72,8 +73,14 @@ pub(crate) fn reads_list(download: &[u8]) -> usize {
     if let Ok(shares) = formats::shares(body) {
         records = records.saturating_add(shares.records());
     }
-    if let Ok(makers) = formats::makers(body) {
-        records = records.saturating_add(makers.records());
+    for size in [
+        AssignmentSize::Large,
+        AssignmentSize::Medium,
+        AssignmentSize::Small,
+    ] {
+        if let Ok(makers) = formats::makers(body, size) {
+            records = records.saturating_add(makers.records());
+        }
     }
     let _ = formats::checksum(body);
     if let Ok(text) = formats::text(body) {

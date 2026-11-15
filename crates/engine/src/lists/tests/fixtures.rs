@@ -15,7 +15,9 @@ use crate::lists::{
 use crate::network::{Network, ScriptedNetwork};
 use crate::service::{Changes, Handle, Reply, Sink, start};
 use crate::special::Registry;
-use crate::test_support::fixtures::{CLOUDFLARE, CLOUDFLARE_V6, COUNTRIES, NETWORKS};
+use crate::test_support::fixtures::{
+    CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS,
+};
 use crate::test_support::{Page, Scratch, ServedPages, settle};
 
 pub(super) const PATIENCE: Duration = crate::test_support::PATIENCE;
@@ -81,14 +83,20 @@ impl Computer {
         pages.panics_on("example.com/panic");
         pages.serve_containing(&self.trickles, Page::empty(200).trickling());
         pages.serve_containing(&self.slows, Page::empty(200).slowing());
-        pages.serve_containing("ips-v4", Page::answering(200, CLOUDFLARE));
-        pages.serve_containing("ips-v6", Page::answering(200, CLOUDFLARE_V6));
-        pages.serve_containing("example.com/one", Page::answering(200, b"10.0.0.0/8\n"));
+        pages.serve_containing("client/v4/ips", Page::answering(200, CLOUDFLARE));
+        pages.serve_containing(
+            "example.com/one",
+            Page::answering(200, CLOUDFLARE_ONE_NETWORK),
+        );
         pages.serve_containing(
             "example.com/hostile",
             Page::answering(200, br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#),
         );
         pages.serve_containing("example.com/none", Page::answering(200, b"# nothing\n"));
+        pages.serve_containing(
+            "example.com/no-ranges",
+            Page::answering(200, CLOUDFLARE_NONE),
+        );
         pages.serve_containing("iana-ipv4-special", Page::answering(200, IANA));
         pages.serve_containing("iana-ipv6-special", Page::answering(200, IANA_V6));
         pages.serve_containing(

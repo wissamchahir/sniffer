@@ -840,7 +840,7 @@ mod tests {
         let pages = ServedPages::default();
         pages.failing_missing("this test downloads only the Cloudflare list");
         pages.serve_containing(
-            "ips-v4",
+            "client/v4/ips",
             Page::answering(200, crate::test_support::fixtures::CLOUDFLARE),
         );
         ScriptedNetwork::serving(pages)

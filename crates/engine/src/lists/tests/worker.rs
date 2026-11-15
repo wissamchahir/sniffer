@@ -311,12 +311,12 @@ fn tries_a_list_from_another_address_without_keeping_it() {
         tried(
             &refresher,
             "cloudflare",
-            "https://www.cloudflare.com/ips-v4"
+            "https://api.cloudflare.com/client/v4/ips"
         ),
         Ok(4)
     );
     assert_eq!(
-        tried(&refresher, "cloudflare", "https://example.com/none"),
+        tried(&refresher, "cloudflare", "https://example.com/no-ranges"),
         Err(Failure::Empty)
     );
     assert_eq!(
@@ -395,11 +395,14 @@ fn answers_each_trial_with_its_own_result() {
         from: HttpsAddress::parse("https://example.com/one").expect("an HTTPS address"),
         reply: first_reply,
     }));
-    assert!(refresher.handle.has_sent(ListsCommand::Try {
-        key: "cloudflare".to_owned(),
-        from: HttpsAddress::parse("https://www.cloudflare.com/ips-v4").expect("an HTTPS address"),
-        reply: second_reply,
-    }));
+    assert!(
+        refresher.handle.has_sent(ListsCommand::Try {
+            key: "cloudflare".to_owned(),
+            from: HttpsAddress::parse("https://api.cloudflare.com/client/v4/ips")
+                .expect("an HTTPS address"),
+            reply: second_reply,
+        })
+    );
     assert_eq!(
         first_answer.recv_timeout(PATIENCE),
         Ok(TrialAnswer::Tried(Trial {
@@ -415,7 +418,7 @@ fn answers_each_trial_with_its_own_result() {
         second_answer.recv_timeout(PATIENCE),
         Ok(TrialAnswer::Tried(Trial {
             key: "cloudflare".to_owned(),
-            from: HttpsAddress::parse("https://www.cloudflare.com/ips-v4")
+            from: HttpsAddress::parse("https://api.cloudflare.com/client/v4/ips")
                 .expect("an HTTPS address"),
             outcome: Ok(4),
         }))
@@ -463,7 +466,7 @@ fn keeps_the_wait_a_server_asked_for_across_a_launch() {
     assert!(
         newest
             .iter()
-            .all(|(address, _)| !address.contains("ips-v4")),
+            .all(|(address, _)| !address.contains("client/v4/ips")),
         "asked again within the hour the server told Sniffer to wait: {newest:?}"
     );
     assert!(again.handle.stop().is_ok());
@@ -495,7 +498,7 @@ fn asks_again_when_the_network_returns_after_a_zero_retry_after() {
         until(&refresher.changes, || {
             computer.asked()[asked..]
                 .iter()
-                .any(|(address, _)| address.contains("ips-v4"))
+                .any(|(address, _)| address.contains("client/v4/ips"))
         }),
         "the list kept the wait Sniffer made instead of the zero wait the server named: {:?}",
         computer.asked()[asked..].to_vec()

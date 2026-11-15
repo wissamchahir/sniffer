@@ -447,10 +447,11 @@ pub mod fixtures {
             .collect()
     }
 
-    pub const CLOUDFLARE: &[u8] =
-        b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
-    pub const CLOUDFLARE_ONE_NETWORK: &[u8] = b"173.245.48.0/20\n";
-    pub const CLOUDFLARE_V6: &[u8] = b"2400:cb00::/32\n2606:4700::/32\n";
+    pub const CLOUDFLARE: &[u8] = br#"{"result":{"ipv4_cidrs":["173.245.48.0/20","103.21.244.0/22","103.22.200.0/22","103.31.4.0/22"],"ipv6_cidrs":[],"etag":"38f79d050aa027e3be3865e495dcc9bc"},"success":true,"errors":[],"messages":[]}"#;
+    pub const CLOUDFLARE_ONE_NETWORK: &[u8] =
+        br#"{"result":{"ipv4_cidrs":["173.245.48.0/20"],"ipv6_cidrs":[]},"success":true}"#;
+    pub const CLOUDFLARE_NONE: &[u8] =
+        br#"{"result":{"ipv4_cidrs":[],"ipv6_cidrs":[]},"success":true}"#;
     pub const COUNTRIES: &[u8] = include_bytes!("location/test-countries.mmdb");
     pub const COUNTRIES_V6: &[u8] = include_bytes!("location/test-countries-v6.mmdb");
     pub const NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");

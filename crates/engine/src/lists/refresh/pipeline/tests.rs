@@ -22,7 +22,10 @@ use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
 use crate::lists::{KnownDigests, ListsSystem};
 use crate::location::GeoIpError;
-use crate::test_support::fixtures::{CITIES, CITIES_V6, CLOUDFLARE, COUNTRIES, NETWORKS, looping};
+use crate::test_support::fixtures::{
+    CITIES, CITIES_V6, CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS,
+    looping,
+};
 use crate::test_support::{NOW, Page, ServedPages};
 
 #[test]
@@ -169,12 +172,12 @@ fn leaves_the_last_good_copy_when_a_download_is_refused() {
             b"<html>".as_slice(),
             4,
             &stop,
-            Failure::Unparsed(ParseError::NoAddressBlock { line: 1 }),
+            Failure::Unparsed(ParseError::NotJson { offset: 0 }),
         ),
-        (200, b"# nothing\n".as_slice(), 0, &stop, Failure::Empty),
+        (200, CLOUDFLARE_NONE, 0, &stop, Failure::Empty),
         (
             200,
-            b"10.0.0.0/8\n".as_slice(),
+            CLOUDFLARE_ONE_NETWORK,
             4,
             &stop,
             Failure::TooFew {

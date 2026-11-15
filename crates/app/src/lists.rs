@@ -392,7 +392,7 @@ pub(crate) mod tests {
     fn pages() -> ServedPages {
         let pages = ServedPages::default();
         pages.panics_on("example.com/panic");
-        pages.serve_containing("ips-v4", Page::answering(200, CLOUDFLARE));
+        pages.serve_containing("client/v4/ips", Page::answering(200, CLOUDFLARE));
         pages.serve_containing("dbip-city-lite", Page::answering(200, CITIES));
         pages.serve_containing("oui.csv", Page::answering(200, REGISTRY));
         pages.serve_containing("rdap/ipv4.json", Page::answering(200, BOOTSTRAP));
@@ -1353,7 +1353,7 @@ pub(crate) mod tests {
             "",
             crate::recording::create,
         );
-        assert!(refused.output.contains("Tried cloudflare once from https://example.com/page: refused, the download isn't the list: line 1 holds no address block; the list in use is unchanged."), "{}", refused.output);
+        assert!(refused.output.contains("Tried cloudflare once from https://example.com/page: refused, the download isn't the list: not JSON at byte 0; the list in use is unchanged."), "{}", refused.output);
         assert!(
             refused
                 .output
@@ -1366,7 +1366,7 @@ pub(crate) mod tests {
                 "--try",
                 "cloudflare",
                 "--from",
-                "https://www.cloudflare.com/ips-v4",
+                "https://api.cloudflare.com/client/v4/ips",
             ],
             served(),
             "",
@@ -1561,7 +1561,7 @@ pub(crate) mod tests {
         .expect("the Sniffer starts");
         let tried = Need::Tried {
             key: "cloudflare".to_owned(),
-            from: HttpsAddress::parse("https://www.cloudflare.com/ips-v4")
+            from: HttpsAddress::parse("https://api.cloudflare.com/client/v4/ips")
                 .expect("an HTTPS address"),
         };
         assert_eq!(
@@ -1736,7 +1736,7 @@ pub(crate) mod tests {
                 "--try",
                 "cloudflare",
                 "--from",
-                "https://www.cloudflare.com/ips-v4",
+                "https://api.cloudflare.com/client/v4/ips",
             ],
             || {
                 crate::test_support::stepped()

@@ -1069,7 +1069,7 @@ mod tests {
             "https://www.digitalocean.com/geo/google.csv",
             "https://ipgeo.akamai.com/linode-geofeed.csv",
             "https://geofeed.constant.com/",
-            "https://www.cloudflare.com/ips-v4",
+            "https://api.cloudflare.com/client/v4/ips",
             "https://api.fastly.com/public-ip-list",
             "https://github.com/ipverse/as-metadata",
             "https://github.com/brianhama/bad-asn-list",

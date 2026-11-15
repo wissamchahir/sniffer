@@ -159,9 +159,9 @@ impl Index {
         }
     }
 
-    pub(crate) fn maker(&self, prefix: [u8; 3]) -> Option<&str> {
+    pub(crate) fn maker(&self, hardware: [u8; 6]) -> Option<&str> {
         match self {
-            Self::Makers(makers) => makers.of(&prefix).map(|maker| &**maker),
+            Self::Makers(makers) => makers.of(hardware),
             Self::Blocks(_)
             | Self::Categories(_)
             | Self::Networks(_)
@@ -212,7 +212,7 @@ impl ListKind {
             Self::Categories => formats::categories(&download).map(Index::Categories),
             Self::HostingNetworks => formats::hosting_networks(&download).map(Index::Networks),
             Self::Shares => formats::shares(&download).map(Index::Shares),
-            Self::Makers => formats::makers(&download).map(Index::Makers),
+            Self::Makers { size } => formats::makers(&download, *size).map(Index::Makers),
             Self::Special { family } => SpecialBlocks::parse(formats::text(&download)?, *family)
                 .map(Index::Special)
                 .ok_or(ParseError::NoRegistryRows),

@@ -65,7 +65,7 @@ mod tests {
     use crate::json::Part::{Any, Each, Key};
     use crate::json::Step;
     use crate::lists::csv;
-    use crate::lists::index::{Category, Share};
+    use crate::lists::index::{AssignmentSize, Category, Share};
     use crate::location::AsNumber;
 
     fn cuts(text: &str) -> impl Iterator<Item = &str> {
@@ -342,26 +342,30 @@ mod tests {
     #[test]
     fn names_the_maker_of_each_assignment() {
         let registry = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",\"No.388 Ning Qiao Road,Jin Qiao Pudong Shanghai Shanghai   CN 201206 \"\r\nMA-L,E80AB9,\"Cisco Systems, Inc\",80 West Tasman Drive San Jose CA US 94568 \r\nMA-L,ACDE48,\"The \"\"Quoted\"\" Maker\",Somewhere\r\n";
-        let makers = makers(registry).expect("the sample is IEEE's registry");
+        let makers =
+            makers(registry, AssignmentSize::Large).expect("the sample is IEEE's registry");
         assert_eq!(
-            makers.of(&[0x28, 0x6F, 0xB9]).map(|maker| &**maker),
+            makers.of([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]),
             Some("Nokia Shanghai Bell Co., Ltd.")
         );
         assert_eq!(
-            makers.of(&[0xE8, 0x0A, 0xB9]).map(|maker| &**maker),
+            makers.of([0xE8, 0x0A, 0xB9, 0x01, 0x02, 0x03]),
             Some("Cisco Systems, Inc")
         );
         assert_eq!(
-            makers.of(&[0xAC, 0xDE, 0x48]).map(|maker| &**maker),
+            makers.of([0xAC, 0xDE, 0x48, 0x01, 0x02, 0x03]),
             Some("The \"Quoted\" Maker")
         );
         assert_eq!(makers.records(), 3);
         assert_eq!(
-            super::makers(b"Registry,Assignment\n"),
+            super::makers(b"Registry,Assignment\n", AssignmentSize::Large),
             Err(ParseError::NoMakerColumns)
         );
         assert_eq!(
-            super::makers(b"Registry,Assignment,Organization Name\nMA-L,28-6F-B9,Nokia\n"),
+            super::makers(
+                b"Registry,Assignment,Organization Name\nMA-L,28-6F-B9,Nokia\n",
+                AssignmentSize::Large
+            ),
             Err(ParseError::NoAssignment { line: 2 })
         );
     }
@@ -369,9 +373,10 @@ mod tests {
     #[test]
     fn reads_a_maker_whose_address_spans_lines() {
         let registry = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,001122,\"Split, Inc.\",\"First line\r\nSecond line\"\r\n";
-        let makers = makers(registry).expect("a registry with a quoted line break");
+        let makers =
+            makers(registry, AssignmentSize::Large).expect("a registry with a quoted line break");
         assert_eq!(
-            makers.of(&[0x00, 0x11, 0x22]).map(|maker| &**maker),
+            makers.of([0x00, 0x11, 0x22, 0x33, 0x44, 0x55]),
             Some("Split, Inc.")
         );
         assert_eq!(makers.records(), 1);

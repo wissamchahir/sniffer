@@ -62,7 +62,7 @@ fn fetches_what_is_due_at_each_launch() {
     let newest = computer.asked()[asked.len()..].to_vec();
     assert!(
         newest.iter().all(|(address, _)| [
-            "ips-v4",
+            "client/v4/ips",
             "iana-ipv4-special",
             "iana-ipv6-special",
             "user-country",
@@ -109,7 +109,7 @@ fn waits_for_windows_to_report_the_network_before_downloading() {
         computer
             .asked()
             .iter()
-            .any(|(address, _)| address.contains("ips-v4"))
+            .any(|(address, _)| address.contains("client/v4/ips"))
     );
     assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
@@ -153,7 +153,7 @@ fn downloads_without_a_connectivity_watch() {
         computer
             .asked()
             .iter()
-            .any(|(address, _)| address.contains("ips-v4"))
+            .any(|(address, _)| address.contains("client/v4/ips"))
     );
     assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
@@ -447,7 +447,7 @@ fn turns_idle_when_windows_reports_an_unknown_network() {
     assert!(until(&refresher.changes, || computer
         .asked()
         .iter()
-        .any(|(address, _)| address.contains("ips-v4"))));
+        .any(|(address, _)| address.contains("client/v4/ips"))));
     assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
 }
