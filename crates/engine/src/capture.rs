@@ -259,7 +259,6 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime};
 
     use super::{
@@ -277,12 +276,14 @@ mod tests {
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
     use crate::sizes::Sizes;
     use crate::special::Registry;
-    use crate::test_support::INTERNET_PEER;
+    use crate::test_support::{INTERNET_PEER, Scratch};
 
     const THIS_COMPUTER: &str = include_str!("../tests/recordings/this-pc.txt");
-    static RECORDINGS_WRITTEN: AtomicUsize = AtomicUsize::new(0);
 
-    struct Recording(PathBuf);
+    struct Recording {
+        path: PathBuf,
+        _scratch: Scratch,
+    }
 
     impl Recording {
         fn write(cut_bytes: usize) -> Self {
@@ -323,29 +324,29 @@ mod tests {
                 file.extend_from_slice(bytes);
             }
             file.truncate(file.len() - cut_bytes);
-            let path = env::temp_dir().join(format!(
-                "sniffer-recording-{}-{}.pcap",
-                std::process::id(),
-                RECORDINGS_WRITTEN.fetch_add(1, Ordering::Relaxed)
-            ));
+            let scratch = Scratch::new();
+            let path = scratch.path().join("recording.pcap");
             std::fs::write(&path, file).expect("the recording writes");
-            Self(path)
+            Self {
+                path,
+                _scratch: scratch,
+            }
         }
 
         #[cfg(windows)]
         fn open(&self) -> libpcap::Capture<libpcap::Offline> {
-            super::windows::tests::open_recording(&self.0)
+            super::windows::tests::open_recording(&self.path)
         }
 
         #[cfg(not(windows))]
         fn open(&self) -> libpcap::Capture<libpcap::Offline> {
-            libpcap::Capture::from_file(&self.0).expect("the recording opens")
+            libpcap::Capture::from_file(&self.path).expect("the recording opens")
         }
     }
 
     impl Drop for Recording {
         fn drop(&mut self) {
-            std::fs::remove_file(&self.0).expect("the recording is removed");
+            std::fs::remove_file(&self.path).expect("the recording is removed");
         }
     }
 

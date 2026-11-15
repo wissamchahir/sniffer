@@ -341,7 +341,6 @@ mod tests {
     use crate::datagram::Datagram;
     use crate::folders::FolderError;
     use crate::line::Pinger;
-    use crate::lists::tests::Computer;
     use crate::message::Message;
     use crate::service::Cause;
     use crate::session::{EveryAddressUnlisted, Numbers};
@@ -378,7 +377,7 @@ mod tests {
     }
 
     fn stepped(capture: TestCapture, clock: &ManualClock) -> Sniffer {
-        TestEngine::new(Arc::new(Computer::offline()))
+        TestEngine::default()
             .capturing(capture)
             .on(clock)
             .build()
@@ -461,7 +460,7 @@ mod tests {
     #[test]
     fn waits_for_the_line_to_echo_the_run_before_the_capture_counts_as_settled() {
         let (release, held) = mpsc::channel();
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .pinging(HeldPinger(Mutex::new(held)))
             .build()
@@ -502,7 +501,7 @@ mod tests {
     fn waits_for_the_session_to_see_every_feed_the_capture_sent() {
         let numbers =
             Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .with_session(numbers, EveryAddressUnlisted)
             .build()
@@ -561,7 +560,7 @@ mod tests {
 
     #[test]
     fn answers_with_the_notebook_problem_when_the_notebook_cannot_be_read() {
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .with_folders(Err(FolderError::Windows(Message::new(
                 "Windows named no folder",

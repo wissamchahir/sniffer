@@ -121,19 +121,19 @@ mod tests {
     #[test]
     fn prints_the_report_of_a_recording_and_saves_its_numbers() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening()).expect("the recording is written");
+        fs::write(&recording.file, evening()).expect("the recording is written");
         let numbers = Recording::new();
         let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
         assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
         let name = recording
-            .0
+            .file
             .file_name()
             .expect("a name")
             .to_string_lossy()
             .into_owned();
         assert!(outcome.output.starts_with(&format!("# Recording {name}\n")));
         assert!(outcome.output.contains("### Peer 1: 81.2.0.1, "));
-        let saved = fs::read_to_string(&numbers.0).expect("the numbers");
+        let saved = fs::read_to_string(&numbers.file).expect("the numbers");
         assert!(saved.starts_with(&format!(
             "## Session numbers\n\n- Recording: {name}, 2.000000 s, 2 packets\n"
         )));
@@ -156,7 +156,7 @@ mod tests {
                 .errors
                 .starts_with(&format!("Sniffer couldn't analyse {}: ", recording.path()))
         );
-        fs::write(&recording.0, "Date,Time\n").expect("the file is written");
+        fs::write(&recording.file, "Date,Time\n").expect("the file is written");
         let other = run_without_engine(&["analyse", recording.path()]);
         assert_eq!(
             (other.code, other.errors),
@@ -168,7 +168,7 @@ mod tests {
                 )
             )
         );
-        fs::write(&recording.0, evening()).expect("the recording is written");
+        fs::write(&recording.file, evening()).expect("the recording is written");
         let taken = run_without_engine(&["analyse", recording.path(), "--save", recording.path()]);
         assert_eq!(taken.code, 1);
         assert!(taken.errors.starts_with(&format!(
@@ -176,7 +176,7 @@ mod tests {
             recording.path()
         )));
         assert_eq!(
-            fs::read_to_string(&recording.0).expect("the recording"),
+            fs::read_to_string(&recording.file).expect("the recording"),
             evening()
         );
         let usage = run_without_engine(&["analyse"]);
@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn says_when_a_run_line_names_another_run() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening().replace("closed 1", "closed 2"))
+        fs::write(&recording.file, evening().replace("closed 1", "closed 2"))
             .expect("the recording is written");
         let wrong_run = run_without_engine(&["analyse", recording.path()]);
         assert_eq!(
@@ -205,7 +205,7 @@ mod tests {
             )
         );
         fs::write(
-            &recording.0,
+            &recording.file,
             format!("{}\n1793999000.000000 closed 1\n", first_line()),
         )
         .expect("the recording is written");
@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn refuses_a_target_that_another_process_creates_before_the_save() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening()).expect("the recording is written");
+        fs::write(&recording.file, evening()).expect("the recording is written");
         let numbers = Recording::new();
         *RIVAL_TARGET.lock().expect("the rival target") = Some(numbers.path().to_owned());
         let outcome = run_without_engine_creating(
@@ -267,7 +267,7 @@ mod tests {
             numbers.path()
         )));
         assert_eq!(
-            fs::read_to_string(&numbers.0).expect("the rival's numbers"),
+            fs::read_to_string(&numbers.file).expect("the rival's numbers"),
             "a rival's numbers"
         );
         assert_eq!(part_files(&numbers), Vec::<String>::new());
@@ -276,13 +276,13 @@ mod tests {
     #[test]
     fn saves_after_a_crashed_run_and_sweeps_its_parts() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening()).expect("the recording is written");
+        fs::write(&recording.file, evening()).expect("the recording is written");
         let numbers = Recording::new();
         fs::write(format!("{}.part.4242-0", numbers.path()), "half").expect("an old part");
         let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
         assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
         assert!(
-            fs::read_to_string(&numbers.0)
+            fs::read_to_string(&numbers.file)
                 .expect("the numbers")
                 .starts_with("## Session numbers\n")
         );
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn sweeps_a_part_a_killed_run_left() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening()).expect("the recording is written");
+        fs::write(&recording.file, evening()).expect("the recording is written");
         let numbers = Recording::new();
         let part = format!("{}.part.4242-0", numbers.path());
         fs::write(&part, "half").expect("a leftover part");
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn keeps_a_file_of_yours_whose_name_only_starts_like_a_part() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening()).expect("the recording is written");
+        fs::write(&recording.file, evening()).expect("the recording is written");
         let numbers = Recording::new();
         let yours = format!("{}.part.two-of-my-own-notes.txt", numbers.path());
         fs::write(&yours, "my own notes").expect("a file of the user's");
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn says_when_a_drive_cannot_hold_the_save() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening()).expect("the recording is written");
+        fs::write(&recording.file, evening()).expect("the recording is written");
         let numbers = Recording::new();
         let outcome = run_without_engine_linking(
             &["analyse", recording.path(), "--save", numbers.path()],
@@ -348,9 +348,9 @@ mod tests {
     #[test]
     fn refuses_a_target_that_names_a_folder() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening()).expect("the recording is written");
-        let folder = std::env::temp_dir().join("..");
-        let path = folder.to_str().expect("a path in text");
+        fs::write(&recording.file, evening()).expect("the recording is written");
+        let folder = sniffer_engine::test_support::Scratch::new();
+        let path = folder.path().to_str().expect("a path in text");
         let outcome = run_without_engine(&["analyse", recording.path(), "--save", path]);
         assert_eq!(
             (outcome.code, outcome.errors),
@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn fails_when_the_part_disappears_before_the_save_publishes_it() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening()).expect("the recording is written");
+        fs::write(&recording.file, evening()).expect("the recording is written");
         let numbers = Recording::new();
         let outcome = run_without_engine_creating(
             &["analyse", recording.path(), "--save", numbers.path()],
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn saves_the_numbers_to_a_part_and_leaves_nothing_when_it_fails() {
         let recording = Recording::new();
-        fs::write(&recording.0, evening()).expect("the recording is written");
+        fs::write(&recording.file, evening()).expect("the recording is written");
         let numbers = Recording::new();
         let outcome = run_without_engine_creating(
             &["analyse", recording.path(), "--save", numbers.path()],

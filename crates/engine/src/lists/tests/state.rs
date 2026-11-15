@@ -435,7 +435,7 @@ fn takes_the_ledger_and_downloads_once_the_holder_closes() {
         "{held:?}"
     );
     assert!(first.handle.stop().is_ok());
-    assert!(computer.has_rung(Reach::Internet));
+    assert!(second.network.has_delivered(Reach::Internet));
     let has_downloaded = settle(&second.changes, &second.handle, |lists| {
         lists.problem().is_none()
             && lists

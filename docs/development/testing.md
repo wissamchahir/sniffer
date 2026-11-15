@@ -37,6 +37,20 @@ Nine ways a test once broke another test, or passed only by timing, and what to 
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.
 - A test on Windows replaces a file the way `replace` in `crates/engine/src/replacing/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
 
+## Test adapters
+
+Each seam a test replaces has one scripted test adapter, kept beside the seam, that keeps the real adapter's contract.
+
+- `sniffer_engine::test_support::TestEngine` is the one builder of the engine's `Parts`: it starts from a scripted adapter for every seam, a test replaces only the adapters it cares about, and `TestEngine::build` assembles the engine while `TestEngine::parts` hands the `Parts` to an app command, so a change to `Parts` touches only `TestEngine`.
+  The app's `crate::test_support::engine` starts it from a test capture, a scratch folder and `UnpluggedNetwork`.
+- `sniffer_engine::test_support::adapter` builds every network adapter a test lists, and `wi_fi` and `hotspot` are the two the tests share.
+- `sniffer_engine::test_support::Scratch` is the one temporary folder: a test that writes a file writes it in a `Scratch`, which is fresh for each test and removed when the test drops it, and `Scratch::folders` gives the engine its folders inside it.
+- `crate::test_support::host` is the one builder of the app's `Host`, with no engine, the tests' fixed clock, the real pacer and nothing typed, and a test names only what it changes, such as `assembling` for its parts or `interrupted_by` for its interrupt check.
+- `sniffer_engine::lists::KnownDigests` answers the hashing seam with real SHA-256 digests from a table of fixed inputs, each named by its source, and `KnownDigests::refusing` answers as a failed BCrypt call does.
+  A Windows test checks every digest in the table against BCrypt, and an input outside the table ends the test, so no test passes on a wrong digest.
+- `sniffer_engine::network::ScriptedNetwork` answers the network seam: it serves the pages of a `ServedPages`, or refuses with a reason, reports the reach the test names to every watcher, and can go offline when an address is fetched.
+  A service that has to stop is scripted by name, with `dying_in_watch` or `dying_in_exchange`, and a start the test holds is scripted with a `Hold` it releases.
+
 ## The checks
 
 Each check is one command anyone can run from the repository's root.

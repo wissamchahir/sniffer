@@ -23,7 +23,7 @@ use crate::http::{
     EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter,
 };
 use crate::line::Pinger;
-use crate::lists::ListsSystem;
+use crate::lists::{KnownDigests, ListsSystem};
 use crate::location::Locations;
 use crate::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
 use crate::message::Message;
@@ -205,9 +205,8 @@ pub struct TestEngine {
     clock: ManualClock,
 }
 
-impl TestEngine {
-    #[must_use]
-    pub fn new(lists: Arc<dyn ListsSystem>) -> Self {
+impl Default for TestEngine {
+    fn default() -> Self {
         Self {
             capture: Box::new(TestCapture::opened()),
             folders: Err(FolderError::Windows(Message::new(
@@ -215,14 +214,16 @@ impl TestEngine {
             ))),
             network: Arc::new(UnpluggedNetwork),
             lookups: Box::new(UnpluggedLookups),
-            lists,
+            lists: Arc::new(KnownDigests::default()),
             line: Box::new(SteadyPinger),
             neighbours: Box::new(NoNeighbours),
             session: None,
             clock: ManualClock::default(),
         }
     }
+}
 
+impl TestEngine {
     #[must_use]
     pub fn on(mut self, clock: &ManualClock) -> Self {
         self.clock = clock.clone();
@@ -260,6 +261,12 @@ impl TestEngine {
     }
 
     #[must_use]
+    pub fn hashing(mut self, lists: impl ListsSystem + 'static) -> Self {
+        self.lists = Arc::new(lists);
+        self
+    }
+
+    #[must_use]
     pub fn pinging(mut self, line: impl Pinger + 'static) -> Self {
         self.line = Box::new(line);
         self
@@ -280,20 +287,23 @@ impl TestEngine {
         self
     }
 
-    pub fn build(self) -> Result<Sniffer, StartError> {
-        Sniffer::assemble_on(
-            Parts {
-                capture: self.capture,
-                folders: self.folders,
-                network: self.network,
-                lookups: self.lookups,
-                lists: self.lists,
-                line: self.line,
-                neighbours: self.neighbours,
-            },
-            self.session,
-            self.clock.clock(),
-        )
+    #[must_use]
+    pub fn parts(self) -> Parts {
+        Parts {
+            capture: self.capture,
+            folders: self.folders,
+            network: self.network,
+            lookups: self.lookups,
+            lists: self.lists,
+            line: self.line,
+            neighbours: self.neighbours,
+        }
+    }
+
+    pub fn build(mut self) -> Result<Sniffer, StartError> {
+        let session = self.session.take();
+        let clock = self.clock.clock();
+        Sniffer::assemble_on(self.parts(), session, clock)
     }
 }
 
@@ -803,10 +813,10 @@ pub fn approved(target: Target) -> Vec<Approved> {
 }
 
 #[must_use]
-pub fn adapter(id: &str, description: &str, address: Ipv4Addr) -> Adapter {
+pub fn adapter(name: &str, description: &str, address: Ipv4Addr) -> Adapter {
     let network = AddressBlock::new(address, PREFIX_LENGTH).unwrap_or(AddressBlock::MULTICAST);
     Adapter {
-        name: format!("\\Device\\NPF_{id}"),
+        name: name.to_owned(),
         description: description.to_owned(),
         addresses: vec![InterfaceAddress { address, network }],
     }
@@ -814,13 +824,17 @@ pub fn adapter(id: &str, description: &str, address: Ipv4Addr) -> Adapter {
 
 #[must_use]
 pub fn wi_fi() -> Adapter {
-    adapter(WI_FI_ID, WI_FI_DESCRIPTION, THIS_COMPUTER)
+    adapter(
+        &format!("\\Device\\NPF_{WI_FI_ID}"),
+        WI_FI_DESCRIPTION,
+        THIS_COMPUTER,
+    )
 }
 
 #[must_use]
 pub fn hotspot() -> Adapter {
     adapter(
-        HOTSPOT_ID,
+        &format!("\\Device\\NPF_{HOTSPOT_ID}"),
         "Microsoft Wi-Fi Direct Virtual Adapter #2",
         HOTSPOT,
     )
@@ -1492,11 +1506,11 @@ mod tests {
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(computer.listing_count(), 0);
-        computer.change_adapters(vec![adapter("OTHER", "Other adapter", OTHER)]);
+        computer.change_adapters(vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]);
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(
             computer.list_adapters().expect("the adapters list"),
-            vec![adapter("OTHER", "Other adapter", OTHER)]
+            vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]
         );
         assert_eq!(computer.listing_count(), 1);
     }
@@ -1510,7 +1524,7 @@ mod tests {
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         drop(watch);
-        computer.change_adapters(vec![adapter("OTHER", "Other adapter", OTHER)]);
+        computer.change_adapters(vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]);
         assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
     }
 
@@ -1520,7 +1534,7 @@ mod tests {
             vec![wi_fi()],
             Opening::ListsAfter(
                 Duration::from_millis(10),
-                vec![adapter("OTHER", "Other adapter", OTHER)],
+                vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)],
             ),
         );
         let (rings, heard) = mpsc::channel();
@@ -1542,13 +1556,13 @@ mod tests {
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(
             computer.list_adapters().expect("the adapters list"),
-            vec![adapter("OTHER", "Other adapter", OTHER)]
+            vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]
         );
     }
 
     #[test]
     fn lists_the_adapters_a_capture_announces_at_once() {
-        let other = vec![adapter("OTHER", "Other adapter", OTHER)];
+        let other = vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)];
         let computer = TestCapture::with(vec![wi_fi()], Opening::Lists(other.clone()));
         let (rings, heard) = mpsc::channel();
         let watch = computer.watch_addresses(

@@ -689,7 +689,7 @@ mod tests {
     }
 
     fn engine_on(computer: &TestCapture, clock: &ManualClock) -> Sniffer {
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(computer.clone())
             .on(clock)
             .build()

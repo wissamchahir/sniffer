@@ -412,10 +412,7 @@ mod tests {
     #[test]
     fn names_and_owners_that_differ_only_in_case_are_one_file_and_one_folder() {
         let scratch = Scratch::new();
-        let folders = Folders::under(
-            &scratch.path().join("Roaming"),
-            &scratch.path().join("Local"),
-        );
+        let folders = scratch.folders();
         let upper = Shelf::open(&folders, &name("Lists"));
         save(&upper, &name("GEO.mmdb"), b"first");
         save(&upper, &name("geo.MMDB"), b"second");

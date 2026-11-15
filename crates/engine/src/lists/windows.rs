@@ -24,21 +24,15 @@ impl ListsSystem for WindowsLists {
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::Write;
-
     use super::WindowsLists;
-    use crate::lists::ListsSystem;
+    use crate::lists::known_digests::KNOWN;
+    use crate::lists::{KnownDigests, ListsSystem};
 
     #[test]
-    fn hashes_with_windows_sha256() {
-        let digest = WindowsLists.sha256(b"abc").expect("CNG hashes");
-        let hex = digest.iter().fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        });
-        assert_eq!(
-            hex,
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
+    fn answers_every_digest_the_test_adapter_knows() {
+        for (input, digest) in KNOWN {
+            assert_eq!(WindowsLists.sha256(input), Some(digest));
+            assert_eq!(KnownDigests::default().sha256(input), Some(digest));
+        }
     }
 }

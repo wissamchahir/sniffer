@@ -34,10 +34,11 @@ mod tests {
     use sniffer_engine::sniffer::Sniffer;
 
     use super::Frame;
-    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
+    use crate::capture::tests::{Opening, TestCapture, wi_fi};
 
     fn frame_of(computer: TestCapture) -> Frame {
-        let sniffer = Sniffer::assemble(computer.parts(), None).expect("the Sniffer starts");
+        let sniffer = Sniffer::assemble(crate::test_support::engine(computer).parts(), None)
+            .expect("the Sniffer starts");
         assert!(crate::test_support::until(
             &sniffer,
             sniffer_engine::capturing::Capturing::is_settled

@@ -539,7 +539,7 @@ fn follows_this_computer_when_windows_routes_the_internet_through_another_adapte
     adapters.push(adapter(
         "\\Device\\NPF_{2767E945-4140-4467-88D0-E01EE0481F21}",
         "Intel(R) Ethernet Connection (10) I219-LM",
-        cable,
+        cable.into(),
     ));
     let transitions = capturing.listed(Ok(listing(adapters, cable)));
     assert_eq!(

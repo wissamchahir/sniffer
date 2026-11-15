@@ -376,10 +376,11 @@ fn history(
 
 #[cfg(test)]
 mod tests {
+    use sniffer_engine::test_support::TestEngine;
     use std::io::{self, ErrorKind, Write};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime};
 
     use proptest::prelude::*;
@@ -387,16 +388,15 @@ mod tests {
 
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
-    use sniffer_engine::folders::Folders;
     use sniffer_engine::hiding::RuleId;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
     use sniffer_engine::storage::{Command as StorageCommand, Problem, Query, StorageReply};
     use sniffer_engine::test_support::{Scratch, WI_FI_ID};
 
-    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
+    use crate::capture::tests::{Opening, TestCapture, wi_fi};
     use crate::command::tests::{Outcome, run_creating};
-    use crate::command::{CommandFailure, Host, PEER_FLAG, options, with_engine};
+    use crate::command::{CommandFailure, PEER_FLAG, options, with_engine};
     use crate::storage::address;
     use crate::wording;
 
@@ -406,17 +406,15 @@ mod tests {
 
     fn parts_of(scratch: &Scratch) -> impl Fn() -> Parts + Send + 'static {
         let folders = scratch.folders();
-        move || Parts {
-            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-            lists: Arc::new(crate::lists::tests::Served),
-            network: Arc::new(crate::lists::tests::Unplugged),
-            lookups: Box::new(crate::test_support::UnpluggedLookups),
-            capture: Box::new(TestCapture::with(
-                vec![wi_fi()],
-                Opening::Delivers(Vec::new()),
-            )),
-            folders: Ok(folders.clone()),
-            line: Box::new(crate::test_support::SteadyPinger),
+        move || {
+            TestEngine::default()
+                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                .capturing(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(Vec::new()),
+                ))
+                .with_folders(Ok(folders.clone()))
+                .parts()
         }
     }
 
@@ -424,17 +422,15 @@ mod tests {
         let folders = scratch.folders();
         run_creating(
             arguments,
-            move || Parts {
-                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-                lists: Arc::new(crate::lists::tests::Served),
-                network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(crate::test_support::UnpluggedLookups),
-                capture: Box::new(TestCapture::with(
-                    vec![wi_fi()],
-                    Opening::Delivers(events.clone()),
-                )),
-                folders: Ok(folders.clone()),
-                line: Box::new(crate::test_support::SteadyPinger),
+            move || {
+                TestEngine::default()
+                    .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                    .capturing(TestCapture::with(
+                        vec![wi_fi()],
+                        Opening::Delivers(events.clone()),
+                    ))
+                    .with_folders(Ok(folders.clone()))
+                    .parts()
             },
             "",
             crate::recording::create,
@@ -470,10 +466,6 @@ mod tests {
         );
     }
 
-    fn is_never_interrupted() -> bool {
-        false
-    }
-
     const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
     const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
@@ -493,17 +485,15 @@ mod tests {
         events: Vec<CaptureEvent>,
     ) -> impl Fn() -> Parts + Send + 'static {
         let folders = scratch.folders();
-        move || Parts {
-            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-            lists: Arc::new(crate::lists::tests::Served),
-            network: Arc::new(crate::lists::tests::Served),
-            lookups: Box::new(crate::test_support::UnpluggedLookups),
-            capture: Box::new(TestCapture::with(
-                vec![wi_fi()],
-                Opening::Delivers(events.clone()),
-            )),
-            folders: Ok(folders.clone()),
-            line: Box::new(crate::test_support::SteadyPinger),
+        move || {
+            TestEngine::default()
+                .watching(crate::lists::tests::served_network())
+                .capturing(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(events.clone()),
+                ))
+                .with_folders(Ok(folders.clone()))
+                .parts()
         }
     }
 
@@ -524,7 +514,7 @@ mod tests {
         let parts = move || {
             let mut computer = TestCapture::with(vec![wi_fi()], Opening::Panics);
             computer.touched = Arc::clone(&is_touched);
-            computer.parts()
+            crate::test_support::engine(computer).parts()
         };
         for arguments in [
             &["label", "--peer", "203.0.113.7", "--text", "Friend"][..],
@@ -1140,45 +1130,31 @@ mod tests {
         assert!(!watched.output.contains("Watching"), "{}", watched.output);
     }
 
-    struct HostileRegistry;
-
-    impl sniffer_engine::network::Network for HostileRegistry {
-        fn exchange(&self) -> Result<Box<dyn sniffer_engine::http::Exchange>, String> {
-            let pages = sniffer_engine::test_support::ServedPages::default();
-            pages.serve_containing(
-                "oui.csv",
-                sniffer_engine::test_support::Page::answering(
-                    200,
-                    b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,Evil\x1b[2J\x1b]0;owned\x07 Corp,Nowhere\r\n",
-                ),
-            );
-            Ok(Box::new(pages))
-        }
-
-        fn watch_reach(
-            &self,
-            changes: Sink<sniffer_engine::test_support::Reach>,
-        ) -> Option<Box<dyn Send>> {
-            changes.has_delivered(sniffer_engine::test_support::Reach::Internet);
-            Some(Box::new(()))
-        }
+    fn hostile_registry() -> sniffer_engine::network::ScriptedNetwork {
+        let pages = sniffer_engine::test_support::ServedPages::default();
+        pages.serve_containing(
+            "oui.csv",
+            sniffer_engine::test_support::Page::answering(
+                200,
+                b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,Evil\x1b[2J\x1b]0;owned\x07 Corp,Nowhere\r\n",
+            ),
+        );
+        sniffer_engine::network::ScriptedNetwork::serving(pages)
     }
 
     #[test]
     fn the_watching_line_cannot_send_an_escape_sequence_to_the_terminal() {
         let scratch = Scratch::new();
         let folders = scratch.folders();
-        let parts = move || Parts {
-            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-            lists: Arc::new(crate::lists::tests::Served),
-            network: Arc::new(HostileRegistry),
-            lookups: Box::new(crate::test_support::UnpluggedLookups),
-            capture: Box::new(TestCapture::with(
-                vec![wi_fi()],
-                Opening::Delivers(Vec::new()),
-            )),
-            folders: Ok(folders.clone()),
-            line: Box::new(crate::test_support::SteadyPinger),
+        let parts = move || {
+            TestEngine::default()
+                .watching(hostile_registry())
+                .capturing(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(Vec::new()),
+                ))
+                .with_folders(Ok(folders.clone()))
+                .parts()
         };
         let run = |arguments: &[&str]| {
             run_creating(arguments, parts.clone(), "", crate::recording::create)
@@ -1757,32 +1733,17 @@ mod tests {
     #[test]
     fn a_command_that_fails_lets_go_of_the_storage_before_it_returns() {
         let scratch = Scratch::new();
-        let folder = scratch.path().to_path_buf();
-        let parts = || Parts {
-            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-            lists: Arc::new(crate::lists::tests::Served),
-            network: Arc::new(crate::lists::tests::Unplugged),
-            lookups: Box::new(crate::test_support::UnpluggedLookups),
-            capture: Box::new(TestCapture::with(
-                vec![wi_fi()],
-                Opening::Delivers(Vec::new()),
-            )),
-            folders: Ok(Folders::under(
-                &folder.join("Roaming"),
-                &folder.join("Local"),
-            )),
-            line: Box::new(crate::test_support::SteadyPinger),
+        let parts = || {
+            TestEngine::default()
+                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                .capturing(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(Vec::new()),
+                ))
+                .with_folders(Ok(scratch.folders()))
+                .parts()
         };
-        let host = Host {
-            parts: &parts,
-            clock: &crate::command::tests::now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &std::sync::Mutex::new(None),
-            create: &crate::recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
-        };
+        let host = crate::test_support::host().assembling(&parts);
         let (started, is_started) = std::sync::mpsc::channel();
         let outcome = with_engine(&host, |sniffer| {
             let busy = StorageReply::to(Sink::new(
@@ -1816,23 +1777,15 @@ mod tests {
         let hiding = ["types", "--for", "1", "--hide-address", hidden];
         let added = run(&scratch, &hiding);
         assert_eq!(added.code, 0, "{}", added.errors);
-        let folder = scratch.path().to_path_buf();
         let sniffer = Sniffer::assemble(
-            Parts {
-                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-                lists: Arc::new(crate::lists::tests::Served),
-                network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(crate::test_support::UnpluggedLookups),
-                capture: Box::new(TestCapture::with(
+            TestEngine::default()
+                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                .capturing(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(Vec::new()),
-                )),
-                folders: Ok(Folders::under(
-                    &folder.join("Roaming"),
-                    &folder.join("Local"),
-                )),
-                line: Box::new(crate::test_support::SteadyPinger),
-            },
+                ))
+                .with_folders(Ok(scratch.folders()))
+                .parts(),
             None,
         )
         .expect("the engine opens");
@@ -1858,23 +1811,15 @@ mod tests {
     #[test]
     fn says_when_another_sniffer_holds_the_storage() {
         let scratch = Scratch::new();
-        let folder = scratch.path().to_path_buf();
         let holder = Sniffer::assemble(
-            Parts {
-                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-                lists: Arc::new(crate::lists::tests::Served),
-                network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(crate::test_support::UnpluggedLookups),
-                capture: Box::new(TestCapture::with(
+            TestEngine::default()
+                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                .capturing(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(Vec::new()),
-                )),
-                folders: Ok(Folders::under(
-                    &folder.join("Roaming"),
-                    &folder.join("Local"),
-                )),
-                line: Box::new(crate::test_support::SteadyPinger),
-            },
+                ))
+                .with_folders(Ok(scratch.folders()))
+                .parts(),
             None,
         )
         .expect("the first Sniffer starts");
@@ -1904,17 +1849,14 @@ mod tests {
 
     #[test]
     fn watch_ends_saying_why_when_its_output_closes() {
-        let parts = || TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts();
-        let host = Host {
-            parts: &parts,
-            clock: &crate::command::tests::now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &std::sync::Mutex::new(None),
-            create: &crate::recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
+        let parts = || {
+            crate::test_support::engine(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(Vec::new()),
+            ))
+            .parts()
         };
+        let host = crate::test_support::host().assembling(&parts);
         let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
         let arguments = ["watch".to_owned(), "--for".to_owned(), "1".to_owned()];
         let code = crate::command::run(&arguments, &mut closed, &mut errors, &host);

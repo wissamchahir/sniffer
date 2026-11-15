@@ -308,10 +308,7 @@ fn text(field: &str, is_escaped: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::env;
     use std::fs;
-    use std::path::PathBuf;
-    use std::process;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use proptest::prelude::*;
@@ -319,13 +316,13 @@ mod tests {
 
     use super::{Ledger, LedgerProblem, UnreadLedger, decode, encode, escape, longest};
     use crate::cache::{FileName, Shelf};
-    use crate::folders::Folders;
     use crate::http::{EntityTag, LastModified, Validators};
     use crate::lists::Failure;
     use crate::lists::month::Month;
     use crate::lists::upkeep::{Memory, Retry, Stamp};
     use crate::message::Message;
     use crate::test_support::NOW;
+    use crate::test_support::Scratch;
 
     fn fixed(cases: u32) -> ProptestConfig {
         ProptestConfig {
@@ -434,13 +431,13 @@ mod tests {
         )
     }
 
-    fn scratch(test: &str) -> (PathBuf, Shelf) {
-        let root = env::temp_dir().join(format!("sniffer-ledger-{test}-{}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("a scratch folder");
-        let folders = Folders::under(&root, &root);
-        let shelf = Shelf::open(&folders, &FileName::new("lists").expect("a shelf name"));
-        (root, shelf)
+    fn scratch() -> (Scratch, Shelf) {
+        let scratch = Scratch::new();
+        let shelf = Shelf::open(
+            &scratch.folders(),
+            &FileName::new("lists").expect("a shelf name"),
+        );
+        (scratch, shelf)
     }
 
     #[test]
@@ -616,7 +613,7 @@ mod tests {
 
     #[test]
     fn reads_the_ledger_of_a_second_sniffer_but_refuses_to_write_it() {
-        let (root, shelf) = scratch("held");
+        let (_scratch, shelf) = scratch();
         let mut first = Ledger::new();
         let mut second = Ledger::new();
         first.load(&shelf).expect("the first reads");
@@ -644,26 +641,19 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["nordvpn"]
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn says_when_it_cannot_hold_the_ledger() {
-        let (root, shelf) = scratch("unholdable");
-        fs::create_dir_all(
-            root.join("Sniffer")
-                .join("Cache")
-                .join("lists")
-                .join("ledger.lock"),
-        )
-        .expect("a folder where the lock belongs");
+        let (scratch, shelf) = scratch();
+        fs::create_dir_all(scratch.shelf_folder("lists").join("ledger.lock"))
+            .expect("a folder where the lock belongs");
         let mut ledger = Ledger::new();
         ledger.load(&shelf).expect("the ledger reads");
         let refusal = ledger
             .save(&shelf, &[("mullvad", remembered())])
             .expect_err("the save is refused");
         assert!(matches!(refusal, LedgerProblem::Save(_)), "{refusal:?}");
-        let _ = fs::remove_dir_all(&root);
     }
 
     proptest! {

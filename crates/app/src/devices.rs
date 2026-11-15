@@ -111,6 +111,7 @@ fn addresses(addresses: &[IpAddr]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use sniffer_engine::test_support::TestEngine;
     use std::sync::{Arc, Mutex, PoisonError};
 
     use sniffer_engine::adapter::CaptureAdapter;
@@ -172,14 +173,13 @@ mod tests {
         root: Scratch,
         naming: Naming,
     ) -> impl Fn() -> Parts + Send + 'static {
-        move || Parts {
-            capture: Box::new(TestCapture::with(adapters.clone(), Opening::Panics)),
-            folders: Ok(root.folders()),
-            network: Arc::new(crate::lists::tests::Served),
-            lookups: Box::new(crate::test_support::UnpluggedLookups),
-            lists: Arc::new(crate::lists::tests::Served),
-            line: Box::new(crate::test_support::SteadyPinger),
-            neighbours: Box::new(naming.clone()),
+        move || {
+            TestEngine::default()
+                .capturing(TestCapture::with(adapters.clone(), Opening::Panics))
+                .keeping(&root)
+                .watching(crate::lists::tests::served_network())
+                .naming(naming.clone())
+                .parts()
         }
     }
 

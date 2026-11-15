@@ -404,7 +404,7 @@ pub(super) mod tests {
 
     fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
         let delivered = Arc::new(AtomicU64::new(0));
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(flood_system(load, shape, &delivered))
             .build()
             .expect("the services start");
@@ -418,7 +418,7 @@ pub(super) mod tests {
     ) -> (Sniffer, Arc<AtomicU64>, recorder::Recording, Scratch) {
         let delivered = Arc::new(AtomicU64::new(0));
         let scratch = Scratch::new();
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(flood_system(load, shape, &delivered))
             .keeping(&scratch)
             .with_session(
