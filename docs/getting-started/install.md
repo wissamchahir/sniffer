@@ -33,7 +33,7 @@ Stopped
 ```
 
 The first line names Npcap's version, and the second the adapter Sniffer would capture on, and why.
-The beta isn't signed, so Windows SmartScreen can warn before its first run; More info, then Run anyway, lets it run.
+The beta may be unsigned, so Windows SmartScreen can warn before its first run; More info, then Run anyway, lets it run.
 If Npcap is missing, too old or broken, `sniffer status` says which, and how to fix it, as [troubleshooting.md](../help/troubleshooting.md) says.
 
 ## Remove Sniffer

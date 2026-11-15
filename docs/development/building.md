@@ -9,6 +9,7 @@ How to test it is in [testing.md](testing.md).
 | ----------------------- | ---------------------------------------------------------------------------------------- |
 | Rust 1.100 or newer     | The workspace's edition 2024, with the MSVC toolchain on Windows                         |
 | Visual Studio C++ tools | Linking each Windows target, x64 and ARM64                                               |
+| Windows SDK             | The exe's version resource and manifest (`rc.exe`), and signing it (`signtool.exe`)      |
 
 ## Commands
 
@@ -34,10 +35,39 @@ On 2026-11-15, with rustc 1.100.0 and the generated bindings, `sniffer.exe` meas
 - `crates/bindings/src/bindings.rs` is every Windows API Sniffer calls, written by windows-bindgen 0.100.0 from the names in `crates/bindings/filters.txt`, and checked in, so no build runs the generator.
   `cargo run -p sniffer-bindings --example generate` writes it again after a change to the names, and a test fails while the file differs from what the names generate.
   The generator also rewrites the three `.try_into().unwrap()` that windows-bindgen writes for a slice and its length into `.try_into().unwrap_or(u32::MAX)`, so a slice too long for its length passes a shorter one and never panics, and a test fails while the file holds an `unwrap`.
+- `crates/app/build.rs` writes the exe's version resource from Cargo's own version, with the company, product and copyright strings, and compiles it with the Windows SDK's `rc.exe`.
+- The same resource embeds `crates/app/windows/sniffer.exe.manifest`, which targets the Windows 10 and 11 compatibility GUID, asks for `asInvoker`, and names Sniffer's identity.
 - `crates/engine/build.rs` turns the two ip-location-db files, kept as hex text in `src/location/`, into the `.mmdb` files built into the .exe, refusing one that holds an odd number of digits or anything but hexadecimal digits and whitespace, and records the build date that dates the data built into the .exe.
 - That date is `SOURCE_DATE_EPOCH` when it is set, and otherwise the day the build script last ran, which Cargo runs again only when `build.rs`, a hex file or `SOURCE_DATE_EPOCH` changes.
 - SQLite isn't a crate: on Windows the engine links Windows' own `winsqlite3.dll`, and elsewhere the system's SQLite, for the tests.
 - Nothing in the build downloads anything once Cargo has fetched the crates.
+
+## Signing a release
+
+The build gives the exe its version and manifest, and signing it comes next.
+A code-signing certificate is a PFX file you get from a certificate authority.
+Microsoft's [SignTool](https://learn.microsoft.com/windows/win32/seccrypto/signtool) signs the exe with that certificate.
+
+1. In PowerShell, set the certificate's path and its password.
+2. Run the signing step on each built exe.
+3. Check the result with `Get-AuthenticodeSignature`.
+
+```powershell
+$env:SNIFFER_SIGN_CERTIFICATE = 'C:\keys\sniffer.pfx'
+$env:SNIFFER_SIGN_PASSWORD = Read-Host -Prompt 'Certificate password'
+.\scripts\sign.ps1 -File target\x86_64-pc-windows-msvc\release\sniffer.exe
+Get-AuthenticodeSignature target\x86_64-pc-windows-msvc\release\sniffer.exe | Select-Object Status
+```
+
+`Status` reads `Valid` for a trusted certificate.
+`scripts/sign.ps1` signs with SHA-256 and time-stamps the signature with Microsoft's public time-stamp authority at `http://timestamp.acs.microsoft.com`, so the signature stays valid after the certificate expires, as [Time Stamping Authenticode Signatures](https://learn.microsoft.com/windows/win32/seccrypto/time-stamping-authenticode-signatures) and [Set up signing integrations to use Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/how-to-signing-integrations#use-signtool-to-sign-a-file) say.
+It then verifies the exe with the default Authenticode policy.
+Set `SNIFFER_SIGN_TIMESTAMP` to another RFC 3161 time-stamp server when the certificate's authority names one.
+Set `SNIFFER_SIGNTOOL` when `signtool.exe` is somewhere other than the newest Windows SDK.
+Keep the PFX and its password out of the repository.
+
+`scripts/build-both.ps1` runs the signing step on each exe it builds.
+Without `SNIFFER_SIGN_CERTIFICATE`, the step prints that Sniffer is not signed and exits 0, so a build without the certificate still packages.
 
 ## Crates
 
