@@ -3,6 +3,8 @@ mod hostname;
 mod kept;
 mod registration;
 mod registry;
+#[cfg(any(test, feature = "test-support"))]
+mod scripted;
 pub(crate) mod service;
 #[cfg(windows)]
 mod windows;
@@ -31,6 +33,8 @@ pub(crate) fn reads_dns_answer(bytes: &[u8]) -> usize {
 }
 pub use registration::Registration;
 pub use registry::{Fetch, Job};
+#[cfg(any(test, feature = "test-support"))]
+pub use scripted::ScriptedLookups;
 pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 #[cfg(windows)]
 pub use windows::WindowsLookups;
@@ -462,9 +466,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{
-        AnswerSet, Answers, DnsReply, Host, HostnameFailure, KeptAnswers, Lookup, LookupFailure,
-        LookupSystem, Lookups, Pending, Question, Registration, ResolvedHostname, Settled,
-        SettledAnswer,
+        AnswerSet, Answers, Host, HostnameFailure, KeptAnswers, Lookup, LookupFailure, Lookups,
+        Pending, Registration, ResolvedHostname, Settled, SettledAnswer,
     };
     use crate::connectivity::{Link, Reach};
     use crate::hiding::{Rule, RuleBook, RuleId, Target};
@@ -478,7 +481,7 @@ mod tests {
     use crate::service::Sink;
     use crate::source::{Source, Sourced};
     use crate::special::{PublicAddress, Registry};
-    use crate::test_support::{GOOGLE, UnpluggedLookups};
+    use crate::test_support::GOOGLE;
 
     const MOBILE: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const FIXED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 161);
@@ -1094,12 +1097,6 @@ mod tests {
         );
         assert!(watch.is_some());
         assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
-        let (sender, receiver) = mpsc::channel();
-        UnpluggedLookups.resolve(
-            &Question::Pointer(IpAddr::V4(GOOGLE)),
-            Sink::new(move |reply| sender.send(reply).is_ok()),
-        );
-        assert!(matches!(receiver.try_recv(), Ok(DnsReply::Failed(_))));
         let address =
             HttpsAddress::parse("https://rdap.arin.net/registry/").expect("an HTTPS base");
         let refused = Network::exchange(&crate::network::UnpluggedNetwork).map(|mut exchange| {

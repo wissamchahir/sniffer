@@ -101,20 +101,19 @@ impl LookupService {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{
-        Fake, GOOGLE, GOOGLE_V6, IANA_V6, addresses, ipv4, ipv6, names, organization, run,
-    };
+    use super::super::tests::{Fake, GOOGLE, GOOGLE_V6, IANA_V6, ipv4, ipv6, organization, run};
     use crate::connectivity::Reach;
-    use crate::lookups::{Command, DnsReply, Lookup, Registration, ResolvedHostname};
+    use crate::lookups::{Command, Lookup, Registration, ResolvedHostname, ScriptedLookups};
 
     use std::time::Duration;
 
     #[test]
     fn looks_up_each_peer_once_and_verifies_its_name() {
-        let fake = Fake::answering(&[
-            ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
-            ("dns.google", addresses(&[GOOGLE])),
-        ]);
+        let fake = Fake::resolving(
+            ScriptedLookups::default()
+                .pointing(GOOGLE, &["dns.google"])
+                .addressing("dns.google", &[GOOGLE]),
+        );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.peers.has_delivered(GOOGLE));
@@ -122,16 +121,17 @@ mod tests {
         assert!(running.has_settled(GOOGLE, |answers| answers.hostname
             == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
+        assert_eq!(fake.lookups.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
     }
 
     #[test]
     fn looks_up_an_ipv6_peer_through_ip6_arpa_and_the_ipv6_bootstrap() {
         let reverse = "8.8.8.8.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.6.8.4.0.6.8.4.1.0.0.2.ip6.arpa";
-        let fake = Fake::answering(&[
-            (reverse, names(&["dns.google"])),
-            ("dns.google", addresses(&[GOOGLE_V6])),
-        ]);
+        let fake = Fake::resolving(
+            ScriptedLookups::default()
+                .pointing(GOOGLE_V6, &["dns.google"])
+                .addressing("dns.google", &[GOOGLE_V6]),
+        );
         fake.serve(
             IANA_V6,
             200,
@@ -167,23 +167,19 @@ mod tests {
                 remarks: vec![],
             }))
         );
-        assert_eq!(fake.asked(), [reverse, "dns.google"]);
+        assert_eq!(fake.lookups.asked(), [reverse, "dns.google"]);
         assert_eq!(fake.fetched(), [IANA_V6, registration]);
     }
 
     #[test]
     fn says_nothing_or_unverified_when_the_name_is_missing_or_points_elsewhere() {
         let elsewhere = ipv4([1, 1, 1, 1]);
-        let fake = Fake::answering(&[
-            ("8.8.8.8.in-addr.arpa", names(&["spoofed.example"])),
-            ("spoofed.example", addresses(&[elsewhere])),
-            (
-                "1.1.1.1.in-addr.arpa",
-                DnsReply::Missing {
-                    lifetime: Duration::from_secs(517),
-                },
-            ),
-        ]);
+        let fake = Fake::resolving(
+            ScriptedLookups::default()
+                .pointing(GOOGLE, &["spoofed.example"])
+                .addressing("spoofed.example", &[elsewhere])
+                .unnamed(elsewhere, Duration::from_secs(517)),
+        );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
@@ -197,10 +193,11 @@ mod tests {
     fn walks_past_a_pointer_name_that_is_not_a_hostname() {
         let orders: [&[&str]; 2] = [&["a..example", "dns.google"], &["dns.google", "a..example"]];
         for order in orders {
-            let fake = Fake::answering(&[
-                ("8.8.8.8.in-addr.arpa", names(order)),
-                ("dns.google", addresses(&[GOOGLE])),
-            ]);
+            let fake = Fake::resolving(
+                ScriptedLookups::default()
+                    .pointing(GOOGLE, order)
+                    .addressing("dns.google", &[GOOGLE]),
+            );
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
@@ -220,11 +217,12 @@ mod tests {
             &["dns.google", "spoofed.example"],
         ];
         for order in orders {
-            let fake = Fake::answering(&[
-                ("8.8.8.8.in-addr.arpa", names(order)),
-                ("dns.google", addresses(&[GOOGLE])),
-                ("spoofed.example", addresses(&[elsewhere])),
-            ]);
+            let fake = Fake::resolving(
+                ScriptedLookups::default()
+                    .pointing(GOOGLE, order)
+                    .addressing("dns.google", &[GOOGLE])
+                    .addressing("spoofed.example", &[elsewhere]),
+            );
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
@@ -243,18 +241,19 @@ mod tests {
             .map(|number| format!("h{number:03}.attacker.example"))
             .collect();
         let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
-        let fake = Fake::answering(&[
-            ("1.1.1.1.in-addr.arpa", names(&flood)),
-            ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
-            ("dns.google", addresses(&[GOOGLE])),
-        ]);
+        let fake = Fake::resolving(
+            ScriptedLookups::default()
+                .pointing(ipv4([1, 1, 1, 1]), &flood)
+                .pointing(GOOGLE, &["dns.google"])
+                .addressing("dns.google", &[GOOGLE]),
+        );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(hostile)));
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.has_settled(GOOGLE, |answers| answers.hostname
             == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
-        let asked = fake.asked();
+        let asked = fake.lookups.asked();
         let next_peer = asked
             .iter()
             .position(|name| name == "8.8.8.8.in-addr.arpa")
@@ -276,10 +275,11 @@ mod tests {
             &["dns.google", "broken.example"],
         ];
         for order in orders {
-            let fake = Fake::answering(&[
-                ("8.8.8.8.in-addr.arpa", names(order)),
-                ("dns.google", addresses(&[GOOGLE])),
-            ]);
+            let fake = Fake::resolving(
+                ScriptedLookups::default()
+                    .pointing(GOOGLE, order)
+                    .addressing("dns.google", &[GOOGLE]),
+            );
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
@@ -289,7 +289,7 @@ mod tests {
                 "{order:?}"
             );
             assert_eq!(
-                fake.asked(),
+                fake.lookups.asked(),
                 ["8.8.8.8.in-addr.arpa", "broken.example", "dns.google"],
                 "{order:?}"
             );
@@ -303,18 +303,19 @@ mod tests {
             .collect();
         let hostile: Vec<&str> = hostile.iter().map(String::as_str).collect();
         let other = ipv4([1, 1, 1, 1]);
-        let fake = Fake::answering(&[
-            ("8.8.8.8.in-addr.arpa", names(&hostile)),
-            ("1.1.1.1.in-addr.arpa", names(&["one.one.one.one"])),
-            ("one.one.one.one", addresses(&[other])),
-        ]);
+        let fake = Fake::resolving(
+            ScriptedLookups::default()
+                .pointing(GOOGLE, &hostile)
+                .pointing(ipv4([1, 1, 1, 1]), &["one.one.one.one"])
+                .addressing("one.one.one.one", &[other]),
+        );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.handle.has_sent(Command::look_up(other)));
         assert!(running.has_settled(other, |answers| answers.hostname
             == Lookup::Found(ResolvedHostname::Verified("one.one.one.one".to_owned()))));
-        let asked = fake.asked();
+        let asked = fake.lookups.asked();
         let waited = asked
             .iter()
             .position(|name| name == "1.1.1.1.in-addr.arpa")
@@ -334,12 +335,13 @@ mod tests {
         pointer.push("dns.google".to_owned());
         pointer.extend((0..32).map(|index| format!("z{index:02}.attacker.example")));
         let pointer: Vec<&str> = pointer.iter().map(String::as_str).collect();
-        let fake = Fake::answering(&[
-            ("8.8.8.8.in-addr.arpa", names(&pointer)),
-            ("1.1.1.1.in-addr.arpa", names(&["one.one.one.one"])),
-            ("one.one.one.one", addresses(&[other])),
-            ("dns.google", addresses(&[GOOGLE])),
-        ]);
+        let fake = Fake::resolving(
+            ScriptedLookups::default()
+                .pointing(GOOGLE, &pointer)
+                .pointing(ipv4([1, 1, 1, 1]), &["one.one.one.one"])
+                .addressing("one.one.one.one", &[other])
+                .addressing("dns.google", &[GOOGLE]),
+        );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
@@ -352,36 +354,31 @@ mod tests {
 
     #[test]
     fn a_peer_waits_at_most_one_query_behind_other_peers_walks() {
-        let floods: [(std::net::IpAddr, &str, &str); 3] = [
-            (ipv4([1, 1, 1, 1]), "1.1.1.1.in-addr.arpa", "a"),
-            (ipv4([1, 1, 1, 2]), "2.1.1.1.in-addr.arpa", "b"),
-            (ipv4([1, 1, 1, 3]), "3.1.1.1.in-addr.arpa", "c"),
+        let floods: [(std::net::IpAddr, &str); 3] = [
+            (ipv4([1, 1, 1, 1]), "a"),
+            (ipv4([1, 1, 1, 2]), "b"),
+            (ipv4([1, 1, 1, 3]), "c"),
         ];
-        let mut replies = vec![
-            ("8.8.8.8.in-addr.arpa".to_owned(), names(&["dns.google"])),
-            ("dns.google".to_owned(), addresses(&[GOOGLE])),
-        ];
-        for (_, reverse, letter) in floods {
+        let mut lookups = ScriptedLookups::default()
+            .pointing(GOOGLE, &["dns.google"])
+            .addressing("dns.google", &[GOOGLE]);
+        for (address, letter) in floods {
             let flood: Vec<String> = (0..500)
                 .map(|number| format!("{letter}{number:03}.attacker.example"))
                 .collect();
             let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
-            replies.push((reverse.to_owned(), names(&flood)));
+            lookups = lookups.pointing(address, &flood);
         }
-        let replies: Vec<(&str, DnsReply)> = replies
-            .iter()
-            .map(|(name, reply)| (name.as_str(), reply.clone()))
-            .collect();
-        let fake = Fake::answering(&replies);
+        let fake = Fake::resolving(lookups);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        for (address, _, _) in floods {
+        for (address, _) in floods {
             assert!(running.handle.has_sent(Command::look_up(address)));
         }
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.has_settled(GOOGLE, |answers| answers.hostname
             == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
-        let asked = fake.asked();
+        let asked = fake.lookups.asked();
         let pointer = asked
             .iter()
             .position(|name| name == "8.8.8.8.in-addr.arpa")
@@ -402,11 +399,12 @@ mod tests {
         let elsewhere = ipv4([1, 1, 1, 1]);
         let orders: [&[&str]; 2] = [&["b.example", "a.example"], &["a.example", "b.example"]];
         for order in orders {
-            let fake = Fake::answering(&[
-                ("8.8.8.8.in-addr.arpa", names(order)),
-                ("a.example", addresses(&[elsewhere])),
-                ("b.example", addresses(&[elsewhere])),
-            ]);
+            let fake = Fake::resolving(
+                ScriptedLookups::default()
+                    .pointing(GOOGLE, order)
+                    .addressing("a.example", &[elsewhere])
+                    .addressing("b.example", &[elsewhere]),
+            );
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));

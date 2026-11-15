@@ -693,8 +693,7 @@ mod tests {
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::lists::tests::Computer;
     use crate::lookups::Command as LookupCommand;
-    use crate::lookups::service::tests::{Fake, addresses, names};
-    use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup};
+    use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ScriptedLookups};
     use crate::message::Message;
     use crate::network::ScriptedNetwork;
     use crate::peers::Traffic;
@@ -1321,7 +1320,7 @@ mod tests {
         let sniffer = TestEngine::default()
             .capturing(one_pc())
             .watching(network.clone())
-            .resolving(Fake::default())
+            .resolving(ScriptedLookups::default())
             .build()
             .expect("the services start");
         assert!(until(&sniffer.changes, || network.watch_count() == 2));
@@ -1358,7 +1357,7 @@ mod tests {
             .capturing(one_pc())
             .with_folders(Ok(folders))
             .watching(network)
-            .resolving(Fake::default())
+            .resolving(ScriptedLookups::default())
             .build()
             .expect("the services start");
         assert!(until(&sniffer.changes, || sniffer.lists.read(|lists| {
@@ -1374,16 +1373,15 @@ mod tests {
     fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
         let scratch = Scratch::new();
         let folders = scratch.folders();
-        let fake = Fake::answering(&[
-            ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
-            ("dns.google", addresses(&[GOOGLE.into()])),
-        ]);
+        let lookups = ScriptedLookups::default()
+            .pointing(GOOGLE.into(), &["dns.google"])
+            .addressing("dns.google", &[GOOGLE.into()]);
         let parts = || {
             TestEngine::default()
                 .capturing(one_pc())
                 .with_folders(Ok(folders.clone()))
                 .watching(only_cloudflare())
-                .resolving(fake.clone())
+                .resolving(lookups.clone())
                 .build()
                 .expect("the services start")
         };
@@ -1423,7 +1421,7 @@ mod tests {
             let path = scratch.path().join("Local").join("Sniffer").join(file);
             assert!(path.is_file(), "{}", path.display());
         }
-        let asked = fake.asked().len();
+        let asked = lookups.asked().len();
         let again = parts();
         assert_eq!(friend(&again), Some("Friend".to_owned()));
         let history = ask(&again.storage, |reply| {
@@ -1451,7 +1449,7 @@ mod tests {
                 .has_sent(LookupCommand::LookUp(GOOGLE.into(), reply))
         );
         assert!(has_found_hostname(&again, "dns.google"));
-        assert_eq!(fake.asked().len(), asked);
+        assert_eq!(lookups.asked().len(), asked);
         assert!(again.stop().is_ok());
     }
 }

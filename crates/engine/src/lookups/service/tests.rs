@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
@@ -9,14 +8,14 @@ use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 use crate::connectivity::{Link, Reach};
 use crate::folders::{FolderError, Folders};
 use crate::lookups::{
-    Answers, DnsReply, Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, LookupSystem,
-    Lookups, Pending, Question, ResolvedHostname,
+    Answers, Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, LookupSystem, Lookups,
+    Pending, ResolvedHostname, ScriptedLookups,
 };
 use crate::message::Message;
 use crate::network::{Network, ScriptedNetwork};
 use crate::service::{Changes, Clock, FINISH_PATIENCE, Handle, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
-use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages, UnpluggedLookups};
+use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages};
 use crate::test_support::{PATIENCE, has_rung, has_rung_already, settle, until};
 
 pub(crate) const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
@@ -36,9 +35,7 @@ pub(crate) fn ipv6(text: &str) -> IpAddr {
 
 #[derive(Clone)]
 pub(crate) struct Fake {
-    pub(crate) replies: Arc<Mutex<HashMap<String, DnsReply>>>,
-    pub(crate) asked: Arc<Mutex<Vec<String>>>,
-    pub(crate) goes_offline_on: Option<String>,
+    pub(crate) lookups: ScriptedLookups,
     pub(crate) network: ScriptedNetwork,
     pub(crate) shelf_root: Option<PathBuf>,
     pub(crate) shelf_problem: Option<String>,
@@ -60,9 +57,7 @@ impl Default for Fake {
 impl Fake {
     pub(crate) fn on(clock: Clock) -> Self {
         Self {
-            replies: Arc::default(),
-            asked: Arc::default(),
-            goes_offline_on: None,
+            lookups: ScriptedLookups::default(),
             network: ScriptedNetwork::serving(pages(&clock)),
             shelf_root: None,
             shelf_problem: None,
@@ -78,17 +73,11 @@ impl Fake {
         }
     }
 
-    pub(crate) fn answering(replies: &[(&str, DnsReply)]) -> Self {
-        let fake = Self::default();
-        fake.replies
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(
-                replies
-                    .iter()
-                    .map(|(name, reply)| ((*name).to_owned(), reply.clone())),
-            );
-        fake
+    pub(crate) fn resolving(lookups: ScriptedLookups) -> Self {
+        Self {
+            lookups,
+            ..Self::default()
+        }
     }
 
     pub(crate) fn set_reach(&self, reach: Reach) {
@@ -130,34 +119,6 @@ impl Fake {
     pub(crate) fn fetched_at(&self) -> Vec<(String, Instant)> {
         self.network.pages().asked_at()
     }
-
-    pub(crate) fn asked(&self) -> Vec<String> {
-        self.asked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
-impl LookupSystem for Fake {
-    fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
-        let name = question.name();
-        self.asked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(name.clone());
-        if self.goes_offline_on.as_ref() == Some(&name) {
-            self.set_reach(Reach::Offline);
-        }
-        let answer = self
-            .replies
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&name)
-            .cloned()
-            .unwrap_or(DnsReply::Failed(HostnameFailure::NoResult));
-        reply.has_delivered(answer);
-    }
 }
 
 impl Fake {
@@ -173,8 +134,6 @@ impl Fake {
         Ok(Folders::under(&root.join("Roaming"), &root.join("Local")))
     }
 }
-
-pub(crate) use crate::lookups::hostname::tests::{addresses, names};
 
 pub(crate) struct LookupRun {
     pub(crate) changes: Changes,
@@ -192,7 +151,7 @@ impl LookupRun {
 
 pub(crate) fn run(fake: &Fake) -> LookupRun {
     let running = run_with(
-        Box::new(fake.clone()),
+        Box::new(fake.lookups.clone()),
         Arc::new(fake.network.clone()),
         fake.folders(),
         &fake.clock,
@@ -238,7 +197,7 @@ pub(crate) fn run_with(
 
 #[test]
 fn answers_queued_or_refused_for_a_lookup() {
-    let fake = Fake::answering(&[]);
+    let fake = Fake::default();
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
     let ask = |address| {
@@ -261,12 +220,7 @@ fn answers_queued_or_refused_for_a_lookup() {
 
 #[test]
 fn waits_offline_then_looks_up_when_the_network_returns() {
-    let fake = Fake::answering(&[(
-        "8.8.8.8.in-addr.arpa",
-        DnsReply::Missing {
-            lifetime: Duration::ZERO,
-        },
-    )]);
+    let fake = Fake::resolving(ScriptedLookups::default().unnamed(GOOGLE, Duration::ZERO));
     let running = run(&fake);
     fake.set_reach(Reach::LocalOnly);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
@@ -274,17 +228,18 @@ fn waits_offline_then_looks_up_when_the_network_returns() {
         running.has_settled(GOOGLE, |answers| answers.hostname == Lookup::Offline
             && answers.registration == Lookup::Offline)
     );
-    assert_eq!(fake.asked(), Vec::<String>::new());
+    assert_eq!(fake.lookups.asked(), Vec::<String>::new());
     fake.set_reach(Reach::Internet);
     assert!(running.has_settled(GOOGLE, |answers| answers.hostname == Lookup::Nothing));
 }
 
 #[test]
 fn looks_up_as_soon_as_the_watch_registers() {
-    let fake = Fake::answering(&[
-        ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
-        ("dns.google", addresses(&[GOOGLE])),
-    ]);
+    let fake = Fake::resolving(
+        ScriptedLookups::default()
+            .pointing(GOOGLE, &["dns.google"])
+            .addressing("dns.google", &[GOOGLE]),
+    );
     let running = run(&fake);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(running.has_settled(GOOGLE, |answers| {
@@ -300,22 +255,23 @@ fn waits_rather_than_saying_offline_before_windows_reports_the_network() {
     assert!(running.has_settled(GOOGLE, |answers| answers.hostname
         == Lookup::Pending(Pending::Queued { host: Host::Open })
         && answers.registration == Lookup::Pending(Pending::Queued { host: Host::Open })));
-    assert_eq!(fake.asked(), Vec::<String>::new());
+    assert_eq!(fake.lookups.asked(), Vec::<String>::new());
 }
 
 #[test]
 fn counts_no_failure_when_the_network_went_away_mid_lookup() {
+    let fake = Fake::default();
     let fake = Fake {
-        goes_offline_on: Some("8.8.8.8.in-addr.arpa".to_owned()),
-        ..Fake::default()
+        lookups: ScriptedLookups::default().going_offline_on("8.8.8.8.in-addr.arpa", &fake.network),
+        ..fake
     };
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(running.has_settled(GOOGLE, |answers| answers.hostname == Lookup::Offline));
-    assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa"]);
+    assert_eq!(fake.lookups.asked(), ["8.8.8.8.in-addr.arpa"]);
     fake.set_reach(Reach::Internet);
-    assert!(until(&running.changes, || fake.asked().len() == 2));
+    assert!(until(&running.changes, || fake.lookups.asked().len() == 2));
 }
 
 #[test]
@@ -370,7 +326,7 @@ fn says_why_when_windows_http_stack_cannot_open() {
             "WinHTTP is missing"
         )))));
     let unplugged = run_with(
-        Box::new(UnpluggedLookups),
+        Box::new(ScriptedLookups::default()),
         Arc::new(crate::network::UnpluggedNetwork),
         Err(FolderError::Windows(Message::new(
             "the tests keep no cache",
@@ -416,10 +372,11 @@ fn reports_a_kept_answer_it_cannot_write() {
         .expect("a folder where the kept answer belongs");
     let fake = Fake {
         shelf_root: Some(scratch.path().to_path_buf()),
-        ..Fake::answering(&[
-            ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
-            ("dns.google", addresses(&[GOOGLE])),
-        ])
+        ..Fake::resolving(
+            ScriptedLookups::default()
+                .pointing(GOOGLE, &["dns.google"])
+                .addressing("dns.google", &[GOOGLE]),
+        )
     };
     let running = run(&fake);
     fake.set_reach(Reach::Internet);

@@ -1,4 +1,4 @@
-pub(crate) use sniffer_engine::test_support::{UnpluggedLookups, UnpluggedPinger};
+pub(crate) use sniffer_engine::test_support::UnpluggedPinger;
 
 #[cfg(test)]
 pub(crate) fn until(

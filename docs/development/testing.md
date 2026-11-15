@@ -56,6 +56,8 @@ Each seam a test replaces has one scripted test adapter, kept beside the seam, t
   A Windows test checks every digest in the table against BCrypt, and an input outside the table ends the test, so no test passes on a wrong digest.
 - `sniffer_engine::network::ScriptedNetwork` answers the network seam: it serves the pages of a `ServedPages`, or refuses with a reason, reports the reach the test names to every watcher, and can go offline when an address is fetched.
   A service that has to stop is scripted by name, with `dying_in_watch` or `dying_in_exchange`, and a start the test holds is scripted with a `Hold` it releases.
+- `sniffer_engine::lookups::ScriptedLookups` answers the lookup seam: its script is written per question, `pointing` and `unnamed` for an address's reverse name and `addressing` for a name's addresses, so a pointer question never gets addresses, an address question gets only the addresses of the family it asks for, and a name the script doesn't know answers no result, as the Windows adapter does.
+  It records each name it was asked, can take the network offline when a name is asked with `going_offline_on`, and a lookups service that has to stop is scripted with `dying`.
 
 ## The checks
 

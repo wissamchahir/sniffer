@@ -25,7 +25,7 @@ use crate::http::{
 use crate::line::Pinger;
 use crate::lists::{KnownDigests, ListsSystem};
 use crate::location::Locations;
-use crate::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
+use crate::lookups::{LookupSystem, ScriptedLookups};
 use crate::message::Message;
 use crate::network::{Network, UnpluggedNetwork};
 use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
@@ -187,14 +187,6 @@ impl Drop for ScratchFolder {
     }
 }
 
-pub struct UnpluggedLookups;
-
-impl LookupSystem for UnpluggedLookups {
-    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-        reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
-    }
-}
-
 pub const STEADY_DELAY: Duration = Duration::from_millis(14);
 
 pub struct SteadyPinger;
@@ -233,7 +225,7 @@ impl Default for TestEngine {
                 "this test keeps no folders",
             ))),
             network: Arc::new(UnpluggedNetwork),
-            lookups: Box::new(UnpluggedLookups),
+            lookups: Box::new(ScriptedLookups::default()),
             lists: Arc::new(KnownDigests::default()),
             line: Box::new(SteadyPinger),
             neighbours: Box::new(NoNeighbours),

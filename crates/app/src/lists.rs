@@ -343,7 +343,6 @@ pub(crate) mod tests {
     use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
-    use std::time::Duration;
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
@@ -354,10 +353,10 @@ pub(crate) mod tests {
     use sniffer_engine::lists::KnownDigests;
     use sniffer_engine::lists::ip_types::IpType;
     use sniffer_engine::location::AsNumber;
-    use sniffer_engine::lookups::{DnsReply, LookupSystem, Question};
+    use sniffer_engine::lookups::ScriptedLookups;
     use sniffer_engine::message::Message;
     use sniffer_engine::network::{Hold, NO_SERVER, ScriptedNetwork};
-    use sniffer_engine::service::{Cause, Sink};
+    use sniffer_engine::service::Cause;
     use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer, Why};
     use sniffer_engine::storage::refuse_rule;
 
@@ -427,44 +426,25 @@ pub(crate) mod tests {
         adapters: Vec<Adapter>,
         events: Vec<CaptureEvent>,
     ) -> impl Fn() -> Parts + Send + 'static {
-        kept_with(root, adapters, events, || {
-            crate::test_support::UnpluggedLookups
-        })
+        kept_with(root, adapters, events, ScriptedLookups::default())
     }
 
-    fn kept_with<L: LookupSystem + 'static>(
+    fn kept_with(
         root: Scratch,
         adapters: Vec<Adapter>,
         events: Vec<CaptureEvent>,
-        lookups: impl Fn() -> L + Send + 'static,
+        lookups: ScriptedLookups,
     ) -> impl Fn() -> Parts + Send + 'static {
         move || {
             crate::test_support::stepped()
                 .keeping(&root)
                 .watching(served_network())
-                .resolving(lookups())
+                .resolving(lookups.clone())
                 .capturing(TestCapture::with(
                     adapters.clone(),
                     Opening::Delivers(events.clone()),
                 ))
                 .parts()
-        }
-    }
-
-    struct Mobile;
-
-    impl LookupSystem for Mobile {
-        fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
-            reply.has_delivered(match question {
-                Question::Pointer(_) => DnsReply::Names {
-                    names: vec![MOBILE_NAME.to_owned()],
-                    lifetime: Duration::from_mins(1),
-                },
-                Question::Address { .. } => DnsReply::Addresses {
-                    addresses: vec![IpAddr::V4(MOBILE_ADDRESS)],
-                    lifetime: Duration::from_mins(1),
-                },
-            });
         }
     }
 
@@ -731,7 +711,14 @@ pub(crate) mod tests {
         );
         let outcome = run_creating(
             &["type", "81.2.69.160"],
-            kept_with(root, Vec::new(), Vec::new(), || Mobile),
+            kept_with(
+                root,
+                Vec::new(),
+                Vec::new(),
+                ScriptedLookups::default()
+                    .pointing(IpAddr::V4(MOBILE_ADDRESS), &[MOBILE_NAME])
+                    .addressing(MOBILE_NAME, &[IpAddr::V4(MOBILE_ADDRESS)]),
+            ),
             "",
             crate::recording::create,
         );
