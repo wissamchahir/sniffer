@@ -30,3 +30,19 @@ impl crate::command::Pacer for TestPacer {
             .unwrap_or_else(std::sync::PoisonError::into_inner) += duration;
     }
 }
+
+#[cfg(test)]
+pub(crate) fn until(
+    sniffer: &sniffer_engine::sniffer::Sniffer,
+    is_done: impl Fn(&sniffer_engine::capturing::Capturing) -> bool,
+) -> bool {
+    until_true(sniffer, || sniffer.capture(&is_done))
+}
+
+#[cfg(test)]
+pub(crate) fn until_true(
+    sniffer: &sniffer_engine::sniffer::Sniffer,
+    is_done: impl Fn() -> bool,
+) -> bool {
+    sniffer_engine::test_support::until(sniffer.changes(), is_done)
+}

@@ -7,7 +7,7 @@ use crate::http::{
     Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, HostName, Http, HttpsAddress,
     PLATFORM_PATIENCE, Request,
 };
-use crate::service::{Moment, Reply, Sink, Worker};
+use crate::service::{Errand, Moment, Reply, Sink, Worker};
 use crate::time::SECONDS_PER_DAY;
 
 use super::hostname::Family;
@@ -106,13 +106,13 @@ pub struct Fetch {
 }
 
 pub(crate) struct Courier {
-    jobs: Sender<Job>,
+    jobs: Sender<(Job, Errand)>,
     worker: Worker,
 }
 
 impl Courier {
-    pub(crate) fn has_sent(&self, job: Job) -> bool {
-        self.jobs.send(job).is_ok()
+    pub(crate) fn has_sent(&self, job: Job, errand: Errand) -> bool {
+        self.jobs.send((job, errand)).is_ok()
     }
 }
 
@@ -126,10 +126,10 @@ pub(crate) fn start_courier(
     exchange: Box<dyn Exchange>,
     done: Sink<Fetch>,
 ) -> Result<Courier, String> {
-    let (jobs, inbox) = mpsc::channel::<Job>();
+    let (jobs, inbox) = mpsc::channel::<(Job, Errand)>();
     let mut http = Http::new(exchange);
     Worker::spawn("lookups-fetch", None, move |stop| {
-        for job in inbox {
+        for (job, _errand) in inbox {
             let reply = Reply::new(
                 done.clone(),
                 Fetch {

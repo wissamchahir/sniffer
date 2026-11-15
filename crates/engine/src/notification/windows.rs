@@ -439,7 +439,10 @@ mod tests {
             query("localhost", DNS_TYPE_A as u16, options, move |outcome| {
                 let _ = sender.send(matches!(outcome, ToastOutcome::Answered(_)));
             });
-            assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(true));
+            assert_eq!(
+                receiver.recv_timeout(crate::test_support::PATIENCE),
+                Ok(true)
+            );
         }
         let timers = threads_named("dns-timeout");
         assert!(timers <= 1, "{timers} timer threads");
@@ -503,18 +506,18 @@ mod tests {
         )
         .expect("Windows accepts the address watch");
         let cause = failed
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(crate::test_support::PATIENCE)
             .expect("the failure is reported");
         assert_eq!(
             cause,
             Cause::Said(Message::new("an address change that panics"))
         );
-        assert_eq!(changed.recv_timeout(Duration::from_secs(5)), Ok(()));
+        assert_eq!(changed.recv_timeout(crate::test_support::PATIENCE), Ok(()));
         unsafe {
             address_changed(watch._registration.callback.cast(), ptr::null(), 0);
         }
         let second = failed
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(crate::test_support::PATIENCE)
             .expect("a later failure is reported too");
         assert_eq!(
             second,
@@ -565,7 +568,7 @@ mod tests {
         let sooner = waiting_query(sooner_sender);
         assert!(deadlines.has_scheduled(&sooner, Duration::from_millis(20)));
         assert_eq!(
-            sooner_receiver.recv_timeout(Duration::from_secs(1)),
+            sooner_receiver.recv_timeout(crate::test_support::PATIENCE),
             Ok(true)
         );
         sooner.stop(ToastOutcome::TimedOut);
@@ -577,17 +580,14 @@ mod tests {
         let answered = waiting_query(answered_sender);
         assert!(deadlines.has_scheduled(&answered, Duration::from_millis(20)));
         deadlines.forget(&answered);
-        assert_eq!(
-            answered_receiver.recv_timeout(Duration::from_millis(200)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        );
         let started = std::time::Instant::now();
         while deadlines.waiting().is_running {
             assert!(
-                started.elapsed() < Duration::from_secs(15),
+                started.elapsed() < crate::test_support::PATIENCE,
                 "the timer thread ends"
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert_eq!(answered_receiver.try_recv(), Err(TryRecvError::Empty));
     }
 }

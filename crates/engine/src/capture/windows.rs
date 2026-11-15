@@ -390,13 +390,11 @@ pub(super) mod tests {
     }
 
     fn ready(sniffer: &Sniffer) {
-        assert!(crate::test_support::until(
-            sniffer.changes_handle(),
-            PATIENCE,
-            || sniffer
+        assert!(crate::test_support::until(sniffer.changes_handle(), || {
+            sniffer
                 .capture_handle()
                 .read(|capturing| capturing.npcap().is_some())
-        ));
+        }));
         assert!(
             sniffer
                 .capture_handle()
@@ -564,17 +562,17 @@ pub(super) mod tests {
             UdpSocket::bind((Ipv4Addr::from(LOOPBACK_PEER), 0)).expect("a receiving socket");
         let target = receiver.local_addr().expect("its address");
         let (sniffer, delivered, recorder, scratch) = full_engine(Load::Loopback, shape);
-        assert!(crate::test_support::until(
-            sniffer.changes_handle(),
-            PATIENCE,
-            || sniffer.capture_handle().read(|capturing| matches!(
-                capturing.state(),
-                crate::capturing::CaptureState::Capturing {
-                    statistics: Some(_),
-                    ..
-                }
-            ))
-        ));
+        assert!(crate::test_support::until(sniffer.changes_handle(), || {
+            sniffer.capture_handle().read(|capturing| {
+                matches!(
+                    capturing.state(),
+                    crate::capturing::CaptureState::Capturing {
+                        statistics: Some(_),
+                        ..
+                    }
+                )
+            })
+        }));
         let (sent, is_blasting, blasters) = start_blasters(target);
         println!(
             "{shape:?} over loopback: second, sent, kernel received, kernel dropped, read by the capture thread, handled by the peer table, capture backlog, storage backlog, lookups backlog, lists backlog, session backlog, recorder backlog, largest backlog, capture left behind, storage left behind, lookups left behind, lists left behind, session left behind, recorder left behind, peers, working set bytes"
@@ -636,7 +634,6 @@ pub(super) mod tests {
         assert!(read > 0, "{shape:?} read no datagram");
         assert!(crate::test_support::until(
             sniffer.changes_handle(),
-            PATIENCE,
             || sniffer.capture_handle().read(handled) == read
                 && recorder.progress().datagrams == sniffer.capture_handle().read(accepted)
         ));
@@ -746,7 +743,6 @@ pub(super) mod tests {
         if !is_ended_on_deadline {
             assert!(crate::test_support::until(
                 sniffer.changes_handle(),
-                PATIENCE,
                 || sniffer.capture_handle().read(handled) + sniffer.capture_handle().left_behind()
                     >= total
             ));

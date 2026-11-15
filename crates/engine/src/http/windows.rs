@@ -351,10 +351,10 @@ mod tests {
     use std::collections::BTreeSet;
     use std::ffi::c_void;
     use std::io::{Read, Write};
-    use std::net::{TcpListener, TcpStream};
+    use std::net::{Shutdown, TcpListener, TcpStream};
     use std::ptr;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Condvar, Mutex};
+    use std::sync::{Condvar, Mutex, mpsc};
     use std::thread;
     use std::time::Duration;
 
@@ -894,11 +894,13 @@ mod tests {
             .local_addr()
             .expect("the local test server has an address")
             .port();
+        let (streams, accepted) = mpsc::channel();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("the local test server accepts");
             stream
                 .set_read_timeout(Some(PATIENCE))
                 .expect("the local test server sets a read timeout");
+            let _ = streams.send(stream.try_clone());
             let mut requests = Vec::new();
             while let Some(head) = read_request_head(&mut stream) {
                 let is_authorized = head.to_ascii_lowercase().contains("\r\nauthorization:");
@@ -927,6 +929,13 @@ mod tests {
         let request = connection.open(&page, 0).expect("WinHTTP opens a request");
         request.send(&[]).expect("the local test server answers");
         assert_eq!(request.status(), Some(401));
+        let stream = accepted
+            .recv_timeout(PATIENCE)
+            .expect("the local test server accepted")
+            .expect("the local test server copies its stream");
+        stream
+            .shutdown(Shutdown::Both)
+            .expect("the local test server closes its stream");
         drop(request);
         drop(connection);
         drop(http);

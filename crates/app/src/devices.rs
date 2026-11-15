@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use sniffer_engine::capturing::Source;
 use sniffer_engine::devices::{Neighbour, Neighbourhood};
 use sniffer_engine::lists::Lists;
+use sniffer_engine::sniffer::Need;
 
 use crate::command::{
     ADAPTER_FLAG, CommandFailure, Host, Subcommand, adapter_choice, options, unwritable,
@@ -35,14 +36,13 @@ fn devices(
             let _ = sniffer.choose(choice.clone());
         }
         let choice = asked.unwrap_or_else(|| sniffer.choice());
-        let frame =
-            crate::capture::settle(sniffer, host, |capturing| capturing.choice() == &choice)?;
+        crate::waiting::ready(sniffer, host, &[Need::Settled(Some(choice)), Need::Lists])?;
+        let frame = sniffer.capture(Frame::of);
         let Some(adapter) = shown_adapter(&frame) else {
             write!(output, "{}", frame.render(frame.peer_count()))
                 .map_err(|error| unwritable(&error))?;
             return Err(CommandFailure::Reported);
         };
-        crate::lists::wait_loaded(sniffer, host)?;
         let lists = sniffer.lists(Clone::clone);
         let neighbourhood = sniffer.neighbours(&adapter);
         let text = render(&lists, &neighbourhood);

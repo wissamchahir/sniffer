@@ -1,0 +1,95 @@
+use std::time::{Duration, Instant};
+
+use crate::service::{Changes, View};
+
+pub const PATIENCE: Duration = Duration::from_secs(60);
+
+pub fn until(changes: &Changes, is_done: impl Fn() -> bool) -> bool {
+    until_deadline(changes, Instant::now() + PATIENCE, is_done)
+}
+
+pub fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
+    until(changes, || view.read(&is_done))
+}
+
+#[must_use]
+pub fn has_rung(changes: &Changes) -> bool {
+    changes.has_woken_within(PATIENCE)
+}
+
+#[must_use]
+pub fn has_rung_already(changes: &Changes) -> bool {
+    changes.has_woken_within(Duration::ZERO)
+}
+
+fn until_deadline(changes: &Changes, deadline: Instant, is_done: impl Fn() -> bool) -> bool {
+    loop {
+        if is_done() {
+            return true;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        changes.wait(left);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::thread;
+    use std::time::Instant;
+
+    use super::{has_rung, has_rung_already, until, until_deadline};
+    use crate::service::Changes;
+
+    #[test]
+    fn looks_before_it_waits_so_a_condition_already_true_takes_no_ring() {
+        let changes = Changes::default();
+        changes.doorbell().ring();
+        assert!(until(&changes, || true));
+        assert!(has_rung_already(&changes));
+    }
+
+    #[test]
+    fn looks_again_after_each_ring_until_the_condition_holds() {
+        let changes = Changes::default();
+        let looks = AtomicU32::new(0);
+        let is_done = Arc::new(AtomicBool::new(false));
+        let doorbell = changes.doorbell();
+        let setter = Arc::clone(&is_done);
+        let ringer = thread::spawn(move || {
+            setter.store(true, Ordering::Release);
+            doorbell.ring();
+        });
+        assert!(until(&changes, || {
+            looks.fetch_add(1, Ordering::Relaxed);
+            is_done.load(Ordering::Acquire)
+        }));
+        assert!(ringer.join().is_ok());
+        assert!((1..=2).contains(&looks.load(Ordering::Relaxed)));
+    }
+
+    #[test]
+    fn says_no_once_the_deadline_has_passed_after_one_last_look() {
+        let changes = Changes::default();
+        let looks = AtomicU32::new(0);
+        assert!(!until_deadline(&changes, Instant::now(), || {
+            looks.fetch_add(1, Ordering::Relaxed);
+            false
+        }));
+        assert_eq!(looks.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn takes_one_ring_and_no_more() {
+        let changes = Changes::default();
+        assert!(!has_rung_already(&changes));
+        changes.doorbell().ring();
+        changes.doorbell().ring();
+        assert!(has_rung(&changes));
+        assert!(!has_rung_already(&changes));
+    }
+}

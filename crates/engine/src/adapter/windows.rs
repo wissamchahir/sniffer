@@ -49,7 +49,6 @@ impl AddressWatch {
 mod tests {
     use std::process::Command;
     use std::sync::mpsc::{self, RecvTimeoutError};
-    use std::time::Duration;
 
     use super::{AddressWatch, internet_address};
 
@@ -78,7 +77,7 @@ mod tests {
             |_| {},
         )
         .expect("Windows accepts the address watch");
-        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(()));
+        assert_eq!(receiver.recv_timeout(crate::test_support::PATIENCE), Ok(()));
         drop(watch);
     }
 
@@ -93,10 +92,10 @@ mod tests {
             |_| {},
         )
         .expect("Windows accepts the address watch");
-        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(()));
+        assert_eq!(receiver.recv_timeout(crate::test_support::PATIENCE), Ok(()));
         drop(watch);
         let end = loop {
-            if let Some(error) = receiver.recv_timeout(Duration::from_secs(5)).err() {
+            if let Some(error) = receiver.recv_timeout(crate::test_support::PATIENCE).err() {
                 break error;
             }
         };

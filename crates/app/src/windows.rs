@@ -12,37 +12,50 @@ use crate::interrupt;
 use crate::recording;
 
 struct Finish {
-    is_finished: Mutex<bool>,
-    finished: Condvar,
+    state: Mutex<Finishing>,
+    changed: Condvar,
+}
+
+struct Finishing {
+    is_finished: bool,
+    #[cfg(test)]
+    waiting: u32,
 }
 
 impl Finish {
     const fn new() -> Self {
         Self {
-            is_finished: Mutex::new(false),
-            finished: Condvar::new(),
+            state: Mutex::new(Finishing {
+                is_finished: false,
+                #[cfg(test)]
+                waiting: 0,
+            }),
+            changed: Condvar::new(),
         }
     }
 
     fn signal(&self) {
-        let mut is_finished = self
-            .is_finished
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *is_finished = true;
-        self.finished.notify_all();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.is_finished = true;
+        self.changed.notify_all();
     }
 
     fn wait(&self) {
-        let mut is_finished = self
-            .is_finished
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        while !*is_finished {
-            is_finished = self
-                .finished
-                .wait(is_finished)
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(test)]
+        {
+            state.waiting = state.waiting.saturating_add(1);
+            self.changed.notify_all();
+        }
+        while !state.is_finished {
+            state = self
+                .changed
+                .wait(state)
                 .unwrap_or_else(PoisonError::into_inner);
+        }
+        #[cfg(test)]
+        {
+            state.waiting = state.waiting.saturating_sub(1);
         }
     }
 }
@@ -94,9 +107,10 @@ fn should_stop_on(event: i32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
+    use std::sync::mpsc::{self, TryRecvError};
     use std::thread;
-    use std::time::Duration;
+
+    use sniffer_engine::test_support::PATIENCE;
 
     use sniffer_bindings::{
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
@@ -118,7 +132,7 @@ mod tests {
     fn the_close_handler_waits_until_the_command_finishes() {
         let _keep_apart = interrupt::serialize_interrupt_tests();
         interrupt::reset();
-        *FINISH.is_finished.lock().expect("the finish state") = false;
+        FINISH.state.lock().expect("the finish state").is_finished = false;
         let (sender, receiver) = mpsc::channel();
         let (started_sender, started) = mpsc::channel();
         let handler_thread = thread::spawn(move || {
@@ -127,15 +141,23 @@ mod tests {
             let _ = sender.send(answer.as_bool());
         });
         started
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(PATIENCE)
             .expect("the handler thread starts");
-        assert!(
-            receiver.recv_timeout(Duration::from_millis(250)).is_err(),
+        let state = FINISH.state.lock().expect("the finish state");
+        let (state, waited) = FINISH
+            .changed
+            .wait_timeout_while(state, PATIENCE, |state| state.waiting == 0)
+            .expect("the finish state");
+        assert!(!waited.timed_out(), "the close handler never waited");
+        drop(state);
+        assert_eq!(
+            receiver.try_recv(),
+            Err(TryRecvError::Empty),
             "the close handler returned before the command finished"
         );
         FINISH.signal();
         assert_eq!(
-            receiver.recv_timeout(Duration::from_secs(5)),
+            receiver.recv_timeout(PATIENCE),
             Ok(true),
             "the close handler did not return true after the command finished"
         );

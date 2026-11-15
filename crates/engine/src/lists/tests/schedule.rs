@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use super::fixtures::{Computer, PATIENCE, Refresher, unsubscribed};
+use super::fixtures::{Computer, Refresher, unsubscribed};
 use crate::capture::CaptureEvent;
 use crate::capturing::{CaptureService, Capturing, Command, Subscription};
 use crate::connectivity::Reach;
@@ -118,10 +118,10 @@ fn a_wake_with_nothing_to_do_does_not_ring() {
         Lists::is_idle
     ));
     assert!(refresher.handle.has_flushed());
-    while refresher.changes.has_woken_within(Duration::ZERO) {}
+    while crate::test_support::has_rung_already(&refresher.changes) {}
     assert!(computer.has_rung(Reach::Internet));
     assert!(refresher.handle.has_flushed());
-    assert!(!refresher.changes.has_woken_within(Duration::ZERO));
+    assert!(!crate::test_support::has_rung_already(&refresher.changes));
     assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
 }
@@ -199,7 +199,7 @@ fn retries_what_failed_once_the_network_comes_back() {
     assert!(computer.has_rung(Reach::Internet));
     assert!(
         settle(&refresher.changes, &refresher.handle, Lists::is_idle)
-            && until(&refresher.changes, PATIENCE, || {
+            && until(&refresher.changes, || {
                 computer.asked()[asked..]
                     .iter()
                     .any(|(address, _)| address.contains("nordvpn"))
@@ -307,12 +307,10 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
     })
     .expect("the capture starts");
     assert!(capture.has_sent(Command::start()));
-    assert!(until(&changes, PATIENCE, || capture.read(
-        |capturing| matches!(
-            capturing.state(),
-            crate::capturing::CaptureState::Capturing { .. }
-        )
-    )));
+    assert!(until(&changes, || capture.read(|capturing| matches!(
+        capturing.state(),
+        crate::capturing::CaptureState::Capturing { .. }
+    ))));
     let mut computer = Computer::new();
     computer.trickles = "ipverse".to_owned();
     let commands = capture.commands();
@@ -331,7 +329,7 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
     let waiting = refresher.status("ipverse");
     assert_eq!((waiting.is_fetching, waiting.error), (false, None));
     assert!(capture.has_sent(Command::Stop));
-    assert!(until(&refresher.changes, PATIENCE, || computer
+    assert!(until(&refresher.changes, || computer
         .asked()
         .iter()
         .any(|(address, _)| address.contains("ipverse"))));
@@ -378,12 +376,10 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     })
     .expect("the capture starts");
     assert!(capture.has_sent(Command::start()));
-    assert!(until(&changes, PATIENCE, || capture.read(
-        |capturing| matches!(
-            capturing.state(),
-            crate::capturing::CaptureState::Capturing { .. }
-        )
-    )));
+    assert!(until(&changes, || capture.read(|capturing| matches!(
+        capturing.state(),
+        crate::capturing::CaptureState::Capturing { .. }
+    ))));
     let mut computer = Computer::new();
     computer.trickles = "ipverse".to_owned();
     let commands = capture.commands();
@@ -400,18 +396,20 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
         Lists::is_idle
     ));
     assert!(capture.has_sent(Command::pause()));
-    assert!(until(&changes, PATIENCE, || capture.read(|capturing| {
+    assert!(until(&changes, || capture.read(|capturing| {
         capturing.state().pause_reason() == Some(crate::capturing::PauseReason::You)
     })));
-    let is_asked = until(&refresher.changes, Duration::from_secs(2), || {
+    assert!(capture.has_flushed());
+    assert!(
+        refresher.handle.has_gone_idle(),
+        "the 70 MB ipverse download started while the game still runs behind your pause"
+    );
+    assert_eq!(
         computer
             .asked()
             .iter()
-            .any(|(address, _)| address.contains("ipverse"))
-    });
-    assert!(
-        !is_asked,
-        "the 70 MB ipverse download started while the game still runs behind your pause"
+            .find(|(address, _)| address.contains("ipverse")),
+        None
     );
     assert!(refresher.handle.stop().is_ok());
     assert!(capture.stop().is_ok());
@@ -436,7 +434,7 @@ fn turns_idle_when_windows_reports_an_unknown_network() {
     );
     assert_eq!(computer.asked(), Vec::new());
     assert!(computer.has_rung(Reach::Internet));
-    assert!(until(&refresher.changes, PATIENCE, || computer
+    assert!(until(&refresher.changes, || computer
         .asked()
         .iter()
         .any(|(address, _)| address.contains("ips-v4"))));

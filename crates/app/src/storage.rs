@@ -7,7 +7,7 @@ use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::hiding::Rule;
-use sniffer_engine::sniffer::{Sniffer, StorageOnly};
+use sniffer_engine::sniffer::{Need, Sniffer, StorageOnly};
 use sniffer_engine::storage::{
     AddressList, Edit, ImportFailure, LONGEST_FILE, NonEmptyText, NotebookFile, PeerHistory, Query,
     check_list_name, has_words,
@@ -411,8 +411,7 @@ fn peer(
             .history(Query::Peer(peer))
             .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?
             .pop();
-        crate::lists::wait_loaded(sniffer, host)?;
-        crate::lookups::settle(sniffer, host, [peer])?;
+        crate::waiting::ready(sniffer, host, &[Need::Lists, Need::Addresses(vec![peer])])?;
         let sightings = sniffer.sightings_of(&[peer]);
         let details = sightings
             .rows

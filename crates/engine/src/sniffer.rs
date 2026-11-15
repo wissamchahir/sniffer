@@ -7,23 +7,22 @@ use crate::adapter::{CaptureAdapter, Choice};
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{
     CaptureService, CaptureSystem, Capturing, Command, Feed, PauseAnswer, ResumeAnswer,
-    StartAnswer, StartRefusal, Subscription,
+    Subscription,
 };
 use crate::devices::{self, Device, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, HideError, Outcome, Rule, RuleId, Target};
-use crate::http::HttpsAddress;
 use crate::line::{LineService, LineState, Pinger};
-use crate::lists::{Lists, ListsService, ListsSystem, Sources, TrialAnswer};
-use crate::lookups::{self, LookUpAnswer, LookUpRefusal, LookupService, LookupSystem, Lookups};
+use crate::lists::{Lists, ListsService, ListsSystem, Sources};
+use crate::lookups::{self, LookupService, LookupSystem, Lookups};
 use crate::network::Network;
 #[cfg(windows)]
 use crate::network::WindowsNetwork;
 use crate::recorder::{Recording, RecordingError};
 use crate::service::Sink;
 use crate::service::{
-    self, Changes, Commands, Doorbell, FinishError, Handle, Mailbox, Reply, Service, StartError,
-    StartFailure, Step, Stopped, Waited, start,
+    self, Changes, Clock, Commands, Doorbell, FinishError, Handle, Mailbox, Reply, Service,
+    StartError, StartFailure, Step, Stopped, Waited, start,
 };
 use crate::session::{Numbers, Owners, Session, SessionService};
 use crate::special::Registry;
@@ -32,6 +31,10 @@ use crate::storage::{
     Problem, Query, StorageService, Stored, ask,
 };
 use crate::watching::DeviceChoice;
+
+mod readiness;
+
+pub use readiness::{CAPTURE_PATIENCE, Need, Readiness, Why};
 
 #[derive(Default)]
 struct Wiring(OnceLock<StartError>);
@@ -374,29 +377,14 @@ impl Sniffer {
     pub fn pause(&self) -> Waited<PauseAnswer> {
         let (reply, answer) = Reply::channel(PauseAnswer::Stopped);
         self.capture.has_sent(Command::Pause(reply));
-        wait_for_answer(&answer, None, &|| false)
+        wait_for_answer(&answer, &self.changes.clock(), None, &|| false)
     }
 
     #[must_use]
     pub fn resume(&self) -> Waited<ResumeAnswer> {
         let (reply, answer) = Reply::channel(ResumeAnswer::Stopped);
         self.capture.has_sent(Command::Resume(reply));
-        wait_for_answer(&answer, None, &|| false)
-    }
-
-    #[must_use]
-    pub fn start_capture(
-        &self,
-        choice: Option<&Choice>,
-        deadline: Option<Instant>,
-        is_interrupted: &dyn Fn() -> bool,
-    ) -> Waited<StartAnswer> {
-        if let Some(choice) = choice {
-            self.capture.has_sent(Command::Choose(choice.clone()));
-        }
-        let (reply, answer) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
-        self.capture.has_sent(Command::Start(reply));
-        wait_for_answer(&answer, deadline, is_interrupted)
+        wait_for_answer(&answer, &self.changes.clock(), None, &|| false)
     }
 
     #[must_use]
@@ -419,39 +407,6 @@ impl Sniffer {
     }
 
     #[must_use]
-    pub fn wait_capture<T>(
-        &self,
-        deadline: Option<Instant>,
-        is_interrupted: &dyn Fn() -> bool,
-        look: impl Fn(&Capturing) -> Option<T>,
-    ) -> Waited<T> {
-        wait_until(&self.changes, &self.capture, deadline, is_interrupted, look)
-    }
-
-    #[must_use]
-    pub fn has_seen_feeds(&self, sent: u64) -> bool {
-        self.session.as_ref().is_none_or(|session| {
-            session
-                .read(Session::feeds_seen)
-                .saturating_add(session.left_behind())
-                >= sent
-        })
-    }
-
-    #[must_use]
-    pub fn look_up(
-        &self,
-        address: IpAddr,
-        deadline: Option<Instant>,
-        is_interrupted: &dyn Fn() -> bool,
-    ) -> Waited<LookUpAnswer> {
-        let (reply, answer) = Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
-        self.lookups
-            .has_sent(lookups::Command::LookUp(address, reply));
-        wait_for_answer(&answer, deadline, is_interrupted)
-    }
-
-    #[must_use]
     pub fn lookups<T>(&self, read: impl FnOnce(&Lookups) -> T) -> T {
         self.lookups.read(read)
     }
@@ -467,55 +422,8 @@ impl Sniffer {
     }
 
     #[must_use]
-    pub fn wait_line<T>(
-        &self,
-        deadline: Option<Instant>,
-        is_interrupted: &dyn Fn() -> bool,
-        look: impl Fn(&LineState) -> Option<T>,
-    ) -> Waited<T> {
-        wait_until(&self.changes, &self.line, deadline, is_interrupted, look)
-    }
-
-    #[must_use]
-    pub fn wait_lookups<T>(
-        &self,
-        deadline: Option<Instant>,
-        is_interrupted: &dyn Fn() -> bool,
-        look: impl Fn(&Lookups) -> Option<T>,
-    ) -> Waited<T> {
-        wait_until(&self.changes, &self.lookups, deadline, is_interrupted, look)
-    }
-
-    #[must_use]
-    pub fn try_list(
-        &self,
-        key: &str,
-        from: &HttpsAddress,
-        deadline: Option<Instant>,
-        is_interrupted: &dyn Fn() -> bool,
-    ) -> Waited<TrialAnswer> {
-        let (reply, answer) = Reply::channel(TrialAnswer::Stopped);
-        self.lists.has_sent(crate::lists::Command::Try {
-            key: key.to_owned(),
-            from: from.clone(),
-            reply,
-        });
-        wait_for_answer(&answer, deadline, is_interrupted)
-    }
-
-    #[must_use]
     pub fn lists<T>(&self, read: impl FnOnce(&Lists) -> T) -> T {
         self.lists.read(read)
-    }
-
-    #[must_use]
-    pub fn wait_lists<T>(
-        &self,
-        deadline: Option<Instant>,
-        is_interrupted: &dyn Fn() -> bool,
-        look: impl Fn(&Lists) -> Option<T>,
-    ) -> Waited<T> {
-        wait_until(&self.changes, &self.lists, deadline, is_interrupted, look)
     }
 
     #[must_use]
@@ -540,11 +448,6 @@ impl Sniffer {
     #[must_use]
     pub fn device_choice(&self) -> DeviceChoice {
         self.storage.read(Stored::device_choice)
-    }
-
-    #[must_use]
-    pub fn is_lists_running(&self) -> bool {
-        self.lists.is_running()
     }
 
     pub fn rules(&self) -> Result<Vec<Rule>, Problem> {
@@ -624,6 +527,12 @@ impl Sniffer {
         self.lists.commands()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn changes(&self) -> &Changes {
+        &self.changes
+    }
+
     pub fn stop(self) -> Result<(), StopError> {
         self.stop_within(service::FINISH_PATIENCE)
     }
@@ -657,6 +566,7 @@ impl Sniffer {
 
 fn wait_for_answer<T>(
     answers: &Receiver<T>,
+    clock: &Clock,
     deadline: Option<Instant>,
     is_interrupted: &dyn Fn() -> bool,
 ) -> Waited<T> {
@@ -666,52 +576,17 @@ fn wait_for_answer<T>(
         }
         let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
             deadline
-                .saturating_duration_since(Instant::now())
+                .saturating_duration_since(clock.now().instant)
                 .min(STATISTICS_INTERVAL)
         });
         match answers.recv_timeout(wait) {
             Ok(answer) => break Waited::Ready(answer),
             Err(RecvTimeoutError::Timeout) => {
-                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                if deadline.is_some_and(|deadline| clock.now().instant >= deadline) {
                     break Waited::Late;
                 }
             }
             Err(RecvTimeoutError::Disconnected) => break Waited::Stopped(None),
-        }
-    }
-}
-
-fn wait_until<S: Service, T>(
-    changes: &Changes,
-    service: &Handle<S>,
-    deadline: Option<Instant>,
-    is_interrupted: &dyn Fn() -> bool,
-    look: impl Fn(&S::State) -> Option<T>,
-) -> Waited<T> {
-    if is_interrupted() {
-        return Waited::Interrupted;
-    }
-    if !service.is_running() {
-        return Waited::Stopped(service.died());
-    }
-    loop {
-        if let Some(found) = service.read(&look) {
-            return Waited::Ready(found);
-        }
-        if !service.is_running() {
-            return Waited::Stopped(service.died());
-        }
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            return Waited::Late;
-        }
-        let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
-            deadline
-                .saturating_duration_since(Instant::now())
-                .min(STATISTICS_INTERVAL)
-        });
-        changes.wait(wait);
-        if is_interrupted() {
-            return Waited::Interrupted;
         }
     }
 }
@@ -798,7 +673,6 @@ impl StorageOnly {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -809,7 +683,6 @@ mod tests {
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
     use crate::capturing::{
         CaptureService, CaptureState, Capturing, Command, PauseAnswer, PauseReason, ResumeAnswer,
-        StartAnswer,
     };
     use crate::connectivity::Reach;
     use crate::datagram::Datagram;
@@ -828,14 +701,15 @@ mod tests {
     use crate::network::Network;
     use crate::peers::Traffic;
     use crate::service::Sink;
-    use crate::service::{Cause, Changes, StartError, StartFailure, Step, Stopped, Waited, start};
-    use crate::session::{EveryAddressUnlisted, Numbers};
+    use crate::service::{
+        Cause, Changes, Clock, StartError, StartFailure, Step, Stopped, Waited, start,
+    };
     use crate::special::Registry;
     use crate::storage::tests::refuse_joins;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, ask};
     use crate::test_support::Scratch;
     use crate::test_support::{GOOGLE, Opening, TestCapture, TestEngine};
-    use crate::test_support::{PATIENCE, settle_within, until};
+    use crate::test_support::{PATIENCE, settle, until};
     use crate::watching::DeviceChoice;
 
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
@@ -846,7 +720,7 @@ mod tests {
 
     fn has_found_hostname(sniffer: &Sniffer, hostname: &str) -> bool {
         let found = crate::lookups::ResolvedHostname::Verified(hostname.to_owned());
-        until(&sniffer.changes, Duration::from_secs(10), || {
+        until(&sniffer.changes, || {
             sniffer.lookups.read(|lookups| {
                 lookups
                     .answers(GOOGLE)
@@ -1029,24 +903,27 @@ mod tests {
     fn a_wait_for_an_answer_says_ready_stopped_late_or_interrupted() {
         let (sender, answers) = mpsc::channel();
         sender.send(7).expect("an answer");
-        assert_eq!(wait_for_answer(&answers, None, &|| false), Waited::Ready(7));
+        assert_eq!(
+            wait_for_answer(&answers, &Clock::system(), None, &|| false),
+            Waited::Ready(7)
+        );
 
         let (sender, answers) = mpsc::channel::<u32>();
         drop(sender);
         assert_eq!(
-            wait_for_answer(&answers, None, &|| false),
+            wait_for_answer(&answers, &Clock::system(), None, &|| false),
             Waited::Stopped(None)
         );
 
         let (_sender, answers) = mpsc::channel::<u32>();
         assert_eq!(
-            wait_for_answer(&answers, Some(Instant::now()), &|| false),
+            wait_for_answer(&answers, &Clock::system(), Some(Instant::now()), &|| false),
             Waited::Late
         );
 
         let (_sender, answers) = mpsc::channel::<u32>();
         assert_eq!(
-            wait_for_answer(&answers, None, &|| true),
+            wait_for_answer(&answers, &Clock::system(), None, &|| true),
             Waited::Interrupted
         );
     }
@@ -1060,67 +937,10 @@ mod tests {
             let _ = sender.send(7);
         });
         assert_eq!(
-            wait_for_answer(&answers, deadline, &|| false),
+            wait_for_answer(&answers, &Clock::system(), deadline, &|| false),
             Waited::Ready(7)
         );
         let _ = answering.join();
-    }
-
-    #[test]
-    fn a_wait_stops_when_the_caller_is_interrupted_after_it_began() {
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
-            .capturing(one_pc())
-            .build()
-            .expect("the services start");
-        sniffer.doorbell().ring();
-        let calls = AtomicUsize::new(0);
-        let is_interrupted = || calls.fetch_add(1, Ordering::Relaxed) > 0;
-        assert_eq!(
-            sniffer.wait_capture(None, &is_interrupted, |_| None::<()>),
-            Waited::Interrupted
-        );
-        assert!(sniffer.stop().is_ok());
-    }
-
-    fn engine_with_a_quiet_doorbell() -> Sniffer {
-        let mut sniffer = TestEngine::new(Arc::new(Computer::offline()))
-            .capturing(one_pc())
-            .build()
-            .expect("the services start");
-        sniffer.changes = Changes::default();
-        sniffer
-    }
-
-    #[test]
-    fn a_wait_gives_up_at_its_deadline_before_the_next_tick() {
-        let sniffer = engine_with_a_quiet_doorbell();
-        let deadline = Instant::now() + Duration::from_millis(50);
-        let started = Instant::now();
-        assert_eq!(
-            sniffer.wait_capture(Some(deadline), &|| false, |_| None::<()>),
-            Waited::Late
-        );
-        let waited = started.elapsed();
-        assert!(waited >= Duration::from_millis(50), "{waited:?}");
-        assert!(waited < STATISTICS_INTERVAL / 2, "{waited:?}");
-        assert!(sniffer.stop().is_ok());
-    }
-
-    #[test]
-    fn a_wait_looks_before_it_waits_for_a_ring() {
-        let sniffer = engine_with_a_quiet_doorbell();
-        let started = Instant::now();
-        assert_eq!(
-            sniffer.wait_capture(
-                Some(Instant::now() + STATISTICS_INTERVAL),
-                &|| false,
-                |_| Some(7)
-            ),
-            Waited::Ready(7)
-        );
-        let waited = started.elapsed();
-        assert!(waited < STATISTICS_INTERVAL / 2, "{waited:?}");
-        assert!(sniffer.stop().is_ok());
     }
 
     #[test]
@@ -1130,20 +950,16 @@ mod tests {
             .capturing(two_pcs())
             .build()
             .expect("the services start");
-        assert!(settle_within(
-            &sniffer.changes,
-            &sniffer.capture,
-            Duration::from_secs(1),
-            |capturing| capturing.npcap().is_some()
-        ));
+        assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {
+            capturing.npcap().is_some()
+        }));
         assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(settle_within(
+        assert!(settle(
             &sniffer.changes,
             &sniffer.capture,
-            Duration::from_secs(1),
             |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         ));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer.lookups.read(|lookups| {
                 [GOOGLE, CLOUDFLARE].into_iter().all(|address| {
                     lookups
@@ -1152,32 +968,9 @@ mod tests {
                 })
             })
         }));
-        assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
+        assert!(until(&sniffer.changes, || sniffer
             .lists
             .read(Lists::is_idle)));
-    }
-
-    #[test]
-    fn counts_the_feeds_it_sends_and_waits_for_the_session_to_see_them() {
-        let numbers =
-            Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
-            .capturing(one_pc())
-            .with_session(numbers, EveryAddressUnlisted)
-            .build()
-            .expect("the services start");
-        assert!(matches!(
-            sniffer.start_capture(None, None, &|| false),
-            Waited::Ready(StartAnswer::Started(_))
-        ));
-        assert!(until(&sniffer.changes, PATIENCE, || sniffer
-            .capture
-            .read(|capturing| capturing.peers().count() == 1)));
-        let sent = sniffer.capture(Capturing::feeds_sent);
-        assert_eq!(sent, 2);
-        assert!(until(&sniffer.changes, PATIENCE, || sniffer.has_seen_feeds(sent)));
-        assert!(!sniffer.has_seen_feeds(sent + 1));
-        assert!(sniffer.stop().is_ok());
     }
 
     #[test]
@@ -1187,19 +980,13 @@ mod tests {
             .capturing(one_pc())
             .build()
             .expect("the services start");
-        assert!(settle_within(
-            &sniffer.changes,
-            &sniffer.capture,
-            Duration::from_secs(1),
-            |capturing| capturing.npcap().is_some()
-        ));
+        assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {
+            capturing.npcap().is_some()
+        }));
         assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || sniffer
-            .capture
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing { .. }
-            ))));
+        assert!(until(&sniffer.changes, || sniffer.capture.read(
+            |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
+        )));
         assert!(matches!(
             sniffer.pause(),
             Waited::Ready(PauseAnswer::Paused(_))
@@ -1214,12 +1001,9 @@ mod tests {
             sniffer.resume(),
             Waited::Ready(ResumeAnswer::Resumed(_))
         ));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || sniffer
-            .capture
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing { .. }
-            ))));
+        assert!(until(&sniffer.changes, || sniffer.capture.read(
+            |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
+        )));
         assert!(sniffer.stop().is_ok());
     }
 
@@ -1230,16 +1014,11 @@ mod tests {
             .capturing(panicking_pc())
             .build()
             .expect("the services start");
-        assert!(settle_within(
-            &sniffer.changes,
-            &sniffer.capture,
-            Duration::from_secs(1),
-            |capturing| capturing.npcap().is_some()
-        ));
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
-            sniffer.died().is_some()
+        assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {
+            capturing.npcap().is_some()
         }));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, || { sniffer.died().is_some() }));
         let died = sniffer.died().expect("the capture service died");
         assert_eq!(died.thread, "capturing");
         assert_eq!(
@@ -1264,14 +1043,11 @@ mod tests {
             .capturing(one_pc())
             .build()
             .expect("the services start");
-        assert!(settle_within(
-            &sniffer.changes,
-            &sniffer.capture,
-            Duration::from_secs(1),
-            |capturing| capturing.npcap().is_some()
-        ));
+        assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {
+            capturing.npcap().is_some()
+        }));
         assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer
                 .capture
                 .read(|capturing| capturing.peers().count() == 1)
@@ -1327,14 +1103,14 @@ mod tests {
             .build()
             .expect("the services start");
         assert_eq!(sniffer.device_choice(), saved);
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer
                 .capture
                 .read(|capturing| capturing.device_choice() == saved)
         }));
         let chosen = DeviceChoice::Device([0x02, 0x00, 0x00, 0x00, 0x00, 0x01]);
         assert!(sniffer.choose_device(chosen));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer
                 .capture
                 .read(|capturing| capturing.device_choice() == chosen)
@@ -1354,14 +1130,14 @@ mod tests {
             .with_folders(Ok(scratch.folders()))
             .build()
             .expect("the services start");
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer
                 .capture
                 .read(|capturing| capturing.choice() == &saved)
         }));
         let chosen = Choice::Chosen(AdapterId::of("{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}"));
         assert!(sniffer.choose(chosen.clone()));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer
                 .capture
                 .read(|capturing| capturing.choice() == &chosen)
@@ -1395,14 +1171,11 @@ mod tests {
             }))
             .build()
             .expect("the services start");
-        assert!(settle_within(
-            &sniffer.changes,
-            &sniffer.capture,
-            Duration::from_secs(1),
-            |capturing| capturing.npcap().is_some()
-        ));
+        assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {
+            capturing.npcap().is_some()
+        }));
         assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer
                 .capture
                 .read(|capturing| capturing.devices().count() == 1)
@@ -1435,14 +1208,11 @@ mod tests {
             .keeping(&scratch)
             .build()
             .expect("the services start");
-        assert!(settle_within(
-            &sniffer.changes,
-            &sniffer.capture,
-            Duration::from_secs(1),
-            |capturing| capturing.npcap().is_some()
-        ));
+        assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {
+            capturing.npcap().is_some()
+        }));
         assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer
                 .capture
                 .read(|capturing| capturing.peers().count() == 3)
@@ -1595,7 +1365,7 @@ mod tests {
             .build()
             .expect("the services start");
         assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(until(&sniffer.changes, PATIENCE, || {
+        assert!(until(&sniffer.changes, || {
             sniffer
                 .capture
                 .read(|capturing| capturing.peers().count() == 1)
@@ -1620,9 +1390,7 @@ mod tests {
             .resolving(Fake::default())
             .build()
             .expect("the services start");
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
-            watching.count() == 2
-        }));
+        assert!(until(&sniffer.changes, || { watching.count() == 2 }));
         let (reply, _) =
             crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
         assert!(
@@ -1630,13 +1398,13 @@ mod tests {
                 .lookups
                 .has_sent(LookupCommand::LookUp(GOOGLE.into(), reply))
         );
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer
                 .lookups
                 .read(|lookups| lookups.answers(GOOGLE).is_some())
         }));
         assert!(watching.has_rung(Reach::Offline));
-        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+        assert!(until(&sniffer.changes, || {
             sniffer.lookups.read(|lookups| {
                 lookups
                     .answers(GOOGLE)
@@ -1662,11 +1430,12 @@ mod tests {
             .resolving(Fake::default())
             .build()
             .expect("the services start");
-        assert!(until(&sniffer.changes, Duration::from_secs(5), || sniffer
-            .lists
-            .read(|lists| lists.statuses().iter().any(|status| status.key
-                == "cloudflare"
-                && status.records == Some(4)))));
+        assert!(until(&sniffer.changes, || sniffer.lists.read(|lists| {
+            lists
+                .statuses()
+                .iter()
+                .any(|status| status.key == "cloudflare" && status.records == Some(4))
+        })));
         assert!(sniffer.stop().is_ok());
     }
 
@@ -1712,7 +1481,7 @@ mod tests {
                 .has_sent(LookupCommand::LookUp(GOOGLE.into(), reply))
         );
         assert!(has_found_hostname(&sniffer, "dns.google"));
-        assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
+        assert!(until(&sniffer.changes, || sniffer
             .lists
             .read(Lists::is_idle)));
         assert!(sniffer.stop().is_ok());
@@ -1737,7 +1506,7 @@ mod tests {
                 .iter()
                 .any(|peer| peer.address == IpAddr::from(GOOGLE))
         );
-        assert!(until(&again.changes, Duration::from_secs(10), || {
+        assert!(until(&again.changes, || {
             again.lists.read(|lists| {
                 lists
                     .statuses()

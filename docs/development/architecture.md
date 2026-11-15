@@ -67,6 +67,15 @@ Each part of the engine is a service: one thread that owns its state, takes comm
 The lists service also subscribes to the feed, and uses only a capture's start and end, to keep large downloads out of a capture.
 The line service subscribes to a run's start, resume, pause and close alone, never to its datagrams, so no peer's address can reach it.
 
+### Ready to read
+
+A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/readiness.rs`, before it reads the services' snapshots.
+
+- It names what it needs as `sniffer::Need` values: the capture started or settled, its run ended, the notebook readable, the lists loaded or refreshed, a list tried, or addresses looked up.
+- The engine meets them in one order, whatever order they are named in, so the start-up order between services lives in one place.
+- The capture counts every feed item it sends, and every run letter among them; the session counts the items it handled, and the line the run letters, after the echo a start or a resume asks for; the capture counts as settled once each count, plus the letters its queue left behind, reaches the capture's.
+- The answer is one `sniffer::Readiness`: ready, stopped with why, late with the need still unmet, or interrupted, and the app words it in one place, `waiting::answer` in `crates/app/src/waiting.rs`.
+
 ### The service model
 
 `crates/engine/src/service.rs` holds the model every service follows.

@@ -30,23 +30,19 @@ impl Frame {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use sniffer_engine::npcap::NpcapProblem;
     use sniffer_engine::sniffer::Sniffer;
 
     use super::Frame;
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
-    use crate::waiting;
 
     fn frame_of(computer: TestCapture) -> Frame {
         let sniffer = Sniffer::assemble(computer.parts(), None).expect("the Sniffer starts");
-        let waited = sniffer.wait_capture(
-            Some(Instant::now() + Duration::from_secs(5)),
-            &|| false,
-            |capturing| capturing.is_settled().then_some(Frame::of(capturing)),
-        );
-        let frame = waiting::ready(waited, "the capture stopped").expect("the capture settles");
+        assert!(crate::test_support::until(
+            &sniffer,
+            sniffer_engine::capturing::Capturing::is_settled
+        ));
+        let frame = sniffer.capture(Frame::of);
         assert!(sniffer.stop().is_ok());
         frame
     }

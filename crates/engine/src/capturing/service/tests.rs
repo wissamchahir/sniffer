@@ -1,7 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread;
-use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use crate::capturing::fixture::ready;
@@ -60,10 +58,8 @@ impl Bench {
             handle,
         };
         if bench.capture.is_watching && bench.capture.npcap.is_some_and(|npcap| npcap.is_ok()) {
-            let deadline = Instant::now() + PATIENCE;
-            while bench.capture.listing_count() < LISTINGS_AT_STARTUP && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(1));
-            }
+            assert!(until(&bench.changes, || bench.capture.listing_count()
+                >= LISTINGS_AT_STARTUP));
         }
         bench
     }
@@ -73,7 +69,7 @@ impl Bench {
     }
 
     fn until(&self, is_done: impl Fn(&TestCapture) -> bool) -> bool {
-        until(&self.changes, PATIENCE, || is_done(&self.capture))
+        until(&self.changes, || is_done(&self.capture))
     }
 
     fn has_opened(&self, count: usize) -> bool {
@@ -401,7 +397,8 @@ fn a_pause_by_you_cancels_the_capture_and_only_your_resume_opens_another() {
             ..
         }
     )));
-    assert!(!bench.has_opened(2));
+    assert!(bench.handle.has_gone_idle());
+    assert_eq!(bench.capture.open_count(), 1);
     assert!(bench.handle.has_sent(Command::resume()));
     assert!(bench.has_opened(2));
     assert!(bench.has_settled(|capturing| running(capturing).is_some()));
@@ -992,9 +989,6 @@ fn a_dead_feed_sink_stops_hearing_the_feed() {
     );
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
-    assert!(until(&bench.changes, PATIENCE, || visits
-        .load(std::sync::atomic::Ordering::Acquire)
-        > 0));
     assert!(matches!(
         live.recv_timeout(PATIENCE),
         Ok(Feed::Started(Run {
@@ -1002,6 +996,8 @@ fn a_dead_feed_sink_stops_hearing_the_feed() {
             ..
         }))
     ));
+    assert!(bench.handle.has_flushed());
+    assert_eq!(visits.load(std::sync::atomic::Ordering::Acquire), 1);
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
     assert!(matches!(
         live.recv_timeout(PATIENCE),

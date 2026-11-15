@@ -43,10 +43,8 @@ pub(crate) fn serialize_interrupt_tests() -> std::sync::MutexGuard<'static, ()> 
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use sniffer_engine::service::Changes;
-    use sniffer_engine::test_support::has_woken_within;
+    use sniffer_engine::test_support::has_rung_already;
 
     use super::{is_requested, listen, request, reset, serialize_interrupt_tests, stop_listening};
 
@@ -60,12 +58,12 @@ mod tests {
         listen(&changes.doorbell());
         assert!(is_requested());
         request();
-        assert!(has_woken_within(&changes, Duration::ZERO));
+        assert!(has_rung_already(&changes));
         reset();
         assert!(!is_requested());
         stop_listening();
         request();
-        assert!(!has_woken_within(&changes, Duration::ZERO));
+        assert!(!has_rung_already(&changes));
         assert!(is_requested());
         reset();
     }

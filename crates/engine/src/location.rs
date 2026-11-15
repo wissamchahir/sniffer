@@ -170,7 +170,7 @@ mod tests {
         });
         let loops = || Err(GeoIpError::Loops);
         assert_eq!(
-            open.recv_timeout(Duration::from_secs(20)),
+            open.recv_timeout(crate::test_support::PATIENCE),
             Ok((
                 (true, 0, loops()),
                 (true, 0, loops()),

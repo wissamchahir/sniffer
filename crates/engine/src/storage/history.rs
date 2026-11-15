@@ -418,14 +418,14 @@ pub(crate) mod tests {
             )
         })
         .expect("the capture starts");
-        assert!(until(&changes, Duration::from_secs(1), || capture
+        assert!(until(&changes, || capture
             .read(|capturing| capturing.npcap().is_some())));
         assert!(capture.has_sent(Command::start()));
         let live = |capturing: &Capturing| match capturing.state() {
             CaptureState::Capturing { run, .. } => Some(run.clone()),
             _ => None,
         };
-        assert!(until(&changes, Duration::from_secs(1), || capture
+        assert!(until(&changes, || capture
             .read(|capturing| live(capturing).is_some())));
         assert_eq!(live(&Capturing::default()), None);
         capture.read(live).expect("a live run")

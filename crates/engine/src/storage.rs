@@ -172,7 +172,7 @@ pub(crate) mod tests {
     use crate::storage::service::open_file;
     use crate::test_support::Scratch;
     use crate::test_support::{FRIEND, TestCapture, TestEngine, approved};
-    use crate::test_support::{PATIENCE, settle_within, until};
+    use crate::test_support::{PATIENCE, settle, until};
 
     fn folders(scratch: &Scratch) -> Folders {
         Folders::under(
@@ -266,7 +266,7 @@ pub(crate) mod tests {
             .expect("the services start");
         assert_eq!(sniffer.line_target(), target);
         assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(sniffer.changes_handle(), PATIENCE, || {
+        assert!(until(sniffer.changes_handle(), || {
             !pinger.asked().is_empty()
         }));
         assert_eq!(pinger.asked(), [target]);
@@ -1173,7 +1173,7 @@ pub(crate) mod tests {
             TestCapture::delivering(vec![datagram_at(FRIEND, Direction::Sent, 100)]),
         );
         assert!(first.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(first.changes_handle(), PATIENCE, || {
+        assert!(until(first.changes_handle(), || {
             first
                 .capture_handle()
                 .read(|capturing| capturing.peers().count() == 1)
@@ -1243,13 +1243,12 @@ pub(crate) mod tests {
             Err(Problem::Held)
         );
         assert!(second.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(
-            second.changes_handle(),
-            Duration::from_secs(1),
-            || second
-                .capture_handle()
-                .read(|capturing| matches!(capturing.state(), CaptureState::Capturing { .. }))
-        ));
+        assert!(until(second.changes_handle(), || second
+            .capture_handle()
+            .read(|capturing| matches!(
+                capturing.state(),
+                CaptureState::Capturing { .. }
+            ))));
         assert_eq!(
             ask(first.storage_handle(), |reply| Command::Edit(
                 label("Friend"),
@@ -1469,13 +1468,12 @@ pub(crate) mod tests {
                     .is_ok())))
         );
         assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(
-            sniffer.changes_handle(),
-            Duration::from_secs(1),
-            || sniffer
-                .capture_handle()
-                .read(|capturing| matches!(capturing.state(), CaptureState::Capturing { .. }))
-        ));
+        assert!(until(sniffer.changes_handle(), || sniffer
+            .capture_handle()
+            .read(|capturing| matches!(
+                capturing.state(),
+                CaptureState::Capturing { .. }
+            ))));
         let capture = sniffer.capture_handle().view();
         assert!(sniffer.stop().is_ok());
         assert!(capture.read(|capturing| matches!(capturing.state(), CaptureState::Stopped)));
@@ -1506,10 +1504,9 @@ pub(crate) mod tests {
             ]),
         );
         assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(settle_within(
+        assert!(settle(
             watching.changes_handle(),
             watching.storage_handle(),
-            Duration::from_secs(7),
             |stored| { stored.saved.is_saved() }
         ));
         let found = ask(watching.storage_handle(), |reply| {
@@ -1611,12 +1608,10 @@ pub(crate) mod tests {
             run: run.number,
             statistics: None,
         }))));
-        assert!(settle_within(
-            &changes,
-            &watching,
-            Duration::from_secs(1),
-            |stored| matches!(stored.history_problem.clone(), Some(Problem::Failed(_)))
-        ));
+        assert!(settle(&changes, &watching, |stored| matches!(
+            stored.history_problem.clone(),
+            Some(Problem::Failed(_))
+        )));
         assert!(events.has_delivered(packet()));
         assert!(matches!(
             watching.read(|stored| stored.history_problem.clone()),
@@ -1650,12 +1645,12 @@ pub(crate) mod tests {
             run: run.number,
             statistics: None,
         }))));
-        assert!(until(&changes, Duration::from_secs(1), || matches!(
+        assert!(until(&changes, || matches!(
             watching.read(|stored| stored.history_problem.clone()),
             Some(Problem::Failed(_))
         )));
         assert!(events.has_delivered(Event::Feed(Feed::Resumed(run))));
-        assert!(changes.has_woken_within(Duration::from_secs(1)));
+        assert!(crate::test_support::has_rung(&changes));
         assert!(matches!(
             watching.read(|stored| stored.history_problem.clone()),
             Some(Problem::Failed(_))
@@ -1686,14 +1681,10 @@ pub(crate) mod tests {
                 .has_sent(Command::History(Query::Everyone, busy))
         );
         assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(
-            watching.changes_handle(),
-            Duration::from_secs(60),
-            || watching
-                .capture_handle()
-                .read(|capturing| capturing.peers().count())
-                == crate::peers::PEER_LIMIT
-        ));
+        assert!(until(watching.changes_handle(), || watching
+            .capture_handle()
+            .read(|capturing| capturing.peers().count())
+            == crate::peers::PEER_LIMIT));
         let releasing = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));
             release.send(())
@@ -1829,15 +1820,11 @@ pub(crate) mod tests {
             TestCapture::delivering(vec![datagram_at(FRIEND, Direction::Sent, 100)]),
         );
         assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(
-            watching.changes_handle(),
-            Duration::from_secs(1),
-            || {
-                watching
-                    .capture_handle()
-                    .read(|capturing| capturing.peers().count() == 1)
-            }
-        ));
+        assert!(until(watching.changes_handle(), || {
+            watching
+                .capture_handle()
+                .read(|capturing| capturing.peers().count() == 1)
+        }));
         assert!(matches!(
             watching.stop(),
             Err(StopError::Save(Problem::Failed(_)))
@@ -1849,11 +1836,9 @@ pub(crate) mod tests {
         let scratch = Scratch::new();
         let broken = sniffer(Ok(folders(&scratch)), TestCapture::panicking());
         assert!(broken.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(
-            broken.changes_handle(),
-            Duration::from_secs(1),
-            || !broken.capture_handle().is_running()
-        ));
+        assert!(until(broken.changes_handle(), || !broken
+            .capture_handle()
+            .is_running()));
         assert!(broken.stop().is_err());
     }
 }

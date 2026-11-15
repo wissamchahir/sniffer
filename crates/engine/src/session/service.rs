@@ -135,7 +135,6 @@ mod tests {
 
     const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
-    const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     fn computer() -> TestCapture {
         let time = SystemTime::now();
@@ -266,9 +265,7 @@ mod tests {
 
     fn has_seen(sniffer: &Sniffer, is_done: impl Fn(&Session) -> bool) -> bool {
         let session = sniffer.session_handle().expect("a session service");
-        until(sniffer.changes_handle(), PATIENCE, || {
-            session.read(&is_done)
-        })
+        until(sniffer.changes_handle(), || session.read(&is_done))
     }
 
     fn peer(session: &Session) -> Option<(Kind, State)> {
@@ -503,25 +500,25 @@ mod tests {
         .expect("the service starts");
         let feed = sink.recv().expect("a feed sink");
         assert!(feed.has_delivered(Feed::Started(run(1))));
-        assert!(until(&changes, PATIENCE, || {
+        assert!(until(&changes, || {
             handle.read(|session| session.phase() == Phase::Live)
         }));
         assert!(feed.has_delivered(Feed::Datagram(heard(PLAYER, Direction::Received, 60))));
-        assert!(until(&changes, PATIENCE, || {
+        assert!(until(&changes, || {
             handle.read(|session| state_of(session, PLAYER) == Some(State::Active))
         }));
         assert!(feed.has_delivered(Feed::Paused(Closing {
             run: RunNumber::of(1),
             statistics: None,
         })));
-        assert!(until(&changes, PATIENCE, || {
+        assert!(until(&changes, || {
             handle.read(|session| session.phase() == Phase::Paused)
         }));
         assert!(feed.has_delivered(Feed::Resumed(run(2))));
-        assert!(until(&changes, PATIENCE, || {
+        assert!(until(&changes, || {
             handle.read(|session| session.next_change().is_some())
         }));
-        assert!(until(&changes, PATIENCE, || {
+        assert!(until(&changes, || {
             handle.read(|session| state_of(session, PLAYER) == Some(State::Left))
         }));
         assert!(handle.stop().is_ok());
@@ -632,9 +629,7 @@ mod tests {
             .build()
             .expect("the services start");
         assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(until(sniffer.changes_handle(), PATIENCE, || computer
-            .open_count()
-            > 0));
+        assert!(until(sniffer.changes_handle(), || computer.open_count() > 0));
         for direction in [Direction::Sent, Direction::Received] {
             assert!(computer.has_delivered_to_latest(packet(PLAYER, direction, 60)));
         }
@@ -654,7 +649,7 @@ mod tests {
                 |peer| peer.rejoins == 0 && peer.earlier.is_empty()
             )));
         let found = Mutex::new(None);
-        assert!(until(sniffer.changes_handle(), PATIENCE, || {
+        assert!(until(sniffer.changes_handle(), || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
             *found = ask(sniffer.storage_handle(), |reply| {
                 StorageCommand::History(Query::Peer(PLAYER.into()), reply)
@@ -679,9 +674,7 @@ mod tests {
             .build()
             .expect("the services start");
         assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(until(sniffer.changes_handle(), PATIENCE, || computer
-            .open_count()
-            > 0));
+        assert!(until(sniffer.changes_handle(), || computer.open_count() > 0));
         assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Sent, 60)));
         assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
         assert!(has_seen(&sniffer, |session| peer(session)
@@ -693,7 +686,7 @@ mod tests {
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
-        assert!(until(sniffer.changes_handle(), PATIENCE, || {
+        assert!(until(sniffer.changes_handle(), || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
             *found = ask(sniffer.storage_handle(), |reply| {
                 StorageCommand::History(Query::Peer(PLAYER.into()), reply)
@@ -758,9 +751,7 @@ mod tests {
             .build()
             .expect("the services start");
         assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(until(sniffer.changes_handle(), PATIENCE, || computer
-            .open_count()
-            > 0));
+        assert!(until(sniffer.changes_handle(), || computer.open_count() > 0));
         let opening = [
             heard(PLAYER, Direction::Sent, 60),
             heard(PLAYER, Direction::Received, 60),
@@ -775,7 +766,7 @@ mod tests {
         assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(returning)));
         assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(later)));
         assert!(computer.has_delivered_to_latest(CaptureEvent::Unread(Unread::Ipv6)));
-        assert!(until(sniffer.changes_handle(), PATIENCE, || sniffer
+        assert!(until(sniffer.changes_handle(), || sniffer
             .capture_handle()
             .read(|capturing| capturing.unread_ipv6() == 1)));
         assert!(release.send(()).is_ok());
@@ -783,7 +774,7 @@ mod tests {
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
-        assert!(until(sniffer.changes_handle(), PATIENCE, || {
+        assert!(until(sniffer.changes_handle(), || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
             *found = ask(sniffer.storage_handle(), |reply| {
                 StorageCommand::History(Query::Peer(PLAYER.into()), reply)
@@ -886,7 +877,7 @@ mod tests {
             assert!(sink.has_delivered(datagram));
         }
         assert!(
-            until(&changes, PATIENCE, || handle.backlog() == 0
+            until(&changes, || handle.backlog() == 0
                 && handle.left_behind() == 0
                 && handle.read(|session| session
                     .peer(last.into())

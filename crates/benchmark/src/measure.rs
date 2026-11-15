@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use sniffer_engine::capturing::{Capturing, StartAnswer};
+use sniffer_engine::capturing::Capturing;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::devices::NoNeighbours;
 use sniffer_engine::folders::FolderError;
@@ -14,8 +14,8 @@ use sniffer_engine::lookups::{DnsReply, HostnameFailure, LookupSystem, Question}
 use sniffer_engine::network::UnpluggedNetwork;
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
 use sniffer_engine::recording::{Entry, entries};
-use sniffer_engine::service::{Sink, Waited};
-use sniffer_engine::sniffer::{Parts, Sniffer};
+use sniffer_engine::service::Sink;
+use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
 
 use super::memory;
 use super::replay::Replay;
@@ -196,34 +196,31 @@ fn run_replay(sniffer: &Sniffer, total: u64, began: Instant) -> Result<(u64, Dur
     let deadline = began
         .checked_add(WAIT_LIMIT)
         .ok_or_else(|| "the benchmark's deadline is too far away".to_owned())?;
-    match sniffer.wait_capture(Some(deadline), &|| false, |capturing| {
-        capturing.npcap().is_some().then_some(())
-    }) {
-        Waited::Ready(()) => {}
-        Waited::Stopped(stopped) => {
-            return Err(format!("a service stopped before the replay: {stopped:?}"));
-        }
-        Waited::Late | Waited::Interrupted => {
-            return Err(format!(
-                "the engine did not finish checking the capture in {} seconds",
-                WAIT_LIMIT.as_secs()
-            ));
+    for (need, step) in [
+        (Need::Settled(None), "finish checking the capture"),
+        (Need::Started(None), "open the replay"),
+    ] {
+        match sniffer.ready(&[need], Some(deadline), &|| false) {
+            Readiness::Ready => {}
+            Readiness::Stopped(why) => {
+                return Err(format!("a service stopped before the replay: {why:?}"));
+            }
+            Readiness::Late(_) | Readiness::Interrupted => {
+                return Err(format!(
+                    "the engine did not {step} in {} seconds",
+                    WAIT_LIMIT.as_secs()
+                ));
+            }
         }
     }
-    match sniffer.start_capture(None, None, &|| false) {
-        Waited::Ready(StartAnswer::Started(_)) => {}
-        Waited::Ready(StartAnswer::Refused(refusal)) => {
-            return Err(format!("the engine refused the replay: {refusal:?}"));
-        }
-        Waited::Stopped(stopped) => {
-            return Err(format!("a service stopped before the replay: {stopped:?}"));
-        }
-        Waited::Late | Waited::Interrupted => {
-            return Err(format!(
-                "the engine did not open the replay in {} seconds",
-                WAIT_LIMIT.as_secs()
-            ));
-        }
+    if let Some(refusal) = sniffer.capture(|capturing| {
+        capturing
+            .state()
+            .live_run()
+            .is_none()
+            .then(|| capturing.start_refusal())
+    }) {
+        return Err(format!("the engine refused the replay: {refusal:?}"));
     }
     let mut count = sniffer.capture(count_handled);
     let mut start = Duration::ZERO;

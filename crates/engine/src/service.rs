@@ -78,6 +78,8 @@ enum Letter<S: Service> {
     Ring,
     #[cfg(test)]
     Barrier(Sender<()>),
+    #[cfg(test)]
+    Idle(Sender<()>),
 }
 
 struct Inbox<S: Service> {
@@ -86,6 +88,12 @@ struct Inbox<S: Service> {
     sender: SyncSender<Letter<S>>,
     backlog: Arc<AtomicU64>,
     pending: Arc<AtomicU64>,
+    #[cfg(test)]
+    errands: Arc<AtomicU64>,
+    #[cfg(test)]
+    drain_waits: Arc<AtomicU64>,
+    #[cfg(test)]
+    doorbell: Doorbell,
 }
 
 impl<S: Service> Inbox<S> {
@@ -327,12 +335,22 @@ pub(crate) fn start_on<S: Service>(
     let backlog = Arc::new(AtomicU64::new(0));
     let left_behind = Arc::new(AtomicU64::new(0));
     let pending = Arc::new(AtomicU64::new(0));
+    #[cfg(test)]
+    let errands = Arc::new(AtomicU64::new(0));
+    #[cfg(test)]
+    let drain_waits = Arc::new(AtomicU64::new(0));
     let inbox = Inbox {
         letters: letters_inbox,
         commands: commands_inbox,
         sender: letters,
         backlog: Arc::clone(&backlog),
         pending: Arc::clone(&pending),
+        #[cfg(test)]
+        errands: Arc::clone(&errands),
+        #[cfg(test)]
+        drain_waits: Arc::clone(&drain_waits),
+        #[cfg(test)]
+        doorbell: doorbell.clone(),
     };
     let shared = Arc::new(RwLock::new(Arc::new(initial)));
     let publisher = Publisher::new(
@@ -350,6 +368,8 @@ pub(crate) fn start_on<S: Service>(
             lifecycle: Arc::clone(&lifecycle),
             backlog: Arc::clone(&backlog),
             left_behind: Arc::clone(&left_behind),
+            #[cfg(test)]
+            errands,
         },
     );
     let commands = Commands {
@@ -373,6 +393,8 @@ pub(crate) fn start_on<S: Service>(
             ending: Mutex::new(ending),
             backlog,
             left_behind,
+            #[cfg(test)]
+            drain_waits,
         })
         .map_err(|error| StartError {
             thread: S::THREAD.to_owned(),
@@ -383,6 +405,8 @@ pub(crate) fn start_on<S: Service>(
 fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, clock: &Clock) {
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
         service.begin(clock.now());
+        #[cfg(test)]
+        let mut idle_askers: Vec<Sender<()>> = Vec::new();
         while !lifecycle.is_ended() {
             if lifecycle.is_stopping() {
                 if lifecycle.is_draining() {
@@ -400,7 +424,19 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                 due.checked_duration_since(now.instant)
                     .filter(|wait| !wait.is_zero())
             });
-            let letter = wait.and_then(|wait| inbox.receive(wait));
+            let letter = wait.and_then(|wait| {
+                #[cfg(test)]
+                let is_quiet = inbox.errands.load(Ordering::SeqCst) == 0;
+                inbox.try_receive().or_else(|| {
+                    #[cfg(test)]
+                    if is_quiet {
+                        for asker in idle_askers.drain(..) {
+                            let _ = asker.send(());
+                        }
+                    }
+                    inbox.receive(wait)
+                })
+            });
             if letter.is_none() {
                 service.wake(clock.now());
             }
@@ -413,6 +449,8 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                     Letter::Barrier(answered) => {
                         let _ = answered.send(());
                     }
+                    #[cfg(test)]
+                    Letter::Idle(asker) => idle_askers.push(asker),
                     Letter::Ring => {}
                 }
                 while let Some(command) = next_command(inbox, lifecycle) {
@@ -478,6 +516,11 @@ fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>, clock: &Clock) {
         if is_quiet {
             return;
         }
+        #[cfg(test)]
+        {
+            inbox.drain_waits.fetch_add(1, Ordering::SeqCst);
+            inbox.doorbell.ring();
+        }
         thread::sleep(DRAIN_POLL);
     }
 }
@@ -489,6 +532,8 @@ pub struct Handle<S: Service> {
     ending: Mutex<Receiver<()>>,
     backlog: Arc<AtomicU64>,
     left_behind: Arc<AtomicU64>,
+    #[cfg(test)]
+    drain_waits: Arc<AtomicU64>,
 }
 
 impl<S: Service> Deref for Handle<S> {
@@ -512,7 +557,23 @@ impl<S: Service> Handle<S> {
             .letters
             .try_send(Letter::Barrier(answered))
             .is_ok()
-            && reply.recv_timeout(Duration::from_secs(10)).is_ok()
+            && reply.recv_timeout(crate::test_support::PATIENCE).is_ok()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drain_waits(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.drain_waits)
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn has_gone_idle(&self) -> bool {
+        let (answered, reply) = mpsc::channel();
+        self.commands
+            .letters
+            .try_send(Letter::Idle(answered))
+            .is_ok()
+            && reply.recv_timeout(crate::test_support::PATIENCE).is_ok()
     }
 
     #[must_use]
@@ -595,9 +656,27 @@ pub struct Mailbox<S: Service> {
     lifecycle: Arc<Lifecycle>,
     backlog: Arc<AtomicU64>,
     left_behind: Arc<AtomicU64>,
+    #[cfg(test)]
+    errands: Arc<AtomicU64>,
 }
 
 impl<S: Service> Mailbox<S> {
+    #[must_use]
+    pub(crate) fn errand(&self) -> Errand {
+        #[cfg(test)]
+        self.errands.fetch_add(1, Ordering::SeqCst);
+        #[cfg(test)]
+        let letters = self.letters.clone();
+        Errand {
+            #[cfg(test)]
+            errands: Arc::clone(&self.errands),
+            #[cfg(test)]
+            ring: Box::new(move || {
+                let _ = letters.try_send(Letter::Ring);
+            }),
+        }
+    }
+
     #[must_use]
     pub fn sink<T: 'static>(
         &self,
@@ -662,10 +741,27 @@ impl<S: Service> Mailbox<S> {
         work: impl FnOnce(&Stop) -> T + Send + 'static,
     ) -> io::Result<Worker> {
         let sink = self.sink(wrap);
+        let errand = self.errand();
         Worker::spawn(name, stack, move |stop| {
+            let _errand = errand;
             let reply = Reply::new(sink, lost);
             reply.send(work(stop));
         })
+    }
+}
+
+pub(crate) struct Errand {
+    #[cfg(test)]
+    errands: Arc<AtomicU64>,
+    #[cfg(test)]
+    ring: Box<dyn Fn() + Send>,
+}
+
+#[cfg(test)]
+impl Drop for Errand {
+    fn drop(&mut self) {
+        self.errands.fetch_sub(1, Ordering::SeqCst);
+        (self.ring)();
     }
 }
 
@@ -954,7 +1050,7 @@ pub(crate) mod tests {
     use std::cell::Cell;
     use std::iter;
     use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
-    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
     use std::sync::{Arc, Mutex, PoisonError, RwLock};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -965,7 +1061,7 @@ pub(crate) mod tests {
         StartError, StartFailure, Stopped, View, Worker, cause_of, start, start_on,
     };
     use crate::message::Message;
-    use crate::test_support::{settle, settle_within, until};
+    use crate::test_support::{settle, until};
 
     pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
@@ -1040,8 +1136,8 @@ pub(crate) mod tests {
         }
     }
 
-    fn has_ended<T>(changes: &Changes, view: &View<T>, within: Duration) -> bool {
-        crate::test_support::until(changes, within, || !view.is_running())
+    fn has_ended<T>(changes: &Changes, view: &View<T>) -> bool {
+        crate::test_support::until(changes, || !view.is_running())
     }
 
     struct Plain {
@@ -1274,9 +1370,7 @@ pub(crate) mod tests {
         )
         .expect("it starts");
         assert!(settle(&changes, &handle.view(), |log| log.len() == 3));
-        assert!(until(&changes, PATIENCE, || {
-            dues.load(Ordering::Relaxed) >= 2
-        }));
+        assert!(until(&changes, || { dues.load(Ordering::Relaxed) >= 2 }));
         assert_eq!(dues.load(Ordering::Relaxed), 2);
         assert!(handle.has_sent("command".to_owned()));
         assert!(settle(&changes, &handle.view(), |log| {
@@ -1391,15 +1485,10 @@ pub(crate) mod tests {
             }
         })
         .expect("it starts");
-        assert!(settle_within(
-            &changes,
-            &handle.view(),
-            PATIENCE * 4,
-            |log| {
-                log.iter().filter(|word| *word == "event").count() == 2_000
-                    && log.iter().any(|word| *word == "wake")
-            }
-        ));
+        assert!(settle(&changes, &handle.view(), |log| {
+            log.iter().filter(|word| *word == "event").count() == 2_000
+                && log.iter().any(|word| *word == "wake")
+        }));
         let log = handle.read(Clone::clone);
         let last_event = log.iter().rposition(|word| *word == "event");
         let wakes_before = last_event.map_or(0, |last| {
@@ -1455,15 +1544,10 @@ pub(crate) mod tests {
             Timed { log, alarm: None }
         })
         .expect("it starts");
-        assert!(settle_within(
-            &changes,
-            &handle.view(),
-            PATIENCE * 4,
-            |log| {
-                log.iter().filter(|word| *word == "event").count() == 1_000
-                    && log.iter().any(|word| *word == "wake")
-            }
-        ));
+        assert!(settle(&changes, &handle.view(), |log| {
+            log.iter().filter(|word| *word == "event").count() == 1_000
+                && log.iter().any(|word| *word == "wake")
+        }));
         let log = handle.read(Clone::clone);
         let wake = log.iter().position(|word| *word == "wake");
         let last_event = log.iter().rposition(|word| *word == "event");
@@ -1557,13 +1641,10 @@ pub(crate) mod tests {
         thread::spawn(move || {
             let _ = flushed.send(flushing.has_flushed());
         });
-        assert_eq!(
-            flush.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        );
+        assert_eq!(flush.try_recv(), Err(TryRecvError::Empty));
         assert!(opener.send(()).is_ok());
         assert_eq!(flush.recv_timeout(PATIENCE), Ok(true));
-        assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
+        assert_eq!(numbers.try_recv(), Ok(1));
     }
 
     fn heard_after_a_stop(
@@ -1631,7 +1712,7 @@ pub(crate) mod tests {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes, counter).expect("it starts");
         assert!(handle.has_sent(Order::Fail));
-        assert!(has_ended(&changes, &handle.view(), PATIENCE));
+        assert!(has_ended(&changes, &handle.view()));
         let stopped = handle.stop().expect_err("the counter panicked");
         assert_eq!(stopped.thread, "counter");
         assert_eq!(
@@ -1671,7 +1752,7 @@ pub(crate) mod tests {
         let commands = handle.commands();
         drop(handle);
         assert!(!commands.has_sent(Order::Add(1)));
-        assert!(has_ended(&changes, &view, PATIENCE));
+        assert!(has_ended(&changes, &view));
     }
 
     struct Keeping {
@@ -1875,7 +1956,7 @@ pub(crate) mod tests {
         assert!(numbers.recv_timeout(PATIENCE).is_ok());
         let view = handle.view();
         drop(handle);
-        assert!(has_ended(&changes, &view, Duration::from_secs(1)));
+        assert!(has_ended(&changes, &view));
         assert!(!sink.has_delivered(0));
     }
 
@@ -1893,7 +1974,7 @@ pub(crate) mod tests {
         assert!(handle.is_running());
         let view = handle.view();
         drop(handle);
-        assert!(has_ended(&changes, &view, PATIENCE));
+        assert!(has_ended(&changes, &view));
     }
 
     #[test]
@@ -1901,7 +1982,7 @@ pub(crate) mod tests {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes, counter).expect("it starts");
         assert!(handle.has_sent(Order::Fail));
-        assert!(has_ended(&changes, &handle.view(), PATIENCE));
+        assert!(has_ended(&changes, &handle.view()));
         assert!(!handle.is_running());
         assert!(!handle.has_sent(Order::Add(1)));
     }
@@ -1912,10 +1993,11 @@ pub(crate) mod tests {
         let handle = start(Tally::default(), &changes, counter).expect("it starts");
         let view = handle.view();
         let (entered, reading) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
         let reader = thread::spawn(move || {
             view.read(|tally| {
                 let _ = entered.send(());
-                thread::sleep(PATIENCE);
+                let _ = released.recv_timeout(PATIENCE);
                 tally.added
             })
         });
@@ -1923,6 +2005,7 @@ pub(crate) mod tests {
         assert!(handle.has_sent(Order::Add(1)));
         assert!(settle(&changes, &handle.view(), |tally| tally.added == 1));
         assert!(!reader.is_finished());
+        assert_eq!(release.send(()), Ok(()));
         assert_eq!(reader.join().ok(), Some(0));
     }
 
@@ -2000,6 +2083,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn goes_idle_only_once_a_spawned_worker_has_delivered_its_answer() {
+        let (_changes, handle) = spawner();
+        assert!(handle.has_sent(Work::Answer));
+        assert!(handle.has_gone_idle());
+        assert_eq!(handle.read(Clone::clone), vec!["spawner-worker".to_owned()]);
+    }
+
+    #[test]
+    fn goes_idle_only_once_a_timer_already_due_has_woken_it() {
+        let clock = crate::test_support::ManualClock::default();
+        let changes = Changes::with_clock(clock.clock());
+        let handle = start(Tally::default(), &changes, counter).expect("it starts");
+        assert!(handle.has_sent(Order::WakeIn(Duration::from_secs(10))));
+        assert!(handle.has_gone_idle());
+        assert_eq!(handle.read(|tally| tally.wakes), 0);
+        clock.advance(Duration::from_secs(10));
+        assert!(handle.has_gone_idle());
+        assert_eq!(handle.read(|tally| tally.wakes), 1);
+    }
+
+    #[test]
+    fn a_service_that_ended_never_says_it_went_idle() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes, counter).expect("it starts");
+        assert!(handle.has_sent(Order::Fail));
+        assert!(has_ended(&changes, &handle.view()));
+        assert!(!handle.has_gone_idle());
+    }
+
+    #[test]
     fn a_spawned_worker_that_panics_delivers_lost_once() {
         let (changes, handle) = spawner();
         assert!(handle.has_sent(Work::Panic));
@@ -2069,7 +2182,7 @@ pub(crate) mod tests {
         let (reply, answers) = Reply::channel("lost");
         reply.send("found");
         assert_eq!(answers.recv_timeout(PATIENCE), Ok("found"));
-        assert!(answers.recv_timeout(Duration::from_millis(10)).is_err());
+        assert_eq!(answers.try_recv(), Err(TryRecvError::Disconnected));
     }
 
     #[test]
@@ -2129,6 +2242,7 @@ pub(crate) mod tests {
             lifecycle,
             backlog: Arc::clone(&backlog),
             left_behind: Arc::clone(&left_behind),
+            errands: Arc::new(AtomicU64::new(0)),
         };
         assert!(
             !mailbox
@@ -2155,6 +2269,7 @@ pub(crate) mod tests {
             lifecycle: Arc::clone(&lifecycle),
             backlog: Arc::clone(&backlog),
             left_behind: Arc::clone(&left_behind),
+            errands: Arc::new(AtomicU64::new(0)),
         };
         let has_seen = Arc::new(AtomicBool::new(false));
         let sink = mailbox.sink_reserving_room(|word: String| word, {
@@ -2288,7 +2403,7 @@ pub(crate) mod tests {
         assert!(opener.send(()).is_ok());
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(3));
-        assert!(until(&changes, PATIENCE, || handle.backlog() == 0));
+        assert!(until(&changes, || handle.backlog() == 0));
     }
 
     #[test]
@@ -2337,9 +2452,11 @@ pub(crate) mod tests {
         let delivery = thread::spawn(move || sink.has_delivered("late".to_owned()));
         assert_eq!(inside.recv_timeout(PATIENCE), Ok(()));
         let view = handle.view();
+        let drain_waits = handle.drain_waits();
         let finisher = thread::spawn(move || handle.finish());
+        assert!(until(&changes, || drain_waits.load(Ordering::SeqCst) > 0));
         assert!(
-            !has_ended(&changes, &view, Duration::from_millis(200)),
+            view.is_running(),
             "the service ended with a letter still on its way"
         );
         assert!(opener.send(()).is_ok());
@@ -2411,7 +2528,7 @@ pub(crate) mod tests {
         let handle = start(Tally::default(), &changes, counter).expect("it starts");
         let view = handle.view();
         assert!(handle.has_sent(Order::Fail));
-        assert!(has_ended(&changes, &view, PATIENCE));
+        assert!(has_ended(&changes, &view));
         assert_eq!(
             view.died(),
             Some(Cause::Said(Message::new("the counter gives up")))
@@ -2430,9 +2547,9 @@ pub(crate) mod tests {
         })
         .expect("it starts");
         assert!(second.has_sent(()));
-        assert!(has_ended(&changes, &second.view(), PATIENCE));
+        assert!(has_ended(&changes, &second.view()));
         assert!(first.has_sent(()));
-        assert!(has_ended(&changes, &first.view(), PATIENCE));
+        assert!(has_ended(&changes, &first.view()));
         let (first_order, first_stopped) = first.death().expect("the first died");
         let (second_order, second_stopped) = second.death().expect("the second died");
         assert_eq!(
@@ -2461,12 +2578,12 @@ pub(crate) mod tests {
             publisher.update_if(|value| *value == 0, |value| *value = 1),
             Some(())
         );
-        assert!(changes.has_woken_within(Duration::ZERO));
+        assert!(crate::test_support::has_rung_already(&changes));
         assert_eq!(
             publisher.update_if(|value| *value != 1, |value| *value = 1),
             None
         );
-        assert!(!changes.has_woken_within(Duration::ZERO));
+        assert!(!crate::test_support::has_rung_already(&changes));
         assert_eq!(publisher.read(|value| *value), 1);
     }
 
@@ -2474,11 +2591,11 @@ pub(crate) mod tests {
     fn the_doorbell_wakes_a_waiting_front_end_once_for_many_rings() {
         let changes = Changes::default();
         let doorbell = changes.doorbell();
-        assert!(!changes.has_woken_within(Duration::ZERO));
+        assert!(!crate::test_support::has_rung_already(&changes));
         doorbell.ring();
         doorbell.ring();
-        assert!(changes.has_woken_within(Duration::ZERO));
-        assert!(!changes.has_woken_within(Duration::ZERO));
+        assert!(crate::test_support::has_rung_already(&changes));
+        assert!(!crate::test_support::has_rung_already(&changes));
     }
 
     struct Held {
@@ -2526,7 +2643,7 @@ pub(crate) mod tests {
             "finish waited past its deadline"
         );
         drop(gate);
-        assert!(has_ended(&changes, &view, PATIENCE));
+        assert!(has_ended(&changes, &view));
     }
 
     #[test]

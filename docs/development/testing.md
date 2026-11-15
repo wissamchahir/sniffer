@@ -19,9 +19,15 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 
 ## Tests that stay independent
 
-Four ways a test once broke another test, or passed only by timing, and what to do instead:
+Six ways a test once broke another test, or passed only by timing, and what to do instead:
 
-- A test that waits for a service waits through `crate::test_support::until` or `crate::test_support::settle`, which wait before they look, so the same lines run in every run.
+- A test waits through the one wait module, `crates/engine/src/test_support/wait.rs`: `until` and `settle` look first and look again at each ring of `Changes`, and `has_rung` waits for a ring.
+  Each waits up to `PATIENCE`, the one deadline the tests own: 60 seconds, the time after which Rust's test harness reports a test as running too long.
+  The app's tests reach it through `crate::test_support::until`, which waits on the `Sniffer`'s own `Changes`.
+  A test adapter that changes what a test waits on rings the test's `Changes`, as `ServedPages::ring_when_asked` does after each request and `TestCapture` after each adapter listing.
+- A test that needs the engine ready to read waits through `Sniffer::ready`, as a command does, and a test of the readiness order or the capture patience gives the `Sniffer` a `Changes` on a `ManualClock`, so a late answer comes from stepped time, not from a sleep.
+- A test proves that something did not happen with `Handle::has_gone_idle`, never by waiting out a timeout.
+  It answers once the service has no letter waiting, no timer already due and no worker still owing an answer, because `Mailbox::spawn` and the `lookups-fetch` courier hold an `Errand` until their answer is delivered.
 - A test capture from `crate::test_support::TestCapture` queues its scripted events inside `open`, so the capture service holds them before its start answer, and it sends no `Idle`; only `Opening::DeliversWhen`, behind a gate the test opens, and `Opening::ListsAfter`, after the delay the test names, deliver later.
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.
 - A test on Windows replaces a file the way `replace` in `crates/engine/src/replacing/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
