@@ -84,7 +84,9 @@ The address is on a cloud or hosting company's own list, like AWS or Azure.
 
 Only a reverse DNS name that points back to the peer counts, since a name that points elsewhere or no longer resolves may come from the peer's own reverse zone.
 That verified name says mobile when it has a part `mobile`, `wireless` or `mbb`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
-Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS`, `MBB`, `GPRS`, or `3G`, `4G` or `5G` as a whole word.
+Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS` or `GPRS`, or `MBB`, `MOBILITY`, `WIRELESSDATANETWORK`, `3G`, `4G` or `5G` as a whole word.
+`MOBILITY` and `WIRELESSDATANETWORK` are the names on some AT&T, Bell and Verizon blocks, but plain `WIRELESS` isn't a word here, since fixed wireless home lines use it too.
+The words `AUTOMOBIL`, `IMMOBIL`, `INMOBIL`, `EXXONMOBIL` and `REISEMOBIL` are taken out first, so a car club or an estate agent doesn't count, while `FREEMOBILE` still does.
 Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
 An unverified name says nothing about the type, so the RDAP answers decide it.
 Until a peer's reverse DNS answer settles it, or both lookups finish, its type is provisional, and it shows what the answers so far point to.
@@ -108,7 +110,7 @@ Anything else, like a government or business network.
 
 | Peer                                                                          | Shows as  | Why                                                |
 | ----------------------------------------------------------------------------- | --------- | -------------------------------------------------- |
-| A phone on a carrier that hides it, like T-Mobile US, EE, Jio, TIM or MegaFon | ISP       | The carrier's records do not say mobile            |
+| A phone on a carrier that hides it, like EE, Jio or MegaFon                   | ISP       | The carrier's records do not say mobile            |
 | A VPN with no public server list, like ExpressVPN, Proton or IPVanish         | Hosting   | Its servers sit on cloud and hosting networks      |
 | A VPN that runs through home connections, like Mysterium                      | ISP       | Its exits are real home connections                |
 | An Xbox service                                                               | Hosting   | Xbox services run on Azure                         |

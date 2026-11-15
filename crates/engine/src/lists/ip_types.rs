@@ -1507,6 +1507,14 @@ mod tests {
         for text in [
             "H3GUK Mobile Broadband Service",
             "FR-FREEMOBILE-20230404",
+            "QMOBILE",
+            "IT-POSTEMOBILE",
+            "MOBILE-USERS-BLOCK",
+            "Telecom Italia Mobile",
+            "Geofeed https://raw.githubusercontent.com/tmobile/tmus-geofeed/main/tmus-geo-ip.txt",
+            "WIRELESSDATANETWORK",
+            "ATT-MOBILITY-LLC",
+            "MOBILITY",
             "MF-MOSCOW-MBB-FIXEDIP GPRS pool for APN",
             "BOUYGTEL Mobile Pool for APN 2G/3G/4G End users",
             "pool 5g",
@@ -1519,6 +1527,11 @@ mod tests {
             "CORE2",
             "AS34G4",
             "4GB storage",
+            "AUTOMOBILECLUBFIRENZE",
+            "AUTOMOBILE CLUB FIRENZE",
+            "BANCA DELL'IMMOBILE DI FRIGENI EBAN",
+            "Scheiber-Reisemobile GesmbH",
+            "DMHS PartGmbB Steuerberater",
         ] {
             assert!(!has_a_mobile_network(text), "{text}");
         }
