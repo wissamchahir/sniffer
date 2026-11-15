@@ -22,14 +22,14 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-pub fn begin() {
+pub(crate) fn begin() {
     MOST_HELD.store(HELD.load(Ordering::Relaxed), Ordering::Relaxed);
 }
 
-pub fn held() -> usize {
+pub(crate) fn held() -> usize {
     HELD.load(Ordering::Relaxed)
 }
 
-pub fn most_held() -> usize {
+pub(crate) fn most_held() -> usize {
     MOST_HELD.load(Ordering::Relaxed)
 }

@@ -89,8 +89,12 @@ How to run the benchmark, and when, is under [The benchmark](#the-benchmark).
 Anyone can run the same Clippy lints:
 
 ```text
-cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings -W clippy::expect_used -W clippy::indexing_slicing -W clippy::panic -W clippy::string_slice -W clippy::unwrap_used
+cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
 ```
+
+The lints themselves are in the repository, so a plain `cargo clippy` and the editor show the same ones.
+The panic rules `unwrap_used`, `expect_used`, `panic`, `indexing_slicing` and `string_slice` are in the `[workspace.lints.clippy]` table of `Cargo.toml`, and `clippy.toml` lets tests use them.
+The `unreachable_pub` rule in `[workspace.lints.rust]` makes every `pub` item that no other crate can reach `pub(crate)`.
 
 Cargo itself refuses a dependency that no target uses, through the `[workspace.lints.cargo]` table in `Cargo.toml`, which every crate inherits.
 

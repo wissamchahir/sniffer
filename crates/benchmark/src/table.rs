@@ -1,19 +1,19 @@
 use super::measure::{self, Measurement};
 
-pub struct Table {
+pub(crate) struct Table {
     measurements: Vec<Measurement>,
     executable_bytes: Option<u64>,
 }
 
 impl Table {
-    pub fn measure(recording: &str, executable_bytes: Option<u64>) -> Result<Self, String> {
+    pub(crate) fn measure(recording: &str, executable_bytes: Option<u64>) -> Result<Self, String> {
         measure::measure(recording).map(|measurements| Self {
             measurements,
             executable_bytes,
         })
     }
 
-    pub fn render(&self) -> String {
+    pub(crate) fn render(&self) -> String {
         let mut text = format!(
             "{:<17}{:>10} {:<11}{:>11}{:>12}{:>20}{:>12}\n",
             "mode", "count", "unit", "seconds", "a second", "most held", "start"

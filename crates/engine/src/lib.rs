@@ -1,4 +1,3 @@
-#![deny(unreachable_pub)]
 #![expect(
     clippy::missing_errors_doc,
     reason = "Sniffer has no doc comments, so each error type says what can fail"
