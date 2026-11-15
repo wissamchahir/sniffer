@@ -716,7 +716,7 @@ mod bindings {
             let name = CString::new("\\Device\\NPF_{00000000-0000-0000-0000-000000000000}")
                 .expect("a name");
             let description = CString::new("An adapter").expect("a description");
-            let mut address = sockaddr_in([192, 168, 18, 17]);
+            let mut address = sockaddr_in([192, 168, 1, 17]);
             let mut netmask = sockaddr_in([255, 255, 255, 0]);
             let mut other = other_address();
             let mut missing = sockaddr_in([10, 0, 0, 2]);
@@ -771,7 +771,7 @@ mod bindings {
                         name: "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
                         description: Some("An adapter".to_owned()),
                         addresses: vec![DeviceAddress {
-                            address: IpAddr::V4(Ipv4Addr::new(192, 168, 18, 17)),
+                            address: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 17)),
                             netmask: Some(IpAddr::V4(Ipv4Addr::new(255, 255, 255, 0))),
                         }],
                     },

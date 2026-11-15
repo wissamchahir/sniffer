@@ -31,8 +31,8 @@ Sniffer counts the packets that arrive from an address before your console sends
 With a device chosen, Sniffer counts the packets from every other device as one number, and the frame shows that number when it isn't 0.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 A peer's time between packets covers its latest 64 received gaps, and a join with fewer than two received packets has none.
-At 20,000 peers the table held 14,632,048 bytes, and 14,652,048 bytes with one snapshot, measured on the PC on 2026-11-14 with `cargo test --workspace --locked -p sniffer-engine --test memory -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
-`keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every PC test run and fails above 742 bytes a peer, above 15,363,650 bytes at 20,000 peers, and above 21,000 bytes for one snapshot of them, 5% over the measured values.
+At 20,000 peers the table held 14,632,048 bytes, and 14,652,048 bytes with one snapshot, measured on a Windows 11 machine with 8 logical cores on 2026-11-14 with `cargo test --workspace --locked -p sniffer-engine --test memory -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
+`keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every test run on Windows and fails above 742 bytes a peer, above 15,363,650 bytes at 20,000 peers, and above 21,000 bytes for one snapshot of them, 5% over the measured values.
 Each peer keeps the first 8 ports it used between its first and last, shows `and more` for any beyond them, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
 
 ## Snapshots
@@ -41,23 +41,23 @@ A window reads the peer table without blocking the capture, and the read never m
 The table keeps its peers in chunks of 16, in the order they joined, and a snapshot shares every chunk.
 So a packet that arrives while a window holds a snapshot copies only the 16 peers around its own, and a new peer copies the map of addresses once.
 The local devices are shared with a snapshot too: a packet from a known device copies nothing, and a new device copies the list of devices once, which `a_snapshot_shares_the_devices_and_copies_them_only_for_a_new_device` counts with the counting allocator in `crates/engine/tests/memory.rs`.
-On the PC on 2026-11-14, in five release runs, one snapshot of a full table of 20,000 peers took 37 to 58 µs, and one read that copies every peer into a list took 2.08 to 2.78 ms, measured with `cargo test --workspace --locked --release -- --ignored --nocapture snapshot_benchmark`.
+On a Windows 11 machine with 8 logical cores on 2026-11-14, in five release runs, one snapshot of a full table of 20,000 peers took 37 to 58 µs, and one read that copies every peer into a list took 2.08 to 2.78 ms, measured with `cargo test --workspace --locked --release -- --ignored --nocapture snapshot_benchmark`.
 In the same runs 200,000 packets took 11.95 to 15.17 ms alone, and 12.93 to 21.75 ms while a reader in a tight loop took 6 or 7 snapshots and copied every peer from each.
 Before the chunks, on 2026-11-11, one snapshot under a packet copied the whole table in 1.93 ms, and that read took 5.58 ms.
 One `Sniffer::sightings()` over 20,000 peers that were only sent to keeps the table of its capture read, shared, and copies no peer.
-On the PC on 2026-11-14 it allocated 45,921,824 bytes in 40,023 allocations, against 78,547,080 bytes in 80,039 before it shared the table, moved each place into its row and sized its sort, in a throwaway release probe that counts the calling thread's allocations.
+On a Windows 11 machine with 8 logical cores on 2026-11-14 it allocated 45,921,824 bytes in 40,023 allocations, against 78,547,080 bytes in 80,039 before it shared the table, moved each place into its row and sized its sort, in a throwaway release probe that counts the calling thread's allocations.
 In five rounds interleaved with the old join it took 90.5 to 95.7 ms, median 92.7 ms, against 106.9 to 138.8 ms, median 119.4 ms.
 
 ## Hostile packets
 
 No packet can make the packet reader panic, since it returns nothing for a frame it cannot read, and the tests and the fuzz target say so.
 The property tests in `crates/engine/src/datagram.rs` read 1,024 arbitrary byte strings of up to 2,048 bytes as Ethernet and as raw IP, and 256 generated IPv4 frames and 1,024 mangled IPv6 and Teredo frames with up to 8 changed bytes and a cut end, and a frame that reads always names a public peer.
-One 30-minute campaign of the `datagram` fuzz target ran 29,239,131 inputs at 16,234 a second on the Mac on 2026-11-14 at `94050849`, reached `cov: 1076` and `ft: 1390`, peaked at 433 MB, and found no crash, measured with `cargo +nightly fuzz run datagram --fuzz-dir fuzz -- -max_total_time=1800 -timeout=10 -print_final_stats=1` on a copy of the 22 committed seeds.
+One 30-minute campaign of the `datagram` fuzz target ran 29,239,131 inputs at 16,234 a second on a macOS 27 machine with 10 logical cores on 2026-11-14 at `94050849`, reached `cov: 1076` and `ft: 1390`, peaked at 433 MB, and found no crash, measured with `cargo +nightly fuzz run datagram --fuzz-dir fuzz -- -max_total_time=1800 -timeout=10 -print_final_stats=1` on a copy of the 22 committed seeds.
 The campaign proves only the packet reader; the fuzz targets for the other readers of a stranger's bytes are not built yet.
 
 ## Throughput and kernel drops
 
-Measured on the PC on 2026-11-08 at `Fix the session model to keep up with a busy lobby`, with Windows 11, 8 logical cores and Npcap 1.88, with `cargo test --workspace --locked --release -- --ignored --nocapture measures_throughput_and_kernel_drops_under_a_flood`.
+Measured on a Windows 11 machine with 8 logical cores and Npcap 1.88 on 2026-11-08 at `Fix the session model to keep up with a busy lobby`, with `cargo test --workspace --locked --release -- --ignored --nocapture measures_throughput_and_kernel_drops_under_a_flood`.
 
 | Traffic                                  | Sent each second | Handled each second | Kernel drops | Largest backlog                                            |
 | ---------------------------------------- | ---------------- | ------------------- | ------------ | ---------------------------------------------------------- |
@@ -69,7 +69,7 @@ Three threads sent 64-byte UDP packets from 127.0.0.1 to 127.0.0.2 through Npcap
 Each run used Sniffer's own kernel filter from `crates/engine/src/capture.rs` and the whole engine, with a history folder, the session model on the synthetic report from the session tests, the recorder writing a real file, the lists service offline and lookups unplugged, and read every service's queue once a second.
 Npcap's loopback adapter carries raw IP behind a 4-byte header and reports link type 0, which Sniffer refuses for a real capture, so the test strips that header and tells the reader the frame is raw IP; the table measures that rewritten path, not an adapter Sniffer would capture.
 The backlog is the number of letters waiting in a service's queue, and every service returned to zero within the 10 seconds after the blast.
-The shared PC sent between 94,568 and 198,168 known-peer packets a second across five runs of the shape, and the session's largest backlog was 18 at most.
+The same machine, shared with other work, sent between 94,568 and 198,168 known-peer packets a second across five runs of the shape, and the session's largest backlog was 18 at most.
 The session model kept up with the known-peer shape, since it keeps each peer's next deadline in an index instead of reading every peer to schedule a wake.
 In the known-peer run above the session left no letters behind, while storage left 8,732 behind at that rate.
 On a real adapter, and at a console under a real game, the ceiling and the kernel drops are unmeasured.
@@ -78,7 +78,7 @@ Each service's queue holds at most 32,768 letters.
 The ceiling is the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449`, and above the 20,000-peer limit, so one packet from every peer fits in a burst; at the measured 48 bytes a letter, it caps a queue at 1,572,864 bytes.
 A letter left behind is one Sniffer did not handle, so a session that falls this far behind can miss a peer's packet in that run's history, while each queue keeps its last 8 letters for a run's start, pause, resume and close, which packets cannot fill.
 
-Measured on the PC on 2026-11-08 at commit `4c5be52`, whose rebased form is `fa818e7`, with the same test, across its three shapes:
+Measured on a Windows 11 machine with 8 logical cores on 2026-11-08 at commit `4c5be52`, whose rebased form is `fa818e7`, with the same test, across its three shapes:
 
 | Service    | Largest backlog | Letters left behind |
 | ---------- | --------------- | ------------------- |

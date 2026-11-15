@@ -520,7 +520,7 @@ pub(crate) mod tests {
         assert_eq!(
             outcome.output,
             "ID                                      Name                                       IPv4 addresses    Automatic\n\
-             {8EAF1B11-C398-4664-A300-6F4B82485CE5}  Intel(R) Wi-Fi 6 AX201 160MHz              192.168.1.17/24\n\
+             {D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}  Intel(R) Wi-Fi 6 AX201 160MHz              192.168.1.17/24\n\
              {3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}  Microsoft Wi-Fi Direct Virtual Adapter #2  192.168.137.1/24  Mobile Hotspot\n\
              LOOPBACK                                Adapter for loopback traffic capture       None\n"
         );
@@ -537,7 +537,7 @@ pub(crate) mod tests {
         assert_eq!(
             outcome.output,
             format!(
-                "ID                                      Name                           IPv4 addresses    Automatic\n\
+                "ID                                      Name                           IPv4 addresses   Automatic\n\
                  {WI_FI_ID}  Intel(R) Wi-Fi 6 AX201 160MHz  192.168.1.17/24\n{NO_PICK}"
             )
         );

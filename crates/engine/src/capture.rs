@@ -468,9 +468,8 @@ mod tests {
     #[test]
     fn the_kernel_filter_counts_fragments_as_the_reader_does() {
         let [game_first, game_later] =
-            fragments([192, 168, 18, 17], [74, 125, 250, 129], (50_000, 3478));
-        let [answer_first, answer_later] =
-            fragments([1, 1, 1, 1], [192, 168, 18, 17], (53, 50_001));
+            fragments([192, 168, 1, 17], [74, 125, 250, 129], (50_000, 3478));
+        let [answer_first, answer_later] = fragments([1, 1, 1, 1], [192, 168, 1, 17], (53, 50_001));
         let frames: Vec<(u32, u32, Vec<u8>)> = [game_first, game_later, answer_first, answer_later]
             .into_iter()
             .map(|frame| (1_793_999_534, 0, frame))
@@ -568,7 +567,7 @@ mod tests {
             .expect("the unread packet is built");
         let mut frame = Vec::new();
         etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
-            .ipv4([74, 125, 250, 129], [192, 168, 18, 17], 64)
+            .ipv4([74, 125, 250, 129], [192, 168, 1, 17], 64)
             .udp(3544, 50_001)
             .write(&mut frame, &packet)
             .expect("the frame is built");
@@ -579,7 +578,7 @@ mod tests {
     fn counts_only_the_ipv6_and_teredo_packets_it_cannot_read() {
         let mut game = Vec::new();
         etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
-            .ipv4([192, 168, 18, 17], [74, 125, 250, 129], 64)
+            .ipv4([192, 168, 1, 17], [74, 125, 250, 129], 64)
             .udp(50_000, 3478)
             .write(&mut game, &[0; 20])
             .expect("the frame is built");
@@ -601,7 +600,7 @@ mod tests {
         .expect("the inner packet is built");
         let mut readable = Vec::new();
         etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
-            .ipv4([192, 168, 18, 17], [65, 54, 227, 120], 64)
+            .ipv4([192, 168, 1, 17], [65, 54, 227, 120], 64)
             .udp(50_000, 3544)
             .write(&mut readable, &inner)
             .expect("the frame is built");
@@ -639,7 +638,7 @@ mod tests {
     fn reads_the_ipv6_peers_and_counts_only_the_teredo_tunnel() {
         let mut game = Vec::new();
         etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
-            .ipv4([192, 168, 18, 17], [74, 125, 250, 129], 64)
+            .ipv4([192, 168, 1, 17], [74, 125, 250, 129], 64)
             .udp(50_000, 3478)
             .write(&mut game, &[0; 20])
             .expect("the frame is built");
@@ -705,7 +704,7 @@ mod tests {
 
         #[test]
         fn the_kernel_filter_keeps_every_frame_the_reader_keeps(
-            datagram_specifications in proptest::collection::vec(datagram_specification(Ipv4Addr::new(192, 168, 18, 17)), 1..24),
+            datagram_specifications in proptest::collection::vec(datagram_specification(Ipv4Addr::new(192, 168, 1, 17)), 1..24),
             seconds in 0_u32..=2_147_483_647,
             microseconds in 0_u32..1_000_000,
         ) {
@@ -989,7 +988,7 @@ mod tests {
     #[test]
     fn reads_the_packets_of_an_adapter_without_ethernet() {
         let mut packet = Vec::new();
-        etherparse::PacketBuilder::ipv4([192, 168, 18, 17], [74, 125, 250, 129], 64)
+        etherparse::PacketBuilder::ipv4([192, 168, 1, 17], [74, 125, 250, 129], 64)
             .udp(50_000, 3478)
             .write(&mut packet, &[0; 20])
             .expect("the packet is built");

@@ -588,7 +588,7 @@ pub(crate) mod tests {
         for run in 1..=40 {
             let _ = write!(
                 text,
-                "0.000000 resumed {run} this-pc 192.168.1.0/24 {{8EAF1B11}}\n500000000000.000000 paused {run}\n"
+                "0.000000 resumed {run} this-pc 192.168.1.0/24 {{D2C4A6E8}}\n500000000000.000000 paused {run}\n"
             );
         }
         assert_eq!(facts(&text).observed, u64::MAX);

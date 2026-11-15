@@ -672,9 +672,9 @@ pub(crate) mod tests {
 
     #[test]
     fn reads_each_option_with_its_value_in_any_order() {
-        let arguments = given(&["--for", "10", "--adapter", "{8EAF1B11}"]);
+        let arguments = given(&["--for", "10", "--adapter", "{D2C4A6E8}"]);
         let found = options(&arguments, &["--adapter", "--for"]).expect("the options are known");
-        assert_eq!(found.get("--adapter"), Some("{8EAF1B11}"));
+        assert_eq!(found.get("--adapter"), Some("{D2C4A6E8}"));
         assert_eq!(found.get("--for"), Some("10"));
     }
 

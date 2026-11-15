@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn says_why_a_recording_without_markers_measures_nothing() {
         let text = recording(&[
-            line(0, "started 1 this-pc 192.168.1.0/24 {8EAF1B11}"),
+            line(0, "started 1 this-pc 192.168.1.0/24 {D2C4A6E8}"),
             packet(100, "sent", PLAYER, 48),
             packet(200, "received", PLAYER, 48),
             packet(300, "received", RELAY, 48),

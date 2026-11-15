@@ -848,7 +848,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "a load measurement of the whole engine and the recorder on Npcap's loopback adapter, run by hand on the PC with --ignored --nocapture"]
+    #[ignore = "a load measurement of the whole engine and the recorder on Npcap's loopback adapter, run by hand on Windows with --ignored --nocapture"]
     fn measures_throughput_and_kernel_drops_under_a_flood() {
         for shape in [Shape::Strangers, Shape::NewPeers, Shape::KnownPeers] {
             flood(shape);
@@ -856,7 +856,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "a load measurement of the capture service alone, run by hand on the PC with --ignored --nocapture"]
+    #[ignore = "a load measurement of the capture service alone, run by hand on Windows with --ignored --nocapture"]
     fn measures_the_most_datagrams_the_capture_service_handles() {
         for shape in [Shape::Strangers, Shape::NewPeers, Shape::KnownPeers] {
             ceiling(shape);

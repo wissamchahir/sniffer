@@ -357,13 +357,13 @@ pub(crate) fn measurement(title: &str) -> Option<u64> {
         .ok()
 }
 
-pub const THIS_COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
+pub const THIS_COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);
 pub const HOTSPOT: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 pub const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 23);
 pub const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
 pub const INTERNET_PEER: Ipv4Addr = Ipv4Addr::new(74, 125, 250, 129);
 pub const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
-pub const WI_FI_ID: &str = "{8EAF1B11-C398-4664-A300-6F4B82485CE5}";
+pub const WI_FI_ID: &str = "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}";
 pub const HOTSPOT_ID: &str = "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}";
 pub const WI_FI_DESCRIPTION: &str = "Intel(R) Wi-Fi 6 AX201 160MHz";
 pub const NOW: u64 = 1_794_052_800;

@@ -302,7 +302,7 @@ mod tests {
         Run {
             number: RunNumber::of(number),
             adapter: CaptureAdapter {
-                name: "{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+                name: "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
                 description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
                 network: AddressBlock::new(THIS_COMPUTER, 24).expect("a network"),
                 origin: Origin::ThisComputer,

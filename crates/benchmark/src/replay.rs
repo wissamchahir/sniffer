@@ -13,7 +13,7 @@ use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::service::{Cause, Sink};
 use sniffer_engine::special::Registry;
 
-pub const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
+pub const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);
 const PREFIX_LENGTH: u8 = 24;
 const ADAPTER_NAME: &str = "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}";
 const ADAPTER_DESCRIPTION: &str = "The recording the benchmark replays";

@@ -1345,7 +1345,7 @@ mod tests {
     #[test]
     fn reads_a_saved_adapter_choice_and_sends_a_new_one_to_the_capture() {
         let scratch = Scratch::new();
-        let saved = Choice::Chosen(AdapterId::of("{8EAF1B11-C398-4664-A300-6F4B82485CE5}"));
+        let saved = Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}"));
         let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
         assert_eq!(storage.edit(Edit::Choose(saved.clone())), Ok(()));
         assert!(storage.stop().is_ok());
@@ -1372,8 +1372,8 @@ mod tests {
     #[test]
     fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
         let console = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
-        let captured_address = Ipv4Addr::new(192, 168, 18, 17);
-        let table_address = Ipv4Addr::new(192, 168, 18, 18);
+        let captured_address = Ipv4Addr::new(192, 168, 1, 17);
+        let table_address = Ipv4Addr::new(192, 168, 1, 18);
         let datagram = Datagram {
             hardware: Some(console),
             local: captured_address.into(),
@@ -1408,7 +1408,7 @@ mod tests {
                 .read(|capturing| capturing.devices().count() == 1)
         }));
         let adapter = CaptureAdapter {
-            name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+            name: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
             description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
             network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
             origin: Origin::ThisComputer,

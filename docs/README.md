@@ -55,4 +55,4 @@ Every doc, sorted by what you need from it.
 | [Architecture](development/architecture.md) | The crates, the threads, the service model, the feeds                 |
 | [Engine API](development/engine-api.md)     | Every public type, feed and command an interface needs, with examples |
 | [Building](development/building.md)         | The toolchain and what the build does                                 |
-| [Testing](development/testing.md)           | The Mac and PC tests, the checks, and mutation testing                |
+| [Testing](development/testing.md)           | The tests on any system and on Windows, the checks, and mutation testing |

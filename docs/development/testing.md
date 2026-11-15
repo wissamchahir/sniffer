@@ -1,21 +1,21 @@
 # Testing
 
-How Sniffer is tested, on the Mac and on a Windows PC.
+How Sniffer is tested, on any system and on Windows 11.
 How to build it is in [building.md](building.md).
 
 ## The tests
 
 `cargo test` runs every test of both crates.
-On a Mac, that is all the shared logic: adapter choice, the Npcap check, the capture filter, packet reading, peers, the session model, lists, lookups through fakes, storage, recordings, and every command's output.
+On macOS or Linux, that is all the shared logic: adapter choice, the Npcap check, the capture filter, packet reading, peers, the session model, lists, lookups through fakes, storage, recordings, and every command's output.
 The Windows-only tests sit in `cfg(windows)` modules, and need a PC with Npcap installed and an internet connection for the HTTP tests.
 A Windows test's name says what it needs, with `over_the_internet` or `with_npcap`, so a PC without the network fails only tests that name it.
 
 | Rule                                                                | Why                                                                        |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Every line runs in a test                                           | Coverage is measured on the Mac, with `cargo llvm-cov`, once per milestone |
+| Every line runs in a test                                           | Coverage is measured with `cargo llvm-cov`, once per milestone             |
 | No test checks only something trivial                               | A test fails when the behavior a user sees breaks                          |
 | No `unwrap`, `expect`, `panic!` or panicking indexing outside tests | A hostile packet can't crash Sniffer                                       |
-| Windows-only code stays thin, in `windows.rs` files                 | The Mac tests reach everything else through a trait the tests replace      |
+| Windows-only code stays thin, in `windows.rs` files                 | The tests on any system reach everything else through a trait they replace |
 
 ## Tests that stay independent
 
@@ -28,18 +28,20 @@ Four ways a test once broke another test, or passed only by timing, and what to 
 
 ## The checks
 
-The maintainer's checks live in a private tooling repository, and the Windows tests run on a PC through the `sniffer-notes` scripts next to it.
+Each check is one command anyone can run from the repository's root.
 
-| Check                  | Runs                                                                                            | When                                          |
-| ---------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `Scripts/check --fast` | The secret scan                                                                                 | On a commit that stages no Rust or Cargo file |
-| `Scripts/check`        | The secret scan, `cargo fmt --check`, Clippy for macOS and Windows, and `cargo test` on the Mac | On a commit that stages Rust or a Cargo file  |
-| `pc/pc-test`           | `cargo test --workspace --locked` on the Windows PC, which runs the Windows-only tests          | Before a merge                                |
-| `Scripts/coverage`     | `cargo llvm-cov`, which lists the lines no test runs                                            | By hand, once per milestone                   |
-| `Scripts/mutants`      | `cargo mutants` on the Windows PC, less the mutants in `Scripts/unkillable`                     | By hand, once per milestone                   |
-| `Scripts/audit`        | `cargo deny check`, for licenses, sources, yanked crates and security advisories                | By hand, before each release                  |
+| Check            | Command                                                                     | When                                                |
+| ---------------- | --------------------------------------------------------------------------- | --------------------------------------------------- |
+| The secret scan  | `git ls-files -z \| xargs -0 betterleaks dir --redact`, with betterleaks 1.10.0 | Before every commit                                 |
+| Formatting       | `cargo fmt --all --check`                                                   | Before a commit that changes Rust or a Cargo file   |
+| Clippy           | The command below, and the same with the machine's own `--target`           | Before a commit that changes Rust or a Cargo file   |
+| The tests        | `cargo test --workspace --locked`                                           | Before a commit that changes Rust or a Cargo file   |
+| The Windows tests | `cargo test --workspace --locked` on Windows 11 with Npcap                 | Before a merge                                      |
+| Coverage         | `cargo llvm-cov --workspace --locked --show-missing-lines`, with cargo-llvm-cov 0.9.1, which lists the lines no test runs | By hand, once per milestone |
+| Mutation testing | `cargo mutants --workspace -- --locked` on Windows 11 with Npcap            | By hand, once per milestone                         |
+| The audit        | `cargo deny --locked check`, with cargo-deny 0.20.2, for licenses, sources, yanked crates and security advisories | By hand, before each release |
 
-The Windows-only tests never run on the Mac, so `pc/pc-test` is the step before a merge that runs them.
+The Windows-only tests never run on macOS or Linux, so `cargo test --workspace --locked` on Windows 11 with Npcap is the step before a merge that runs them.
 
 How to run the benchmark, and when, is under [The benchmark](#the-benchmark).
 
@@ -53,7 +55,7 @@ Cargo itself refuses a dependency that no target uses, through the `[workspace.l
 
 ## Fuzzing
 
-Six readers have a fuzz target on the Mac, built with cargo-fuzz 0.13.2 and libFuzzer, which needs nightly and does not run on Windows.
+Six readers have a fuzz target on macOS or Linux, built with cargo-fuzz 0.13.2 and libFuzzer, which needs nightly and does not run on Windows.
 The targets are `datagram` for `crates/engine/src/datagram.rs`, `json` for the JSON reader, `lists` for the list formats and the gzip step, `dns` for the decoded names and resolution of a DNS answer, `recording` for a recording file and `block` for an address block written as text.
 The DNS target stops at the decoded answer because the Windows record-chain walk only builds on Windows.
 The targets live in their own workspace at `fuzz/`, so neither `cargo test --workspace` nor a release build compiles them.
@@ -82,21 +84,21 @@ Each crash becomes a test in the reader's file and a fix, as the audit says.
 
 ## Mutation testing
 
-`Scripts/mutants` copies the worktree to the Windows PC and runs `cargo mutants --workspace` there by hand once per milestone, so Windows-only code counts too, and every mutant must fail a test.
-A mutant that no test on real hardware can kill is listed by name in `Scripts/unkillable`, and its reason goes in the worker's decision trail.
+`cargo mutants --workspace -- --locked` runs on Windows 11 with Npcap by hand once per milestone, so Windows-only code counts too, and every mutant must fail a test.
+A mutant that no test on real hardware can kill, such as one that replaces `main`'s exit code with its default, is checked by hand and kept with its reason.
 
 ## The benchmark
 
 `cargo run --release -p sniffer-benchmark -- FILE` replays a recording through the engine and prints one table: the floor, the rate of each mode, the most memory each mode holds, the time to its first unit, and the size of `sniffer.exe` beside it.
-`FILE` is a recording the PC made with `sniffer record`, and the modes are `floor`, `parse`, `parse and table` and `whole engine`.
+`FILE` is a recording made with `sniffer record`, and the modes are `floor`, `parse`, `parse and table` and `whole engine`.
 The floor reads the input and does nothing, and it counts the recording's lines; every other mode counts its datagrams.
 `parse` reads every line through Sniffer's own recording reader, `parse and table` also records every datagram in the peer table, and `whole engine` also runs every service the app starts, with the recording in place of Npcap.
-The session model is left out of `whole engine`, because it needs the numbers of a real analyser report, and no report exists for this PC's recording yet.
+The session model is left out of `whole engine`, because it needs the numbers of a real analyser report, and no report of a real recording exists yet.
 The file is read once before the table, so every row starts from the same text and the memory column is that mode's own growth.
 The rate is the units after the first over the time after the start, so the start column carries the setup and the rate carries the throughput.
 A recording holds real peers' addresses, so it stays on the PC and never enters the repository; the benchmark's tests build a recording in memory instead.
 
-Run it once per milestone on the PC, on the same recording file and with nothing else running.
+Run it once per milestone on the same Windows 11 machine, on the same recording file and with nothing else running.
 To compare two commits, build each and run the same command on the same file, because the table always describes the build it runs in.
 A milestone has regressed when a number is worse than the last milestone's by more than the spread of its runs.
 The benchmark waits at most 60 seconds for one step, the load measurement's own deadline, so a stuck replay ends instead of hanging.
