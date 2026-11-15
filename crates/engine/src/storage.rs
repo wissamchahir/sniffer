@@ -1609,7 +1609,9 @@ pub(crate) mod tests {
             storage.read(|stored| stored.saved.is_saved())
         };
         assert!(!is_saved_after(
-            history::SAVE_INTERVAL - Duration::from_nanos(1)
+            history::SAVE_INTERVAL
+                .checked_sub(Duration::from_nanos(1))
+                .unwrap()
         ));
         assert!(is_saved_after(Duration::from_nanos(1)));
         let found = ask(watching.storage_handle(), |reply| {
@@ -1886,6 +1888,7 @@ pub(crate) mod tests {
 
         #[test]
         #[ignore = "runs in a child process that the parent test kills"]
+        #[expect(clippy::print_stdout, reason = "the test reports by printing")]
         fn writes_and_waits_to_be_killed() {
             let folder = std::env::var_os(KILLED_FOLDER).expect("the folder of the parent test");
             let folder = std::path::PathBuf::from(folder);

@@ -134,8 +134,7 @@ impl Locations {
         self.networks
             .as_ref()
             .zip(cidr)
-            .map(|(database, cidr)| database.within(cidr))
-            .unwrap_or_default()
+            .map_or_default(|(database, cidr)| database.within(cidr))
     }
 
     pub(crate) fn network_number(&self, address: impl Into<IpAddr>) -> Option<AsNumber> {

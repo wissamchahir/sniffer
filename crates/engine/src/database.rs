@@ -970,8 +970,7 @@ pub(crate) mod tests {
         let version = unsafe { super::sqlite3_libversion() };
         let version = std::ptr::NonNull::new(version.cast_mut())
             .map(|version| unsafe { CStr::from_ptr(version.as_ptr()) })
-            .map(CStr::to_string_lossy)
-            .unwrap_or_default();
+            .map_or_default(CStr::to_string_lossy);
         let mut numbers = version
             .split('.')
             .filter_map(|part| part.parse::<u64>().ok());

@@ -16,7 +16,7 @@ pub(crate) fn capture_lines(snapshot: &Snapshot, peers: usize) -> Vec<String> {
         Some(Err(problem)) => return vec![wording::npcap_problem(problem)],
         Some(Ok(npcap)) => npcap,
     };
-    let mut lines = vec![wording::npcap(&npcap)];
+    let mut lines = vec![wording::npcap(npcap)];
     match adapter(snapshot) {
         Ok(adapter) => {
             lines.push(wording::adapter(adapter));
@@ -60,8 +60,7 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
             adapter.addresses_text(),
             automatic
                 .filter(|pick| pick.name == adapter.name)
-                .map(|pick| wording::origin(pick.origin).to_owned())
-                .unwrap_or_default(),
+                .map_or_default(|pick| wording::origin(pick.origin).to_owned()),
         ]
     });
     let mut lines = if listed.is_empty() {

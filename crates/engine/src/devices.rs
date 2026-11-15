@@ -70,6 +70,15 @@ impl Devices {
     }
 }
 
+impl<'devices> IntoIterator for &'devices Devices {
+    type Item = &'devices Device;
+    type IntoIter = std::slice::Iter<'devices, Device>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SeenBy {
     pub is_neighbour_table: bool,
@@ -451,7 +460,7 @@ mod tests {
             ..datagram([74, 125, 250, 129], CONSOLE, Some(SONY), Direction::Sent)
         });
         assert_eq!(
-            devices.iter().next().map(|device| device.address),
+            devices.into_iter().next().map(|device| device.address),
             Some(IpAddr::V6(console))
         );
     }

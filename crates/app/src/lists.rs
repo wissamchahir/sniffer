@@ -318,8 +318,7 @@ fn hide(
             let named = approvals
                 .iter()
                 .find(|approval| approval.target == target)
-                .map(|approval| approval.named.as_str())
-                .unwrap_or_default();
+                .map_or_default(|approval| approval.named.as_str());
             Err(CommandFailure::Usage(wording::unconfirmed(
                 named, &networks, &target,
             )))
@@ -328,8 +327,7 @@ fn hide(
             confirmations
                 .iter()
                 .find(|confirmation| confirmation.target == target)
-                .map(|confirmation| confirmation.given)
-                .unwrap_or_default(),
+                .map_or_default(|confirmation| confirmation.given),
         )),
         Err(HideError::Unsaved(problem)) => {
             Err(CommandFailure::Unable(wording::storage_problem(&problem)))

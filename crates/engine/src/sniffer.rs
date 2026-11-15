@@ -614,7 +614,7 @@ impl Sniffer {
             storage: queue(&self.storage),
             lookups: queue(&self.lookups),
             lists: queue(&self.lists),
-            session: self.session.as_ref().map(queue).unwrap_or_default(),
+            session: self.session.as_ref().map_or_default(queue),
         }
     }
 }
@@ -938,7 +938,7 @@ mod tests {
         let looks = AtomicUsize::new(0);
         let step = || match looks.fetch_add(1, Ordering::SeqCst) {
             0 => {
-                clock.advance(patience - Duration::from_nanos(1));
+                clock.advance(patience.checked_sub(Duration::from_nanos(1)).unwrap());
                 false
             }
             1 => sender.send(7).is_err(),

@@ -75,6 +75,7 @@ Each check is one command anyone can run from the repository's root.
 | ---------------- | --------------------------------------------------------------------------- | --------------------------------------------------- |
 | The secret scan  | `git ls-files -z \| xargs -0 betterleaks dir --redact`, with betterleaks 1.10.0 | Before every commit                                 |
 | Formatting       | `cargo fmt --all --check`                                                   | Before a commit that changes Rust or a Cargo file   |
+| TOML formatting  | `tombi format --check --offline`, with tombi 1.11.2                         | Before a commit that changes a TOML file            |
 | Clippy           | The command below, and the same with the machine's own `--target`           | Before a commit that changes Rust or a Cargo file   |
 | The tests        | `cargo test --workspace --locked`                                           | Before a commit that changes Rust or a Cargo file   |
 | The Windows tests | `cargo test --workspace --locked` on Windows 11 with Npcap                 | Before a merge                                      |
@@ -94,6 +95,19 @@ cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc 
 
 The lints themselves are in the repository, so a plain `cargo clippy` and the editor show the same ones.
 The panic rules `unwrap_used`, `expect_used`, `panic`, `indexing_slicing` and `string_slice` are in the `[workspace.lints.clippy]` table of `Cargo.toml`, and `clippy.toml` lets tests use them.
+The leftover rules `dbg_macro`, `todo`, `unimplemented`, `print_stdout`, `print_stderr`, `exit`, `get_unwrap`, `rc_buffer` and `rc_mutex` are there too, so only a binary or a test that reports by printing says so with an `expect` and its reason.
+The rules `allow_attributes_without_reason` and `missing_assert_message` make every `allow` or `expect` say why, and every `assert` outside a test say what failed.
+Clippy's `pedantic` group is on as warnings, and four of its lints are allowed, each for a reason:
+
+| Allowed lint               | Why                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| `missing_errors_doc`       | Sniffer has no doc comments, so each error type says what can fail                                  |
+| `too_many_lines`           | The functions over 100 lines are tables of wording and tests, and splitting a table hides it        |
+| `assert_is_empty`          | The replacement needs a type written out, as in `assert_eq!(output, [] as [u8; 0])`, and reads worse |
+| `duration_suboptimal_units` | A time since the Unix epoch reads best in seconds, as `Duration::from_secs(1_794_000_000)`         |
+
+`clippy.toml` bans the standard library's UDP sends and TCP connects, since Sniffer's lookups go through WinHTTP and the DNS API and its capture only listens.
+Npcap's own send functions can't be banned that way, because Windows loads them by name and they are never Rust items, so a test reads the capture's source for them instead.
 The `unreachable_pub` rule in `[workspace.lints.rust]` makes every `pub` item that no other crate can reach `pub(crate)`.
 
 Cargo itself refuses a dependency that no target uses, through the `[workspace.lints.cargo]` table in `Cargo.toml`, which every crate inherits.

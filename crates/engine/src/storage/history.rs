@@ -1320,7 +1320,7 @@ pub(crate) mod tests {
     fn join_spans(history: &Database, address: IpAddr) -> Vec<(SystemTime, SystemTime, u64, u64)> {
         peer(history, address, at_now())
             .expect("a query")
-            .map(|found| {
+            .map_or_default(|found| {
                 found
                     .joins
                     .iter()
@@ -1334,20 +1334,18 @@ pub(crate) mod tests {
                     })
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     fn spans(history: &Database) -> Vec<(SniffNumber, SystemTime, SystemTime)> {
         peer(history, FRIEND.into(), at_now())
             .expect("a query")
-            .map(|found| {
+            .map_or_default(|found| {
                 found
                     .joins
                     .iter()
                     .map(|join| (join.sniff, join.first, join.last))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     #[test]

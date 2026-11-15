@@ -53,8 +53,8 @@ impl PublicAddress {
 
 #[derive(Clone)]
 pub(crate) struct SpecialBlocks {
-    ipv4: Option<Arc<Vec<SpecialBlock>>>,
-    ipv6: Option<Arc<Vec<SpecialBlock>>>,
+    ipv4: Option<Arc<[SpecialBlock]>>,
+    ipv6: Option<Arc<[SpecialBlock]>>,
 }
 
 impl SpecialBlocks {
@@ -101,14 +101,13 @@ impl SpecialBlocks {
             IpAddr::V4(address) => {
                 !AddressBlock::MULTICAST.has_address(address)
                     && self.ipv4.as_ref().is_some_and(|ipv4| {
-                        reachability(ipv4.as_slice(), IpAddr::V4(address))
-                            == Reachability::Reachable
+                        reachability(ipv4, IpAddr::V4(address)) == Reachability::Reachable
                     })
             }
             IpAddr::V6(address) => {
                 !address.is_multicast()
                     && self.ipv6.as_ref().is_some_and(|ipv6| {
-                        match reachability(ipv6.as_slice(), IpAddr::V6(address)) {
+                        match reachability(ipv6, IpAddr::V6(address)) {
                             Reachability::Reachable => true,
                             Reachability::Unreachable => false,
                             Reachability::ByCarriedAddress => {
@@ -132,12 +131,12 @@ fn reachability(blocks: &[SpecialBlock], address: IpAddr) -> Reachability {
         .map_or(Reachability::Reachable, |special| special.reachability)
 }
 
-fn family_blocks(registry: &str, family: Family) -> Option<Arc<Vec<SpecialBlock>>> {
+fn family_blocks(registry: &str, family: Family) -> Option<Arc<[SpecialBlock]>> {
     let blocks: Vec<SpecialBlock> = parse_registry(registry)?
         .into_iter()
         .filter(|special| Family::of(special.block.first_address()) == family)
         .collect();
-    (!blocks.is_empty()).then(|| Arc::new(blocks))
+    (!blocks.is_empty()).then(|| Arc::from(blocks))
 }
 
 fn carried(address: Ipv6Addr) -> Option<Ipv4Addr> {
@@ -302,8 +301,8 @@ mod tests {
     #[test]
     fn counts_no_address_as_public_when_a_registry_has_no_rows() {
         let registry = SpecialBlocks {
-            ipv4: Some(Arc::new(Vec::new())),
-            ipv6: Some(Arc::new(Vec::new())),
+            ipv4: Some(Arc::from(Vec::new())),
+            ipv6: Some(Arc::from(Vec::new())),
         };
         for address in [
             IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3)),
@@ -559,10 +558,10 @@ mod tests {
         )
         .expect("the IPv6 rows parse");
         let registry = SpecialBlocks {
-            ipv4: Some(Arc::new(
+            ipv4: Some(Arc::from(
                 parse_registry(BUILT_IN_REGISTRY).expect("the IPv4 registry parses"),
             )),
-            ipv6: Some(Arc::new(specials)),
+            ipv6: Some(Arc::from(specials)),
         };
         for (source, address) in [
             (

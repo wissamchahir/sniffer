@@ -49,7 +49,7 @@ pub(crate) fn watching(chosen: DeviceChoice, maker: Option<&str>) -> String {
     }
 }
 
-pub(crate) fn npcap(npcap: &Npcap) -> String {
+pub(crate) fn npcap(npcap: Npcap) -> String {
     match npcap.access {
         CaptureAccess::StandardUser => {
             format!("Npcap {}, captures as a standard user", npcap.version)

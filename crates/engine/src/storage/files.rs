@@ -209,7 +209,7 @@ impl File {
         let name = self.name();
         let mut number = 1;
         let mut kept = format!("{name}.corrupt");
-        while folder.join(&kept).is_file() || self.has_corrupt_sidecar(folder, &kept) {
+        while folder.join(&kept).is_file() || Self::has_corrupt_sidecar(folder, &kept) {
             number += 1;
             kept = format!("{name}.corrupt{number}");
         }
@@ -235,7 +235,7 @@ impl File {
                     _ => continue,
                 },
             };
-            if !folder.join(text).is_file() || self.has_corrupt_sidecar(folder, text) {
+            if !folder.join(text).is_file() || Self::has_corrupt_sidecar(folder, text) {
                 continue;
             }
             if newest.as_ref().is_none_or(|(known, _)| *known < number) {
@@ -245,7 +245,7 @@ impl File {
         newest.map(|(_, text)| text)
     }
 
-    fn has_corrupt_sidecar(self, folder: &Path, kept: &str) -> bool {
+    fn has_corrupt_sidecar(folder: &Path, kept: &str) -> bool {
         folder.join(format!("{kept}{WRITE_AHEAD_LOG}")).is_file()
             || folder.join(format!("{kept}{SHARED_MEMORY}")).is_file()
     }

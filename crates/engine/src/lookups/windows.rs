@@ -1,5 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use sniffer_bindings::as_u16;
 use sniffer_bindings::{DNS_ERROR_RCODE_NAME_ERROR, DNS_INFO_NO_RECORDS};
 use sniffer_bindings::{
     DNS_QUERY_NO_MULTICAST, DNS_QUERY_NO_NETBT, DNS_QUERY_TREAT_AS_FQDN, DNS_QUERY_WIRE_ONLY,
@@ -29,15 +30,15 @@ impl LookupSystem for WindowsLookups {
 
 fn resolve(question: &Question, sink: Sink<DnsReply>) {
     let question_type = match question {
-        Question::Pointer(_) => DNS_TYPE_PTR as u16,
+        Question::Pointer(_) => as_u16::DNS_TYPE_PTR,
         Question::Address {
             family: Family::Ipv4,
             ..
-        } => DNS_TYPE_A as u16,
+        } => as_u16::DNS_TYPE_A,
         Question::Address {
             family: Family::Ipv6,
             ..
-        } => DNS_TYPE_AAAA as u16,
+        } => as_u16::DNS_TYPE_AAAA,
     };
     let options = u64::from(
         (DNS_QUERY_WIRE_ONLY
@@ -121,10 +122,10 @@ mod tests {
     use std::sync::mpsc;
 
     use sniffer_bindings::PSTR;
+    use sniffer_bindings::as_u16;
     use sniffer_bindings::{
         DNS_A_DATA, DNS_AAAA_DATA, DNS_PTR_DATAA, DNS_RECORDA, DNS_RECORDA_0, DNS_RECORDA_1,
-        DNS_SOA_DATAA, DNS_TYPE_A, DNS_TYPE_AAAA, DNS_TYPE_MX, DNS_TYPE_PTR, DNS_TYPE_SOA,
-        DnsCharSetAnsi, DnsCharSetUnicode, DnsSectionAnswer, DnsSectionAuthority,
+        DNS_SOA_DATAA, DnsCharSetAnsi, DnsCharSetUnicode, DnsSectionAnswer, DnsSectionAuthority,
         DnsSectionQuestion, IP4_ADDRESS, IP6_ADDRESS,
     };
 
@@ -145,7 +146,7 @@ mod tests {
 
     fn pointer(flags: DNS_RECORDA_0, name: PSTR, seconds: u32) -> DNS_RECORDA {
         let mut record = DNS_RECORDA {
-            wType: DNS_TYPE_PTR as u16,
+            wType: as_u16::DNS_TYPE_PTR,
             dwTtl: seconds,
             Flags: flags,
             ..DNS_RECORDA::default()
@@ -156,7 +157,7 @@ mod tests {
 
     fn address(address: Ipv4Addr, seconds: u32) -> DNS_RECORDA {
         DNS_RECORDA {
-            wType: DNS_TYPE_A as u16,
+            wType: as_u16::DNS_TYPE_A,
             dwTtl: seconds,
             Flags: flags(DnsSectionAnswer, DnsCharSetAnsi),
             Data: DNS_RECORDA_1 {
@@ -170,7 +171,7 @@ mod tests {
 
     fn ipv6_address(address: Ipv6Addr, seconds: u32) -> DNS_RECORDA {
         DNS_RECORDA {
-            wType: DNS_TYPE_AAAA as u16,
+            wType: as_u16::DNS_TYPE_AAAA,
             dwTtl: seconds,
             Flags: flags(DnsSectionAnswer, DnsCharSetAnsi),
             Data: DNS_RECORDA_1 {
@@ -186,7 +187,7 @@ mod tests {
 
     fn authority(minimum: u32, seconds: u32) -> DNS_RECORDA {
         DNS_RECORDA {
-            wType: DNS_TYPE_SOA as u16,
+            wType: as_u16::DNS_TYPE_SOA,
             dwTtl: seconds,
             Flags: flags(DnsSectionAuthority, DnsCharSetAnsi),
             Data: DNS_RECORDA_1 {
@@ -201,7 +202,7 @@ mod tests {
 
     fn other(section: i32, seconds: u32) -> DNS_RECORDA {
         DNS_RECORDA {
-            wType: DNS_TYPE_MX as u16,
+            wType: as_u16::DNS_TYPE_MX,
             dwTtl: seconds,
             Flags: flags(section, DnsCharSetAnsi),
             ..DNS_RECORDA::default()
@@ -338,14 +339,15 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::print_stdout, reason = "the test reports by printing")]
     fn reads_every_record_of_an_answer_too_large_for_one_datagram_over_the_internet() {
-        use sniffer_bindings::{DNS_PROTOCOL_TCP, DNS_QUERY_WIRE_ONLY, DNS_TYPE_TEXT};
+        use sniffer_bindings::{DNS_PROTOCOL_TCP, DNS_QUERY_WIRE_ONLY};
 
         for name in ["google.com", "microsoft.com"] {
             let (sender, receiver) = mpsc::channel();
             crate::notification::query(
                 name,
-                DNS_TYPE_TEXT as u16,
+                as_u16::DNS_TYPE_TEXT,
                 u64::from(DNS_QUERY_WIRE_ONLY.cast_unsigned()),
                 move |outcome| {
                     let seen = match outcome {
@@ -353,7 +355,7 @@ mod tests {
                             let mut parsed = 0_u32;
                             let mut next: *const DNS_RECORDA = result.queryRecords;
                             while let Some(record) = unsafe { next.as_ref() } {
-                                if record.wType == DNS_TYPE_TEXT as u16 {
+                                if record.wType == as_u16::DNS_TYPE_TEXT {
                                     parsed += 1;
                                 }
                                 next = record.pNext;

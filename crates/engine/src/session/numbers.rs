@@ -500,6 +500,10 @@ Prose the model skips.
         Numbers::read(report).err()
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the tests compare it with the Option the reader returns"
+    )]
     fn unreadable(line: impl Into<String>) -> Option<Refusal> {
         Some(Refusal::Unreadable(Message::new(line)))
     }

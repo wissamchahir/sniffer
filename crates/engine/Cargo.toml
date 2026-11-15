@@ -6,21 +6,21 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
-
 [features]
 fuzzing = []
 test-support = []
 
 [dependencies]
 etherparse = "0.21.0"
-flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["runtime_detection", "zlib-rs"] }
 ipnetwork = "0.21.1"
 maxminddb = { version = "0.33.0", features = ["mmap"] }
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
-[target.'cfg(windows)'.dependencies]
+[target."cfg(windows)".dependencies]
 sniffer-bindings = { path = "../bindings", version = "0.1.0" }
+
+[lints]
+workspace = true

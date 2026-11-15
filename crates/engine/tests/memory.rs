@@ -88,6 +88,7 @@ fn a_snapshot_shares_the_devices_and_copies_them_only_for_a_new_device() {
 
 #[test]
 #[ignore = "a measurement, run by hand on Windows with --ignored --nocapture"]
+#[expect(clippy::print_stdout, reason = "the test reports by printing")]
 fn measures_the_memory_each_peer_holds() {
     let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
     println!("peers  held bytes  bytes per peer  most held while filling  with one snapshot");

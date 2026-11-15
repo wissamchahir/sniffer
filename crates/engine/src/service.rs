@@ -825,8 +825,8 @@ impl<S: Service> Mailbox<S> {
         let sink = self.sink(wrap);
         let errand = self.errand();
         Worker::spawn(name, stack, move |stop| {
-            let _errand = errand;
-            let _here = _errand.on_this_thread();
+            let held = errand;
+            let _here = held.on_this_thread();
             let reply = Reply::new(sink, lost);
             reply.send(work(stop));
         })

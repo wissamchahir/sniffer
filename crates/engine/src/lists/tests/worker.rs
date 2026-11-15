@@ -582,7 +582,7 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
             if let Some(updated) = columns.get_mut(1) {
                 *updated = "1700000000";
             }
-            format!("{}\n", columns.join("\t"))
+            columns.join("\t") + "\n"
         })
         .collect();
     let failures = [

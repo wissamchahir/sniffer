@@ -3,9 +3,8 @@ use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
-use sniffer_bindings::{
-    ADDRESS_FAMILY, AF_INET6, HANDLE, INVALID_HANDLE_VALUE, IPAddr, SOCKADDR_IN6,
-};
+use sniffer_bindings::as_u16;
+use sniffer_bindings::{ADDRESS_FAMILY, HANDLE, INVALID_HANDLE_VALUE, IPAddr, SOCKADDR_IN6};
 use sniffer_bindings::{
     ICMPV6_ECHO_REPLY_LH, IP_SUCCESS, Icmp6CreateFile, Icmp6SendEcho2, IcmpCloseHandle,
     IcmpCreateFile, IcmpSendEcho2Ex,
@@ -108,11 +107,11 @@ fn ping_ipv6(address: Ipv6Addr, timeout: Duration) -> Option<Duration> {
     let request = [0_u8; REQUEST_BYTES];
     let mut reply = Ipv6Reply::default();
     let source = SOCKADDR_IN6 {
-        sin6_family: ADDRESS_FAMILY(AF_INET6 as u16),
+        sin6_family: ADDRESS_FAMILY(as_u16::AF_INET6),
         ..SOCKADDR_IN6::default()
     };
     let mut destination = SOCKADDR_IN6 {
-        sin6_family: ADDRESS_FAMILY(AF_INET6 as u16),
+        sin6_family: ADDRESS_FAMILY(as_u16::AF_INET6),
         ..SOCKADDR_IN6::default()
     };
     destination.sin6_addr.u.Byte = address.octets();

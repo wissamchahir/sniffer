@@ -44,6 +44,10 @@ fn main() -> std::process::ExitCode {
 }
 
 #[cfg(not(windows))]
+#[expect(
+    clippy::print_stderr,
+    reason = "a build that can't run says so before it exits"
+)]
 fn main() -> std::process::ExitCode {
     eprintln!("{}", wording::WINDOWS_ONLY);
     std::process::ExitCode::FAILURE

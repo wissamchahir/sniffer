@@ -502,6 +502,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     #[ignore = "needs SNIFFER_GEOIP_FILE, and SNIFFER_GEOIP_OPEN as walked, loaded or mapped"]
+    #[expect(clippy::print_stdout, reason = "the test reports by printing")]
     fn measures_the_open_of_a_geoip_file() {
         use std::time::Instant;
 

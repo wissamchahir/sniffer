@@ -591,9 +591,9 @@ mod tests {
                 ..view(capture)
             }
         };
-        let watched = watcher.revise(device(None)).revision;
-        assert_ne!(watched, first);
-        assert_ne!(watcher.revise(device(Some("Sony"))).revision, watched);
+        let on_device = watcher.revise(device(None)).revision;
+        assert_ne!(on_device, first);
+        assert_ne!(watcher.revise(device(Some("Sony"))).revision, on_device);
     }
 
     #[test]
