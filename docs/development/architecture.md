@@ -109,7 +109,7 @@ A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/rea
 | `storage`        | `Sniffer::assemble`, `StorageOnly` | Saves labels, lists, notes, hide rules, the adapter choice and history                                      |
 | `lookups`        | `Sniffer::assemble`                | Asks RDAP and reverse DNS about each public peer, and keeps the answers                                     |
 | `lookups-fetch`  | `lookups`                          | Makes the RDAP requests, one at a time                                                                      |
-| `dns-timeout`    | `lookups`, while a query waits     | Cancels each DNS query Windows hasn't answered in 10 seconds, one thread for every waiting query            |
+| `dns-timeout`    | `lookups`, while a query waits     | Cancels each DNS query Windows hasn't answered in 10 seconds, one thread for all waiting queries            |
 | `lists`          | `Sniffer::assemble`                | Loads the lists, refreshes the ones that are due, and answers IP types                                      |
 | `lists-download` | `lists`, once per refresh          | Downloads and checks one list                                                                               |
 | `lists-trial`    | `lists`, once per trial            | Fetches one list once from another address, and keeps nothing                                               |

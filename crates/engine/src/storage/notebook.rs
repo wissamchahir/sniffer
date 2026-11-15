@@ -10,13 +10,13 @@ use crate::recording::LONGEST_LINE;
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 use crate::watching::DeviceChoice;
 
-mod lists;
 mod notes;
+mod peer_lists;
 mod rules;
 mod settings;
 
-pub(crate) use lists::Lists;
 pub(crate) use notes::Notes;
+pub(crate) use peer_lists::PeerLists;
 pub(crate) use settings::Settings;
 
 const LAYOUT_1: &str = "
@@ -145,7 +145,7 @@ pub struct ListName(String);
 
 impl ListName {
     pub fn parse(text: &str) -> Result<Self, EditError> {
-        lists::check_name(text)?;
+        peer_lists::check_name(text)?;
         Ok(Self(text.to_owned()))
     }
 
@@ -210,7 +210,7 @@ impl From<DatabaseError> for EditError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
     Note(notes::Change),
-    List(lists::Change),
+    List(peer_lists::Change),
     AddedRule(Rule),
     ChangedRule(Rule),
     RemovedRule(RuleId),
@@ -221,7 +221,7 @@ pub(crate) enum Change {
 
 pub(crate) struct Loaded {
     pub notes: Notes,
-    pub lists: Lists,
+    pub lists: PeerLists,
     pub rules: RuleBook,
     pub settings: Settings,
     pub skipped: usize,
@@ -234,7 +234,7 @@ pub fn has_words(text: &str) -> bool {
 
 pub(crate) fn load(database: &Database) -> Result<Loaded, DatabaseError> {
     let (notes, notes_skipped) = Notes::load(database)?;
-    let (lists, lists_skipped) = Lists::load(database)?;
+    let (lists, lists_skipped) = PeerLists::load(database)?;
     let (rules, rules_skipped) = rules::load(database)?;
     let (settings, settings_skipped) = Settings::load(database)?;
     Ok(Loaded {
@@ -256,9 +256,9 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
             notes::write_note(database, *peer, text.as_ref().map(NonEmptyText::text))
                 .map(Change::Note)
         }
-        Edit::AddToList { list, peer } => lists::add(database, list, *peer).map(Change::List),
+        Edit::AddToList { list, peer } => peer_lists::add(database, list, *peer).map(Change::List),
         Edit::RemoveFromList { list, peer } => {
-            lists::remove(database, list, *peer).map(Change::List)
+            peer_lists::remove(database, list, *peer).map(Change::List)
         }
         Edit::Choose(choice) => settings::choose(database, choice).map(Change::Chose),
         Edit::ChooseDevice(choice) => {
@@ -369,7 +369,7 @@ fn join(
     if is_on_list(database, list, peer)? {
         counts.keep();
     } else {
-        changes.push(Change::List(lists::add(database, list, peer)?));
+        changes.push(Change::List(peer_lists::add(database, list, peer)?));
         counts.add();
     }
     Ok(())

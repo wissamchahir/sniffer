@@ -19,7 +19,7 @@ use files::File;
 use files::Unopened;
 pub use files::{FileFailure, sweep_parts, write_atomically};
 pub use history::{PeerHistory, SeenCounts, StoredJoin};
-use notebook::{Change, Lists, Notes, Settings};
+use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
     Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListName, NonEmptyText,
     PeerNotes, Stamped, TextKind, has_words,
@@ -34,7 +34,7 @@ pub use service::{Command, Event, Query, StorageService};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
     pub(crate) notes: Notes,
-    pub(crate) lists: Lists,
+    pub(crate) lists: PeerLists,
     pub(crate) rules: RuleBook,
     pub(crate) settings: Settings,
     pub skipped: usize,
