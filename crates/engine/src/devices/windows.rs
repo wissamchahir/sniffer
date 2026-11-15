@@ -1,4 +1,5 @@
 use std::io;
+use std::iter;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr;
 
@@ -68,6 +69,17 @@ fn interfaces(adapter: &CaptureAdapter) -> Result<(Option<u64>, Vec<[u8; 6]>), M
 }
 
 fn addresses() -> Result<Vec<Interface>, Message> {
+    let buffer = adapter_list()?;
+    Ok(listed(&buffer)
+        .map(|adapter| Interface {
+            name: unsafe { PSTR(adapter.AdapterName.cast()).to_string() }.unwrap_or_default(),
+            luid: unsafe { adapter.Luid.Value },
+            hardware: hardware_of(adapter),
+        })
+        .collect())
+}
+
+fn adapter_list() -> Result<Vec<u8>, Message> {
     let flags = (GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER)
         .cast_unsigned();
     let mut size = 0;
@@ -81,30 +93,26 @@ fn addresses() -> Result<Vec<Interface>, Message> {
         .map_err(|_| Message::new("Windows returned an adapter list too large to hold"))?;
     let mut buffer = vec![0_u8; length];
     let mut written = size;
-    let head = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
     let status = unsafe {
         GetAdaptersAddresses(
             AF_UNSPEC.cast_unsigned(),
             flags,
             None,
-            Some(head),
+            Some(buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>()),
             &raw mut written,
         )
     };
     if status != NO_ERROR.cast_unsigned() {
         return Err(win32(status));
     }
-    let mut found = Vec::new();
-    let mut current = head;
-    while let Some(adapter) = unsafe { current.as_ref() } {
-        found.push(Interface {
-            name: unsafe { PSTR(adapter.AdapterName.cast()).to_string() }.unwrap_or_default(),
-            luid: unsafe { adapter.Luid.Value },
-            hardware: hardware_of(adapter),
-        });
-        current = adapter.Next;
-    }
-    Ok(found)
+    Ok(buffer)
+}
+
+fn listed(buffer: &[u8]) -> impl Iterator<Item = &IP_ADAPTER_ADDRESSES_LH> {
+    let head = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+    iter::successors(unsafe { head.as_ref() }, |adapter| unsafe {
+        adapter.Next.cast_const().as_ref()
+    })
 }
 
 fn hardware_of(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Option<[u8; 6]> {
@@ -129,10 +137,9 @@ impl Drop for Table {
 
 fn table(luid: u64) -> Result<Vec<NeighbourRow>, Message> {
     let mut found: *mut MIB_IPNET_TABLE2 = ptr::null_mut();
-    let status = unsafe { GetIpNetTable2(ADDRESS_FAMILY(AF_UNSPEC as u16), &raw mut found) }.0;
-    if status != NO_ERROR && status != ERROR_NOT_FOUND {
-        return Err(win32(status.cast_unsigned()));
-    }
+    neighbour_status(
+        unsafe { GetIpNetTable2(ADDRESS_FAMILY(AF_UNSPEC as u16), &raw mut found) }.0,
+    )?;
     let allocation = Table(found);
     let Some(head) = ptr::NonNull::new(allocation.0) else {
         return Ok(Vec::new());
@@ -161,6 +168,14 @@ fn table(luid: u64) -> Result<Vec<NeighbourRow>, Message> {
         });
     }
     Ok(rows)
+}
+
+fn neighbour_status(status: i32) -> Result<(), Message> {
+    if status == NO_ERROR || status == ERROR_NOT_FOUND {
+        Ok(())
+    } else {
+        Err(win32(status.cast_unsigned()))
+    }
 }
 
 fn ip_address(address: SOCKADDR_INET) -> Option<IpAddr> {
@@ -275,13 +290,16 @@ fn parse_hardware(text: &str) -> Option<[u8; 6]> {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 
-    use sniffer_bindings::E_POINTER;
+    use sniffer_bindings::{E_POINTER, ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND, NO_ERROR};
     use sniffer_bindings::{
         NlnsDelay, NlnsIncomplete, NlnsMaximum, NlnsPermanent, NlnsProbe, NlnsReachable, NlnsStale,
         NlnsUnreachable, SOCKADDR_INET,
     };
 
-    use super::{hotspot_of_profile_error, ip_address, parse_hardware, state_of};
+    use super::{
+        adapter_list, hotspot_of_profile_error, ip_address, listed, neighbour_status,
+        parse_hardware, state_of,
+    };
     use crate::adapter::{choose, internet_address, list};
     use crate::devices::Hotspot;
     use crate::devices::NeighbourState;
@@ -378,5 +396,24 @@ mod tests {
             ),
             "a real error stays unreadable"
         );
+    }
+
+    #[test]
+    fn lists_adapters_without_the_address_lists_it_never_reads() {
+        let buffer = adapter_list().expect("the system lists its adapters");
+        let adapters = listed(&buffer).collect::<Vec<_>>();
+        assert_ne!(adapters.len(), 0, "the system has no adapter");
+        for adapter in adapters {
+            assert!(adapter.FirstAnycastAddress.is_null());
+            assert!(adapter.FirstMulticastAddress.is_null());
+            assert!(adapter.FirstDnsServerAddress.is_null());
+        }
+    }
+
+    #[test]
+    fn reads_an_empty_neighbour_table_as_success_and_any_other_status_as_a_problem() {
+        assert!(neighbour_status(NO_ERROR).is_ok());
+        assert!(neighbour_status(ERROR_NOT_FOUND).is_ok());
+        assert!(neighbour_status(ERROR_INVALID_PARAMETER).is_err());
     }
 }

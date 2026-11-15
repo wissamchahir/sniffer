@@ -435,6 +435,36 @@ mod tests {
     }
 
     #[test]
+    fn counts_no_frames_left_out_until_the_device_table_is_full() {
+        let mut devices = Devices::default();
+        assert_eq!(devices.left_out(), 0);
+        devices.record(datagram(
+            [74, 125, 250, 129],
+            CONSOLE,
+            Some(SONY),
+            Direction::Sent,
+        ));
+        assert_eq!(devices.count(), 1);
+        assert_eq!(devices.left_out(), 0);
+    }
+
+    #[test]
+    fn counts_every_frame_a_full_device_table_leaves_out() {
+        let mut devices = Devices::default();
+        let limit = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits a count");
+        for number in 0..limit + 3 {
+            let [_, second, third, fourth] = number.to_be_bytes();
+            devices.record(datagram(
+                [74, 125, 250, 129],
+                CONSOLE,
+                Some([0x02, 0x00, 0x00, second, third, fourth]),
+                Direction::Sent,
+            ));
+        }
+        assert_eq!(devices.left_out(), 3);
+    }
+
+    #[test]
     fn keys_a_device_by_an_address_of_either_family() {
         let console = "fd00::23".parse::<Ipv6Addr>().expect("an address");
         let mut devices = Devices::default();

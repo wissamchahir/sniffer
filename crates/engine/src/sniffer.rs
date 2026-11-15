@@ -11,9 +11,9 @@ use crate::capturing::{
 };
 use crate::devices::{self, Device, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
+use crate::hiding::{self, HideError, Outcome, Rule, RuleId, Target};
 use crate::http::HttpsAddress;
 use crate::line::{LineService, LineState, Pinger};
-use crate::lists::hiding::{Approved, Rule, RuleId};
 use crate::lists::{Lists, ListsService, ListsSystem, Sources, TrialAnswer};
 use crate::lookups::{self, LookUpAnswer, LookUpRefusal, LookupService, LookupSystem, Lookups};
 use crate::network::Network;
@@ -560,14 +560,16 @@ impl Sniffer {
         }
     }
 
-    pub fn add_rule(&self, approved: Approved) -> Result<RuleId, Problem> {
-        ask(&self.storage, |reply| {
-            StorageCommand::AddRule(approved, reply)
-        })
-    }
-
-    pub fn turn_rule_on(&self, id: RuleId) -> Result<(), Problem> {
-        ask(&self.storage, |reply| StorageCommand::TurnRuleOn(id, reply))
+    pub fn hide(
+        &self,
+        targets: Vec<Target>,
+        confirmations: &[Target],
+    ) -> Result<Vec<Outcome>, HideError> {
+        let locations = self.lists.read(Lists::locations);
+        let approved =
+            hiding::approve(targets, confirmations, &locations).map_err(HideError::Refused)?;
+        ask(&self.storage, |reply| StorageCommand::Hide(approved, reply))
+            .map_err(HideError::Unsaved)
     }
 
     pub fn turn_rule_off(&self, id: RuleId) -> Result<(), Problem> {
@@ -813,9 +815,10 @@ mod tests {
     use crate::datagram::Datagram;
     use crate::devices::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
     use crate::folders::Folders;
+    use crate::hiding::{Outcome, RuleId, Target};
     use crate::http::Exchange;
+    use crate::line::Pinger;
     use crate::lists::Lists;
-    use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::lists::tests::Computer;
     use crate::lookups::Command as LookupCommand;
@@ -828,7 +831,8 @@ mod tests {
     use crate::service::{Cause, Changes, StartError, StartFailure, Step, Stopped, Waited, start};
     use crate::session::{EveryAddressUnlisted, Numbers};
     use crate::special::Registry;
-    use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, ask};
+    use crate::storage::tests::refuse_joins;
+    use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, ask};
     use crate::test_support::Scratch;
     use crate::test_support::{GOOGLE, Opening, TestCapture, TestEngine};
     use crate::test_support::{PATIENCE, settle_within, until};
@@ -1297,6 +1301,20 @@ mod tests {
     }
 
     #[test]
+    fn sightings_of_names_the_addresses_it_is_given_without_the_capture() {
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .build()
+            .expect("the services start");
+        let sightings = sniffer.sightings_of(&[IpAddr::V4(GOOGLE)]);
+        assert_eq!(sightings.rows.len(), 1);
+        assert_eq!(sightings.rows[0].address, GOOGLE);
+        assert!(sightings.rows[0].traffic.is_none());
+        assert!(sightings.devices.is_empty());
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
     fn reads_a_saved_device_choice_and_sends_a_new_one_to_the_capture() {
         let scratch = Scratch::new();
         let saved = DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]);
@@ -1449,13 +1467,10 @@ mod tests {
         assert!(row.label.is_none());
         assert!(row.session.is_none());
         assert_eq!(row.traffic.map(|traffic| traffic.sent.packets), Some(1));
-        let added = ask(&sniffer.storage, |reply| {
-            StorageCommand::AddRule(
-                crate::test_support::approved(Target::Address(player)),
-                reply,
-            )
-        });
-        assert_eq!(added, Ok(RuleId(1)));
+        assert_eq!(
+            sniffer.hide(vec![Target::Address(player)], &[]),
+            Ok(vec![Outcome::Added(RuleId(1))])
+        );
         let sightings = sniffer.sightings();
         assert_eq!(
             sightings
@@ -1529,6 +1544,70 @@ mod tests {
         let again = StorageOnly::open(Ok(folders)).expect("the storage starts again");
         assert_eq!(label(&again), Some("Friend".to_owned()));
         assert!(again.stop().is_ok());
+    }
+
+    struct HeldPinger {
+        started: mpsc::Sender<()>,
+        gate: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Pinger for HeldPinger {
+        fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
+            let _ = self.started.send(());
+            let _ = self
+                .gate
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv();
+            None
+        }
+    }
+
+    #[test]
+    fn a_stop_names_a_service_thread_still_running_at_its_deadline() {
+        let (started, is_started) = mpsc::channel();
+        let (gate, is_open) = mpsc::channel();
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .pinging(HeldPinger {
+                started,
+                gate: Mutex::new(is_open),
+            })
+            .build()
+            .expect("the services start");
+        assert!(sniffer.capture.has_sent(Command::start()));
+        is_started
+            .recv_timeout(PATIENCE)
+            .expect("the line pings once the capture starts");
+        assert_eq!(
+            sniffer.stop_within(STATISTICS_INTERVAL),
+            Err(StopError::StillRunning("line".to_owned()))
+        );
+        drop(gate);
+    }
+
+    #[test]
+    fn a_storage_only_stop_says_when_the_last_save_failed() {
+        let scratch = Scratch::new();
+        refuse_joins(&scratch.folders());
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .keeping(&scratch)
+            .build()
+            .expect("the services start");
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, PATIENCE, || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 1)
+        }));
+        let Sniffer {
+            capture, storage, ..
+        } = sniffer;
+        assert_eq!(capture.finish(), Ok(()));
+        assert!(matches!(
+            StorageOnly { storage }.stop(),
+            Err(StopError::Save(Problem::Failed(_)))
+        ));
     }
 
     #[test]

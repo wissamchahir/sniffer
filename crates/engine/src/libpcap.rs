@@ -1090,6 +1090,25 @@ mod bindings {
             assert_eq!(capture_with(functions).get_datalink(), Linktype(12));
         }
 
+        static CLOSED: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "C" fn close_counted(handle: *mut c_void) {
+            CLOSED.fetch_add(handle.addr(), Ordering::Relaxed);
+        }
+
+        #[test]
+        fn closes_the_handle_of_a_dropped_capture_once_and_nothing_without_one() {
+            let mut functions = *exported_functions();
+            functions.close = close_counted;
+            CLOSED.store(0, Ordering::Relaxed);
+            drop(capture_with(functions));
+            assert_eq!(CLOSED.load(Ordering::Relaxed), 0);
+            let mut capture = capture_with(functions);
+            capture.handle = ptr::without_provenance_mut(0x5EED);
+            drop(capture);
+            assert_eq!(CLOSED.load(Ordering::Relaxed), 0x5EED);
+        }
+
         #[test]
         fn refuses_a_string_with_a_nul_byte() {
             let mut capture = capture_with(*exported_functions());

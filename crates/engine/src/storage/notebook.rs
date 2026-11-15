@@ -4,7 +4,7 @@ use std::net::IpAddr;
 
 use crate::adapter::Choice;
 use crate::database::{Database, DatabaseError, Row, Value};
-use crate::lists::hiding::{Rule, RuleId};
+use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
 use crate::message::Message;
 use crate::recording::LONGEST_LINE;
 use crate::storage::notebook_file::{ImportReport, NotebookFile};
@@ -17,9 +17,6 @@ mod settings;
 
 pub(crate) use lists::Lists;
 pub(crate) use notes::Notes;
-pub(crate) use rules::Change as RuleChange;
-pub(crate) use rules::Rules;
-pub use rules::{RuleKey, RuleKind};
 pub(crate) use settings::Settings;
 
 const LAYOUT_1: &str = "
@@ -210,7 +207,7 @@ pub(crate) enum Change {
 pub(crate) struct Loaded {
     pub notes: Notes,
     pub lists: Lists,
-    pub rules: Rules,
+    pub rules: RuleBook,
     pub settings: Settings,
     pub skipped: usize,
 }
@@ -223,7 +220,7 @@ pub fn has_words(text: &str) -> bool {
 pub(crate) fn load(database: &Database) -> Result<Loaded, DatabaseError> {
     let (notes, notes_skipped) = Notes::load(database)?;
     let (lists, lists_skipped) = Lists::load(database)?;
-    let (rules, rules_skipped) = Rules::load(database)?;
+    let (rules, rules_skipped) = rules::load(database)?;
     let (settings, settings_skipped) = Settings::load(database)?;
     Ok(Loaded {
         notes,
@@ -362,8 +359,34 @@ pub(crate) fn checked(
     }
 }
 
-pub(crate) fn add_rule(database: &Database, key: &RuleKey) -> Result<Rule, EditError> {
-    rules::add(database, key)
+pub(crate) struct Hidden {
+    pub(crate) outcomes: Vec<Outcome>,
+    pub(crate) changes: Vec<Change>,
+}
+
+pub(crate) fn hide(database: &Database, steps: Vec<Step>) -> Result<Hidden, EditError> {
+    database.transaction(|database| {
+        let mut hidden = Hidden {
+            outcomes: Vec::with_capacity(steps.len()),
+            changes: Vec::with_capacity(steps.len()),
+        };
+        for step in steps {
+            let (outcome, change) = match step {
+                Step::Keep(id) => (Outcome::AlreadyOn(id), None),
+                Step::TurnOn(id) => {
+                    let rule = rules::change(database, id, true)?;
+                    (Outcome::TurnedOn(rule.id), Some(Change::ChangedRule(rule)))
+                }
+                Step::Add(target) => {
+                    let rule = rules::add(database, &target)?;
+                    (Outcome::Added(rule.id), Some(Change::AddedRule(rule)))
+                }
+            };
+            hidden.outcomes.push(outcome);
+            hidden.changes.extend(change);
+        }
+        Ok(hidden)
+    })
 }
 
 pub(crate) fn change_rule(database: &Database, id: RuleId, is_on: bool) -> Result<Rule, EditError> {
@@ -412,14 +435,14 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::{
-        Edit, EditError, Loaded, NonEmptyText, PeerNotes, RuleKey, RuleKind, Stamped, add_rule,
-        apply, change_rule, load, remove_rule,
+        Edit, EditError, Loaded, NonEmptyText, PeerNotes, Stamped, apply, change_rule, hide, load,
+        remove_rule,
     };
     use crate::adapter::{AdapterId, Choice};
     use crate::block::AddressBlock;
     use crate::database::{Database, Value};
+    use crate::hiding::{Outcome, RuleId, RuleKind, Step, Target};
     use crate::line::DEFAULT_TARGET;
-    use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::IpType;
     use crate::location::AsNumber;
     use crate::message::Message;
@@ -439,8 +462,18 @@ mod tests {
         load(database).expect("it reads back")
     }
 
-    fn key(kind: RuleKind, pattern: &str) -> RuleKey {
-        RuleKey::parse(kind, pattern).expect("a rule").0
+    fn add_rule(database: &Database, target: &Target) -> Result<RuleId, EditError> {
+        match hide(database, vec![Step::Add(target.clone())])?
+            .outcomes
+            .as_slice()
+        {
+            [Outcome::Added(id)] => Ok(*id),
+            outcomes => panic!("one rule is added, not {outcomes:?}"),
+        }
+    }
+
+    fn key(kind: RuleKind, pattern: &str) -> Target {
+        Target::parse(kind, pattern).expect("a rule")
     }
 
     fn notes(loaded: &Loaded, peer: IpAddr) -> PeerNotes {
@@ -497,7 +530,7 @@ mod tests {
         }
         add_rule(&database, &key(RuleKind::Network, "AS13335")).expect("a network rule");
         let hosting = add_rule(&database, &key(RuleKind::Type, "Hosting")).expect("a hosting rule");
-        change_rule(&database, hosting.id, false).expect("a switched off rule");
+        change_rule(&database, hosting, false).expect("a switched off rule");
         drop(database);
         let loaded = opened(&File::Notebook.open(scratch.path()).expect("it reopens"));
         assert_eq!(
@@ -635,9 +668,9 @@ mod tests {
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         let address = key(RuleKind::Address, "203.0.113.7");
         let saved = add_rule(&database, &address).expect("a saved rule");
-        assert_eq!(saved.id, RuleId(1));
+        assert_eq!(saved, RuleId(1));
         assert_eq!(add_rule(&database, &address), Err(EditError::DuplicateRule));
-        let quiet = change_rule(&database, saved.id, false).expect("a switched rule");
+        let quiet = change_rule(&database, saved, false).expect("a switched rule");
         assert!(!quiet.is_on);
         assert_eq!(
             kept(&opened(&database)),
@@ -655,7 +688,7 @@ mod tests {
             remove_rule(&database, RuleId(9)),
             Err(EditError::NoSuchRule)
         );
-        assert_eq!(remove_rule(&database, saved.id), Ok(saved.id));
+        assert_eq!(remove_rule(&database, saved), Ok(saved));
         assert_eq!(opened(&database).rules.rules(), []);
         assert_eq!(
             edit(

@@ -6,7 +6,7 @@ use std::io::Write;
 use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::lists::hiding::Rule;
+use sniffer_engine::hiding::Rule;
 use sniffer_engine::sniffer::{Sniffer, StorageOnly};
 use sniffer_engine::storage::{
     AddressList, Edit, ImportFailure, LONGEST_FILE, NonEmptyText, NotebookFile, PeerHistory, Query,
@@ -451,7 +451,7 @@ mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::folders::Folders;
-    use sniffer_engine::lists::hiding::RuleId;
+    use sniffer_engine::hiding::RuleId;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
     use sniffer_engine::storage::{
@@ -712,6 +712,34 @@ mod tests {
             "{}",
             existing.errors
         );
+    }
+
+    #[test]
+    fn exports_a_notebook_exactly_as_long_as_the_longest_file() {
+        let notebook = |lengths: &[usize]| NotebookFile {
+            notes: lengths
+                .iter()
+                .zip(0..)
+                .map(|(length, number): (&usize, u32)| {
+                    (
+                        IpAddr::V4(Ipv4Addr::from(0x0B00_0000 + number)),
+                        "a".repeat(*length),
+                    )
+                })
+                .collect(),
+            ..NotebookFile::default()
+        };
+        let mut lengths = vec![LONGEST_NOTE; 4_097];
+        let mut excess = notebook(&lengths).write().len() - LONGEST_FILE;
+        for length in &mut lengths {
+            let cut = excess.min(LONGEST_NOTE - 1);
+            *length -= cut;
+            excess -= cut;
+        }
+        assert_eq!(excess, 0);
+        let exact = notebook(&lengths);
+        let text = export_text("notebook.json", &exact).expect("a file of the longest length");
+        assert_eq!(text.len(), LONGEST_FILE);
     }
 
     #[test]
@@ -1048,6 +1076,17 @@ mod tests {
         let empty = empty.to_str().expect("a text path");
         assert_eq!(
             said(&run(&scratch, &["list", "--add", " ", "--from", empty])),
+            (1, "", "A list needs a name.\n")
+        );
+    }
+
+    #[test]
+    fn refuses_a_list_name_before_it_reads_the_file() {
+        let scratch = Scratch::new();
+        let missing = scratch.path().join("missing.txt");
+        let missing = missing.to_str().expect("a text path");
+        assert_eq!(
+            said(&run(&scratch, &["list", "--add", " ", "--from", missing])),
             (1, "", "A list needs a name.\n")
         );
     }

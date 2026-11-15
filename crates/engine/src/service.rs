@@ -390,7 +390,7 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                 }
                 break;
             }
-            if let Ok(command) = inbox.commands.try_recv() {
+            if let Some(command) = next_command(inbox, lifecycle) {
                 service.command(command, clock.now());
                 continue;
             }
@@ -415,7 +415,7 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                     }
                     Letter::Ring => {}
                 }
-                while let Ok(command) = inbox.commands.try_recv() {
+                while let Some(command) = next_command(inbox, lifecycle) {
                     service.command(command, clock.now());
                 }
                 let at = Instant::now();
@@ -441,6 +441,13 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
     if let Some(cause) = cause {
         lifecycle.die(cause);
     }
+}
+
+fn next_command<S: Service>(inbox: &Inbox<S>, lifecycle: &Lifecycle) -> Option<S::Command> {
+    if lifecycle.is_stopping() {
+        return None;
+    }
+    inbox.commands.try_recv().ok()
 }
 
 pub(crate) fn cause_of(payload: &(dyn Any + Send)) -> Cause {
@@ -945,16 +952,17 @@ fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::Cell;
+    use std::iter;
     use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
-    use std::sync::{Arc, RwLock};
+    use std::sync::{Arc, Mutex, PoisonError, RwLock};
     use std::thread;
     use std::time::{Duration, Instant};
 
     use super::{
-        Cause, Changes, DATAGRAM_CEILING, Doorbell, FinishError, Lifecycle, MAILBOX_CEILING,
-        Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink, StartError, StartFailure,
-        Stopped, View, Worker, cause_of, start, start_on,
+        Cause, Changes, DATAGRAM_CEILING, Doorbell, FinishError, Handle, Lifecycle,
+        MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink,
+        StartError, StartFailure, Stopped, View, Worker, cause_of, start, start_on,
     };
     use crate::message::Message;
     use crate::test_support::{settle, settle_within, until};
@@ -1370,7 +1378,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_flood_with_no_due_time_wakes_before_its_last_event() {
+    fn a_flood_wakes_each_interval_before_its_last_event() {
         let changes = Changes::default();
         let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Flood>| {
             let sink = mailbox.sink(|_event: ()| ());
@@ -1393,13 +1401,76 @@ pub(crate) mod tests {
             }
         ));
         let log = handle.read(Clone::clone);
-        let first_wake = log.iter().position(|word| *word == "wake");
+        let last_event = log.iter().rposition(|word| *word == "event");
+        let wakes_before = last_event.map_or(0, |last| {
+            log.iter().take(last).filter(|word| *word == "wake").count()
+        });
+        assert!(
+            wakes_before >= 2,
+            "{wakes_before} wakes before the last event at {last_event:?}"
+        );
+    }
+
+    struct Timed {
+        log: Publisher<Vec<String>>,
+        alarm: Option<Instant>,
+    }
+
+    impl Service for Timed {
+        type Command = ();
+        type Event = ();
+        type State = Vec<String>;
+
+        const THREAD: &str = "timed";
+
+        fn begin(&mut self, now: Moment) {
+            self.alarm = now.instant.checked_add(Duration::from_millis(50));
+        }
+
+        fn command(&mut self, (): (), _now: Moment) {}
+
+        fn event(&mut self, (): (), _now: Moment) {
+            thread::sleep(Duration::from_millis(1));
+            self.log.update(|log| log.push("event".to_owned()));
+        }
+
+        fn due(&self, _now: Moment) -> Option<Instant> {
+            self.alarm
+        }
+
+        fn wake(&mut self, _now: Moment) {
+            self.alarm = None;
+            self.log.update(|log| log.push("wake".to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_time_that_comes_during_a_flood_wakes_before_its_last_event() {
+        let changes = Changes::default();
+        let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Timed>| {
+            let sink = mailbox.sink(|_event: ()| ());
+            for _ in 0..1_000 {
+                assert!(sink.has_delivered(()));
+            }
+            Timed { log, alarm: None }
+        })
+        .expect("it starts");
+        assert!(settle_within(
+            &changes,
+            &handle.view(),
+            PATIENCE * 4,
+            |log| {
+                log.iter().filter(|word| *word == "event").count() == 1_000
+                    && log.iter().any(|word| *word == "wake")
+            }
+        ));
+        let log = handle.read(Clone::clone);
+        let wake = log.iter().position(|word| *word == "wake");
         let last_event = log.iter().rposition(|word| *word == "event");
         assert!(
-            first_wake
-                .zip(last_event)
+            wake.zip(last_event)
                 .is_some_and(|(wake, event)| wake < event),
-            "wake at {first_wake:?}, last event at {last_event:?}"
+            "wake at {wake:?}, last event at {last_event:?}"
         );
     }
 
@@ -1495,32 +1566,51 @@ pub(crate) mod tests {
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
     }
 
-    #[test]
-    fn stops_at_once_however_many_commands_wait() {
+    fn heard_after_a_stop(
+        first: impl FnOnce(&Handle<Gated>, &Sink<u32>) -> bool,
+    ) -> (Vec<u32>, Option<Cause>) {
         let changes = Changes::default();
         let (started, starts) = mpsc::channel();
         let (opener, gate) = mpsc::channel();
         let (heard, numbers) = mpsc::channel();
-        let handle = start((), &changes, move |_, _| Gated {
-            started,
-            gate,
-            heard,
+        let (sinks, sink) = mpsc::channel();
+        let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
+            let _ = sinks.send(mailbox.sink(|number: u32| number));
+            Gated {
+                started,
+                gate,
+                heard,
+            }
         })
         .expect("it starts");
-        let commands = handle.commands();
-        assert!(commands.has_sent(1));
+        let sink = sink.recv().expect("a sink");
+        assert!(first(&handle, &sink));
         assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
         for number in 2..=50 {
-            assert!(commands.has_sent(number));
+            assert!(handle.has_sent(number));
         }
-        let (stopped, stopping) = mpsc::channel();
-        thread::spawn(move || stopped.send(handle.stop().is_ok()));
-        let deadline = Instant::now() + PATIENCE;
-        while commands.has_sent(0) && Instant::now() < deadline {}
+        let view = handle.view();
+        drop(handle);
         assert!(opener.send(()).is_ok());
         drop(opener);
-        assert_eq!(stopping.recv_timeout(PATIENCE), Ok(true));
-        assert_eq!(numbers.try_iter().take(2).collect::<Vec<_>>(), [1]);
+        let heard = iter::from_fn(|| numbers.recv_timeout(PATIENCE).ok()).collect();
+        (heard, view.died())
+    }
+
+    #[test]
+    fn stops_at_once_however_many_commands_wait() {
+        assert_eq!(
+            heard_after_a_stop(|handle, _| handle.has_sent(1)),
+            (vec![1], None)
+        );
+    }
+
+    #[test]
+    fn stops_at_once_however_many_commands_wait_behind_a_letter() {
+        assert_eq!(
+            heard_after_a_stop(|_, sink| sink.has_delivered(1)),
+            (vec![1], None)
+        );
     }
 
     #[test]
@@ -2199,6 +2289,63 @@ pub(crate) mod tests {
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(3));
         assert!(until(&changes, PATIENCE, || handle.backlog() == 0));
+    }
+
+    #[test]
+    fn a_letter_that_weighs_the_whole_ceiling_is_delivered_to_an_empty_queue() {
+        let changes = Changes::default();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Plain>| {
+            let _ = sinks.send(mailbox.sink_weighing(
+                |word: String| word,
+                |_| false,
+                |_| DATAGRAM_CEILING,
+            ));
+            Plain { log, mailbox }
+        })
+        .expect("it starts");
+        let weighed = sink.recv().expect("a sink");
+        assert!(weighed.has_delivered("heavy".to_owned()));
+        assert!(settle(&changes, &handle.view(), |log| log == &["heavy"]));
+        assert_eq!(handle.left_behind(), 0);
+    }
+
+    #[test]
+    fn finish_hears_a_letter_a_sink_was_still_delivering() {
+        let changes = Changes::default();
+        let (sinks, sink) = mpsc::channel();
+        let (entered, inside) = mpsc::channel();
+        let (opener, gate) = mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
+        let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Plain>| {
+            let _ = sinks.send(mailbox.sink_weighing(
+                |word: String| word,
+                move |_| {
+                    let _ = entered.send(());
+                    let _ = gate
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv_timeout(PATIENCE);
+                    true
+                },
+                |_| 1,
+            ));
+            Plain { log, mailbox }
+        })
+        .expect("it starts");
+        let sink = sink.recv().expect("a sink");
+        let delivery = thread::spawn(move || sink.has_delivered("late".to_owned()));
+        assert_eq!(inside.recv_timeout(PATIENCE), Ok(()));
+        let view = handle.view();
+        let finisher = thread::spawn(move || handle.finish());
+        assert!(
+            !has_ended(&changes, &view, Duration::from_millis(200)),
+            "the service ended with a letter still on its way"
+        );
+        assert!(opener.send(()).is_ok());
+        assert_eq!(finisher.join().ok(), Some(Ok(())));
+        assert_eq!(delivery.join().ok(), Some(true));
+        assert_eq!(view.read(Clone::clone), ["late"]);
     }
 
     #[test]

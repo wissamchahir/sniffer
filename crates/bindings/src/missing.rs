@@ -51,3 +51,35 @@ impl From<SocketAddrV6> for SOCKADDR_INET {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+
+    use crate::{AF_INET, AF_INET6, SOCKADDR_INET};
+
+    #[test]
+    fn writes_an_ipv4_socket_address_in_network_order() {
+        let address =
+            SOCKADDR_INET::from(SocketAddrV4::new(Ipv4Addr::new(192, 168, 137, 23), 3074));
+        let ipv4 = unsafe { address.Ipv4 };
+        assert_eq!(i32::from(ipv4.sin_family.0), AF_INET);
+        assert_eq!(ipv4.sin_port.to_ne_bytes(), 3074_u16.to_be_bytes());
+        assert_eq!(
+            unsafe { ipv4.sin_addr.S_un.S_addr }.to_ne_bytes(),
+            [192, 168, 137, 23]
+        );
+    }
+
+    #[test]
+    fn writes_an_ipv6_socket_address_in_network_order() {
+        let ip = "fd00::23".parse::<Ipv6Addr>().expect("an address");
+        let address = SOCKADDR_INET::from(SocketAddrV6::new(ip, 3074, 5, 9));
+        let ipv6 = unsafe { address.Ipv6 };
+        assert_eq!(i32::from(ipv6.sin6_family.0), AF_INET6);
+        assert_eq!(ipv6.sin6_port.to_ne_bytes(), 3074_u16.to_be_bytes());
+        assert_eq!(ipv6.sin6_flowinfo.to_ne_bytes(), 5_u32.to_be_bytes());
+        assert_eq!(unsafe { ipv6.sin6_addr.u.Byte }, ip.octets());
+        assert_eq!(unsafe { ipv6.Anonymous.sin6_scope_id }, 9);
+    }
+}

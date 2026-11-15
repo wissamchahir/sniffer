@@ -5,13 +5,12 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::hiding::{HideError, Refusal, RuleKind, Target};
 use sniffer_engine::http::HttpsAddress;
-use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
 use sniffer_engine::lists::{Lists, Trial, TrialAnswer};
 use sniffer_engine::location::Locations;
 use sniffer_engine::service::{Stopped, Waited};
 use sniffer_engine::sniffer::Sniffer;
-use sniffer_engine::storage::{RuleKey, RuleKind};
 
 use crate::capture::{await_started, stopped};
 use crate::command::{
@@ -194,14 +193,14 @@ fn capture_types(
     let options = options(arguments, &names)?;
     let longest = seconds(&options)?
         .ok_or_else(|| CommandFailure::Usage(format!("{FOR_FLAG} is needed, in seconds.")))?;
-    let confirmed = confirmed(&options);
-    let approvals = approvals(&options, &confirmed)?;
+    let approvals = approvals(&options)?;
+    let confirmations = confirmations(&options)?;
     let choice = adapter_choice(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
         crate::storage::rules(sniffer)?;
         wait_loaded(sniffer, host)?;
         let locations = sniffer.lists(Lists::locations);
-        approve(sniffer, approvals, confirmed, &locations)?;
+        hide(sniffer, &approvals, &confirmations)?;
         let frame = collect(sniffer, &choice, longest, host)?;
         report(sniffer, &frame, &locations, output, host)?;
         if frame.snapshot.state.is_over() {
@@ -227,7 +226,7 @@ fn unhide(
             "{kind} is no kind of rule: address, block, network, organization or type."
         ))
     })?;
-    let (key, target) = RuleKey::parse(kind, given).ok_or_else(|| {
+    let target = Target::parse(kind, given).ok_or_else(|| {
         CommandFailure::Usage(format!(
             "unhide {} takes {}, not {given}.",
             kind.name(),
@@ -239,23 +238,27 @@ fn unhide(
             .iter()
             .find(|rule| rule.target == target)
             .map(|rule| rule.id)
-            .ok_or_else(|| CommandFailure::Unable(format!("No kept hide rule hides {key}.")))?;
+            .ok_or_else(|| CommandFailure::Unable(format!("No kept hide rule hides {target}.")))?;
         sniffer
             .remove_rule(id)
             .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        let text = render::unhidden(&key);
+        let text = render::unhidden(&target);
         writeln!(output, "{text}").map_err(|error| unwritable(&error))
     })
 }
 
 struct Approval {
     named: String,
-    key: RuleKey,
     target: Target,
 }
 
-fn approvals(options: &Options<'_>, confirmed: &[&str]) -> Result<Vec<Approval>, CommandFailure> {
-    let approvals: Vec<Approval> = options
+struct Confirmation<'given> {
+    given: &'given str,
+    target: Target,
+}
+
+fn approvals(options: &Options<'_>) -> Result<Vec<Approval>, CommandFailure> {
+    options
         .iter()
         .filter_map(|(name, given)| RuleKind::of_option(name).map(|kind| (kind, given)))
         .map(|(kind, given)| {
@@ -266,24 +269,32 @@ fn approvals(options: &Options<'_>, confirmed: &[&str]) -> Result<Vec<Approval>,
                     kind.expects()
                 ))
             };
-            let (key, target) = RuleKey::parse(kind, given).ok_or_else(refused)?;
+            let target = Target::parse(kind, given).ok_or_else(refused)?;
             Ok(Approval {
                 named: format!("{} {given}", kind.option()),
-                key,
                 target,
             })
         })
-        .collect::<Result<_, CommandFailure>>()?;
-    match confirmed.iter().find(|rule| {
-        !approvals
-            .iter()
-            .any(|approval| RuleKey::from_entry(rule).as_ref() == Some(&approval.key))
-    }) {
-        Some(stray) => Err(CommandFailure::Usage(format!(
-            "{CONFIRM_FLAG} {stray} confirms no rule that warns."
-        ))),
-        None => Ok(approvals),
-    }
+        .collect()
+}
+
+fn confirmations<'given>(
+    options: &Options<'given>,
+) -> Result<Vec<Confirmation<'given>>, CommandFailure> {
+    confirmed(options)
+        .into_iter()
+        .map(|given| {
+            Target::from_entry(given)
+                .map(|target| Confirmation { given, target })
+                .ok_or_else(|| stray(given))
+        })
+        .collect()
+}
+
+fn stray(given: &str) -> CommandFailure {
+    CommandFailure::Usage(format!(
+        "{CONFIRM_FLAG} {given} confirms no rule that warns."
+    ))
 }
 
 fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
@@ -306,73 +317,52 @@ fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
     confirmations
 }
 
-fn approve(
+fn hide(
     sniffer: &Sniffer,
-    approvals: Vec<Approval>,
-    confirmed: Vec<&str>,
-    locations: &Locations,
+    approvals: &[Approval],
+    confirmations: &[Confirmation<'_>],
 ) -> Result<(), CommandFailure> {
-    let mut confirmed = confirmed;
-    let mut accepted = Vec::new();
-    for approval in approvals {
-        let approved = match RuleBook::propose(approval.target.clone(), locations) {
-            Proposal::Clear(approved) => approved,
-            Proposal::Warn(warned)
-                if confirmed.iter().any(|confirmed| {
-                    RuleKey::from_entry(confirmed).as_ref() == Some(&approval.key)
-                }) =>
-            {
-                confirmed.retain(|confirmed| {
-                    RuleKey::from_entry(confirmed).as_ref() != Some(&approval.key)
-                });
-                warned.confirm()
-            }
-            Proposal::Warn(warned) => {
-                let networks: Vec<String> = warned
-                    .networks
-                    .iter()
-                    .map(|company_network| {
-                        format!(
-                            "{} {}",
-                            company_network.company,
-                            wording::as_number(company_network.network)
-                        )
-                    })
-                    .collect();
-                return Err(CommandFailure::Usage(format!(
-                    "{} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {} to --confirm.",
-                    approval.named,
-                    networks.join(", "),
-                    approval.key.entry()
-                )));
-            }
-        };
-        accepted.push((approval, approved));
-    }
-    match confirmed.first() {
-        Some(stray) => Err(CommandFailure::Usage(format!(
-            "{CONFIRM_FLAG} {stray} confirms no rule that warns."
-        ))),
-        None => {
-            for (approval, approved) in accepted {
-                match crate::storage::rules(sniffer)?
-                    .iter()
-                    .find(|kept| kept.target == approval.target)
-                {
-                    Some(kept) if kept.is_on => {}
-                    Some(kept) => {
-                        sniffer.turn_rule_on(kept.id).map_err(|problem| {
-                            CommandFailure::Unable(wording::storage_problem(&problem))
-                        })?;
-                    }
-                    None => {
-                        sniffer.add_rule(approved).map_err(|problem| {
-                            CommandFailure::Unable(wording::storage_problem(&problem))
-                        })?;
-                    }
-                }
-            }
-            Ok(())
+    let targets = approvals
+        .iter()
+        .map(|approval| approval.target.clone())
+        .collect();
+    let confirmed: Vec<Target> = confirmations
+        .iter()
+        .map(|confirmation| confirmation.target.clone())
+        .collect();
+    match sniffer.hide(targets, &confirmed) {
+        Ok(_) => Ok(()),
+        Err(HideError::Refused(Refusal::Unconfirmed { target, networks })) => {
+            let named = approvals
+                .iter()
+                .find(|approval| approval.target == target)
+                .map(|approval| approval.named.as_str())
+                .unwrap_or_default();
+            let networks: Vec<String> = networks
+                .iter()
+                .map(|company_network| {
+                    format!(
+                        "{} {}",
+                        company_network.company,
+                        wording::as_number(company_network.network)
+                    )
+                })
+                .collect();
+            Err(CommandFailure::Usage(format!(
+                "{named} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {} to --confirm.",
+                networks.join(", "),
+                target.entry()
+            )))
+        }
+        Err(HideError::Refused(Refusal::Stray(target))) => Err(stray(
+            confirmations
+                .iter()
+                .find(|confirmation| confirmation.target == target)
+                .map(|confirmation| confirmation.given)
+                .unwrap_or_default(),
+        )),
+        Err(HideError::Unsaved(problem)) => {
+            Err(CommandFailure::Unable(wording::storage_problem(&problem)))
         }
     }
 }
@@ -430,8 +420,8 @@ pub(crate) mod tests {
     use proptest::test_runner::RngSeed;
 
     use sniffer_engine::block::AddressBlock;
+    use sniffer_engine::hiding::{RuleKind, Target};
     use sniffer_engine::http::{Exchange, HttpsAddress};
-    use sniffer_engine::lists::hiding::Target;
     use sniffer_engine::lists::ip_types::IpType;
     use sniffer_engine::lists::{ListsSystem, SHA_256_BYTES};
     use sniffer_engine::location::AsNumber;
@@ -440,7 +430,7 @@ pub(crate) mod tests {
     use sniffer_engine::network::Network;
     use sniffer_engine::service::{Cause, Sink};
     use sniffer_engine::sniffer::{Parts, Sniffer};
-    use sniffer_engine::storage::{RuleKey, RuleKind};
+    use sniffer_engine::storage::refuse_rule;
     use sniffer_engine::test_support::Reach;
 
     use sniffer_engine::adapter::Adapter;
@@ -1194,6 +1184,38 @@ pub(crate) mod tests {
         assert_eq!(
             unhidden.errors, "No kept hide rule hides address 1.1.1.1.\n",
             "the refused command kept its rule: {}",
+            unhidden.output
+        );
+    }
+
+    #[test]
+    fn a_types_command_that_cannot_save_every_rule_saves_none() {
+        let root = fresh();
+        let run = |arguments: &[&str]| {
+            run_creating(
+                arguments,
+                kept(root.clone(), Vec::new(), Vec::new()),
+                "",
+                crate::recording::create,
+            )
+        };
+        assert_eq!(run(&["lists"]).code, 0);
+        assert_eq!(refuse_rule(&root.folders(), "203.0.113.9"), Ok(()));
+        let refused = run(&[
+            "types",
+            "--for",
+            "0",
+            "--hide-type",
+            "hosting",
+            "--hide-address",
+            "203.0.113.9",
+        ]);
+        assert_eq!(refused.code, 1, "{}", refused.errors);
+        assert_eq!(refused.errors, "That hide rule already exists.\n");
+        let unhidden = run(&["unhide", "type", "hosting"]);
+        assert_eq!(
+            unhidden.errors, "No kept hide rule hides type Hosting.\n",
+            "the refused command kept its first rule: {}",
             unhidden.output
         );
     }
@@ -2011,19 +2033,15 @@ pub(crate) mod tests {
         }
     }
 
-    fn a_rule_key() -> impl Strategy<Value = RuleKey> {
+    fn a_target() -> impl Strategy<Value = Target> {
         prop_oneof![
-            any::<u32>()
-                .prop_map(|bits| RuleKey::of(&Target::Address(Ipv4Addr::from_bits(bits).into()))),
-            (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| RuleKey::of(
-                &Target::Block(
-                    AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
-                )
+            any::<u32>().prop_map(|bits| Target::Address(Ipv4Addr::from_bits(bits).into())),
+            (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| Target::Block(
+                AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
             )),
-            any::<u32>().prop_map(|number| RuleKey::of(&Target::Network(AsNumber(number)))),
-            "[a-z][a-z ]{0,10}[a-z]".prop_map(|name| RuleKey::of(&Target::Organization(name))),
-            prop::sample::select(IpType::ALL.to_vec())
-                .prop_map(|ip_type| RuleKey::of(&Target::Type(ip_type))),
+            any::<u32>().prop_map(|number| Target::Network(AsNumber(number))),
+            "[a-z][a-z ]{0,10}[a-z]".prop_map(Target::Organization),
+            prop::sample::select(IpType::ALL.to_vec()).prop_map(Target::Type),
         ]
     }
 
@@ -2032,11 +2050,11 @@ pub(crate) mod tests {
 
         #[test]
         fn reads_back_every_confirmation_it_writes(
-            keys in prop::collection::vec(a_rule_key(), 1..4),
+            targets in prop::collection::vec(a_target(), 1..4),
         ) {
-            let entries: Vec<String> = keys.iter().map(RuleKey::entry).collect();
-            for (key, entry) in keys.iter().zip(&entries) {
-                prop_assert_eq!(RuleKey::from_entry(entry), Some(key.clone()), "{}", entry);
+            let entries: Vec<String> = targets.iter().map(Target::entry).collect();
+            for (target, entry) in targets.iter().zip(&entries) {
+                prop_assert_eq!(Target::from_entry(entry), Some(target.clone()), "{}", entry);
             }
             let given = entries.join(",");
             let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
@@ -2067,7 +2085,7 @@ pub(crate) mod tests {
                     prop_assert!(!is_rule, "{}", given);
                 }
             }
-            let _ = RuleKey::from_entry(&given);
+            let _ = Target::from_entry(&given);
         }
     }
 }

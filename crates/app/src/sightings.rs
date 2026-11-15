@@ -1,15 +1,14 @@
 use std::iter;
 use std::time::SystemTime;
 
+use sniffer_engine::hiding::Rule;
 use sniffer_engine::line::LineState;
-use sniffer_engine::lists::hiding::Rule;
 use sniffer_engine::location::Locations;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::rates::Rates;
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::source::Source;
-use sniffer_engine::storage::RuleKey;
 
 use crate::frame::Frame;
 use crate::table;
@@ -234,7 +233,7 @@ fn hidden_lines(sightings: &Sightings) -> Vec<String> {
             "{}, hidden by rule {}: {}",
             classification_row(sighting),
             rule.id.0,
-            wording::shown(&RuleKey::of(&rule.target).to_string())
+            wording::shown(&rule.target.to_string())
         )
     }));
     lines
@@ -354,7 +353,7 @@ mod tests {
 
     use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
     use sniffer_engine::devices::Device;
-    use sniffer_engine::lists::hiding::{Rule, RuleId, Target};
+    use sniffer_engine::hiding::{Rule, RuleId, Target};
     use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
     use sniffer_engine::location::AsNumber;
     use sniffer_engine::location::Locations;

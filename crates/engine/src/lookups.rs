@@ -467,9 +467,9 @@ mod tests {
         SettledAnswer,
     };
     use crate::connectivity::{Link, Reach};
+    use crate::hiding::{Rule, RuleBook, RuleId, Target};
     use crate::http::{Ceiling, FetchError, HttpsAddress, Outgoing};
     use crate::lists::Lists;
-    use crate::lists::hiding::{Rule, RuleBook, RuleId, Target};
     use crate::lists::ip_types::{
         Answer, Classification, Hostname, IpType, LookupAnswers as _, Matched, Registered, Typing,
     };

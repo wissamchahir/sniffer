@@ -444,6 +444,18 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_cache_file_exactly_as_long_as_its_longest() {
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
+        let mullvad = name("mullvad.json");
+        save(&shelf, &mullvad, b"relays!!");
+        assert_eq!(
+            shelf.read(&mullvad, 8).expect("a read"),
+            Some(b"relays!!".to_vec())
+        );
+    }
+
+    #[test]
     fn refuses_a_cache_file_longer_than_its_longest_without_reading_further() {
         let scratch = Scratch::new();
         let shelf = scratch.shelf("lists").expect("a plain test shelf name");

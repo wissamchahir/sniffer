@@ -3,7 +3,7 @@ use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -18,12 +18,12 @@ use crate::capturing::CaptureSystem;
 use crate::datagram::Datagram;
 use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
+use crate::hiding::{self, Approved, Target};
 use crate::http::{
     EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter,
 };
 use crate::line::Pinger;
 use crate::lists::ListsSystem;
-use crate::lists::hiding::{Approved, Proposal, RuleBook, Target};
 use crate::location::Locations;
 use crate::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
 use crate::message::Message;
@@ -39,7 +39,6 @@ pub use crate::connectivity::Reach;
 pub use crate::sizes::Sizes;
 pub const SECONDS_PER_DAY: i64 = crate::time::SECONDS_PER_DAY;
 
-const POLL: Duration = Duration::from_millis(5);
 const PREFIX_LENGTH: u8 = 24;
 const REDIRECT_LIMIT: usize = 8;
 const REDIRECT_STATUS: u16 = 302;
@@ -805,11 +804,12 @@ pub fn outdated_npcap(major: u16, minor: u16) -> Result<Npcap, NpcapProblem> {
 }
 
 #[must_use]
-pub fn approved(target: Target) -> Approved {
-    match RuleBook::propose(target, &Locations::built_in()) {
-        Proposal::Clear(approved) => approved,
-        Proposal::Warn(warned) => warned.confirm(),
-    }
+pub fn approved(target: Target) -> Vec<Approved> {
+    let locations = Locations::built_in();
+    let confirmations = [target.clone()];
+    hiding::approve(vec![target.clone()], &[], &locations)
+        .or_else(|_| hiding::approve(vec![target], &confirmations, &locations))
+        .unwrap_or_default()
 }
 
 #[must_use]
@@ -856,7 +856,7 @@ pub struct Shared {
     pub adapters: Mutex<Result<Vec<Adapter>, ListFailure>>,
     pub watch: Mutex<Option<Sink<()>>>,
     pub captures: Mutex<Vec<Sink<CaptureEvent>>>,
-    pub endings: Mutex<Vec<Option<Sender<CaptureEnd>>>>,
+    endings: Endings,
     pub refusal: Mutex<Option<Unopened>>,
     pub detection: Mutex<Option<Result<Npcap, NpcapProblem>>>,
     pub failures: Mutex<Vec<Sink<Cause>>>,
@@ -871,13 +871,42 @@ impl Default for Shared {
             adapters: Mutex::new(Ok(Vec::new())),
             watch: Mutex::new(None),
             captures: Mutex::new(Vec::new()),
-            endings: Mutex::new(Vec::new()),
+            endings: Endings::default(),
             refusal: Mutex::new(None),
             detection: Mutex::new(None),
             failures: Mutex::new(Vec::new()),
             opened: Mutex::new(Vec::new()),
             probe: Mutex::new(None),
             registrations: AtomicU32::new(0),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Endings(Mutex<Vec<Option<Sink<CaptureEvent>>>>);
+
+impl Endings {
+    fn push(&self, unended: Option<Sink<CaptureEvent>>) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(unended);
+    }
+
+    fn take(&self, index: usize) -> Option<Sink<CaptureEvent>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(index)
+            .and_then(Option::take)
+    }
+}
+
+impl Drop for Endings {
+    fn drop(&mut self) {
+        let unended = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
+        for events in unended.drain(..).flatten() {
+            events.has_delivered(CaptureEvent::Ended(CaptureEnd::Stopped));
         }
     }
 }
@@ -1077,11 +1106,8 @@ impl TestCapture {
     pub fn has_ended(&self, index: usize, end: CaptureEnd) -> bool {
         self.shared
             .endings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(index)
-            .and_then(Option::take)
-            .is_some_and(|ending| ending.send(end).is_ok())
+            .take(index)
+            .is_some_and(|events| events.has_delivered(CaptureEvent::Ended(end)))
     }
 
     #[must_use]
@@ -1208,7 +1234,6 @@ impl CaptureSystem for TestCapture {
         }
         let is_asked_to_panic = matches!(self.opening, Opening::Panics);
         assert!(!is_asked_to_panic, "the capture can't open");
-        let (ending, endings) = mpsc::channel();
         let is_first = {
             let mut captures = self
                 .shared
@@ -1226,73 +1251,63 @@ impl CaptureSystem for TestCapture {
         if let Some(doorbell) = &self.doorbell {
             doorbell.ring();
         }
-        self.shared
-            .endings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Some(ending));
-        let shared = Arc::downgrade(&self.shared);
-        let opening = self.opening.clone();
-        let _ = thread::Builder::new()
-            .name("test-capture".to_owned())
-            .spawn(move || {
-                let end = match opening {
-                    Opening::Holds | Opening::Panics => None,
-                    Opening::Delivers(delivered) => {
-                        for event in delivered {
-                            events.has_delivered(event);
-                        }
-                        None
+        let is_ended = match self.opening.clone() {
+            Opening::Holds | Opening::Panics => false,
+            Opening::Delivers(delivered) => {
+                deliver(&events, delivered);
+                false
+            }
+            Opening::Replays { first, later } => {
+                deliver(&events, if is_first { first } else { later });
+                false
+            }
+            Opening::DeliversWhen(release, delivered) => {
+                let gated = events.clone();
+                later(move || {
+                    let _ = release
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv();
+                    deliver(&gated, delivered);
+                })?;
+                false
+            }
+            Opening::Fails(failure) => {
+                events.has_delivered(CaptureEvent::Ended(CaptureEnd::Failed(failure)));
+                true
+            }
+            Opening::Lists(adapters) => {
+                change_adapters(&self.shared, adapters);
+                false
+            }
+            Opening::ListsAfter(delay, adapters) => {
+                let shared = Arc::downgrade(&self.shared);
+                later(move || {
+                    thread::sleep(delay);
+                    if let Some(shared) = shared.upgrade() {
+                        change_adapters(&shared, adapters);
                     }
-                    Opening::Replays { first, later } => {
-                        for event in if is_first { first } else { later } {
-                            events.has_delivered(event);
-                        }
-                        None
-                    }
-                    Opening::DeliversWhen(release, delivered) => {
-                        let _ = release
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .recv();
-                        for event in delivered {
-                            events.has_delivered(event);
-                        }
-                        None
-                    }
-                    Opening::Fails(failure) => Some(CaptureEnd::Failed(failure)),
-                    Opening::Lists(adapters) => {
-                        if let Some(shared) = shared.upgrade() {
-                            change_adapters(&shared, adapters);
-                        }
-                        None
-                    }
-                    Opening::ListsAfter(delay, adapters) => {
-                        thread::sleep(delay);
-                        if let Some(shared) = shared.upgrade() {
-                            change_adapters(&shared, adapters);
-                        }
-                        None
-                    }
-                };
-                let end = match end {
-                    Some(end) => end,
-                    None => loop {
-                        match endings.recv_timeout(POLL) {
-                            Ok(end) => break end,
-                            Err(RecvTimeoutError::Timeout) => {
-                                if !events.has_delivered(CaptureEvent::Idle) {
-                                    return;
-                                }
-                            }
-                            Err(RecvTimeoutError::Disconnected) => break CaptureEnd::Stopped,
-                        }
-                    },
-                };
-                events.has_delivered(CaptureEvent::Ended(end));
-            });
+                })?;
+                false
+            }
+        };
+        self.shared.endings.push((!is_ended).then_some(events));
         Ok(())
     }
+}
+
+fn deliver(events: &Sink<CaptureEvent>, delivered: Vec<CaptureEvent>) {
+    for event in delivered {
+        events.has_delivered(event);
+    }
+}
+
+fn later(work: impl FnOnce() + Send + 'static) -> Result<(), Unopened> {
+    thread::Builder::new()
+        .name("test-capture".to_owned())
+        .spawn(work)
+        .map(drop)
+        .map_err(|error| Unopened::Thread(Message::new(error.to_string())))
 }
 
 #[cfg(test)]
@@ -1300,7 +1315,7 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::Arc;
-    use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+    use std::sync::mpsc::{self, Receiver, TryRecvError};
     use std::time::Duration;
 
     use super::{
@@ -1382,14 +1397,23 @@ mod tests {
         assert_eq!(computer.open_count(), 1);
         assert!(computer.has_ended(0, CaptureEnd::Stopped));
         assert_eq!(
-            heard.recv_timeout(PATIENCE),
+            heard.try_recv(),
             Ok(CaptureEvent::Ended(CaptureEnd::Stopped))
         );
         assert!(!computer.has_ended(0, CaptureEnd::Stopped));
-        assert!(matches!(
-            heard.recv_timeout(PATIENCE),
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected)
-        ));
+        assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn queues_its_scripted_events_before_open_returns() {
+        let computer = TestCapture::with(
+            vec![wi_fi()],
+            Opening::Delivers(vec![datagram(OTHER), datagram(super::THIS_COMPUTER)]),
+        );
+        let (heard, _sink) = opened(&computer);
+        assert_eq!(heard.try_recv(), Ok(datagram(OTHER)));
+        assert_eq!(heard.try_recv(), Ok(datagram(super::THIS_COMPUTER)));
+        assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
     }
 
     #[test]
@@ -1399,7 +1423,7 @@ mod tests {
         drop(sink);
         drop(computer);
         assert_eq!(
-            heard.recv_timeout(PATIENCE),
+            heard.try_recv(),
             Ok(CaptureEvent::Ended(CaptureEnd::Stopped))
         );
     }
@@ -1412,7 +1436,7 @@ mod tests {
         );
         let (heard, _sink) = opened(&computer);
         assert_eq!(
-            heard.recv_timeout(PATIENCE),
+            heard.try_recv(),
             Ok(CaptureEvent::Ended(CaptureEnd::Failed(
                 CaptureFailure::Npcap(Message::new("the adapter is gone"))
             )))
@@ -1547,7 +1571,7 @@ mod tests {
                 )
                 .is_ok()
         );
-        assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
+        assert_eq!(heard.try_recv(), Ok(()));
         assert_eq!(computer.list_adapters().expect("the adapters list"), other);
     }
 
