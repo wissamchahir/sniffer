@@ -142,14 +142,15 @@ fn asks_whether_a_list_changed_and_keeps_it_when_it_did_not() {
         ))]]
     );
     assert_eq!(shelf.names().expect("the shelf lists"), []);
-    assert!(kept(refreshed).is_none());
-    assert!(
+    assert_eq!(kept(refreshed).map(|(stamp, _)| stamp.is_some()), None);
+    assert_eq!(
         changed(refresh(
             &order(entry("mullvad"), 566, &stop, &validators),
             &mut http,
             &shelf
         ))
-        .is_none()
+        .map(|(index, _)| index.records()),
+        None
     );
 }
 
@@ -157,14 +158,14 @@ fn asks_whether_a_list_changed_and_keeps_it_when_it_did_not() {
 fn leaves_the_last_good_copy_when_a_download_is_refused() {
     let (_scratch, shelf, stop, validators) = ready();
     let (mut http, _) = answering(200, CLOUDFLARE);
-    assert!(
+    assert!(matches!(
         refresh(
             &order(entry("cloudflare"), 0, &stop, &validators),
             &mut http,
             &shelf
-        )
-        .is_ok()
-    );
+        ),
+        Ok(Refreshed::Changed { .. })
+    ));
     let stopped = AtomicBool::new(true);
     for (status, body, held, stop, failure) in [
         (
@@ -268,14 +269,14 @@ fn keeps_ipverse_trimmed_to_its_hosting_isp_and_education_networks() {
     let (_scratch, shelf, stop, validators) = ready();
     let networks = br#"[{"asn":1,"metadata":{"category":"isp","handle":"LVLT-1"}},{"asn":2,"metadata":{"category":"education_research"}},{"asn":3,"metadata":{"category":"business"}}]"#;
     let (mut http, _) = answering(200, networks);
-    assert!(
+    assert!(matches!(
         refresh(
             &order(entry("ipverse"), 0, &stop, &validators),
             &mut http,
             &shelf
-        )
-        .is_ok()
-    );
+        ),
+        Ok(Refreshed::Changed { .. })
+    ));
     assert_eq!(
         stored(&shelf, "ipverse").as_deref(),
         Some(
@@ -379,7 +380,10 @@ fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
     let mut held = order(origin, 0, &stop, &validators);
     let old = day("20261101");
     held.held.stamp = Some(&old);
-    assert!(refresh(&held, &mut http, &shelf).is_ok());
+    assert!(matches!(
+        refresh(&held, &mut http, &shelf),
+        Ok(Refreshed::Changed { .. })
+    ));
     let mut newer = order(origin, 0, &stop, &validators);
     let held_stamp = day("20261106");
     newer.held.stamp = Some(&held_stamp);
@@ -464,7 +468,10 @@ fn keeps_the_old_geoip_file_until_the_ledger_names_the_new_one() {
     let mut held = order(origin, 1, &stop, &validators);
     let old_stamp = day("20200101");
     held.held.stamp = Some(&old_stamp);
-    assert!(kept(refresh(&held, &mut http, &shelf)).is_some());
+    assert_eq!(
+        kept(refresh(&held, &mut http, &shelf)).map(|(stamp, _)| stamp.is_some()),
+        Some(true)
+    );
     let names = shelf.names().expect("the shelf lists");
     assert!(names.contains(&old), "{names:?}");
     assert_eq!(names.len(), 2, "{names:?}");
@@ -643,8 +650,14 @@ fn refuses_a_downloaded_city_file_whose_tree_loops_and_keeps_nothing() {
 fn stops_an_unpacked_file_at_its_ceiling() {
     let mut capped = Capped::recording(Vec::new(), 4);
     assert_eq!(io::Write::write(&mut capped, b"1234").ok(), Some(4));
-    assert!(io::Write::write(&mut capped, b"5").is_err());
-    assert!(io::Write::flush(&mut capped).is_ok());
+    assert_eq!(
+        io::Write::write(&mut capped, b"5").map_err(|error| error.kind()),
+        Err(io::ErrorKind::FileTooLarge)
+    );
+    assert_eq!(
+        io::Write::flush(&mut capped).map_err(|error| error.kind()),
+        Ok(())
+    );
     assert_eq!(capped.into_inner(), b"1234");
 }
 

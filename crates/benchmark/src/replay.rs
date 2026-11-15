@@ -13,25 +13,25 @@ use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::service::{Cause, Sink};
 use sniffer_engine::special::Registry;
 
-pub const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);
+pub(crate) const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);
 const PREFIX_LENGTH: u8 = 24;
 const ADAPTER_NAME: &str = "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}";
 const ADAPTER_DESCRIPTION: &str = "The recording the benchmark replays";
 
-pub struct Replay {
+pub(crate) struct Replay {
     datagrams: Arc<[Datagram]>,
     stopping: Arc<AtomicBool>,
 }
 
 impl Replay {
-    pub fn new(datagrams: Vec<Datagram>) -> Self {
+    pub(crate) fn new(datagrams: Vec<Datagram>) -> Self {
         Self {
             datagrams: Arc::from(datagrams),
             stopping: Arc::default(),
         }
     }
 
-    pub fn stopping(&self) -> Arc<AtomicBool> {
+    pub(crate) fn stopping(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.stopping)
     }
 }
@@ -110,6 +110,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::SystemTime;
 
+    use sniffer_engine::adapter::ListFailure;
+    use sniffer_engine::capture::NpcapError;
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
     use sniffer_engine::service::Sink;
 
@@ -170,6 +172,9 @@ mod tests {
 
     #[test]
     fn refuses_an_adapter_whose_prefix_is_not_a_network() {
-        assert!(adapter(COMPUTER, 33).is_err());
+        assert!(matches!(
+            adapter(COMPUTER, 33),
+            Err(ListFailure::Npcap(NpcapError::Said(_)))
+        ));
     }
 }

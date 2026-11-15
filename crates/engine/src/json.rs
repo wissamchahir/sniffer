@@ -339,7 +339,7 @@ pub(crate) mod tests {
         let deepest = format!("{}{}", "[".repeat(512), "]".repeat(512));
         let deeper = format!("{}{}", "[".repeat(513), "]".repeat(513));
         let deeper_then_more = format!("[{deeper},1,{{\"a\":2}}]");
-        assert!(parse(deepest.as_bytes()).is_some());
+        parse(deepest.as_bytes()).expect("512 levels of nesting read");
         assert_eq!(parse(deeper.as_bytes()), None);
         assert_eq!(parse(deeper_then_more.as_bytes()), None);
     }
@@ -355,8 +355,8 @@ pub(crate) mod tests {
     #[test]
     fn refuses_a_document_with_more_values_than_the_notebook_allows() {
         let ceiling = crate::storage::LONGEST_FILE / std::mem::size_of::<Json>();
-        assert!(parse(&a_list_of_values(ceiling)).is_some());
-        assert!(parse(&a_list_of_values(ceiling + 1)).is_none());
+        parse(&a_list_of_values(ceiling)).expect("a list at the value ceiling reads");
+        assert_eq!(parse(&a_list_of_values(ceiling + 1)), None);
     }
 
     proptest! {

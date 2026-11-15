@@ -1403,7 +1403,7 @@ pub(crate) mod tests {
     fn names_every_list_by_a_file_name_and_fetches_it_over_https() {
         let mut keys = HashSet::new();
         for entry in CATALOGUE {
-            assert!(FileName::new(entry.key).is_some(), "{}", entry.key);
+            FileName::new(entry.key).expect("the list's key is a file name");
             assert!(keys.insert(entry.key), "{} twice", entry.key);
             let addresses = match &entry.source {
                 ListSource::Feed(download) => vec![download.address.to_owned()],
@@ -1416,7 +1416,7 @@ pub(crate) mod tests {
                 }
             };
             for address in addresses {
-                assert!(HttpsAddress::parse_list(&address).is_ok(), "{address}");
+                assert_eq!(HttpsAddress::parse_list(&address).err(), None, "{address}");
             }
         }
     }

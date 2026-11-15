@@ -393,7 +393,13 @@ mod tests {
         let address = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
         let mut located = located(&lists, &[address, address]);
         let first = located.take(address);
-        assert!(first.place.is_some());
+        assert_eq!(
+            first
+                .place
+                .as_ref()
+                .map(|place| place.value.city.as_deref()),
+            Some(Some("Helsinki"))
+        );
         assert_eq!(located.take(address), first);
         assert_eq!(located.take(address), Located::default());
     }

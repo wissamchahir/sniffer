@@ -151,10 +151,7 @@ mod tests {
     #[test]
     fn pings_cloudflares_public_resolver_over_the_internet() {
         let answered = (0..3).find_map(|_| WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT));
-        assert!(
-            answered.is_some(),
-            "1.1.1.1 did not answer an echo within a second, three times"
-        );
+        answered.expect("1.1.1.1 answers an echo within a second, three times");
     }
 
     #[test]
@@ -176,12 +173,10 @@ mod tests {
 
     #[test]
     fn pings_its_own_ipv6_loopback() {
-        assert!(
-            WindowsPinger
-                .ping(IpAddr::V6(Ipv6Addr::LOCALHOST), ECHO_TIMEOUT)
-                .is_some(),
-            "::1 did not answer an echo"
-        );
+        let round_trip = WindowsPinger
+            .ping(IpAddr::V6(Ipv6Addr::LOCALHOST), ECHO_TIMEOUT)
+            .expect("::1 answers an echo");
+        assert!(round_trip <= ECHO_TIMEOUT, "{round_trip:?}");
     }
 
     #[test]

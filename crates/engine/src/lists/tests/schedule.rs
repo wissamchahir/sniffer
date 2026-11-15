@@ -52,7 +52,7 @@ fn fetches_what_is_due_at_each_launch() {
     assert_eq!(refresher.status("origin-asn").records, Some(1));
     assert_eq!(refresher.status("user-country").records, Some(1));
     let asked = computer.asked();
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let again = Refresher::start(&computer, unsubscribed(), None);
     assert!(settle(&again.changes, &again.handle, Lists::is_idle));
     assert_eq!(again.status("cloudflare").records, Some(4));
@@ -81,7 +81,7 @@ fn fetches_what_is_due_at_each_launch() {
             .handle
             .read(|lists| lists.statuses().iter().all(|status| !status.is_fetching))
     );
-    assert!(again.handle.stop().is_ok());
+    assert_eq!(again.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -111,7 +111,7 @@ fn waits_for_windows_to_report_the_network_before_downloading() {
             .iter()
             .any(|(address, _)| address.contains("client/v4/ips"))
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -132,7 +132,7 @@ fn a_wake_with_nothing_to_do_does_not_ring() {
     assert!(refresher.network.has_delivered(Reach::Internet));
     assert!(refresher.handle.has_flushed());
     assert!(!crate::test_support::has_rung_already(&refresher.changes));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -155,7 +155,7 @@ fn downloads_without_a_connectivity_watch() {
             .iter()
             .any(|(address, _)| address.contains("client/v4/ips"))
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -177,7 +177,7 @@ fn keeps_a_failed_lists_wait_at_a_launch_without_a_connectivity_watch() {
         Some(Failure::Fetch(FetchError::Status { code: 404, .. }))
     ));
     let asked = computer.asked().len();
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let again = Refresher::start(&computer, unsubscribed(), None);
     assert!(settle(&again.changes, &again.handle, Lists::is_idle));
     let newest = computer.asked()[asked..].to_vec();
@@ -187,7 +187,7 @@ fn keeps_a_failed_lists_wait_at_a_launch_without_a_connectivity_watch() {
             .all(|(address, _)| !address.contains("nordvpn")),
         "{newest:?}"
     );
-    assert!(again.handle.stop().is_ok());
+    assert_eq!(again.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -215,7 +215,7 @@ fn retries_what_failed_once_the_network_comes_back() {
                     .any(|(address, _)| address.contains("nordvpn"))
             })
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -228,7 +228,7 @@ fn says_what_keeps_it_from_refreshing() {
         matches!(lists.problem(), Some(ListsProblem::Folder(_)))
             && lists.statuses().len() == CATALOGUE.len()
     }));
-    assert!(homeless.handle.stop().is_ok());
+    assert_eq!(homeless.handle.stop(), Ok(()));
     computer.has_folders = true;
     computer.can_exchange = false;
     let offline = Refresher::start(&computer, unsubscribed(), None);
@@ -239,7 +239,7 @@ fn says_what_keeps_it_from_refreshing() {
                 .iter()
                 .any(|status| matches!(status.error, Some(Failure::Fetch(FetchError::Stack(_)))))
     }));
-    assert!(offline.handle.stop().is_ok());
+    assert_eq!(offline.handle.stop(), Ok(()));
     computer.can_exchange = true;
     let _ = fs::remove_dir_all(computer.root.path());
     let stackless = Refresher::start(
@@ -257,7 +257,7 @@ fn says_what_keeps_it_from_refreshing() {
                 .iter()
                 .any(|status| matches!(status.error, Some(Failure::Unstarted(_))))
     }));
-    assert!(stackless.handle.stop().is_ok());
+    assert_eq!(stackless.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -271,7 +271,7 @@ fn says_when_it_cannot_watch_whether_the_pc_is_online() {
     assert!(settle(&refresher.changes, &refresher.handle, |lists| {
         lists.is_idle() && matches!(lists.problem(), Some(ListsProblem::Unwatched))
     }));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -291,7 +291,7 @@ fn keeps_a_cache_folder_failure_whole_for_the_screen() {
         Some(ListsProblem::Folder(FolderError::Windows(reason)))
             if reason.text() == "a folder said \u{1b}[31mred"
     ));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -359,8 +359,8 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
             .iter()
             .any(|status| status.key == "ipverse" && status.is_fetching)
     }));
-    assert!(refresher.handle.stop().is_ok());
-    assert!(capture.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
+    assert_eq!(capture.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -421,8 +421,8 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
             .find(|(address, _)| address.contains("ipverse")),
         None
     );
-    assert!(refresher.handle.stop().is_ok());
-    assert!(capture.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
+    assert_eq!(capture.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -448,6 +448,6 @@ fn turns_idle_when_windows_reports_an_unknown_network() {
         .asked()
         .iter()
         .any(|(address, _)| address.contains("client/v4/ips"))));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }

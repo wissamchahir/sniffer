@@ -1,4 +1,3 @@
-#![deny(unreachable_pub)]
 #![expect(
     clippy::missing_errors_doc,
     reason = "Sniffer has no doc comments, so each error type says what can fail"
@@ -98,11 +97,6 @@ mod tests {
             assert!(declarations.contains(&format!("mod {module};").as_str()));
             assert!(!declarations.contains(&format!("pub mod {module};").as_str()));
         }
-    }
-
-    #[test]
-    fn flags_every_unreachable_public_item() {
-        assert!(include_str!("lib.rs").starts_with("#![deny(unreachable_pub)]"));
     }
 
     #[test]

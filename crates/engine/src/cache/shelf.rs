@@ -979,7 +979,10 @@ mod tests {
         let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let held = name("ledger.lock");
         let first = shelf.hold(&held).expect("the first holder");
-        assert!(shelf.hold(&held).is_err());
+        assert_eq!(
+            shelf.hold(&held).err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::WouldBlock)
+        );
         drop(first);
         let _second = shelf
             .hold(&held)
@@ -1038,7 +1041,16 @@ mod tests {
         let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         fs::create_dir_all(scratch.shelf_folder("lists").join("mullvad.json")).expect("a folder");
-        assert!(shelf.read(&mullvad, LONGEST).is_err());
-        assert!(shelf.remove(&mullvad).is_err());
+        assert_ne!(
+            shelf
+                .read(&mullvad, LONGEST)
+                .err()
+                .map(|error| error.kind()),
+            Some(std::io::ErrorKind::NotFound)
+        );
+        assert_ne!(
+            shelf.remove(&mullvad).err().map(|error| error.kind()),
+            Some(std::io::ErrorKind::NotFound)
+        );
     }
 }

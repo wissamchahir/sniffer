@@ -1496,29 +1496,44 @@ mod tests {
 
         let mut sink = Broken { attempts: 0 };
         let mut saving = Saving::Writing(&mut sink);
-        assert!(saving.write(b"list").is_err());
+        assert_eq!(
+            saving.write(b"list").map_err(|error| error.kind()),
+            Err(io::ErrorKind::StorageFull)
+        );
         assert!(matches!(
             saving.failure(&io::Error::other("the disk is full")),
             FetchError::Unsaved(_)
         ));
-        assert!(saving.write(b"more").is_err());
-        assert!(saving.flush().is_err());
+        assert_eq!(
+            saving.write(b"more").map_err(|error| error.kind()),
+            Err(io::ErrorKind::WriteZero)
+        );
+        assert_eq!(
+            saving.flush().map_err(|error| error.kind()),
+            Err(io::ErrorKind::WriteZero)
+        );
         assert_eq!(sink.attempts, 1);
 
         let mut sink = Broken { attempts: 0 };
         let mut saving = Saving::Writing(&mut sink);
-        assert!(saving.flush().is_err());
+        assert_eq!(
+            saving.flush().map_err(|error| error.kind()),
+            Err(io::ErrorKind::StorageFull)
+        );
         assert!(matches!(
             saving.failure(&io::Error::other("the disk is full")),
             FetchError::Unsaved(_)
         ));
-        assert!(saving.write(b"more").is_err());
+        assert_eq!(
+            saving.write(b"more").map_err(|error| error.kind()),
+            Err(io::ErrorKind::WriteZero)
+        );
         assert_eq!(sink.attempts, 0);
 
         let mut disk = Vec::new();
         let mut saving = Saving::Writing(&mut disk);
         assert_eq!(saving.write(b"list").ok(), Some(4));
-        assert!(saving.flush().is_ok());
+        assert_eq!(saving.flush().map_err(|error| error.kind()), Ok(()));
         assert_eq!(disk, b"list");
     }
 

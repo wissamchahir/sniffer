@@ -92,7 +92,7 @@ fn credits_exactly_the_lists_whose_license_asks_for_it() {
 #[test]
 fn gives_each_cache_file_a_name_the_shelf_accepts() {
     for name in [LISTS_SHELF, ledger::NAME, ledger::LOCK] {
-        assert!(FileName::new(name).is_some(), "{name}");
+        FileName::new(name).expect("the cache file's name is a file name");
     }
 }
 
@@ -106,7 +106,7 @@ fn reads_a_list_whose_file_survives_a_lost_ledger_as_downloaded() {
         Lists::is_idle
     ));
     assert_eq!(refresher.status("cloudflare").records, Some(4));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     fs::remove_file(computer.shelf().join("ledger.tsv")).expect("the ledger is taken");
     let mut offline = computer.clone();
     offline.can_exchange = false;
@@ -115,7 +115,7 @@ fn reads_a_list_whose_file_survives_a_lost_ledger_as_downloaded() {
     let cloudflare = again.status("cloudflare");
     assert_eq!(cloudflare.records, Some(4));
     assert_ne!(cloudflare.age, Age::NotDownloadedYet);
-    assert!(again.handle.stop().is_ok());
+    assert_eq!(again.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -147,7 +147,7 @@ fn replaces_a_saved_list_it_cannot_read() {
         }),
         "{names:?}"
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -171,7 +171,7 @@ fn says_when_the_lists_ledger_cannot_be_read_and_leaves_it_alone() {
     );
     assert!(is_ledger, "{problem:?}");
     assert!(computer.shelf().join("ledger.tsv").is_dir());
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -214,7 +214,7 @@ fn keeps_a_lists_ledger_from_a_newer_sniffer() {
         fs::read(computer.shelf().join("ledger.tsv")).expect("the ledger is kept"),
         ledger
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -273,7 +273,7 @@ fn keeps_the_list_files_when_it_cannot_read_the_ledger() {
         Lists::is_idle
     ));
     assert!(shelf_files(&computer).contains(&dated.to_owned()));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -297,7 +297,7 @@ fn a_start_sweeps_the_partial_files_a_killed_run_left() {
         !leftover.exists(),
         "the partial file is swept at the service start"
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -327,7 +327,7 @@ fn sweeps_only_the_files_the_ledger_does_not_name() {
     assert!(!names.contains(&stray.to_owned()), "{names:?}");
     assert!(names.contains(&"ledger.tsv".to_owned()), "{names:?}");
     assert!(names.contains(&"ledger.lock".to_owned()), "{names:?}");
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -349,12 +349,12 @@ fn a_second_sniffer_leaves_the_files_the_ledger_does_not_name() {
     let second = Refresher::start(&offline, unsubscribed(), None);
     assert!(settle(&second.changes, &second.handle, Lists::is_idle));
     assert!(shelf_files(&computer).contains(&stray.to_owned()));
-    assert!(second.handle.stop().is_ok());
-    assert!(first.handle.stop().is_ok());
+    assert_eq!(second.handle.stop(), Ok(()));
+    assert_eq!(first.handle.stop(), Ok(()));
     let third = Refresher::start(&offline, unsubscribed(), None);
     assert!(settle(&third.changes, &third.handle, Lists::is_idle));
     assert!(!shelf_files(&computer).contains(&stray.to_owned()));
-    assert!(third.handle.stop().is_ok());
+    assert_eq!(third.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -378,7 +378,7 @@ fn a_second_sniffer_downloads_a_list_once_not_at_each_start() {
     let second = Refresher::start(&computer, unsubscribed(), None);
     assert!(settle(&second.changes, &second.handle, Lists::is_idle));
     assert_eq!(second.status("cloudflare").records, Some(4));
-    assert!(second.handle.stop().is_ok());
+    assert_eq!(second.handle.stop(), Ok(()));
     let asked = computer.asked().len();
     let third = Refresher::start(&computer, unsubscribed(), None);
     assert!(settle(&third.changes, &third.handle, Lists::is_idle));
@@ -392,8 +392,8 @@ fn a_second_sniffer_downloads_a_list_once_not_at_each_start() {
         "downloaded again what the second Sniffer already downloaded: {newest:?}"
     );
     let names = shelf_files(&computer);
-    assert!(third.handle.stop().is_ok());
-    assert!(first.handle.stop().is_ok());
+    assert_eq!(third.handle.stop(), Ok(()));
+    assert_eq!(first.handle.stop(), Ok(()));
     let fourth = Refresher::start(&offline, unsubscribed(), None);
     assert!(settle(&fourth.changes, &fourth.handle, Lists::is_idle));
     assert_eq!(
@@ -407,7 +407,7 @@ fn a_second_sniffer_downloads_a_list_once_not_at_each_start() {
             .count(),
         "the next launch removed the database the second Sniffer downloaded"
     );
-    assert!(fourth.handle.stop().is_ok());
+    assert_eq!(fourth.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -434,7 +434,7 @@ fn takes_the_ledger_and_downloads_once_the_holder_closes() {
         matches!(held, Some(ListsProblem::Ledger(LedgerProblem::Held))),
         "{held:?}"
     );
-    assert!(first.handle.stop().is_ok());
+    assert_eq!(first.handle.stop(), Ok(()));
     assert!(second.network.has_delivered(Reach::Internet));
     let has_downloaded = settle(&second.changes, &second.handle, |lists| {
         lists.problem().is_none()
@@ -457,6 +457,6 @@ fn takes_the_ledger_and_downloads_once_the_holder_closes() {
         "{:?}",
         computer.asked()
     );
-    assert!(second.handle.stop().is_ok());
+    assert_eq!(second.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }

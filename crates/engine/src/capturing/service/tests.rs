@@ -22,7 +22,7 @@ use crate::watching::DeviceChoice;
 use super::{CaptureService, Command, PauseAnswer, Subscription};
 use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PATIENCE, PLAYER, SHARED, WIFI, computer_adapters,
-    datagram, from, ipv6_datagram, named, npcap, running,
+    datagram, from, ipv6_datagram, named, npcap,
 };
 use crate::capturing::{
     CaptureState, Capturing, Closing, Feed, PauseReason, Run, RunNumber, Source,
@@ -131,7 +131,7 @@ fn shows_a_failed_address_watch_with_its_cause_and_keeps_capturing() {
             == Some(&Cause::Said(Message::new("an address change panicked")))
     }));
     assert!(bench.handle.read(Capturing::is_following_adapters));
-    assert!(bench.handle.died().is_none());
+    assert_eq!(bench.handle.died(), None);
     bench.change_addresses(computer_adapters(HOME, SHARED, IDLE));
     assert!(bench.handle.has_flushed());
     assert!(bench.capture.listing_count() >= 2);
@@ -140,7 +140,9 @@ fn shows_a_failed_address_watch_with_its_cause_and_keeps_capturing() {
 #[test]
 fn lists_no_adapter_while_npcap_is_missing() {
     let bench = Bench::start(without_npcap());
-    assert!(bench.has_settled(|capturing| capturing.npcap().is_some()));
+    assert!(bench.has_settled(|capturing| {
+        matches!(capturing.npcap(), Some(Err(NpcapProblem::Missing)))
+    }));
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
     assert!(bench.handle.has_flushed());
@@ -159,7 +161,9 @@ fn lists_no_adapter_while_npcap_is_missing() {
 #[test]
 fn says_whether_the_adapters_were_listed_and_one_was_found() {
     let missing = Bench::start(without_npcap());
-    assert!(missing.has_settled(|capturing| capturing.npcap().is_some()));
+    assert!(missing.has_settled(|capturing| {
+        matches!(capturing.npcap(), Some(Err(NpcapProblem::Missing)))
+    }));
     let unchecked = missing.handle.read(Capturing::source);
     assert!(!unchecked.is_listed());
     assert!(!unchecked.is_found());
@@ -327,7 +331,7 @@ fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
             ..
         }))
     ));
-    assert!(heard.try_recv().is_err());
+    assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
     assert!(
         bench
             .handle
@@ -364,7 +368,10 @@ fn announces_each_new_peer_once_however_many_packets_it_sends() {
     );
     assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V4(other)));
     assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V6(player)));
-    assert!(announced.try_recv().is_err());
+    assert_eq!(
+        announced.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    );
 }
 
 #[test]
@@ -402,7 +409,11 @@ fn a_pause_by_you_cancels_the_capture_and_only_your_resume_opens_another() {
     assert_eq!(bench.capture.open_count(), 1);
     assert!(bench.handle.has_sent(Command::resume()));
     assert!(bench.has_opened(2));
-    assert!(bench.has_settled(|capturing| running(capturing).is_some()));
+    assert!(
+        bench.has_settled(|capturing| {
+            matches!(capturing.state(), CaptureState::Capturing { .. })
+        })
+    );
     let mut delivered = Vec::new();
     while let Ok(item) = heard.recv_timeout(PATIENCE) {
         let is_resumed = matches!(
@@ -474,7 +485,11 @@ fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
     )));
     bench.capture.refuse_opens(None);
     assert!(bench.handle.has_sent(Command::start()));
-    assert!(bench.has_settled(|capturing| running(capturing).is_some()));
+    assert!(
+        bench.has_settled(|capturing| {
+            matches!(capturing.state(), CaptureState::Capturing { .. })
+        })
+    );
     assert!(bench.handle.has_sent(Command::Stop));
     assert!(bench.has_settled(|capturing| capturing.state() == &CaptureState::Stopped));
     let delivered: Vec<Feed> = (0..4)
@@ -668,7 +683,9 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
             ));
         }
         assert!(bench.has_opened(2));
-        assert!(bench.has_settled(|capturing| running(capturing).is_some()));
+        assert!(bench.has_settled(|capturing| {
+            matches!(capturing.state(), CaptureState::Capturing { .. })
+        }));
         feeds.push(
             (0..3)
                 .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
@@ -798,7 +815,10 @@ fn a_later_history_sink_takes_the_feed_from_the_one_before() {
         second.recv_timeout(PATIENCE),
         Ok(Feed::Datagram(Datagram { .. }))
     ));
-    assert!(first.try_recv().is_err());
+    assert_eq!(
+        first.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    );
 }
 
 #[test]
@@ -839,7 +859,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
     for _ in 0..super::HISTORY_BATCH {
         assert!(bench.has_captured(0, datagram(Direction::Received)));
     }
-    assert!(release.send(()).is_ok());
+    assert_eq!(release.send(()), Ok(()));
     let letters: Vec<Vec<Feed>> = (0..2)
         .map_while(|_| heard.recv_timeout(PATIENCE).ok())
         .collect();
@@ -853,7 +873,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
             .flatten()
             .all(|feed| matches!(feed, Feed::Datagram(_)))
     );
-    assert!(heard.try_recv().is_err());
+    assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
 }
 
 #[test]
@@ -872,10 +892,10 @@ fn a_run_sink_hears_each_run_but_no_datagram() {
     assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
     assert!(bench.has_settled(|capturing| capturing.peers().count() == 1));
-    assert!(heard.try_recv().is_err());
+    assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
     assert!(bench.handle.has_sent(Command::Stop));
     assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Closed(_))));
-    assert!(heard.try_recv().is_err());
+    assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
 }
 
 struct Held {
@@ -949,7 +969,7 @@ fn a_full_feed_queue_still_hears_a_pause() {
         answers.recv_timeout(PATIENCE),
         Ok(PauseAnswer::Paused(RunNumber(1)))
     );
-    assert!(release.send(()).is_ok());
+    assert_eq!(release.send(()), Ok(()));
     let mut has_heard_pause = false;
     while let Ok(feed) = heard.recv_timeout(PATIENCE) {
         if matches!(
@@ -1022,6 +1042,7 @@ mod snapshot_benchmark {
         Capturing, Direction, HOME, IDLE, PATIENCE, PEER_LIMIT, RunNumber, SHARED,
         computer_adapters, from, ready,
     };
+    use crate::peers::Admission;
     use crate::service::{Changes, Moment, Publisher, Service, View, start};
 
     struct Quiet<T>(PhantomData<T>);
@@ -1065,11 +1086,10 @@ mod snapshot_benchmark {
             let address = Ipv4Addr::from(
                 0x5100_0000_u32 + u32::try_from(host).expect("the limit fits an address"),
             );
-            assert!(
-                capturing
-                    .captured(RunNumber(1), &from(address, Direction::Sent))
-                    .is_some()
-            );
+            assert!(matches!(
+                capturing.captured(RunNumber(1), &from(address, Direction::Sent)),
+                Some(Admission::Kept { .. })
+            ));
         }
         assert_eq!(capturing.peers().count(), PEER_LIMIT);
 

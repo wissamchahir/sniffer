@@ -268,7 +268,8 @@ mod tests {
         let list =
             b"ASN,Entity\n1442,\"Surehosting Internet Solutions, Inc.\"\n3223,\"Voxility, Ro\"\n\n";
         let networks = hosting_networks(list).expect("the sample is brianhama's list");
-        assert!(networks.of(&AsNumber(1442)).is_some() && networks.of(&AsNumber(3223)).is_some());
+        assert_eq!(networks.of(&AsNumber(1442)).copied(), Some(()));
+        assert_eq!(networks.of(&AsNumber(3223)).copied(), Some(()));
         assert_eq!(networks.records(), 2);
         assert_eq!(
             hosting_networks(b"Entity,ASN\n"),
@@ -301,10 +302,18 @@ mod tests {
         }
         for share in ["-1.00", "1.", ".5", "", "1e2", "42949672960.00"] {
             let row = format!("AS,% of Country\nAS1,{share}\n");
-            assert!(super::shares(row.as_bytes()).is_err(), "{share}");
+            assert_eq!(
+                super::shares(row.as_bytes()),
+                Err(ParseError::NoAsShare { line: 2 }),
+                "{share}"
+            );
         }
         let too_whole = format!("AS,% of Country\nAS1,{}.00\n", u32::MAX / 100 + 1);
-        assert!(super::shares(too_whole.as_bytes()).is_err(), "{too_whole}");
+        assert_eq!(
+            super::shares(too_whole.as_bytes()),
+            Err(ParseError::NoAsShare { line: 2 }),
+            "{too_whole}"
+        );
         let whole = super::shares(b"AS,% of Country\nAS1,3\nAS2,0.5\n").expect("a report");
         assert_eq!(
             (
@@ -391,10 +400,22 @@ mod tests {
         let starts = "https://download.microsoft.com/";
         assert_eq!(link(&page, starts, ".json"), Ok(file));
         assert_eq!(link(&format!("see {file}"), starts, ".json"), Ok(file));
-        assert!(link("<html></html>", starts, ".json").is_err());
+        assert_eq!(
+            link("<html></html>", starts, ".json"),
+            Err(ParseError::NoPageFile {
+                starts: starts.to_owned(),
+                ends: ".json".to_owned(),
+            })
+        );
         for separator in ["\" \"", ",", "\n"] {
             let two = format!("{file}{separator}https://download.microsoft.com/other.json");
-            assert!(link(&two, starts, ".json").is_err(), "{separator:?}");
+            assert!(
+                matches!(
+                    link(&two, starts, ".json"),
+                    Err(ParseError::TwoPageFiles { .. })
+                ),
+                "{separator:?}"
+            );
         }
     }
 
@@ -416,7 +437,11 @@ mod tests {
         assert_eq!(published.first(), Some(&0x9e));
         assert_eq!(published.last(), Some(&0xcc));
         for text in ["", "9eaee397", &digest.replace('9', "g"), "\u{feff}"] {
-            assert!(checksum(text.as_bytes()).is_err(), "{text}");
+            assert_eq!(
+                checksum(text.as_bytes()),
+                Err(ParseError::NoChecksum),
+                "{text}"
+            );
         }
     }
 
@@ -536,7 +561,10 @@ mod tests {
             addresses(&PIA, b"<html></html>"),
             Err(ParseError::NotJson { offset: 0 })
         );
-        assert!(text(b"10.0.0.0/8\xff").is_err());
+        assert!(matches!(
+            text(b"10.0.0.0/8\xff"),
+            Err(ParseError::NotText(_))
+        ));
     }
 
     #[test]

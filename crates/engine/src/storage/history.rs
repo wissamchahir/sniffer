@@ -1168,7 +1168,9 @@ pub(crate) mod tests {
             clock.at(1),
         );
         refuse_joins(&history);
-        assert!(recorder.save(&history, clock.at(6)).is_err());
+        recorder
+            .save(&history, clock.at(6))
+            .expect_err("the refused save fails");
         assert_eq!(recorder.due(), Some(clock.at(6).instant + SAVE_INTERVAL));
         feed(
             &mut recorder,
@@ -1184,8 +1186,9 @@ pub(crate) mod tests {
         recorder.save(&history, clock.at(12)).expect("it saves now");
         assert_eq!(joins(&history), 1);
         history.execute("DROP TABLE peers;").expect("a broken file");
-        assert!(peer(&history, FRIEND.into(), at_now()).is_err());
-        assert!(everyone(&history, at_now()).is_err());
+        peer(&history, FRIEND.into(), at_now())
+            .expect_err("a file without its peer table cannot answer");
+        everyone(&history, at_now()).expect_err("a file without its tables cannot answer");
     }
 
     #[test]
@@ -1216,7 +1219,9 @@ pub(crate) mod tests {
             clock.at(7),
         );
         refuse_counts(&history);
-        assert!(recorder.save(&history, clock.at(12)).is_err());
+        recorder
+            .save(&history, clock.at(12))
+            .expect_err("the refused save fails");
         assert!(is_failing(&recorder));
         make_room(&history);
         recorder.save(&history, clock.at(18)).expect("it saves now");
@@ -1242,7 +1247,9 @@ pub(crate) mod tests {
             clock.at(1),
         );
         refuse_counts(&history);
-        assert!(recorder.save(&history, clock.at(6)).is_err());
+        recorder
+            .save(&history, clock.at(6))
+            .expect_err("the refused save fails");
         assert_eq!(recorder.due(), Some(clock.at(6).instant + SAVE_INTERVAL));
         make_room(&history);
         recorder.save(&history, clock.at(12)).expect("it saves now");
@@ -1279,7 +1286,9 @@ pub(crate) mod tests {
                 "CREATE TRIGGER refuse_peers BEFORE INSERT ON peers BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
             )
             .expect("a full disk");
-        assert!(recorder.save(&history, clock.at(6)).is_err());
+        recorder
+            .save(&history, clock.at(6))
+            .expect_err("the refused save fails");
         assert_eq!(joins(&history), 0);
         assert!(is_failing(&recorder));
     }

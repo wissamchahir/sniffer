@@ -142,23 +142,47 @@ mod tests {
     #[test]
     fn prints_the_table_of_a_recording_on_disk() {
         let folder = folder("recording");
-        assert!(fs::create_dir_all(&folder).is_ok());
+        assert_eq!(
+            fs::create_dir_all(&folder).map_err(|error| error.kind()),
+            Ok(())
+        );
         let path = folder.join("evening.recording");
-        assert!(fs::write(&path, recording()).is_ok());
+        assert_eq!(
+            fs::write(&path, recording()).map_err(|error| error.kind()),
+            Ok(())
+        );
         assert!(run(std::iter::once(path.into_os_string())));
-        assert!(fs::remove_dir_all(&folder).is_ok());
+        assert_eq!(
+            fs::remove_dir_all(&folder).map_err(|error| error.kind()),
+            Ok(())
+        );
     }
 
     #[test]
     fn finds_the_sniffer_beside_the_benchmark() {
         let folder = folder("executable");
-        assert!(fs::create_dir_all(&folder).is_ok());
+        assert_eq!(
+            fs::create_dir_all(&folder).map_err(|error| error.kind()),
+            Ok(())
+        );
         assert_eq!(executable_in(&folder), None);
-        assert!(fs::write(folder.join("sniffer.exe"), [0_u8; 12]).is_ok());
+        assert_eq!(
+            fs::write(folder.join("sniffer.exe"), [0_u8; 12]).map_err(|error| error.kind()),
+            Ok(())
+        );
         assert_eq!(executable_in(&folder), Some(12));
-        assert!(fs::remove_file(folder.join("sniffer.exe")).is_ok());
-        assert!(fs::write(folder.join("sniffer"), [0_u8; 7]).is_ok());
+        assert_eq!(
+            fs::remove_file(folder.join("sniffer.exe")).map_err(|error| error.kind()),
+            Ok(())
+        );
+        assert_eq!(
+            fs::write(folder.join("sniffer"), [0_u8; 7]).map_err(|error| error.kind()),
+            Ok(())
+        );
         assert_eq!(executable_in(&folder), Some(7));
-        assert!(fs::remove_dir_all(&folder).is_ok());
+        assert_eq!(
+            fs::remove_dir_all(&folder).map_err(|error| error.kind()),
+            Ok(())
+        );
     }
 }

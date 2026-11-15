@@ -72,7 +72,9 @@ mod tests {
             let _ = sender.send(reach);
         })
         .expect("Windows accepts the connectivity watch");
-        assert!(receiver.recv_timeout(crate::test_support::PATIENCE).is_ok());
+        receiver
+            .recv_timeout(crate::test_support::PATIENCE)
+            .expect("the watch reports a reach");
         drop(watch);
         let end = loop {
             if let Some(error) = receiver.recv_timeout(crate::test_support::PATIENCE).err() {

@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn says_why_an_export_file_cannot_be_written() {
         let scratch = Scratch::new();
-        assert!(Unwritable.flush().is_ok());
+        assert_eq!(Unwritable.flush().map_err(|error| error.kind()), Ok(()));
         let creators: [(Creator, &str); 2] = [(unwritable, "writes"), (unflushed, "flushes")];
         for (create, word) in creators {
             let outcome =
@@ -1756,7 +1756,7 @@ mod tests {
         );
         drop(host);
         let second = Sniffer::assemble(parts(), None).expect("the storage was let go");
-        assert!(second.stop().is_ok());
+        assert_eq!(second.stop(), Ok(()));
     }
 
     #[test]
@@ -1779,7 +1779,7 @@ mod tests {
         )
         .expect("the engine opens");
         sniffer.turn_rule_off(RuleId(1)).expect("the rule exists");
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         let event = CaptureEvent::Datagram(Datagram {
             bytes: 48,
             time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
@@ -1833,7 +1833,7 @@ mod tests {
         assert_eq!(said(&watched), (1, "", held));
         let typed = run(&scratch, &["types", "--for", "1"]);
         assert_eq!(said(&typed), (1, "", held));
-        assert!(holder.stop().is_ok());
+        assert_eq!(holder.stop(), Ok(()));
     }
 
     #[test]
@@ -2025,7 +2025,11 @@ mod tests {
             let arguments = vec![PEER_FLAG.to_owned(), text.clone()];
             let found = options(&arguments, &[PEER_FLAG]).expect("a known option");
             if text.parse::<IpAddr>().is_err() {
-                prop_assert!(address(&found).is_err(), "{}", text);
+                prop_assert!(
+                    matches!(address(&found), Err(CommandFailure::Usage(_))),
+                    "{}",
+                    text
+                );
             }
         }
     }

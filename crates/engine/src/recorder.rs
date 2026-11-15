@@ -784,7 +784,7 @@ mod tests {
         let recording = recording(&sniffer, &file);
         assert!(has_started(&sniffer));
         assert_eq!(saved(&sniffer, &recording, &clock, 2).datagrams, 2);
-        assert!(recording.finish().is_ok());
+        assert_eq!(recording.finish().map(|progress| progress.datagrams), Ok(2));
         assert_eq!(
             kinds(&file.entries()),
             ["started", "datagram", "datagram", "closed", "ended"]

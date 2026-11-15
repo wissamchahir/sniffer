@@ -1589,7 +1589,10 @@ pub(crate) mod tests {
             Readiness::Late(slow)
         );
         assert!(
-            sniffer.lists().trial.is_some(),
+            sniffer
+                .lists()
+                .trial
+                .is_some_and(|trial| trial.key == "cloudflare"),
             "the earlier trial is still kept, which the lists command must not show"
         );
         let _ = sniffer.stop();
@@ -1834,7 +1837,11 @@ pub(crate) mod tests {
             prop_assert_eq!(parts.join(","), given.as_str(), "{}", given);
             for part in parts.iter().skip(1) {
                 let (kind, _) = part.split_once(':').expect("a later rule's kind");
-                prop_assert!(RuleKind::named(kind).is_some(), "{}", given);
+                prop_assert!(
+                    RuleKind::named(kind).is_some_and(|named| named.name().eq_ignore_ascii_case(kind)),
+                    "{}",
+                    given
+                );
             }
             for part in &parts {
                 for (comma, _) in part.match_indices(',') {

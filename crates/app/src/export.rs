@@ -74,7 +74,7 @@ mod tests {
                 "--save takes a .csv or .json file, not table.txt.".to_owned()
             ))
         );
-        assert!(Save::new("table").is_err());
+        assert!(matches!(Save::new("table"), Err(CommandFailure::Usage(_))));
     }
 
     #[test]

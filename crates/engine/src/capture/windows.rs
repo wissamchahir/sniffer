@@ -146,7 +146,7 @@ pub(super) mod tests {
             CaptureEvent::Statistics(statistics) if statistics.received > 0 => Some(statistics),
             _ => None,
         });
-        assert!(counted.is_some(), "{counted:?}");
+        counted.expect("the adapter reports its kernel count");
     }
 
     #[test]
@@ -620,8 +620,8 @@ pub(super) mod tests {
             read / FLOOD_SECONDS,
             dropped_at_blast_end
         );
-        assert!(recorder.finish().is_ok());
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(recorder.finish().map(|_| ()), Ok(()));
+        assert_eq!(sniffer.stop(), Ok(()));
         drop(scratch);
     }
 

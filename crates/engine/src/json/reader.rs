@@ -715,7 +715,10 @@ mod tests {
             .expect("the sample is JSON"),
             Vec::<Cow<'_, str>>::new()
         );
-        assert!(texts_at("[1,", DEEPEST, &[&[Part::Each]]).is_err());
+        assert!(matches!(
+            texts_at("[1,", DEEPEST, &[&[Part::Each]]),
+            Err(JsonError::NotJson { .. })
+        ));
     }
 
     #[test]
@@ -792,9 +795,12 @@ mod tests {
             r#"{"data":[{"ip":"198.44.138.19","weight":1.5e2,"on":true,"x":null}],"e":"\u00e9 é"}"#;
         for (end, _) in document.char_indices() {
             let cut = document.get(..end).expect("a character boundary");
-            assert!(scalars(cut).is_err(), "{cut}");
+            assert!(
+                matches!(scalars(cut), Err(JsonError::NotJson { .. })),
+                "{cut}"
+            );
         }
-        assert!(scalars(document).is_ok());
+        scalars(document).expect("the whole document reads");
     }
 
     #[test]
@@ -816,7 +822,10 @@ mod tests {
             r#"{"a":1]"#,
             "[1}",
         ] {
-            assert!(scalars(text).is_err(), "{text}");
+            assert!(
+                matches!(scalars(text), Err(JsonError::NotJson { .. })),
+                "{text}"
+            );
         }
     }
 
@@ -850,7 +859,10 @@ mod tests {
             "{\"a\":1]",
             "}",
         ] {
-            assert!(scalars(text).is_err(), "{text:?}");
+            assert!(
+                matches!(scalars(text), Err(JsonError::NotJson { .. })),
+                "{text:?}"
+            );
         }
     }
 

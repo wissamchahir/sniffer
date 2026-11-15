@@ -84,7 +84,7 @@ mod tests {
             looks.fetch_add(1, Ordering::Relaxed);
             is_done.load(Ordering::Acquire)
         }));
-        assert!(ringer.join().is_ok());
+        ringer.join().expect("the doorbell thread ends");
         assert!((1..=2).contains(&looks.load(Ordering::Relaxed)));
     }
 

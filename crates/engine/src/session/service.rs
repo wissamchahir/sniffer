@@ -560,12 +560,14 @@ mod tests {
         }));
         assert_eq!(running.phase(), Phase::Paused);
         running.send(Feed::Resumed(run(2)));
-        assert!(running.next_change().is_some());
+        running
+            .next_change()
+            .expect("a live session has a next change");
         assert_eq!(
             states_woken_through(&running.handle, &running.clock, PLAYER).last(),
             Some(&State::Left)
         );
-        assert!(running.handle.stop().is_ok());
+        assert_eq!(running.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -678,7 +680,7 @@ mod tests {
                 .as_ref()
                 .is_some_and(|found| found.join_count == 1 && found.joins.len() == 1)
         }));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -719,7 +721,7 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner)
             .expect("the peer is in history");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     struct Gate {
@@ -790,7 +792,7 @@ mod tests {
         assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(later)));
         assert!(computer.has_delivered_to_latest(CaptureEvent::Unread(Unread::Ipv6)));
         assert!(until(&sniffer, || sniffer.capture().unread_ipv6 == 1));
-        assert!(release.send(()).is_ok());
+        assert_eq!(release.send(()), Ok(()));
         assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
@@ -839,7 +841,7 @@ mod tests {
             ]
         );
         assert!(joins[0].1 <= joins[1].0);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -906,6 +908,6 @@ mod tests {
                     ))),
             "the session did not drain its burst"
         );
-        assert!(handle.stop().is_ok());
+        assert_eq!(handle.stop(), Ok(()));
     }
 }

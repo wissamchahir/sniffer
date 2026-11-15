@@ -258,11 +258,9 @@ mod tests {
             (AsNumber(3223), ()),
         ]);
         assert_eq!(networks.records(), 2);
-        assert!(
-            networks.of(&AsNumber(1442)).is_some()
-                && networks.of(&AsNumber(3223)).is_some()
-                && networks.of(&AsNumber(1443)).is_none()
-        );
+        assert_eq!(networks.of(&AsNumber(1442)).copied(), Some(()));
+        assert_eq!(networks.of(&AsNumber(3223)).copied(), Some(()));
+        assert_eq!(networks.of(&AsNumber(1443)), None);
         let shares = Shares::keeping_the_highest(vec![
             (AsNumber(24_940), Share::of(7)),
             (AsNumber(55_836), Share::of(4856)),

@@ -23,7 +23,7 @@ const WAIT_LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_micros(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
+pub(crate) enum Mode {
     Floor,
     Parse,
     ParseAndTable,
@@ -31,14 +31,14 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 4] = [
         Self::Floor,
         Self::Parse,
         Self::ParseAndTable,
         Self::WholeEngine,
     ];
 
-    pub const fn name(self) -> &'static str {
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Floor => "floor",
             Self::Parse => "parse",
@@ -47,7 +47,7 @@ impl Mode {
         }
     }
 
-    pub const fn unit(self) -> &'static str {
+    pub(crate) const fn unit(self) -> &'static str {
         match self {
             Self::Floor => "lines",
             Self::Parse | Self::ParseAndTable | Self::WholeEngine => "datagrams",
@@ -55,7 +55,7 @@ impl Mode {
     }
 }
 
-pub struct Measurement {
+pub(crate) struct Measurement {
     pub mode: Mode,
     pub count: u64,
     pub elapsed: Duration,
@@ -64,7 +64,7 @@ pub struct Measurement {
 }
 
 impl Measurement {
-    pub fn rate(&self) -> u64 {
+    pub(crate) fn rate(&self) -> u64 {
         let after_start = self.elapsed.saturating_sub(self.start);
         let after_first = self.count.saturating_sub(1);
         let nanoseconds = after_start.as_nanos();
@@ -76,7 +76,7 @@ impl Measurement {
     }
 }
 
-pub fn measure(recording: &str) -> Result<Vec<Measurement>, String> {
+pub(crate) fn measure(recording: &str) -> Result<Vec<Measurement>, String> {
     Mode::ALL
         .into_iter()
         .map(|mode| measure_one(mode, recording))

@@ -608,8 +608,12 @@ pub(crate) mod tests {
             refusal(database.prepare("SELECT 1; SELECT 2").map(|_| ())),
             Some(DatabaseFailure::Refused(DatabaseRefusal::ManyStatements))
         );
-        assert!(database.prepare("SELECT 1; -- a note").is_ok());
-        assert!(database.prepare("SELECT 1;;").is_ok());
+        let _ = database
+            .prepare("SELECT 1; -- a note")
+            .expect("a trailing comment leaves one statement");
+        let _ = database
+            .prepare("SELECT 1;;")
+            .expect("an empty statement is not counted");
         let mut insert = database
             .prepare("INSERT INTO words VALUES (?, ?)")
             .expect("an insert");
@@ -751,10 +755,9 @@ pub(crate) mod tests {
         });
         assert!(unfinished.is_err_and(|error| error.is_constraint()));
         assert_eq!(words(&database), [(1, Some("one".to_owned()))]);
-        assert!(
-            database
-                .transaction(|_| Ok::<(), DatabaseError>(()))
-                .is_ok()
+        assert_eq!(
+            database.transaction(|_| Ok::<(), DatabaseError>(())),
+            Ok(())
         );
     }
 
@@ -889,10 +892,10 @@ pub(crate) mod tests {
         drop(database);
         let database = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
         assert_eq!(words(&database), []);
-        assert!(
+        assert_eq!(
             database
-                .transaction(|database| database.execute("INSERT INTO words VALUES (4, 'four');"))
-                .is_ok()
+                .transaction(|database| database.execute("INSERT INTO words VALUES (4, 'four');")),
+            Ok(())
         );
         assert_eq!(words(&database), [(4, Some("four".to_owned()))]);
     }

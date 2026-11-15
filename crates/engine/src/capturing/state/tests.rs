@@ -44,8 +44,8 @@ fn opens_a_run_with_the_adapter_that_captured_it() {
 fn answers_which_run_an_open_and_a_finished_capture_hold() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     assert!(capturing.state().is_over());
-    assert!(capturing.state().run().is_none());
-    assert!(capturing.state().pause_reason().is_none());
+    assert_eq!(capturing.state().run(), None);
+    assert_eq!(capturing.state().pause_reason(), None);
 
     capturing.start();
     let statistics = Statistics {
@@ -57,8 +57,8 @@ fn answers_which_run_an_open_and_a_finished_capture_hold() {
     let state = capturing.state();
     assert_eq!(state.live_run(), state.run());
     assert_eq!(state.statistics(), Some(statistics));
-    assert!(state.failure().is_none());
-    assert!(state.pause_reason().is_none());
+    assert_eq!(state.failure(), None);
+    assert_eq!(state.pause_reason(), None);
     assert!(!state.is_over());
 
     let run = state.run().expect("a run").clone();
@@ -67,8 +67,8 @@ fn answers_which_run_an_open_and_a_finished_capture_hold() {
         reason: PauseReason::Adapter,
     };
     assert_eq!(paused.run(), Some(&run));
-    assert!(paused.live_run().is_none());
-    assert!(paused.statistics().is_none());
+    assert_eq!(paused.live_run(), None);
+    assert_eq!(paused.statistics(), None);
     assert_eq!(paused.pause_reason(), Some(PauseReason::Adapter));
     assert!(!paused.is_over());
 
@@ -77,9 +77,9 @@ fn answers_which_run_an_open_and_a_finished_capture_hold() {
         reason: CaptureFailure::Vanished,
     };
     assert_eq!(failed.run(), Some(&run));
-    assert!(failed.live_run().is_none());
-    assert!(failed.statistics().is_none());
-    assert!(failed.pause_reason().is_none());
+    assert_eq!(failed.live_run(), None);
+    assert_eq!(failed.statistics(), None);
+    assert_eq!(failed.pause_reason(), None);
     assert_eq!(failed.failure(), Some(&CaptureFailure::Vanished));
     assert!(failed.is_over());
 }
@@ -325,11 +325,10 @@ fn keeps_each_device_on_this_side_that_sends() {
         (console, sony, Direction::Sent),
         (console, sony, Direction::Received),
     ] {
-        assert!(
-            capturing
-                .captured(RunNumber(1), &from_device(local, hardware, direction))
-                .is_some()
-        );
+        assert!(matches!(
+            capturing.captured(RunNumber(1), &from_device(local, hardware, direction)),
+            Some(Admission::Kept { .. })
+        ));
     }
     assert_eq!(
         capturing
@@ -400,7 +399,7 @@ fn counts_only_the_chosen_devices_packets_in_both_directions() {
     }
     assert_eq!(capturing.other_devices(), 2);
     assert_eq!(capturing.peers().count(), 1);
-    assert!(capturing.peers().get(other.into()).is_none());
+    assert_eq!(capturing.peers().get(other.into()), None);
     assert_eq!(
         capturing
             .devices()
@@ -500,11 +499,10 @@ fn starts_the_other_device_count_again_with_a_new_run() {
 fn pauses_when_the_hotspot_stops_and_keeps_the_peers() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();
-    assert!(
-        capturing
-            .captured(RunNumber(1), &datagram(Direction::Sent))
-            .is_some()
-    );
+    assert!(matches!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
+        Some(Admission::Kept { .. })
+    ));
     capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
     assert!(matches!(
         capturing.state(),
@@ -518,11 +516,10 @@ fn pauses_when_the_hotspot_stops_and_keeps_the_peers() {
 fn resumes_when_the_hotspot_comes_back_on_another_adapter() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();
-    assert!(
-        capturing
-            .captured(RunNumber(1), &datagram(Direction::Sent))
-            .is_some()
-    );
+    assert!(matches!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
+        Some(Admission::Kept { .. })
+    ));
     capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
     capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
     assert!(matches!(capturing.state(), CaptureState::Paused { .. }));
@@ -746,11 +743,10 @@ fn each_run_starts_its_statistics_again() {
 fn start_begins_a_new_list_and_stop_keeps_it() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();
-    assert!(
-        capturing
-            .captured(RunNumber(1), &datagram(Direction::Sent))
-            .is_some()
-    );
+    assert!(matches!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
+        Some(Admission::Kept { .. })
+    ));
     capturing.stop();
     assert_eq!(capturing.peers().count(), 1);
     capturing.start();
@@ -805,11 +801,10 @@ fn announces_a_new_list_apart_from_a_carried_on_one() {
             }
         ]
     ));
-    assert!(
-        capturing
-            .captured(RunNumber(3), &datagram(Direction::Sent))
-            .is_some()
-    );
+    assert!(matches!(
+        capturing.captured(RunNumber(3), &datagram(Direction::Sent)),
+        Some(Admission::Kept { .. })
+    ));
 }
 
 #[test]
@@ -902,11 +897,10 @@ fn announces_a_run_that_fails_to_open_as_started_and_closed() {
 fn a_refused_reopen_pauses_and_keeps_the_list() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();
-    assert!(
-        capturing
-            .captured(RunNumber(1), &datagram(Direction::Sent))
-            .is_some()
-    );
+    assert!(matches!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
+        Some(Admission::Kept { .. })
+    ));
     capturing.pause();
     let (_, transitions) = capturing.resume(Some(Ok(listing(
         computer_adapters(HOME, SHARED, IDLE),
@@ -1065,11 +1059,10 @@ fn closes_a_paused_run_when_stopped_or_started_again() {
 fn a_pause_by_you_keeps_the_peers_and_only_your_resume_opens_a_run() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();
-    assert!(
-        capturing
-            .captured(RunNumber(1), &datagram(Direction::Sent))
-            .is_some()
-    );
+    assert!(matches!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
+        Some(Admission::Kept { .. })
+    ));
     let (answer, transitions) = capturing.pause();
     assert_eq!(answer, PauseAnswer::Paused(RunNumber(1)));
     assert!(matches!(
@@ -1138,7 +1131,7 @@ fn a_pause_by_you_during_an_adapter_pause_keeps_the_capture_paused() {
         []
     );
     assert_eq!(capturing.state().pause_reason(), Some(PauseReason::You));
-    assert!(capturing.state().live_run().is_none());
+    assert_eq!(capturing.state().live_run(), None);
     assert_eq!(capturing.peers().count(), 0);
 }
 

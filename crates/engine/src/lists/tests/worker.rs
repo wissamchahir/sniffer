@@ -39,7 +39,7 @@ fn carries_on_when_a_download_thread_stops() {
             })
             && status("user-country").is_some_and(|country| country.records == Some(1))
     }));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -61,7 +61,7 @@ fn says_when_sniffers_own_http_stack_will_not_open() {
             "WinHTTP didn't open"
         ))))
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -81,7 +81,7 @@ fn says_when_a_download_thread_will_not_start() {
         .error
         .expect("the failed download says why");
     assert!(matches!(error, Failure::Unstarted(_)), "{error:?}");
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -104,7 +104,7 @@ fn says_when_the_pc_cannot_hash_a_download() {
             "{key}"
         );
     }
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -120,7 +120,7 @@ fn says_when_the_lists_ledger_cannot_be_saved() {
         && lists.is_idle()));
     let problem = refresher.handle.read(|lists| lists.problem().cloned());
     assert!(matches!(problem, Some(ListsProblem::Ledger(_))));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -153,7 +153,7 @@ fn waits_for_the_retry_after_a_list_server_sends() {
         not_before <= now + Duration::from_secs(130),
         "{not_before:?}"
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -190,7 +190,7 @@ fn asks_whether_a_list_due_again_changed_and_keeps_it_when_it_did_not() {
         address.contains("mullvad")
             && headers.contains(&Header::IfNoneMatch(EntityTag::of(TAG.to_owned())))
     }));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -230,7 +230,7 @@ fn retires_the_old_list_once_the_ledger_names_the_new_one() {
         .find(|line| line.starts_with("origin-asn\t"))
         .expect("the ledger names the list");
     assert_eq!(line.split('\t').nth(7), Some(stamp), "{line}");
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -283,7 +283,7 @@ fn keeps_the_old_list_until_the_ledger_names_the_new_one() {
         .find(|name| name.starts_with("origin-asn-") && *name != old)
         .expect("the new file is kept")
         .clone();
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     fs::remove_dir(&ledger).expect("the ledger folder is taken");
     fs::write(&ledger, "origin-asn\t1700000000\t\t\t\t\t\t20200101\n").expect("the ledger is back");
     let mut offline = computer.clone();
@@ -294,7 +294,7 @@ fn keeps_the_old_list_until_the_ledger_names_the_new_one() {
     let names = shelf_files(&computer);
     assert!(names.contains(&old.to_owned()), "{names:?}");
     assert!(!names.contains(&new), "{names:?}");
-    assert!(again.handle.stop().is_ok());
+    assert_eq!(again.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -349,7 +349,7 @@ fn tries_a_list_from_another_address_without_keeping_it() {
         Err(Failure::ThreadStopped)
     );
     assert_eq!(refresher.status("cloudflare").records, Some(4));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let mut offline = computer.clone();
     offline.can_exchange = false;
     let unreachable = Refresher::start(&offline, unsubscribed(), None);
@@ -364,7 +364,7 @@ fn tries_a_list_from_another_address_without_keeping_it() {
             "WinHTTP didn't open"
         ))))
     );
-    assert!(unreachable.handle.stop().is_ok());
+    assert_eq!(unreachable.handle.stop(), Ok(()));
     let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50));
     assert!(settle(
         &stackless.changes,
@@ -375,7 +375,7 @@ fn tries_a_list_from_another_address_without_keeping_it() {
         tried(&stackless, "cloudflare", "https://example.com/one")
             .is_err_and(|reason| matches!(reason, Failure::Unstarted(_)))
     );
-    assert!(stackless.handle.stop().is_ok());
+    assert_eq!(stackless.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -423,7 +423,7 @@ fn answers_each_trial_with_its_own_result() {
             outcome: Ok(4),
         }))
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -441,7 +441,7 @@ fn keeps_the_wait_a_server_asked_for_across_a_launch() {
         refresher.status("cloudflare").error,
         Some(Failure::Fetch(FetchError::Status { code: 429, .. }))
     ));
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let ledger =
         fs::read_to_string(computer.shelf().join("ledger.tsv")).expect("the ledger is saved");
     let line = ledger
@@ -469,7 +469,7 @@ fn keeps_the_wait_a_server_asked_for_across_a_launch() {
             .all(|(address, _)| !address.contains("client/v4/ips")),
         "asked again within the hour the server told Sniffer to wait: {newest:?}"
     );
-    assert!(again.handle.stop().is_ok());
+    assert_eq!(again.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -503,7 +503,7 @@ fn asks_again_when_the_network_returns_after_a_zero_retry_after() {
         "the list kept the wait Sniffer made instead of the zero wait the server named: {:?}",
         computer.asked()[asked..].to_vec()
     );
-    assert!(refresher.handle.stop().is_ok());
+    assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
 
@@ -553,7 +553,7 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
     let first = Refresher::start(&good, unsubscribed(), None);
     assert!(settle(&first.changes, &first.handle, Lists::is_idle));
     let before = what_a_user_sees(&first);
-    assert!(first.handle.stop().is_ok());
+    assert_eq!(first.handle.stop(), Ok(()));
     assert!(
         before
             .0
@@ -618,7 +618,7 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
             lists.is_idle() && lists.statuses().iter().any(|status| status.error.is_some())
         }));
         let after = what_a_user_sees(&again);
-        assert!(again.handle.stop().is_ok());
+        assert_eq!(again.handle.stop(), Ok(()));
         let answers = |seen: &Answers| {
             seen.iter()
                 .map(|(address, classification, network)| {

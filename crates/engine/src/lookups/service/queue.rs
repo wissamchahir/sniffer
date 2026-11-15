@@ -108,7 +108,7 @@ mod tests {
         queue.add_first(CONSOLE, now.instant, None);
         assert_eq!(queue.next_time(), Some(now.instant));
         assert_eq!(queue.due(now).map(|waiting| waiting.address), Some(CONSOLE));
-        assert!(queue.due(now).is_none());
+        assert_eq!(queue.due(now).map(|waiting| waiting.address), None);
         assert!(!queue.is_empty());
         assert_eq!(
             queue

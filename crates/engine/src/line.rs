@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(state.delay, None);
         assert_eq!(state.jitter, None);
         assert_eq!(state.log.len(), 0);
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -358,7 +358,7 @@ mod tests {
                 largest: milliseconds(40),
             })
         );
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -374,7 +374,7 @@ mod tests {
                 state.sent == sent && state.jitter == Some(Duration::from_nanos(expected))
             }));
         }
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -396,7 +396,7 @@ mod tests {
         );
         assert_eq!(state.jitter, Some(Duration::ZERO));
         assert_eq!(state.log.last().map(|echo| echo.delay), Some(None));
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -413,7 +413,7 @@ mod tests {
         );
         started.close();
         assert_eq!(started.state().sent, 2);
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -428,7 +428,7 @@ mod tests {
         started.close();
         started.advance(Duration::from_secs(3));
         assert_eq!(started.state().sent, 2);
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -453,7 +453,7 @@ mod tests {
                 .iter()
                 .all(|(_, timeout)| *timeout == ECHO_TIMEOUT)
         );
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -480,7 +480,7 @@ mod tests {
         );
         assert_eq!(state.sent, 2);
         assert_eq!(started.pinger.asked().len(), 2);
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -503,7 +503,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [IpAddr::V4(FRIEND), IpAddr::V4(FRIEND)]
         );
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -548,7 +548,7 @@ mod tests {
         started.advance(Duration::from_secs(2));
         assert_eq!(started.state().sent, 0);
         assert_eq!(started.pinger.asked().len(), 0);
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -566,7 +566,7 @@ mod tests {
             state.log.first().map(|echo| echo.delay),
             Some(Some(milliseconds(14)))
         );
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -579,7 +579,7 @@ mod tests {
         assert_eq!(state.delay, None);
         assert_eq!(state.jitter, None);
         assert_eq!(state.log.first().map(|echo| echo.delay), Some(None));
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -590,7 +590,7 @@ mod tests {
         started.advance(Duration::from_secs(2));
         started.resume();
         assert!(started.until(|state| state.sent == 2));
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -619,7 +619,7 @@ mod tests {
         started.advance(Duration::from_secs(3));
         assert_eq!(started.state().sent, 0);
         assert_eq!(started.pinger.asked().len(), 0);
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 
     #[test]
@@ -642,6 +642,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [IpAddr::V4(CLOUDFLARE)]
         );
-        assert!(started.handle.stop().is_ok());
+        assert_eq!(started.handle.stop(), Ok(()));
     }
 }

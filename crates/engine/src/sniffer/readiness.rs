@@ -408,7 +408,7 @@ mod tests {
         );
         let waited = started.elapsed();
         assert!(waited < STATISTICS_INTERVAL / 2, "{waited:?}");
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -431,7 +431,7 @@ mod tests {
         );
         let _ = release.send(());
         drop(release);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(looks.load(Ordering::SeqCst), 2);
         let _ = release.send(());
         drop(release);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -500,7 +500,7 @@ mod tests {
                 .read(|line| (line.sent, line.delay.map(|delay| delay.last))),
             (1, Some(STEADY_DELAY))
         );
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -536,7 +536,7 @@ mod tests {
                 .saturating_add(session.left_behind()),
             sent
         );
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -579,7 +579,7 @@ mod tests {
                 Message::new("Windows named no folder")
             ))))
         );
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -595,7 +595,7 @@ mod tests {
         );
         let _ = release.send(());
         drop(release);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(waiting_for(), None);
         let _ = release.send(());
         drop(release);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -661,14 +661,15 @@ mod tests {
             sniffer.ready(std::slice::from_ref(&asked), None, &released_when_waiting),
             Readiness::Ready
         );
-        assert!(
-            release.lock().expect("the release").is_none(),
+        assert_eq!(
+            release.lock().expect("the release").as_ref().map(drop),
+            None,
             "the start was waiting when the second Npcap check was released"
         );
         assert!(matches!(
             sniffer.capture().state,
             CaptureState::Capturing { .. }
         ));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 }

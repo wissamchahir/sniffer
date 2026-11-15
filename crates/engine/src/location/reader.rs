@@ -437,11 +437,16 @@ mod tests {
         assert_eq!(remapped.records(), 1);
         assert_eq!(WALKS.with(Cell::get), 0, "the count comes with the remap");
         assert_eq!(remapped.place(HELSINKI), loaded.place(HELSINKI));
-        assert!(loaded.remapped(&other).is_none(), "another database");
-        assert!(
+        assert_eq!(
+            loaded.remapped(&other).map(|cities| cities.records()),
+            None,
+            "another database"
+        );
+        assert_eq!(
             loaded
                 .remapped(&scratch.path().join("missing.mmdb"))
-                .is_none(),
+                .map(|cities| cities.records()),
+            None,
             "a missing file"
         );
     }
@@ -450,7 +455,7 @@ mod tests {
     fn opens_the_built_in_databases_without_walking_their_networks() {
         WALKS.with(|walks| walks.set(0));
         for layout in [MaxMindLayout::Countries, MaxMindLayout::Networks] {
-            assert!(MaxMindDatabase::built_in(layout).is_some());
+            MaxMindDatabase::built_in(layout).expect("the built-in database reads");
         }
         assert_eq!(
             WALKS.with(Cell::get),

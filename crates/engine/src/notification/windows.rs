@@ -468,7 +468,7 @@ mod tests {
                 handle,
             )
         });
-        assert!(registration.is_none());
+        assert_eq!(registration.map(drop), None);
         assert_eq!(receiver.try_recv(), Err(TryRecvError::Disconnected));
     }
 
@@ -539,12 +539,14 @@ mod tests {
         });
         let context = Arc::into_raw(Arc::clone(&query)).cast();
         unsafe { answered(context, ptr::null()) };
-        assert!(
+        assert_eq!(
             query
                 .answer
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .is_none()
+                .as_ref()
+                .map(drop),
+            None
         );
     }
 
