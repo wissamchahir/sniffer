@@ -39,6 +39,7 @@ pub enum Command {
 
 pub enum Event {
     Feed(Feed),
+    Feeds(Vec<Feed>),
     Datagram {
         datagram: Datagram,
         is_join_start: bool,
@@ -222,6 +223,12 @@ impl StorageService {
         }
     }
 
+    fn hear(&mut self, feed: &Feed, now: Moment) {
+        if let Some(health) = self.storage.hear(feed, now) {
+            self.report(&health);
+        }
+    }
+
     fn report(&mut self, health: &Health) {
         let problem = self
             .storage
@@ -309,9 +316,10 @@ impl Service for StorageService {
 
     fn event(&mut self, event: Event, now: Moment) {
         match event {
-            Event::Feed(feed) => {
-                if let Some(health) = self.storage.hear(&feed, now) {
-                    self.report(&health);
+            Event::Feed(feed) => self.hear(&feed, now),
+            Event::Feeds(feeds) => {
+                for feed in &feeds {
+                    self.hear(feed, now);
                 }
             }
             Event::Datagram {

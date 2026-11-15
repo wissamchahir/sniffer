@@ -369,9 +369,9 @@ mod tests {
     use sniffer_engine::sightings::{
         DeviceSighting, SessionSighting, Sighting, Sightings, TrafficSighting,
     };
-    use sniffer_engine::sizes::Sizes;
     use sniffer_engine::source::{Origin, Source as ValueSource, Sourced};
     use sniffer_engine::storage::{Problem, ProblemFailure};
+    use sniffer_engine::test_support::Sizes;
     use sniffer_engine::watching::DeviceChoice;
 
     use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};

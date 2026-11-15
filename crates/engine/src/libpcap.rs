@@ -32,7 +32,7 @@ mod bindings {
     #[cfg(windows)]
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub struct Timeval {
+    pub(crate) struct Timeval {
         pub tv_sec: i32,
         pub tv_usec: i32,
     }
@@ -40,14 +40,14 @@ mod bindings {
     #[cfg(not(windows))]
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub struct Timeval {
+    pub(crate) struct Timeval {
         pub tv_sec: i64,
         pub tv_usec: i32,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub struct PacketHeader {
+    pub(crate) struct PacketHeader {
         pub ts: Timeval,
         pub caplen: u32,
         #[allow(dead_code, reason = "the captured length is the length Sniffer reads")]
@@ -252,26 +252,26 @@ mod bindings {
     }
 
     #[repr(C)]
-    pub struct Packet<'frame> {
+    pub(crate) struct Packet<'frame> {
         pub header: &'frame PacketHeader,
         pub data: &'frame [u8],
     }
 
     #[cfg(test)]
-    pub enum Offline {}
+    pub(crate) enum Offline {}
 
-    pub trait State {}
+    pub(crate) trait State {}
 
     #[cfg(test)]
     impl State for Offline {}
 
     #[cfg(windows)]
-    pub enum Active {}
+    pub(crate) enum Active {}
 
     #[cfg(windows)]
     impl State for Active {}
 
-    pub trait Activated: State {}
+    pub(crate) trait Activated: State {}
 
     #[cfg(test)]
     impl Activated for Offline {}
@@ -280,7 +280,7 @@ mod bindings {
     impl Activated for Active {}
 
     #[cfg(windows)]
-    pub struct Settings {
+    pub(crate) struct Settings {
         handle: *mut c_void,
         functions: &'static Functions,
     }
@@ -288,24 +288,24 @@ mod bindings {
     #[cfg(windows)]
     impl Settings {
         #[must_use]
-        pub fn promiscuous(self, is_promiscuous: bool) -> Self {
+        pub(crate) fn promiscuous(self, is_promiscuous: bool) -> Self {
             unsafe { (self.functions.set_promiscuous)(self.handle, i32::from(is_promiscuous)) };
             self
         }
 
         #[must_use]
-        pub fn immediate_mode(self, is_immediate: bool) -> Self {
+        pub(crate) fn immediate_mode(self, is_immediate: bool) -> Self {
             unsafe { (self.functions.set_immediate)(self.handle, i32::from(is_immediate)) };
             self
         }
 
         #[must_use]
-        pub fn timeout(self, milliseconds: i32) -> Self {
+        pub(crate) fn timeout(self, milliseconds: i32) -> Self {
             unsafe { (self.functions.set_timeout)(self.handle, milliseconds) };
             self
         }
 
-        pub fn open(mut self) -> Result<Capture<Active>, Error> {
+        pub(crate) fn open(mut self) -> Result<Capture<Active>, Error> {
             if unsafe { (self.functions.activate)(self.handle) } != 0 {
                 let handle = std::mem::replace(&mut self.handle, ptr::null_mut());
                 let error = error_of(self.functions, handle);
@@ -330,7 +330,7 @@ mod bindings {
         }
     }
 
-    pub struct Capture<T: State> {
+    pub(crate) struct Capture<T: State> {
         handle: *mut c_void,
         functions: &'static Functions,
         _marker: PhantomData<T>,
@@ -348,7 +348,7 @@ mod bindings {
 
     #[cfg(windows)]
     impl Capture<Active> {
-        pub fn from_device(
+        pub(crate) fn from_device(
             library: &crate::npcap::NpcapLibrary,
             adapter: &str,
         ) -> Result<Settings, Error> {
@@ -366,12 +366,15 @@ mod bindings {
     #[cfg(test)]
     impl Capture<Offline> {
         #[cfg(windows)]
-        pub fn from_file(library: &crate::npcap::NpcapLibrary, path: &Path) -> Result<Self, Error> {
+        pub(crate) fn from_file(
+            library: &crate::npcap::NpcapLibrary,
+            path: &Path,
+        ) -> Result<Self, Error> {
             offline(functions(library)?, path)
         }
 
         #[cfg(not(windows))]
-        pub fn from_file(path: &Path) -> Result<Self, Error> {
+        pub(crate) fn from_file(path: &Path) -> Result<Self, Error> {
             offline(functions(), path)
         }
     }
@@ -412,7 +415,7 @@ mod bindings {
     }
 
     impl<T: Activated> Capture<T> {
-        pub fn filter(&mut self, expression: &str, is_optimized: bool) -> Result<(), Error> {
+        pub(crate) fn filter(&mut self, expression: &str, is_optimized: bool) -> Result<(), Error> {
             let expression = CString::new(expression).map_err(|_| Error::InvalidInputString)?;
             let mut program = BpfProgram {
                 length: 0,
@@ -438,11 +441,11 @@ mod bindings {
             Ok(())
         }
 
-        pub fn get_datalink(&self) -> Linktype {
+        pub(crate) fn get_datalink(&self) -> Linktype {
             Linktype(unsafe { (self.functions.datalink)(self.handle) })
         }
 
-        pub fn next_packet(&mut self) -> Result<Packet<'_>, Error> {
+        pub(crate) fn next_packet(&mut self) -> Result<Packet<'_>, Error> {
             let mut header = ptr::null_mut();
             let mut data = ptr::null();
             let read =
@@ -455,7 +458,7 @@ mod bindings {
             }
         }
 
-        pub fn stats(&mut self) -> Result<Stat, Error> {
+        pub(crate) fn stats(&mut self) -> Result<Stat, Error> {
             let mut statistics = PcapStat::default();
             if unsafe { (self.functions.statistics)(self.handle, &raw mut statistics) } != 0 {
                 return Err(error_of(self.functions, self.handle));
@@ -1163,12 +1166,12 @@ mod bindings {
 }
 
 #[cfg(windows)]
-pub use bindings::Active;
+pub(crate) use bindings::Active;
 #[cfg(test)]
 #[allow(
     unused_imports,
     reason = "the capture tests name the offline link type"
 )]
-pub use bindings::Offline;
+pub(crate) use bindings::Offline;
 #[cfg(any(windows, test))]
-pub use bindings::{Activated, Capture, Device, Error, PacketHeader, Stat};
+pub(crate) use bindings::{Activated, Capture, Device, Error, PacketHeader, Stat};

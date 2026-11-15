@@ -1,12 +1,12 @@
 use super::Reach;
 use crate::notification::ConnectivityChanges;
 
-pub struct ConnectivityWatch {
+pub(crate) struct ConnectivityWatch {
     _changes: ConnectivityChanges,
 }
 
 impl ConnectivityWatch {
-    pub fn start(on_change: impl Fn(Reach) + Send + Sync + 'static) -> Option<Self> {
+    pub(crate) fn start(on_change: impl Fn(Reach) + Send + Sync + 'static) -> Option<Self> {
         let changes = ConnectivityChanges::start(move |hint| {
             on_change(Reach::from_level(hint.ConnectivityLevel.0));
         })?;

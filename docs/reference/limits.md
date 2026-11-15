@@ -92,6 +92,7 @@ Measured on the PC on 2026-11-08 at commit `4c5be52`, whose rebased form is `fa8
 The session's queue held the ceiling and left 766,347 letters behind in the known-peer shape before the deadline index landed, while every other queue drained; that shape sent 83,496 packets a second and the kernel dropped none.
 
 Sniffer hands each packet to every service through a queue of at most 32,768 letters, so an overload shows as that service's backlog and as a count of the letters it left behind, like the kernel's drop count; a service that keeps up leaves none behind.
+The history route, to storage or to the session, gets packets that waited behind each other in letters of up to 64, and its backlog and its count left behind count the packets in them, so its queue still holds at most 32,760 packets, at 88 bytes each in a batch, about 2.9 MB.
 Npcap's drop count covers only its own buffer and resource limits, so `kernel drops 0` does not mean no packet was lost before it.
 
 ## Sessions

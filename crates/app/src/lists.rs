@@ -430,7 +430,6 @@ pub(crate) mod tests {
     use proptest::test_runner::RngSeed;
 
     use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::connectivity::Reach;
     use sniffer_engine::http::{Exchange, HttpsAddress};
     use sniffer_engine::lists::hiding::Target;
     use sniffer_engine::lists::ip_types::IpType;
@@ -442,6 +441,7 @@ pub(crate) mod tests {
     use sniffer_engine::service::{Cause, Sink};
     use sniffer_engine::sniffer::{Parts, Sniffer};
     use sniffer_engine::storage::{RuleKey, RuleKind};
+    use sniffer_engine::test_support::Reach;
 
     use sniffer_engine::adapter::Adapter;
     use sniffer_engine::capture::CaptureEvent;

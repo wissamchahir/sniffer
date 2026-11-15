@@ -34,6 +34,10 @@ use crate::session::{Numbers, Owners};
 use crate::sniffer::{Parts, SessionParts, Sniffer};
 use crate::special::Registry;
 
+pub use crate::connectivity::Reach;
+pub use crate::sizes::Sizes;
+pub const SECONDS_PER_DAY: i64 = crate::time::SECONDS_PER_DAY;
+
 const POLL: Duration = Duration::from_millis(5);
 const PREFIX_LENGTH: u8 = 24;
 const REDIRECT_LIMIT: usize = 8;
@@ -603,6 +607,12 @@ impl ServedPages {
         self
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn is_held_elsewhere(&self) -> bool {
+        Arc::strong_count(&self.shared) > 1
+    }
+
     #[must_use]
     pub fn asked(&self) -> Vec<(String, Vec<Header>)> {
         self.shared
@@ -745,9 +755,12 @@ impl Read for Trickle {
 struct Slow;
 
 impl Read for Slow {
-    fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
-        thread::sleep(Duration::from_hours(1));
-        Ok(0)
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        thread::sleep(Duration::from_millis(200));
+        Ok(bytes.first_mut().map_or(0, |first| {
+            *first = b'[';
+            1
+        }))
     }
 }
 

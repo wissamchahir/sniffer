@@ -108,7 +108,7 @@ fn checks_npcap_follows_the_adapters_and_lists_them_at_once() {
     assert!(bench.handle.read(Capturing::is_following_adapters));
     assert_eq!(bench.handle.read(Capturing::npcap), Some(Ok(npcap())));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
-    assert!(bench.until(|capture| capture.listing_count() >= 2));
+    assert!(bench.until(|capture| capture.listing_count() > LISTINGS_AT_STARTUP));
     assert_eq!(
         (bench.capture.listing_count(), bench.capture.watch_count()),
         (LISTINGS_AT_STARTUP + 1, 1)
@@ -772,13 +772,9 @@ fn opens_the_adapter_you_choose() {
 fn a_later_history_sink_takes_the_feed_from_the_one_before() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     let (first_feed, first) = std::sync::mpsc::channel();
-    assert!(
-        bench
-            .handle
-            .has_subscribed(Subscription::History(Sink::new(move |item| {
-                first_feed.send(item).is_ok()
-            })))
-    );
+    assert!(bench.handle.has_subscribed(Subscription::History(Sink::new(
+        move |items: Vec<Feed>| { items.into_iter().all(|item| first_feed.send(item).is_ok()) }
+    ))));
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
@@ -789,13 +785,9 @@ fn a_later_history_sink_takes_the_feed_from_the_one_before() {
         Ok(Feed::Datagram(Datagram { .. }))
     ));
     let (second_feed, second) = std::sync::mpsc::channel();
-    assert!(
-        bench
-            .handle
-            .has_subscribed(Subscription::History(Sink::new(move |item| {
-                second_feed.send(item).is_ok()
-            })))
-    );
+    assert!(bench.handle.has_subscribed(Subscription::History(Sink::new(
+        move |items: Vec<Feed>| { items.into_iter().all(|item| second_feed.send(item).is_ok()) }
+    ))));
     assert!(matches!(
         second.recv_timeout(PATIENCE),
         Ok(Feed::Resumed(Run {
@@ -809,6 +801,61 @@ fn a_later_history_sink_takes_the_feed_from_the_one_before() {
         Ok(Feed::Datagram(Datagram { .. }))
     ));
     assert!(first.try_recv().is_err());
+}
+
+#[test]
+fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let (letters, heard) = std::sync::mpsc::channel();
+    assert!(bench.handle.has_subscribed(Subscription::History(Sink::new(
+        move |feeds: Vec<Feed>| { letters.send(feeds).is_ok() }
+    ))));
+    let (entered, entering) = std::sync::mpsc::channel();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let is_holding = std::sync::atomic::AtomicBool::new(true);
+    assert!(
+        bench
+            .handle
+            .has_subscribed(Subscription::Feed(Sink::new(move |feed| {
+                if matches!(feed, Feed::Datagram(_))
+                    && is_holding.swap(false, std::sync::atomic::Ordering::AcqRel)
+                {
+                    let _ = entered.send(());
+                    let _ = gate
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv_timeout(PATIENCE);
+                }
+                true
+            })))
+    );
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(matches!(
+        heard.recv_timeout(PATIENCE).as_deref(),
+        Ok([Feed::Started(_)])
+    ));
+    assert!(bench.has_captured(0, datagram(Direction::Sent)));
+    assert_eq!(entering.recv_timeout(PATIENCE), Ok(()));
+    for _ in 0..super::HISTORY_BATCH {
+        assert!(bench.has_captured(0, datagram(Direction::Received)));
+    }
+    assert!(release.send(()).is_ok());
+    let letters: Vec<Vec<Feed>> = (0..2)
+        .map_while(|_| heard.recv_timeout(PATIENCE).ok())
+        .collect();
+    assert_eq!(
+        letters.iter().map(Vec::len).collect::<Vec<_>>(),
+        vec![super::HISTORY_BATCH, 1]
+    );
+    assert!(
+        letters
+            .iter()
+            .flatten()
+            .all(|feed| matches!(feed, Feed::Datagram(_)))
+    );
+    assert!(heard.try_recv().is_err());
 }
 
 #[test]

@@ -42,7 +42,7 @@ On 2026-11-14 `sniffer.exe` measured 12,863,488 bytes, and a clean build took 10
 | ---------------------------------------- | ----------------------------------------------------------- |
 | <https://crates.io/crates/etherparse>    | Reading Ethernet, IPv4 and UDP headers                      |
 | <https://crates.io/crates/maxminddb>     | Reading the GeoIP `.mmdb` files, and mapping the city file  |
-| <https://crates.io/crates/flate2>        | Unpacking downloaded lists, with its Rust backend           |
+| <https://crates.io/crates/flate2>        | Unpacking downloaded lists, with its zlib-rs backend         |
 | <https://crates.io/crates/windows>       | Every Windows API, on Windows only                          |
 | <https://crates.io/crates/proptest>      | Property tests of the parsers, in the tests only            |
 

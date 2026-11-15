@@ -1,3 +1,4 @@
+#![deny(unreachable_pub)]
 #![expect(
     clippy::missing_errors_doc,
     reason = "Sniffer has no doc comments, so each error type says what can fail"
@@ -12,7 +13,7 @@ mod cache;
 pub mod capture;
 pub mod capturing;
 mod company;
-pub mod connectivity;
+mod connectivity;
 mod database;
 pub mod datagram;
 pub mod devices;
@@ -20,7 +21,7 @@ pub mod export;
 pub mod folders;
 #[cfg(feature = "fuzzing")]
 pub mod fuzzing;
-pub mod gaps;
+mod gaps;
 pub mod http;
 mod json;
 mod libpcap;
@@ -44,7 +45,7 @@ mod retry;
 pub mod service;
 pub mod session;
 pub mod sightings;
-pub mod sizes;
+mod sizes;
 pub mod sniffer;
 pub mod source;
 pub mod special;
@@ -53,7 +54,7 @@ mod teredo;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod text;
-pub mod time;
+mod time;
 pub mod times;
 pub mod watching;
 
@@ -86,12 +87,17 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_cache_and_json_modules_private() {
+    fn keeps_the_modules_the_app_never_uses_private() {
         let declarations: Vec<&str> = include_str!("lib.rs").lines().map(str::trim).collect();
-        assert!(declarations.contains(&"mod cache;"));
-        assert!(declarations.contains(&"mod json;"));
-        assert!(!declarations.contains(&"pub mod cache;"));
-        assert!(!declarations.contains(&"pub mod json;"));
+        for module in ["cache", "connectivity", "gaps", "json", "sizes", "time"] {
+            assert!(declarations.contains(&format!("mod {module};").as_str()));
+            assert!(!declarations.contains(&format!("pub mod {module};").as_str()));
+        }
+    }
+
+    #[test]
+    fn flags_every_unreachable_public_item() {
+        assert!(include_str!("lib.rs").starts_with("#![deny(unreachable_pub)]"));
     }
 
     #[test]

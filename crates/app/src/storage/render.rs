@@ -314,7 +314,7 @@ mod tests {
     use sniffer_engine::peers::Traffic;
     use sniffer_engine::ports::PortTrail;
     use sniffer_engine::rates::{Peak, Rate};
-    use sniffer_engine::sizes::Sizes;
+    use sniffer_engine::test_support::Sizes;
 
     use super::{Peaks, gaps_line, milliseconds, peaks, ports, size_line};
 

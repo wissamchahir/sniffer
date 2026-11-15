@@ -1262,9 +1262,9 @@ mod tests {
 
         fn watch_reach(
             &self,
-            changes: Sink<sniffer_engine::connectivity::Reach>,
+            changes: Sink<sniffer_engine::test_support::Reach>,
         ) -> Option<Box<dyn Send>> {
-            changes.has_delivered(sniffer_engine::connectivity::Reach::Internet);
+            changes.has_delivered(sniffer_engine::test_support::Reach::Internet);
             Some(Box::new(()))
         }
     }

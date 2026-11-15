@@ -2,7 +2,7 @@ use std::time::SystemTime;
 
 use crate::analysis::Spread;
 
-pub const CAPACITY: usize = 64;
+pub(crate) const CAPACITY: usize = 64;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Gaps {

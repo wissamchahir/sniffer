@@ -15,7 +15,7 @@ use crate::lookups::{
 };
 use crate::message::Message;
 use crate::network::Network;
-use crate::service::{Changes, Clock, Handle, Reply as ServiceReply, Sink, start};
+use crate::service::{Changes, Clock, FINISH_PATIENCE, Handle, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
 use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages, UnpluggedLookups};
 use crate::test_support::{settle_within, until};
@@ -493,4 +493,20 @@ pub(crate) fn organization(answers: &Answers) -> Option<&str> {
         Lookup::Found(registration) => registration.organization.as_deref(),
         Lookup::Pending(_) | Lookup::Offline | Lookup::Failed(_) | Lookup::Nothing => None,
     }
+}
+
+#[test]
+fn joins_its_fetch_thread_before_it_finishes() {
+    let fake = Fake::default();
+    fake.pages.serve(IANA, Page::empty(200).slowing());
+    let running = run(&fake);
+    assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+    assert!(until(&running.changes, Duration::from_secs(5), || fake
+        .fetched()
+        .iter()
+        .any(|address| address == IANA)));
+    let started = Instant::now();
+    assert_eq!(running.handle.finish(), Ok(()));
+    assert!(started.elapsed() < FINISH_PATIENCE);
+    assert!(!fake.pages.is_held_elsewhere());
 }

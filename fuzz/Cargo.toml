@@ -12,7 +12,7 @@ cargo-fuzz = true
 
 [dependencies]
 etherparse = "=0.21.0"
-flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs", "runtime_detection"] }
 libfuzzer-sys = "=0.4.13"
 sniffer-engine = { path = "../crates/engine", features = ["fuzzing"] }
 

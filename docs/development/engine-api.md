@@ -221,6 +221,7 @@ Each change to the capture names the transitions it made, and the feed sends exa
 
 Packets from addresses before the console sent to them, with their distinct addresses, and packets left out of a full table never reach the feed.
 The kernel's statistics reach it once more with the run's last counts, on a pause or a close.
+`Subscription::History` hears the same feed in batches, `Vec<Feed>`: the packets that waited behind each other share one letter, at most 64, a run's change goes out at once with the packets before it, and the batch goes out as soon as the capture service has nothing left to read, so a lone packet is never held back.
 `Subscription::Peers` carries a second stream, one address when the peer table first keeps it, so its subscriber hears each new peer once instead of every packet.
 
 ## Peers
