@@ -216,3 +216,14 @@ Windows.Networking.Connectivity.INetworkInformationStatics2
 !Windows.Networking.Connectivity.INetworkInformationStatics2::FindConnectionProfilesAsync
 INVALID_HANDLE_VALUE
 ERROR_SUCCESS
+GetExtendedUdpTable
+UDP_TABLE_OWNER_PID
+MIB_UDPTABLE_OWNER_PID
+MIB_UDPROW_OWNER_PID
+MIB_UDP6TABLE_OWNER_PID
+MIB_UDP6ROW_OWNER_PID
+ERROR_INSUFFICIENT_BUFFER
+TH32CS_SNAPPROCESS
+PROCESSENTRY32W
+Process32FirstW
+Process32NextW

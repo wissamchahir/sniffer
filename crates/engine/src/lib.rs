@@ -31,6 +31,7 @@ mod notification;
 pub mod npcap;
 pub mod peers;
 pub mod ports;
+pub mod processes;
 pub mod rates;
 pub mod recorder;
 pub mod recording;

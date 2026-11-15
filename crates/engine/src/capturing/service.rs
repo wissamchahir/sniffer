@@ -1,11 +1,15 @@
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
+use crate::datagram::{Datagram, Direction};
+use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Admission;
+use crate::processes::{PortOwners, ProcessName, Reading};
 use crate::service::Cause;
 use crate::service::{Cancel, Commands, Handle, Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::Registry;
@@ -29,6 +33,7 @@ pub enum Subscription {
 pub enum Command {
     Choose(Choice),
     ChooseDevice(DeviceChoice),
+    ChooseProcess(Option<ProcessName>),
     Start(Reply<StartAnswer>),
     Pause(Reply<PauseAnswer>),
     Resume(Reply<ResumeAnswer>),
@@ -77,6 +82,8 @@ pub trait CaptureSystem: Send + 'static {
         events: Sink<CaptureEvent>,
         special: Arc<Registry>,
     ) -> Result<(), Unopened>;
+
+    fn read_processes(&self) -> Result<Reading, Message>;
 }
 
 pub struct CaptureService {
@@ -91,6 +98,10 @@ pub struct CaptureService {
     peer_subscribers: Vec<Sink<IpAddr>>,
     history: Option<Sink<Vec<Feed>>>,
     heard: Vec<Feed>,
+    owners: PortOwners,
+    missed: HashSet<u16>,
+    next_reading: Option<Instant>,
+    is_on_this_computer: bool,
 }
 
 pub(crate) const HISTORY_BATCH: usize = 64;
@@ -125,6 +136,10 @@ impl CaptureService {
             peer_subscribers: Vec::new(),
             history: None,
             heard: Vec::new(),
+            owners: PortOwners::default(),
+            missed: HashSet::new(),
+            next_reading: None,
+            is_on_this_computer: false,
         }
     }
 
@@ -182,20 +197,63 @@ impl CaptureService {
         if self.open_run.as_ref().map(|open| open.number) != live {
             self.open_run = None;
         }
+        self.is_on_this_computer = self.capturing.read(Capturing::is_on_this_computer);
         for transition in &transitions {
             self.feed(&transition.feed());
         }
         result
     }
 
-    fn captured(&mut self, run: RunNumber, event: &CaptureEvent) {
+    fn read_processes(&mut self, now: Instant) {
+        self.next_reading = now.checked_add(STATISTICS_INTERVAL);
+        self.missed.clear();
+        let (failure, is_running) = match self.system.read_processes() {
+            Ok(reading) => {
+                self.owners = PortOwners::of(reading);
+                let is_running = self
+                    .capturing
+                    .read(|capturing| capturing.process_choice().cloned())
+                    .map(|chosen| self.owners.is_running(&chosen));
+                (None, is_running)
+            }
+            Err(failure) => (Some(failure), None),
+        };
+        self.apply(|capturing| {
+            capturing.read_processes(failure);
+            is_running.map_or_else(Vec::new, |is_running| capturing.follow_process(is_running))
+        });
+    }
+
+    fn is_reading_processes(&self) -> bool {
+        self.capturing
+            .read(|capturing| capturing.is_on_this_computer() && !capturing.state().is_over())
+    }
+
+    fn owner(&mut self, datagram: &Datagram, now: Instant) -> Option<ProcessName> {
+        if !self.is_on_this_computer {
+            return None;
+        }
+        let port = datagram.ports.local;
+        if let Some(owner) = self.owners.owner(datagram.local, port) {
+            return Some(owner.clone());
+        }
+        if datagram.direction != Direction::Sent || self.missed.contains(&port) {
+            return None;
+        }
+        self.read_processes(now);
+        self.missed.insert(port);
+        self.owners.owner(datagram.local, port).cloned()
+    }
+
+    fn captured(&mut self, run: RunNumber, event: &CaptureEvent, now: Instant) {
         let datagram = if let CaptureEvent::Datagram(datagram) = event {
             Some(*datagram)
         } else {
             None
         };
+        let owner = datagram.and_then(|datagram| self.owner(&datagram, now));
         let (admission, is_sent) = self.capturing.update(|capturing| {
-            let admission = capturing.captured(run, event);
+            let admission = capturing.captured_from(run, event, owner.as_ref());
             let is_sent = matches!(admission, Some(Admission::Kept { .. }));
             if is_sent {
                 capturing.sent_feed();
@@ -367,6 +425,10 @@ impl Service for CaptureService {
                 capturing.choose_device(choice);
                 Vec::new()
             }),
+            Command::ChooseProcess(choice) => self.apply(|capturing| {
+                capturing.choose_process(choice);
+                Vec::new()
+            }),
             Command::Start(reply) => {
                 let answer = self.apply_with(Capturing::start_run);
                 reply.send(answer);
@@ -389,7 +451,7 @@ impl Service for CaptureService {
         }
     }
 
-    fn event(&mut self, event: Event, _now: Moment) {
+    fn event(&mut self, event: Event, now: Moment) {
         match event {
             Event::AddressesChanged => self.list_again(),
             Event::AddressWatchFailed(cause) => {
@@ -403,16 +465,27 @@ impl Service for CaptureService {
                 let listing = self.listing();
                 self.apply(|capturing| capturing.end(run, end, listing));
             }
-            Event::Captured { run, event } => self.captured(run, &event),
+            Event::Captured { run, event } => self.captured(run, &event, now.instant),
         }
     }
 
     fn due(&self, now: Moment) -> Option<Instant> {
-        (!self.heard.is_empty()).then_some(now.instant)
+        let reading = self
+            .is_reading_processes()
+            .then(|| self.next_reading.unwrap_or(now.instant));
+        let heard = (!self.heard.is_empty()).then_some(now.instant);
+        reading.into_iter().chain(heard).min()
     }
 
-    fn wake(&mut self, _now: Moment) {
+    fn wake(&mut self, now: Moment) {
         self.send_heard();
+        if self.is_reading_processes()
+            && self
+                .next_reading
+                .is_none_or(|next_reading| next_reading <= now.instant)
+        {
+            self.read_processes(now.instant);
+        }
     }
 
     fn end(&mut self, _now: Moment) {

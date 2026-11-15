@@ -12,7 +12,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer adapters`                                                              | Lists every adapter Npcap can capture on, and the one Automatic picks                                                                                                       |
 | `sniffer devices [--adapter ID]`                                                | Lists each device on the adapter's network, with its maker and the sources that named it                                                                                    |
 | `sniffer status [--adapter ID]`                                                 | Prints Npcap's state, and the adapter Sniffer would capture on and why                                                                                                      |
-| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]`       | Captures, prints the peer table each time it changes, pauses or resumes when you type it, keeps peers your hide rules hide out of it, or every device but the one you chose |
+| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]` | Captures, prints the peer table each time it changes, pauses or resumes when you type it, keeps peers your hide rules hide out of it, or every device but the one you chose, or every process but the one you name |
 | `sniffer label --peer ADDRESS [--text TEXT]`                                    | Saves a peer's label, or clears it without `--text`                                                                                                                         |
 | `sniffer note --peer ADDRESS [--text TEXT]`                                     | Saves a peer's note, or clears it without `--text`                                                                                                                          |
 | `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                                                                           |
@@ -22,7 +22,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer history`                                                               | Lists every peer in your history                                                                                                                                            |
 | `sniffer export FILE`                                                           | Writes your labels, notes and lists to one new file                                                                                                                         |
 | `sniffer import FILE [--replace]`                                               | Merges a notebook file into yours, or lets the file win where both marked an address with `--replace`                                                                       |
-| `sniffer record FILE [--adapter ID] [--for N]`                                  | Captures as `watch` does, saves each packet to a new file, and takes notes, `pause` and `resume` that you type                                                              |
+| `sniffer record FILE [--adapter ID] [--for N] [--process NAME]`                 | Captures as `watch` does, saves each packet to a new file, and takes notes, `pause` and `resume` that you type                                                              |
 | `sniffer analyse FILE [--save NEW]`                                             | Prints a recording's report, and saves its session numbers alone to a new file                                                                                              |
 | `sniffer details ADDRESS`                                                       | Looks up one public IP address through RDAP and reverse DNS                                                                                                                 |
 | `sniffer lists [--for N] [--try LIST --from ADDRESS]`                           | Refreshes the lists that are due, and prints each one's age, records and last error                                                                                         |
@@ -45,6 +45,7 @@ With no command, Sniffer prints the help.
 - In `watch` and `record`, typing `pause` or `resume` and pressing Enter pauses or resumes the capture, and any other line is a note in `record`.
 - `--adapter ID` takes an ID from `sniffer adapters`, in any case, with or without Npcap's `\Device\NPF_` prefix, or `automatic` for Automatic.
 - `--device HARDWARE` takes a hardware address in any common form, such as `A4:FC:77:01:02:03`, `a4-fc-77-01-02-03`, `a4fc.7701.0203` or `a4fc77010203`, in any case, or `all` for every device.
+- `--process NAME` takes a program's file name as Task Manager's Details tab shows it, such as `cs2.exe`, in any case, with or without `.exe`, and a name of spaces alone is refused.
 - An argument that isn't text is refused, so Sniffer never opens a file under a name other than the one you gave.
 - Without `--adapter`, `devices`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
 - `--peer ADDRESS` takes an IPv4 or IPv6 address.
@@ -132,10 +133,11 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | State     | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N`, `Paused by you, run N` or `Stopped, run N`                                         |
 | Your line | Your own last delay and jitter, this session's lost echoes out of the ones sent, and the target, once an echo has run                                                         |
 | Peers     | How many, with the packets and distinct addresses from before your console sent to them, those left out past 20000 peers, and those left out because another device sent them |
-| Watching  | The chosen device and its maker, once `sniffer choose --device` names one                                                                                                     |
+| Watching  | The chosen device and its maker, once `sniffer choose --device` names one, and the process `--process` names                                                                 |
 | Devices   | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                                                         |
 | Table     | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization or block name, and your label                                               |
 | Stayed    | How long the peer stayed this session, summed over its stays, with time away left out, or `Unknown` without `--numbers`                                                       |
+| Process   | On this PC's own traffic, the program that owns the port the peer's latest packet used, a column shown only once one peer has one                                             |
 
 With a device chosen, the Watching line names it and its maker, and the Peers line counts the packets from every other device only when there are some.
 A chosen device counts in both directions, and a datagram with no hardware address never matches, so the frame adds the sentence `This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.`.
@@ -163,6 +165,20 @@ Ctrl+C stops it through the same shutdown, so it saves what it holds.
 Type `pause` and press Enter to close the capture run and freeze the table and its timers, and type `resume` and press Enter to carry on in the same session with the same peers, counts and history.
 While you paused it, the state line says `Paused by you, run N`, and an adapter that comes back does not resume it.
 While the adapter is gone, it keeps waiting, and says `Paused, run N: the adapter went away, and Sniffer goes on when it comes back`.
+
+### Watching one process
+
+On this PC's own traffic, Sniffer names the program behind each peer: the Process column holds the file name Windows gives the process that owns the UDP port the peer's latest packet used, such as `cs2.exe`.
+It reads Windows' table of UDP ports and their owners, and the list of running processes, once a second while the capture runs and at once when this PC sends from a port the last reading lacked.
+A packet that only arrives never makes Sniffer read the tables again, so it waits for the next reading.
+A console's traffic comes from the console, not from a process on the PC, so its peers have no process.
+
+`sniffer watch --process NAME` and `sniffer record FILE --process NAME` count only that program's packets, and the Watching line says `Watching only NAME's traffic`.
+While no process of that name runs, the capture pauses and the state line says `Paused, run N: NAME isn't running, and Sniffer goes on when it starts`; within a second of the program starting, a new run resumes the same session.
+The Peers line counts the packets of every other process as `N packets from other processes left out`, only when there are some.
+A pause you typed wins: the program starting doesn't resume it, as an adapter that comes back doesn't.
+On a console adapter no packet has a process, so Sniffer counts every packet and says `Only this PC's own traffic names a process, so Sniffer counts every packet here, not only NAME's`.
+When Windows refuses to list the ports or processes, the frame says `Sniffer couldn't read which process owns each port: REASON`, keeps capturing, and keeps the state it had until a reading works.
 
 ### Saving the table
 

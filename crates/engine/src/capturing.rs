@@ -6,7 +6,7 @@ mod service;
 mod state;
 
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 
 #[cfg(windows)]
 pub use windows::WindowsCapture;

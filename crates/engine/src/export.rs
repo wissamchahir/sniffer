@@ -891,6 +891,7 @@ mod tests {
                 last_rejoin: Some(at(1_762_527_300)),
                 stayed: Duration::from_secs(90),
             }),
+            process: None,
         }
     }
 

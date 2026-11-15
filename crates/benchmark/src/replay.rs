@@ -10,6 +10,7 @@ use sniffer_engine::capturing::CaptureSystem;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+use sniffer_engine::processes::Reading;
 use sniffer_engine::service::{Cause, Sink};
 use sniffer_engine::special::Registry;
 
@@ -54,6 +55,10 @@ fn adapters() -> Result<Vec<Adapter>, ListFailure> {
 }
 
 impl CaptureSystem for Replay {
+    fn read_processes(&self) -> Result<Reading, Message> {
+        Ok(Reading::default())
+    }
+
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
         Ok(Npcap {
             version: NpcapVersion::MINIMUM,

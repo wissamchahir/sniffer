@@ -4,6 +4,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOnly};
 
@@ -58,6 +59,7 @@ pub(crate) const DEVICE_FLAG: &str = "--device";
 pub(crate) const FOR_FLAG: &str = "--for";
 pub(crate) const NUMBERS_FLAG: &str = "--numbers";
 pub(crate) const SAVE_FLAG: &str = "--save";
+pub(crate) const PROCESS_FLAG: &str = "--process";
 pub(crate) const TRY_FLAG: &str = "--try";
 pub(crate) const FROM_FLAG: &str = "--from";
 pub(crate) const CONFIRM_FLAG: &str = "--confirm";
@@ -67,12 +69,13 @@ pub(crate) const ADD_FLAG: &str = "--add";
 pub(crate) const REMOVE_FLAG: &str = "--remove";
 pub(crate) const REPLACE_FLAG: &str = "--replace";
 #[cfg(test)]
-pub(crate) const ALL_FLAGS: [&str; 12] = [
+pub(crate) const ALL_FLAGS: [&str; 13] = [
     ADAPTER_FLAG,
     DEVICE_FLAG,
     FOR_FLAG,
     NUMBERS_FLAG,
     SAVE_FLAG,
+    PROCESS_FLAG,
     TRY_FLAG,
     FROM_FLAG,
     CONFIRM_FLAG,
@@ -306,6 +309,16 @@ pub(crate) fn options<'given>(
         given.0.push((name, argument));
     }
     Ok(given)
+}
+
+pub(crate) fn process_choice(options: &Options<'_>) -> Result<Option<ProcessName>, CommandFailure> {
+    options
+        .get(PROCESS_FLAG)
+        .map(|given| {
+            ProcessName::new(given)
+                .ok_or_else(|| CommandFailure::Usage(wording::NO_PROCESS_NAME.to_owned()))
+        })
+        .transpose()
 }
 
 pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, CommandFailure> {

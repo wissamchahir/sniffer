@@ -122,7 +122,7 @@ A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/rea
 
 | Thread           | Started by                         | Does                                                                                                        |
 | ---------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `capturing`      | `Sniffer::assemble`                | Checks Npcap, finds the adapter, runs captures, and keeps the peer table                                    |
+| `capturing`      | `Sniffer::assemble`                | Checks Npcap, finds the adapter, runs captures, keeps the peer table, and names each port's process          |
 | `capture`        | `capturing`, once per run          | Reads packets from Npcap, waking at least once a second                                                     |
 | `storage`        | `Sniffer::assemble`, `StorageOnly` | Saves labels, lists, notes, hide rules, the adapter choice and history                                      |
 | `lookups`        | `Sniffer::assemble`                | Asks RDAP and reverse DNS about each public peer, and keeps the answers                                     |
@@ -144,9 +144,10 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 
 1. Npcap applies the capture filter: IPv4 UDP, a datagram's first fragment only, not port 53 or 123, and only packets that cross the adapter's network boundary, plus every IPv6 UDP packet outside ports 53 and 123.
 2. The capture thread reads each frame into a `Datagram`: its direction, both addresses, both ports and its size, and, for a Teredo packet, the peer its tunnel carries and how its address was read.
-3. `capturing` counts packets from addresses before your console sent to them, with their distinct addresses, packets left out once the table holds 20,000 peers, and the IPv6 and Teredo packets it can't name as peers, and records the rest in the peer table.
-4. It rings `Changes`, announces each peer's address once when the table first keeps it, and sends each datagram it kept on its feed.
-5. `sniffer watch` reads the engine's watch view each second, with each peer's country and network from the data built into the .exe, and renders and prints a frame only when the view's revision moved.
+3. On this PC's own traffic, `capturing` names the process that owns the datagram's local port from Windows' UDP table, and with `--process` drops every other process's datagram.
+4. `capturing` counts packets from addresses before your console sent to them, with their distinct addresses, packets left out once the table holds 20,000 peers, and the IPv6 and Teredo packets it can't name as peers, and records the rest in the peer table.
+5. It rings `Changes`, announces each peer's address once when the table first keeps it, and sends each datagram it kept on its feed.
+6. `sniffer watch` reads the engine's watch view each second, with each peer's country and network from the data built into the .exe, and renders and prints a frame only when the view's revision moved.
 
 ## Where the engine keeps state
 

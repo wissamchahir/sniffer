@@ -120,6 +120,27 @@ pub unsafe fn GetCurrentProcessId() -> u32 {
     unsafe { GetCurrentProcessId() }
 }
 #[inline]
+pub unsafe fn GetExtendedUdpTable(
+    pudptable: Option<*mut core::ffi::c_void>,
+    pdwsize: *mut u32,
+    border: bool,
+    ulaf: u32,
+    tableclass: UDP_TABLE_CLASS,
+    reserved: u32,
+) -> u32 {
+    windows_core::link!("iphlpapi.dll" "system" fn GetExtendedUdpTable(pudptable : *mut core::ffi::c_void, pdwsize : *mut u32, border : windows_core::BOOL, ulaf : u32, tableclass : UDP_TABLE_CLASS, reserved : u32) -> u32);
+    unsafe {
+        GetExtendedUdpTable(
+            pudptable.unwrap_or(core::mem::zeroed()) as _,
+            pdwsize as _,
+            border.into(),
+            ulaf,
+            tableclass,
+            reserved,
+        )
+    }
+}
+#[inline]
 pub unsafe fn GetIpNetTable2(
     family: ADDRESS_FAMILY,
     table: *mut PMIB_IPNET_TABLE2,
@@ -315,6 +336,16 @@ pub unsafe fn NotifyUnicastIpAddressChange(
 pub unsafe fn OpenThread(dwdesiredaccess: u32, binherithandle: bool, dwthreadid: u32) -> HANDLE {
     windows_core::link!("kernel32.dll" "system" fn OpenThread(dwdesiredaccess : u32, binherithandle : windows_core::BOOL, dwthreadid : u32) -> HANDLE);
     unsafe { OpenThread(dwdesiredaccess, binherithandle.into(), dwthreadid) }
+}
+#[inline]
+pub unsafe fn Process32FirstW(hsnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn Process32FirstW(hsnapshot : HANDLE, lppe : *mut PROCESSENTRY32W) -> windows_core::BOOL);
+    unsafe { Process32FirstW(hsnapshot, lppe as _) }
+}
+#[inline]
+pub unsafe fn Process32NextW(hsnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn Process32NextW(hsnapshot : HANDLE, lppe : *mut PROCESSENTRY32W) -> windows_core::BOOL);
+    unsafe { Process32NextW(hsnapshot, lppe as _) }
 }
 #[inline]
 pub unsafe fn RegCloseKey(hkey: HKEY) -> LSTATUS {
@@ -1444,6 +1475,7 @@ pub const DnsSectionAnswer: DNS_SECTION = 1;
 pub const DnsSectionAuthority: DNS_SECTION = 2;
 pub const DnsSectionQuestion: DNS_SECTION = 0;
 pub const ERROR_BUFFER_OVERFLOW: i32 = 111;
+pub const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
 pub const ERROR_INVALID_FUNCTION: i32 = 1;
 pub const ERROR_INVALID_PARAMETER: i32 = 87;
 pub const ERROR_NOT_FOUND: i32 = 1168;
@@ -2559,6 +2591,48 @@ impl Default for MIB_IPNET_TABLE2 {
 }
 pub type MIB_NOTIFICATION_TYPE = i32;
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MIB_UDP6ROW_OWNER_PID {
+    pub ucLocalAddr: [u8; 16],
+    pub dwLocalScopeId: u32,
+    pub dwLocalPort: u32,
+    pub dwOwningPid: u32,
+}
+impl Default for MIB_UDP6ROW_OWNER_PID {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MIB_UDP6TABLE_OWNER_PID {
+    pub dwNumEntries: u32,
+    pub table: [MIB_UDP6ROW_OWNER_PID; 1],
+}
+impl Default for MIB_UDP6TABLE_OWNER_PID {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MIB_UDPROW_OWNER_PID {
+    pub dwLocalAddr: u32,
+    pub dwLocalPort: u32,
+    pub dwOwningPid: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MIB_UDPTABLE_OWNER_PID {
+    pub dwNumEntries: u32,
+    pub table: [MIB_UDPROW_OWNER_PID; 1],
+}
+impl Default for MIB_UDPTABLE_OWNER_PID {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct MIB_UNICASTIPADDRESS_ROW {
     pub Address: SOCKADDR_INET,
@@ -2966,6 +3040,25 @@ pub type PNETWORK_CONNECTIVITY_HINT_CHANGE_CALLBACK = Option<
     ),
 >;
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PROCESSENTRY32W {
+    pub dwSize: u32,
+    pub cntUsage: u32,
+    pub th32ProcessID: u32,
+    pub th32DefaultHeapID: usize,
+    pub th32ModuleID: u32,
+    pub cntThreads: u32,
+    pub th32ParentProcessID: u32,
+    pub pcPriClassBase: i32,
+    pub dwFlags: u32,
+    pub szExeFile: [u16; 260],
+}
+impl Default for PROCESSENTRY32W {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PROCESS_MEMORY_COUNTERS {
     pub cb: u32,
@@ -3101,6 +3194,7 @@ pub struct SOCKET_ADDRESS {
     pub lpSockaddr: LPSOCKADDR,
     pub iSockaddrLength: i32,
 }
+pub const TH32CS_SNAPPROCESS: i32 = 2;
 pub const TH32CS_SNAPTHREAD: i32 = 4;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -3159,6 +3253,8 @@ impl windows_core::RuntimeType for TetheringOperationalState {
         b"Windows.Networking.NetworkOperators.TetheringOperationalState",
     );
 }
+pub type UDP_TABLE_CLASS = i32;
+pub const UDP_TABLE_OWNER_PID: UDP_TABLE_CLASS = 1;
 pub const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: i32 = 4;
 pub const WINHTTP_ACCESS_TYPE_NAMED_PROXY: i32 = 3;
 pub const WINHTTP_ACCESS_TYPE_NO_PROXY: i32 = 1;

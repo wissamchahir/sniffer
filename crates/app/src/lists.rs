@@ -209,10 +209,11 @@ fn rules(
         if kept.is_empty() {
             return Ok(format!("{}\n", wording::NO_RULES_KEPT));
         }
-        Ok(kept
-            .iter()
-            .map(|rule| format!("{}\n", wording::rule_line(rule)))
-            .collect::<String>())
+        Ok(kept.iter().fold(String::new(), |mut text, rule| {
+            text.push_str(&wording::rule_line(rule));
+            text.push('\n');
+            text
+        }))
     })?;
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }

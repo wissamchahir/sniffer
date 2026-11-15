@@ -7,6 +7,7 @@ use crate::datagram::Datagram;
 use crate::devices::Devices;
 use crate::gaps::Gaps;
 use crate::ports::PortTrail;
+use crate::processes::ProcessName;
 use crate::rates::Rates;
 use crate::sizes::{Average, Sizes};
 
@@ -115,6 +116,7 @@ pub struct Peers {
     positions: Arc<HashMap<IpAddr, u32>>,
     chunks: Vec<Arc<[Peer]>>,
     newest: Vec<Peer>,
+    processes: Arc<HashMap<IpAddr, ProcessName>>,
 }
 
 impl Peers {
@@ -139,6 +141,17 @@ impl Peers {
                 .push(Arc::from(std::mem::take(&mut self.newest)));
         }
         Admission::Kept { is_new: true }
+    }
+
+    fn name_process(&mut self, address: IpAddr, process: &ProcessName) {
+        if self.positions.contains_key(&address) && self.processes.get(&address) != Some(process) {
+            Arc::make_mut(&mut self.processes).insert(address, process.clone());
+        }
+    }
+
+    #[must_use]
+    pub fn process(&self, address: IpAddr) -> Option<&ProcessName> {
+        self.processes.get(&address)
     }
 
     fn peer_mut(&mut self, position: u32) -> Option<&mut Peer> {
@@ -246,6 +259,10 @@ impl Default for Roster {
 }
 
 impl Roster {
+    pub(crate) fn name_process(&mut self, address: IpAddr, process: &ProcessName) {
+        self.peers.name_process(address, process);
+    }
+
     pub(crate) fn record(&mut self, datagram: Datagram) -> Admission {
         match self.peers.record(datagram, self.limit) {
             Admission::Kept { is_new } => {

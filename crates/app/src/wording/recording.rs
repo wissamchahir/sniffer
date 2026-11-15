@@ -6,7 +6,8 @@ use sniffer_engine::recording::{LONGEST_LINE, MARKERS, ReadError};
 
 use super::general::{counted, shown, start_failure, still_running, stopped_text};
 
-pub(crate) const RECORD_USAGE: &str = "sniffer record FILE [--adapter ID] [--for N]";
+pub(crate) const RECORD_USAGE: &str =
+    "sniffer record FILE [--adapter ID] [--for N] [--process NAME]";
 pub(crate) const RECORD_SUMMARY: &str = "Captures as watch does and saves each packet's time, direction, addresses, ports and size to a new FILE, with each line you type as a note";
 pub(crate) const ANALYSE_USAGE: &str = "sniffer analyse FILE [--save NEW]";
 pub(crate) const ANALYSE_SUMMARY: &str = "Prints the report of a recording, with the session numbers, and saves those numbers alone to a new file";

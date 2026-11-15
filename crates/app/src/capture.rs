@@ -11,8 +11,9 @@ use sniffer_engine::watch::{Revision, WatchView, Watcher};
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, SAVE_FLAG, Subcommand,
-    adapter_choice, deadline_at, options, seconds, unwritable, with_engine, with_session,
+    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, PROCESS_FLAG, SAVE_FLAG,
+    Subcommand, adapter_choice, deadline_at, options, process_choice, seconds, unwritable,
+    with_engine, with_session,
 };
 use crate::display;
 use crate::export::Save;
@@ -132,9 +133,16 @@ fn watch(
 ) -> Result<(), CommandFailure> {
     let options = options(
         arguments,
-        &[ADAPTER_FLAG, FOR_FLAG, NUMBERS_FLAG, SAVE_FLAG],
+        &[
+            ADAPTER_FLAG,
+            FOR_FLAG,
+            NUMBERS_FLAG,
+            SAVE_FLAG,
+            PROCESS_FLAG,
+        ],
     )?;
     let duration = seconds(&options)?;
+    let process = process_choice(&options)?;
     let choice = adapter_choice(&options);
     let session = options
         .get(NUMBERS_FLAG)
@@ -142,6 +150,9 @@ fn watch(
         .transpose()?;
     let mut save = options.get(SAVE_FLAG).map(Save::new).transpose()?;
     with_session(host, session, |sniffer| {
+        if process.is_some() {
+            let _ = sniffer.choose_process(process);
+        }
         follow(
             sniffer,
             choice.as_ref(),
@@ -338,6 +349,7 @@ pub(crate) mod tests {
     use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::message::Message;
     use sniffer_engine::npcap::NpcapProblem;
+    use sniffer_engine::processes::{Endpoint, Process, ProcessName, Reading};
     use sniffer_engine::service::Stopped;
     use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
     use sniffer_engine::sniffer::{Need, Parts, Readiness, SessionParts, Sniffer, Why};
@@ -644,6 +656,56 @@ pub(crate) mod tests {
             )
         );
         assert_eq!(outcome.errors, "");
+    }
+
+    fn running_cs2(capture: TestCapture) -> TestCapture {
+        *capture
+            .shared
+            .processes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Ok(Reading {
+            processes: vec![Process {
+                id: 7_120,
+                name: ProcessName::new("cs2.exe").expect("a process name"),
+            }],
+            endpoints: vec![Endpoint {
+                address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                port: 6672,
+                process: 7_120,
+            }],
+        });
+        capture
+    }
+
+    #[test]
+    fn names_the_process_beside_each_peer_and_watches_only_the_one_you_name() {
+        let outcome = watch(&["--for", "1", "--process", "CS2"], || {
+            running_cs2(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(vec![datagram(INTERNET_PEER, Direction::Sent, 384)]),
+            ))
+        });
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            last_frame(&outcome.output),
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Watching only CS2's traffic\nCapturing, run 1\n1 peer\n\
+                 Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
+                 Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Last packet    Type                   Organization  Label  Session     Stayed   Process\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured  Unknown  cs2.exe\n"
+            )
+        );
+        let refused = watch(&["--for", "1", "--process", " "], || {
+            TestCapture::with(vec![wi_fi()], Opening::Panics)
+        });
+        assert_eq!(refused.code, 2);
+        assert!(
+            refused.errors.starts_with(
+                "--process takes a process name, such as cs2.exe.\nUsage: sniffer watch"
+            ),
+            "{}",
+            refused.errors
+        );
     }
 
     fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16) -> CaptureEvent {
@@ -1067,7 +1129,7 @@ pub(crate) mod tests {
         assert_eq!(
             outcome.errors,
             "--save takes a .csv or .json file, not table.txt.\n\
-             Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]\n"
+             Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]\n"
         );
     }
 
@@ -1078,7 +1140,7 @@ pub(crate) mod tests {
         assert_eq!(
             outcome.errors,
             "Unknown option --hide-address.\n\
-             Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]\n"
+             Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]\n"
         );
     }
 
@@ -2029,7 +2091,7 @@ pub(crate) mod tests {
         assert_eq!(outcome.code, 2);
         assert_eq!(
             outcome.errors,
-            "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]\n"
+            "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]\n"
         );
     }
 
@@ -2041,7 +2103,7 @@ pub(crate) mod tests {
         assert_eq!(outcome.output, "");
         assert_eq!(
             outcome.errors,
-            "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]\n"
+            "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]\n"
         );
     }
 

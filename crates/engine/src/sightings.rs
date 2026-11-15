@@ -14,6 +14,7 @@ use crate::location::{Country, NetworkName, Place};
 use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname};
 use crate::peers::{Peers, Traffic};
 use crate::ports::PortTrail;
+use crate::processes::ProcessName;
 use crate::rates::Rates;
 use crate::session::{Kind, State};
 use crate::sniffer::Sniffer;
@@ -65,6 +66,7 @@ pub struct Sighting {
     pub label: Option<String>,
     pub hidden_by: Option<Rule>,
     pub session: Option<SessionSighting>,
+    pub process: Option<ProcessName>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,8 +112,7 @@ impl Sniffer {
             peer.country = located.country_code(peer.address);
             peer.ports = peers
                 .get(peer.address)
-                .map(|found| found.remote_ports.all().collect())
-                .unwrap_or_default();
+                .map_or_else(Vec::new, |found| found.remote_ports.all().collect());
         }
         let (labels, problems) = self.labels(addresses);
         let session = self.sessions(addresses);
@@ -173,6 +174,7 @@ impl Sniffer {
                             .as_ref()
                             .and_then(|session| session.get(&address))
                             .copied(),
+                        process: peers.process(address).cloned(),
                     }
                 })
                 .collect(),

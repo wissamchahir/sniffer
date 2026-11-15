@@ -35,7 +35,18 @@ pub(crate) fn capture_lines(snapshot: &Snapshot, peers: usize) -> Vec<String> {
     if !snapshot.is_following_adapters {
         lines.push(wording::NOT_FOLLOWING.to_owned());
     }
-    lines.push(wording::capture_state(&snapshot.state));
+    if let Some(process) = &snapshot.process_choice {
+        let is_this_computer =
+            adapter(snapshot).is_ok_and(|adapter| adapter.origin == Origin::ThisComputer);
+        lines.push(wording::watching_process(process, is_this_computer));
+    }
+    if let Some(failure) = &snapshot.process_failure {
+        lines.push(wording::process_failure(failure));
+    }
+    lines.push(wording::capture_state(
+        &snapshot.state,
+        snapshot.process_choice.as_ref(),
+    ));
     lines.push(wording::summary(snapshot, peers));
     lines
 }
@@ -81,8 +92,10 @@ mod tests {
     use sniffer_engine::adapter::Absence;
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capturing::{CaptureState, PauseReason, Run, RunNumber, Snapshot, Source};
+    use sniffer_engine::message::Message;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use sniffer_engine::peers::PEER_LIMIT;
+    use sniffer_engine::processes::ProcessName;
     use sniffer_engine::test_support::outdated_npcap;
 
     use sniffer_engine::adapter::{CaptureAdapter, Origin};
@@ -113,6 +126,9 @@ mod tests {
             unread_teredo: 0,
             choice: sniffer_engine::adapter::Choice::Automatic,
             start_refusal: None,
+            process_choice: None,
+            other_processes: 0,
+            process_failure: None,
         }
     }
 
@@ -281,5 +297,51 @@ mod tests {
             reason: PauseReason::You,
         };
         assert!(capture(&snapshot, 0).ends_with("Paused by you, run 3\n0 peers\n"));
+    }
+
+    fn run_on(origin: Origin) -> Run {
+        let address = Ipv4Addr::new(192, 168, 1, 17);
+        Run {
+            number: RunNumber::of(2),
+            adapter: CaptureAdapter {
+                name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
+                description: "Wi-Fi".to_owned(),
+                network: AddressBlock::new(address, 24).expect("a /24 block"),
+                origin,
+            },
+        }
+    }
+
+    #[test]
+    fn says_which_process_it_waits_for_what_it_left_out_and_why_it_cannot_read_processes() {
+        let mut snapshot = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
+        snapshot.process_choice = ProcessName::new("cs2.exe");
+        snapshot.other_processes = 1_200;
+        snapshot.process_failure = Some(Message::new("Access is denied."));
+        snapshot.state = CaptureState::Paused {
+            run: run_on(Origin::ThisComputer),
+            reason: PauseReason::Process,
+        };
+        assert!(capture(&snapshot, 0).ends_with(
+            "Watching only cs2.exe's traffic\n\
+             Sniffer couldn't read which process owns each port: Access is denied.\n\
+             Paused, run 2: cs2.exe isn't running, and Sniffer goes on when it starts\n\
+             0 peers, 1,200 packets from other processes left out\n"
+        ));
+        snapshot.process_failure = None;
+        snapshot.state = CaptureState::Capturing {
+            run: run_on(Origin::Chosen),
+            statistics: None,
+        };
+        assert!(capture(&snapshot, 0).ends_with(
+            "Only this PC's own traffic names a process, so Sniffer counts every packet here, not only cs2.exe's\n\
+             Capturing, run 2\n0 peers, 1,200 packets from other processes left out\n"
+        ));
+        snapshot.process_choice = None;
+        snapshot.state = CaptureState::Paused {
+            run: run_on(Origin::ThisComputer),
+            reason: PauseReason::Process,
+        };
+        assert!(capture(&snapshot, 0).contains("Paused, run 2: the process isn't running\n"));
     }
 }
