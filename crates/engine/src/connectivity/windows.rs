@@ -8,7 +8,7 @@ pub(crate) struct ConnectivityWatch {
 impl ConnectivityWatch {
     pub(crate) fn start(on_change: impl Fn(Reach) + Send + Sync + 'static) -> Option<Self> {
         let changes = ConnectivityChanges::start(move |hint| {
-            on_change(Reach::from_level(hint.ConnectivityLevel.0));
+            on_change(Reach::from_level(hint.ConnectivityLevel));
         })?;
         Some(Self { _changes: changes })
     }
@@ -20,7 +20,7 @@ mod tests {
     use std::sync::mpsc::{self, RecvTimeoutError};
     use std::time::Duration;
 
-    use windows::Win32::Networking::WinSock::{
+    use sniffer_bindings::{
         NetworkConnectivityLevelHintConstrainedInternetAccess, NetworkConnectivityLevelHintHidden,
         NetworkConnectivityLevelHintInternetAccess, NetworkConnectivityLevelHintLocalAccess,
         NetworkConnectivityLevelHintNone, NetworkConnectivityLevelHintUnknown,
@@ -38,7 +38,7 @@ mod tests {
             NetworkConnectivityLevelHintConstrainedInternetAccess,
             NetworkConnectivityLevelHintHidden,
         ]
-        .map(|level| Reach::from_level(level.0));
+        .map(Reach::from_level);
         assert_eq!(
             reaches,
             [

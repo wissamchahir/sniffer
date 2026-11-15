@@ -3,39 +3,47 @@ use std::io::{self, Read};
 use std::ptr;
 use std::time::{Duration, SystemTime};
 
-use windows::Win32::Networking::WinHttp::{
-    WINHTTP_ACCESS_TYPE, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+use sniffer_bindings::{
+    HINTERNET, INTERNET_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
     WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_DECOMPRESSION_FLAG_DEFLATE,
     WINHTTP_DECOMPRESSION_FLAG_GZIP, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_AUTOLOGON_POLICY,
-    WINHTTP_OPTION_CLIENT_CERT_CONTEXT, WINHTTP_OPTION_DECOMPRESSION,
-    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,
-    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
-    WINHTTP_OPTION_URL, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_QUERY_STATUS_CODE,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
-    WinHttpQueryOption, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetOption, WinHttpSetTimeouts,
+    WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_CLIENT_CERT_CONTEXT,
+    WINHTTP_OPTION_DECOMPRESSION, WINHTTP_OPTION_DISABLE_FEATURE,
+    WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, WINHTTP_OPTION_REDIRECT_POLICY,
+    WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_URL,
+    WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect,
+    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
 };
-use windows::core::{PCWSTR, w};
+use sniffer_bindings::{PCWSTR, w};
 
 use super::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, PLATFORM_PATIENCE};
 
-const EVERY_ENCODING: u32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
+const EVERY_ENCODING: i32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
 
-struct WinHttpHandle(*mut c_void);
+struct WinHttpHandle(HINTERNET);
 
 unsafe impl Send for WinHttpHandle {}
 
 impl WinHttpHandle {
-    fn new(handle: *mut c_void) -> Result<Self, String> {
-        if handle.is_null() {
-            return Err(windows::core::Error::from_thread().to_string());
+    fn new(handle: HINTERNET) -> Result<Self, String> {
+        if handle.0.is_null() {
+            return Err(sniffer_bindings::Error::from_thread().to_string());
         }
         Ok(Self(handle))
     }
 
-    fn set_option(&self, option: u32, bytes: Option<&[u8]>) -> Result<(), String> {
-        unsafe { WinHttpSetOption(Some(self.0), option, bytes) }.map_err(|error| error.to_string())
+    fn set_option(&self, option: i32, bytes: Option<&[u8]>) -> Result<(), String> {
+        let (buffer, length) = match bytes {
+            Some(bytes) => (
+                bytes.as_ptr().cast_mut().cast(),
+                u32::try_from(bytes.len()).map_err(|error| error.to_string())?,
+            ),
+            None => (ptr::null_mut(), 0),
+        };
+        unsafe { WinHttpSetOption(Some(self.0), option.cast_unsigned(), buffer, length) }
+            .ok()
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -52,12 +60,12 @@ impl HttpSession {
         Self::open_with(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY)
     }
 
-    fn open_with(access: WINHTTP_ACCESS_TYPE) -> Result<Self, String> {
+    fn open_with(access: i32) -> Result<Self, String> {
         let agent = wide(concat!("Sniffer/", env!("CARGO_PKG_VERSION")));
         let session = Self(WinHttpHandle::new(unsafe {
             WinHttpOpen(
                 PCWSTR(agent.as_ptr()),
-                access,
+                access.cast_unsigned(),
                 PCWSTR::null(),
                 PCWSTR::null(),
                 0,
@@ -84,6 +92,7 @@ impl HttpSession {
                 milliseconds,
             )
         }
+        .ok()
         .map_err(|error| error.to_string())?;
         self.0.set_option(
             WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,
@@ -98,12 +107,17 @@ impl HttpSession {
     fn connect(&self, address: &HttpsAddress) -> Result<HttpConnection, String> {
         let host = wide(address.host().text());
         Ok(HttpConnection(WinHttpHandle::new(unsafe {
-            WinHttpConnect(self.0.0, PCWSTR(host.as_ptr()), address.port(), 0)
+            WinHttpConnect(
+                self.0.0,
+                PCWSTR(host.as_ptr()),
+                INTERNET_PORT(address.port()),
+                0,
+            )
         })?))
     }
 
     #[cfg(test)]
-    fn handle(&self) -> *mut c_void {
+    fn handle(&self) -> HINTERNET {
         self.0.0
     }
 }
@@ -115,11 +129,7 @@ impl HttpConnection {
         self.open(address, WINHTTP_FLAG_SECURE)
     }
 
-    fn open(
-        &self,
-        address: &HttpsAddress,
-        flags: WINHTTP_OPEN_REQUEST_FLAGS,
-    ) -> Result<ExchangeRequest, String> {
+    fn open(&self, address: &HttpsAddress, flags: i32) -> Result<ExchangeRequest, String> {
         let object = wide(address.object());
         let request = ExchangeRequest(WinHttpHandle::new(unsafe {
             WinHttpOpenRequest(
@@ -128,8 +138,8 @@ impl HttpConnection {
                 PCWSTR(object.as_ptr()),
                 PCWSTR::null(),
                 PCWSTR::null(),
-                ptr::null(),
-                flags,
+                None,
+                flags.cast_unsigned(),
             )
         })?);
         request.0.set_option(
@@ -140,7 +150,7 @@ impl HttpConnection {
             WINHTTP_OPTION_AUTOLOGON_POLICY,
             Some(&WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH.to_ne_bytes()),
         )?;
-        if flags.contains(WINHTTP_FLAG_SECURE) {
+        if flags & WINHTTP_FLAG_SECURE == WINHTTP_FLAG_SECURE {
             request
                 .0
                 .set_option(WINHTTP_OPTION_CLIENT_CERT_CONTEXT, None)?;
@@ -149,7 +159,7 @@ impl HttpConnection {
     }
 
     #[cfg(test)]
-    fn handle(&self) -> *mut c_void {
+    fn handle(&self) -> HINTERNET {
         self.0.0
     }
 }
@@ -166,32 +176,33 @@ impl ExchangeRequest {
             .collect();
         let headers = (!headers.is_empty()).then_some(headers.as_slice());
         unsafe { WinHttpSendRequest(self.0.0, headers, None, 0, 0, 0) }
+            .ok()
             .map_err(|error| error.to_string())?;
-        unsafe { WinHttpReceiveResponse(self.0.0, ptr::null_mut()) }
+        unsafe { WinHttpReceiveResponse(self.0.0, ptr::null()) }
+            .ok()
             .map_err(|error| error.to_string())
     }
 
     fn status(&self) -> Option<u16> {
-        self.header(WINHTTP_QUERY_STATUS_CODE)?.parse().ok()
+        self.header(WINHTTP_QUERY_STATUS_CODE.cast_unsigned())?
+            .parse()
+            .ok()
     }
 
     fn header(&self, kind: u32) -> Option<String> {
-        text(|buffer, length| unsafe {
-            WinHttpQueryHeaders(
-                self.0.0,
-                kind,
-                PCWSTR::null(),
-                buffer,
-                length,
-                ptr::null_mut(),
-            )
+        text(|buffer, length| {
+            unsafe { WinHttpQueryHeaders(self.0.0, kind, PCWSTR::null(), buffer, length, None) }
+                .ok()
         })
         .ok()
     }
 
     fn final_address(&self) -> Result<String, String> {
-        text(|buffer, length| unsafe {
-            WinHttpQueryOption(self.0.0, WINHTTP_OPTION_URL, buffer, length)
+        text(|buffer, length| {
+            unsafe {
+                WinHttpQueryOption(self.0.0, WINHTTP_OPTION_URL.cast_unsigned(), buffer, length)
+            }
+            .ok()
         })
         .map_err(|error| error.to_string())
     }
@@ -204,15 +215,18 @@ impl ExchangeRequest {
     }
 
     fn raw_headers(&self) -> Result<String, String> {
-        text(|buffer, length| unsafe {
-            WinHttpQueryHeaders(
-                self.0.0,
-                WINHTTP_QUERY_RAW_HEADERS_CRLF,
-                PCWSTR::null(),
-                buffer,
-                length,
-                ptr::null_mut(),
-            )
+        text(|buffer, length| {
+            unsafe {
+                WinHttpQueryHeaders(
+                    self.0.0,
+                    WINHTTP_QUERY_RAW_HEADERS_CRLF.cast_unsigned(),
+                    PCWSTR::null(),
+                    buffer,
+                    length,
+                    None,
+                )
+            }
+            .ok()
         })
         .map_err(|error| error.to_string())
     }
@@ -227,12 +241,13 @@ impl ExchangeRequest {
                 &raw mut read,
             )
         }
+        .ok()
         .map_err(io::Error::other)?;
         usize::try_from(read).map_err(io::Error::other)
     }
 
     #[cfg(test)]
-    fn handle(&self) -> *mut c_void {
+    fn handle(&self) -> HINTERNET {
         self.0.0
     }
 }
@@ -307,8 +322,8 @@ impl Read for Body {
 }
 
 fn text(
-    query: impl Fn(Option<*mut c_void>, *mut u32) -> windows::core::Result<()>,
-) -> windows::core::Result<String> {
+    query: impl Fn(Option<*mut c_void>, *mut u32) -> sniffer_bindings::Result<()>,
+) -> sniffer_bindings::Result<String> {
     let mut length = 0;
     let sizing = query(None, &raw mut length);
     if length == 0 {
@@ -343,22 +358,22 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use windows::Win32::Foundation::E_INVALIDARG;
-    use windows::core::PWSTR;
+    use sniffer_bindings::E_INVALIDARG;
+    use sniffer_bindings::{HINTERNET, PWSTR};
 
-    use windows::Win32::Networking::WinHttp::{
+    use sniffer_bindings::{
         WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY,
         WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING,
-        WINHTTP_CALLBACK_STATUS_HANDLE_CREATED, WINHTTP_OPEN_REQUEST_FLAGS,
-        WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_CONTEXT_VALUE,
-        WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, WINHTTP_OPTION_PROXY,
-        WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, WINHTTP_OPTION_RECEIVE_TIMEOUT,
-        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
-        WINHTTP_OPTION_REQUEST_STATS, WINHTTP_PROXY_INFO, WINHTTP_QUERY_ACCEPT,
-        WINHTTP_QUERY_FLAG_REQUEST_HEADERS, WINHTTP_QUERY_SET_COOKIE, WINHTTP_QUERY_USER_AGENT,
-        WINHTTP_REQUEST_STAT_ENTRY, WINHTTP_REQUEST_STATS, WinHttpQueryOption,
-        WinHttpRequestHeadersSize, WinHttpRequestStatLast, WinHttpResponseBodyCompressedSize,
-        WinHttpResponseBodySize, WinHttpSetOption, WinHttpSetStatusCallback,
+        WINHTTP_CALLBACK_STATUS_HANDLE_CREATED, WINHTTP_OPTION_AUTOLOGON_POLICY,
+        WINHTTP_OPTION_CONTEXT_VALUE, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,
+        WINHTTP_OPTION_PROXY, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,
+        WINHTTP_OPTION_RECEIVE_TIMEOUT, WINHTTP_OPTION_REDIRECT_POLICY,
+        WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_REQUEST_STATS,
+        WINHTTP_PROXY_INFO, WINHTTP_QUERY_ACCEPT, WINHTTP_QUERY_FLAG_REQUEST_HEADERS,
+        WINHTTP_QUERY_SET_COOKIE, WINHTTP_QUERY_USER_AGENT, WINHTTP_REQUEST_STAT_ENTRY,
+        WINHTTP_REQUEST_STATS, WinHttpQueryOption, WinHttpRequestHeadersSize,
+        WinHttpRequestStatLast, WinHttpResponseBodyCompressedSize, WinHttpResponseBodySize,
+        WinHttpSetOption, WinHttpSetStatusCallback,
     };
 
     use super::super::{
@@ -378,8 +393,9 @@ mod tests {
     const MULLVAD_RELAYS: &str = "https://api.mullvad.net/www/relays/all/";
     const WHILE_CAPTURING: Ceiling = Ceiling(5_000_000);
     const BETWEEN_COMPRESSED_AND_DECODED_BOOTSTRAP: Ceiling = Ceiling(1_000);
-    const WINHTTP_CALLBACK_FLAG_HANDLES: u32 =
-        WINHTTP_CALLBACK_STATUS_HANDLE_CREATED | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING;
+    const WINHTTP_CALLBACK_FLAG_HANDLES: u32 = (WINHTTP_CALLBACK_STATUS_HANDLE_CREATED
+        | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING)
+        .cast_unsigned();
     const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     fn address(text: &str) -> HttpsAddress {
@@ -413,33 +429,35 @@ mod tests {
 
     fn statistic(request: &super::ExchangeRequest, entry: WINHTTP_REQUEST_STAT_ENTRY) -> u64 {
         let mut statistics = WINHTTP_REQUEST_STATS {
-            cStats: u32::try_from(WinHttpRequestStatLast.0).expect("a small count"),
+            cStats: u32::try_from(WinHttpRequestStatLast).expect("a small count"),
             ..WINHTTP_REQUEST_STATS::default()
         };
         let mut length = u32::try_from(size_of::<WINHTTP_REQUEST_STATS>()).expect("a small size");
         unsafe {
             WinHttpQueryOption(
                 request.handle(),
-                WINHTTP_OPTION_REQUEST_STATS,
+                WINHTTP_OPTION_REQUEST_STATS.cast_unsigned(),
                 Some((&raw mut statistics).cast()),
                 &raw mut length,
             )
         }
+        .ok()
         .expect("WinHTTP keeps statistics for the request");
-        statistics.rgullStats[usize::try_from(entry.0).expect("a small index")]
+        statistics.rgullStats[usize::try_from(entry).expect("a small index")]
     }
 
-    fn queried(handle: *mut c_void, option: u32) -> u32 {
+    fn queried(handle: HINTERNET, option: i32) -> u32 {
         let mut value = 0;
         let mut length = u32::try_from(size_of::<u32>()).expect("a small size");
         unsafe {
             WinHttpQueryOption(
                 handle,
-                option,
+                option.cast_unsigned(),
                 Some((&raw mut value).cast()),
                 &raw mut length,
             )
         }
+        .ok()
         .expect("WinHTTP reports the option");
         value
     }
@@ -457,7 +475,9 @@ mod tests {
             .expect("GitHub answers");
         (
             statistic(exchanged.request(), WinHttpRequestHeadersSize),
-            exchanged.request().header(WINHTTP_QUERY_SET_COOKIE),
+            exchanged
+                .request()
+                .header(WINHTTP_QUERY_SET_COOKIE.cast_unsigned()),
         )
     }
 
@@ -465,7 +485,7 @@ mod tests {
         let proxy = wide("http://127.0.0.1:9");
         let bypass = wide(machine);
         let info = WINHTTP_PROXY_INFO {
-            dwAccessType: WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+            dwAccessType: WINHTTP_ACCESS_TYPE_NAMED_PROXY.cast_unsigned(),
             lpszProxy: PWSTR(proxy.as_ptr().cast_mut()),
             lpszProxyBypass: PWSTR(bypass.as_ptr().cast_mut()),
         };
@@ -528,7 +548,7 @@ mod tests {
 
     #[test]
     fn reports_a_missing_header_as_an_error() {
-        let error = text(|_, _| Err(windows::core::Error::from_hresult(E_INVALIDARG)))
+        let error = text(|_, _| Err(sniffer_bindings::Error::from_hresult(E_INVALIDARG)))
             .expect_err("a missing header is an error");
         assert_eq!(error.code(), E_INVALIDARG);
     }
@@ -612,11 +632,12 @@ mod tests {
         unsafe {
             WinHttpQueryOption(
                 http.session.handle(),
-                WINHTTP_OPTION_REDIRECT_POLICY,
+                WINHTTP_OPTION_REDIRECT_POLICY.cast_unsigned(),
                 Some((&raw mut policy).cast()),
                 &raw mut length,
             )
         }
+        .ok()
         .expect("WinHTTP reports its redirect policy");
         assert_eq!(
             policy,
@@ -745,9 +766,9 @@ mod tests {
             })
             .expect("IANA answers");
         assert_eq!(
-            exchanged
-                .request()
-                .header(WINHTTP_QUERY_USER_AGENT | WINHTTP_QUERY_FLAG_REQUEST_HEADERS),
+            exchanged.request().header(
+                WINHTTP_QUERY_USER_AGENT.cast_unsigned() | WINHTTP_QUERY_FLAG_REQUEST_HEADERS
+            ),
             Some(concat!("Sniffer/", env!("CARGO_PKG_VERSION")).to_owned())
         );
     }
@@ -765,7 +786,7 @@ mod tests {
         assert_eq!(
             exchanged
                 .request()
-                .header(WINHTTP_QUERY_ACCEPT | WINHTTP_QUERY_FLAG_REQUEST_HEADERS),
+                .header(WINHTTP_QUERY_ACCEPT.cast_unsigned() | WINHTTP_QUERY_FLAG_REQUEST_HEADERS),
             Some("application/rdap+json".to_owned())
         );
     }
@@ -856,11 +877,12 @@ mod tests {
         unsafe {
             WinHttpQueryOption(
                 request.handle(),
-                WINHTTP_OPTION_AUTOLOGON_POLICY,
+                WINHTTP_OPTION_AUTOLOGON_POLICY.cast_unsigned(),
                 Some((&raw mut policy).cast()),
                 &raw mut length,
             )
         }
+        .ok()
         .expect("WinHTTP reports its automatic logon policy");
         assert_eq!(policy, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH);
     }
@@ -902,9 +924,7 @@ mod tests {
         treats_the_machine_as_intranet(&http.session, &machine);
         let page = address(&format!("https://{machine}:{port}/"));
         let connection = http.session.connect(&page).expect("WinHTTP connects");
-        let request = connection
-            .open(&page, WINHTTP_OPEN_REQUEST_FLAGS(0))
-            .expect("WinHTTP opens a request");
+        let request = connection.open(&page, 0).expect("WinHTTP opens a request");
         request.send(&[]).expect("the local test server answers");
         assert_eq!(request.status(), Some(401));
         drop(request);
@@ -923,17 +943,17 @@ mod tests {
         static CLOSED: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
         static CLOSING: Condvar = Condvar::new();
         extern "system" fn note_closing(
-            handle: *mut c_void,
+            handle: HINTERNET,
             context: usize,
             status: u32,
             _information: *mut c_void,
             _length: u32,
         ) {
-            if status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING
+            if status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING.cast_unsigned()
                 && context == (&raw const CLOSED).addr()
                 && let Ok(mut closed) = CLOSED.lock()
             {
-                closed.insert(handle.addr());
+                closed.insert(handle.0.addr());
                 CLOSING.notify_all();
             }
         }
@@ -951,13 +971,16 @@ mod tests {
                 .collect::<BTreeSet<_>>()
         };
         let http = WinHttp::open().expect("WinHTTP opens");
+        let mut context = (&raw const CLOSED).addr().to_ne_bytes();
         unsafe {
             WinHttpSetOption(
                 Some(http.session.handle()),
-                WINHTTP_OPTION_CONTEXT_VALUE,
-                Some(&(&raw const CLOSED).addr().to_ne_bytes()),
+                WINHTTP_OPTION_CONTEXT_VALUE.cast_unsigned(),
+                context.as_mut_ptr().cast(),
+                u32::try_from(context.len()).expect("a small context"),
             )
         }
+        .ok()
         .expect("WinHTTP takes the context its closing callbacks need");
         let previous = unsafe {
             WinHttpSetStatusCallback(
@@ -975,15 +998,15 @@ mod tests {
                 budget: Duration::from_secs(30),
             })
             .expect("IANA answers");
-        let request_handle = exchanged.request().handle().addr();
-        let connection_handle = exchanged.connection().handle().addr();
+        let request_handle = exchanged.request().handle().0.addr();
+        let connection_handle = exchanged.connection().handle().0.addr();
         drop(exchanged);
         let exchange_handles = BTreeSet::from([request_handle, connection_handle]);
         assert_eq!(closed_within_patience(&exchange_handles), exchange_handles);
         let every_handle = BTreeSet::from([
             request_handle,
             connection_handle,
-            http.session.handle().addr(),
+            http.session.handle().0.addr(),
         ]);
         drop(http);
         assert_eq!(closed_within_patience(&every_handle), every_handle);

@@ -2,15 +2,15 @@ use std::ffi::{CStr, c_char};
 use std::path::PathBuf;
 use std::ptr;
 
-use windows::Win32::Foundation::{FreeLibrary, HMODULE};
-use windows::Win32::System::LibraryLoader::{
+use sniffer_bindings::FOLDERID_System;
+use sniffer_bindings::{ACCESS_MASK, ERROR_SUCCESS, FreeLibrary, HMODULE};
+use sniffer_bindings::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows::Win32::System::Registry::{
+use sniffer_bindings::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
 };
-use windows::Win32::UI::Shell::FOLDERID_System;
-use windows::core::{HSTRING, PCWSTR, s, w};
+use sniffer_bindings::{HSTRING, PCWSTR, s, w};
 
 use super::{Npcap, NpcapInstall, NpcapProblem};
 use crate::folders::known_folder;
@@ -55,7 +55,16 @@ pub fn detect() -> Result<NpcapLibrary, NpcapProblem> {
 
 fn has_registry_key(key: PCWSTR) -> bool {
     let mut opened = HKEY::default();
-    if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, None, KEY_READ, &raw mut opened) }.is_err() {
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            key,
+            None,
+            ACCESS_MASK(KEY_READ.cast_unsigned()),
+            &raw mut opened,
+        )
+    };
+    if status.0 != ERROR_SUCCESS {
         return false;
     }
     let _ = unsafe { RegCloseKey(opened) };
@@ -65,20 +74,18 @@ fn has_registry_key(key: PCWSTR) -> bool {
 fn registry_number(key: PCWSTR, entry: PCWSTR) -> Option<u32> {
     let mut number = 0_u32;
     let mut size = u32::try_from(size_of::<u32>()).ok()?;
-    unsafe {
+    let status = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
             key,
             entry,
-            RRF_RT_REG_DWORD,
+            RRF_RT_REG_DWORD.cast_unsigned(),
             None,
             Some(ptr::from_mut(&mut number).cast()),
             Some(&raw mut size),
         )
-    }
-    .ok()
-    .ok()?;
-    Some(number)
+    };
+    (status.0 == ERROR_SUCCESS).then_some(number)
 }
 
 struct Library(HMODULE);
@@ -90,11 +97,10 @@ impl Library {
             LoadLibraryExW(
                 &HSTRING::from(path.as_path()),
                 None,
-                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+                (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).cast_unsigned(),
             )
-        }
-        .ok()?;
-        Some(Self(module))
+        };
+        (!module.0.is_null()).then_some(Self(module))
     }
 
     fn version(&self) -> Option<String> {
@@ -139,9 +145,9 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    use windows::Win32::Foundation::MAX_PATH;
-    use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
-    use windows::core::{HSTRING, PCWSTR, w};
+    use sniffer_bindings::MAX_PATH;
+    use sniffer_bindings::{GetModuleFileNameW, GetModuleHandleW};
+    use sniffer_bindings::{HSTRING, PCWSTR, PWSTR, w};
 
     use super::{Library, detect, has_registry_key, npcap_folder, registry_number};
     use crate::folders::folder_dot_net_reports;
@@ -239,9 +245,18 @@ mod tests {
     }
 
     fn loaded_module(name: PCWSTR) -> Option<PathBuf> {
-        let module = unsafe { GetModuleHandleW(name) }.ok()?;
+        let module = unsafe { GetModuleHandleW(name) };
+        if module.0.is_null() {
+            return None;
+        }
         let mut path = [0_u16; MAX_PATH as usize];
-        let length = unsafe { GetModuleFileNameW(Some(module), &mut path) } as usize;
+        let length = unsafe {
+            GetModuleFileNameW(
+                Some(module),
+                PWSTR(path.as_mut_ptr()),
+                MAX_PATH.cast_unsigned(),
+            )
+        } as usize;
         assert!(length < path.len(), "a module path shorter than MAX_PATH");
         Some(PathBuf::from(String::from_utf16_lossy(&path[..length])))
     }
@@ -270,7 +285,7 @@ mod tests {
     }
 
     mod alone {
-        use windows::core::w;
+        use sniffer_bindings::w;
 
         use super::{Library, detect, is_loaded, loaded_module, npcap_folder, wpcap};
 

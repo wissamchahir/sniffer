@@ -8,20 +8,14 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr;
 
-use windows::Wdk::Storage::FileSystem::{
-    FILE_RENAME_IGNORE_READONLY_ATTRIBUTE, FILE_RENAME_POSIX_SEMANTICS,
-    FILE_RENAME_REPLACE_IF_EXISTS,
+use sniffer_bindings::{
+    DELETE, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED,
+    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_INFO_BY_HANDLE_CLASS, FILE_RENAME_IGNORE_READONLY_ATTRIBUTE,
+    FILE_RENAME_INFO, FILE_RENAME_POSIX_SEMANTICS, FILE_RENAME_REPLACE_IF_EXISTS,
+    FileDispositionInfoEx, FileRenameInfoEx, HANDLE, SetFileInformationByHandle,
 };
-use windows::Win32::Foundation::{
-    ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE,
-};
-use windows::Win32::Storage::FileSystem::{
-    DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
-    FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX,
-    FILE_DISPOSITION_INFO_EX_FLAGS, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_RENAME_INFO, FileDispositionInfoEx, FileRenameInfoEx, SetFileInformationByHandle,
-};
-use windows::core::{Error, HRESULT};
 
 const VERBATIM: &str = r"\\?\";
 const UNC: &str = r"\\?\UNC\";
@@ -43,56 +37,54 @@ fn extended_path(target: &OsStr) -> Vec<u16> {
 
 fn open_for_delete(path: &Path) -> io::Result<File> {
     OpenOptions::new()
-        .access_mode(DELETE.0)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_BACKUP_SEMANTICS.0)
+        .access_mode(DELETE.cast_unsigned())
+        .custom_flags((FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS).cast_unsigned())
         .open(path)
-}
-
-fn os_error(error: Error) -> io::Error {
-    let code = error.code();
-    let [low, high, ..] = code.0.to_le_bytes();
-    let win32 = u16::from_le_bytes([low, high]);
-    if HRESULT::from_win32(u32::from(win32)) == code {
-        io::Error::from_raw_os_error(i32::from(win32))
-    } else {
-        io::Error::from(error)
-    }
 }
 
 fn length(bytes: usize) -> io::Result<u32> {
     u32::try_from(bytes).map_err(io::Error::other)
 }
 
-fn is_rename_unsupported(error: &Error) -> bool {
-    let code = error.code();
-    [
-        ERROR_INVALID_FUNCTION,
-        ERROR_NOT_SUPPORTED,
-        ERROR_INVALID_PARAMETER,
-    ]
-    .into_iter()
-    .any(|number| number.to_hresult() == code)
+fn is_rename_unsupported(error: &io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| {
+        [
+            ERROR_INVALID_FUNCTION,
+            ERROR_NOT_SUPPORTED,
+            ERROR_INVALID_PARAMETER,
+        ]
+        .contains(&code)
+    })
+}
+
+fn set_information(
+    handle: HANDLE,
+    class: FILE_INFO_BY_HANDLE_CLASS,
+    information: *const c_void,
+    size: u32,
+) -> io::Result<()> {
+    if unsafe { SetFileInformationByHandle(handle, class, information, size) }.as_bool() {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 pub(crate) fn remove_entry(path: &Path) -> io::Result<()> {
     let entry = open_for_delete(path)?;
     let disposition = FILE_DISPOSITION_INFO_EX {
-        Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
-            FILE_DISPOSITION_FLAG_DELETE.0
-                | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
-                | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0,
-        ),
+        Flags: (FILE_DISPOSITION_FLAG_DELETE
+            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE)
+            .cast_unsigned(),
     };
     let size = length(size_of::<FILE_DISPOSITION_INFO_EX>())?;
-    unsafe {
-        SetFileInformationByHandle(
-            HANDLE(entry.as_raw_handle()),
-            FileDispositionInfoEx,
-            (&raw const disposition).cast::<c_void>(),
-            size,
-        )
-    }
-    .map_err(os_error)
+    set_information(
+        HANDLE(entry.as_raw_handle()),
+        FileDispositionInfoEx,
+        (&raw const disposition).cast::<c_void>(),
+        size,
+    )
 }
 
 pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
@@ -105,27 +97,28 @@ pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     let information = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     let name_length = length(name_bytes)?;
     let buffer_size = length(size)?;
-    let renamed = unsafe {
-        (*information).Anonymous.Flags = FILE_RENAME_REPLACE_IF_EXISTS
+    unsafe {
+        (*information).Anonymous.Flags = (FILE_RENAME_REPLACE_IF_EXISTS
             | FILE_RENAME_POSIX_SEMANTICS
-            | FILE_RENAME_IGNORE_READONLY_ATTRIBUTE;
+            | FILE_RENAME_IGNORE_READONLY_ATTRIBUTE)
+            .cast_unsigned();
         (*information).FileNameLength = name_length;
         ptr::copy_nonoverlapping(
             name.as_ptr(),
             (&raw mut (*information).FileName).cast::<u16>(),
             name.len(),
         );
-        SetFileInformationByHandle(
-            HANDLE(partial.as_raw_handle()),
-            FileRenameInfoEx,
-            information.cast_const().cast::<c_void>(),
-            buffer_size,
-        )
-    };
+    }
+    let renamed = set_information(
+        HANDLE(partial.as_raw_handle()),
+        FileRenameInfoEx,
+        information.cast_const().cast::<c_void>(),
+        buffer_size,
+    );
     drop(old_copy);
     match renamed {
         Err(error) if is_rename_unsupported(&error) => fs::rename(source, target),
-        renamed => renamed.map_err(os_error),
+        renamed => renamed,
     }
 }
 

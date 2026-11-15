@@ -2,23 +2,23 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr;
 
-use windows::Networking::Connectivity::NetworkInformation;
-use windows::Networking::NetworkOperators::{
-    NetworkOperatorTetheringClient, NetworkOperatorTetheringManager, TetheringOperationalState,
+use sniffer_bindings::Error;
+use sniffer_bindings::NetworkInformation;
+use sniffer_bindings::{
+    ADDRESS_FAMILY, ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, NO_ERROR, PSTR, RPC_E_CHANGED_MODE,
 };
-use windows::Win32::Foundation::{
-    ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, NO_ERROR, RPC_E_CHANGED_MODE,
+use sniffer_bindings::{
+    AF_INET, AF_INET6, AF_UNSPEC, NL_NEIGHBOR_STATE, NlnsIncomplete, NlnsUnreachable, SOCKADDR_INET,
 };
-use windows::Win32::NetworkManagement::IpHelper::{
+use sniffer_bindings::{
     FreeMibTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
     GetAdaptersAddresses, GetIpNetTable2, IP_ADAPTER_ADDRESSES_LH, MIB_IPNET_ROW2,
     MIB_IPNET_TABLE2,
 };
-use windows::Win32::Networking::WinSock::{
-    AF_INET, AF_INET6, AF_UNSPEC, NL_NEIGHBOR_STATE, NlnsIncomplete, NlnsUnreachable, SOCKADDR_INET,
+use sniffer_bindings::{
+    NetworkOperatorTetheringClient, NetworkOperatorTetheringManager, TetheringOperationalState,
 };
-use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
-use windows::core::Error;
+use sniffer_bindings::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
 use crate::adapter::CaptureAdapter;
 use crate::message::Message;
@@ -68,11 +68,13 @@ fn interfaces(adapter: &CaptureAdapter) -> Result<(Option<u64>, Vec<[u8; 6]>), M
 }
 
 fn addresses() -> Result<Vec<Interface>, Message> {
-    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let flags = (GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER)
+        .cast_unsigned();
     let mut size = 0;
-    let first =
-        unsafe { GetAdaptersAddresses(u32::from(AF_UNSPEC.0), flags, None, None, &raw mut size) };
-    if first != ERROR_BUFFER_OVERFLOW.0 {
+    let first = unsafe {
+        GetAdaptersAddresses(AF_UNSPEC.cast_unsigned(), flags, None, None, &raw mut size)
+    };
+    if first != ERROR_BUFFER_OVERFLOW.cast_unsigned() {
         return Err(win32(first));
     }
     let length = usize::try_from(size)
@@ -82,21 +84,21 @@ fn addresses() -> Result<Vec<Interface>, Message> {
     let head = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
     let status = unsafe {
         GetAdaptersAddresses(
-            u32::from(AF_UNSPEC.0),
+            AF_UNSPEC.cast_unsigned(),
             flags,
             None,
             Some(head),
             &raw mut written,
         )
     };
-    if status != NO_ERROR.0 {
+    if status != NO_ERROR.cast_unsigned() {
         return Err(win32(status));
     }
     let mut found = Vec::new();
     let mut current = head;
     while let Some(adapter) = unsafe { current.as_ref() } {
         found.push(Interface {
-            name: unsafe { adapter.AdapterName.to_string() }.unwrap_or_default(),
+            name: unsafe { PSTR(adapter.AdapterName.cast()).to_string() }.unwrap_or_default(),
             luid: unsafe { adapter.Luid.Value },
             hardware: hardware_of(adapter),
         });
@@ -120,16 +122,16 @@ struct Table(*mut MIB_IPNET_TABLE2);
 impl Drop for Table {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            unsafe { FreeMibTable(self.0.cast()) };
+            unsafe { FreeMibTable(self.0.cast_const().cast()) };
         }
     }
 }
 
 fn table(luid: u64) -> Result<Vec<NeighbourRow>, Message> {
     let mut found: *mut MIB_IPNET_TABLE2 = ptr::null_mut();
-    let status = unsafe { GetIpNetTable2(AF_UNSPEC, &raw mut found) };
+    let status = unsafe { GetIpNetTable2(ADDRESS_FAMILY(AF_UNSPEC as u16), &raw mut found) }.0;
     if status != NO_ERROR && status != ERROR_NOT_FOUND {
-        return Err(win32(status.0));
+        return Err(win32(status.cast_unsigned()));
     }
     let allocation = Table(found);
     let Some(head) = ptr::NonNull::new(allocation.0) else {
@@ -162,7 +164,7 @@ fn table(luid: u64) -> Result<Vec<NeighbourRow>, Message> {
 }
 
 fn ip_address(address: SOCKADDR_INET) -> Option<IpAddr> {
-    match unsafe { address.si_family } {
+    match i32::from(unsafe { address.si_family }.0) {
         AF_INET => {
             let bits = unsafe { address.Ipv4.sin_addr.S_un.S_addr };
             Some(IpAddr::V4(Ipv4Addr::from_bits(u32::from_be(bits))))
@@ -191,7 +193,7 @@ fn win32(status: u32) -> Message {
 }
 
 fn hotspot() -> Hotspot {
-    let is_initialized = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+    let is_initialized = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.ok() {
         Ok(()) => true,
         Err(error) if error.code() == RPC_E_CHANGED_MODE => false,
         Err(error) => return Hotspot::Unreadable(Message::new(error.to_string())),
@@ -273,8 +275,8 @@ fn parse_hardware(text: &str) -> Option<[u8; 6]> {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 
-    use windows::Win32::Foundation::E_POINTER;
-    use windows::Win32::Networking::WinSock::{
+    use sniffer_bindings::E_POINTER;
+    use sniffer_bindings::{
         NlnsDelay, NlnsIncomplete, NlnsMaximum, NlnsPermanent, NlnsProbe, NlnsReachable, NlnsStale,
         NlnsUnreachable, SOCKADDR_INET,
     };
@@ -366,12 +368,12 @@ mod tests {
     #[test]
     fn reads_a_missing_internet_profile_as_a_hotspot_that_is_not_running() {
         assert_eq!(
-            hotspot_of_profile_error(windows::core::Error::empty()),
+            hotspot_of_profile_error(sniffer_bindings::Error::empty()),
             Hotspot::NotRunning
         );
         assert!(
             matches!(
-                hotspot_of_profile_error(windows::core::Error::from_hresult(E_POINTER)),
+                hotspot_of_profile_error(sniffer_bindings::Error::from_hresult(E_POINTER)),
                 Hotspot::Unreadable(_)
             ),
             "a real error stays unreadable"

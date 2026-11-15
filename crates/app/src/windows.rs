@@ -3,11 +3,9 @@ use std::process::ExitCode;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::SystemTime;
 
+use sniffer_bindings::BOOL;
+use sniffer_bindings::{CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler};
 use sniffer_engine::sniffer::Parts;
-use windows::Win32::System::Console::{
-    CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler,
-};
-use windows::core::BOOL;
 
 use crate::command::{self, Host};
 use crate::interrupt;
@@ -78,6 +76,7 @@ fn install() {
 }
 
 unsafe extern "system" fn handler(event: u32) -> BOOL {
+    let event = event.cast_signed();
     if should_stop_on(event) {
         interrupt::request();
         if event == CTRL_CLOSE_EVENT {
@@ -89,7 +88,7 @@ unsafe extern "system" fn handler(event: u32) -> BOOL {
     }
 }
 
-fn should_stop_on(event: u32) -> bool {
+fn should_stop_on(event: i32) -> bool {
     event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT || event == CTRL_CLOSE_EVENT
 }
 
@@ -99,7 +98,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use windows::Win32::System::Console::{
+    use sniffer_bindings::{
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
     };
 
@@ -124,7 +123,7 @@ mod tests {
         let (started_sender, started) = mpsc::channel();
         let handler_thread = thread::spawn(move || {
             let _ = started_sender.send(());
-            let answer = unsafe { handler(CTRL_CLOSE_EVENT) };
+            let answer = unsafe { handler(CTRL_CLOSE_EVENT.cast_unsigned()) };
             let _ = sender.send(answer.as_bool());
         });
         started

@@ -2,11 +2,11 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 
-use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::{
+use sniffer_bindings::CoTaskMemFree;
+use sniffer_bindings::GUID;
+use sniffer_bindings::{
     FOLDERID_LocalAppData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
-use windows::core::GUID;
 
 use super::{FolderError, Folders};
 use crate::message::Message;
@@ -24,7 +24,7 @@ pub(crate) fn known_folder(folder: &GUID) -> Result<PathBuf, FolderError> {
     match unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None) } {
         Ok(path) => {
             let located = PathBuf::from(OsString::from_wide(unsafe { path.as_wide() }));
-            unsafe { CoTaskMemFree(Some(path.as_ptr().cast_const().cast())) };
+            unsafe { CoTaskMemFree(path.as_ptr().cast()) };
             Ok(located)
         }
         Err(error) => Err(FolderError::Windows(Message::new(error.message()))),
@@ -53,7 +53,7 @@ pub(crate) fn folder_dot_net_reports(name: &str) -> PathBuf {
 mod tests {
     use std::process;
 
-    use windows::core::GUID;
+    use sniffer_bindings::GUID;
 
     use super::{Folders, folder_dot_net_reports, known_folder};
     use crate::cache::{Durability, FileName, LOOKUPS_SHELF};
