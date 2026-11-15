@@ -715,6 +715,34 @@ mod tests {
     }
 
     #[test]
+    fn exports_a_notebook_exactly_as_long_as_the_longest_file() {
+        let notebook = |lengths: &[usize]| NotebookFile {
+            notes: lengths
+                .iter()
+                .zip(0..)
+                .map(|(length, number): (&usize, u32)| {
+                    (
+                        IpAddr::V4(Ipv4Addr::from(0x0B00_0000 + number)),
+                        "a".repeat(*length),
+                    )
+                })
+                .collect(),
+            ..NotebookFile::default()
+        };
+        let mut lengths = vec![LONGEST_NOTE; 4_097];
+        let mut excess = notebook(&lengths).write().len() - LONGEST_FILE;
+        for length in &mut lengths {
+            let cut = excess.min(LONGEST_NOTE - 1);
+            *length -= cut;
+            excess -= cut;
+        }
+        assert_eq!(excess, 0);
+        let exact = notebook(&lengths);
+        let text = export_text("notebook.json", &exact).expect("a file of the longest length");
+        assert_eq!(text.len(), LONGEST_FILE);
+    }
+
+    #[test]
     fn refuses_to_export_a_notebook_a_later_import_would_refuse() {
         let too_big = NotebookFile {
             notes: (0..4_097_u32)
@@ -1048,6 +1076,17 @@ mod tests {
         let empty = empty.to_str().expect("a text path");
         assert_eq!(
             said(&run(&scratch, &["list", "--add", " ", "--from", empty])),
+            (1, "", "A list needs a name.\n")
+        );
+    }
+
+    #[test]
+    fn refuses_a_list_name_before_it_reads_the_file() {
+        let scratch = Scratch::new();
+        let missing = scratch.path().join("missing.txt");
+        let missing = missing.to_str().expect("a text path");
+        assert_eq!(
+            said(&run(&scratch, &["list", "--add", " ", "--from", missing])),
             (1, "", "A list needs a name.\n")
         );
     }

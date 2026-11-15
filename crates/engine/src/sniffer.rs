@@ -1299,6 +1299,20 @@ mod tests {
     }
 
     #[test]
+    fn sightings_of_names_the_addresses_it_is_given_without_the_capture() {
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .build()
+            .expect("the services start");
+        let sightings = sniffer.sightings_of(&[IpAddr::V4(GOOGLE)]);
+        assert_eq!(sightings.rows.len(), 1);
+        assert_eq!(sightings.rows[0].address, GOOGLE);
+        assert!(sightings.rows[0].traffic.is_none());
+        assert!(sightings.devices.is_empty());
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
     fn reads_a_saved_device_choice_and_sends_a_new_one_to_the_capture() {
         let scratch = Scratch::new();
         let saved = DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]);

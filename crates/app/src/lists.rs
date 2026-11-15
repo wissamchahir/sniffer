@@ -447,10 +447,11 @@ pub(crate) mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::Datagram;
 
-    use super::{ListWaited, confirmed, trial_within, wait, wait_loaded};
+    use super::{Approval, ListWaited, approve, confirmed, trial_within, wait, wait_loaded};
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::tests::{now, run_creating, run_without_engine};
     use crate::command::{CONFIRM_FLAG, Host};
+    use sniffer_engine::location::Locations;
     use sniffer_engine::test_support::{Page, Scratch, ServedPages, fixtures::CLOUDFLARE};
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
@@ -1334,6 +1335,58 @@ pub(crate) mod tests {
             assert_eq!(refused.code, 2);
             assert!(refused.errors.starts_with(error), "{}", refused.errors);
         }
+    }
+
+    #[test]
+    fn approving_a_rule_that_is_already_on_writes_nothing() {
+        const QUIET: Duration = Duration::from_millis(300);
+        let root = fresh();
+        let sniffer = Sniffer::assemble(
+            Parts {
+                folders: Ok(root.folders()),
+                network: Arc::new(Served),
+                lists: Arc::new(Served),
+                line: Box::new(crate::test_support::SteadyPinger),
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
+            },
+            None,
+        )
+        .expect("the Sniffer starts");
+        let locations = Locations::default();
+        let approval = || {
+            let (key, target) = RuleKey::parse(RuleKind::Address, "9.9.9.9").expect("a rule");
+            Approval {
+                named: "--hide-address 9.9.9.9".to_owned(),
+                key,
+                target,
+            }
+        };
+        assert_eq!(
+            approve(&sniffer, vec![approval()], Vec::new(), &locations),
+            Ok(())
+        );
+        let rules = sniffer.rules().expect("the rules");
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].is_on);
+        loop {
+            let started = Instant::now();
+            sniffer.wait(QUIET);
+            if started.elapsed() >= QUIET {
+                break;
+            }
+        }
+        assert_eq!(
+            approve(&sniffer, vec![approval()], Vec::new(), &locations),
+            Ok(())
+        );
+        let started = Instant::now();
+        sniffer.wait(QUIET);
+        assert!(
+            started.elapsed() >= QUIET,
+            "a rule already on was written again"
+        );
+        assert_eq!(sniffer.rules().expect("the rules"), rules);
+        let _ = sniffer.stop();
     }
 
     #[test]

@@ -784,6 +784,25 @@ mod tests {
     }
 
     #[test]
+    fn a_later_packet_reaches_the_peer_it_came_from_in_every_chunk() {
+        let mut peers = holding(2 * CHUNK + 3);
+        let touched = [CHUNK + 5, 2 * CHUNK + 1];
+        for number in touched {
+            assert_eq!(
+                peers.record(datagram(host(number), Direction::Sent, 48, 2), PEER_LIMIT),
+                Admission::Kept { is_new: false }
+            );
+        }
+        for number in 0..2 * CHUNK + 3 {
+            assert_eq!(
+                packets_sent_to(&peers, number),
+                Some(1 + u64::from(touched.contains(&number))),
+                "{number}"
+            );
+        }
+    }
+
+    #[test]
     fn a_new_peer_after_a_snapshot_stays_out_of_the_snapshot() {
         for count in [0, CHUNK - 1, CHUNK, 2 * CHUNK + 3] {
             let mut peers = holding(count);

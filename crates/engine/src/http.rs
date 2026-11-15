@@ -1092,6 +1092,16 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_list_address_that_holds_a_public_ipv6_address_ending_in_a_dotted_quad() {
+        let text = "https://lists.example/check?ip=2606:4700:0:0:0:0:10.0.0.1";
+        assert_eq!(
+            HttpsAddress::parse_list(text),
+            Err(AddressError::CarriesAPublicAddress),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn refuses_a_list_address_that_holds_a_public_ipv6_address_glued_to_a_letter_or_a_colon() {
         for text in [
             "https://lists.example/abc2606:4700:4700::1111",

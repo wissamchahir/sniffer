@@ -200,7 +200,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Rows, quoted_special, records, special};
+    use super::{Rows, is_blank, quoted_special, records, special};
 
     fn fixed(cases: u32) -> ProptestConfig {
         ProptestConfig {
@@ -276,6 +276,21 @@ mod tests {
         assert!(records("\n").next().expect("a record").is_blank());
         assert!(!records("AS123").next().expect("a record").is_blank());
         assert!(!records(",").next().expect("a record").is_blank());
+    }
+
+    #[test]
+    fn tells_a_blank_row_of_bytes_from_one_that_carries_a_field() {
+        let blank = |fields: &[&'static [u8]]| {
+            let fields: Vec<Cow<'_, [u8]>> =
+                fields.iter().map(|field| Cow::Borrowed(*field)).collect();
+            is_blank(&fields)
+        };
+        assert!(blank(&[b" \t"]));
+        assert!(blank(&[b""]));
+        assert!(!blank(&[b"AS123"]));
+        assert!(!blank(&[b"", b"AS123"]));
+        assert!(!blank(&[b"", b""]));
+        assert!(!blank(&[]));
     }
 
     #[test]
