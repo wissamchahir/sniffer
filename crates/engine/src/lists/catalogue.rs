@@ -244,6 +244,24 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         credit: None,
     },
     CatalogueEntry {
+        key: "icloud-private-relay",
+        owner: "iCloud Private Relay",
+        kind: ListKind::Addresses {
+            role: Relay,
+            format: AddressFormat::Geofeed,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://mask-api.icloud.com/egress-ip-ranges.csv",
+            expected: Expected {
+                measured: Bytes::of(12_050_243),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: None,
+    },
+    CatalogueEntry {
         key: "cloudflare-egress",
         owner: "Cloudflare",
         kind: ListKind::Addresses {
@@ -254,6 +272,24 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             address: "https://api.cloudflare.com/local-ip-ranges.csv",
             expected: Expected {
                 measured: Bytes::of(5_864_535),
+                conditional: IfChanged,
+            },
+        }),
+        is_built_in: false,
+        every: DAILY,
+        credit: None,
+    },
+    CatalogueEntry {
+        key: "tor",
+        owner: "Tor",
+        kind: ListKind::Addresses {
+            role: Relay,
+            format: AddressFormat::Lines,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://check.torproject.org/torbulkexitlist",
+            expected: Expected {
+                measured: Bytes::of(17_806),
                 conditional: IfChanged,
             },
         }),
@@ -782,10 +818,16 @@ mod tests {
             "155.133.248.36",
         ),
         (
+            "icloud-private-relay",
+            "172.224.226.0/27,GB,GB-EN,London,\n2a02:26f7:b000:4000::/64,US,US-AK,Anchorage,\n",
+            "172.224.226.31",
+        ),
+        (
             "cloudflare-egress",
             "104.28.88.130/32,ES,ES-MD,Madrid,\n2a09:bac1:180::/64,AD,AD-07,Andorra la Vella,\n",
             "104.28.88.130",
         ),
+        ("tor", "171.25.193.25\n80.67.167.81\n", "80.67.167.81"),
         (
             "nordvpn",
             r#"[{"ipv6_station":"","station":"89.35.28.131"}]"#,
@@ -874,6 +916,11 @@ mod tests {
     ];
 
     const IPV6_EXCERPTS: &[(&str, &str, &str)] = &[
+        (
+            "icloud-private-relay",
+            "2a02:26f7:b000:4000::/64,US,US-AK,Anchorage,\n",
+            "2a02:26f7:b000:4000::1",
+        ),
         (
             "cloudflare-egress",
             "2a09:bac1:180::/64,AD,AD-07,Andorra la Vella,\n",
@@ -1007,6 +1054,7 @@ mod tests {
                 "azure",
                 "cloudflare-egress",
                 "dbip-city-lite",
+                "icloud-private-relay",
                 "ieee-oui",
                 "ipverse",
                 "origin-asn",
@@ -1087,7 +1135,7 @@ mod tests {
 
     #[test]
     fn ip_data_names_every_list_a_capture_holds_back() {
-        const SENTENCE: &str = "- The nine lists a capture holds back are ";
+        const SENTENCE: &str = "- The ten lists a capture holds back are ";
         let sentence = include_str!("../../../../docs/reference/ip-data.md")
             .lines()
             .find_map(|line| line.strip_prefix(SENTENCE))

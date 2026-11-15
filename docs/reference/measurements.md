@@ -88,7 +88,7 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 
 Each size was measured from the address in `crates/engine/src/lists/catalogue.rs`, and the 4 times ceiling above uses it.
 All were measured on 2026-11-09 except Starlink's and Google's VPN, measured again on 2026-11-13, and IANA's IPv6 registry, measured on 2026-11-15.
-cloudflare-egress was measured on 2026-11-15.
+icloud-private-relay, cloudflare-egress and tor were measured on 2026-11-15.
 A page entry has a size for its page and a size for the file behind it.
 A checksummed entry has a size for its file and one for its checksum.
 DB-IP City Lite's unpacked size was measured by unpacking its download on 2026-11-09.
@@ -98,7 +98,9 @@ DB-IP City Lite's unpacked size was measured by unpacking its download on 2026-1
 | iana                     | 2,445          |
 | iana-ipv6                | 2,300          |
 | steam                    | 28,807         |
+| icloud-private-relay     | 12,050,243     |
 | cloudflare-egress        | 5,864,535      |
+| tor                      | 17,806         |
 | nordvpn                  | 326,310        |
 | mullvad                  | 294,007        |
 | pia                      | 183,075        |

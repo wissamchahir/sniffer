@@ -895,16 +895,24 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_cloudflare_egress_row_as_a_relay_even_inside_its_server_ranges() {
+    fn reads_an_egress_row_as_a_relay_named_by_apple_before_cloudflare() {
         let lists = shelves(
             vec![
+                (
+                    "icloud-private-relay",
+                    excerpt(
+                        "icloud-private-relay",
+                        "104.28.88.130/32,ES,ES-MD,Madrid,\n2a02:26f7:b000:4000::/64,US,US-AK,Anchorage,\n",
+                    ),
+                ),
                 (
                     "cloudflare-egress",
                     excerpt(
                         "cloudflare-egress",
-                        "104.28.8.1/32,AD,,,\n172.70.220.0/24,DE,,Düsseldorf,\n2a09:bac1:180::/64,AD,AD-07,Andorra la Vella,\n",
+                        "104.28.8.1/32,AD,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n172.70.220.0/24,DE,,Düsseldorf,\n2a09:bac1:180::/64,AD,AD-07,Andorra la Vella,\n",
                     ),
                 ),
+                ("tor", excerpt("tor", "171.25.193.25\n80.67.167.81\n")),
                 (
                     "cloudflare",
                     excerpt(
@@ -916,7 +924,10 @@ mod tests {
             &[],
         );
         for (address, shown) in [
+            ("104.28.88.130", "Relay, iCloud Private Relay"),
+            ("2a02:26f7:b000:4000::1", "Relay, iCloud Private Relay"),
             ("104.28.8.1", "Relay, Cloudflare"),
+            ("80.67.167.81", "Relay, Tor"),
             ("172.70.220.9", "Relay, Cloudflare"),
             ("2a09:bac1:180::1", "Relay, Cloudflare"),
             ("172.64.0.1", "Hosting, Cloudflare"),

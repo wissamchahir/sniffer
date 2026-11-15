@@ -25,12 +25,14 @@ Sniffer matches these companies by network number, so new address blocks count w
 
 ### Relay
 
-| Owner      | Source                                                                | Refreshed |
-| ---------- | --------------------------------------------------------------------- | --------- |
-| Cloudflare | [Egress geofeed](https://api.cloudflare.com/local-ip-ranges.csv)      | Daily     |
+| Owner      | Source                                                                         | Refreshed |
+| ---------- | ------------------------------------------------------------------------------ | --------- |
+| Apple      | [iCloud Private Relay egress list](https://mask-api.icloud.com/egress-ip-ranges.csv) | Daily     |
+| Cloudflare | [Egress geofeed](https://api.cloudflare.com/local-ip-ranges.csv)               | Daily     |
+| Tor        | [Bulk exit list](https://check.torproject.org/torbulkexitlist), IPv4 only      | Daily     |
 
 Cloudflare names the geofeed in the remarks of [ARIN's record](https://rdap.arin.net/registry/ip/104.28.88.130) for `CLOUDFLARENET`, 104.16.0.0 to 104.31.255.255.
-The Cloudflare geofeed is about 6 MB, so it is one of the lists a capture holds back.
+Apple's list is about 12 MB and the Cloudflare geofeed about 6 MB, so both are lists a capture holds back.
 
 ### VPN
 
@@ -147,7 +149,7 @@ The daily country and AS downloads add IPv6 answers.
 - A list asks the server whether it changed, with `If-None-Match` or `If-Modified-Since`, only where the server answers that correctly.
 - While a capture runs, Sniffer downloads only a list whose size ceiling stays under 5 MB, so a download never competes with the game.
 - A paused capture still counts as running.
-- The nine lists a capture holds back are aws, azure, apnic, cloudflare-egress, ieee-oui, ipverse, user-country, origin-asn and dbip-city-lite.
+- The ten lists a capture holds back are aws, azure, apnic, icloud-private-relay, cloudflare-egress, ieee-oui, ipverse, user-country, origin-asn and dbip-city-lite.
 - `sniffer lists` fetches them when no capture runs.
 - When the network comes back, Sniffer runs every refresh that came due while it was offline.
 - A wait the server named with `Retry-After` is kept across a launch and a network return.

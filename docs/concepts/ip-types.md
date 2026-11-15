@@ -48,9 +48,12 @@ Ubisoft, Xbox, Capcom, FromSoftware, Psyonix and Innersloth have no network of t
 
 ### Relay
 
-The address is in a row of Cloudflare's egress geofeed, and shows as Relay, Cloudflare.
+The address is in a row of Apple's iCloud Private Relay egress list, and shows as Relay, iCloud Private Relay.
+Otherwise, it is in a row of Cloudflare's egress geofeed, and shows as Relay, Cloudflare.
+Apple's list comes first, because Cloudflare's geofeed also lists the Private Relay exits on Cloudflare's network.
 Cloudflare doesn't say which of its products, like WARP, Gateway or a relay it runs for another company, uses which row, so Sniffer names only Cloudflare.
 A row also counts inside Cloudflare's own server ranges, since the geofeed lists those addresses as egress too.
+An address on the Tor Project's list of exits shows as Relay, Tor.
 
 ### VPN
 
