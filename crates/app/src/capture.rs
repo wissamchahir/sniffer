@@ -1,10 +1,10 @@
 use std::io::{BufRead, Write};
-use std::sync::PoisonError;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
+use sniffer_engine::lock::Recovered;
 use sniffer_engine::recorder::Recording;
 use sniffer_engine::sniffer::{Need, Sniffer};
 use sniffer_engine::watch::{Revision, WatchView, Watcher};
@@ -252,12 +252,7 @@ pub(crate) fn follow(
         &[Need::Started(choice.cloned()), Need::Notebook, Need::Lists],
     )?;
     let mut has_ended = sniffer.capture().has_ended();
-    let typed = host
-        .typed
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-        .map(typed_lines);
+    let typed = host.typed.lock().recovered().take().map(typed_lines);
     let deadline = duration
         .map(|duration| deadline_at(sniffer.now().instant, duration))
         .transpose()?;
@@ -343,7 +338,7 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{Receiver, Sender};
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
@@ -351,6 +346,7 @@ pub(crate) mod tests {
     use sniffer_engine::capture::{
         CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Statistics, Unopened,
     };
+    use sniffer_engine::lock::Recovered;
 
     use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::message::Message;
@@ -666,11 +662,7 @@ pub(crate) mod tests {
     }
 
     fn running_cs2(capture: TestCapture) -> TestCapture {
-        *capture
-            .shared
-            .processes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Ok(Reading {
+        *capture.shared.processes.lock().recovered() = Ok(Reading {
             processes: vec![Process {
                 id: 7_120,
                 name: ProcessName::new("cs2.exe").expect("a process name"),
@@ -1115,9 +1107,8 @@ pub(crate) mod tests {
             _timeout: Duration,
             _hop_limit: Option<u8>,
         ) -> sniffer_engine::line::Reply {
-            let _ = sniffer_engine::test_support::waiting_outside(|| {
-                self.0.lock().unwrap_or_else(PoisonError::into_inner).recv()
-            });
+            let _ =
+                sniffer_engine::test_support::waiting_outside(|| self.0.lock().recovered().recv());
             sniffer_engine::test_support::reply_after(target, Some(Duration::from_millis(14)))
         }
     }
@@ -1127,10 +1118,7 @@ pub(crate) mod tests {
         let release = Mutex::new(Some(release));
         let is_interrupted = move || {
             if waiting_for() == Some(Need::Settled(None))
-                && let Some(release) = release
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take()
+                && let Some(release) = release.lock().recovered().take()
             {
                 let _ = release.send(());
             }
@@ -1152,13 +1140,7 @@ pub(crate) mod tests {
                         "The adapter refused Npcap",
                     )))),
                 ))
-                .pinging(
-                    pinger
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take()
-                        .expect("one engine"),
-                )
+                .pinging(pinger.lock().recovered().take().expect("one engine"))
                 .parts()
             },
             "",
@@ -1256,13 +1238,7 @@ pub(crate) mod tests {
                     vec![wi_fi()],
                     Opening::Delivers(Vec::new()),
                 ))
-                .pinging(
-                    pinger
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take()
-                        .expect("one engine"),
-                )
+                .pinging(pinger.lock().recovered().take().expect("one engine"))
                 .parts()
             },
             "",
@@ -1922,12 +1898,7 @@ pub(crate) mod tests {
                     crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1),
                     "the peer is heard before the resume"
                 );
-                *self
-                    .computer
-                    .shared
-                    .refusal
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) =
+                *self.computer.shared.refusal.lock().recovered() =
                     Some(Unopened::Thread(Message::new("the adapter refused Npcap")));
             }
             self.written.extend_from_slice(bytes);
@@ -2098,20 +2069,10 @@ pub(crate) mod tests {
 
     impl Owners for GatedOwners {
         fn owner(&self, _address: IpAddr) -> Owner {
-            if let Some(reached) = self
-                .reached
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take()
-            {
+            if let Some(reached) = self.reached.lock().recovered().take() {
                 let _ = reached.send(());
             }
-            if let Some(release) = self
-                .release
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take()
-            {
+            if let Some(release) = self.release.lock().recovered().take() {
                 let _ = release.recv();
             }
             Owner::Unlisted

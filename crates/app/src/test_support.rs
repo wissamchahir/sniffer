@@ -1,3 +1,5 @@
+use sniffer_engine::lock::Recovered;
+
 pub(crate) use sniffer_engine::test_support::UnpluggedPinger;
 
 #[cfg(test)]
@@ -130,18 +132,8 @@ impl TypedLines {
     }
 
     pub(crate) fn wait_once_taken(&self) {
-        let is_taken = self
-            .typed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_none();
-        if is_taken
-            && let Some(has_read) = self
-                .has_read
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-        {
+        let is_taken = self.typed.lock().recovered().is_none();
+        if is_taken && let Some(has_read) = self.has_read.lock().recovered().take() {
             assert_eq!(
                 has_read.recv_timeout(sniffer_engine::test_support::PATIENCE),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected),

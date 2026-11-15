@@ -118,12 +118,13 @@ fn addresses(addresses: &[IpAddr]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex};
 
     use sniffer_engine::adapter::CaptureAdapter;
     use sniffer_engine::devices::{
         Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading, merge,
     };
+    use sniffer_engine::lock::Recovered;
     use sniffer_engine::message::Message;
     use sniffer_engine::sniffer::Parts;
 
@@ -146,19 +147,13 @@ mod tests {
         }
 
         fn names(&self) -> Vec<String> {
-            self.seen
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            self.seen.lock().recovered().clone()
         }
     }
 
     impl Neighbours for Naming {
         fn read(&self, adapter: &CaptureAdapter) -> Reading {
-            self.seen
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(adapter.name.clone());
+            self.seen.lock().recovered().push(adapter.name.clone());
             self.reading.clone()
         }
     }

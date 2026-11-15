@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,7 @@ use sniffer_bindings::{
 };
 use sniffer_bindings::{DNS_REQUEST_PENDING, HANDLE};
 
+use crate::lock::Recovered;
 use crate::service::{Cause, cause_of};
 
 pub(crate) const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -206,7 +207,7 @@ impl Deadlines {
     }
 
     fn waiting(&self) -> MutexGuard<'_, Waiting> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+        self.waiting.lock().recovered()
     }
 
     fn has_scheduled(&'static self, query: &Arc<ToastQuery>, after: Duration) -> bool {
@@ -229,10 +230,7 @@ impl Deadlines {
             .first_key_value()
             .is_none_or(|(first, _)| deadline < *first);
         waiting.queries.insert(deadline, Arc::downgrade(query));
-        *query
-            .deadline
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(deadline);
+        *query.deadline.lock().recovered() = Some(deadline);
         drop(waiting);
         if is_first {
             self.changed.notify_one();
@@ -241,11 +239,7 @@ impl Deadlines {
     }
 
     fn forget(&self, query: &ToastQuery) {
-        let deadline = query
-            .deadline
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let deadline = query.deadline.lock().recovered().take();
         if let Some(deadline) = deadline {
             self.waiting().queries.remove(&deadline);
         }
@@ -270,25 +264,18 @@ impl Deadlines {
                 return;
             };
             let wait = first.saturating_duration_since(now);
-            waiting = self
-                .changed
-                .wait_timeout(waiting, wait)
-                .map_or_else(|poisoned| poisoned.into_inner().0, |(waiting, _)| waiting);
+            (waiting, _) = self.changed.wait_timeout(waiting, wait).recovered();
         }
     }
 }
 
 impl ToastQuery {
     fn stop(&self, outcome: ToastOutcome<'_>) {
-        let answer = self
-            .answer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let answer = self.answer.lock().recovered().take();
         let Some(answer) = answer else {
             return;
         };
-        let cancel = self.cancel.lock().unwrap_or_else(PoisonError::into_inner);
+        let cancel = self.cancel.lock().recovered();
         if let Some(cancel) = cancel.as_ref() {
             let _ = unsafe { DnsCancelQueryRaw(&raw const **cancel) };
         }
@@ -327,7 +314,7 @@ pub(crate) fn query(
         query.stop(ToastOutcome::Refused(status.0));
         return;
     }
-    *query.cancel.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel);
+    *query.cancel.lock().recovered() = Some(cancel);
     if !DEADLINES.has_scheduled(&query, QUERY_TIMEOUT) {
         query.stop(ToastOutcome::TimedOut);
     }
@@ -336,11 +323,7 @@ pub(crate) fn query(
 unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_QUERY_RAW_RESULT) {
     let query = unsafe { Arc::from_raw(context.cast::<ToastQuery>()) };
     DEADLINES.forget(&query);
-    let answer = query
-        .answer
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
+    let answer = query.answer.lock().recovered().take();
     if let Some(answer) = answer {
         let outcome = match unsafe { results.as_ref() } {
             Some(result) => ToastOutcome::Answered(result),
@@ -358,7 +341,7 @@ mod tests {
     use std::ffi::c_void;
     use std::ptr;
     use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;
 
@@ -378,6 +361,7 @@ mod tests {
         MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
     };
 
+    use crate::lock::Recovered;
     use crate::message::Message;
     use crate::service::Cause;
     use crate::test_support::PATIENCE;
@@ -544,15 +528,7 @@ mod tests {
         });
         let context = Arc::into_raw(Arc::clone(&query)).cast();
         unsafe { answered(context, ptr::null()) };
-        assert_eq!(
-            query
-                .answer
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_ref()
-                .map(drop),
-            None
-        );
+        assert_eq!(query.answer.lock().recovered().as_ref().map(drop), None);
     }
 
     fn waiting_query(outcomes: mpsc::Sender<bool>) -> Arc<ToastQuery> {

@@ -511,7 +511,7 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
@@ -526,6 +526,7 @@ mod tests {
         CaptureService, CaptureState, Capturing, Closing, Feed, Run, RunNumber,
     };
     use crate::datagram::{Datagram, Ports, Syn};
+    use crate::lock::Recovered;
     use crate::message::Message;
     use crate::recording::{Entry, RunStatistics, Runs, entries, first_line};
     use crate::service::{
@@ -555,7 +556,7 @@ mod tests {
     }
 
     fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-        shared.lock().unwrap_or_else(PoisonError::into_inner)
+        shared.lock().recovered()
     }
 
     #[derive(Clone, Default)]

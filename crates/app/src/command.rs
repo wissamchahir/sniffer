@@ -1,9 +1,10 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::lock::Recovered;
 use sniffer_engine::ping::PingOnly;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::StartError;
@@ -28,10 +29,7 @@ pub(crate) struct Host<'host> {
 
 impl Host<'_> {
     fn stop_pending(&self) {
-        let mut pending = self
-            .pending_stop
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut pending = self.pending_stop.lock().recovered();
         if let Some(sniffer) = pending.take() {
             let _ = sniffer.stop();
             #[cfg(all(windows, not(test)))]
@@ -170,10 +168,7 @@ pub(crate) fn with_session<T>(
         Err(CommandFailure::Usage(_) | CommandFailure::Unable(_))
     );
     let stopped = if is_failure_to_report {
-        *host
-            .pending_stop
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(sniffer);
+        *host.pending_stop.lock().recovered() = Some(sniffer);
         Ok(())
     } else {
         sniffer.stop()
@@ -405,6 +400,7 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use sniffer_engine::hiding::Target;
+    use sniffer_engine::lock::Recovered;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
     use sniffer_engine::message::Message;
@@ -776,10 +772,7 @@ pub(crate) mod tests {
 
     impl Write for ReportingErrors {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            let mut written = self
-                .written
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut written = self.written.lock().recovered();
             written.extend_from_slice(bytes);
             if written.ends_with(self.expected)
                 && let Some(reported) = self.reported.take()
@@ -895,13 +888,7 @@ pub(crate) mod tests {
             .recv_timeout(PATIENCE)
             .expect("the failure is written while the capture is held");
         assert_eq!(
-            String::from_utf8(
-                written
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone()
-            )
-            .expect("the errors are text"),
+            String::from_utf8(written.lock().recovered().clone()).expect("the errors are text"),
             expected
         );
         drop(release);

@@ -790,7 +790,7 @@ impl StorageOnly {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
     use super::{Sniffer, StopError, StorageOnly, Wiring, stop_error, wait_for_answer};
@@ -811,6 +811,7 @@ mod tests {
     use crate::lists::tests::Computer;
     use crate::local_time::{ScriptedZoneClock, ZoneClock};
     use crate::location::Zone;
+    use crate::lock::Recovered;
     use crate::lookups::Command as LookupCommand;
     use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ScriptedLookups};
     use crate::message::Message;
@@ -1683,11 +1684,7 @@ mod tests {
     impl Pinger for HeldPinger {
         fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
             let _ = self.started.send(());
-            let _ = self
-                .gate
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .recv();
+            let _ = self.gate.lock().recovered().recv();
             Reply::TimedOut
         }
     }

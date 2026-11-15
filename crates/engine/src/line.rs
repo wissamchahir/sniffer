@@ -241,7 +241,7 @@ impl Service for LineService {
 mod tests {
     use std::collections::VecDeque;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
@@ -253,6 +253,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capturing::{Closing, Feed, Run, RunNumber};
     use crate::datagram::Datagram;
+    use crate::lock::Recovered;
     use crate::service::{Changes, Handle, Service, Sink, start};
     use crate::test_support::{GOOGLE, ManualClock, PATIENCE, THIS_COMPUTER, reply_after, until};
 
@@ -277,37 +278,21 @@ mod tests {
         }
 
         fn hop_limits(&self) -> Vec<Option<u8>> {
-            self.hop_limits
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            self.hop_limits.lock().recovered().clone()
         }
 
         fn asked(&self) -> Vec<(IpAddr, Duration)> {
-            self.asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            self.asked.lock().recovered().clone()
         }
     }
 
     impl Pinger for FakePinger {
         fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
-            self.asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push((target, timeout));
-            self.hop_limits
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(hop_limit);
+            self.asked.lock().recovered().push((target, timeout));
+            self.hop_limits.lock().recovered().push(hop_limit);
             reply_after(
                 target,
-                self.answers
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .pop_front()
-                    .flatten(),
+                self.answers.lock().recovered().pop_front().flatten(),
             )
         }
     }

@@ -335,7 +335,7 @@ mod tests {
     use std::net::IpAddr;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver};
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use super::{CAPTURE_PATIENCE, Need, Readiness, Why, waiting_for};
@@ -345,6 +345,7 @@ mod tests {
     use crate::datagram::Datagram;
     use crate::folders::FolderError;
     use crate::line::{Pinger, Reply};
+    use crate::lock::Recovered;
     use crate::message::Message;
     use crate::service::Cause;
     use crate::session::{EveryAddressUnlisted, Numbers};
@@ -394,7 +395,7 @@ mod tests {
 
     impl Pinger for HeldPinger {
         fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-            let _ = self.0.lock().unwrap_or_else(PoisonError::into_inner).recv();
+            let _ = self.0.lock().recovered().recv();
             reply_after(target, Some(STEADY_DELAY))
         }
     }
@@ -610,9 +611,7 @@ mod tests {
         let sniffer = engine(computer);
         let seen = Mutex::new(Vec::new());
         let is_interrupted = || {
-            seen.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(waiting_for());
+            seen.lock().recovered().push(waiting_for());
             true
         };
         assert_eq!(waiting_for(), None);
@@ -624,10 +623,7 @@ mod tests {
             ),
             Readiness::Interrupted
         );
-        assert_eq!(
-            *seen.lock().unwrap_or_else(PoisonError::into_inner),
-            vec![Some(Need::Settled(None))]
-        );
+        assert_eq!(*seen.lock().recovered(), vec![Some(Need::Settled(None))]);
         assert_eq!(waiting_for(), None);
         let _ = release.send(());
         drop(release);

@@ -27,6 +27,11 @@ The engine writes the session numbers' format, which it reads back, and leaves e
 Windows-only code sits in `windows.rs` files, kept thin, behind a trait the tests replace.
 Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so no `wpcap.dll` call can run before Sniffer has loaded the Npcap it found.
 
+## Shared code
+
+Small helpers over std sit at the engine's root, and the program uses the same ones rather than writing its own.
+`lock::Recovered` in `crates/engine/src/lock.rs` gives a lock's guard whether or not another thread panicked while holding it, so one `recovered()` call takes a poisoned lock, and no file outside it names `PoisonError`.
+
 ## Stack
 
 | Layer             | Built with                                                           |

@@ -166,7 +166,7 @@ pub(crate) mod tests {
     use std::io::Cursor;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::mpsc;
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use super::{
@@ -185,6 +185,7 @@ pub(crate) mod tests {
     use crate::lists::Observed;
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::{AsNumber, Country};
+    use crate::lock::Recovered;
     use crate::message::Message;
     use crate::service::{Changes, Sink, start};
     use crate::sniffer::{Need, Readiness, Sniffer, StopError, StorageOnly, Why};
@@ -302,19 +303,13 @@ pub(crate) mod tests {
 
     impl RecordingPinger {
         fn asked(&self) -> Vec<IpAddr> {
-            self.asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            self.asked.lock().recovered().clone()
         }
     }
 
     impl Pinger for RecordingPinger {
         fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-            self.asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(target);
+            self.asked.lock().recovered().push(target);
             Reply::TimedOut
         }
     }

@@ -1,11 +1,11 @@
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
 use crate::capturing::fixture::{HOME, IDLE, SHARED, computer_adapters, datagram, ready};
 use crate::capturing::{CaptureState, PauseAnswer, PauseReason};
 use crate::datagram::{Datagram, Direction, Ports};
+use crate::lock::Recovered;
 use crate::message::Message;
 use crate::peers::Admission;
 use crate::service::Waited;
@@ -53,11 +53,7 @@ fn reading(is_game_running: bool) -> Reading {
 }
 
 fn script(capture: &TestCapture, answer: Result<Reading, Message>) {
-    *capture
-        .shared
-        .processes
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = answer;
+    *capture.shared.processes.lock().recovered() = answer;
 }
 
 fn reads(capture: &TestCapture) -> u32 {

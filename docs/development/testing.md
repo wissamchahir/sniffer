@@ -23,6 +23,24 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 `#![deny(unreachable_pub)]` in `crates/engine/src/lib.rs` and `Sniffer`'s private fields are rules, so no test checks that they are there.
 Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
 
+## The test runner
+
+`cargo test --workspace --locked` stays the runner: cargo-nextest 0.9.152 measured no faster, and it is a second tool to install.
+The comparison on 2026-11-16 ran `cargo test --workspace --locked` against `cargo nextest run --workspace --locked --no-fail-fast`, with nextest installed by `cargo install cargo-nextest --version 0.9.152 --locked`.
+`--no-fail-fast` makes nextest run every test after a failure, as `cargo test` does.
+Three cold runs and six warm runs of each, alternating the two runners so both saw the same other work on the machine, took these wall times:
+
+| System                      | Runner       | Cold, median (range), s | Warm, median (range), s |
+| --------------------------- | ------------ | ----------------------- | ----------------------- |
+| macOS, 10 logical cores     | `cargo test` | 62.9 (51.0 to 74.6)     | 29.9 (25.1 to 53.1)     |
+| macOS, 10 logical cores     | nextest      | 51.4 (51.0 to 52.6)     | 35.2 (25.0 to 42.2)     |
+| Windows 11, 8 logical cores | `cargo test` | 112.4 (99.8 to 153.0)   | 37.5 (30.5 to 53.2)     |
+| Windows 11, 8 logical cores | nextest      | 101.3 (100.7 to 114.3)  | 42.6 (34.8 to 57.1)     |
+
+The cold runs are mostly the build, and their low ends agree within a second on each system, so their medians show the load rather than the runner.
+The warm gap is smaller than the spread on both systems, so the two runners measured the same within the noise, and most of the suite is the engine's own binary, 1,504 of the 1,917 tests on Windows 11, where both runners already use every core.
+`cargo test` also runs the doc tests, and it needs no second tool.
+
 ## Tests that stay independent
 
 Ten ways a test once broke another test, or passed only by timing, and what to do instead:

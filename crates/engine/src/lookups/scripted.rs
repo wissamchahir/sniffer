@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use super::LookupSystem;
 use super::hostname::{DnsReply, Family, HostnameFailure, Question};
 use crate::connectivity::Reach;
+use crate::lock::Recovered;
 use crate::network::ScriptedNetwork;
 use crate::service::Sink;
 
@@ -40,7 +41,7 @@ impl ScriptedLookups {
     }
 
     fn script(&self) -> MutexGuard<'_, Script> {
-        self.script.lock().unwrap_or_else(PoisonError::into_inner)
+        self.script.lock().recovered()
     }
 
     #[must_use]
