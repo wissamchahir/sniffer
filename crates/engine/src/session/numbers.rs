@@ -788,13 +788,11 @@ Prose the model skips.
                 "{line}"
             );
         }
-        assert!(
-            Numbers::read(&report_with(
-                "Stream lasts",
-                Some("29.22 s, from 2 bursts, how")
-            ))
-            .is_ok()
-        );
+        Numbers::read(&report_with(
+            "Stream lasts",
+            Some("29.22 s, from 2 bursts, how"),
+        ))
+        .expect("a stream that lasts reads");
         let one_size = Numbers::read(&report_with(
             "Voice smallest",
             Some("212 bytes, from 3 packets, all one size"),

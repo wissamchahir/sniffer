@@ -1361,7 +1361,7 @@ pub(crate) mod tests {
         clock.advance(delay);
         assert!(handle.has_flushed() && handle.has_flushed());
         assert_eq!(handle.read(|tally| tally.wakes), 1);
-        assert!(handle.stop().is_ok());
+        assert_eq!(handle.stop(), Ok(()));
     }
 
     struct Alarmed {
@@ -1726,7 +1726,7 @@ pub(crate) mod tests {
         assert!(handle.has_sent(100));
         assert!(handle.has_sent(101));
         for _ in 1..=5 {
-            assert!(opener.send(()).is_ok());
+            assert_eq!(opener.send(()), Ok(()));
         }
         let order: Vec<u32> = (0..5)
             .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
@@ -1756,7 +1756,7 @@ pub(crate) mod tests {
             let _ = flushed.send(flushing.has_flushed());
         });
         assert_eq!(flush.try_recv(), Err(TryRecvError::Empty));
-        assert!(opener.send(()).is_ok());
+        assert_eq!(opener.send(()), Ok(()));
         assert_eq!(flush.recv_timeout(PATIENCE), Ok(true));
         assert_eq!(numbers.try_recv(), Ok(1));
     }
@@ -1786,7 +1786,7 @@ pub(crate) mod tests {
         }
         let view = handle.view();
         drop(handle);
-        assert!(opener.send(()).is_ok());
+        assert_eq!(opener.send(()), Ok(()));
         drop(opener);
         let heard = iter::from_fn(|| numbers.recv_timeout(PATIENCE).ok()).collect();
         (heard, view.died())
@@ -2067,7 +2067,7 @@ pub(crate) mod tests {
         for number in 1..=2_000 {
             assert!(sink.has_delivered(number));
         }
-        assert!(numbers.recv_timeout(PATIENCE).is_ok());
+        assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
         let view = handle.view();
         drop(handle);
         assert!(has_ended(&changes, &view));
@@ -2234,7 +2234,7 @@ pub(crate) mod tests {
             Duration::from_secs(10)
         );
         assert_eq!(handle.read(|tally| tally.wakes), 1);
-        assert!(handle.stop().is_ok());
+        assert_eq!(handle.stop(), Ok(()));
     }
 
     #[test]
@@ -2372,7 +2372,7 @@ pub(crate) mod tests {
         assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
         assert_eq!(handle.backlog(), 2);
         for _ in 1..=4 {
-            assert!(opener.send(()).is_ok());
+            assert_eq!(opener.send(()), Ok(()));
         }
         let heard: Vec<u32> = (0..3)
             .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
@@ -2485,7 +2485,7 @@ pub(crate) mod tests {
         assert_eq!(handle.backlog(), u64::from(ceiling));
         assert_eq!(handle.left_behind(), 1);
         for _ in 0..=ceiling {
-            assert!(opener.send(()).is_ok());
+            assert_eq!(opener.send(()), Ok(()));
         }
         let heard: Vec<u32> = (0..=ceiling)
             .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
@@ -2525,7 +2525,7 @@ pub(crate) mod tests {
         assert!(weighed.has_delivered(7));
         assert_eq!(handle.left_behind(), 7);
         for _ in 0..=ceiling {
-            assert!(opener.send(()).is_ok());
+            assert_eq!(opener.send(()), Ok(()));
         }
         let heard: Vec<u32> = (0..=ceiling)
             .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
@@ -2563,8 +2563,8 @@ pub(crate) mod tests {
         assert_eq!(handle.left_behind(), u64::from(past));
         assert!(weighed.has_delivered(3));
         assert_eq!(handle.backlog(), 3);
-        assert!(opener.send(()).is_ok());
-        assert!(opener.send(()).is_ok());
+        assert_eq!(opener.send(()), Ok(()));
+        assert_eq!(opener.send(()), Ok(()));
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(3));
         assert!(until(&changes, || handle.backlog() == 0));
@@ -2623,7 +2623,7 @@ pub(crate) mod tests {
             view.is_running(),
             "the service ended with a letter still on its way"
         );
-        assert!(opener.send(()).is_ok());
+        assert_eq!(opener.send(()), Ok(()));
         assert_eq!(finisher.join().ok(), Some(Ok(())));
         assert_eq!(delivery.join().ok(), Some(true));
         assert_eq!(view.read(Clone::clone), ["late"]);
@@ -2659,7 +2659,7 @@ pub(crate) mod tests {
         let left_behind = handle.left_behind();
         assert!(run_sink.has_delivered(u32::MAX));
         for _ in 0..=ceiling.saturating_add(1) {
-            assert!(opener.send(()).is_ok());
+            assert_eq!(opener.send(()), Ok(()));
         }
         let mut heard = Vec::new();
         while let Ok(number) = numbers.recv_timeout(PATIENCE) {

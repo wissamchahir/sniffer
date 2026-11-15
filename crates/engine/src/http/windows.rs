@@ -666,17 +666,16 @@ mod tests {
             panic!("IANA sends the bootstrap");
         };
         assert!(list.starts_with(b"{"));
-        assert!(
-            validators.entity_tag.is_some(),
-            "IANA stopped sending an ETag, so this test cannot prove Sniffer asks by one"
-        );
+        validators
+            .entity_tag
+            .as_ref()
+            .expect("IANA stopped sending an ETag, so this test cannot prove Sniffer asks by one");
         let only_date = Validators {
             entity_tag: None,
             last_modified: validators.last_modified.clone(),
         };
-        assert!(
-            only_date.last_modified.is_some(),
-            "IANA stopped sending Last-Modified, so this test cannot prove Sniffer asks by date"
+        only_date.last_modified.as_ref().expect(
+            "IANA stopped sending Last-Modified, so this test cannot prove Sniffer asks by date",
         );
         for validators in [&validators, &only_date] {
             let mut unchanged = Vec::new();
@@ -862,9 +861,8 @@ mod tests {
             request_headers_size_and_cookie(&WinHttp::open().expect("WinHTTP opens"), &page);
         let http = WinHttp::open().expect("WinHTTP opens");
         let (_, cookie) = request_headers_size_and_cookie(&http, &page);
-        assert!(
-            cookie.is_some(),
-            "GitHub stopped setting a cookie, so this test no longer proves Sniffer sends none back"
+        cookie.as_ref().expect(
+            "GitHub stopped sending a cookie, so this test no longer proves Sniffer sends none back",
         );
         assert_eq!(
             request_headers_size_and_cookie(&http, &page).0,
@@ -1006,7 +1004,7 @@ mod tests {
                 0,
             )
         };
-        assert!(previous.is_none(), "WinHTTP takes the callback");
+        assert_eq!(previous.map(drop), None, "WinHTTP takes the callback");
         let exchanged = http
             .send(&Outgoing {
                 address: &address(BOOTSTRAP),

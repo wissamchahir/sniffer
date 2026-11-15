@@ -110,6 +110,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::SystemTime;
 
+    use sniffer_engine::adapter::ListFailure;
+    use sniffer_engine::capture::NpcapError;
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
     use sniffer_engine::service::Sink;
 
@@ -170,6 +172,9 @@ mod tests {
 
     #[test]
     fn refuses_an_adapter_whose_prefix_is_not_a_network() {
-        assert!(adapter(COMPUTER, 33).is_err());
+        assert!(matches!(
+            adapter(COMPUTER, 33),
+            Err(ListFailure::Npcap(NpcapError::Said(_)))
+        ));
     }
 }

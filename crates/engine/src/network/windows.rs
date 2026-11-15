@@ -71,13 +71,13 @@ mod tests {
     #[test]
     fn opens_windows_http_and_hands_both_of_its_hears_every_reach_over_the_internet() {
         let network = WindowsNetwork::open();
-        assert!(network.exchange().is_ok());
+        assert_eq!(network.exchange().map(|_| ()), Ok(()));
         let (heard, hearing) = mpsc::channel();
         let reporting = heard.clone();
         let first = network.watch_reach(Sink::new(move |reach| reporting.send(reach).is_ok()));
         let second = network.watch_reach(Sink::new(move |reach| heard.send(reach).is_ok()));
-        assert!(first.is_some());
-        assert!(second.is_some());
+        assert_eq!(first.map(drop), Some(()));
+        assert_eq!(second.map(drop), Some(()));
         assert_eq!(
             hearing.recv_timeout(crate::test_support::PATIENCE),
             Ok(Reach::Internet)

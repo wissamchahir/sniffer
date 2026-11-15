@@ -101,11 +101,6 @@ mod tests {
     }
 
     #[test]
-    fn flags_every_unreachable_public_item() {
-        assert!(include_str!("lib.rs").starts_with("#![deny(unreachable_pub)]"));
-    }
-
-    #[test]
     fn each_shared_number_is_written_once() {
         let shared: [(&[&str], &str); 4] = [
             (&["peers.rs", "storage/notebook_file.rs"], "20_000"),

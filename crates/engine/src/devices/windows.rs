@@ -412,8 +412,8 @@ mod tests {
 
     #[test]
     fn reads_an_empty_neighbour_table_as_success_and_any_other_status_as_a_problem() {
-        assert!(neighbour_status(NO_ERROR).is_ok());
-        assert!(neighbour_status(ERROR_NOT_FOUND).is_ok());
-        assert!(neighbour_status(ERROR_INVALID_PARAMETER).is_err());
+        assert_eq!(neighbour_status(NO_ERROR), Ok(()));
+        assert_eq!(neighbour_status(ERROR_NOT_FOUND), Ok(()));
+        neighbour_status(ERROR_INVALID_PARAMETER).expect_err("a refused status is a problem");
     }
 }

@@ -273,7 +273,7 @@ pub(crate) mod tests {
         let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage opens");
         let target = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
         assert_eq!(storage.edit(Edit::LineTarget(target)), Ok(()));
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
         let pinger = RecordingPinger::default();
         let sniffer = TestEngine::default()
             .capturing(TestCapture::opened())
@@ -285,7 +285,7 @@ pub(crate) mod tests {
         assert!(has_started(&sniffer));
         assert!(until(&sniffer, || { !pinger.asked().is_empty() }));
         assert_eq!(pinger.asked(), [target]);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[derive(Clone, Default)]
@@ -350,7 +350,7 @@ pub(crate) mod tests {
             Err(Problem::Edit(EditError::NoSuchRule))
         );
         let before = first.storage_handle().read(kept);
-        assert!(first.stop().is_ok());
+        assert_eq!(first.stop(), Ok(()));
         let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
         assert_eq!(second.storage_handle().read(kept), before);
         assert_eq!(
@@ -362,7 +362,7 @@ pub(crate) mod tests {
                 (ids[4], targets[4].clone(), true),
             ]
         );
-        assert!(second.stop().is_ok());
+        assert_eq!(second.stop(), Ok(()));
     }
 
     #[test]
@@ -394,7 +394,7 @@ pub(crate) mod tests {
             ),
             Ok(vec![Outcome::Added(RuleId(7))])
         );
-        assert!(first.stop().is_ok());
+        assert_eq!(first.stop(), Ok(()));
     }
 
     #[test]
@@ -458,7 +458,7 @@ pub(crate) mod tests {
             "a rule already on was written again"
         );
         assert_eq!(sniffer.rules(), Ok(rules));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -479,7 +479,7 @@ pub(crate) mod tests {
             Ok(())
         );
         let before = first.rules().expect("the rules");
-        assert!(first.stop().is_ok());
+        assert_eq!(first.stop(), Ok(()));
         assert_eq!(refuse_rule(&scratch.folders(), "203.0.113.9"), Ok(()));
         let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
         assert_eq!(
@@ -487,10 +487,10 @@ pub(crate) mod tests {
             Err(HideError::Unsaved(Problem::Edit(EditError::DuplicateRule)))
         );
         assert_eq!(second.rules().as_ref(), Ok(&before));
-        assert!(second.stop().is_ok());
+        assert_eq!(second.stop(), Ok(()));
         let third = sniffer(Ok(scratch.folders()), TestCapture::opened());
         assert_eq!(third.rules(), Ok(before));
-        assert!(third.stop().is_ok());
+        assert_eq!(third.stop(), Ok(()));
     }
 
     #[test]
@@ -533,7 +533,7 @@ pub(crate) mod tests {
             hidden,
             [(Ipv4Addr::new(81, 2, 69, 160).into(), targets[3].clone())]
         );
-        assert!(first.stop().is_ok());
+        assert_eq!(first.stop(), Ok(()));
     }
 
     #[test]
@@ -542,7 +542,7 @@ pub(crate) mod tests {
         let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
         let commands = first.storage_handle().commands();
         let (reply, answer) = StorageReply::channel();
-        assert!(first.stop().is_ok());
+        assert_eq!(first.stop(), Ok(()));
         commands.has_sent(Command::Hide(
             approved(Target::Address(FRIEND.into())),
             reply,
@@ -578,7 +578,7 @@ pub(crate) mod tests {
             )
         });
         assert_eq!(refused, Err(Problem::Edit(EditError::EmptyListName)));
-        assert!(first.stop().is_ok());
+        assert_eq!(first.stop(), Ok(()));
         let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
         let kept = second
             .storage_handle()
@@ -606,7 +606,7 @@ pub(crate) mod tests {
             first.hide(vec![Target::Block(block)], &[]),
             Ok(vec![Outcome::Added(RuleId(1))])
         );
-        assert!(first.stop().is_ok());
+        assert_eq!(first.stop(), Ok(()));
         let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
         let kept = second
             .storage_handle()
@@ -643,7 +643,7 @@ pub(crate) mod tests {
         assert_eq!(rules, [(RuleId(1), Target::Block(block))]);
         assert_eq!(shown, 0);
         assert_eq!(hidden, [(IpAddr::V6(FRIEND6), RuleId(1))]);
-        assert!(second.stop().is_ok());
+        assert_eq!(second.stop(), Ok(()));
     }
 
     #[test]
@@ -677,7 +677,7 @@ pub(crate) mod tests {
             Ok(())
         );
         assert_eq!(published(&opened), Some("Best friend".to_owned()));
-        assert!(opened.stop().is_ok());
+        assert_eq!(opened.stop(), Ok(()));
         let again = sniffer(Ok(folders), TestCapture::opened());
         assert_eq!(published(&again), Some("Best friend".to_owned()));
     }
@@ -729,7 +729,7 @@ pub(crate) mod tests {
             NotebookFile::read(export.text().as_bytes()),
             Ok(exported.clone())
         );
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
 
         let second = Scratch::new();
         let storage = StorageOnly::open(Ok(second.folders())).expect("the storage starts");
@@ -755,7 +755,7 @@ pub(crate) mod tests {
             }
         );
         assert_eq!(read_back(&storage), exported);
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
     }
 
     fn read_back(storage: &StorageOnly) -> NotebookFile {
@@ -875,7 +875,7 @@ pub(crate) mod tests {
             won.lists.get(&IpAddr::from(FRIEND)),
             Some(&BTreeSet::from(["Friends".to_owned(), "Watch".to_owned()]))
         );
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
     }
 
     #[test]
@@ -910,7 +910,7 @@ pub(crate) mod tests {
             }
         );
         assert_eq!(read_back(&storage), before);
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
     }
 
     #[test]
@@ -928,7 +928,7 @@ pub(crate) mod tests {
             })
         );
         assert_eq!(read_back(&storage), before);
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
     }
 
     fn addresses(text: &str) -> AddressList {
@@ -975,7 +975,7 @@ pub(crate) mod tests {
             storage.add_to_list(friends, addresses("")),
             Ok(Counts::default())
         );
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
     }
 
     #[test]
@@ -1006,7 +1006,7 @@ pub(crate) mod tests {
                 .map(|notes| notes.lists),
             Ok(BTreeSet::new())
         );
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
     }
 
     #[test]
@@ -1030,7 +1030,7 @@ pub(crate) mod tests {
             storage.import(file, false),
             Err(Problem::Failed(_))
         ));
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
         let database = File::Notebook
             .open(folders.local())
             .expect("the notebook reopens");
@@ -1057,15 +1057,15 @@ pub(crate) mod tests {
         let held = sniffer(Ok(scratch.folders()), TestCapture::opened());
         assert_eq!(held.notes(FRIEND.into()), Err(Problem::Held));
         assert_eq!(held.rules(), Err(Problem::Held));
-        assert!(held.stop().is_ok());
-        assert!(second.stop().is_ok());
+        assert_eq!(held.stop(), Ok(()));
+        assert_eq!(second.stop(), Ok(()));
         assert_eq!(
             first
                 .notes(FRIEND.into())
                 .map(|notes| notes.label.map(|label| label.text)),
             Ok(Some("Own".to_owned()))
         );
-        assert!(first.stop().is_ok());
+        assert_eq!(first.stop(), Ok(()));
     }
 
     #[test]
@@ -1117,7 +1117,7 @@ pub(crate) mod tests {
                 longest: LONGEST_LIST_NAME
             })
         );
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
     }
 
     #[test]
@@ -1203,7 +1203,7 @@ pub(crate) mod tests {
             Some(Problem::Failed(_))
         ));
         assert!(folders.roaming().join("Sniffer.sqlite").is_file());
-        assert!(failed.stop().is_ok());
+        assert_eq!(failed.stop(), Ok(()));
         std::fs::remove_dir(folders.local().join("Sniffer.sqlite-wal"))
             .expect("the roaming log again");
         let opened = sniffer(Ok(folders), TestCapture::opened());
@@ -1302,7 +1302,7 @@ pub(crate) mod tests {
         );
         assert!(has_started(&first));
         assert!(until(&first, || { first.capture().peer_count == 1 }));
-        assert!(first.stop().is_ok());
+        assert_eq!(first.stop(), Ok(()));
         let path = folders.local().join("History.sqlite");
         let mut bytes = std::fs::read(&path).expect("its bytes");
         assert!(bytes.len() > 8192);
@@ -1433,7 +1433,7 @@ pub(crate) mod tests {
             )),
             Ok(())
         );
-        assert!(opened.stop().is_ok());
+        assert_eq!(opened.stop(), Ok(()));
         let again = sniffer(Ok(folders), TestCapture::opened());
         assert_eq!(
             again
@@ -1526,13 +1526,13 @@ pub(crate) mod tests {
                 .map(|notes| notes.label.map(|label| label.text)),
             Ok(Some("Friend".to_owned()))
         );
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
         let lost = StorageOnly::open(Err(FolderError::Unnamed)).expect("the storage opens");
         assert!(matches!(
             lost.notes(FRIEND.into()),
             Err(Problem::NoFolders(FolderError::Unnamed))
         ));
-        assert!(lost.stop().is_ok());
+        assert_eq!(lost.stop(), Ok(()));
     }
 
     #[test]
@@ -1558,13 +1558,13 @@ pub(crate) mod tests {
                 .map(|notes| notes.label.map(|label| label.text)),
             Ok(Some("Friend".to_owned()))
         );
-        assert!(running.stop().is_ok());
+        assert_eq!(running.stop(), Ok(()));
         let lost = sniffer(Err(FolderError::Unnamed), TestCapture::opened());
         assert!(matches!(
             lost.notes(FRIEND.into()),
             Err(Problem::NoFolders(FolderError::Unnamed))
         ));
-        assert!(lost.stop().is_ok());
+        assert_eq!(lost.stop(), Ok(()));
     }
 
     #[test]
@@ -1583,7 +1583,7 @@ pub(crate) mod tests {
             Err(FolderError::Windows(Message::new("Element not found."))),
             TestCapture::opened(),
         );
-        assert!(lost.stop().is_ok());
+        assert_eq!(lost.stop(), Ok(()));
     }
 
     #[test]
@@ -1624,7 +1624,7 @@ pub(crate) mod tests {
             [(IpAddr::from(FRIEND), 1)]
         );
         assert!(watching.stop_capture());
-        assert!(watching.stop().is_ok());
+        assert_eq!(watching.stop(), Ok(()));
         let again = sniffer(Ok(scratch.folders()), TestCapture::opened());
         let everyone = ask(again.storage_handle(), |reply| {
             Command::History(Query::Everyone, reply)
@@ -1724,7 +1724,7 @@ pub(crate) mod tests {
             watching.read(|stored| stored.history_problem.clone()),
             Some(Problem::Failed(_))
         ));
-        assert!(watching.stop().is_ok());
+        assert_eq!(watching.stop(), Ok(()));
     }
 
     #[test]
@@ -1762,7 +1762,7 @@ pub(crate) mod tests {
             watching.read(|stored| stored.history_problem.clone()),
             Some(Problem::Failed(_))
         ));
-        assert!(watching.stop().is_ok());
+        assert_eq!(watching.stop(), Ok(()));
     }
 
     #[test]
@@ -1794,8 +1794,11 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_secs(2));
             release.send(())
         });
-        assert!(watching.stop().is_ok());
-        assert!(releasing.join().is_ok_and(|released| released.is_ok()));
+        assert_eq!(watching.stop(), Ok(()));
+        releasing
+            .join()
+            .expect("the release thread ends")
+            .expect("the capture still waits for the release");
         let again = sniffer(Ok(scratch.folders()), TestCapture::opened());
         let everyone = ask(again.storage_handle(), |reply| {
             Command::History(Query::Everyone, reply)
@@ -1941,6 +1944,6 @@ pub(crate) mod tests {
             Readiness::Stopped(Why::Service(_))
         ));
         assert!(until(&broken, || broken.died().is_some()));
-        assert!(broken.stop().is_err());
+        assert!(matches!(broken.stop(), Err(StopError::Service(_))));
     }
 }

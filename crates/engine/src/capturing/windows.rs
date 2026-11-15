@@ -68,6 +68,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::adapter::{self, choose};
+    use crate::capture::Unopened;
     use crate::capturing::{CaptureState, CaptureSystem};
     use crate::sniffer::{Need, Parts, Readiness, Sniffer};
     use crate::special::Registry;
@@ -87,7 +88,9 @@ mod tests {
     #[test]
     fn lists_no_adapter_before_npcap_is_loaded() {
         let capture = WindowsCapture::default();
-        assert!(capture.list_adapters().is_err());
+        capture
+            .list_adapters()
+            .expect_err("Npcap is not loaded yet");
     }
 
     #[test]
@@ -100,10 +103,9 @@ mod tests {
             origin: adapter::Origin::ThisComputer,
         };
         let events = crate::service::Sink::new(|_| true);
-        assert!(
-            capture
-                .open(&adapter, events, Arc::new(Registry::built_in()))
-                .is_err()
+        assert_eq!(
+            capture.open(&adapter, events, Arc::new(Registry::built_in())),
+            Err(Unopened::NotLoaded)
         );
     }
 
@@ -122,8 +124,8 @@ mod tests {
         let loaded = crate::npcap::detect().expect("Npcap loads");
         let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
         let expected = choose(&adapters, adapter::internet_address());
-        assert!(expected.is_some());
-        assert_eq!(sniffer.adapters().automatic, expected);
+        let expected = expected.expect("an adapter reaches the internet");
+        assert_eq!(sniffer.adapters().automatic, Some(expected));
     }
 
     #[test]

@@ -371,16 +371,13 @@ mod tests {
                 IpAddr::V4(Ipv4Addr::new(74, 125, 250, 129))
             ]
         );
-        assert!(
-            roster
-                .peers()
-                .get(
-                    player
-                        .parse::<std::net::Ipv6Addr>()
-                        .expect("an address")
-                        .into()
-                )
-                .is_some()
+        let player_address: IpAddr = player
+            .parse::<std::net::Ipv6Addr>()
+            .expect("an address")
+            .into();
+        assert_eq!(
+            roster.peers().get(player_address).map(|peer| peer.address),
+            Some(player_address)
         );
     }
 

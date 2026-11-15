@@ -777,7 +777,7 @@ mod tests {
         let stopped = File::Notebook.move_from(&old, &new);
         std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755))
             .expect("writes again");
-        assert!(stopped.is_err());
+        stopped.expect_err("a stopped copy refuses the move");
         assert!(!new.join("Sniffer.sqlite").exists());
         assert!(old.join("Sniffer.sqlite").is_file());
         std::fs::remove_dir(new.join("Sniffer.sqlite.part")).expect("the part again");
@@ -809,19 +809,27 @@ mod tests {
 
         let uncommitted =
             Database::open(&scratch.path().join("uncommitted.sqlite")).expect("a file");
-        assert!(migrate(&uncommitted, &[first, failing], 0, None).is_err());
+        migrate(&uncommitted, &[first, failing], 0, None)
+            .expect_err("the failing layout stops the migration");
         assert_eq!(read_integer(&uncommitted, "PRAGMA user_version"), Ok(0));
-        assert!(uncommitted.prepare("SELECT count(*) FROM words").is_err());
+        uncommitted
+            .prepare("SELECT count(*) FROM words")
+            .map(|_| ())
+            .expect_err("the failed layout leaves no table");
 
         let broken = Database::open(&scratch.path().join("broken.sqlite")).expect("a file");
         migrate(&broken, &[first], 0, None).expect("the first layout");
         broken
             .execute("INSERT INTO words(number, word) VALUES (7, 'seven');")
             .expect("an old row");
-        assert!(migrate(&broken, &[first, failing], 1, None).is_err());
+        migrate(&broken, &[first, failing], 1, None)
+            .expect_err("the failing layout stops the migration");
         assert_eq!(read_integer(&broken, "PRAGMA user_version"), Ok(1));
         assert_eq!(read_integer(&broken, "SELECT count(*) FROM words"), Ok(1));
-        assert!(broken.prepare("SELECT count(*) FROM later").is_err());
+        broken
+            .prepare("SELECT count(*) FROM later")
+            .map(|_| ())
+            .expect_err("the failed layout leaves no table");
         migrate(&broken, &[first, second], 1, None).expect("it migrates once the layout works");
         assert_eq!(read_integer(&broken, "PRAGMA user_version"), Ok(2));
         assert_eq!(read_integer(&broken, "SELECT count(*) FROM words"), Ok(2));
@@ -848,15 +856,15 @@ mod tests {
             drop(earlier);
             let opened = File::History.open(&folder).expect("it opens");
             assert_eq!(read_integer(&opened, "PRAGMA user_version"), Ok(7));
-            assert!(
-                opened
-                    .prepare("SELECT gap_count, gap_largest, remote_first FROM joins")
-                    .is_ok(),
+            let gaps = opened.prepare("SELECT gap_count, gap_largest, remote_first FROM joins");
+            assert_eq!(
+                gaps.err(),
+                None,
                 "a history left at layout {name} has no gap columns"
             );
             drop(opened);
             let reopened = File::History.open(&folder).expect("it opens again");
-            assert!(reopened.prepare("SELECT gap_count FROM joins").is_ok());
+            assert_eq!(reopened.prepare("SELECT gap_count FROM joins").err(), None);
         }
     }
 
@@ -960,7 +968,9 @@ mod tests {
         drop(old);
         std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
         std::fs::create_dir(folder.join("Sniffer.sqlite.corrupt-wal")).expect("a blocked log move");
-        assert!(File::Notebook.set_aside(&folder).is_err());
+        File::Notebook
+            .set_aside(&folder)
+            .expect_err("the blocked log move stops the set-aside");
         std::fs::remove_dir(folder.join("Sniffer.sqlite.corrupt-wal")).expect("the log again");
         let (database, _) = open_file(File::Notebook, &folder);
         let database = database.expect("a fresh notebook");
@@ -993,7 +1003,10 @@ mod tests {
         let copied = new.join("Sniffer.sqlite").exists();
         let stayed = old.join("Sniffer.sqlite").exists();
         drop(held);
-        assert_eq!((moved.is_err(), copied, stayed), (true, false, true));
+        assert_eq!(
+            (matches!(moved, Err(Unopened::Database(_))), copied, stayed),
+            (true, false, true)
+        );
     }
 
     #[test]
@@ -1011,10 +1024,12 @@ mod tests {
         std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
         std::fs::write(folder.join("Sniffer.sqlite-wal"), "its log").expect("its log");
         std::fs::create_dir(folder.join("Sniffer.sqlite.corrupt2-wal")).expect("a blocked log");
-        assert!(File::Notebook.set_aside(&folder).is_err());
+        File::Notebook
+            .set_aside(&folder)
+            .expect_err("the blocked log move stops the set-aside");
         std::fs::remove_dir(folder.join("Sniffer.sqlite.corrupt2-wal")).expect("the log again");
         let (database, _) = open_file(File::Notebook, &folder);
-        assert!(database.is_ok());
+        database.expect("the notebook opens after its corrupt log is set aside");
         assert_eq!(
             std::fs::read(folder.join("Sniffer.sqlite.corrupt2")).ok(),
             Some(b"not a database".to_vec())

@@ -248,7 +248,11 @@ mod tests {
         assert!(registry.is_public(Ipv4Addr::new(9, 9, 9, 9)));
         assert!(other.is_public(google));
         assert!(is_public(google));
-        assert!(SpecialBlocks::parse("Prefix\n10.0.0.0/8\n", Family::Ipv4).is_none());
+        assert_eq!(
+            SpecialBlocks::parse("Prefix\n10.0.0.0/8\n", Family::Ipv4)
+                .map(|blocks| blocks.records()),
+            None
+        );
     }
 
     #[test]
@@ -285,12 +289,13 @@ mod tests {
         assert!(!registry.is_public(documentation));
         assert!(registry.is_public(link_local));
         assert!(!registry.is_public(Ipv4Addr::new(10, 0, 0, 1)));
-        assert!(
+        assert_eq!(
             SpecialBlocks::parse(
                 "Address Block,Globally Reachable\n10.0.0.0/8,False\n",
                 Family::Ipv6
             )
-            .is_none()
+            .map(|blocks| blocks.records()),
+            None
         );
     }
 

@@ -614,10 +614,7 @@ mod tests {
         assert!(!lookups.can_admit(public));
         for local in ["fe80::1", "fc00::1", "::1", "::", "ff02::1", "2001:db8::1"] {
             let address = IpAddr::V6(local.parse::<Ipv6Addr>().expect("an address"));
-            assert!(
-                PublicAddress::parse(&special(), address).is_none(),
-                "{local}"
-            );
+            assert_eq!(PublicAddress::parse(&special(), address), None, "{local}");
         }
     }
 
@@ -952,7 +949,10 @@ mod tests {
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Nothing)
         );
-        assert!(PublicAddress::parse(&special(), Ipv4Addr::new(192, 168, 1, 1)).is_none());
+        assert_eq!(
+            PublicAddress::parse(&special(), Ipv4Addr::new(192, 168, 1, 1)),
+            None
+        );
     }
 
     #[test]
@@ -1095,7 +1095,7 @@ mod tests {
             &crate::network::UnpluggedNetwork,
             Sink::new(move |reach| sender.send(reach).is_ok()),
         );
-        assert!(watch.is_some());
+        assert_eq!(watch.map(drop), Some(()));
         assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
         let address =
             HttpsAddress::parse("https://rdap.arin.net/registry/").expect("an HTTPS base");

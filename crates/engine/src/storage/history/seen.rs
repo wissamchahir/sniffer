@@ -71,11 +71,10 @@ mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let outcome = history.transaction(|history| {
             history.execute("INSERT INTO sniffs(number) VALUES (1);")?;
-            assert!(
-                history
-                    .execute("INSERT OR ROLLBACK INTO sniffs(number) VALUES (1);")
-                    .is_err()
-            );
+            let refused = history
+                .execute("INSERT OR ROLLBACK INTO sniffs(number) VALUES (1);")
+                .expect_err("SQLite refuses the duplicate");
+            assert!(refused.is_constraint(), "{refused:?}");
             super::counts(history, FRIEND.into(), SystemTime::UNIX_EPOCH)
         });
         assert_eq!(

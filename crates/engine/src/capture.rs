@@ -1093,7 +1093,7 @@ mod tests {
             let _reporter = Reporter::new(move |event| sender.send(event).is_ok());
             panic!("the capture thread dies");
         });
-        assert!(outcome.is_err());
+        outcome.expect_err("the capture thread dies");
         assert_eq!(
             receiver.try_iter().collect::<Vec<_>>(),
             [CaptureEvent::Ended(CaptureEnd::Failed(

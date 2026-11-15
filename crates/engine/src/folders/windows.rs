@@ -57,6 +57,7 @@ mod tests {
 
     use super::{Folders, folder_dot_net_reports, known_folder};
     use crate::cache::{Durability, FileName, LOOKUPS_SHELF};
+    use crate::folders::FolderError;
 
     #[test]
     fn locates_the_application_data_folders_windows_gives_this_user() {
@@ -98,6 +99,9 @@ mod tests {
 
     #[test]
     fn refuses_a_folder_windows_does_not_know() {
-        assert!(known_folder(&GUID::zeroed()).is_err());
+        assert!(matches!(
+            known_folder(&GUID::zeroed()),
+            Err(FolderError::Windows(_))
+        ));
     }
 }

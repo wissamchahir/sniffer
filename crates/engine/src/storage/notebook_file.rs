@@ -626,9 +626,9 @@ mod tests {
             )))
         );
         let label = format!(r#"{{"203.0.113.7":"{}"}}"#, "a".repeat(LONGEST_LABEL));
-        assert!(read(&document(Section::Labels, &label)).is_ok());
+        read(&document(Section::Labels, &label)).expect("a label at its longest limit reads");
         let note = format!(r#"{{"203.0.113.7":"{}"}}"#, "a".repeat(LONGEST_NOTE));
-        assert!(read(&document(Section::Notes, &note)).is_ok());
+        read(&document(Section::Notes, &note)).expect("a note at its longest limit reads");
     }
 
     #[test]

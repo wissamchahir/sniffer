@@ -426,10 +426,16 @@ mod tests {
         for (download, layout) in [
             (NETWORKS, MaxMindLayout::Countries),
             (COUNTRIES, MaxMindLayout::Networks),
-            (b"not a database".as_slice(), MaxMindLayout::Countries),
         ] {
-            assert!(MaxMindDatabase::open(download.to_vec(), layout).is_err());
+            assert!(matches!(
+                MaxMindDatabase::open(download.to_vec(), layout),
+                Err(GeoIpError::WrongDatabase { .. })
+            ));
         }
+        assert!(matches!(
+            MaxMindDatabase::open(b"not a database".to_vec(), MaxMindLayout::Countries),
+            Err(GeoIpError::Unreadable(_))
+        ));
         let version_six = MaxMindDatabase::open(COUNTRIES_V6.to_vec(), MaxMindLayout::Countries)
             .expect("a version 6 country database is the same kind of database");
         assert_eq!(

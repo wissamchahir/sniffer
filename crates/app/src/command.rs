@@ -771,7 +771,7 @@ pub(crate) mod tests {
         storage
             .hide(vec![Target::Address(peer)], &[])
             .expect("a saved rule");
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
         let (release, gate) = mpsc::channel();
         let gate = Mutex::new(Some(gate));
         let parts = move || {
@@ -899,7 +899,7 @@ pub(crate) mod tests {
             "the last save finished by the time the failed command's stop returned"
         );
         let second = Sniffer::assemble(parts(), None).expect("the storage was let go");
-        assert!(second.stop().is_ok());
+        assert_eq!(second.stop(), Ok(()));
     }
 
     #[test]
@@ -955,7 +955,11 @@ pub(crate) mod tests {
             let arguments = given(&[FOR_FLAG, &text]);
             let found = options(&arguments, &[FOR_FLAG]).expect("a known option");
             if text.parse::<u64>().is_err() {
-                prop_assert!(super::seconds(&found).is_err(), "{}", text);
+                prop_assert!(
+                    matches!(super::seconds(&found), Err(CommandFailure::Usage(_))),
+                    "{}",
+                    text
+                );
             }
         }
     }

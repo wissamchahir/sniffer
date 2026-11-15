@@ -24,6 +24,7 @@ pub(crate) fn address(text: &str) -> Result<IpAddr, DatabaseError> {
 
 #[cfg(test)]
 mod tests {
+    use crate::database::DatabaseError;
     use crate::database::DatabaseFailure;
     use crate::database::DatabaseRefusal;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -52,7 +53,10 @@ mod tests {
             milliseconds(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
             0
         );
-        assert!(time(-5).is_err());
+        assert_eq!(
+            time(-5),
+            Err(DatabaseError::refused(DatabaseRefusal::UnsavedTime))
+        );
     }
 
     #[test]
@@ -94,7 +98,10 @@ mod tests {
 
         #[test]
         fn refuses_a_negative_time_without_panicking(saved in i64::MIN..0) {
-            prop_assert!(time(saved).is_err());
+            prop_assert_eq!(
+                time(saved),
+                Err(DatabaseError::refused(DatabaseRefusal::UnsavedTime))
+            );
         }
 
         #[test]

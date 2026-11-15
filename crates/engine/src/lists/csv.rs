@@ -260,7 +260,7 @@ mod tests {
             rows(text),
             ["1:ASN|Entity", "2:1442|First", "3:", "4:3223|Second"]
         );
-        assert!(records("").next().is_none());
+        assert_eq!(records("").count(), 0);
         assert_eq!(rows("a\r"), ["1:a"]);
     }
 

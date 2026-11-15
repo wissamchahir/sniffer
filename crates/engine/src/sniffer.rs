@@ -1010,7 +1010,7 @@ mod tests {
         assert!(until(&sniffer.changes, || sniffer.capture.read(
             |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         )));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1071,13 +1071,13 @@ mod tests {
                 })
             })
         );
-        assert!(row.hidden_by.is_none());
+        assert_eq!(row.hidden_by, None);
         assert!(!sightings.is_measured);
         assert!(matches!(
             sightings.problems.first(),
             Some(crate::storage::Problem::NoFolders(_))
         ));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1089,9 +1089,9 @@ mod tests {
         let sightings = sniffer.sightings_of(&[IpAddr::V4(GOOGLE)]);
         assert_eq!(sightings.rows.len(), 1);
         assert_eq!(sightings.rows[0].address, GOOGLE);
-        assert!(sightings.rows[0].traffic.is_none());
+        assert_eq!(sightings.rows[0].traffic, None);
         assert!(sightings.devices.is_empty());
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1100,7 +1100,7 @@ mod tests {
         let saved = DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]);
         let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
         assert_eq!(storage.edit(Edit::ChooseDevice(saved)), Ok(()));
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
         let sniffer = TestEngine::default()
             .capturing(one_pc())
             .with_folders(Ok(scratch.folders()))
@@ -1119,7 +1119,7 @@ mod tests {
                 .capture
                 .read(|capturing| capturing.device_choice() == chosen)
         }));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1128,7 +1128,7 @@ mod tests {
         let saved = Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}"));
         let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
         assert_eq!(storage.edit(Edit::Choose(saved.clone())), Ok(()));
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
         let sniffer = TestEngine::default()
             .capturing(one_pc())
             .with_folders(Ok(scratch.folders()))
@@ -1146,7 +1146,7 @@ mod tests {
                 .capture
                 .read(|capturing| capturing.choice() == &chosen)
         }));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1200,7 +1200,7 @@ mod tests {
         assert!(neighbour.seen_by.is_neighbour_table);
         assert!(neighbour.seen_by.is_captured);
         assert!(!neighbour.seen_by.is_mobile_hotspot);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1235,10 +1235,10 @@ mod tests {
                 is_stale: false,
             })
         );
-        assert!(row.place.is_none());
-        assert!(row.hostname.is_none());
-        assert!(row.label.is_none());
-        assert!(row.session.is_none());
+        assert_eq!(row.place, None);
+        assert_eq!(row.hostname, None);
+        assert_eq!(row.label, None);
+        assert_eq!(row.session, None);
         assert_eq!(row.traffic.map(|traffic| traffic.sent.packets), Some(1));
         assert_eq!(
             sniffer.hide(vec![Target::Address(player)], &[]),
@@ -1254,7 +1254,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Some(RuleId(1))]
         );
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1276,7 +1276,7 @@ mod tests {
             Step::SavedAdapterChoice,
         );
         assert_eq!(wiring.check(), Ok(()));
-        assert!(capture.stop().is_ok());
+        assert_eq!(capture.stop(), Ok(()));
         wiring.join(
             commands.has_sent(Command::Choose(Choice::Automatic)),
             Step::SavedAdapterChoice,
@@ -1310,10 +1310,10 @@ mod tests {
             Ok(())
         );
         assert_eq!(label(&storage), Some("Friend".to_owned()));
-        assert!(storage.stop().is_ok());
+        assert_eq!(storage.stop(), Ok(()));
         let again = StorageOnly::open(Ok(folders)).expect("the storage starts again");
         assert_eq!(label(&again), Some("Friend".to_owned()));
-        assert!(again.stop().is_ok());
+        assert_eq!(again.stop(), Ok(()));
     }
 
     struct HeldPinger {
@@ -1411,7 +1411,7 @@ mod tests {
                     .is_some_and(|answers| answers.hostname == Lookup::Offline)
             })
         }));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1433,7 +1433,7 @@ mod tests {
                 .iter()
                 .any(|status| status.key == "cloudflare" && status.records == Some(4))
         })));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1478,7 +1478,7 @@ mod tests {
         assert!(until(&sniffer.changes, || sniffer
             .lists
             .read(Lists::is_idle)));
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         for file in [
             "Sniffer.sqlite",
             "History.sqlite",
@@ -1517,7 +1517,7 @@ mod tests {
         );
         assert!(has_found_hostname(&again, "dns.google"));
         assert_eq!(lookups.asked().len(), asked);
-        assert!(again.stop().is_ok());
+        assert_eq!(again.stop(), Ok(()));
     }
 
     #[test]
@@ -1542,7 +1542,7 @@ mod tests {
             CaptureState::Capturing { .. }
         )));
         let capture = sniffer.capture.view();
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         assert!(capture.read(|capturing| matches!(capturing.state(), CaptureState::Stopped)));
         assert!(
             receiver

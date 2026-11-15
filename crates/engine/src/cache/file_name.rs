@@ -102,6 +102,6 @@ mod tests {
         for too_long in [longest + 1, 248, 255] {
             assert_eq!(FileName::new(&"a".repeat(too_long)), None, "{too_long}");
         }
-        assert!(FileName::new(&"a".repeat(longest)).is_some());
+        FileName::new(&"a".repeat(longest)).expect("the longest name fits");
     }
 }

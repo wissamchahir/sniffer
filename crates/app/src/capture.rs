@@ -582,7 +582,10 @@ pub(crate) mod tests {
             Ok(super::Typed::Note(text)) if text == "friend left"
         ));
         let lines = super::typed_lines(Box::new(std::io::BufReader::new(Unreadable)));
-        assert!(lines.recv_timeout(PATIENCE).is_err());
+        assert!(matches!(
+            lines.recv_timeout(PATIENCE),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
     }
 
     struct Unreadable;
@@ -1003,7 +1006,7 @@ pub(crate) mod tests {
         let text =
             String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
         drop(output);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         assert!(
             last_frame(&text).contains("Stopped, run 1: libpcap error: The adapter refused Npcap"),
             "{text}"
@@ -1216,11 +1219,11 @@ pub(crate) mod tests {
             Some(&mut save),
             None,
         );
-        assert!(followed.is_ok(), "{followed:?}");
-        assert!(output.flush().is_ok());
+        assert_eq!(followed, Ok(()), "{followed:?}");
+        assert_eq!(output.flush().map_err(|error| error.kind()), Ok(()));
         let written = std::mem::take(&mut output.written);
         drop(output);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         let text = String::from_utf8(written).expect("the output is text");
         let frames: Vec<&str> = text.split("\n\n").collect();
         assert_eq!(frames.len(), 2, "{text}");
@@ -1283,11 +1286,11 @@ pub(crate) mod tests {
             None,
             None,
         );
-        assert!(followed.is_ok(), "{followed:?}");
-        assert!(output.flush().is_ok());
+        assert_eq!(followed, Ok(()), "{followed:?}");
+        assert_eq!(output.flush().map_err(|error| error.kind()), Ok(()));
         let written = std::mem::take(&mut output.written);
         drop(output);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         let text = String::from_utf8(written).expect("the output is text");
         let frames: Vec<&str> = text.split("\n\n").collect();
         assert_eq!(frames.len(), 3, "{text}");
@@ -1349,11 +1352,11 @@ pub(crate) mod tests {
             None,
             None,
         );
-        assert!(followed.is_ok(), "{followed:?}");
+        assert_eq!(followed, Ok(()), "{followed:?}");
         let text =
             String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
         drop(output);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         let frames: Vec<&str> = text.split("\n\n").collect();
         assert_eq!(frames.len(), 2, "{text}");
         assert!(frames[0].contains("\n0 peers\n"), "{text}");
@@ -1390,11 +1393,11 @@ pub(crate) mod tests {
             None,
             None,
         );
-        assert!(followed.is_ok(), "{followed:?}");
+        assert_eq!(followed, Ok(()), "{followed:?}");
         let text =
             String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
         drop(output);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         let frames: Vec<&str> = text.split("\n\n").collect();
         assert_eq!(frames.len(), 1, "{text}");
         assert!(frames[0].contains("\n0 peers\n"), "{text}");
@@ -1462,10 +1465,10 @@ pub(crate) mod tests {
             None,
             None,
         );
-        assert!(followed.is_ok(), "{followed:?}");
+        assert_eq!(followed, Ok(()), "{followed:?}");
         let frames = std::mem::take(&mut output.frames);
         drop(output);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[1].duration_since(frames[0]), STATISTICS_INTERVAL);
     }
@@ -1499,7 +1502,7 @@ pub(crate) mod tests {
             output.contains("Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice"),
             "{output}"
         );
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1532,7 +1535,7 @@ pub(crate) mod tests {
             clock.now().instant.saturating_duration_since(started),
             Duration::from_secs(2)
         );
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1761,7 +1764,7 @@ pub(crate) mod tests {
             ),
             "capture.md does not say what watch does on a refused reopen"
         );
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1932,7 +1935,7 @@ pub(crate) mod tests {
             Readiness::Ready,
             "the capture did not settle after the session saw the feed"
         );
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -1964,7 +1967,7 @@ pub(crate) mod tests {
             Readiness::Ready,
             "the capture kept waiting after a new run restarted the session"
         );
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -2016,7 +2019,7 @@ pub(crate) mod tests {
         );
         assert!(output.is_empty());
         owner_release.send(()).expect("the session records");
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]
@@ -2074,7 +2077,7 @@ pub(crate) mod tests {
         let written = String::from_utf8(output.written).expect("the output is text");
         assert!(written.contains("Capturing, run 1"), "{written}");
         assert!(clock.now().instant.saturating_duration_since(started) <= STATISTICS_INTERVAL);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         IS_INTERRUPTED.store(false, Ordering::Release);
     }
 

@@ -311,7 +311,7 @@ mod tests {
         #[ignore = "runs alone in a fresh process, started by the test of the same name"]
         fn keeps_npcap_loaded_after_a_successful_detection_with_npcap() {
             assert!(!is_loaded(&wpcap()));
-            assert!(detect().is_ok());
+            assert_eq!(detect().map(|_| ()), Ok(()));
             assert!(is_loaded(&wpcap()));
         }
 

@@ -641,7 +641,7 @@ mod tests {
         let mut watcher = Watcher::default();
         let empty = watcher.look(&sniffer, None);
         assert!(empty.sightings.rows.is_empty());
-        assert!(empty.line.is_some());
+        assert_eq!(empty.line.map(|line| line.sent), Some(1));
         assert_eq!(empty.now, clock.start());
         assert_eq!(watcher.look(&sniffer, None).revision, empty.revision);
         release.send(()).expect("the capture delivers");
@@ -649,6 +649,6 @@ mod tests {
         let heard = watcher.look(&sniffer, None);
         assert_eq!(heard.sightings.rows.len(), 1);
         assert_ne!(heard.revision, empty.revision);
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 }

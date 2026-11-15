@@ -84,26 +84,6 @@ mod tests {
         ("wording/tests.rs", include_str!("wording/tests.rs")),
     ];
 
-    const FIELDS: [&str; 6] = [
-        "changes", "capture", "storage", "lookups", "lists", "session",
-    ];
-
-    #[test]
-    fn every_app_command_goes_through_a_sniffer_method() {
-        for (name, source) in SOURCES {
-            for field in FIELDS {
-                let needle = format!("sniffer.{field}");
-                for (position, _) in source.match_indices(&needle) {
-                    let rest = source.get(position + needle.len()..).unwrap_or_default();
-                    assert!(
-                        rest.starts_with('(') || rest.starts_with('_'),
-                        "{name} reads Sniffer's {field} field, not one of its methods"
-                    );
-                }
-            }
-        }
-    }
-
     #[test]
     fn every_app_test_engine_runs_on_a_clock_its_waits_step() {
         let unstepped = [

@@ -40,10 +40,11 @@ fn says_when_a_saved_list_cannot_be_read() {
         ),
         "{problem:?}"
     );
-    assert!(
+    assert_eq!(
         load(origin, &shelf, Some(&day("20200102")))
             .expect("a missing file is no problem")
-            .is_none()
+            .map(|index| index.records()),
+        None
     );
     let empty = FileName::new("cloudflare").expect("a file name");
     let mut staged = shelf.stage(&empty).expect("the shelf stages");
@@ -92,30 +93,34 @@ fn opens_each_kind_of_database_and_refuses_another_kind() {
     for (kind, fixture) in &kinds {
         let index = kind.parse(fixture.to_vec()).expect("the fixture opens");
         assert_eq!(index.records(), 1);
-        assert!(index.blocks().is_none());
+        assert_eq!(index.blocks(), None);
         for (other, wrong) in &kinds {
             if !std::ptr::eq(fixture, wrong) {
-                assert!(other.parse(fixture.to_vec()).is_err());
+                assert!(matches!(
+                    other.parse(fixture.to_vec()),
+                    Err(ParseError::GeoIp(_))
+                ));
             }
         }
     }
-    assert!(ListKind::Cities.parse(b"not a database".to_vec()).is_err());
+    assert!(matches!(
+        ListKind::Cities.parse(b"not a database".to_vec()),
+        Err(ParseError::GeoIp(GeoIpError::Unreadable(_)))
+    ));
     let registry =
         IPV4_SPECIAL.parse(b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec());
     assert_eq!(registry.map(|index| index.records()), Ok(1));
-    assert!(
-        IPV4_SPECIAL
-            .parse(b"Prefix\n10.0.0.0/8\n".to_vec())
-            .is_err()
-    );
+    assert!(matches!(
+        IPV4_SPECIAL.parse(b"Prefix\n10.0.0.0/8\n".to_vec()),
+        Err(ParseError::NoRegistryRows)
+    ));
     let ipv6_special = ListKind::Special {
         family: Family::Ipv6,
     };
-    assert!(
-        ipv6_special
-            .parse(b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec())
-            .is_err()
-    );
+    assert!(matches!(
+        ipv6_special.parse(b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec()),
+        Err(ParseError::NoRegistryRows)
+    ));
     assert_eq!(
         ipv6_special
             .parse(

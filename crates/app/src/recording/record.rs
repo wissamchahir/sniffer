@@ -449,7 +449,10 @@ mod tests {
             ),
             Readiness::Ready
         );
-        assert!(sniffer.capture().state.live_run().is_some());
+        assert_eq!(
+            sniffer.capture().state.live_run().map(|run| run.number),
+            Some(RunNumber::of(1))
+        );
         let held = sniffer_engine::test_support::hold_capture_at_its_next_feed(&sniffer)
             .expect("the capture service takes the subscriber");
         held.entered
@@ -482,7 +485,7 @@ mod tests {
             &host,
         )
         .expect("the recording finishes");
-        assert!(sniffer.stop().is_ok());
+        assert_eq!(sniffer.stop(), Ok(()));
         let text = String::from_utf8(output).expect("the output is text");
         let expected = format!(
             ", leaving {} behind",
@@ -561,7 +564,7 @@ mod tests {
             assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram())));
         }
         assert!(until(&changes, || shown.text().contains("leaving ")));
-        assert!(opener.send(()).is_ok());
+        assert_eq!(opener.send(()), Ok(()));
         let (code, errors) = ending
             .recv_timeout(PATIENCE)
             .expect("the command ends in time");

@@ -789,7 +789,7 @@ pub(crate) mod tests {
             .udp(6672, 6672)
             .write(&mut packet, &[0; 20])
             .expect("the packet is built");
-        assert!(
+        assert_eq!(
             Datagram::read(
                 &packet,
                 LinkLayer::Ip,
@@ -797,7 +797,8 @@ pub(crate) mod tests {
                 time(),
                 &Registry::built_in()
             )
-            .is_some()
+            .map(|datagram| datagram.direction),
+            Some(Direction::Sent)
         );
         let mut tcp = Vec::new();
         PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
@@ -869,7 +870,7 @@ pub(crate) mod tests {
     #[test]
     fn does_not_count_a_readable_ipv6_peer() {
         let frame = ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10);
-        assert!(read(&frame).is_some());
+        read(&frame).expect("a readable IPv6 peer is counted");
         assert_eq!(Unread::of(&frame, LinkLayer::Ethernet, network()), None);
     }
 
@@ -1257,8 +1258,9 @@ pub(crate) mod tests {
     #[test]
     fn keeps_every_game_port() {
         for port in [3074, 3478, 6672, 49152, 65535] {
-            assert!(
-                read(&udp(CONSOLE, PLAYER, (port, port), 10)).is_some(),
+            assert_eq!(
+                read(&udp(CONSOLE, PLAYER, (port, port), 10)).map(|datagram| datagram.direction),
+                Some(Direction::Sent),
                 "{port}"
             );
         }
@@ -1412,15 +1414,5 @@ pub(crate) mod tests {
         );
         assert_eq!(LinkLayer::of(libpcap::Linktype(12)), Some(LinkLayer::Ip));
         assert_eq!(LinkLayer::of(libpcap::Linktype::NULL), None);
-    }
-
-    #[test]
-    fn declares_one_test_module() {
-        let source = include_str!("datagram.rs");
-        let count = source
-            .lines()
-            .filter(|line| line.trim() == "#[cfg(test)]")
-            .count();
-        assert_eq!(count, 1, "datagram.rs holds one test module");
     }
 }

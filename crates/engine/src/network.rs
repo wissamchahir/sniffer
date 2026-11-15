@@ -58,7 +58,7 @@ mod tests {
                 .push(reach);
             true
         }));
-        assert!(delivered.is_some());
+        assert_eq!(delivered.map(drop), Some(()));
         assert_eq!(
             heard
                 .lock()

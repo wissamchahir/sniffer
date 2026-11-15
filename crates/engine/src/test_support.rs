@@ -1437,10 +1437,9 @@ mod tests {
     fn opened(computer: &TestCapture) -> (Receiver<CaptureEvent>, Sink<CaptureEvent>) {
         let (events, heard) = mpsc::channel();
         let sink = Sink::new(move |event| events.send(event).is_ok());
-        assert!(
-            computer
-                .open(&capture(), sink.clone(), Arc::new(Registry::built_in()))
-                .is_ok()
+        assert_eq!(
+            computer.open(&capture(), sink.clone(), Arc::new(Registry::built_in())),
+            Ok(())
         );
         (heard, sink)
     }
@@ -1453,7 +1452,7 @@ mod tests {
             Sink::new(move |()| rings.send(()).is_ok()),
             Sink::new(|_| true),
         );
-        assert!(watch.is_some());
+        assert_eq!(watch.as_ref().map(drop), Some(()));
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
     }
 
@@ -1463,10 +1462,11 @@ mod tests {
             is_watching: false,
             ..TestCapture::opened()
         };
-        assert!(
+        assert_eq!(
             computer
                 .watch_addresses(Sink::new(|()| true), Sink::new(|_| true))
-                .is_none()
+                .map(drop),
+            None
         );
     }
 
@@ -1552,7 +1552,7 @@ mod tests {
                 Arc::new(Registry::built_in()),
             );
         }));
-        assert!(died.is_err());
+        died.expect_err("the test capture panics as asked");
     }
 
     #[test]
@@ -1563,8 +1563,8 @@ mod tests {
             Opening::DeliversWhen(Arc::new(std::sync::Mutex::new(gate)), vec![datagram(OTHER)]),
         );
         let (heard, _sink) = opened(&computer);
-        assert!(heard.try_recv().is_err());
-        assert!(release.send(()).is_ok());
+        assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
+        assert_eq!(release.send(()), Ok(()));
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(datagram(OTHER)));
     }
 
@@ -1576,7 +1576,7 @@ mod tests {
             Sink::new(move |()| rings.send(()).is_ok()),
             Sink::new(|_| true),
         );
-        assert!(watch.is_some());
+        assert_eq!(watch.as_ref().map(drop), Some(()));
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(computer.listing_count(), 0);
         computer.change_adapters(vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]);
@@ -1594,7 +1594,7 @@ mod tests {
         let (rings, heard) = mpsc::channel();
         let sink = Sink::new(move |()| rings.send(()).is_ok());
         let watch = computer.watch_addresses(sink.clone(), Sink::new(|_| true));
-        assert!(watch.is_some());
+        assert_eq!(watch.as_ref().map(drop), Some(()));
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         drop(watch);
         computer.change_adapters(vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]);
@@ -1610,16 +1610,15 @@ mod tests {
             Sink::new(move |()| rings.send(()).is_ok()),
             Sink::new(|_| true),
         );
-        assert!(watch.is_some());
+        assert_eq!(watch.as_ref().map(drop), Some(()));
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
-        assert!(
-            computer
-                .open(
-                    &capture(),
-                    Sink::new(|_| true),
-                    Arc::new(Registry::built_in())
-                )
-                .is_ok()
+        assert_eq!(
+            computer.open(
+                &capture(),
+                Sink::new(|_| true),
+                Arc::new(Registry::built_in())
+            ),
+            Ok(())
         );
         assert_eq!(heard.try_recv(), Ok(()));
         assert_eq!(computer.list_adapters().expect("the adapters list"), other);
@@ -1642,19 +1641,17 @@ mod tests {
     fn opens_every_saved_database_fixture_as_its_own_format() {
         use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
 
-        assert!(
-            MaxMindDatabase::open(fixtures::COUNTRIES.to_vec(), MaxMindLayout::Countries).is_ok()
-        );
-        assert!(
-            MaxMindDatabase::open(fixtures::NETWORKS.to_vec(), MaxMindLayout::Networks).is_ok()
-        );
+        MaxMindDatabase::open(fixtures::COUNTRIES.to_vec(), MaxMindLayout::Countries)
+            .expect("the countries fixture opens");
+        MaxMindDatabase::open(fixtures::NETWORKS.to_vec(), MaxMindLayout::Networks)
+            .expect("the networks fixture opens");
         for cities in [
             fixtures::CITIES,
             fixtures::CITIES_CITY_ONLY,
             fixtures::CITIES_NAMELESS,
             fixtures::CITIES_ATLAS,
         ] {
-            assert!(Cities::open(cities.to_vec()).is_ok());
+            Cities::open(cities.to_vec()).expect("the cities fixture opens");
         }
     }
 

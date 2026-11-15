@@ -13,11 +13,15 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 | Rule                                                                | Why                                                                        |
 | ------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Every line runs in a test                                           | Coverage is measured with `cargo llvm-cov`, once per milestone             |
+| A test names the error kind it expects, or the value                | An `is_err()` alone passes on the wrong error or value                     |
 | No test checks only something trivial                               | A test fails when the behavior a user sees breaks                          |
 | No `unwrap`, `expect`, `panic!` or panicking indexing outside tests | A hostile packet can't crash Sniffer                                       |
 | Windows-only code stays thin, in `windows.rs` files                 | The tests on any system reach everything else through a trait they replace |
 | Every sentence the program shows comes from `crates/app/src/wording/` | A rewording is one change in one place, and `every_sentence_the_program_shows_comes_from_wording` finds a sentence literal anywhere else in the program |
 | The engine builds no sentence a user reads | `displays_only_the_values_a_file_or_a_format_holds` lists every type the engine gives a `Display`, each a value a file or a format holds, and `builds_no_error_or_message_from_words_of_its_own` finds a `Message` or `io::Error` the engine makes from its own words |
+
+`#![deny(unreachable_pub)]` in `crates/engine/src/lib.rs` and `Sniffer`'s private fields are rules, so no test checks that they are there.
+Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
 
 ## Tests that stay independent
 
