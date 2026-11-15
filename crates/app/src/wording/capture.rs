@@ -4,6 +4,7 @@ use std::time::Duration;
 use sniffer_engine::adapter::{
     Absence, CaptureAdapter, ListFailure, NetmaskProblem, Origin, Sharing,
 };
+use sniffer_engine::arp::Warning;
 use sniffer_engine::capture::{CaptureFailure, NpcapError, Unopened};
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot};
 use sniffer_engine::devices::{NeighbourProblem, SeenBy};
@@ -68,6 +69,22 @@ pub(crate) fn process_failure(failure: &Message) -> String {
         "Sniffer couldn't read which process owns each port: {}",
         shown(failure.text())
     )
+}
+
+pub(crate) fn arp_warning(warning: &Warning) -> String {
+    let spoofing =
+        "Someone on this network may be ARP spoofing. Sniffer only listens and changed nothing.";
+    match *warning {
+        Warning::AddressMoved { address, was, now } => format!(
+            "Warning: {address} was at {} and now answers from {}. {spoofing}",
+            DeviceChoice::Device(was),
+            DeviceChoice::Device(now)
+        ),
+        Warning::HardwareHoldsTwo { hardware, was, now } => format!(
+            "Warning: {} claimed {was} and now also claims {now}. {spoofing}",
+            DeviceChoice::Device(hardware)
+        ),
+    }
 }
 
 pub(crate) fn npcap(npcap: Npcap) -> String {

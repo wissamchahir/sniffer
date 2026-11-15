@@ -1379,3 +1379,79 @@ fn says_npcap_is_ready_only_once_it_was_found_fit() {
     capturing.detected(Ok(npcap()));
     assert!(capturing.snapshot().is_npcap_ready());
 }
+
+#[test]
+fn warns_of_an_arp_spoofer_and_forgets_the_warning_when_a_new_run_starts() {
+    use crate::arp::Warning;
+    use crate::arp::tests::{
+        CONSOLE, CONSOLE_HARDWARE, PHONE, PHONE_HARDWARE, ROUTER, ROUTER_HARDWARE, claim,
+    };
+
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    let run = run_of(&capturing);
+    for event in [
+        CaptureEvent::Arp(claim(ROUTER, ROUTER_HARDWARE)),
+        CaptureEvent::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
+        CaptureEvent::Arp(claim(PHONE, PHONE_HARDWARE)),
+        CaptureEvent::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
+    ] {
+        assert_eq!(capturing.captured(run, &event), None);
+    }
+    assert_eq!(capturing.arp_warnings(), []);
+    assert_eq!(
+        capturing.captured(run, &CaptureEvent::Arp(claim(ROUTER, PHONE_HARDWARE))),
+        None
+    );
+    assert_eq!(
+        capturing.arp_warnings(),
+        [
+            Warning::AddressMoved {
+                address: ROUTER,
+                was: ROUTER_HARDWARE,
+                now: PHONE_HARDWARE,
+            },
+            Warning::HardwareHoldsTwo {
+                hardware: PHONE_HARDWARE,
+                was: PHONE,
+                now: ROUTER,
+            },
+        ]
+    );
+    capturing.start();
+    assert_eq!(capturing.arp_warnings(), []);
+}
+
+#[test]
+fn reads_the_arp_claim_of_each_datagram_the_console_sends_even_one_of_another_device() {
+    use crate::arp::Warning;
+    use crate::arp::tests::{CONSOLE, CONSOLE_HARDWARE, PHONE, PHONE_HARDWARE};
+
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    let run = run_of(&capturing);
+    capturing.captured(
+        run,
+        &from_device(CONSOLE, CONSOLE_HARDWARE, Direction::Sent),
+    );
+    capturing.captured(
+        run,
+        &from_device(CONSOLE, CONSOLE_HARDWARE, Direction::Received),
+    );
+    assert_eq!(capturing.arp_warnings(), []);
+    capturing.captured(
+        run,
+        &from_device(CONSOLE, PHONE_HARDWARE, Direction::Received),
+    );
+    assert_eq!(capturing.arp_warnings(), []);
+    capturing.captured(run, &from_device(CONSOLE, PHONE_HARDWARE, Direction::Sent));
+    assert_eq!(
+        capturing.arp_warnings(),
+        [Warning::AddressMoved {
+            address: CONSOLE,
+            was: CONSOLE_HARDWARE,
+            now: PHONE_HARDWARE,
+        }]
+    );
+    let _ = PHONE;
+}

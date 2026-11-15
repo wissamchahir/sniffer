@@ -3,6 +3,7 @@ use std::num::ParseIntError;
 use std::str::FromStr;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
+use crate::arp::{self, Claim};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
 use crate::datagram::{Datagram, Unread};
 use crate::devices::Devices;
@@ -245,6 +246,7 @@ pub struct Capturing {
     discovery: Discovery,
     state: CaptureState,
     roster: Roster,
+    arp: arp::Watch,
     device_choice: DeviceChoice,
     other_devices: u64,
     can_tell_devices_apart: bool,
@@ -264,6 +266,7 @@ impl Default for Capturing {
             discovery: Discovery::default(),
             state: CaptureState::Stopped,
             roster: Roster::default(),
+            arp: arp::Watch::default(),
             device_choice: DeviceChoice::default(),
             other_devices: 0,
             can_tell_devices_apart: true,
@@ -430,6 +433,11 @@ impl Capturing {
     #[must_use]
     pub fn can_tell_devices_apart(&self) -> bool {
         self.can_tell_devices_apart
+    }
+
+    #[must_use]
+    pub fn arp_warnings(&self) -> &[arp::Warning] {
+        self.arp.warnings()
     }
 
     #[must_use]
@@ -651,6 +659,7 @@ impl Capturing {
         };
         let mut transitions = self.close();
         self.roster = Roster::default();
+        self.arp = arp::Watch::default();
         self.other_devices = 0;
         self.can_tell_devices_apart = true;
         self.unread_ipv6 = 0;
@@ -837,30 +846,39 @@ impl Capturing {
             return None;
         }
         match event {
-            CaptureEvent::Datagram(datagram) => match self.device_choice.admit(datagram) {
-                DeviceMatch::Counted => {
-                    if let Some(chosen) = &self.process_choice
-                        && run.adapter.origin == Origin::ThisComputer
-                        && !owner.is_some_and(|owner| owner.is_named(chosen))
-                    {
-                        self.other_processes = self.other_processes.saturating_add(1);
-                        return None;
+            CaptureEvent::Datagram(datagram) => {
+                if let Some(claim) = Claim::sent_by(datagram) {
+                    self.arp.record(claim);
+                }
+                match self.device_choice.admit(datagram) {
+                    DeviceMatch::Counted => {
+                        if let Some(chosen) = &self.process_choice
+                            && run.adapter.origin == Origin::ThisComputer
+                            && !owner.is_some_and(|owner| owner.is_named(chosen))
+                        {
+                            self.other_processes = self.other_processes.saturating_add(1);
+                            return None;
+                        }
+                        let admission = self.roster.record(*datagram);
+                        if let (Some(owner), Admission::Kept { .. }) = (owner, admission) {
+                            self.roster.name_process(datagram.remote, owner);
+                        }
+                        Some(admission)
                     }
-                    let admission = self.roster.record(*datagram);
-                    if let (Some(owner), Admission::Kept { .. }) = (owner, admission) {
-                        self.roster.name_process(datagram.remote, owner);
+                    DeviceMatch::OtherDevice => {
+                        self.other_devices = self.other_devices.saturating_add(1);
+                        None
                     }
-                    Some(admission)
+                    DeviceMatch::NoHardware => {
+                        self.can_tell_devices_apart = false;
+                        None
+                    }
                 }
-                DeviceMatch::OtherDevice => {
-                    self.other_devices = self.other_devices.saturating_add(1);
-                    None
-                }
-                DeviceMatch::NoHardware => {
-                    self.can_tell_devices_apart = false;
-                    None
-                }
-            },
+            }
+            CaptureEvent::Arp(claim) => {
+                self.arp.record(*claim);
+                None
+            }
             CaptureEvent::Unread(unread) => {
                 match unread {
                     Unread::Ipv6 => self.unread_ipv6 = self.unread_ipv6.saturating_add(1),

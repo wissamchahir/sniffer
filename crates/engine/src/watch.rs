@@ -1,7 +1,9 @@
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::adapter::Choice;
+use crate::arp;
 use crate::capture::Statistics;
 use crate::capturing::{CaptureState, Snapshot, Source};
 use crate::hiding::{RuleId, Target};
@@ -34,6 +36,7 @@ pub struct WatchView {
     pub line: Option<LineState>,
     pub maker: Option<String>,
     pub recording: Option<RecordingProgress>,
+    pub arp_warnings: Vec<arp::Warning>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,6 +48,7 @@ pub struct RecordingProgress {
 #[derive(Default)]
 pub struct Watcher {
     shown: Option<Shown>,
+    told: HashSet<arp::Warning>,
     revision: Revision,
 }
 
@@ -64,6 +68,11 @@ impl Watcher {
                 .left_behind()
                 .saturating_add(sniffer.left_behind()),
         });
+        let arp_warnings = sniffer
+            .arp_warnings()
+            .into_iter()
+            .filter(|warning| self.told.insert(*warning))
+            .collect();
         self.revise(WatchView {
             revision: self.revision,
             now: sniffer.now().wall,
@@ -73,11 +82,12 @@ impl Watcher {
             line,
             maker,
             recording,
+            arp_warnings,
         })
     }
 
     fn revise(&mut self, mut view: WatchView) -> WatchView {
-        let shown = Shown::of(&view);
+        let shown = Shown::of(&view, self.told.len());
         if self.shown.as_ref() != Some(&shown) {
             self.revision = Revision(self.revision.0.wrapping_add(1));
             self.shown = Some(shown);
@@ -92,6 +102,7 @@ struct Shown {
     watched: Option<Watched>,
     capture: ShownCapture,
     recording: Option<ShownRecording>,
+    arp_told: usize,
 }
 
 #[derive(PartialEq)]
@@ -167,7 +178,7 @@ struct ShownRecording {
 }
 
 impl Shown {
-    fn of(view: &WatchView) -> Self {
+    fn of(view: &WatchView, arp_told: usize) -> Self {
         let capture = &view.capture;
         let watched = match capture.device_choice {
             DeviceChoice::Device(hardware) => Some(Watched {
@@ -191,6 +202,7 @@ impl Shown {
                 left_behind: recording.left_behind,
                 failure: recording.progress.failure.clone(),
             }),
+            arp_told,
         }
     }
 }
@@ -353,6 +365,7 @@ mod tests {
             line: None,
             maker: None,
             recording: None,
+            arp_warnings: Vec::new(),
         }
     }
 
@@ -653,6 +666,61 @@ mod tests {
         let heard = watcher.look(&sniffer, None);
         assert_eq!(heard.sightings.rows.len(), 1);
         assert_ne!(heard.revision, empty.revision);
+        assert_eq!(sniffer.stop(), Ok(()));
+    }
+
+    #[test]
+    fn hands_over_each_arp_warning_once_and_moves_when_it_comes() {
+        use crate::arp::Warning;
+        use crate::arp::tests::{
+            CONSOLE, CONSOLE_HARDWARE, PHONE_HARDWARE, ROUTER, ROUTER_HARDWARE, claim,
+        };
+
+        let clock = ManualClock::default();
+        let (release, released) = mpsc::channel();
+        let scratch = Scratch::new();
+        let sniffer = TestEngine::default()
+            .on(&clock)
+            .keeping(&scratch)
+            .capturing(TestCapture::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(
+                    Arc::new(Mutex::new(released)),
+                    vec![
+                        CaptureEvent::Arp(claim(ROUTER, ROUTER_HARDWARE)),
+                        CaptureEvent::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
+                        CaptureEvent::Arp(claim(ROUTER, PHONE_HARDWARE)),
+                    ],
+                ),
+            ))
+            .build()
+            .expect("the Sniffer starts");
+        assert_eq!(
+            sniffer.ready(
+                &[Need::Started(None), Need::Notebook, Need::Lists],
+                None,
+                &|| false
+            ),
+            Readiness::Ready
+        );
+        let mut watcher = Watcher::default();
+        let quiet = watcher.look(&sniffer, None);
+        assert_eq!(quiet.arp_warnings, []);
+        release.send(()).expect("the capture delivers");
+        assert!(until(&sniffer, || sniffer.arp_warnings().len() == 1));
+        let warned = watcher.look(&sniffer, None);
+        assert_eq!(
+            warned.arp_warnings,
+            [Warning::AddressMoved {
+                address: ROUTER,
+                was: ROUTER_HARDWARE,
+                now: PHONE_HARDWARE,
+            }]
+        );
+        assert_ne!(warned.revision, quiet.revision);
+        let again = watcher.look(&sniffer, None);
+        assert_eq!(again.arp_warnings, []);
+        assert_eq!(again.revision, warned.revision);
         assert_eq!(sniffer.stop(), Ok(()));
     }
 }

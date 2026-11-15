@@ -19,9 +19,9 @@ pub(crate) use capture::{
     ADAPTER_HEADINGS, ADAPTERS_SUMMARY, ADAPTERS_USAGE, CHECKING_NPCAP, DEVICE_HEADINGS,
     DEVICES_SUMMARY, DEVICES_USAGE, LISTING_ADAPTERS, NO_ADAPTER_LISTED, NO_HARDWARE_ADDRESS,
     NO_PROCESS_NAME, NOT_FOLLOWING, STATUS_SUMMARY, STATUS_USAGE, THIS_COMPUTER, WATCH_SUMMARY,
-    WATCH_USAGE, absence, adapter, address_watch_failure, capture_state, line, neighbour_problem,
-    no_automatic_adapter, npcap, npcap_problem, offer, origin, process_failure, seen_by, summary,
-    unlisted, watching, watching_process,
+    WATCH_USAGE, absence, adapter, address_watch_failure, arp_warning, capture_state, line,
+    neighbour_problem, no_automatic_adapter, npcap, npcap_problem, offer, origin, process_failure,
+    seen_by, summary, unlisted, watching, watching_process,
 };
 pub(crate) use check::{CHECK_SUMMARY, CHECK_USAGE, Captured, check};
 #[cfg(test)]
