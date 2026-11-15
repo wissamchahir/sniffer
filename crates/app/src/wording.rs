@@ -67,8 +67,8 @@ pub(crate) use recording::{
 pub(crate) use session::{peer_kind, peer_state, refused_report, unreadable_report};
 pub(crate) use sightings::{
     LOOKUPS_HEADING, NEW_SESSION, PEER_DETAIL_LABELS, PROCESS_HEADING, PROCESS_SOURCE,
-    SIGHTINGS_HEADINGS, UNMEASURED, device, hidden_by, hidden_count, not_a_table_file, rejoins,
-    sighting_storage_problem, table_unsaved,
+    RATE_FACTOR_LABEL, RATE_FACTOR_SOURCE, SIGHTINGS_HEADINGS, UNMEASURED, device, hidden_by,
+    hidden_count, not_a_table_file, rate_factor, rejoins, sighting_storage_problem, table_unsaved,
 };
 pub(crate) use storage::{
     CHOOSE_SUMMARY, CHOOSE_USAGE, EXPORT_SUMMARY, EXPORT_USAGE, HISTORY_SUMMARY, HISTORY_USAGE,

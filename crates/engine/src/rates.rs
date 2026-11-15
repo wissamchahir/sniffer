@@ -7,6 +7,14 @@ pub struct Rate {
 }
 
 impl Rate {
+    #[must_use]
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            packets: self.packets.saturating_add(other.packets),
+            bytes: self.bytes.saturating_add(other.bytes),
+        }
+    }
+
     fn of(bytes: u16) -> Self {
         Self {
             packets: 1,
@@ -143,6 +151,47 @@ impl Rates {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Factor {
+    pub whole: u64,
+    pub tenths: u8,
+}
+
+impl Factor {
+    fn of(own: u64, total: u128, active: u128) -> Option<Self> {
+        if total == 0 {
+            return None;
+        }
+        let tenths = u128::from(own) * active * 10 / total;
+        Some(Self {
+            whole: u64::try_from(tenths / 10).unwrap_or(u64::MAX),
+            tenths: u8::try_from(tenths % 10).unwrap_or_default(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Factors {
+    pub packets: Option<Factor>,
+    pub bytes: Option<Factor>,
+}
+
+#[must_use]
+pub fn factors(rates: &[Rate]) -> Vec<Option<Factors>> {
+    let active: u128 = rates.iter().map(|rate| u128::from(rate.packets > 0)).sum();
+    let packets: u128 = rates.iter().map(|rate| u128::from(rate.packets)).sum();
+    let bytes: u128 = rates.iter().map(|rate| u128::from(rate.bytes)).sum();
+    rates
+        .iter()
+        .map(|rate| {
+            (active > 0).then(|| Factors {
+                packets: Factor::of(u64::from(rate.packets), packets, active),
+                bytes: Factor::of(rate.bytes, bytes, active),
+            })
+        })
+        .collect()
+}
+
 fn whole_second(time: SystemTime) -> Option<SystemTime> {
     let since = time.duration_since(SystemTime::UNIX_EPOCH).ok()?;
     SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(since.as_secs()))
@@ -152,7 +201,7 @@ fn whole_second(time: SystemTime) -> Option<SystemTime> {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{Peak, Peaks, Rate, Rates};
+    use super::{Factor, Factors, Peak, Peaks, Rate, Rates, factors};
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
@@ -373,5 +422,104 @@ mod tests {
                 bytes: u64::MAX
             }
         );
+    }
+
+    fn rate(packets: u32, bytes: u64) -> Rate {
+        Rate { packets, bytes }
+    }
+
+    fn written(found: Option<Factors>) -> Option<(Option<String>, Option<String>)> {
+        found.map(|found| {
+            (
+                found
+                    .packets
+                    .map(|factor| format!("{}.{}", factor.whole, factor.tenths)),
+                found
+                    .bytes
+                    .map(|factor| format!("{}.{}", factor.whole, factor.tenths)),
+            )
+        })
+    }
+
+    #[test]
+    fn gives_the_one_fast_peer_of_a_session_its_factor_over_the_average() {
+        let found = factors(&[
+            rate(10, 1_000),
+            rate(10, 1_000),
+            rate(10, 1_000),
+            rate(10, 1_000),
+            rate(160, 20_000),
+        ]);
+        assert_eq!(
+            found.iter().copied().map(written).collect::<Vec<_>>(),
+            vec![
+                Some((Some("0.2".to_owned()), Some("0.2".to_owned()))),
+                Some((Some("0.2".to_owned()), Some("0.2".to_owned()))),
+                Some((Some("0.2".to_owned()), Some("0.2".to_owned()))),
+                Some((Some("0.2".to_owned()), Some("0.2".to_owned()))),
+                Some((Some("4.0".to_owned()), Some("4.1".to_owned()))),
+            ],
+            "the average is the session's total over the five peers that spoke"
+        );
+    }
+
+    #[test]
+    fn leaves_peers_silent_in_the_second_out_of_the_average() {
+        let found = factors(&[rate(20, 2_000), rate(0, 0), rate(20, 2_000)]);
+        assert_eq!(
+            found.iter().copied().map(written).collect::<Vec<_>>(),
+            vec![
+                Some((Some("1.0".to_owned()), Some("1.0".to_owned()))),
+                Some((Some("0.0".to_owned()), Some("0.0".to_owned()))),
+                Some((Some("1.0".to_owned()), Some("1.0".to_owned()))),
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_two_rates_and_saturates() {
+        assert_eq!(rate(1, 10).plus(rate(2, 20)), rate(3, 30));
+        assert_eq!(
+            rate(u32::MAX, u64::MAX).plus(rate(1, 1)),
+            rate(u32::MAX, u64::MAX)
+        );
+    }
+
+    #[test]
+    fn gives_no_factor_when_nobody_spoke_in_the_second() {
+        assert_eq!(factors(&[rate(0, 0), rate(0, 0)]), vec![None, None]);
+        assert_eq!(factors(&[]), Vec::new());
+    }
+
+    #[test]
+    fn gives_no_byte_factor_when_every_packet_was_empty() {
+        let found = factors(&[rate(3, 0), rate(1, 0)]);
+        assert_eq!(
+            found.first().copied().flatten().map(|found| found.bytes),
+            Some(None)
+        );
+    }
+
+    #[test]
+    fn counts_in_tenths_without_floating_point_and_saturates() {
+        assert_eq!(
+            Factor::of(1, 3, 1),
+            Some(Factor {
+                whole: 0,
+                tenths: 3
+            })
+        );
+        assert_eq!(
+            Factor::of(2, 3, 1),
+            Some(Factor {
+                whole: 0,
+                tenths: 6
+            })
+        );
+        assert_eq!(
+            Factor::of(u64::MAX, 1, 1 << 60).map(|found| found.whole),
+            Some(u64::MAX)
+        );
+        assert_eq!(Factor::of(5, 0, 1), None);
     }
 }

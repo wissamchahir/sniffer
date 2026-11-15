@@ -15,7 +15,7 @@ use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname}
 use crate::peers::{Peers, Traffic};
 use crate::ports::PortTrail;
 use crate::processes::ProcessName;
-use crate::rates::Rates;
+use crate::rates::{Factors, Rate, Rates, factors};
 use crate::session::{Kind, Owner, State};
 use crate::sniffer::Sniffer;
 use crate::source::{Source, Sourced};
@@ -68,6 +68,7 @@ pub struct Sighting {
     pub hidden_by: Option<Rule>,
     pub session: Option<SessionSighting>,
     pub process: Option<ProcessName>,
+    pub rate_factors: Option<Factors>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,62 +125,65 @@ impl Sniffer {
             }
             None => (observed, Vec::new()),
         };
+        let mut rows: Vec<Sighting> = shown
+            .into_iter()
+            .map(|observed| (observed, None))
+            .chain(
+                hidden
+                    .into_iter()
+                    .map(|(observed, rule)| (observed, Some(rule))),
+            )
+            .map(|(observed, hidden_by)| {
+                let address = observed.address;
+                let Located {
+                    country,
+                    place,
+                    network,
+                } = located.take(address);
+                let registration = registrations.get(&address);
+                let hostname = hostnames.get(&address);
+                let classification_source =
+                    classification_source(&observed, &hostnames, &registrations);
+                let (organization, organization_source) = organization_of(registration);
+                Sighting {
+                    address,
+                    traffic: peers.get(address).map(|peer| TrafficSighting {
+                        sent: peer.sent,
+                        received: peer.received,
+                        sent_rates: peer.sent_rates,
+                        received_rates: peer.received_rates,
+                        remote_ports: peer.remote_ports,
+                        local_ports: peer.local_ports,
+                        received_gaps: peer.received_gaps.spread(),
+                        last_packet: peer.last_packet,
+                    }),
+                    country_source: country.as_ref().map(|country| country.source),
+                    country: country.map(|country| country.value),
+                    place_source: place.as_ref().map(|place| place.source),
+                    place: place.map(|place| place.value),
+                    network_source: network.as_ref().map(|network| network.source),
+                    network: network.map(|network| network.value),
+                    classification: observed.classification,
+                    classification_source,
+                    owner: self.owner_of(address),
+                    organization,
+                    organization_source,
+                    hostname: hostname.map(|hostname| hostname.value.clone()),
+                    hostname_source: hostname.map(|hostname| hostname.source),
+                    label: labels.get(&address).cloned(),
+                    hidden_by: hidden_by.cloned(),
+                    session: session
+                        .as_ref()
+                        .and_then(|session| session.get(&address))
+                        .copied(),
+                    process: peers.process(address).cloned(),
+                    rate_factors: None,
+                }
+            })
+            .collect();
+        give_rate_factors(&mut rows, self.now().wall);
         Sightings {
-            rows: shown
-                .into_iter()
-                .map(|observed| (observed, None))
-                .chain(
-                    hidden
-                        .into_iter()
-                        .map(|(observed, rule)| (observed, Some(rule))),
-                )
-                .map(|(observed, hidden_by)| {
-                    let address = observed.address;
-                    let Located {
-                        country,
-                        place,
-                        network,
-                    } = located.take(address);
-                    let registration = registrations.get(&address);
-                    let hostname = hostnames.get(&address);
-                    let classification_source =
-                        classification_source(&observed, &hostnames, &registrations);
-                    let (organization, organization_source) = organization_of(registration);
-                    Sighting {
-                        address,
-                        traffic: peers.get(address).map(|peer| TrafficSighting {
-                            sent: peer.sent,
-                            received: peer.received,
-                            sent_rates: peer.sent_rates,
-                            received_rates: peer.received_rates,
-                            remote_ports: peer.remote_ports,
-                            local_ports: peer.local_ports,
-                            received_gaps: peer.received_gaps.spread(),
-                            last_packet: peer.last_packet,
-                        }),
-                        country_source: country.as_ref().map(|country| country.source),
-                        country: country.map(|country| country.value),
-                        place_source: place.as_ref().map(|place| place.source),
-                        place: place.map(|place| place.value),
-                        network_source: network.as_ref().map(|network| network.source),
-                        network: network.map(|network| network.value),
-                        classification: observed.classification,
-                        classification_source,
-                        owner: self.owner_of(address),
-                        organization,
-                        organization_source,
-                        hostname: hostname.map(|hostname| hostname.value.clone()),
-                        hostname_source: hostname.map(|hostname| hostname.source),
-                        label: labels.get(&address).cloned(),
-                        hidden_by: hidden_by.cloned(),
-                        session: session
-                            .as_ref()
-                            .and_then(|session| session.get(&address))
-                            .copied(),
-                        process: peers.process(address).cloned(),
-                    }
-                })
-                .collect(),
+            rows,
             devices,
             is_measured: session.is_some(),
             problems,
@@ -261,6 +265,26 @@ impl Sniffer {
                     .collect()
             })
         })
+    }
+}
+
+fn give_rate_factors(rows: &mut [Sighting], now: SystemTime) {
+    let mut counted: Vec<&mut Sighting> = rows
+        .iter_mut()
+        .filter(|sighting| sighting.hidden_by.is_none() && sighting.traffic.is_some())
+        .collect();
+    let rates: Vec<Rate> = counted
+        .iter()
+        .filter_map(|sighting| sighting.traffic)
+        .map(|traffic| {
+            traffic
+                .sent_rates
+                .at(now)
+                .plus(traffic.received_rates.at(now))
+        })
+        .collect();
+    for (sighting, found) in counted.iter_mut().zip(factors(&rates)) {
+        sighting.rate_factors = found;
     }
 }
 

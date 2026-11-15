@@ -139,6 +139,16 @@ pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
             sighting.hostname.as_ref().map(wording::hostname),
             sighting.hostname_source,
         ),
+        sighting
+            .rate_factors
+            .and_then(wording::rate_factor)
+            .map(|shown| {
+                format!(
+                    "{}: {shown}, {}",
+                    wording::RATE_FACTOR_LABEL,
+                    wording::RATE_FACTOR_SOURCE
+                )
+            }),
         process(sighting).map(|process| {
             format!(
                 "{}: {}, {}",
@@ -168,6 +178,7 @@ fn header(layout: SightingsLayout) -> Vec<String> {
         sent_rate,
         received,
         received_rate,
+        rate_factor,
         last_packet,
         kind,
         owner,
@@ -186,7 +197,7 @@ fn header(layout: SightingsLayout) -> Vec<String> {
     }
     header.push(received);
     if is_watch {
-        header.push(received_rate);
+        header.extend([received_rate, rate_factor]);
     }
     header.push(last_packet);
     if is_watch {
@@ -234,6 +245,7 @@ fn row(
             sighting.traffic.map(|traffic| traffic.received_rates),
             now,
         ));
+        cells.push(factor(sighting));
     }
     cells.push(since(
         sighting.traffic.map(|traffic| traffic.last_packet),
@@ -363,6 +375,13 @@ fn rate(rates: Option<Rates>, now: SystemTime) -> String {
     rates.map_or_else(|| UNKNOWN.to_owned(), |rates| wording::rate(rates.at(now)))
 }
 
+fn factor(sighting: &Sighting) -> String {
+    sighting
+        .rate_factors
+        .and_then(wording::rate_factor)
+        .unwrap_or_else(|| UNKNOWN.to_owned())
+}
+
 fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
     last_packet.map_or_else(
         || UNKNOWN.to_owned(),
@@ -463,6 +482,7 @@ mod tests {
             hidden_by: None,
             session: None,
             process: None,
+            rate_factors: None,
         }
     }
 
@@ -507,6 +527,90 @@ mod tests {
         assert_eq!(
             super::peer_details(&named).last().map(String::as_str),
             Some("Process: cs2.exe, from Windows' table of each UDP port's process")
+        );
+    }
+
+    fn fast() -> sniffer_engine::rates::Factors {
+        use sniffer_engine::rates::{Factor, Factors};
+        Factors {
+            packets: Some(Factor {
+                whole: 4,
+                tenths: 0,
+            }),
+            bytes: Some(Factor {
+                whole: 4,
+                tenths: 1,
+            }),
+        }
+    }
+
+    #[test]
+    fn shows_a_peers_rate_factor_in_the_watch_table_and_not_in_the_types_table() {
+        let mut shown = sighting([74, 125, 250, 129], None);
+        shown.rate_factors = Some(fast());
+        let sightings = Sightings {
+            rows: vec![shown],
+            ..Sightings::default()
+        };
+        let watch = render(
+            &capture(),
+            &sightings,
+            now(),
+            &Locations::default(),
+            SightingsLayout::Watch,
+            None,
+            None,
+        );
+        assert!(watch.contains("Rate factor"), "{watch}");
+        assert!(
+            watch
+                .lines()
+                .any(|line| line.contains("74.125.250.129")
+                    && line.contains("4.0x packets, 4.1x bytes")),
+            "{watch}"
+        );
+        let types = render(
+            &capture(),
+            &sightings,
+            now(),
+            &Locations::default(),
+            SightingsLayout::Types,
+            None,
+            None,
+        );
+        assert!(!types.contains("Rate factor"), "{types}");
+        assert!(!types.contains("4.0x"), "{types}");
+    }
+
+    #[test]
+    fn says_unknown_for_a_peer_without_a_rate_factor_and_skips_an_empty_one() {
+        let mut quiet = sighting([74, 125, 250, 129], None);
+        quiet.rate_factors = Some(sniffer_engine::rates::Factors {
+            packets: None,
+            bytes: None,
+        });
+        assert_eq!(super::factor(&quiet), "Unknown");
+        quiet.rate_factors = None;
+        assert_eq!(super::factor(&quiet), "Unknown");
+        assert!(
+            !super::peer_details(&quiet)
+                .iter()
+                .any(|line| line.starts_with("Rate factor"))
+        );
+    }
+
+    #[test]
+    fn names_the_rate_factor_in_a_peers_details_with_what_it_is_measured_against() {
+        let mut fast_peer = sighting([74, 125, 250, 129], None);
+        fast_peer.rate_factors = Some(fast());
+        assert_eq!(
+            super::peer_details(&fast_peer)
+                .iter()
+                .find(|line| line.starts_with("Rate factor"))
+                .map(String::as_str),
+            Some(
+                "Rate factor: 4.0x packets, 4.1x bytes, against the mean of the peers that spoke in the last whole second"
+            )
         );
     }
 

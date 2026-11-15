@@ -1368,6 +1368,116 @@ mod tests {
     }
 
     #[test]
+    fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_that_spoke() {
+        let scratch = Scratch::new();
+        let clock = ManualClock::default();
+        let started = clock.start();
+        let since_epoch = started
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .expect("a time after the epoch");
+        let earlier_second = std::time::SystemTime::UNIX_EPOCH
+            + Duration::from_secs(since_epoch.as_secs())
+            - Duration::from_millis(500);
+        let slow = [
+            Ipv4Addr::new(4, 4, 4, 4),
+            Ipv4Addr::new(8, 8, 4, 4),
+            Ipv4Addr::new(9, 9, 9, 9),
+            CLOUDFLARE,
+        ];
+        let events: Vec<CaptureEvent> = slow
+            .iter()
+            .flat_map(|remote| std::iter::repeat_n(*remote, 10))
+            .chain(std::iter::repeat_n(GOOGLE, 160))
+            .map(|remote| {
+                CaptureEvent::Datagram(Datagram {
+                    time: earlier_second,
+                    ..datagram(remote)
+                })
+            })
+            .collect();
+        let sniffer = TestEngine::default()
+            .on(&clock)
+            .capturing(TestCapture::with(
+                vec![crate::test_support::wi_fi()],
+                Opening::Delivers(events),
+            ))
+            .keeping(&scratch)
+            .build()
+            .expect("the services start");
+        assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {
+            capturing.npcap().is_some()
+        }));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 5)
+        }));
+        assert!(until(&sniffer.changes, || {
+            sniffer.capture.read(|capturing| {
+                capturing
+                    .peers()
+                    .get(GOOGLE.into())
+                    .is_some_and(|peer| peer.sent.packets == 160)
+            })
+        }));
+        let factor_of = |remote: Ipv4Addr| {
+            sniffer
+                .sightings()
+                .rows
+                .into_iter()
+                .find(|row| row.address == IpAddr::V4(remote))
+                .and_then(|row| row.rate_factors)
+                .map(|factors| {
+                    (
+                        factors
+                            .packets
+                            .map(|factor| format!("{}.{}", factor.whole, factor.tenths)),
+                        factors
+                            .bytes
+                            .map(|factor| format!("{}.{}", factor.whole, factor.tenths)),
+                    )
+                })
+        };
+        assert_eq!(
+            factor_of(GOOGLE),
+            Some((Some("4.0".to_owned()), Some("4.0".to_owned())))
+        );
+        for remote in slow {
+            assert_eq!(
+                factor_of(remote),
+                Some((Some("0.2".to_owned()), Some("0.2".to_owned())))
+            );
+        }
+        assert_eq!(
+            sniffer.hide(vec![Target::Address(GOOGLE.into())], &[]),
+            Ok(vec![Outcome::Added(RuleId(1))])
+        );
+        let sightings = sniffer.sightings();
+        assert_eq!(
+            sightings
+                .rows
+                .iter()
+                .find(|row| row.address == IpAddr::V4(GOOGLE))
+                .map(|row| row.rate_factors),
+            Some(None),
+            "a hidden peer gets no factor"
+        );
+        assert_eq!(
+            sightings
+                .rows
+                .iter()
+                .find(|row| row.address == IpAddr::V4(CLOUDFLARE))
+                .and_then(|row| row.rate_factors)
+                .and_then(|factors| factors.packets)
+                .map(|factor| (factor.whole, factor.tenths)),
+            Some((1, 0)),
+            "the four slow peers are the whole average once the fast one is hidden"
+        );
+        assert_eq!(sniffer.stop(), Ok(()));
+    }
+
+    #[test]
     fn a_port_rule_hides_the_peer_that_used_that_port_and_a_protocol_rule_it_never_saw_hides_none()
     {
         let scratch = Scratch::new();
