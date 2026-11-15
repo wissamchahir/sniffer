@@ -9,10 +9,7 @@ pub(crate) fn makers(download: &[u8]) -> Result<Makers, ParseError> {
     let column = |name: &str| fields.iter().position(|field| **field == *name.as_bytes());
     let (assignment, organization) = column("Assignment")
         .zip(column("Organization Name"))
-        .ok_or_else(|| ParseError::NoColumns {
-            list: "the registry".to_owned(),
-            columns: "Assignment and Organization Name".to_owned(),
-        })?;
+        .ok_or(ParseError::NoMakerColumns)?;
     let mut kept = Vec::new();
     while let Some(line) = rows.next_into(&mut fields) {
         if is_blank(&fields) {

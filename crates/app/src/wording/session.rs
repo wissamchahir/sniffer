@@ -1,8 +1,21 @@
+use std::io;
+
 use sniffer_engine::session::{Contradiction, HEADING, Refusal};
 
 use super::general::shown;
 
-pub(crate) fn refusal(refusal: &Refusal) -> String {
+pub(crate) fn unreadable_report(report: &str, error: &io::Error) -> String {
+    format!("Sniffer couldn't read the report {report}: {error}")
+}
+
+pub(crate) fn refused_report(report: &str, refused: &Refusal) -> String {
+    format!(
+        "Sniffer won't run the session model on {report}: {}.",
+        refusal(refused)
+    )
+}
+
+fn refusal(refusal: &Refusal) -> String {
     match refusal {
         Refusal::NoSection => format!("The report has no \"{HEADING}\" section"),
         Refusal::NoRecording => "The report doesn't name its recording".to_owned(),

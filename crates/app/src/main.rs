@@ -36,6 +36,9 @@ mod waiting;
 mod windows;
 #[cfg(any(windows, test))]
 mod wording;
+#[cfg(not(any(windows, test)))]
+#[path = "wording/platform.rs"]
+mod wording;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -44,7 +47,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(windows))]
 fn main() -> std::process::ExitCode {
-    eprintln!("Sniffer runs on Windows 11.");
+    eprintln!("{}", wording::WINDOWS_ONLY);
     std::process::ExitCode::FAILURE
 }
 

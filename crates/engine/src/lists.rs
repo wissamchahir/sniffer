@@ -92,7 +92,7 @@ pub(crate) fn reads_list(download: &[u8]) -> usize {
 #[cfg(windows)]
 pub use windows::WindowsLists;
 
-pub use self::failure::{Failure, SavedFailure};
+pub use self::failure::{Failure, FailureKind, SavedFailure};
 pub use self::formats::ParseError;
 #[cfg(any(test, feature = "test-support"))]
 pub use self::known_digests::KnownDigests;

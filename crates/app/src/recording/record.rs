@@ -2,7 +2,6 @@ use std::io::Write;
 use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::recording::MARKERS;
 use sniffer_engine::sniffer::Sniffer;
 
 use crate::capture::follow;
@@ -17,7 +16,7 @@ pub(super) fn record(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (path, rest) = super::first_path(arguments, "Name a new file to record to.")?;
+    let (path, rest) = super::first_path(arguments, wording::NO_RECORDING_FILE)?;
     let options = options(rest, &[ADAPTER_FLAG, FOR_FLAG])?;
     let duration = seconds(&options)?;
     let choice = adapter_choice(&options);
@@ -46,18 +45,16 @@ fn record_to(
         host,
         &mut || {
             let progress = recording.progress();
-            let left_behind = left_behind_suffix(
-                recording
-                    .left_behind()
-                    .saturating_add(sniffer.left_behind()),
-            );
+            let left_behind = recording
+                .left_behind()
+                .saturating_add(sniffer.left_behind());
             progress.failure.map_or_else(
                 || {
-                    Ok(format!(
-                        "Recording to {path}: {}, {}{left_behind}.\nType a note and press Enter, marking what you do with one of: {}. Type pause or resume and press Enter to pause or resume the capture.\n",
-                        wording::counted(progress.datagrams, "packet", "packets"),
-                        wording::counted(progress.notes, "note", "notes"),
-                        MARKERS.join(", ")
+                    Ok(wording::recording_to(
+                        path,
+                        progress.datagrams,
+                        progress.notes,
+                        left_behind,
                     ))
                 },
                 |failure| Err(CommandFailure::Unable(wording::recording_failure(&failure))),
@@ -66,32 +63,19 @@ fn record_to(
         None,
         Some(&notes),
     );
-    let left_behind = left_behind_suffix(
-        recording
-            .left_behind()
-            .saturating_add(sniffer.left_behind()),
-    );
+    let left_behind = recording
+        .left_behind()
+        .saturating_add(sniffer.left_behind());
     let finished = recording.finish();
     followed?;
     let progress =
         finished.map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
     writeln!(
         output,
-        "\nSaved {} and {} to {path}{left_behind}.",
-        wording::counted(progress.datagrams, "packet", "packets"),
-        wording::counted(progress.notes, "note", "notes")
+        "{}",
+        wording::saved(path, progress.datagrams, progress.notes, left_behind)
     )
     .map_err(|error| unwritable(&error))
-}
-
-fn left_behind_suffix(left_behind: u64) -> String {
-    match left_behind {
-        0 => String::new(),
-        left_behind => format!(
-            ", leaving {} behind",
-            wording::counted(left_behind, "packet", "packets")
-        ),
-    }
 }
 
 #[cfg(test)]

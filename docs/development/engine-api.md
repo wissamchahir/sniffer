@@ -706,7 +706,7 @@ for row in &sightings.rows {
 | `session::Phase`             | `Idle`, `Live`, `Paused`, `Closed`                                                                                                                                                                                                                                                              |
 | `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, and `EveryAddressUnlisted` says `Unlisted` for all                                                                                                                                                     |
 | `session::Numbers`           | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                                                                                                                                                                          |
-| `session::Refusal`           | why a report can't be used, naming the number: `NoSection`, `NoRecording`, `Unreadable(Message)`, the line; `Unknown(Message)` and `Repeated(Message)`, the name; `Missing`, `NotMeasured { number, why }`, `NoSamples` or `Contradicts(Contradiction)`; the app words it in `wording::refusal` |
+| `session::Refusal`           | why a report can't be used, naming the number: `NoSection`, `NoRecording`, `Unreadable(Message)`, the line; `Unknown(Message)` and `Repeated(Message)`, the name; `Missing`, `NotMeasured { number, why }`, `NoSamples` or `Contradicts(Contradiction)`; the app words it in `wording::session::refusal` |
 
 ## Lookups
 
@@ -779,6 +779,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::lists::parse_error`.
 `ParseError::NotJson { offset }` and `TooDeep { offset, deepest }` name where a JSON list stops being readable, and `NotText(Message)` carries the decoder's own words.
 `ParseError::GeoIp` carries a `location::GeoIpError`: `Unreadable(Message)`, `Loops`, a search tree that loops, `BuiltInUnreadable` or `WrongDatabase { found, expected }`, which the app words beside the rest of `ParseError`.
+`Failure::kind()` gives its `FailureKind`, which the ledger keeps, and a failure read back from the ledger is `Failure::Recorded(FailureKind)`, with `FailureKind::Unknown` for a ledger an older Sniffer wrote; the app words a kind in `wording::list_failure` too.
 `Failure::Saved { list, reason }` is a kept list that can't be read back, and its `SavedFailure` is `File(Message)`, `Unparsed(ParseError)` or `Empty`.
 `Failure::Fetch(FetchError)` is a download that failed: `Stack`, `Unreachable`, `LeftHttps`, `Interrupted` and `Unsaved` carry Windows' or the server's own words as a `Message`, and `Short { promised, sent }` is a body whose length isn't the one its `Content-Length` promised.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Lists::located` and `Lists::sourced_maker` give those values with their sources.

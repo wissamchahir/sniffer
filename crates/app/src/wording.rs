@@ -3,28 +3,54 @@ mod general;
 mod history;
 mod lists;
 mod lookups;
+#[cfg(not(windows))]
+mod platform;
 mod recording;
 mod session;
+mod sightings;
 mod storage;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use capture::{
-    ADAPTER_HEADINGS, ADAPTERS_SUMMARY, ADAPTERS_USAGE, CHECKING_NPCAP, LISTING_ADAPTERS,
-    NO_ADAPTER_LISTED, NO_HARDWARE_ADDRESS, NOT_FOLLOWING, STATUS_SUMMARY, STATUS_USAGE,
-    THIS_COMPUTER, WATCH_SUMMARY, WATCH_USAGE, absence, adapter, address_watch_failure,
-    capture_state, line, neighbour_problem, no_automatic_adapter, npcap, npcap_problem, offer,
-    summary, unlisted, watching,
+    ADAPTER_HEADINGS, ADAPTERS_SUMMARY, ADAPTERS_USAGE, CHECKING_NPCAP, DEVICE_HEADINGS,
+    DEVICES_SUMMARY, DEVICES_USAGE, LISTING_ADAPTERS, NO_ADAPTER_LISTED, NO_HARDWARE_ADDRESS,
+    NOT_FOLLOWING, STATUS_SUMMARY, STATUS_USAGE, THIS_COMPUTER, WATCH_SUMMARY, WATCH_USAGE,
+    absence, adapter, address_watch_failure, capture_state, line, neighbour_problem,
+    no_automatic_adapter, npcap, npcap_problem, offer, summary, unlisted, watching,
 };
+#[cfg(test)]
+pub(crate) use general::counted;
 pub(crate) use general::{
-    UNKNOWN, ago, counted, duration, late, shown, start_failure, stop_error, stopped_text, traffic,
-    unknown_option, utc, why,
+    ABOUT_SUMMARY, ABOUT_USAGE, COMMANDS_HEADING, HELP_SUMMARY, HELP_USAGE, UNKNOWN, about, ago,
+    duration, given_twice, late, no_value, not_text, not_waitable_seconds, not_whole_seconds,
+    shown, stop_error, stopped_text, too_long, traffic, unable_to_start, unknown_command,
+    unknown_option, unwritable, utc, why, with_usage,
 };
 pub(crate) use history::{EMPTY_HISTORY, NEVER_SEEN, join_lines, peer_notes, times_rows};
-pub(crate) use lists::{credits, list_failure, lists_problem};
-pub(crate) use lookups::{as_number, lookup, lookup_problem, place_text};
-pub(crate) use recording::{read_error, recording_error, recording_failure};
-pub(crate) use session::refusal;
+pub(crate) use lists::{
+    CREDITS_HEADING, LIST_HEADINGS, LISTS_SUMMARY, LISTS_USAGE, NO_ADDRESS_GIVEN, TYPE_SUMMARY,
+    TYPE_USAGE, TYPES_SUMMARY, TYPES_USAGE, UNHIDE_ARGUMENTS, UNHIDE_SUMMARY, UNHIDE_USAGE,
+    credits, list_age, list_failure, lists_problem, no_duration, no_rule_hides, not_a_rule,
+    not_a_rule_kind, not_an_https_source, not_an_ip_address, not_an_unhide_rule,
+    stray_confirmation, tried, try_without_from, unconfirmed, unfinished_trial, unhidden,
+};
+pub(crate) use lookups::{
+    DETAILS_ARGUMENTS, DETAILS_LABELS, DETAILS_SUMMARY, DETAILS_USAGE, NO_HOSTNAME, NOT_REGISTERED,
+    address_block, listed, lookup, lookup_problem, not_public, place_text,
+};
+#[cfg(not(windows))]
+pub(crate) use platform::WINDOWS_ONLY;
+pub(crate) use recording::{
+    ANALYSE_SUMMARY, ANALYSE_USAGE, DRIVE_CANNOT_HOLD, FILE_EXISTS, NO_RECORDING_FILE,
+    NO_RECORDING_TO_ANALYSE, RECORD_SUMMARY, RECORD_USAGE, numbers_unsaved, read_error,
+    recording_error, recording_failure, recording_to, saved, unanalysable,
+};
+pub(crate) use session::{refused_report, unreadable_report};
+pub(crate) use sightings::{
+    LOOKUPS_HEADING, NEW_SESSION, PEER_DETAIL_LABELS, SIGHTINGS_HEADINGS, UNMEASURED, device,
+    hidden_by, hidden_count, not_a_table_file, rejoins, sighting_storage_problem, table_unsaved,
+};
 pub(crate) use storage::{
     CHOOSE_SUMMARY, CHOOSE_USAGE, EXPORT_SUMMARY, EXPORT_USAGE, HISTORY_SUMMARY, HISTORY_USAGE,
     IMPORT_SUMMARY, IMPORT_USAGE, LABEL_SUMMARY, LABEL_USAGE, LIST_SUMMARY, LIST_USAGE,

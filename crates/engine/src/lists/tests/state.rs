@@ -195,7 +195,7 @@ fn joins_every_problem_it_is_given() {
 fn keeps_a_lists_ledger_from_a_newer_sniffer() {
     let computer = Computer::new();
     fs::create_dir_all(computer.shelf()).expect("the shelf is made");
-    let ledger = b"ledger 3\nmullvad\t1700000000\t\n";
+    let ledger = b"ledger 4\nmullvad\t1700000000\t\n";
     fs::write(computer.shelf().join("ledger.tsv"), ledger).expect("the ledger is kept");
     let refresher = Refresher::start(&computer, unsubscribed(), None);
     assert!(settle(

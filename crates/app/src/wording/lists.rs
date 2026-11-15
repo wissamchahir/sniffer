@@ -1,10 +1,128 @@
-use sniffer_engine::http::FetchError;
+use std::fmt::Display;
+use std::time::SystemTime;
+
+use sniffer_engine::hiding::Target;
+use sniffer_engine::http::{FetchError, HttpsAddress};
+use sniffer_engine::lists::ip_types::CompanyNetwork;
 use sniffer_engine::lists::{
-    Failure, LedgerProblem, ListsProblem, ParseError, SavedFailure, UnreadLedger,
+    Age, Failure, FailureKind, LedgerProblem, ListsProblem, ParseError, SavedFailure, Trial,
+    UnreadLedger,
 };
 use sniffer_engine::location::GeoIpError;
 
-use super::general::{folder_error, shown};
+use crate::command::{CONFIRM_FLAG, FOR_FLAG, FROM_FLAG, TRY_FLAG};
+
+use super::general::{ago, counted, folder_error, shown};
+use super::lookups::as_number;
+
+pub(crate) const LISTS_USAGE: &str = "sniffer lists [--for N] [--try LIST --from ADDRESS]";
+pub(crate) const LISTS_SUMMARY: &str = "Refreshes the lists that are due and prints each one's age, records and last error; --try fetches one list once from another HTTPS address and keeps nothing";
+pub(crate) const TYPE_USAGE: &str = "sniffer type ADDRESS...";
+pub(crate) const TYPE_SUMMARY: &str =
+    "Prints each IPv4 or IPv6 address's IP type and whose list matched";
+pub(crate) const TYPES_USAGE: &str = "sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]";
+pub(crate) const TYPES_SUMMARY: &str = "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization or type";
+pub(crate) const UNHIDE_USAGE: &str = "sniffer unhide KIND RULE";
+pub(crate) const UNHIDE_SUMMARY: &str = "Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it";
+pub(crate) const LIST_HEADINGS: [&str; 5] = ["List", "Owner", "Age", "Records", "Last error"];
+pub(crate) const CREDITS_HEADING: &str = "Credits";
+pub(crate) const NO_ADDRESS_GIVEN: &str = "Give at least one IPv4 or IPv6 address.";
+pub(crate) const UNHIDE_ARGUMENTS: &str =
+    "unhide takes a kind and its rule, as a hidden peer's rule names them.";
+
+pub(crate) fn not_an_https_source(from: &str) -> String {
+    format!("{FROM_FLAG} takes an HTTPS address, not {from}.")
+}
+
+pub(crate) fn try_without_from() -> String {
+    format!("{TRY_FLAG} and {FROM_FLAG} go together.")
+}
+
+pub(crate) fn not_an_ip_address(argument: &str) -> String {
+    format!("{argument} is no IPv4 or IPv6 address.")
+}
+
+pub(crate) fn no_duration() -> String {
+    format!("{FOR_FLAG} is needed, in seconds.")
+}
+
+pub(crate) fn not_a_rule_kind(kind: &str) -> String {
+    format!("{kind} is no kind of rule: address, block, network, organization or type.")
+}
+
+pub(crate) fn not_a_rule(named: impl Display, expects: &str, given: &str) -> String {
+    format!("{named} takes {expects}, not {given}.")
+}
+
+pub(crate) fn not_an_unhide_rule(kind: impl Display, expects: &str, given: &str) -> String {
+    format!("unhide {kind} takes {expects}, not {given}.")
+}
+
+pub(crate) fn no_rule_hides(target: &Target) -> String {
+    format!("No kept hide rule hides {target}.")
+}
+
+pub(crate) fn stray_confirmation(given: &str) -> String {
+    format!("{CONFIRM_FLAG} {given} confirms no rule that warns.")
+}
+
+pub(crate) fn unconfirmed(named: &str, networks: &[CompanyNetwork], target: &Target) -> String {
+    let networks: Vec<String> = networks
+        .iter()
+        .map(|company_network| {
+            format!(
+                "{} {}",
+                company_network.company,
+                as_number(company_network.network)
+            )
+        })
+        .collect();
+    format!(
+        "{named} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {} to --confirm.",
+        networks.join(", "),
+        target.entry()
+    )
+}
+
+pub(crate) fn unhidden(target: &Target) -> String {
+    format!("The rule for {target} hides no peer from now on.")
+}
+
+pub(crate) fn unfinished_trial(key: &str, from: &HttpsAddress) -> String {
+    format!(
+        "The trial of {key} from {} hadn't finished when Sniffer stopped waiting.",
+        from.text()
+    )
+}
+
+pub(crate) fn tried(trial: &Trial) -> String {
+    match &trial.outcome {
+        Ok(records) => format!(
+            "Tried {} once from {}: it reads as {}, and Sniffer kept nothing from it.",
+            trial.key,
+            trial.from,
+            counted(*records, "record", "records")
+        ),
+        Err(reason) => format!(
+            "Tried {} once from {}: refused, {}; the list in use is unchanged.",
+            trial.key,
+            trial.from,
+            list_failure(reason)
+        ),
+    }
+}
+
+pub(crate) fn list_age(age: &Age, is_stale: bool, is_fetching: bool, now: SystemTime) -> String {
+    let age = match age {
+        Age::NotDownloadedYet => "Not downloaded yet".to_owned(),
+        Age::BuiltIn => "Built in".to_owned(),
+        Age::Updated(updated) => format!("Updated {}", ago(now, *updated)),
+        Age::Unknown => "Downloaded, age unknown".to_owned(),
+    };
+    let stale = if is_stale { ", stale" } else { "" };
+    let fetching = if is_fetching { ", refreshing" } else { "" };
+    format!("{age}{stale}{fetching}")
+}
 
 fn geoip_error(error: &GeoIpError) -> String {
     match error {
@@ -27,8 +145,11 @@ fn parse_error(error: &ParseError) -> String {
             format!("nested deeper than {deepest} levels at byte {offset}")
         }
         ParseError::GeoIp(error) => geoip_error(error),
-        ParseError::NoColumns { list, columns } => format!("{list} has no {columns} columns"),
-        ParseError::NoColumn { list, column } => format!("{list} has no {column} column"),
+        ParseError::NoMakerColumns => {
+            "the registry has no Assignment and Organization Name columns".to_owned()
+        }
+        ParseError::NoHostingColumn => "the list has no ASN column".to_owned(),
+        ParseError::NoShareColumns => "the report has no AS and % of Country columns".to_owned(),
         ParseError::NoAssignment { line } => format!("line {line} holds no assignment"),
         ParseError::NoAsNumber { line } => format!("line {line} holds no AS number"),
         ParseError::NoAsShare { line } => format!("line {line} holds no AS number and share"),
@@ -46,6 +167,37 @@ fn parse_error(error: &ParseError) -> String {
             format!("the page names two files, {first} and {second}")
         }
         ParseError::NoRegistryRows => "the registry has no rows, no Address Block and Globally Reachable columns, or a row without them".to_owned(),
+    }
+}
+
+fn failure_kind(kind: FailureKind) -> &'static str {
+    match kind {
+        FailureKind::Unknown => "the last download failed",
+        FailureKind::Address => "the list's address is no HTTPS address",
+        FailureKind::Stack => "Sniffer couldn't open Windows' HTTP stack",
+        FailureKind::Unreachable => "the server can't be reached",
+        FailureKind::Status => "the server answered with an error code",
+        FailureKind::TooLarge => "the download passed its ceiling",
+        FailureKind::AwayFromHttps => "the server sent Sniffer away from HTTPS",
+        FailureKind::Unfinished => "the download didn't finish",
+        FailureKind::Unparsed => "the download isn't the list",
+        FailureKind::Empty => "the download holds no records",
+        FailureKind::TooFew => "the download holds fewer than half of the records in use",
+        FailureKind::Older => "the download is older than the copy in use",
+        FailureKind::Checksum => "the download doesn't match its published SHA-256",
+        FailureKind::Unhashed => "Sniffer couldn't hash the download to check it",
+        FailureKind::UnknownList => "no list has that name",
+        FailureKind::NoTrial => {
+            "the list takes no other address, since it is built in or checked against its own files"
+        }
+        FailureKind::NotPublished => "the month's file isn't published yet",
+        FailureKind::Unpacked => "the download doesn't unpack",
+        FailureKind::Unstarted => "Sniffer couldn't start the download",
+        FailureKind::ThreadStopped => "Sniffer's trial thread stopped before it answered",
+        FailureKind::Saved => "Sniffer couldn't read the saved list",
+        FailureKind::TimedOut => "the server didn't answer in time",
+        FailureKind::Lost => "the download thread stopped before it answered",
+        FailureKind::Stopped => "a capture started, so the download waits",
     }
 }
 
@@ -67,9 +219,6 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
         Failure::Fetch(FetchError::TooLarge(ceiling)) => {
             format!("the download passed its ceiling of {} bytes", ceiling.0)
         }
-        Failure::Fetch(FetchError::RefusedRedirect | FetchError::LeftHttps(_)) => {
-            "the server sent Sniffer away from HTTPS".to_owned()
-        }
         Failure::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason)) => {
             format!("the download didn't finish: {}", reason.text())
         }
@@ -80,18 +229,13 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
         Failure::NoFileName(key) => format!("the download didn't finish: {key} has no file name"),
         Failure::NotAFileName(key) => format!("the download didn't finish: {key} is no file name"),
         Failure::Unparsed(error) => format!("the download isn't the list: {}", parse_error(error)),
-        Failure::Empty => "the download holds no records".to_owned(),
         Failure::TooFew { records, held } => {
             format!("the download holds {records} records, fewer than half of the {held} in use")
         }
-        Failure::Older { .. } => "the download is older than the copy in use".to_owned(),
-        Failure::Checksum => "the download doesn't match its published SHA-256".to_owned(),
-        Failure::Unhashed => "Sniffer couldn't hash the download to check it".to_owned(),
         Failure::UnknownList(key) => format!("no list is named {key}"),
         Failure::Unstarted(reason) => {
             format!("Sniffer couldn't start the download: {}", reason.text())
         }
-        Failure::ThreadStopped => "Sniffer's trial thread stopped before it answered".to_owned(),
         Failure::Saved { list, reason } => {
             let reason = match reason {
                 SavedFailure::File(reason) => reason.text().to_owned(),
@@ -100,19 +244,25 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
             };
             format!("Sniffer couldn't read the saved {list} list: {reason}")
         }
-        Failure::Stored(words) => words.text().to_owned(),
         Failure::NotPublished(month) => format!("the file for {month} isn't published yet"),
         Failure::NoTrial(key) => format!(
             "{key} takes no other address, since it is built in or checked against its own files"
         ),
         Failure::Unpacked(reason) => format!("the download doesn't unpack: {}", reason.text()),
-        Failure::Fetch(FetchError::TimedOut) => "the server didn't answer in time".to_owned(),
-        Failure::Fetch(FetchError::Lost) => {
-            "the download thread stopped before it answered".to_owned()
-        }
-        Failure::Fetch(FetchError::Stopped) | Failure::Stopped => {
-            "a capture started, so the download waits".to_owned()
-        }
+        Failure::Fetch(
+            FetchError::RefusedRedirect
+            | FetchError::LeftHttps(_)
+            | FetchError::TimedOut
+            | FetchError::Lost
+            | FetchError::Stopped,
+        )
+        | Failure::Empty
+        | Failure::Older { .. }
+        | Failure::Checksum
+        | Failure::Unhashed
+        | Failure::ThreadStopped
+        | Failure::Recorded(_)
+        | Failure::Stopped => failure_kind(failure.kind()).to_owned(),
     };
     shown(&words)
 }
@@ -182,7 +332,7 @@ mod tests {
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::http::{Ceiling, FetchError};
     use sniffer_engine::lists::{
-        Failure, LedgerProblem, ListsProblem, ParseError, SavedFailure, UnreadLedger,
+        Failure, FailureKind, LedgerProblem, ListsProblem, ParseError, SavedFailure, UnreadLedger,
     };
     use sniffer_engine::location::GeoIpError;
     use sniffer_engine::message::Message;
@@ -380,10 +530,6 @@ mod tests {
                 "Sniffer couldn't read the saved dbip-city-lite list: the file isn't a GeoIP database: its search tree loops",
             ),
             (
-                Failure::Stored(Message::new("the server answered 503")),
-                "the server answered 503",
-            ),
-            (
                 Failure::NotPublished("2026-11".to_owned()),
                 "the file for 2026-11 isn't published yet",
             ),
@@ -411,6 +557,81 @@ mod tests {
         ];
         for (failure, sentence) in failures {
             assert_eq!(list_failure(&failure), sentence);
+        }
+    }
+
+    #[test]
+    fn words_each_failure_kind_a_kept_ledger_names() {
+        let kinds = [
+            (FailureKind::Unknown, "the last download failed"),
+            (
+                FailureKind::Address,
+                "the list's address is no HTTPS address",
+            ),
+            (
+                FailureKind::Stack,
+                "Sniffer couldn't open Windows' HTTP stack",
+            ),
+            (FailureKind::Unreachable, "the server can't be reached"),
+            (
+                FailureKind::Status,
+                "the server answered with an error code",
+            ),
+            (FailureKind::TooLarge, "the download passed its ceiling"),
+            (
+                FailureKind::AwayFromHttps,
+                "the server sent Sniffer away from HTTPS",
+            ),
+            (FailureKind::Unfinished, "the download didn't finish"),
+            (FailureKind::Unparsed, "the download isn't the list"),
+            (FailureKind::Empty, "the download holds no records"),
+            (
+                FailureKind::TooFew,
+                "the download holds fewer than half of the records in use",
+            ),
+            (
+                FailureKind::Older,
+                "the download is older than the copy in use",
+            ),
+            (
+                FailureKind::Checksum,
+                "the download doesn't match its published SHA-256",
+            ),
+            (
+                FailureKind::Unhashed,
+                "Sniffer couldn't hash the download to check it",
+            ),
+            (FailureKind::UnknownList, "no list has that name"),
+            (
+                FailureKind::NoTrial,
+                "the list takes no other address, since it is built in or checked against its own files",
+            ),
+            (
+                FailureKind::NotPublished,
+                "the month's file isn't published yet",
+            ),
+            (FailureKind::Unpacked, "the download doesn't unpack"),
+            (
+                FailureKind::Unstarted,
+                "Sniffer couldn't start the download",
+            ),
+            (
+                FailureKind::ThreadStopped,
+                "Sniffer's trial thread stopped before it answered",
+            ),
+            (FailureKind::Saved, "Sniffer couldn't read the saved list"),
+            (FailureKind::TimedOut, "the server didn't answer in time"),
+            (
+                FailureKind::Lost,
+                "the download thread stopped before it answered",
+            ),
+            (
+                FailureKind::Stopped,
+                "a capture started, so the download waits",
+            ),
+        ];
+        for (kind, sentence) in kinds {
+            assert_eq!(list_failure(&Failure::Recorded(kind)), sentence);
         }
     }
 
@@ -449,18 +670,13 @@ mod tests {
                 "the database is DBIP-City-Lite, not GeoIP2-Country",
             ),
             (
-                ParseError::NoColumns {
-                    list: "aws".to_owned(),
-                    columns: "IP, region".to_owned(),
-                },
-                "aws has no IP, region columns",
+                ParseError::NoMakerColumns,
+                "the registry has no Assignment and Organization Name columns",
             ),
+            (ParseError::NoHostingColumn, "the list has no ASN column"),
             (
-                ParseError::NoColumn {
-                    list: "aws".to_owned(),
-                    column: "region".to_owned(),
-                },
-                "aws has no region column",
+                ParseError::NoShareColumns,
+                "the report has no AS and % of Country columns",
             ),
             (
                 ParseError::NoAssignment { line: 3 },

@@ -5,7 +5,8 @@ use super::load;
 use crate::cache::FileName;
 use crate::lists::catalogue::ListKind;
 use crate::lists::failure::{Failure, SavedFailure};
-use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
+use crate::lists::formats::ParseError;
+use crate::location::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
 use crate::test_support::fixtures::{CITIES, COUNTRIES, NETWORKS, NETWORKS_V6, looping};
 
@@ -25,12 +26,17 @@ fn says_when_a_saved_list_cannot_be_read() {
         .expect("the broken file syncs")
         .commit()
         .expect("the broken file commits");
-    let problem = load(origin, &shelf, Some(&day("20200101")))
-        .err()
-        .expect("the broken file is named")
-        .recorded();
-    assert!(problem.contains("saved origin-asn list"), "{problem}");
-    assert!(problem.contains("GeoIP database"), "{problem}");
+    let problem = load(origin, &shelf, Some(&day("20200101"))).err();
+    assert!(
+        matches!(
+            &problem,
+            Some(Failure::Saved {
+                list,
+                reason: SavedFailure::Unparsed(ParseError::GeoIp(GeoIpError::Unreadable(_))),
+            }) if list == "origin-asn"
+        ),
+        "{problem:?}"
+    );
     assert!(
         load(origin, &shelf, Some(&day("20200102")))
             .expect("a missing file is no problem")

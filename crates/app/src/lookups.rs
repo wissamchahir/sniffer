@@ -7,13 +7,14 @@ use sniffer_engine::sniffer::{Need, Sniffer};
 
 use crate::command::{CommandFailure, Host, Subcommand, unwritable, with_engine};
 use crate::waiting;
+use crate::wording;
 
 const LABEL_WIDTH: usize = 18;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "details",
-    usage: "sniffer details ADDRESS",
-    summary: "Looks up one public IP address through RDAP and reverse DNS, and prints its details",
+    usage: wording::DETAILS_USAGE,
+    summary: wording::DETAILS_SUMMARY,
     run: details,
 }];
 
@@ -23,13 +24,11 @@ fn details(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let [address] = arguments else {
-        return Err(CommandFailure::Usage(
-            "details takes one address.".to_owned(),
-        ));
+        return Err(CommandFailure::Usage(wording::DETAILS_ARGUMENTS.to_owned()));
     };
     let address: IpAddr = address
         .parse()
-        .map_err(|_| CommandFailure::Usage(format!("{address} is not a public IP address.")))?;
+        .map_err(|_| CommandFailure::Usage(wording::not_public(address)))?;
     with_engine(host, |sniffer| look_up(sniffer, address, output, host))
 }
 
@@ -45,13 +44,11 @@ fn look_up(
         &[Need::Lists, Need::Addresses(vec![address])],
     )?;
     let Some(answers) = sniffer.lookups(|lookups| lookups.answers(address)) else {
-        return Err(CommandFailure::Usage(format!(
-            "{address} is not a public IP address."
-        )));
+        return Err(CommandFailure::Usage(wording::not_public(address)));
     };
     let place = sniffer.lists(|lists| lists.place(address));
     if let Some(problem) = sniffer.lookups(|lookups| lookups.problem().cloned()) {
-        writeln!(output, "{}", crate::wording::lookup_problem(&problem))
+        writeln!(output, "{}", wording::lookup_problem(&problem))
             .map_err(|error| unwritable(&error))?;
     }
     write!(output, "{}", render(address, &answers, place)).map_err(|error| unwritable(&error))?;
@@ -66,48 +63,28 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
 
 fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
     let registration = |read: fn(&Registration) -> String| {
-        crate::wording::lookup(&answers.registration, read, "Not registered")
+        wording::lookup(&answers.registration, read, wording::NOT_REGISTERED)
     };
-    let lines = [
-        (
-            "Organization",
-            registration(|found| listed(found.organization())),
-        ),
-        (
-            "Address block",
-            registration(|found| match &found.name {
-                Some(name) => format!(
-                    "{} - {} ({})",
-                    found.first_address,
-                    found.last_address,
-                    crate::wording::shown(name)
-                ),
-                None => format!("{} - {}", found.first_address, found.last_address),
-            }),
-        ),
-        (
-            "Registered country",
-            registration(|found| listed(found.country.as_deref())),
-        ),
-        ("Region and city", crate::wording::place_text(place)),
-        (
-            "Abuse contact",
-            registration(|found| listed(found.abuse.as_deref())),
-        ),
-        (
-            "Hostname",
-            crate::wording::lookup(&answers.hostname, ToString::to_string, "None"),
-        ),
+    let values = [
+        registration(|found| wording::listed(found.organization())),
+        registration(|found| {
+            wording::address_block(
+                found.first_address,
+                found.last_address,
+                found.name.as_deref(),
+            )
+        }),
+        registration(|found| wording::listed(found.country.as_deref())),
+        wording::place_text(place),
+        registration(|found| wording::listed(found.abuse.as_deref())),
+        wording::lookup(&answers.hostname, ToString::to_string, wording::NO_HOSTNAME),
     ];
-    let body: Vec<String> = lines
+    let body: Vec<String> = wording::DETAILS_LABELS
         .iter()
+        .zip(values)
         .map(|(label, text)| format!("  {label:<LABEL_WIDTH$}  {text}"))
         .collect();
     format!("{address}\n{}\n", body.join("\n"))
-}
-
-fn listed(text: Option<&str>) -> String {
-    text.map_or_else(|| "Not listed".to_owned(), crate::wording::shown)
 }
 
 #[cfg(test)]

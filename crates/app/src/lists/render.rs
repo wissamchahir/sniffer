@@ -2,9 +2,8 @@ use std::fmt::Write as _;
 use std::iter;
 use std::time::SystemTime;
 
-use sniffer_engine::hiding::Target;
 use sniffer_engine::http::HttpsAddress;
-use sniffer_engine::lists::{Age, ListStatus, Lists, Trial};
+use sniffer_engine::lists::{ListStatus, Lists, Trial};
 
 use crate::table;
 use crate::wording;
@@ -20,13 +19,9 @@ pub(super) fn lists(
     text
 }
 
-pub(super) fn unhidden(target: &Target) -> String {
-    format!("The rule for {target} hides no peer from now on.")
-}
-
 fn layout(lists: &Lists, now: SystemTime) -> String {
     let statuses = lists.statuses();
-    let rows = iter::once(["List", "Owner", "Age", "Records", "Last error"].map(str::to_owned))
+    let rows = iter::once(wording::LIST_HEADINGS.map(str::to_owned))
         .chain(
             statuses
                 .iter()
@@ -48,18 +43,19 @@ fn notices(lists: &Lists, trial: Option<&Trial>, asked: Option<&(String, HttpsAd
     }
     match (trial, asked) {
         (Some(trial), _) => {
-            let _ = write!(text, "\n{}\n", tried(trial));
+            let _ = write!(text, "\n{}\n", wording::tried(trial));
         }
         (None, Some((key, from))) => {
-            let _ = write!(
-                text,
-                "\nThe trial of {key} from {} hadn't finished when Sniffer stopped waiting.\n",
-                from.text()
-            );
+            let _ = write!(text, "\n{}\n", wording::unfinished_trial(key, from));
         }
         (None, None) => {}
     }
-    let _ = write!(text, "\nCredits\n\n{}\n", wording::credits());
+    let _ = write!(
+        text,
+        "\n{}\n\n{}\n",
+        wording::CREDITS_HEADING,
+        wording::credits()
+    );
     text
 }
 
@@ -73,22 +69,10 @@ struct ListRow {
 
 impl ListRow {
     fn of(status: &ListStatus, now: SystemTime) -> Self {
-        let age = match status.age {
-            Age::NotDownloadedYet => "Not downloaded yet".to_owned(),
-            Age::BuiltIn => "Built in".to_owned(),
-            Age::Updated(updated) => format!("Updated {}", wording::ago(now, updated)),
-            Age::Unknown => "Downloaded, age unknown".to_owned(),
-        };
-        let stale = if status.is_stale { ", stale" } else { "" };
-        let fetching = if status.is_fetching {
-            ", refreshing"
-        } else {
-            ""
-        };
         Self {
             key: status.key.to_owned(),
             owner: status.owner.to_owned(),
-            age: format!("{age}{stale}{fetching}"),
+            age: wording::list_age(&status.age, status.is_stale, status.is_fetching, now),
             records: status
                 .records
                 .map_or_else(String::new, |records| records.to_string()),
@@ -102,23 +86,6 @@ impl ListRow {
 
     fn cells(self) -> [String; 5] {
         [self.key, self.owner, self.age, self.records, self.error]
-    }
-}
-
-fn tried(trial: &Trial) -> String {
-    match &trial.outcome {
-        Ok(records) => format!(
-            "Tried {} once from {}: it reads as {}, and Sniffer kept nothing from it.",
-            trial.key,
-            trial.from,
-            wording::counted(*records, "record", "records")
-        ),
-        Err(reason) => format!(
-            "Tried {} once from {}: refused, {}; the list in use is unchanged.",
-            trial.key,
-            trial.from,
-            wording::list_failure(reason)
-        ),
     }
 }
 

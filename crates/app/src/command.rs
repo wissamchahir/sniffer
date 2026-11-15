@@ -117,14 +117,14 @@ const GROUPS: &[&[Subcommand]] = &[
 const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "help",
-        usage: "sniffer help",
-        summary: "Lists every command with its usage",
+        usage: wording::HELP_USAGE,
+        summary: wording::HELP_SUMMARY,
         run: help,
     },
     Subcommand {
         name: "about",
-        usage: "sniffer about",
-        summary: "Prints Sniffer's version, its copyright holder and license, and credits the data it reads",
+        usage: wording::ABOUT_USAGE,
+        summary: wording::ABOUT_SUMMARY,
         run: about,
     },
 ];
@@ -146,15 +146,11 @@ impl CommandFailure {
 }
 
 pub(crate) fn unwritable(error: &io::Error) -> CommandFailure {
-    CommandFailure::Unable(format!("Sniffer couldn't write its output: {error}"))
+    CommandFailure::Unable(wording::unwritable(error))
 }
 
 pub(crate) fn unable_to_start(error: &StartError) -> CommandFailure {
-    CommandFailure::Unable(format!(
-        "Sniffer couldn't start its {} thread: {}",
-        error.thread,
-        wording::start_failure(&error.failure)
-    ))
+    CommandFailure::Unable(wording::unable_to_start(error))
 }
 
 pub(crate) fn with_engine<T>(
@@ -226,10 +222,7 @@ pub(crate) fn main(
             Ok(text) => texts.push(text),
             Err(_) => {
                 return write_failure(
-                    &CommandFailure::Unable(format!(
-                        "Sniffer couldn't read argument {}, since it isn't text.",
-                        position + 1
-                    )),
+                    &CommandFailure::Unable(wording::not_text(position + 1)),
                     errors,
                 );
             }
@@ -271,12 +264,10 @@ fn dispatch(
     };
     let command = commands()
         .find(|command| command.name == name)
-        .ok_or_else(|| {
-            CommandFailure::Usage(format!("Unknown command {name}.\n\n{}", listing()))
-        })?;
+        .ok_or_else(|| CommandFailure::Usage(wording::unknown_command(name, &listing())))?;
     (command.run)(rest, output, host).map_err(|failure| match failure {
         CommandFailure::Usage(problem) => {
-            CommandFailure::Usage(format!("{problem}\nUsage: {}", command.usage))
+            CommandFailure::Usage(wording::with_usage(&problem, command.usage))
         }
         CommandFailure::Unable(_) | CommandFailure::Reported => failure,
     })
@@ -293,7 +284,7 @@ fn listing() -> String {
     let lines: Vec<String> = commands()
         .map(|command| format!("  {:width$}  {}", command.usage, command.summary))
         .collect();
-    format!("Commands:\n{}", lines.join("\n"))
+    format!("{}\n{}", wording::COMMANDS_HEADING, lines.join("\n"))
 }
 
 pub(crate) fn positional(arguments: &[String]) -> Option<(&str, &[String])> {
@@ -325,14 +316,14 @@ pub(crate) fn options<'given>(
     let mut rest = arguments.iter().map(String::as_str);
     while let Some(name) = rest.next() {
         if !names.contains(&name) {
-            return Err(CommandFailure::Usage(format!("Unknown option {name}.")));
+            return Err(CommandFailure::Usage(wording::unknown_option(name)));
         }
         let argument = rest
             .next()
             .filter(|argument| !argument.starts_with(FLAG_PREFIX))
-            .ok_or_else(|| CommandFailure::Usage(format!("{name} needs a value.")))?;
+            .ok_or_else(|| CommandFailure::Usage(wording::no_value(name)))?;
         if given.get(name).is_some() {
-            return Err(CommandFailure::Usage(format!("{name} is given twice.")));
+            return Err(CommandFailure::Usage(wording::given_twice(name)));
         }
         given.0.push((name, argument));
     }
@@ -343,14 +334,13 @@ pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, Command
     options
         .get(FOR_FLAG)
         .map(|seconds| {
-            let duration = seconds.parse().map(Duration::from_secs).map_err(|_| {
-                CommandFailure::Usage(format!(
-                    "{FOR_FLAG} takes a whole number of seconds, not {seconds}."
-                ))
-            })?;
+            let duration = seconds
+                .parse()
+                .map(Duration::from_secs)
+                .map_err(|_| CommandFailure::Usage(wording::not_whole_seconds(seconds)))?;
             if Instant::now().checked_add(duration).is_none() {
-                return Err(CommandFailure::Usage(format!(
-                    "{FOR_FLAG} takes a number of seconds Sniffer can wait, not {seconds}."
+                return Err(CommandFailure::Usage(wording::not_waitable_seconds(
+                    seconds,
                 )));
             }
             Ok(duration)
@@ -363,9 +353,8 @@ pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, CommandFailu
 }
 
 pub(crate) fn deadline_at(now: Instant, duration: Duration) -> Result<Instant, CommandFailure> {
-    now.checked_add(duration).ok_or_else(|| {
-        CommandFailure::Usage(format!("{FOR_FLAG} is longer than Sniffer can wait."))
-    })
+    now.checked_add(duration)
+        .ok_or_else(|| CommandFailure::Usage(wording::too_long()))
 }
 
 pub(crate) fn adapter_choice(options: &Options<'_>) -> Option<Choice> {
@@ -387,11 +376,7 @@ fn about(
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     options(arguments, &[])?;
-    let text = format!(
-        "Sniffer {}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n{}",
-        env!("CARGO_PKG_VERSION"),
-        wording::credits()
-    );
+    let text = wording::about(env!("CARGO_PKG_VERSION"), &wording::credits());
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
 

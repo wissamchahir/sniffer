@@ -37,12 +37,12 @@ While `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `pe
 
 `Cache\lists\` holds the list ledger and the list files it names:
 
-| File                 | Holds                                                                 |
-| -------------------- | --------------------------------------------------------------------- |
-| `ledger.tsv`         | Each list's last update, its validators, its retry time and its stamp |
-| `ledger.lock`        | The lock that stops two Sniffers saving the ledger at once            |
-| `<key>`              | A list whose name carries no date                                     |
-| `<key>-<stamp>.mmdb` | A dated database, named with the day or month the ledger records      |
+| File                 | Holds                                                                                               |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| `ledger.tsv`         | Each list's last update, its validators, its retry time, the kind of its last failure and its stamp |
+| `ledger.lock`        | The lock that stops two Sniffers saving the ledger at once                                          |
+| `<key>`              | A list whose name carries no date                                                                   |
+| `<key>-<stamp>.mmdb` | A dated database, named with the day or month the ledger records                                    |
 
 `Cache\lookups\` holds one file per kept answer, named `registration-<address>` or `hostname-<address>`, with an IPv6 address written as 32 hexadecimal digits.
 Its first line is `until <seconds>`, the moment Sniffer stops using the answer, and its second is `kept <seconds>`, when the answer arrived.
@@ -52,6 +52,8 @@ Sniffer writes a cache file whole: it writes a `<name>.<process>-<stage>.partial
 Sniffer reads a cache file only up to the longest its source can write: the RDAP answer's ceiling for a kept answer, the list's own size ceiling for a list file, and every list's ceiling together for the ledger.
 A cache file longer than its limit is reported and left unread, so a file something else made larger cannot stop a start.
 A start removes the `.partial` files a killed run left, unless another Sniffer is still writing one.
+The ledger keeps a failure's kind, a word such as `status` or `unfinished`, never its sentence, so the app words it again after a restart.
+A ledger an older Sniffer wrote kept a sentence there, and reads as a failure of unknown kind, which retries on its saved schedule.
 The ledger and the list files it names are synced to the disk, so a power cut doesn't leave a list file the ledger dates but can't be read.
 An answer kept for a lookup is written whole but not synced, because Sniffer can look it up again.
 A start also removes the kept answers whose `until` has passed.

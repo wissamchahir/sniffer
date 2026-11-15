@@ -24,26 +24,26 @@ use crate::wording;
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "lists",
-        usage: "sniffer lists [--for N] [--try LIST --from ADDRESS]",
-        summary: "Refreshes the lists that are due and prints each one's age, records and last error; --try fetches one list once from another HTTPS address and keeps nothing",
+        usage: wording::LISTS_USAGE,
+        summary: wording::LISTS_SUMMARY,
         run: lists,
     },
     Subcommand {
         name: "type",
-        usage: "sniffer type ADDRESS...",
-        summary: "Prints each IPv4 or IPv6 address's IP type and whose list matched",
+        usage: wording::TYPE_USAGE,
+        summary: wording::TYPE_SUMMARY,
         run: classify,
     },
     Subcommand {
         name: "types",
-        usage: "sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]",
-        summary: "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization or type",
+        usage: wording::TYPES_USAGE,
+        summary: wording::TYPES_SUMMARY,
         run: capture_types,
     },
     Subcommand {
         name: "unhide",
-        usage: "sniffer unhide KIND RULE",
-        summary: "Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it",
+        usage: wording::UNHIDE_USAGE,
+        summary: wording::UNHIDE_SUMMARY,
         run: unhide,
     },
 ];
@@ -58,15 +58,12 @@ fn lists(
     let asked = match (options.get(TRY_FLAG), options.get(FROM_FLAG)) {
         (Some(key), Some(from)) => Some((
             (*key).to_owned(),
-            HttpsAddress::parse_list(from).map_err(|_| {
-                CommandFailure::Usage(format!("{FROM_FLAG} takes an HTTPS address, not {from}."))
-            })?,
+            HttpsAddress::parse_list(from)
+                .map_err(|_| CommandFailure::Usage(wording::not_an_https_source(from)))?,
         )),
         (None, None) => None,
         _ => {
-            return Err(CommandFailure::Usage(format!(
-                "{TRY_FLAG} and {FROM_FLAG} go together."
-            )));
+            return Err(CommandFailure::Usage(wording::try_without_from()));
         }
     };
     let (text, is_failed) = with_engine(host, |sniffer| {
@@ -109,15 +106,13 @@ fn classify(
     let addresses = arguments
         .iter()
         .map(|argument| {
-            argument.parse::<IpAddr>().map_err(|_| {
-                CommandFailure::Usage(format!("{argument} is no IPv4 or IPv6 address."))
-            })
+            argument
+                .parse::<IpAddr>()
+                .map_err(|_| CommandFailure::Usage(wording::not_an_ip_address(argument)))
         })
         .collect::<Result<Vec<_>, _>>()?;
     if addresses.is_empty() {
-        return Err(CommandFailure::Usage(
-            "Give at least one IPv4 or IPv6 address.".to_owned(),
-        ));
+        return Err(CommandFailure::Usage(wording::NO_ADDRESS_GIVEN.to_owned()));
     }
     let text = with_engine(host, |sniffer| {
         waiting::ready(
@@ -177,8 +172,8 @@ fn capture_types(
     let mut names = vec![ADAPTER_FLAG, FOR_FLAG, CONFIRM_FLAG];
     names.extend(RuleKind::ALL.iter().map(|kind| kind.option()));
     let options = options(arguments, &names)?;
-    let longest = seconds(&options)?
-        .ok_or_else(|| CommandFailure::Usage(format!("{FOR_FLAG} is needed, in seconds.")))?;
+    let longest =
+        seconds(&options)?.ok_or_else(|| CommandFailure::Usage(wording::no_duration()))?;
     let approvals = approvals(&options)?;
     let confirmations = confirmations(&options)?;
     let choice = adapter_choice(&options).unwrap_or(Choice::Automatic);
@@ -202,20 +197,15 @@ fn unhide(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let [kind, given] = arguments else {
-        return Err(CommandFailure::Usage(
-            "unhide takes a kind and its rule, as a hidden peer's rule names them.".to_owned(),
-        ));
+        return Err(CommandFailure::Usage(wording::UNHIDE_ARGUMENTS.to_owned()));
     };
-    let kind = RuleKind::named(kind).ok_or_else(|| {
-        CommandFailure::Usage(format!(
-            "{kind} is no kind of rule: address, block, network, organization or type."
-        ))
-    })?;
+    let kind = RuleKind::named(kind)
+        .ok_or_else(|| CommandFailure::Usage(wording::not_a_rule_kind(kind)))?;
     let target = Target::parse(kind, given).ok_or_else(|| {
-        CommandFailure::Usage(format!(
-            "unhide {} takes {}, not {given}.",
+        CommandFailure::Usage(wording::not_an_unhide_rule(
             kind.name(),
-            kind.expects()
+            &kind.expects(),
+            given,
         ))
     })?;
     with_engine(host, |sniffer| {
@@ -223,12 +213,11 @@ fn unhide(
             .iter()
             .find(|rule| rule.target == target)
             .map(|rule| rule.id)
-            .ok_or_else(|| CommandFailure::Unable(format!("No kept hide rule hides {target}.")))?;
+            .ok_or_else(|| CommandFailure::Unable(wording::no_rule_hides(&target)))?;
         sniffer
             .remove_rule(id)
             .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        let text = render::unhidden(&target);
-        writeln!(output, "{text}").map_err(|error| unwritable(&error))
+        writeln!(output, "{}", wording::unhidden(&target)).map_err(|error| unwritable(&error))
     })
 }
 
@@ -248,11 +237,7 @@ fn approvals(options: &Options<'_>) -> Result<Vec<Approval>, CommandFailure> {
         .filter_map(|(name, given)| RuleKind::of_option(name).map(|kind| (kind, given)))
         .map(|(kind, given)| {
             let refused = || {
-                CommandFailure::Usage(format!(
-                    "{} takes {}, not {given}.",
-                    kind.option(),
-                    kind.expects()
-                ))
+                CommandFailure::Usage(wording::not_a_rule(kind.option(), &kind.expects(), given))
             };
             let target = Target::parse(kind, given).ok_or_else(refused)?;
             Ok(Approval {
@@ -277,9 +262,7 @@ fn confirmations<'given>(
 }
 
 fn stray(given: &str) -> CommandFailure {
-    CommandFailure::Usage(format!(
-        "{CONFIRM_FLAG} {given} confirms no rule that warns."
-    ))
+    CommandFailure::Usage(wording::stray_confirmation(given))
 }
 
 fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
@@ -323,20 +306,8 @@ fn hide(
                 .find(|approval| approval.target == target)
                 .map(|approval| approval.named.as_str())
                 .unwrap_or_default();
-            let networks: Vec<String> = networks
-                .iter()
-                .map(|company_network| {
-                    format!(
-                        "{} {}",
-                        company_network.company,
-                        wording::as_number(company_network.network)
-                    )
-                })
-                .collect();
-            Err(CommandFailure::Usage(format!(
-                "{named} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {} to --confirm.",
-                networks.join(", "),
-                target.entry()
+            Err(CommandFailure::Usage(wording::unconfirmed(
+                named, &networks, &target,
             )))
         }
         Err(HideError::Refused(Refusal::Stray(target))) => Err(stray(

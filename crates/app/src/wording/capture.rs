@@ -33,6 +33,10 @@ pub(crate) const NOT_FOLLOWING: &str = "Windows doesn't report address changes, 
 pub(crate) const LISTING_ADAPTERS: &str = "Sniffer is listing the network adapters.";
 pub(crate) const NO_ADAPTER_LISTED: &str = "Npcap lists no adapter.";
 pub(crate) const ADAPTER_HEADINGS: [&str; 4] = ["ID", "Name", "IPv4 addresses", "Automatic"];
+pub(crate) const DEVICES_USAGE: &str = "sniffer devices [--adapter ID]";
+pub(crate) const DEVICES_SUMMARY: &str =
+    "Lists each device on the adapter's network, with its maker and the sources that named it";
+pub(crate) const DEVICE_HEADINGS: [&str; 4] = ["Hardware address", "Address", "Maker", "Seen by"];
 
 const DOWNLOAD: &str = "https://npcap.com/#download";
 

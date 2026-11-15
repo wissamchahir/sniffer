@@ -6,7 +6,8 @@ use sniffer_engine::export;
 use sniffer_engine::sightings::Sightings;
 use sniffer_engine::storage::{sweep_parts, write_atomically};
 
-use crate::command::{CommandFailure, SAVE_FLAG};
+use crate::command::CommandFailure;
+use crate::wording;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Format {
@@ -25,9 +26,7 @@ impl Save {
             Some(extension) if extension.eq_ignore_ascii_case("csv") => Format::Csv,
             Some(extension) if extension.eq_ignore_ascii_case("json") => Format::Json,
             _ => {
-                return Err(CommandFailure::Usage(format!(
-                    "{SAVE_FLAG} takes a .csv or .json file, not {path}."
-                )));
+                return Err(CommandFailure::Usage(wording::not_a_table_file(path)));
             }
         };
         let path = PathBuf::from(path);
@@ -45,10 +44,7 @@ impl Save {
             Format::Json => export::json(sightings, now),
         };
         write_atomically(&self.path, text.as_bytes()).map_err(|error| {
-            CommandFailure::Unable(format!(
-                "Sniffer couldn't save the table to {}: {error}",
-                self.path.display()
-            ))
+            CommandFailure::Unable(wording::table_unsaved(self.path.display(), error))
         })
     }
 }

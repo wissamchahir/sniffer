@@ -41,15 +41,12 @@ pub(crate) fn render(
     if let Some(line) = line {
         lines.push(wording::line(line));
     }
-    lines.extend(sightings.devices.iter().map(|device| match &device.maker {
-        Some(maker) => format!(
-            "Device {}, {}, {}",
-            device.device.address,
-            wording::shown(&maker.value),
-            maker.source
-        ),
-        None => format!("Device {}", device.device.address),
-    }));
+    lines.extend(
+        sightings
+            .devices
+            .iter()
+            .map(|device| wording::device(device.device.address, device.maker.as_ref())),
+    );
     let shown: Vec<&Sighting> = sightings
         .rows
         .iter()
@@ -87,9 +84,10 @@ pub(crate) fn classification_rows(sightings: &Sightings) -> String {
 }
 
 pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
+    let [country, place, network, kind, organization, hostname] = wording::PEER_DETAIL_LABELS;
     [
         detail(
-            "Country",
+            country,
             sighting
                 .country
                 .as_ref()
@@ -97,27 +95,27 @@ pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
             sighting.country_source,
         ),
         detail(
-            "Region and city",
+            place,
             sighting.place.as_ref().map(ToString::to_string),
             sighting.place_source,
         ),
         detail(
-            "Network",
+            network,
             sighting.network.as_ref().map(ToString::to_string),
             sighting.network_source,
         ),
         detail(
-            "IP type",
+            kind,
             Some(sighting.classification.to_string()),
             sighting.classification_source,
         ),
         detail(
-            "Organization",
+            organization,
             sighting.organization.as_deref().map(wording::shown),
             sighting.organization_source,
         ),
         detail(
-            "Hostname",
+            hostname,
             sighting.hostname.as_ref().map(ToString::to_string),
             sighting.hostname_source,
         ),
@@ -133,27 +131,43 @@ fn detail(label: &str, shown: Option<String>, source: Option<Source>) -> Option<
 
 fn header(layout: SightingsLayout) -> Vec<String> {
     let is_watch = layout == SightingsLayout::Watch;
-    let mut header: Vec<String> = vec!["Country".to_owned()];
+    let [
+        country,
+        city,
+        address,
+        network,
+        sent,
+        sent_rate,
+        received,
+        received_rate,
+        last_packet,
+        kind,
+        organization,
+        label,
+        session,
+        stayed,
+    ] = wording::SIGHTINGS_HEADINGS;
+    let mut header = vec![country];
     if is_watch {
-        header.push("City".to_owned());
+        header.push(city);
     }
-    header.extend(["Address", "Network", "Sent"].map(str::to_owned));
+    header.extend([address, network, sent]);
     if is_watch {
-        header.push("Sent rate".to_owned());
+        header.push(sent_rate);
     }
-    header.push("Received".to_owned());
+    header.push(received);
     if is_watch {
-        header.push("Received rate".to_owned());
+        header.push(received_rate);
     }
-    header.push("Last packet".to_owned());
+    header.push(last_packet);
     if is_watch {
-        header.extend(["Type", "Organization", "Label"].map(str::to_owned));
+        header.extend([kind, organization, label]);
     }
-    header.push("Session".to_owned());
+    header.push(session);
     if is_watch {
-        header.push("Stayed".to_owned());
+        header.push(stayed);
     }
-    header
+    header.into_iter().map(str::to_owned).collect()
 }
 
 fn row(
@@ -227,13 +241,12 @@ fn hidden_lines(sightings: &Sightings) -> Vec<String> {
     if hidden.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec![wording::counted(hidden.len(), "hidden", "hidden")];
+    let mut lines = vec![wording::hidden_count(hidden.len())];
     lines.extend(hidden.into_iter().map(|(sighting, rule)| {
-        format!(
-            "{}, hidden by rule {}: {}",
-            classification_row(sighting),
+        wording::hidden_by(
+            &classification_row(sighting),
             rule.id.0,
-            wording::shown(&rule.target.to_string())
+            &wording::shown(&rule.target.to_string()),
         )
     }));
     lines
@@ -243,7 +256,7 @@ fn problems(sightings: &Sightings) -> Vec<String> {
     sightings
         .problems
         .iter()
-        .map(|problem| format!("Storage: {}", wording::storage_problem(problem)))
+        .map(|problem| wording::sighting_storage_problem(&wording::storage_problem(problem)))
         .collect()
 }
 
@@ -270,7 +283,7 @@ fn lookups(sightings: &Sightings) -> Vec<String> {
     if found.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec!["Lookups".to_owned()];
+    let mut lines = vec![wording::LOOKUPS_HEADING.to_owned()];
     lines.extend(found);
     lines
 }
@@ -285,11 +298,11 @@ fn classification_row(sighting: &Sighting) -> String {
 
 fn session_column(sighting: &Sighting, is_measured: bool) -> String {
     if !is_measured {
-        return "Unmeasured".to_owned();
+        return wording::UNMEASURED.to_owned();
     }
     match sighting.session {
         Some(session) => session_text(session.kind, session.state, session.rejoins),
-        None => "New".to_owned(),
+        None => wording::NEW_SESSION.to_owned(),
     }
 }
 
@@ -304,14 +317,7 @@ fn stayed(sighting: &Sighting, is_measured: bool) -> String {
 }
 
 fn session_text(kind: Kind, state: State, rejoins: u32) -> String {
-    let rejoins = match rejoins {
-        0 => String::new(),
-        rejoins => format!(
-            ", {}",
-            wording::counted(u64::from(rejoins), "rejoin", "rejoins")
-        ),
-    };
-    format!("{kind}, {state}{rejoins}")
+    format!("{kind}, {state}{}", wording::rejoins(rejoins))
 }
 
 fn traffic(traffic: Option<Traffic>) -> String {

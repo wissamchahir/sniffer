@@ -16,7 +16,7 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 | No test checks only something trivial                               | A test fails when the behavior a user sees breaks                          |
 | No `unwrap`, `expect`, `panic!` or panicking indexing outside tests | A hostile packet can't crash Sniffer                                       |
 | Windows-only code stays thin, in `windows.rs` files                 | The tests on any system reach everything else through a trait they replace |
-| Every sentence the program shows comes from `crates/app/src/wording/` | A rewording is one change in one place, and `every_sentence_the_program_shows_comes_from_wording` finds a sentence literal anywhere else in the program; it stays ignored while the program still builds some elsewhere |
+| Every sentence the program shows comes from `crates/app/src/wording/` | A rewording is one change in one place, and `every_sentence_the_program_shows_comes_from_wording` finds a sentence literal anywhere else in the program |
 
 ## Tests that stay independent
 

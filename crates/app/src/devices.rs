@@ -15,12 +15,10 @@ use crate::frame::Frame;
 use crate::table;
 use crate::wording::{self, UNKNOWN};
 
-const HEADER: [&str; 4] = ["Hardware address", "Address", "Maker", "Seen by"];
-
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "devices",
-    usage: "sniffer devices [--adapter ID]",
-    summary: "Lists each device on the adapter's network, with its maker and the sources that named it",
+    usage: wording::DEVICES_USAGE,
+    summary: wording::DEVICES_SUMMARY,
     run: devices,
 }];
 
@@ -59,7 +57,13 @@ fn shown_adapter(frame: &Frame) -> Option<sniffer_engine::adapter::CaptureAdapte
 
 fn render(lists: &Lists, neighbourhood: &Neighbourhood) -> String {
     let mut lines = table::lines(
-        std::iter::once(HEADER.iter().map(|title| (*title).to_owned()).collect()).chain(
+        std::iter::once(
+            wording::DEVICE_HEADINGS
+                .iter()
+                .map(|title| (*title).to_owned())
+                .collect(),
+        )
+        .chain(
             neighbourhood
                 .neighbours
                 .iter()

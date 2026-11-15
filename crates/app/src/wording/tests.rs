@@ -226,7 +226,6 @@ fn production_files(folder: &Path, files: &mut Vec<PathBuf>) {
 }
 
 #[test]
-#[ignore = "the program still builds some sentences outside wording"]
 fn every_sentence_the_program_shows_comes_from_wording() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();

@@ -1,11 +1,15 @@
+use std::io;
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::peers::Traffic;
-use sniffer_engine::service::{Cause, StartFailure, Step, Stopped};
+use sniffer_engine::service::{Cause, StartError, StartFailure, Step, Stopped};
 use sniffer_engine::sniffer::{CAPTURE_PATIENCE, Need, StopError, Why};
 use sniffer_engine::text::{self, Counted};
 
+use crate::command::FOR_FLAG;
+
+use super::lists::CREDITS_HEADING;
 use super::storage::storage_problem;
 
 pub(crate) const UNKNOWN: &str = text::UNKNOWN;
@@ -115,6 +119,63 @@ pub(super) fn folder_error(error: &FolderError) -> String {
         FolderError::Unnamed => "Sniffer's cache files have no names".to_owned(),
         FolderError::Windows(reason) => shown(reason.text()),
     }
+}
+
+pub(crate) const HELP_USAGE: &str = "sniffer help";
+pub(crate) const HELP_SUMMARY: &str = "Lists every command with its usage";
+pub(crate) const ABOUT_USAGE: &str = "sniffer about";
+pub(crate) const ABOUT_SUMMARY: &str =
+    "Prints Sniffer's version, its copyright holder and license, and credits the data it reads";
+pub(crate) const COMMANDS_HEADING: &str = "Commands:";
+
+pub(crate) fn about(version: &str, credits: &str) -> String {
+    format!(
+        "Sniffer {version}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\n{CREDITS_HEADING}\n\n{credits}"
+    )
+}
+
+pub(crate) fn unwritable(error: &io::Error) -> String {
+    format!("Sniffer couldn't write its output: {error}")
+}
+
+pub(crate) fn unable_to_start(error: &StartError) -> String {
+    format!(
+        "Sniffer couldn't start its {} thread: {}",
+        error.thread,
+        start_failure(&error.failure)
+    )
+}
+
+pub(crate) fn not_text(position: usize) -> String {
+    format!("Sniffer couldn't read argument {position}, since it isn't text.")
+}
+
+pub(crate) fn unknown_command(given: &str, listing: &str) -> String {
+    format!("Unknown command {given}.\n\n{listing}")
+}
+
+pub(crate) fn with_usage(problem: &str, usage: &str) -> String {
+    format!("{problem}\nUsage: {usage}")
+}
+
+pub(crate) fn no_value(name: &str) -> String {
+    format!("{name} needs a value.")
+}
+
+pub(crate) fn given_twice(name: &str) -> String {
+    format!("{name} is given twice.")
+}
+
+pub(crate) fn not_whole_seconds(seconds: &str) -> String {
+    format!("{FOR_FLAG} takes a whole number of seconds, not {seconds}.")
+}
+
+pub(crate) fn not_waitable_seconds(seconds: &str) -> String {
+    format!("{FOR_FLAG} takes a number of seconds Sniffer can wait, not {seconds}.")
+}
+
+pub(crate) fn too_long() -> String {
+    format!("{FOR_FLAG} is longer than Sniffer can wait.")
 }
 
 #[cfg(test)]

@@ -1,8 +1,41 @@
+use std::fmt::Display;
+use std::net::IpAddr;
+
 use sniffer_engine::http::AddressError;
 use sniffer_engine::location::{AsNumber, Place};
 use sniffer_engine::lookups::{HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending};
 
-use super::general::{UNKNOWN, folder_error};
+use super::general::{UNKNOWN, folder_error, shown};
+
+pub(crate) const DETAILS_USAGE: &str = "sniffer details ADDRESS";
+pub(crate) const DETAILS_SUMMARY: &str =
+    "Looks up one public IP address through RDAP and reverse DNS, and prints its details";
+pub(crate) const DETAILS_ARGUMENTS: &str = "details takes one address.";
+pub(crate) const DETAILS_LABELS: [&str; 6] = [
+    "Organization",
+    "Address block",
+    "Registered country",
+    "Region and city",
+    "Abuse contact",
+    "Hostname",
+];
+pub(crate) const NOT_REGISTERED: &str = "Not registered";
+pub(crate) const NO_HOSTNAME: &str = "None";
+
+pub(crate) fn not_public(address: impl Display) -> String {
+    format!("{address} is not a public IP address.")
+}
+
+pub(crate) fn address_block(first: IpAddr, last: IpAddr, name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!("{first} - {last} ({})", shown(name)),
+        None => format!("{first} - {last}"),
+    }
+}
+
+pub(crate) fn listed(text: Option<&str>) -> String {
+    text.map_or_else(|| "Not listed".to_owned(), shown)
+}
 
 pub(crate) fn as_number(number: AsNumber) -> String {
     number.to_string()

@@ -7,18 +7,19 @@ use std::io::{self, Write};
 use self::analyse::analyse;
 use self::record::record;
 use crate::command::{CommandFailure, Subcommand, positional};
+use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "record",
-        usage: "sniffer record FILE [--adapter ID] [--for N]",
-        summary: "Captures as watch does and saves each packet's time, direction, addresses, ports and size to a new FILE, with each line you type as a note",
+        usage: wording::RECORD_USAGE,
+        summary: wording::RECORD_SUMMARY,
         run: record,
     },
     Subcommand {
         name: "analyse",
-        usage: "sniffer analyse FILE [--save NEW]",
-        summary: "Prints the report of a recording, with the session numbers, and saves those numbers alone to a new file",
+        usage: wording::ANALYSE_USAGE,
+        summary: wording::ANALYSE_SUMMARY,
         run: analyse,
     },
 ];

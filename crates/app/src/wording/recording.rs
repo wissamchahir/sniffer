@@ -1,7 +1,56 @@
-use sniffer_engine::recorder::{RecordingError, RecordingFailure};
-use sniffer_engine::recording::{LONGEST_LINE, ReadError};
+use std::fmt::Display;
+use std::io;
 
-use super::general::{shown, start_failure, still_running, stopped_text};
+use sniffer_engine::recorder::{RecordingError, RecordingFailure};
+use sniffer_engine::recording::{LONGEST_LINE, MARKERS, ReadError};
+
+use super::general::{counted, shown, start_failure, still_running, stopped_text};
+
+pub(crate) const RECORD_USAGE: &str = "sniffer record FILE [--adapter ID] [--for N]";
+pub(crate) const RECORD_SUMMARY: &str = "Captures as watch does and saves each packet's time, direction, addresses, ports and size to a new FILE, with each line you type as a note";
+pub(crate) const ANALYSE_USAGE: &str = "sniffer analyse FILE [--save NEW]";
+pub(crate) const ANALYSE_SUMMARY: &str = "Prints the report of a recording, with the session numbers, and saves those numbers alone to a new file";
+pub(crate) const NO_RECORDING_FILE: &str = "Name a new file to record to.";
+pub(crate) const NO_RECORDING_TO_ANALYSE: &str = "Name the recording to analyse.";
+pub(crate) const DRIVE_CANNOT_HOLD: &str = "this drive cannot hold the save";
+pub(crate) const FILE_EXISTS: &str = "the file already exists";
+
+pub(crate) fn recording_to(path: &str, datagrams: u64, notes: u64, left_behind: u64) -> String {
+    format!(
+        "Recording to {path}: {}, {}{}.\nType a note and press Enter, marking what you do with one of: {}. Type pause or resume and press Enter to pause or resume the capture.\n",
+        counted(datagrams, "packet", "packets"),
+        counted(notes, "note", "notes"),
+        leaving(left_behind),
+        MARKERS.join(", ")
+    )
+}
+
+pub(crate) fn saved(path: &str, datagrams: u64, notes: u64, left_behind: u64) -> String {
+    format!(
+        "\nSaved {} and {} to {path}{}.",
+        counted(datagrams, "packet", "packets"),
+        counted(notes, "note", "notes"),
+        leaving(left_behind)
+    )
+}
+
+fn leaving(left_behind: u64) -> String {
+    match left_behind {
+        0 => String::new(),
+        left_behind => format!(
+            ", leaving {} behind",
+            counted(left_behind, "packet", "packets")
+        ),
+    }
+}
+
+pub(crate) fn unanalysable(path: &str, reason: &dyn Display) -> String {
+    format!("Sniffer couldn't analyse {path}: {reason}")
+}
+
+pub(crate) fn numbers_unsaved(saved: &str, error: &io::Error) -> String {
+    format!("Sniffer couldn't save the numbers to {saved}: {error}")
+}
 
 pub(crate) fn recording_error(error: &RecordingError) -> String {
     match error {

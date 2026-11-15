@@ -23,10 +23,10 @@ pub(super) fn analyse(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (path, rest) = super::first_path(arguments, "Name the recording to analyse.")?;
+    let (path, rest) = super::first_path(arguments, wording::NO_RECORDING_TO_ANALYSE)?;
     let options = options(rest, &[SAVE_FLAG])?;
     let unable = |reason: &dyn std::fmt::Display| {
-        CommandFailure::Unable(format!("Sniffer couldn't analyse {path}: {reason}"))
+        CommandFailure::Unable(wording::unanalysable(path, reason))
     };
     let file = File::open(path).map_err(|error| unable(&error))?;
     let name = Path::new(path)
@@ -41,11 +41,8 @@ pub(super) fn analyse(
     let numbers = facts.section();
     write!(output, "{}\n{numbers}", facts.render()).map_err(|error| unwritable(&error))?;
     if let Some(saved) = options.get(SAVE_FLAG) {
-        save_numbers(saved, &numbers, host).map_err(|error| {
-            CommandFailure::Unable(format!(
-                "Sniffer couldn't save the numbers to {saved}: {error}"
-            ))
-        })?;
+        save_numbers(saved, &numbers, host)
+            .map_err(|error| CommandFailure::Unable(wording::numbers_unsaved(saved, &error)))?;
     }
     Ok(())
 }
@@ -74,9 +71,9 @@ fn save_failure(error: io::Error) -> io::Error {
     let cannot_hold = kind == ErrorKind::Unsupported
         || (cfg!(windows) && error.raw_os_error() == Some(INVALID_FUNCTION));
     if cannot_hold {
-        io::Error::new(ErrorKind::Unsupported, "this drive cannot hold the save")
+        io::Error::new(ErrorKind::Unsupported, wording::DRIVE_CANNOT_HOLD)
     } else if kind == ErrorKind::AlreadyExists {
-        io::Error::new(ErrorKind::AlreadyExists, "the file already exists")
+        io::Error::new(ErrorKind::AlreadyExists, wording::FILE_EXISTS)
     } else {
         error
     }
