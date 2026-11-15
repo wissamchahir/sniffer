@@ -45,7 +45,10 @@ Apple's list is about 12 MB and the Cloudflare geofeed about 6 MB, so both are l
 | Private Internet Access | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json) | Every 30 days           |
 | IVPN                    | [Server list](https://api.ivpn.net/v5/servers.json)                                                                                | Daily, Sniffer's choice |
 | Windscribe              | [Server list](https://assets.windscribe.com/serverlist/desktop/1/1)                                                                | Daily, Sniffer's choice |
+| AirVPN                  | [Server status](https://airvpn.org/api/status/)                                                                                    | Daily, Sniffer's choice |
+| OVPN                    | [Server list](https://www.ovpn.com/v2/api/client/entry), IPv4 only                                                                 | Daily, Sniffer's choice |
 | Google                  | [VPN by Google feed](https://www.gstatic.com/vpn/geofeed)                                                                          | Daily, Sniffer's choice |
+| Google                  | [Google Fi VPN feed](https://www.gstatic.com/fi/bridge/ipgeofeed.txt)                                                              | Daily, Sniffer's choice |
 | ExpressVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/expressvpn.json)                  | Every 30 days           |
 | CyberGhost              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/cyberghost.json)                  | Every 30 days           |
 | Proton                  | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/protonvpn.json)                   | Every 30 days           |
@@ -64,19 +67,21 @@ At 18:22 UTC on 2026-11-15, 3,356 of gluetun's 4,338 PIA addresses were missing 
 
 Sniffer also matches the VPN companies' own networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 
+Google names the Google Fi VPN feed in the remarks of [ARIN's record](https://rdap.arin.net/registry/ip/192.104.160.1) for `GOOGLE-VPN`, 192.104.160.0 to 192.104.161.255, which says its addresses "are in use by Google VPN customers".
+
 ### Hosting
 
-| Owner        | Source                                                                                               | Refreshed                       |
-| ------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------- |
-| AWS          | [Address list](https://ip-ranges.amazonaws.com/ip-ranges.json)                                       | Daily, Sniffer's choice         |
-| Google Cloud | [Address list](https://www.gstatic.com/ipranges/cloud.json)                                          | Daily, Sniffer's choice         |
-| Azure        | [Address list](https://www.microsoft.com/en-us/download/details.aspx?id=56519)                       | Every 7 days                    |
-| Oracle Cloud | [Address list](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json)                       | Every 7 days                    |
-| DigitalOcean | [Address list](https://www.digitalocean.com/geo/google.csv)                                          | Daily, Sniffer's choice         |
-| Linode       | [Address list](https://ipgeo.akamai.com/linode-geofeed.csv)                                          | Daily, Sniffer's choice         |
-| Vultr        | [Address list](https://geofeed.constant.com/)                                                        | Daily, Sniffer's choice         |
-| Cloudflare   | [Address list](https://www.cloudflare.com/ips-v4) and [IPv6 list](https://www.cloudflare.com/ips-v6) | Every 30 days, Sniffer's choice |
-| Fastly       | [Address list](https://api.fastly.com/public-ip-list)                                                | Every 30 days, Sniffer's choice |
+| Owner        | Source                                                                         | Refreshed                       |
+| ------------ | ------------------------------------------------------------------------------ | ------------------------------- |
+| AWS          | [Address list](https://ip-ranges.amazonaws.com/ip-ranges.json)                 | Daily, Sniffer's choice         |
+| Google Cloud | [Address list](https://www.gstatic.com/ipranges/cloud.json)                    | Daily, Sniffer's choice         |
+| Azure        | [Address list](https://www.microsoft.com/en-us/download/details.aspx?id=56519) | Every 7 days                    |
+| Oracle Cloud | [Address list](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json) | Every 7 days                    |
+| DigitalOcean | [Address list](https://www.digitalocean.com/geo/google.csv)                    | Daily, Sniffer's choice         |
+| Linode       | [Address list](https://ipgeo.akamai.com/linode-geofeed.csv)                    | Daily, Sniffer's choice         |
+| Vultr        | [Address list](https://geofeed.constant.com/)                                  | Daily, Sniffer's choice         |
+| Cloudflare   | [Address list](https://api.cloudflare.com/client/v4/ips)                       | Every 30 days, Sniffer's choice |
+| Fastly       | [Address list](https://api.fastly.com/public-ip-list)                          | Every 30 days, Sniffer's choice |
 
 Sniffer also matches the hosting companies' networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 
@@ -90,6 +95,7 @@ Sniffer also matches networks registered to hosting companies, through these lis
 The ipverse file is about 70 MB, so it is one of the lists a capture holds back, and Sniffer keeps only its hosting, ISP and education networks.
 The Azure link is a download page, and Sniffer takes the dated file named in it, which the page says "is updated weekly".
 Oracle's [page on its address ranges](https://docs.oracle.com/en-us/iaas/Content/General/Concepts/addressranges.htm) says "We recommend that you poll the published file at least weekly."
+Cloudflare's address list is the one its [API reference](https://developers.cloudflare.com/api/resources/ips/methods/list/) gives, with its IPv4 and IPv6 ranges in one file.
 
 ### Mobile
 

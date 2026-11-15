@@ -6,6 +6,7 @@ use crate::adapter::CaptureAdapter;
 use crate::datagram::Datagram;
 use crate::message::Message;
 use crate::peers::PEER_LIMIT;
+use crate::source::Sourced;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -131,6 +132,7 @@ pub struct Neighbour {
     pub hardware: [u8; 6],
     pub addresses: Vec<IpAddr>,
     pub seen_by: SeenBy,
+    pub maker: Option<Sourced<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -220,6 +222,7 @@ impl Merged {
                 hardware,
                 addresses: kept,
                 seen_by,
+                maker: None,
             });
         }
     }
@@ -508,6 +511,7 @@ mod tests {
                     is_mobile_hotspot: true,
                     is_captured: true,
                 },
+                maker: None,
             }]
         );
     }
@@ -562,6 +566,7 @@ mod tests {
                     is_mobile_hotspot: true,
                     is_captured: true,
                 },
+                maker: None,
             }]
         );
     }
@@ -588,6 +593,7 @@ mod tests {
                     is_mobile_hotspot: false,
                     is_captured: false,
                 },
+                maker: None,
             }]
         );
     }

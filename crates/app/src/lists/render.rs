@@ -3,24 +3,23 @@ use std::iter;
 use std::time::SystemTime;
 
 use sniffer_engine::http::HttpsAddress;
-use sniffer_engine::lists::{ListStatus, Lists, Trial};
+use sniffer_engine::lists::{ListStatus, Report, Trial};
 
 use crate::table;
 use crate::wording;
 
 pub(super) fn lists(
-    lists: &Lists,
+    report: &Report,
     now: SystemTime,
     trial: Option<&Trial>,
     asked: Option<&(String, HttpsAddress)>,
 ) -> String {
-    let mut text = layout(lists, now);
-    text.push_str(&notices(lists, trial, asked));
+    let mut text = layout(&report.statuses, now);
+    text.push_str(&notices(report, trial, asked));
     text
 }
 
-fn layout(lists: &Lists, now: SystemTime) -> String {
-    let statuses = lists.statuses();
+fn layout(statuses: &[ListStatus], now: SystemTime) -> String {
     let rows = iter::once(wording::LIST_HEADINGS.map(str::to_owned))
         .chain(
             statuses
@@ -36,9 +35,13 @@ fn layout(lists: &Lists, now: SystemTime) -> String {
     text
 }
 
-fn notices(lists: &Lists, trial: Option<&Trial>, asked: Option<&(String, HttpsAddress)>) -> String {
+fn notices(
+    report: &Report,
+    trial: Option<&Trial>,
+    asked: Option<&(String, HttpsAddress)>,
+) -> String {
     let mut text = String::new();
-    if let Some(problem) = lists.problem() {
+    if let Some(problem) = &report.problem {
         let _ = write!(text, "\n{}\n", wording::lists_problem(problem));
     }
     match (trial, asked) {

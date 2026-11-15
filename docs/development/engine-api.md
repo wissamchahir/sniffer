@@ -11,15 +11,16 @@ How the services run is in [architecture.md](architecture.md).
  ─────────────                          ──────────────
  Sniffer::assemble(Parts::windows(), None) ─► one thread per service
  sniffer.wait(..)           ◄─ rings ── any service changed its state
- sniffer.capture(..)        ◄─ one read of the published capture state
- sniffer.start_capture(..)  ─► command, handled in order
+ sniffer.capture()          ◄─ one read of the published capture state
+ sniffer.ready(&[Need::..]) ─► commands, handled in order, and one wait for what they need
  sniffer.sightings(..)      ◄─ every service joined into one row per peer
  watcher.look(&sniffer, ..) ◄─ the watch view, with a revision that moves on change
 ```
 
-- Each service publishes one state value; a window reads one through the Sniffer's method for it, such as `sniffer.capture(..)` or `sniffer.lists(..)`, and never blocks a service.
+- Each service publishes one state value; a window reads what it shows through a Sniffer method that answers it, such as `sniffer.capture()` or `sniffer.lists()`, and never blocks a service.
 - All services ring one doorbell, so a window has one thing to wait on, `sniffer.wait(..)`.
-- Commands are methods such as `sniffer.start_capture(..)`, `sniffer.look_up(..)` and `sniffer.try_list(..)`, queued and handled in order.
+- Commands are intents, such as `sniffer.choose(..)` and `sniffer.pause()`, or needs named to `sniffer.ready(..)`, such as `Need::Started`, `Need::Addresses` and `Need::Tried`, queued and handled in order.
+- No method hands out a service's handle or takes a closure over its state, so a front end learns only the values it shows.
 - Rings in a burst merge into one, so a window wakes once for many changes.
 
 ## Starting and stopping
@@ -72,6 +73,7 @@ The app words each one in `wording::start_failure`, and `word_start_error` above
 ## Waiting for changes
 
 `Sniffer::wait(longest)` returns after any service publishes or after `longest`, whichever comes first.
+`Sniffer::now()` gives the `Moment` on the clock the engine runs on, so a front end's times and deadlines agree with the engine's.
 
 ## Waiting until it's ready to read
 
@@ -85,7 +87,7 @@ The app words each one in `wording::start_failure`, and `word_start_error` above
 | `Notebook`               | The notebook can be read                                                                                                                    |
 | `Lists`                  | The lists are loaded                                                                                                                        |
 | `Refreshed`              | No list download is waiting to start                                                                                                        |
-| `Tried { key, from }`    | One trial fetch of that list from that address has answered, and `Lists::trial()` holds it                                                  |
+| `Tried { key, from }`    | One trial fetch of that list from that address has answered, and `Sniffer::lists().trial` holds it                                          |
 | `Addresses(Vec<IpAddr>)` | Each public address in it has been asked for and is looked up; an address that isn't public is skipped                                      |
 
 `Readiness` is `Ready`; `Stopped(Why)`, where `Why` is `Service(Stopped)`, the service a need waited on and why it stopped, or `Notebook(Problem)`; `Late(Need)`, the first need still unmet at the deadline; or `Interrupted`, when `is_interrupted` said so before every need was met.
@@ -123,32 +125,34 @@ A `Sniffer` holds one wake channel, which can't be shared between threads, so a 
 
 ## The capture service
 
-`Sniffer::capture(read)` is one read of the capture service's state, `capturing::Capturing`.
+`Sniffer::capture()` answers `capturing::Snapshot`, the capture's values a frame shows, from one read of the capture service's state.
 
 ### Reading its state
 
 ```rust
-sniffer.capture(|capturing| {
-    let snapshot = capturing.snapshot();        // Snapshot: the values below that a frame shows, in one read
-    let npcap = capturing.npcap();              // None until checked, then Ok(Npcap) or Err(NpcapProblem)
-    let state = capturing.state();              // &CaptureState
-    let adapters = capturing.adapters();        // &[Adapter], every adapter Npcap can capture on
-    let automatic = capturing.automatic();      // Option<CaptureAdapter>, Automatic's pick
-    let choice = capturing.choice();            // &Choice, Automatic or Chosen(AdapterId)
-    let source = capturing.source();            // Source: what the capture would use now, and why
-    let can_start = capturing.can_start();      // whether a start would open a run now
-    let is_settled = capturing.is_settled();    // whether Npcap and the adapters are known
-    let is_following = capturing.is_following_adapters();
-    let peers = capturing.peers();              // &Peers, everyone seen in this session
-    let device_choice = capturing.device_choice();       // DeviceChoice, AllDevices or Device([u8; 6])
-    let other_devices = capturing.other_devices();       // packets from other devices left out
-    let can_tell = capturing.can_tell_devices_apart();   // false once a chosen capture saw no hardware address
-});
+let capture = sniffer.capture();
+let npcap = capture.npcap;                      // None until checked, then Ok(Npcap) or Err(NpcapProblem)
+let state = capture.state;                      // CaptureState
+let choice = capture.choice;                    // Choice, Automatic or Chosen(AdapterId)
+let source = capture.source;                    // Source: what the capture would use now, and why
+let can_start = capture.can_start();            // whether a start would open a run now
+let peers = capture.peer_count;                 // everyone seen in this session; sniffer.sightings() lists them
+let device_choice = capture.device_choice;      // DeviceChoice, AllDevices or Device([u8; 6])
+let other_devices = capture.other_devices;      // packets from other devices left out
+let can_tell = capture.can_tell_devices_apart;  // false once a chosen capture saw no hardware address
+
+let adapters = sniffer.adapters();
+let listed = adapters.listed;                   // Vec<Adapter>, every adapter Npcap can capture on
+let automatic = adapters.automatic;             // Option<CaptureAdapter>, Automatic's pick
+
+let handled = sniffer.handled();                // Handled: kept, before_console_sent, left_out
+let counted = handled.total();                  // every datagram the peer table counted
 ```
 
-`Capturing::snapshot()` gathers the frame's values from one read, so the frame never copies the capture state through the getters.
 `Snapshot::is_npcap_ready()` says Npcap was found fit to capture.
-`Snapshot::has_ended()`, and `Capturing::has_ended()` from the same rule, says the capture is over for good: it stopped and it failed, Npcap isn't ready, or no adapter is left to capture on, so a watch ends rather than waits.
+`Snapshot::has_ended()` says the capture is over for good: it stopped and it failed, Npcap isn't ready, or no adapter is left to capture on, so a watch ends rather than waits.
+`Snapshot::can_start()` says a start would open a run now, and `Snapshot::start_refusal` says why it wouldn't.
+`Sniffer::handled()` is a light read with no copy of the capture state, for a caller that polls the count, such as the benchmark.
 
 | Type                      | Values                                                                                                                                                                                                                                                                                  |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -156,7 +160,9 @@ sniffer.capture(|capturing| {
 | `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                                     |
 | `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run, reason: PauseReason }`; `Failed { run, reason }`                                                                                                                      |
 | `capturing::PauseReason`  | `Adapter`, the adapter went away, or `You`, you typed pause                                                                                                                                                                                                                             |
-| `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `offer`, `state`, `peer_count`, `device_choice`, `other_devices`, `can_tell_devices_apart`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6` and `unread_teredo`, the frame's values from one read |
+| `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `address_watch_failure`, `offer`, `state`, `peer_count`, `device_choice`, `other_devices`, `can_tell_devices_apart`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6`, `unread_teredo`, `choice` and `start_refusal`, the frame's values from one read |
+| `capturing::Adapters`     | `listed: Vec<Adapter>`, `automatic: Option<CaptureAdapter>`                                                                                                                                                                                                                             |
+| `capturing::Handled`      | `kept`, the packets the peer table kept; `before_console_sent`; `left_out`; `total()` adds them                                                                                                                                                                                       |
 | `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                                          |
 | `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                                         |
 | `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(ListFailure)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read                  |
@@ -173,7 +179,7 @@ A console capture waits for an adapter that shares the same way, a chosen one fo
 Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.
 While paused, the capture run is closed, so no packet is read or counted, and a packet during the pause is never seen later.
 The session model stops its clock on `Paused` and starts it again on `Resumed`, so the time a capture is paused never makes a peer quiet or left, and a rejoin still needs a packet heard after the peer's last one.
-`Capturing::offer()` names a console adapter that appeared while the capture runs on this PC.
+`Snapshot::offer` names a console adapter that appeared while the capture runs on this PC.
 
 ### Adapters
 
@@ -187,13 +193,13 @@ The session model stops its clock on `Paused` and starts it again on `Resumed`, 
 | `adapter::AdapterId`        | the adapter's Windows ID, the GUID in its Npcap name, shown with `Display`; `AdapterId::of(name)` puts it in capitals and drops the `\Device\NPF_` prefix |
 | `adapter::Choice`           | `Automatic` (the default), `Chosen(AdapterId)`                                                                                                            |
 
-A dropdown lists `adapters()` and marks `automatic()`; choosing one calls `sniffer.choose(choice)`.
+A dropdown lists `sniffer.adapters().listed` and marks `automatic`; choosing one calls `sniffer.choose(choice)`.
 
 ### Commands
 
 | Method                                                     | What it does                                                                                                                                                                                       |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Sniffer::ready(&[Need::Started(choice)], ..)`              | Sets the choice when one is given, and starts capturing on the chosen adapter with an empty peer list; `Capturing::start_refusal()` says why a start was refused |
+| `Sniffer::ready(&[Need::Started(choice)], ..)`              | Sets the choice when one is given, and starts capturing on the chosen adapter with an empty peer list; `Snapshot::start_refusal` says why a start was refused |
 | `Sniffer::choose(Choice)`                                  | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                                                     |
 | `Sniffer::choose_device(DeviceChoice)`                     | Sets which device's datagrams count, for the packets after it, without clearing the table                                                                                                          |
 | `Sniffer::device_choice()`                                 | The device saved in `Sniffer.sqlite`, which `assemble` copies into the capture                                                                                                                     |
@@ -216,7 +222,7 @@ A stop while paused closes the paused run, so the feed sends `Closed`.
 `capture::NpcapError` is `Said(Message)`, libpcap's own words, or a failure libpcap left without words: `NoText`, `NulInText`, `TimedOut`, `NoMorePackets`, `NoHeader`, `NoData` or `NoExport(name)`; the app words it in `wording::capture_failure`.
 `capture::Unopened` is `NotLoaded`, before Npcap is loaded, or `Thread(Message)`, the capture thread Windows couldn't start.
 The app writes every sentence for these, so the engine reports a kind and never the words a person reads.
-`Capturing::start_refusal()` answers the reason a start would give now, and `Capturing::is_settled()` says the Npcap check and the adapter list have finished.
+`Snapshot::start_refusal` answers the reason a start would give now, and `Sniffer::ready(&[Need::Settled(choice)], ..)` waits until the Npcap check and the adapter list have finished.
 
 ```rust
 use sniffer_engine::adapter::{AdapterId, Choice};
@@ -225,7 +231,7 @@ use sniffer_engine::sniffer::{Need, Readiness};
 
 let choice = Choice::Chosen(AdapterId::of(&adapter.name));
 let run = match sniffer.ready(&[Need::Started(Some(choice))], None, &|| false) {
-    Readiness::Ready => sniffer.capture(|capturing| capturing.state().live_run().cloned()),
+    Readiness::Ready => sniffer.capture().state.live_run().cloned(),
     Readiness::Stopped(_) | Readiness::Late(_) | Readiness::Interrupted => None,
 };
 
@@ -242,8 +248,8 @@ let resumed = matches!(sniffer.resume(), Waited::Ready(ResumeAnswer::Resumed(_))
 `Display` writes `all` or the address in capitals with colons, such as `A4:FC:77:01:02:03`.
 
 With a device chosen, a datagram is kept only when `Datagram.local_hardware` equals it, in either direction.
-A datagram with `local_hardware` `None` is left out, and `Capturing::can_tell_devices_apart()` turns false, so the frame can say the adapter can't tell devices apart.
-`Capturing::other_devices()` counts the datagrams from every other device, and none of them reaches the feed or the table.
+A datagram with `local_hardware` `None` is left out, and `Snapshot::can_tell_devices_apart` turns false, so the frame can say the adapter can't tell devices apart.
+`Snapshot::other_devices` counts the datagrams from every other device, and none of them reaches the feed or the table.
 A new choice applies to the packets after it and never clears the table, and a new run resets `other_devices` and `can_tell_devices_apart` with the table.
 
 ### The feed
@@ -252,7 +258,7 @@ A new choice applies to the packets after it and never clears the table, and a n
 A `Closing` holds the run's number and the last kernel statistics it reported, so a pause or a close keeps the last second's counts.
 A run that is created and fails to open is announced as started and then closed, so a recording of a failed start still names its run.
 Each change to the capture names the transitions it made, and the feed sends exactly those, so a run that fails while its adapter moves is announced as paused and then resumed, whether the listing that finds the adapter comes with the failure or after it.
-`Sniffer::record` is the front end's way onto the feed; the recorder subscribes once, before `start_capture`, so it always hears the run's `Started`.
+`Sniffer::record` is the front end's way onto the feed; the recorder subscribes once, before `Need::Started` starts the capture, so it always hears the run's `Started`.
 
 Packets from addresses before the console sent to them, with their distinct addresses, and packets left out of a full table never reach the feed.
 The kernel's statistics reach it once more with the run's last counts, on a pause or a close.
@@ -284,9 +290,12 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | `datagram::Direction`      | `Sent`, `Received`                                                                                                                                                                                                                                                                                             |
 
 ```rust
-let rows: Vec<_> = sniffer.capture(|capturing| {
-    capturing.peers().iter().map(|peer| (peer.address, peer.received.packets, peer.last_packet)).collect()
-});
+let rows: Vec<_> = sniffer
+    .sightings()
+    .rows
+    .into_iter()
+    .filter_map(|row| row.traffic.map(|traffic| (row.address, traffic.received.packets, traffic.last_packet)))
+    .collect();
 ```
 
 A rate counts the packets whose `Datagram.time` falls in one whole second, never the time Sniffer handled them.
@@ -369,7 +378,7 @@ A device's line is not a peer row.
 
 ## Local devices
 
-`devices::Devices`, from `Capturing::devices()`, keeps the device that sent each packet a capture kept, by its hardware address, in the order it first sent.
+`devices::Devices`, which the capture service holds and `sniffer.sightings().devices` lists, keeps the device that sent each packet a capture kept, by its hardware address, in the order it first sent.
 `Devices::count()` is how many it keeps, and a snapshot shares the devices, so a packet from a known device copies nothing.
 `sniffer.neighbours(&adapter)` adds what Windows already knows without capturing: the neighbour table rows of that adapter's interface, and the Mobile Hotspot clients while a hotspot runs.
 It merges the three sources by hardware address, keeps every address a source named without duplicates, and says which sources named each device.
@@ -379,14 +388,14 @@ It works while no capture runs, since the capture service lists the adapters and
 ```rust
 use sniffer_engine::capturing::Source;
 
-let adapter = sniffer.capture(|capturing| match capturing.source() {
+let adapter = match sniffer.capture().source {
     Source::Found(adapter) => Some(adapter),
     Source::Unchecked | Source::Absent(_) | Source::Unlisted(_) => None,
-});
+};
 if let Some(adapter) = adapter {
     let neighbourhood = sniffer.neighbours(&adapter);
     for neighbour in &neighbourhood.neighbours {
-        // neighbour.hardware, neighbour.addresses and neighbour.seen_by
+        // neighbour.hardware, neighbour.addresses, neighbour.seen_by and neighbour.maker
     }
     for problem in &neighbourhood.problems {
         // problem is Table(Message) or Hotspot(Message), and the app words it
@@ -396,7 +405,7 @@ if let Some(adapter) = adapter {
 
 | Type                        | Fields                                                                                                                                        |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `devices::Neighbour`        | `hardware: [u8; 6]`, `addresses: Vec<IpAddr>`, `seen_by: SeenBy`                                                                              |
+| `devices::Neighbour`        | `hardware: [u8; 6]`, `addresses: Vec<IpAddr>`, `seen_by: SeenBy`, `maker: Option<Sourced<String>>`, from the IEEE list                        |
 | `devices::SeenBy`           | `is_neighbour_table`, `is_mobile_hotspot`, `is_captured`; the app words them in `wording::seen_by`, in a fixed order |
 | `devices::Neighbourhood`    | `neighbours: Vec<Neighbour>`, `problems: Vec<NeighbourProblem>`                                                                               |
 | `devices::NeighbourProblem` | `Table(Message)`, the neighbour table could not be read; `Hotspot(Message)`, the client list could not be read                                |
@@ -415,7 +424,7 @@ A hardware address whose multicast bit is set, the broadcast address, the all-ze
 
 `location::Locations` owns the countries, networks and cities databases and the IANA special blocks.
 `Locations::built_in()` reads the ip-location-db and IANA data built into the .exe, no network involved.
-A published `lists::Lists` answers from the `Locations` built from the lists it holds, so one snapshot gives one answer.
+`Sniffer::locations()` answers the `Locations` built from the lists the lists service holds, so one snapshot gives one answer.
 `location::Locations::locate(impl Into<IpAddr>) -> Location` reads that snapshot, `Locations::place` reads its city database and answers only when the city's country is the one its countries database gives, and `Locations::is_public` reads its special blocks, for either family.
 
 | Type                    | Fields                                                            |
@@ -427,13 +436,14 @@ A published `lists::Lists` answers from the `Locations` built from the lists it 
 | `location::Place`       | `region: Option<String>`, `city: Option<String>`                  |
 
 ```rust
-let location = sniffer.lists(|lists| lists.locations().locate(peer.address));
+let locations = sniffer.locations();
+let location = locations.locate(peer.address);
 let country = location.country.map(|country| country.code).unwrap_or_default();
-let is_public = sniffer.lists(|lists| lists.is_public(peer.address));
+let is_public = locations.is_public(peer.address);
 ```
 
 `special::is_public(impl Into<IpAddr>)` says whether an address is a public one, from the built-in IANA special-purpose registries, one per family.
-It never changes with a list refresh; a `Lists` snapshot's `is_public` reads the special list that snapshot holds.
+It never changes with a list refresh; a `Locations` snapshot's `is_public` reads the special list that snapshot holds.
 
 ## Where a value came from
 
@@ -449,22 +459,19 @@ The app words a source in `wording::source`, and `source::Sourced<T>` pairs a `v
 | `source::Sourced`  | `value: T`, `source: Source`                                                                                  |
 | `details::Located` | `country: Option<Sourced<Country>>`, `place: Option<Sourced<Place>>`, `network: Option<Sourced<NetworkName>>` |
 
-`Lists::located(address)` reads one place, country and network with their sources, and `Lists::located_in(&locations, address)` does the same from one `Locations` snapshot.
-`Lists::sourced_maker(hardware)` gives a device's maker with the IEEE list's source, and `Lookups::sourced_answers(address)` gives `registration` and `hostname` as `Lookup<Sourced<...>>`.
+`Sniffer::sightings_of(&addresses)` reads each address's place, country, network, organization and hostname, each beside its `Source`, from one read of each service, as [One read of a peer](#one-read-of-a-peer) says.
+A device's maker comes with the IEEE list's source, in `Sighting`'s devices and `Neighbour::maker`.
 A value no list or lookup matched is `None`, so it has no source.
 
 ```rust
 use sniffer_engine::source::Source;
 
-let listed = sniffer.lists(|lists| lists.located(address));
-if let Some(country) = listed.country {
-    let text = format!("{} {}", country.value.code, country.source);   // US from ip-location-db user-country, 2026-11-09
-}
-let answered = sniffer.lookups(|lookups| lookups.sourced_answers(address));
-if let Some(answers) = answered
-    && let sniffer_engine::lookups::Lookup::Found(registration) = answers.registration
-{
-    let source: Source = registration.source;
+let sightings = sniffer.sightings_of(&[address]);
+if let Some(row) = sightings.rows.first() {
+    if let (Some(country), Some(source)) = (&row.country, row.country_source) {
+        let text = format!("{} {}", country.code, source);   // US from ip-location-db user-country, 2026-11-09
+    }
+    let organization_source: Option<Source> = row.organization_source;
 }
 ```
 
@@ -476,14 +483,14 @@ Only `Down` shows a waiting lookup as `Offline`; `Unsure` shows it as pending.
 
 ## Your line
 
-`Sniffer::line(read)` is one read of the line service's state, `line::LineState`.
+`Sniffer::line()` answers `line::LineState`, one read of the line service's state.
 The service sends one ICMP echo a second to the saved target while a capture runs, and never to a peer, a player or any address from the peer table.
 It starts with the other services, and sends nothing until the capture feed says a run started or resumed.
 
 ```rust
 use sniffer_engine::line::LineState;
 
-let line = sniffer.line(Clone::clone);
+let line = sniffer.line();
 let delay = line.delay.map(|delay| delay.last);   // None until the first answer
 let target = sniffer.line_target();               // IpAddr, 1.1.1.1 by default
 ```
@@ -622,19 +629,17 @@ A `History.sqlite` that a development build left at layout 6 or 7 without the ga
 
 The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, which is the largest value Session-Sniffer's setting for disconnected players takes, and 20,709,904 bytes measured at that size.
 
-| Call                                       | Meaning                                                                                                       |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `Capturing::packets_before_console_sent()` | packets from addresses before the console sent to them, with the distinct addresses, counted but never listed |
-| `Capturing::left_out()`                    | packets to new addresses left out once the table is full                                                      |
-| `Capturing::unread_ipv6()`                 | IPv6 UDP packets the reader can't name as a peer, counted but never listed                                    |
-| `Capturing::unread_teredo()`               | UDP 3544 packets whose peer the reader can't read, counted but never listed                                   |
+| `Snapshot` field                                                 | Meaning                                                                                                       |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `packets_before_console_sent`, `addresses_before_console_sent`   | packets from addresses before the console sent to them, with the distinct addresses, counted but never listed |
+| `left_out`                                                       | packets to new addresses left out once the table is full                                                      |
+| `unread_ipv6`                                                    | IPv6 UDP packets the reader can't name as a peer, counted but never listed                                    |
+| `unread_teredo`                                                  | UDP 3544 packets whose peer the reader can't read, counted but never listed                                   |
 
 ```rust
-let (packets, addresses) = sniffer.capture(|capturing| {
-    let before = capturing.packets_before_console_sent();
-    (before.packets(), before.addresses())
-});
-let left_out = sniffer.capture(Capturing::left_out);
+let capture = sniffer.capture();
+let (packets, addresses) = (capture.packets_before_console_sent, capture.addresses_before_console_sent);
+let left_out = capture.left_out;
 ```
 
 ## Recording a session
@@ -648,6 +653,7 @@ It publishes that state on the statistics tick, on a note, on a failure, when a 
 `Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
 `Recording::note(text)` takes one note a front end read itself, as `Note::new` folds it, and says whether the recorder took it: an empty line or a finished recording takes none.
 A read error ends the notes and publishes `Read(Message)`, whose message is the reader's own text.
+`Sniffer::left_behind()` counts the letters the capture service left behind when its queue was full, and a front end adds it to `Recording::left_behind()` to say how many packets a recording missed.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
 `RecordingError` is `Create { path, reason: Message }`, `Start(StartError)`, `Stopped(Stopped)`, `StillRunning(thread)` or `Failed(RecordingFailure)`.
 `Failed` carries why the recorder could not write the file or read a note, `Stopped` says the recorder thread panicked, and `StillRunning` names the thread that didn't end within its 30-second deadline, so a recording that failed is never reported saved.
@@ -723,8 +729,9 @@ These two are the only calls that ever send a peer's address anywhere.
 ```rust
 use sniffer_engine::lookups::{Lookup, ResolvedHostname};
 
-let answers = sniffer.lookups(|lookups| lookups.answers(address));   // Option<Answers>
-if let Some(answers) = answers {
+let answered = sniffer.answers(address);   // Option<Answered>: answers, place and the lookups problem
+if let Some(answered) = answered {
+    let answers = answered.answers;
     if let Lookup::Found(registration) = &answers.registration {
         // registration.organization, registration.first_address, registration.last_address,
         // registration.name,
@@ -738,6 +745,7 @@ if let Some(answers) = answers {
 
 | Type                        | Values                                                                                                                                                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sniffer::Answered`         | `answers: Answers`; `place: Option<Place>`, from the lists; `problem: Option<LookupProblem>`                                                                             |
 | `lookups::Answers`          | `registration: Lookup<Registration>`, `hostname: Lookup<ResolvedHostname>`                                                                                               |
 | `lookups::SourcedAnswers`   | `registration: Lookup<Sourced<Registration>>`, `hostname: Lookup<Sourced<ResolvedHostname>>`, each with the date it was kept                                             |
 | `lookups::Lookup<T>`        | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)`                             |
@@ -748,22 +756,22 @@ if let Some(answers) = answers {
 | `lookups::Registration`     | `first_address`, `last_address`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`                 |
 | `lookups::ResolvedHostname` | `Verified(String)`, `Unverified(String)`                                                                                                                                 |
 
-`Need::Addresses(addresses)` asks for peers the capture hasn't fed, such as one picked from history, and waits until each public one is looked up; after it, `Lookups::answers(address)` is `None` only for an address that isn't public.
+`Need::Addresses(addresses)` asks for peers the capture hasn't fed, such as one picked from history, and waits until each public one is looked up; after it, `Sniffer::answers(address)` is `None` only for an address that isn't public.
 `Answers::is_settled()` says neither the registration nor the hostname is still queued or in flight.
-`Lookups::problem()` is a `LookupProblem`, the kind of why Sniffer can't keep its lookup answers, such as a cache folder it couldn't use; the app words it in `wording::lookup_problem`.
+`Answered::problem` is a `LookupProblem`, the kind of why Sniffer can't keep its lookup answers, such as a cache folder it couldn't use; the app words it in `wording::lookup_problem`.
 
 ## IP types and lists
 
-`Sniffer::lists(read)` is one read of the lists service's state, `lists::Lists`.
+`Sniffer::lists()` answers `lists::Report`, the lists screen's values from one read of the lists service's state: `statuses`, `problem` and `trial`.
 It loads the built-in data at once, then downloads and refreshes every list in [ip-data.md](../reference/ip-data.md), on its own schedule; a list that fails keeps its last good copy.
 `Need::Lists` and `Need::Refreshed` wait for it.
 
 ```rust
 use sniffer_engine::lists::ip_types::{Classification, IpType, Matched};
 
-let answered = sniffer.lookups(|lookups| lookups.answered(addresses.iter().copied()));         // lookups::AnswerSet, the RDAP and DNS answers so far
-let observed = sniffer.lists(|lists| lists.observe(address, &answered));
-let classification = observed.classification;
+let sightings = sniffer.sightings_of(&[address]);                  // the lists and the RDAP and DNS answers so far, in one read each
+let Some(row) = sightings.rows.first() else { return };
+let classification = &row.classification;
 let typing = classification.typing();
 // typing.ip_type: IpType, typing.matched: Matched, typing.is_stale: bool
 let is_final = matches!(classification, Classification::Known(_));                   // Provisional while lookups wait
@@ -776,20 +784,20 @@ let is_final = matches!(classification, Classification::Known(_));              
 | `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                 |
 | `ip_types::LookupAnswers`  | the trait `classify_on` reads RDAP and reverse DNS answers through: `hostname(address)` and `registered(address)`                           |
 
-`Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error: Option<Failure>, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
-`Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` gives a `ListsProblem`: `Unwatched`, `Folder(FolderError)`, `Ledger(LedgerProblem)`, `Unreadable(Failure)` or `Many`, which the app words in `wording::lists_problem`.
+`Report::statuses` holds each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error: Option<Failure>, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
+`Need::Lists` waits until the built-in data is in, `Need::Refreshed` until no download is waiting to start, and `Report::problem` holds a `ListsProblem`: `Unwatched`, `Folder(FolderError)`, `Ledger(LedgerProblem)`, `Unreadable(Failure)` or `Many`, which the app words in `wording::lists_problem`.
 `LedgerProblem` is `Read(UnreadLedger)`, `Save(Message)`, `Unreadable(UnreadLedger)`, a save refused because the read failed, or `Held`; `UnreadLedger` is `File(Message)`, `UnknownVersion(N)` or `NoVersion`.
 `folders::FolderError` is `Unnamed`, a cache file with no name, or `Windows(Message)`, Windows' own words for a folder it couldn't name.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
-`Need::Tried { key, from }` fetches one list once from another address, and `Lists::trial()` gives the last outcome.
+`Need::Tried { key, from }` fetches one list once from another address, and `Report::trial` holds the last outcome.
 `Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::lists::parse_error`.
 `ParseError::NotJson { offset }` and `TooDeep { offset, deepest }` name where a JSON list stops being readable, and `NotText(Message)` carries the decoder's own words.
 `ParseError::GeoIp` carries a `location::GeoIpError`: `Unreadable(Message)`, `Loops`, a search tree that loops, `BuiltInUnreadable` or `WrongDatabase { found, expected }`, which the app words beside the rest of `ParseError`.
 `Failure::kind()` gives its `FailureKind`, which the ledger keeps, and a failure read back from the ledger is `Failure::Recorded(FailureKind)`, with `FailureKind::Unknown` for a ledger an older Sniffer wrote; the app words a kind in `wording::list_failure` too.
 `Failure::Saved { list, reason }` is a kept list that can't be read back, and its `SavedFailure` is `File(Message)`, `Unparsed(ParseError)` or `Empty`.
 `Failure::Fetch(FetchError)` is a download that failed: `Stack`, `LeftHttps`, `Interrupted` and `Unsaved` carry Windows' or the server's own words as a `Message`, `Unreachable` carries an `http::Unreached`, Windows' words or `NoStatusCode` or `NoNetwork`, and `Short { promised, sent }` is a body whose length isn't the one its `Content-Length` promised.
-`Lists::place(address)` gives a city from an operator geofeed or a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Lists::located` and `Lists::sourced_maker` give those values with their sources.
-`Datagram::hardware` carries the Ethernet source, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
+A `Sighting`'s place is a city from an operator geofeed or a region and city from DB-IP City Lite, `Answered::place` gives the same for one address, and a device's maker comes from the IEEE list.
+`Datagram::hardware` carries the Ethernet source, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, which `sniffer.sightings().devices` lists, keeps the devices that send.
 `Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.
 
 `lookups::AnswerSet` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.

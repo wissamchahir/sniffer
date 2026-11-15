@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 
-use crate::adapter::{CaptureAdapter, Origin};
+use crate::adapter::{CaptureAdapter, Choice, Origin};
 use crate::block::AddressBlock;
 use crate::capture::NpcapError;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
@@ -10,7 +10,7 @@ use crate::peers::{Admission, PEER_LIMIT};
 use crate::watching::DeviceChoice;
 
 use super::{
-    CaptureState, Closing, PauseAnswer, PauseReason, ResumeAnswer, Run, RunNumber, Source,
+    CaptureState, Closing, Handled, PauseAnswer, PauseReason, ResumeAnswer, Run, RunNumber, Source,
     Transition,
 };
 use crate::capturing::fixture::{
@@ -143,6 +143,23 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
     assert_eq!(snapshot.left_out, 1);
     assert_eq!(snapshot.unread_ipv6, 1);
     assert_eq!(snapshot.unread_teredo, 1);
+    assert_eq!(snapshot.choice, Choice::Automatic);
+    assert_eq!(snapshot.start_refusal, None);
+    assert_eq!(
+        capturing.handled(),
+        Handled {
+            kept: 1,
+            before_console_sent: 1,
+            left_out: 1,
+        }
+    );
+    assert_eq!(capturing.handled().total(), 3);
+    let adapters = capturing.listed_adapters();
+    assert_eq!(adapters.listed, computer_adapters(HOME, SHARED, IDLE));
+    assert_eq!(
+        adapters.automatic.map(|automatic| automatic.name),
+        Some(HOTSPOT.to_owned())
+    );
 }
 
 #[test]
@@ -1356,7 +1373,6 @@ fn has_ended_once_it_stopped_with_a_failure_or_with_no_adapter_left_to_capture()
         ("failed", failed(), true),
     ];
     for (case, capturing, has_ended) in cases {
-        assert_eq!(capturing.has_ended(), has_ended, "{case}");
         assert_eq!(capturing.snapshot().has_ended(), has_ended, "{case}");
     }
 }

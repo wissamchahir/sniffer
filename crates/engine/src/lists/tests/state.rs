@@ -387,7 +387,8 @@ fn a_second_sniffer_downloads_a_list_once_not_at_each_start() {
     assert!(
         newest
             .iter()
-            .all(|(address, _)| !address.contains("ips-v4") && !address.contains("origin-asn")),
+            .all(|(address, _)| !address.contains("client/v4/ips")
+                && !address.contains("origin-asn")),
         "downloaded again what the second Sniffer already downloaded: {newest:?}"
     );
     let names = shelf_files(&computer);
@@ -452,7 +453,7 @@ fn takes_the_ledger_and_downloads_once_the_holder_closes() {
         computer
             .asked()
             .iter()
-            .any(|(address, _)| address.contains("ips-v4")),
+            .any(|(address, _)| address.contains("client/v4/ips")),
         "{:?}",
         computer.asked()
     );

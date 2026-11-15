@@ -112,6 +112,8 @@ mod tests {
             left_out: 0,
             unread_ipv6: 0,
             unread_teredo: 0,
+            choice: sniffer_engine::adapter::Choice::Automatic,
+            start_refusal: None,
         }
     }
 

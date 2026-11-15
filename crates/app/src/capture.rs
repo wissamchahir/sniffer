@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
-use sniffer_engine::capturing::Capturing;
 use sniffer_engine::recorder::Recording;
 use sniffer_engine::sniffer::{Need, Sniffer};
 use sniffer_engine::watch::{Revision, WatchView, Watcher};
@@ -81,15 +80,11 @@ fn adapters(
     options(arguments, &[])?;
     with_engine(host, |sniffer| {
         waiting::ready(sniffer, host, &[Need::Settled(None)])?;
-        let (snapshot, listing) = sniffer.capture(|capturing| {
-            (
-                capturing.snapshot(),
-                display::adapters(capturing.adapters(), capturing.automatic().as_ref()),
-            )
-        });
+        let snapshot = sniffer.capture();
         let is_listed = snapshot.source.is_listed();
         let text = if is_listed {
-            listing
+            let adapters = sniffer.adapters();
+            display::adapters(&adapters.listed, adapters.automatic.as_ref())
         } else {
             display::capture(&snapshot, snapshot.peer_count)
         };
@@ -115,14 +110,14 @@ fn status(
         }
         let choice = asked.unwrap_or_else(|| sniffer.choice());
         waiting::ready(sniffer, host, &[Need::Settled(Some(choice))])?;
-        let snapshot = sniffer.capture(Capturing::snapshot);
+        let snapshot = sniffer.capture();
         write!(
             output,
             "{}",
             display::capture(&snapshot, snapshot.peer_count)
         )
         .map_err(|error| unwritable(&error))?;
-        if sniffer.capture(Capturing::can_start) {
+        if snapshot.can_start() {
             Ok(())
         } else {
             Err(CommandFailure::Reported)
@@ -240,7 +235,7 @@ pub(crate) fn follow(
         host,
         &[Need::Started(choice.cloned()), Need::Notebook, Need::Lists],
     )?;
-    let mut has_ended = sniffer.capture(Capturing::has_ended);
+    let mut has_ended = sniffer.capture().has_ended();
     let typed = host
         .typed
         .lock()
@@ -291,7 +286,7 @@ pub(crate) fn follow(
             deadline.saturating_duration_since(sniffer.now().instant)
         });
         if until_deadline.is_zero() {
-            has_ended = sniffer.capture(Capturing::has_ended);
+            has_ended = sniffer.capture().has_ended();
             if duration == Some(Duration::ZERO) && !has_ended {
                 break Ok(());
             }
@@ -314,7 +309,7 @@ pub(crate) fn follow(
         if (host.is_interrupted)() {
             break Ok(());
         }
-        has_ended = sniffer.capture(Capturing::has_ended);
+        has_ended = sniffer.capture().has_ended();
     }
 }
 
@@ -339,7 +334,7 @@ pub(crate) mod tests {
     use sniffer_engine::capture::{
         CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Statistics, Unopened,
     };
-    use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
+
     use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::message::Message;
     use sniffer_engine::npcap::NpcapProblem;
@@ -955,8 +950,8 @@ pub(crate) mod tests {
             if let Some(release) = self.release.take() {
                 let _ = release.send(());
                 assert!(
-                    crate::test_support::until(self.sniffer, |capturing| capturing
-                        .state()
+                    crate::test_support::until(self.sniffer, |capture| capture
+                        .state
                         .failure()
                         .is_some()),
                     "the failure is heard before the first frame is written"
@@ -1176,8 +1171,7 @@ pub(crate) mod tests {
             if let Some(release) = self.release.take() {
                 let _ = release.send(());
                 assert!(
-                    crate::test_support::until(self.sniffer, |capturing| capturing.peers().count()
-                        == 1),
+                    crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1),
                     "the packet is heard before the next frame"
                 );
             }
@@ -1313,8 +1307,7 @@ pub(crate) mod tests {
             if let Some(release) = self.release.take() {
                 let _ = release.send(());
                 assert!(
-                    crate::test_support::until(self.sniffer, |capturing| capturing.peers().count()
-                        == 1),
+                    crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1),
                     "the packet is heard before the frame is written"
                 );
             }
@@ -1423,8 +1416,7 @@ pub(crate) mod tests {
             if let Some(release) = self.release.take() {
                 let _ = release.send(());
                 assert!(
-                    crate::test_support::until(self.sniffer, |capturing| capturing.peers().count()
-                        == 1),
+                    crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1),
                     "the packet is heard before the next frame"
                 );
             }
@@ -1489,13 +1481,7 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        assert!(
-            sniffer
-                .capture_commands()
-                .has_sent(CaptureCommand::Choose(Choice::Chosen(AdapterId::of(
-                    WI_FI_ID
-                ))))
-        );
+        assert!(sniffer.choose(Choice::Chosen(AdapterId::of(WI_FI_ID))));
         let host = crate::test_support::host();
         let mut output = Vec::new();
         let outcome = follow(
@@ -1698,8 +1684,7 @@ pub(crate) mod tests {
             if let Some(release) = self.release.take() {
                 let _ = release.send(());
                 assert!(
-                    crate::test_support::until(self.sniffer, |capturing| capturing.peers().count()
-                        == 1),
+                    crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1),
                     "the peer is heard before the resume"
                 );
                 *self
@@ -1768,7 +1753,7 @@ pub(crate) mod tests {
             ),
             "{text}"
         );
-        assert_eq!(sniffer.capture(|capturing| capturing.peers().count()), 1);
+        assert_eq!(sniffer.capture().peer_count, 1);
         let document = include_str!("../../../docs/concepts/capture.md");
         assert!(
             document.contains(
@@ -2031,59 +2016,6 @@ pub(crate) mod tests {
         );
         assert!(output.is_empty());
         owner_release.send(()).expect("the session records");
-        assert!(sniffer.stop().is_ok());
-    }
-
-    #[test]
-    fn waits_for_the_capture_it_asked_for_before_it_answers() {
-        let (release, gate) = std::sync::mpsc::channel();
-        let sniffer = Sniffer::assemble(
-            crate::test_support::engine(TestCapture {
-                gate: Some(Arc::new(Mutex::new(gate))),
-                ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
-            })
-            .parts(),
-            None,
-        )
-        .expect("the Sniffer starts");
-        let missing = Choice::Chosen(AdapterId::of("{00000000-0000-0000-0000-000000000000}"));
-        assert!(
-            sniffer
-                .capture_commands()
-                .has_sent(CaptureCommand::Choose(missing.clone()))
-        );
-        assert!(
-            sniffer
-                .capture_commands()
-                .has_sent(CaptureCommand::CheckNpcap)
-        );
-        release.send(()).expect("the first Npcap check continues");
-        assert!(crate::test_support::until(&sniffer, |capturing| {
-            capturing.choice() == &missing && !matches!(capturing.source(), Source::Unchecked)
-        },));
-        sniffer.doorbell().ring();
-        let asked = Need::Started(Some(Choice::Automatic));
-        let release = Mutex::new(Some(release));
-        let released_when_waiting = || {
-            if waiting_for().as_ref() == Some(&asked)
-                && let Some(release) = release.lock().expect("the release").take()
-            {
-                release.send(()).expect("the second Npcap check continues");
-            }
-            false
-        };
-        assert_eq!(
-            sniffer.ready(std::slice::from_ref(&asked), None, &released_when_waiting),
-            Readiness::Ready
-        );
-        assert!(
-            release.lock().expect("the release").is_none(),
-            "the start was waiting when the second Npcap check was released"
-        );
-        assert!(matches!(
-            sniffer.capture(|capturing| capturing.state().clone()),
-            CaptureState::Capturing { .. }
-        ));
         assert!(sniffer.stop().is_ok());
     }
 

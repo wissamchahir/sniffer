@@ -8,7 +8,9 @@ use crate::lists::failure::{Failure, SavedFailure};
 use crate::lists::formats::ParseError;
 use crate::location::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
-use crate::test_support::fixtures::{CITIES, COUNTRIES, NETWORKS, NETWORKS_V6, looping};
+use crate::test_support::fixtures::{
+    CITIES, CLOUDFLARE_NONE, COUNTRIES, NETWORKS, NETWORKS_V6, looping,
+};
 
 const IPV4_SPECIAL: ListKind = ListKind::Special {
     family: Family::Ipv4,
@@ -44,7 +46,7 @@ fn says_when_a_saved_list_cannot_be_read() {
     );
     let empty = FileName::new("cloudflare").expect("a file name");
     let mut staged = shelf.stage(&empty).expect("the shelf stages");
-    io::Write::write_all(&mut staged, b"# nothing\n").expect("the empty file writes");
+    io::Write::write_all(&mut staged, CLOUDFLARE_NONE).expect("the empty file writes");
     staged
         .written()
         .expect("the empty file syncs")

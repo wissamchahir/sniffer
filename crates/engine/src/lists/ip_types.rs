@@ -984,7 +984,10 @@ mod tests {
             ("pia", "Private Internet Access"),
             ("ivpn", "IVPN"),
             ("windscribe", "Windscribe"),
+            ("airvpn", "AirVPN"),
+            ("ovpn", "OVPN"),
             ("google-vpn", "Google"),
+            ("google-fi-vpn", "Google"),
             ("expressvpn", "ExpressVPN"),
             ("cyberghost", "CyberGhost"),
             ("protonvpn", "Proton"),
@@ -1033,7 +1036,7 @@ mod tests {
                     "cloudflare",
                     excerpt(
                         "cloudflare",
-                        "104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n",
+                        r#"{"result":{"ipv4_cidrs":["104.16.0.0/13","104.24.0.0/14","172.64.0.0/13"],"ipv6_cidrs":["2606:4700::/32"]}}"#,
                     ),
                 ),
             ],
@@ -1063,6 +1066,10 @@ mod tests {
             ),
             (
                 "172.64.0.1",
+                known(IpType::Hosting, Matched::List("Cloudflare")),
+            ),
+            (
+                "2606:4700::1",
                 known(IpType::Hosting, Matched::List("Cloudflare")),
             ),
             ("104.28.0.5", known(IpType::Unknown, Matched::Nothing)),

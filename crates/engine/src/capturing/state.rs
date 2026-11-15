@@ -287,12 +287,41 @@ pub struct Snapshot {
     pub left_out: u64,
     pub unread_ipv6: u64,
     pub unread_teredo: u64,
+    pub choice: Choice,
+    pub start_refusal: Option<StartRefusal>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Adapters {
+    pub listed: Vec<Adapter>,
+    pub automatic: Option<CaptureAdapter>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Handled {
+    pub kept: u64,
+    pub before_console_sent: u64,
+    pub left_out: u64,
+}
+
+impl Handled {
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.kept
+            .saturating_add(self.before_console_sent)
+            .saturating_add(self.left_out)
+    }
 }
 
 impl Snapshot {
     #[must_use]
     pub fn is_npcap_ready(&self) -> bool {
         is_npcap_ready(self.npcap.as_ref())
+    }
+
+    #[must_use]
+    pub fn can_start(&self) -> bool {
+        self.start_refusal.is_none()
     }
 
     #[must_use]
@@ -315,11 +344,6 @@ fn has_ended(
 
 impl Capturing {
     #[must_use]
-    pub fn has_ended(&self) -> bool {
-        has_ended(&self.state, self.npcap().as_ref(), &self.source())
-    }
-
-    #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             npcap: self.npcap(),
@@ -337,6 +361,29 @@ impl Capturing {
             left_out: self.left_out(),
             unread_ipv6: self.unread_ipv6(),
             unread_teredo: self.unread_teredo(),
+            choice: self.choice().clone(),
+            start_refusal: self.start_refusal(),
+        }
+    }
+
+    #[must_use]
+    pub fn listed_adapters(&self) -> Adapters {
+        Adapters {
+            listed: self.adapters().to_vec(),
+            automatic: self.automatic(),
+        }
+    }
+
+    #[must_use]
+    pub fn handled(&self) -> Handled {
+        Handled {
+            kept: self.peers().iter().fold(0_u64, |total, peer| {
+                total
+                    .saturating_add(peer.sent.packets)
+                    .saturating_add(peer.received.packets)
+            }),
+            before_console_sent: self.packets_before_console_sent().packets(),
+            left_out: self.left_out(),
         }
     }
 

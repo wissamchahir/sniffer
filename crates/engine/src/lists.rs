@@ -102,7 +102,7 @@ pub use self::observed::Observed;
 pub(crate) use self::schedule::Settings;
 pub use self::schedule::{Command, Event, ListsService, Sources, Trial, TrialAnswer};
 pub(crate) use self::state::Shelved;
-pub use self::state::{Age, ListStatus, Lists, ListsProblem, credits};
+pub use self::state::{Age, ListStatus, Lists, ListsProblem, Report, credits};
 
 pub trait ListsSystem: Send + Sync + 'static {
     fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]>;

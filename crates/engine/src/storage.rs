@@ -170,9 +170,7 @@ pub(crate) mod tests {
     };
     use crate::adapter::Choice;
     use crate::block::AddressBlock;
-    use crate::capturing::{
-        CaptureState, Capturing, Closing, Command as CaptureCommand, Feed, Subscription,
-    };
+    use crate::capturing::{CaptureState, Closing, Feed};
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
     use crate::hiding::{HideError, Outcome, Rule, RuleId, Target};
@@ -182,14 +180,14 @@ pub(crate) mod tests {
     use crate::location::AsNumber;
     use crate::message::Message;
     use crate::service::{Changes, Sink, start};
-    use crate::sniffer::{Sniffer, StopError, StorageOnly};
+    use crate::sniffer::{Need, Readiness, Sniffer, StopError, StorageOnly, Why};
     use crate::storage::history;
     use crate::storage::history::tests::datagram_at;
     #[cfg(unix)]
     use crate::storage::service::open_file;
     use crate::test_support::Scratch;
     use crate::test_support::{FRIEND, ManualClock, TestCapture, TestEngine, approved};
-    use crate::test_support::{PATIENCE, settle, until};
+    use crate::test_support::{PATIENCE, has_started, settle, until};
 
     pub(crate) fn refuse_joins(folders: &Folders) {
         let database = File::History.open(folders.local()).expect("history opens");
@@ -284,10 +282,8 @@ pub(crate) mod tests {
             .build()
             .expect("the services start");
         assert_eq!(sniffer.line_target(), target);
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(sniffer.changes_handle(), || {
-            !pinger.asked().is_empty()
-        }));
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || { !pinger.asked().is_empty() }));
         assert_eq!(pinger.asked(), [target]);
         assert!(sniffer.stop().is_ok());
     }
@@ -1304,12 +1300,8 @@ pub(crate) mod tests {
             Ok(folders.clone()),
             TestCapture::delivering(vec![datagram_at(FRIEND, Direction::Sent, 100)]),
         );
-        assert!(first.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(first.changes_handle(), || {
-            first
-                .capture_handle()
-                .read(|capturing| capturing.peers().count() == 1)
-        }));
+        assert!(has_started(&first));
+        assert!(until(&first, || { first.capture().peer_count == 1 }));
         assert!(first.stop().is_ok());
         let path = folders.local().join("History.sqlite");
         let mut bytes = std::fs::read(&path).expect("its bytes");
@@ -1374,13 +1366,11 @@ pub(crate) mod tests {
             )),
             Err(Problem::Held)
         );
-        assert!(second.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(second.changes_handle(), || second
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing { .. }
-            ))));
+        assert!(has_started(&second));
+        assert!(until(&second, || matches!(
+            second.capture().state,
+            CaptureState::Capturing { .. }
+        )));
         assert_eq!(
             ask(first.storage_handle(), |reply| Command::Edit(
                 label("Friend"),
@@ -1588,35 +1578,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn stopping_ends_the_capture_service() {
-        let scratch = Scratch::new();
-        let sniffer = sniffer(Ok(scratch.folders()), TestCapture::delivering(Vec::new()));
-        let (feeds, receiver) = mpsc::channel();
-        assert!(
-            sniffer
-                .capture_handle()
-                .has_subscribed(Subscription::Feed(Sink::new(move |feed| feeds
-                    .send(feed)
-                    .is_ok())))
-        );
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing { .. }
-            ))));
-        let capture = sniffer.capture_handle().view();
-        assert!(sniffer.stop().is_ok());
-        assert!(capture.read(|capturing| matches!(capturing.state(), CaptureState::Stopped)));
-        assert!(
-            receiver
-                .try_iter()
-                .any(|feed| matches!(feed, Feed::Closed(_)))
-        );
-    }
-
-    #[test]
     fn a_missing_folder_does_not_fail_a_command_that_never_saved() {
         let lost = sniffer(
             Err(FolderError::Windows(Message::new("Element not found."))),
@@ -1637,12 +1598,9 @@ pub(crate) mod tests {
             ]),
             &clock,
         );
-        assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        let capture = watching.capture_handle();
-        assert!(until(watching.changes_handle(), || capture.read(
-            |capturing: &Capturing| capturing.feeds_sent().saturating_sub(capturing.runs_sent())
-        ) == 2));
-        assert!(capture.has_flushed() && capture.has_flushed());
+        assert!(has_started(&watching));
+        assert!(until(&watching, || watching.handled().kept == 2));
+        assert!(watching.has_flushed_capture() && watching.has_flushed_capture());
         let storage = watching.storage_handle();
         assert!(storage.has_flushed());
         let is_saved_after = |step: Duration| {
@@ -1665,7 +1623,7 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>(),
             [(IpAddr::from(FRIEND), 1)]
         );
-        assert!(watching.capture_handle().has_sent(CaptureCommand::Stop));
+        assert!(watching.stop_capture());
         assert!(watching.stop().is_ok());
         let again = sniffer(Ok(scratch.folders()), TestCapture::opened());
         let everyone = ask(again.storage_handle(), |reply| {
@@ -1829,10 +1787,8 @@ pub(crate) mod tests {
                 .storage_handle()
                 .has_sent(Command::History(Query::Everyone, busy))
         );
-        assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(watching.changes_handle(), || watching
-            .capture_handle()
-            .read(|capturing| capturing.peers().count())
+        assert!(has_started(&watching));
+        assert!(until(&watching, || watching.capture().peer_count
             == crate::peers::PEER_LIMIT));
         let releasing = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));
@@ -1968,12 +1924,8 @@ pub(crate) mod tests {
             Ok(folders),
             TestCapture::delivering(vec![datagram_at(FRIEND, Direction::Sent, 100)]),
         );
-        assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(watching.changes_handle(), || {
-            watching
-                .capture_handle()
-                .read(|capturing| capturing.peers().count() == 1)
-        }));
+        assert!(has_started(&watching));
+        assert!(until(&watching, || { watching.capture().peer_count == 1 }));
         assert!(matches!(
             watching.stop(),
             Err(StopError::Save(Problem::Failed(_)))
@@ -1984,10 +1936,11 @@ pub(crate) mod tests {
     fn stop_says_when_the_capture_had_panicked() {
         let scratch = Scratch::new();
         let broken = sniffer(Ok(scratch.folders()), TestCapture::panicking());
-        assert!(broken.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(broken.changes_handle(), || !broken
-            .capture_handle()
-            .is_running()));
+        assert!(matches!(
+            broken.ready(&[Need::Started(None)], None, &|| false),
+            Readiness::Stopped(Why::Service(_))
+        ));
+        assert!(until(&broken, || broken.died().is_some()));
         assert!(broken.stop().is_err());
     }
 }

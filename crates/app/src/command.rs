@@ -367,10 +367,7 @@ pub(crate) mod tests {
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
     use sniffer_engine::message::Message;
-    use sniffer_engine::service::{Sink, StartError, StartFailure};
-    use sniffer_engine::storage::{
-        Command as StorageCommand, PeerHistory, Problem, Query, StorageReply,
-    };
+    use sniffer_engine::service::{StartError, StartFailure};
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
@@ -881,23 +878,14 @@ pub(crate) mod tests {
                 .watching(sniffer_engine::network::ScriptedNetwork::offline())
                 .parts()
         };
-        let (started, is_started) = mpsc::channel();
-        let (finished, is_finished) = mpsc::channel();
         let host = crate::test_support::host().assembling(&parts);
+        let mut finished = None;
         let outcome = with_engine(&host, |sniffer| {
-            let storage = sniffer.storage_commands();
-            let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerHistory>, Problem>| {
-                let _ = started.send(());
-                crate::test_support::busy_until_asked_to_stop(&storage);
-                let _ = finished.send(());
-                true
-            }));
-            sniffer
-                .storage_commands()
-                .has_sent(StorageCommand::History(Query::Everyone, busy));
-            is_started
+            let held = sniffer_engine::test_support::hold_storage_until_asked_to_stop(sniffer);
+            held.started
                 .recv_timeout(PATIENCE)
                 .expect("the storage thread takes the query");
+            finished = Some(held.finished);
             Err::<(), CommandFailure>(CommandFailure::Unable("the work failed.".to_owned()))
         });
         assert_eq!(
@@ -905,8 +893,9 @@ pub(crate) mod tests {
             Err(CommandFailure::Unable("the work failed.".to_owned()))
         );
         drop(host);
-        assert!(
-            is_finished.try_recv().is_ok(),
+        assert_eq!(
+            finished.expect("the work held the storage").try_recv(),
+            Ok(()),
             "the last save finished by the time the failed command's stop returned"
         );
         let second = Sniffer::assemble(parts(), None).expect("the storage was let go");

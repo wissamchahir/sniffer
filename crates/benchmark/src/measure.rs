@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use sniffer_engine::capturing::Capturing;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::devices::NoNeighbours;
 use sniffer_engine::folders::FolderError;
@@ -214,16 +213,12 @@ fn run_replay(sniffer: &Sniffer, total: u64, began: Instant) -> Result<(u64, Dur
             }
         }
     }
-    if let Some(refusal) = sniffer.capture(|capturing| {
-        capturing
-            .state()
-            .live_run()
-            .is_none()
-            .then(|| capturing.start_refusal())
-    }) {
+    let capture = sniffer.capture();
+    if capture.state.live_run().is_none() {
+        let refusal = capture.start_refusal;
         return Err(format!("the engine refused the replay: {refusal:?}"));
     }
-    let mut count = sniffer.capture(count_handled);
+    let mut count = sniffer.handled().total();
     let mut start = Duration::ZERO;
     loop {
         if count > 0 && start.is_zero() {
@@ -242,7 +237,7 @@ fn run_replay(sniffer: &Sniffer, total: u64, began: Instant) -> Result<(u64, Dur
             return Err(format!("a service stopped during the replay: {stopped:?}"));
         }
         sniffer.wait(if count == 0 { Duration::ZERO } else { POLL });
-        count = sniffer.capture(count_handled);
+        count = sniffer.handled().total();
     }
     Ok((
         count,
@@ -252,17 +247,6 @@ fn run_replay(sniffer: &Sniffer, total: u64, began: Instant) -> Result<(u64, Dur
             start
         },
     ))
-}
-
-fn count_handled(capturing: &Capturing) -> u64 {
-    let packets = capturing.peers().iter().fold(0_u64, |total, peer| {
-        total
-            .saturating_add(peer.sent.packets)
-            .saturating_add(peer.received.packets)
-    });
-    packets
-        .saturating_add(capturing.packets_before_console_sent().packets())
-        .saturating_add(capturing.left_out())
 }
 
 struct NoLookups;

@@ -68,20 +68,19 @@ mod tests {
     use std::sync::Arc;
 
     use crate::adapter::{self, choose};
-    use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
-    use crate::sniffer::{Parts, Sniffer};
+    use crate::capturing::{CaptureState, CaptureSystem};
+    use crate::sniffer::{Need, Parts, Readiness, Sniffer};
     use crate::special::Registry;
-    use crate::test_support::settle;
+    use crate::test_support::{has_started, until};
 
     use super::WindowsCapture;
 
     fn listed() -> Sniffer {
         let sniffer = Sniffer::assemble(Parts::windows(), None).expect("the services start");
-        assert!(settle(
-            sniffer.changes_handle(),
-            sniffer.capture_handle(),
-            |capturing| { capturing.is_settled() }
-        ));
+        assert_eq!(
+            sniffer.ready(&[Need::Settled(None)], None, &|| false),
+            Readiness::Ready
+        );
         sniffer
     }
 
@@ -114,12 +113,7 @@ mod tests {
         let loaded = crate::npcap::detect().expect("Npcap loads");
         let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
         assert_ne!(adapters, []);
-        assert_eq!(
-            sniffer
-                .capture_handle()
-                .read(|capturing| capturing.adapters().to_vec()),
-            adapters
-        );
+        assert_eq!(sniffer.adapters().listed, adapters);
     }
 
     #[test]
@@ -129,36 +123,25 @@ mod tests {
         let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
         let expected = choose(&adapters, adapter::internet_address());
         assert!(expected.is_some());
-        assert_eq!(
-            sniffer.capture_handle().read(Capturing::automatic),
-            expected
-        );
+        assert_eq!(sniffer.adapters().automatic, expected);
     }
 
     #[test]
     fn follows_the_address_changes_windows_reports_with_npcap() {
         let sniffer = listed();
-        assert!(
-            sniffer
-                .capture_handle()
-                .read(Capturing::is_following_adapters)
-        );
+        assert!(sniffer.capture().is_following_adapters);
     }
 
     #[test]
     fn reports_the_kernel_count_of_the_adapter_automatic_picks_with_npcap() {
         let sniffer = listed();
-        assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(settle(
-            sniffer.changes_handle(),
-            sniffer.capture_handle(),
-            |capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing {
-                    statistics: Some(_),
-                    ..
-                }
-            )
-        ));
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Capturing {
+                statistics: Some(_),
+                ..
+            }
+        )));
     }
 }

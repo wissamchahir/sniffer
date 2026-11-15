@@ -5,10 +5,9 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::capturing::{Capturing, Snapshot};
+use sniffer_engine::capturing::Snapshot;
 use sniffer_engine::hiding::{HideError, Refusal, RuleKind, Target};
 use sniffer_engine::http::HttpsAddress;
-use sniffer_engine::lists::Lists;
 use sniffer_engine::location::Locations;
 use sniffer_engine::sniffer::{Need, Readiness, Sniffer};
 
@@ -82,15 +81,16 @@ fn lists(
                 true
             }
         };
-        let text = sniffer.lists(|lists| {
-            let trial = lists.trial().filter(|_| asked.is_none() || is_tried);
-            let is_failed = asked.is_some() && trial.is_none_or(|trial| trial.outcome.is_err());
-            (
-                render::lists(lists, sniffer.now().wall, trial, asked.as_ref()),
-                is_failed,
-            )
-        });
-        Ok(text)
+        let report = sniffer.lists();
+        let trial = report
+            .trial
+            .as_ref()
+            .filter(|_| asked.is_none() || is_tried);
+        let is_failed = asked.is_some() && trial.is_none_or(|trial| trial.outcome.is_err());
+        Ok((
+            render::lists(&report, sniffer.now().wall, trial, asked.as_ref()),
+            is_failed,
+        ))
     })?;
     write!(output, "{text}").map_err(|error| unwritable(&error))?;
     if is_failed {
@@ -135,7 +135,7 @@ fn collect(
     host: &Host<'_>,
 ) -> Result<Snapshot, CommandFailure> {
     waiting::ready(sniffer, host, &[Need::Started(Some(choice.clone()))])?;
-    if !sniffer.capture(|capturing| capturing.state().is_over()) {
+    if !sniffer.capture().state.is_over() {
         let deadline = Some(deadline_at(sniffer.now().instant, longest)?);
         match sniffer.ready(&[Need::Failed], deadline, host.is_interrupted) {
             Readiness::Late(_) => {}
@@ -143,7 +143,7 @@ fn collect(
         }
     }
     stopped(sniffer)?;
-    Ok(sniffer.capture(Capturing::snapshot))
+    Ok(sniffer.capture())
 }
 
 fn report(
@@ -180,7 +180,7 @@ fn capture_types(
     let choice = adapter_choice(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
         waiting::ready(sniffer, host, &[Need::Notebook, Need::Lists])?;
-        let locations = sniffer.lists(Lists::locations);
+        let locations = sniffer.locations();
         hide(sniffer, &approvals, &confirmations)?;
         let capture = collect(sniffer, &choice, longest, host)?;
         report(sniffer, &capture, &locations, output)?;
@@ -392,7 +392,7 @@ pub(crate) mod tests {
     fn pages() -> ServedPages {
         let pages = ServedPages::default();
         pages.panics_on("example.com/panic");
-        pages.serve_containing("ips-v4", Page::answering(200, CLOUDFLARE));
+        pages.serve_containing("client/v4/ips", Page::answering(200, CLOUDFLARE));
         pages.serve_containing("dbip-city-lite", Page::answering(200, CITIES));
         pages.serve_containing("oui.csv", Page::answering(200, REGISTRY));
         pages.serve_containing("rdap/ipv4.json", Page::answering(200, BOOTSTRAP));
@@ -1353,7 +1353,7 @@ pub(crate) mod tests {
             "",
             crate::recording::create,
         );
-        assert!(refused.output.contains("Tried cloudflare once from https://example.com/page: refused, the download isn't the list: line 1 holds no address block; the list in use is unchanged."), "{}", refused.output);
+        assert!(refused.output.contains("Tried cloudflare once from https://example.com/page: refused, the download isn't the list: not JSON at byte 0; the list in use is unchanged."), "{}", refused.output);
         assert!(
             refused
                 .output
@@ -1366,7 +1366,7 @@ pub(crate) mod tests {
                 "--try",
                 "cloudflare",
                 "--from",
-                "https://www.cloudflare.com/ips-v4",
+                "https://api.cloudflare.com/client/v4/ips",
             ],
             served(),
             "",
@@ -1559,22 +1559,23 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let (reply, answer) =
-            sniffer_engine::service::Reply::channel(sniffer_engine::lists::TrialAnswer::Stopped);
-        assert!(
-            sniffer
-                .lists_commands()
-                .has_sent(sniffer_engine::lists::Command::Try {
-                    key: "cloudflare".to_owned(),
-                    from: HttpsAddress::parse("https://www.cloudflare.com/ips-v4")
-                        .expect("an HTTPS address"),
-                    reply,
-                })
+        let tried = Need::Tried {
+            key: "cloudflare".to_owned(),
+            from: HttpsAddress::parse("https://api.cloudflare.com/client/v4/ips")
+                .expect("an HTTPS address"),
+        };
+        assert_eq!(
+            sniffer.ready(
+                std::slice::from_ref(&tried),
+                None,
+                &crate::test_support::is_never_interrupted
+            ),
+            Readiness::Ready
         );
-        assert!(matches!(
-            answer.recv_timeout(PATIENCE),
-            Ok(sniffer_engine::lists::TrialAnswer::Tried(_))
-        ));
+        assert_eq!(
+            sniffer.lists().trial.map(|trial| trial.key),
+            Some("cloudflare".to_owned())
+        );
         let slow = Need::Tried {
             key: "cloudflare".to_owned(),
             from: HttpsAddress::parse("https://example.com/slow").expect("an HTTPS address"),
@@ -1588,7 +1589,7 @@ pub(crate) mod tests {
             Readiness::Late(slow)
         );
         assert!(
-            sniffer.lists(|lists| lists.trial().is_some()),
+            sniffer.lists().trial.is_some(),
             "the earlier trial is still kept, which the lists command must not show"
         );
         let _ = sniffer.stop();
@@ -1735,7 +1736,7 @@ pub(crate) mod tests {
                 "--try",
                 "cloudflare",
                 "--from",
-                "https://www.cloudflare.com/ips-v4",
+                "https://api.cloudflare.com/client/v4/ips",
             ],
             || {
                 crate::test_support::stepped()

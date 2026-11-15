@@ -2,9 +2,8 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::net::IpAddr;
 
-use sniffer_engine::capturing::{Capturing, Snapshot, Source};
+use sniffer_engine::capturing::{Snapshot, Source};
 use sniffer_engine::devices::{Neighbour, Neighbourhood};
-use sniffer_engine::lists::Lists;
 use sniffer_engine::sniffer::Need;
 
 use crate::command::{
@@ -35,7 +34,7 @@ fn devices(
         }
         let choice = asked.unwrap_or_else(|| sniffer.choice());
         crate::waiting::ready(sniffer, host, &[Need::Settled(Some(choice)), Need::Lists])?;
-        let snapshot = sniffer.capture(Capturing::snapshot);
+        let snapshot = sniffer.capture();
         let Some(adapter) = shown_adapter(&snapshot) else {
             write!(
                 output,
@@ -45,9 +44,8 @@ fn devices(
             .map_err(|error| unwritable(&error))?;
             return Err(CommandFailure::Reported);
         };
-        let lists = sniffer.lists(Clone::clone);
         let neighbourhood = sniffer.neighbours(&adapter);
-        let text = render(&lists, &neighbourhood);
+        let text = render(&neighbourhood);
         write!(output, "{text}").map_err(|error| unwritable(&error))
     })
 }
@@ -59,7 +57,7 @@ fn shown_adapter(snapshot: &Snapshot) -> Option<sniffer_engine::adapter::Capture
     }
 }
 
-fn render(lists: &Lists, neighbourhood: &Neighbourhood) -> String {
+fn render(neighbourhood: &Neighbourhood) -> String {
     let mut lines = table::lines(
         std::iter::once(
             wording::DEVICE_HEADINGS
@@ -67,12 +65,7 @@ fn render(lists: &Lists, neighbourhood: &Neighbourhood) -> String {
                 .map(|title| (*title).to_owned())
                 .collect(),
         )
-        .chain(
-            neighbourhood
-                .neighbours
-                .iter()
-                .map(|neighbour| row(lists, neighbour)),
-        ),
+        .chain(neighbourhood.neighbours.iter().map(row)),
     );
     lines.extend(
         neighbourhood
@@ -83,11 +76,11 @@ fn render(lists: &Lists, neighbourhood: &Neighbourhood) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-fn row(lists: &Lists, neighbour: &Neighbour) -> Vec<String> {
+fn row(neighbour: &Neighbour) -> Vec<String> {
     vec![
         hardware(neighbour.hardware),
         addresses(&neighbour.addresses),
-        lists.sourced_maker(neighbour.hardware).map_or_else(
+        neighbour.maker.as_ref().map_or_else(
             || UNKNOWN.to_owned(),
             |maker| {
                 format!(
@@ -131,7 +124,6 @@ mod tests {
     use sniffer_engine::devices::{
         Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading, merge,
     };
-    use sniffer_engine::lists::Lists;
     use sniffer_engine::message::Message;
     use sniffer_engine::sniffer::Parts;
 
@@ -316,21 +308,18 @@ mod tests {
 
     #[test]
     fn names_an_address_that_no_source_named() {
-        let text = render(
-            &Lists::default(),
-            &merge(
-                Reading {
-                    neighbour_table: Ok(Vec::new()),
-                    hotspot: Hotspot::Clients(vec![NeighbourRow {
-                        hardware: [0x02, 0x00, 0x00, 0x00, 0x00, 0x01],
-                        addresses: Vec::new(),
-                        state: NeighbourState::Usable,
-                    }]),
-                    own_hardware: Vec::new(),
-                },
-                [],
-            ),
-        );
+        let text = render(&merge(
+            Reading {
+                neighbour_table: Ok(Vec::new()),
+                hotspot: Hotspot::Clients(vec![NeighbourRow {
+                    hardware: [0x02, 0x00, 0x00, 0x00, 0x00, 0x01],
+                    addresses: Vec::new(),
+                    state: NeighbourState::Usable,
+                }]),
+                own_hardware: Vec::new(),
+            },
+            [],
+        ));
         assert!(text.contains("02:00:00:00:00:01  Unknown"), "{text}");
     }
 }

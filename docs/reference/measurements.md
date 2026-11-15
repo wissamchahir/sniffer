@@ -108,6 +108,8 @@ DB-IP City Lite's unpacked size was measured by unpacking its download.
 | pia-gluetun              | 226,810        |
 | ivpn                     | 74,348         |
 | windscribe               | 233,861        |
+| airvpn                   | 215,061        |
+| ovpn                     | 36,210         |
 | expressvpn               | 40,179         |
 | cyberghost               | 109,876        |
 | protonvpn                | 653,643        |
@@ -118,6 +120,7 @@ DB-IP City Lite's unpacked size was measured by unpacking its download.
 | vpnsecure                | 13,074         |
 | fastestvpn               | 30,927         |
 | google-vpn               | 1,186,032      |
+| google-fi-vpn            | 981            |
 | aws                      | 2,754,476      |
 | google-cloud             | 117,975        |
 | azure page               | 128,298        |
@@ -126,8 +129,7 @@ DB-IP City Lite's unpacked size was measured by unpacking its download.
 | digitalocean             | 53,437         |
 | linode                   | 192,744        |
 | vultr                    | 20,991         |
-| cloudflare               | 230            |
-| cloudflare-v6            | 104            |
+| cloudflare               | 505            |
 | fastly                   | 451            |
 | starlink                 | 521,300        |
 | ipverse                  | 70,172,159     |

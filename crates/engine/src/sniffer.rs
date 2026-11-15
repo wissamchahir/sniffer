@@ -6,15 +6,16 @@ use std::time::{Duration, Instant};
 use crate::adapter::{CaptureAdapter, Choice};
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{
-    CaptureService, CaptureSystem, Capturing, Command, Feed, PauseAnswer, ResumeAnswer,
-    Subscription,
+    Adapters, CaptureService, CaptureSystem, Capturing, Command, Feed, Handled, PauseAnswer,
+    ResumeAnswer, Snapshot, Subscription,
 };
 use crate::devices::{self, Device, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, HideError, Outcome, Rule, RuleId, Target};
 use crate::line::{LineService, LineState, Pinger};
-use crate::lists::{Lists, ListsService, ListsSystem, Sources};
-use crate::lookups::{self, LookupService, LookupSystem, Lookups};
+use crate::lists::{Lists, ListsService, ListsSystem, Report, Sources};
+use crate::location::{Locations, Place};
+use crate::lookups::{self, Answers, LookupProblem, LookupService, LookupSystem, Lookups};
 use crate::network::Network;
 #[cfg(windows)]
 use crate::network::WindowsNetwork;
@@ -93,6 +94,13 @@ impl Parts {
             clock: Clock::system(),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answered {
+    pub answers: Answers,
+    pub place: Option<Place>,
+    pub problem: Option<LookupProblem>,
 }
 
 pub struct Sniffer {
@@ -341,7 +349,7 @@ impl Sniffer {
         path: &str,
         create: impl FnOnce(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
     ) -> Result<Recording, RecordingError> {
-        crate::recorder::start(self, path, create)
+        crate::recorder::start(&self.capture, &self.changes, path, create)
     }
 
     #[must_use]
@@ -399,8 +407,18 @@ impl Sniffer {
     }
 
     #[must_use]
-    pub fn capture<T>(&self, read: impl FnOnce(&Capturing) -> T) -> T {
-        self.capture.read(read)
+    pub fn capture(&self) -> Snapshot {
+        self.capture.read(Capturing::snapshot)
+    }
+
+    #[must_use]
+    pub fn adapters(&self) -> Adapters {
+        self.capture.read(Capturing::listed_adapters)
+    }
+
+    #[must_use]
+    pub fn handled(&self) -> Handled {
+        self.capture.read(Capturing::handled)
     }
 
     #[must_use]
@@ -414,17 +432,30 @@ impl Sniffer {
         let captured: Vec<Device> = self
             .capture
             .read(|capturing| capturing.devices().iter().copied().collect());
-        devices::merge(reading, captured)
+        let mut neighbourhood = devices::merge(reading, captured);
+        self.lists.read(|lists| {
+            for neighbour in &mut neighbourhood.neighbours {
+                neighbour.maker = lists.sourced_maker(neighbour.hardware);
+            }
+        });
+        neighbourhood
     }
 
     #[must_use]
-    pub fn lookups<T>(&self, read: impl FnOnce(&Lookups) -> T) -> T {
-        self.lookups.read(read)
+    pub fn answers(&self, address: IpAddr) -> Option<Answered> {
+        let (answers, problem) = self
+            .lookups
+            .read(|lookups| (lookups.answers(address), lookups.problem().cloned()));
+        Some(Answered {
+            answers: answers?,
+            place: self.lists.read(|lists| lists.place(address)),
+            problem,
+        })
     }
 
     #[must_use]
-    pub fn line<T>(&self, read: impl FnOnce(&LineState) -> T) -> T {
-        self.line.read(read)
+    pub fn line(&self) -> LineState {
+        self.line.read(LineState::clone)
     }
 
     #[must_use]
@@ -433,8 +464,17 @@ impl Sniffer {
     }
 
     #[must_use]
-    pub fn lists<T>(&self, read: impl FnOnce(&Lists) -> T) -> T {
-        self.lists.read(read)
+    pub fn lists(&self) -> Report {
+        self.lists.read(Lists::report)
+    }
+
+    #[must_use]
+    pub fn locations(&self) -> Locations {
+        self.lists.read(Lists::locations)
+    }
+
+    pub(crate) fn maker(&self, hardware: [u8; 6]) -> Option<String> {
+        self.lists.read(|lists| lists.maker(hardware))
     }
 
     #[must_use]
@@ -485,10 +525,6 @@ impl Sniffer {
         &self.capture
     }
 
-    pub(crate) fn changes_handle(&self) -> &Changes {
-        &self.changes
-    }
-
     pub(crate) fn storage_handle(&self) -> &Handle<StorageService> {
         &self.storage
     }
@@ -503,30 +539,6 @@ impl Sniffer {
 
     pub(crate) fn session_handle(&self) -> Option<&Handle<SessionService>> {
         self.session.as_ref()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn capture_commands(&self) -> Commands<CaptureService> {
-        self.capture.commands()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn storage_commands(&self) -> Commands<StorageService> {
-        self.storage.commands()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn lists_commands(&self) -> Commands<ListsService> {
-        self.lists.commands()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn changes(&self) -> &Changes {
-        &self.changes
     }
 
     pub fn stop(self) -> Result<(), StopError> {
@@ -557,6 +569,60 @@ impl Sniffer {
             })
             .min_by_key(|stopped| stopped.order);
         stop_error(saved, still_running, stopped)
+    }
+}
+
+#[cfg(all(test, windows))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Queue {
+    pub(crate) backlog: u64,
+    pub(crate) left_behind: u64,
+}
+
+#[cfg(all(test, windows))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Queues {
+    pub(crate) capture: Queue,
+    pub(crate) storage: Queue,
+    pub(crate) lookups: Queue,
+    pub(crate) lists: Queue,
+    pub(crate) session: Queue,
+}
+
+#[cfg(all(test, windows))]
+fn queue<S: Service>(handle: &Handle<S>) -> Queue {
+    Queue {
+        backlog: handle.backlog(),
+        left_behind: handle.left_behind(),
+    }
+}
+
+#[cfg(test)]
+impl Sniffer {
+    pub(crate) fn stop_capture(&self) -> bool {
+        self.capture.has_sent(Command::Stop)
+    }
+
+    pub(crate) fn has_flushed_capture(&self) -> bool {
+        self.capture.has_flushed()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn queues(&self) -> Queues {
+        Queues {
+            capture: queue(&self.capture),
+            storage: queue(&self.storage),
+            lookups: queue(&self.lookups),
+            lists: queue(&self.lists),
+            session: self.session.as_ref().map(queue).unwrap_or_default(),
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl crate::test_support::Rings for Sniffer {
+    fn has_rung_within(&self, longest: Duration) -> bool {
+        self.changes.has_woken_within(longest)
     }
 }
 
@@ -682,7 +748,8 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
     use crate::capturing::{
-        CaptureService, CaptureState, Capturing, Command, PauseAnswer, PauseReason, ResumeAnswer,
+        CaptureService, CaptureState, Capturing, Command, Feed, PauseAnswer, PauseReason,
+        ResumeAnswer, Subscription,
     };
     use crate::connectivity::Reach;
     use crate::datagram::Datagram;
@@ -698,13 +765,13 @@ mod tests {
     use crate::network::ScriptedNetwork;
     use crate::peers::Traffic;
     use crate::service::{
-        Cause, Changes, Clock, StartError, StartFailure, Step, Stopped, Waited, start,
+        Cause, Changes, Clock, Sink, StartError, StartFailure, Step, Stopped, Waited, start,
     };
     use crate::special::Registry;
     use crate::storage::tests::refuse_joins;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, ask};
     use crate::test_support::{GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
-    use crate::test_support::{PATIENCE, settle, until};
+    use crate::test_support::{PATIENCE, has_started, settle, until};
     use crate::test_support::{Page, Scratch, ServedPages};
     use crate::watching::DeviceChoice;
 
@@ -773,7 +840,7 @@ mod tests {
         let pages = ServedPages::default();
         pages.failing_missing("this test downloads only the Cloudflare list");
         pages.serve_containing(
-            "ips-v4",
+            "client/v4/ips",
             Page::answering(200, crate::test_support::fixtures::CLOUDFLARE),
         );
         ScriptedNetwork::serving(pages)
@@ -1451,5 +1518,36 @@ mod tests {
         assert!(has_found_hostname(&again, "dns.google"));
         assert_eq!(lookups.asked().len(), asked);
         assert!(again.stop().is_ok());
+    }
+
+    #[test]
+    fn stopping_ends_the_capture_service() {
+        let scratch = Scratch::new();
+        let sniffer = TestEngine::default()
+            .capturing(TestCapture::delivering(Vec::new()))
+            .keeping(&scratch)
+            .build()
+            .expect("the services start");
+        let (feeds, receiver) = mpsc::channel();
+        assert!(
+            sniffer
+                .capture
+                .has_subscribed(Subscription::Feed(Sink::new(move |feed| feeds
+                    .send(feed)
+                    .is_ok())))
+        );
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Capturing { .. }
+        )));
+        let capture = sniffer.capture.view();
+        assert!(sniffer.stop().is_ok());
+        assert!(capture.read(|capturing| matches!(capturing.state(), CaptureState::Stopped)));
+        assert!(
+            receiver
+                .try_iter()
+                .any(|feed| matches!(feed, Feed::Closed(_)))
+        );
     }
 }
