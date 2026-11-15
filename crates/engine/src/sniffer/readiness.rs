@@ -290,18 +290,18 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver};
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::thread;
     use std::time::{Duration, Instant};
 
     use super::{CAPTURE_PATIENCE, Need, Readiness, Why};
     use crate::adapter::Choice;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
+    use crate::capturing::Capturing;
     use crate::datagram::Datagram;
     use crate::folders::FolderError;
     use crate::line::Pinger;
     use crate::lists::tests::Computer;
     use crate::message::Message;
-    use crate::service::{Cause, Changes};
+    use crate::service::Cause;
     use crate::session::{EveryAddressUnlisted, Numbers};
     use crate::sniffer::Sniffer;
     use crate::storage::Problem;
@@ -332,15 +332,15 @@ mod tests {
     }
 
     fn engine(capture: TestCapture) -> Sniffer {
-        TestEngine::new(Arc::new(Computer::offline()))
-            .capturing(capture)
-            .build()
-            .expect("the services start")
+        stepped(capture, &ManualClock::default())
     }
 
-    fn stepped(mut sniffer: Sniffer, clock: &ManualClock) -> Sniffer {
-        sniffer.changes = Changes::with_clock(clock.clock());
-        sniffer
+    fn stepped(capture: TestCapture, clock: &ManualClock) -> Sniffer {
+        TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(capture)
+            .on(clock)
+            .build()
+            .expect("the services start")
     }
 
     struct HeldPinger(Mutex<Receiver<()>>);
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn meets_a_need_already_met_without_waiting_for_a_ring() {
         let clock = ManualClock::default();
-        let sniffer = stepped(engine(one_pc()), &clock);
+        let sniffer = stepped(one_pc(), &clock);
         let started = Instant::now();
         assert_eq!(
             sniffer.ready(&[Need::Addresses(Vec::new())], None, &is_never_interrupted),
@@ -370,7 +370,7 @@ mod tests {
     fn answers_late_with_the_first_need_in_its_own_order_whatever_order_it_is_named_in() {
         let clock = ManualClock::default();
         let (release, computer) = gated_pc();
-        let sniffer = stepped(engine(computer), &clock);
+        let sniffer = stepped(computer, &clock);
         let deadline = clock.now().instant;
         assert_eq!(
             sniffer.ready(
@@ -393,22 +393,24 @@ mod tests {
     fn gives_a_capture_need_the_capture_patience_when_no_deadline_is_named() {
         let clock = ManualClock::default();
         let (release, computer) = gated_pc();
-        let sniffer = stepped(engine(computer), &clock);
-        let stepper = clock.clone();
-        let doorbell = sniffer.doorbell();
-        let reads = clock.reads();
-        let stepping = thread::spawn(move || {
-            while stepper.reads() == reads {
-                thread::yield_now();
+        let sniffer = stepped(computer, &clock);
+        let looks = AtomicUsize::new(0);
+        let step = || match looks.fetch_add(1, Ordering::SeqCst) {
+            0 => {
+                clock.advance(CAPTURE_PATIENCE - Duration::from_nanos(1));
+                false
             }
-            stepper.advance(CAPTURE_PATIENCE);
-            doorbell.ring();
-        });
+            1 => {
+                clock.advance(Duration::from_nanos(1));
+                false
+            }
+            _ => true,
+        };
         assert_eq!(
-            sniffer.ready(&[Need::Settled(None)], None, &is_never_interrupted),
+            sniffer.ready(&[Need::Settled(None)], None, &step),
             Readiness::Late(Need::Settled(None))
         );
-        assert!(stepping.join().is_ok());
+        assert_eq!(looks.load(Ordering::SeqCst), 2);
         let _ = release.send(());
         drop(release);
         assert!(sniffer.stop().is_ok());
@@ -430,10 +432,13 @@ mod tests {
             ),
             Readiness::Ready
         );
+        assert!(
+            crate::test_support::until(&sniffer.changes, || sniffer.capture(Capturing::is_settled))
+        );
         assert_eq!(
             sniffer.ready(
                 &[Need::Settled(None)],
-                Some(Instant::now() + STATISTICS_INTERVAL / 10),
+                Some(sniffer.changes.clock().now().instant),
                 &is_never_interrupted
             ),
             Readiness::Late(Need::Settled(None)),

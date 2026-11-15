@@ -83,7 +83,6 @@ impl ManualClock {
         self.base.wall
     }
 
-    #[cfg(test)]
     #[must_use]
     pub(crate) fn clock(&self) -> Clock {
         let followed = self.clone();
@@ -202,6 +201,7 @@ pub struct TestEngine {
     line: Box<dyn Pinger>,
     neighbours: Box<dyn Neighbours>,
     session: Option<SessionParts>,
+    clock: ManualClock,
 }
 
 impl TestEngine {
@@ -218,7 +218,14 @@ impl TestEngine {
             line: Box::new(SteadyPinger),
             neighbours: Box::new(NoNeighbours),
             session: None,
+            clock: ManualClock::default(),
         }
+    }
+
+    #[must_use]
+    pub fn on(mut self, clock: &ManualClock) -> Self {
+        self.clock = clock.clone();
+        self
     }
 
     #[must_use]
@@ -273,7 +280,7 @@ impl TestEngine {
     }
 
     pub fn build(self) -> Result<Sniffer, StartError> {
-        Sniffer::assemble(
+        Sniffer::assemble_on(
             Parts {
                 capture: self.capture,
                 folders: self.folders,
@@ -284,6 +291,7 @@ impl TestEngine {
                 neighbours: self.neighbours,
             },
             self.session,
+            self.clock.clock(),
         )
     }
 }

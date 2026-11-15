@@ -26,7 +26,7 @@ pub use seen::SeenCounts;
 use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6};
 pub(crate) use table::{LAYOUTS, TABLES, add_missing_gap_columns};
 
-const SAVE_INTERVAL: Duration = Duration::from_secs(5);
+pub(super) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) fn counted(count: i64) -> Result<u64, DatabaseError> {
     u64::try_from(count).map_err(|_| DatabaseError::refused("the storage holds a count below zero"))

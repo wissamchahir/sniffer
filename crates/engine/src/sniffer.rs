@@ -263,6 +263,14 @@ fn start_line(
 
 impl Sniffer {
     pub fn assemble(parts: Parts, session: Option<SessionParts>) -> Result<Self, StartError> {
+        Self::assemble_on(parts, session, Clock::system())
+    }
+
+    pub(crate) fn assemble_on(
+        parts: Parts,
+        session: Option<SessionParts>,
+        clock: Clock,
+    ) -> Result<Self, StartError> {
         let Parts {
             capture: capture_system,
             folders,
@@ -272,7 +280,7 @@ impl Sniffer {
             line: line_system,
             neighbours,
         } = parts;
-        let changes = Changes::default();
+        let changes = Changes::with_clock(clock);
         let wiring = Arc::new(Wiring::default());
         let special = Arc::new(Registry::built_in());
         let capture = start_capturing(&changes, capture_system, Arc::clone(&special))?;
@@ -659,8 +667,8 @@ impl StorageOnly {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
-    use std::thread;
     use std::time::{Duration, Instant};
 
     use super::{Sniffer, StopError, StorageOnly, Wiring, stop_error, wait_for_answer};
@@ -694,7 +702,7 @@ mod tests {
     use crate::storage::tests::refuse_joins;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, ask};
     use crate::test_support::Scratch;
-    use crate::test_support::{GOOGLE, Opening, TestCapture, TestEngine};
+    use crate::test_support::{GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
     use crate::test_support::{PATIENCE, settle, until};
     use crate::watching::DeviceChoice;
 
@@ -916,17 +924,24 @@ mod tests {
 
     #[test]
     fn a_wait_for_an_answer_keeps_waiting_until_its_deadline() {
+        let clock = ManualClock::default();
         let (sender, answers) = mpsc::channel();
-        let deadline = Some(Instant::now() + STATISTICS_INTERVAL * 2);
-        let answering = thread::spawn(move || {
-            thread::sleep(STATISTICS_INTERVAL + STATISTICS_INTERVAL / 10);
-            let _ = sender.send(7);
-        });
+        let patience = STATISTICS_INTERVAL * 2;
+        let deadline = clock.now().instant.checked_add(patience);
+        let looks = AtomicUsize::new(0);
+        let step = || match looks.fetch_add(1, Ordering::SeqCst) {
+            0 => {
+                clock.advance(patience - Duration::from_nanos(1));
+                false
+            }
+            1 => sender.send(7).is_err(),
+            _ => true,
+        };
         assert_eq!(
-            wait_for_answer(&answers, &Clock::system(), deadline, &|| false),
+            wait_for_answer(&answers, &clock.clock(), deadline, &step),
             Waited::Ready(7)
         );
-        let _ = answering.join();
+        assert_eq!(looks.load(Ordering::SeqCst), 2);
     }
 
     #[test]

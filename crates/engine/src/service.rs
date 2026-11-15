@@ -35,7 +35,7 @@ impl Clock {
         }))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn from(source: impl Fn() -> Moment + Send + Sync + 'static) -> Self {
         Self(Arc::new(source))
     }
@@ -438,7 +438,10 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                 })
             });
             if letter.is_none() {
-                service.wake(clock.now());
+                let now = clock.now();
+                if due.is_some_and(|due| now.instant >= due) {
+                    service.wake(now);
+                }
             }
             let mut letter = letter.or_else(|| inbox.try_receive());
             let batch_started = Instant::now();
@@ -448,6 +451,7 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                     #[cfg(test)]
                     Letter::Barrier(answered) => {
                         let _ = answered.send(());
+                        break;
                     }
                     #[cfg(test)]
                     Letter::Idle(asker) => idle_askers.push(asker),
@@ -1061,7 +1065,7 @@ pub(crate) mod tests {
         StartError, StartFailure, Stopped, View, Worker, cause_of, start, start_on,
     };
     use crate::message::Message;
-    use crate::test_support::{settle, until};
+    use crate::test_support::{ManualClock, settle, until};
 
     pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
@@ -1248,6 +1252,27 @@ pub(crate) mod tests {
         assert!(settle(&changes, &handle.view(), |tally| tally.wakes == 1));
         assert!(handle.has_sent(Order::WakeIn(Duration::ZERO)));
         assert!(settle(&changes, &handle.view(), |tally| tally.wakes == 2));
+    }
+
+    #[test]
+    fn wakes_only_once_its_clock_reaches_its_time() {
+        let clock = ManualClock::default();
+        let changes = Changes::with_clock(clock.clock());
+        let handle = start(Tally::default(), &changes, counter).expect("it starts");
+        let delay = Duration::from_millis(1);
+        assert!(handle.has_sent(Order::WakeIn(delay)));
+        assert!(handle.has_flushed());
+        let reads = clock.reads();
+        let deadline = Instant::now() + PATIENCE;
+        while clock.reads() < reads + 3 && Instant::now() < deadline {
+            thread::yield_now();
+        }
+        assert!(handle.has_flushed());
+        assert_eq!(handle.read(|tally| tally.wakes), 0);
+        clock.advance(delay);
+        assert!(handle.has_flushed() && handle.has_flushed());
+        assert_eq!(handle.read(|tally| tally.wakes), 1);
+        assert!(handle.stop().is_ok());
     }
 
     struct Alarmed {

@@ -168,7 +168,9 @@ pub(crate) mod tests {
     };
     use crate::adapter::Choice;
     use crate::block::AddressBlock;
-    use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed, Subscription};
+    use crate::capturing::{
+        CaptureState, Capturing, Closing, Command as CaptureCommand, Feed, Subscription,
+    };
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
     use crate::hiding::{HideError, Outcome, Rule, RuleId, Target};
@@ -179,11 +181,12 @@ pub(crate) mod tests {
     use crate::message::Message;
     use crate::service::{Changes, Sink, start};
     use crate::sniffer::{Sniffer, StopError, StorageOnly};
+    use crate::storage::history;
     use crate::storage::history::tests::datagram_at;
     #[cfg(unix)]
     use crate::storage::service::open_file;
     use crate::test_support::Scratch;
-    use crate::test_support::{FRIEND, TestCapture, TestEngine, approved};
+    use crate::test_support::{FRIEND, ManualClock, TestCapture, TestEngine, approved};
     use crate::test_support::{PATIENCE, settle, until};
 
     fn folders(scratch: &Scratch) -> Folders {
@@ -203,9 +206,18 @@ pub(crate) mod tests {
     }
 
     fn sniffer(folders: Result<Folders, FolderError>, computer: TestCapture) -> Sniffer {
+        sniffer_on(folders, computer, &ManualClock::default())
+    }
+
+    fn sniffer_on(
+        folders: Result<Folders, FolderError>,
+        computer: TestCapture,
+        clock: &ManualClock,
+    ) -> Sniffer {
         TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
             .capturing(computer)
             .with_folders(folders)
+            .on(clock)
             .build()
             .expect("the services start")
     }
@@ -1621,19 +1633,32 @@ pub(crate) mod tests {
     #[test]
     fn records_the_capture_feed_saves_it_after_five_seconds_and_again_at_the_end() {
         let scratch = Scratch::new();
-        let watching = sniffer(
+        let clock = ManualClock::default();
+        let watching = sniffer_on(
             Ok(folders(&scratch)),
             TestCapture::delivering(vec![
                 datagram_at(FRIEND, Direction::Sent, 100),
                 datagram_at(FRIEND, Direction::Received, 60),
             ]),
+            &clock,
         );
         assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(settle(
-            watching.changes_handle(),
-            watching.storage_handle(),
-            |stored| { stored.saved.is_saved() }
+        let capture = watching.capture_handle();
+        assert!(until(watching.changes_handle(), || capture.read(
+            |capturing: &Capturing| capturing.feeds_sent().saturating_sub(capturing.runs_sent())
+        ) == 2));
+        assert!(capture.has_flushed() && capture.has_flushed());
+        let storage = watching.storage_handle();
+        assert!(storage.has_flushed());
+        let is_saved_after = |step: Duration| {
+            clock.advance(step);
+            assert!(storage.has_flushed() && storage.has_flushed());
+            storage.read(|stored| stored.saved.is_saved())
+        };
+        assert!(!is_saved_after(
+            history::SAVE_INTERVAL - Duration::from_nanos(1)
         ));
+        assert!(is_saved_after(Duration::from_nanos(1)));
         let found = ask(watching.storage_handle(), |reply| {
             Command::History(Query::Peer(FRIEND.into()), reply)
         })

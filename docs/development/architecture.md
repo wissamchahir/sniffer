@@ -82,8 +82,8 @@ A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/rea
 
 - A service implements `Service`: its `Command`, `Event` and `State` types, a `THREAD` name, and `begin`, `command`, `event`, `due`, `wake` and `end`.
 - `service::start` runs it on its own thread, named after `THREAD`, reads every `Moment` from the clock `Changes` holds, and returns a `Handle`.
-- A test builds `Changes` with a clock it can advance, so a wait for a period needs no real time.
-- The thread calls `begin`, then takes queued commands first, asks `due(now)` once for the batch with the loop's moment, waits for one event until that time, drains every event already waiting, and calls `wake` when the time came; a batch whose `due` is not a future time ends after a second, so a flood can't hold the timer back.
+- `Sniffer::assemble` hands every service the system clock, and a test assembles the whole engine through `test_support::TestEngine`, which always hands in a `ManualClock`, so a wait for a period needs no real time and no test of the whole engine waits on a real timer.
+- The thread calls `begin`, then takes queued commands first, asks `due(now)` once for the batch with the loop's moment, waits for one event until that time, drains every event already waiting, and calls `wake` once the clock has reached that time, never on a wait that ran out before the clock did; a batch whose `due` is not a future time ends after a second, so a flood can't hold the timer back.
 - A service's events wait in a queue of at most 32,768 letters, and a full queue leaves the newest letter behind and counts it, so a service slower than the capture can't grow its queue without a number that shows it.
 - A letter can carry a batch, and then the queue counts each packet in it: the backlog, the ceiling and the count left behind are in packets, so the history route's batches of up to 64 hold no more than single packets would.
 - A service asked to finish handles every command and event already queued, then runs `end`.
