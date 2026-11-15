@@ -59,7 +59,8 @@ Apple's list is about 12 MB and the Cloudflare geofeed about 6 MB, so both are l
 gluetun's lists hold the servers the gluetun project finds for VPN companies that publish no list of their own, from each company's config files and DNS.
 gluetun's [README](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/README.md) says "Every month, all the servers data is updated", so Sniffer asks for them every 30 days.
 They hold the addresses a VPN app connects to, and a company can send its users' traffic out through other addresses.
-For Private Internet Access, Sniffer reads both lists, since gluetun's held 3,261 addresses that PIA's own list left out on 2026-11-15.
+For Private Internet Access, Sniffer reads both lists, since gluetun's holds addresses that PIA's own list leaves out.
+At 18:22 UTC on 2026-11-15, 3,356 of gluetun's 4,338 PIA addresses were missing from PIA's 1,559, and the count changes with each request, since PIA's list does.
 
 Sniffer also matches the VPN companies' own networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 

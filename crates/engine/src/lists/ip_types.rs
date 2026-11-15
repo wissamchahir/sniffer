@@ -891,6 +891,34 @@ mod tests {
     }
 
     #[test]
+    fn leaves_telegram_networks_out_of_hosting_since_no_source_says_telegram_hosts() {
+        let lists = world(&[]);
+        for (source, address, network) in [
+            (
+                "RIPEstat announced-prefixes AS59930, 2026-11-15: 91.108.12.0/22",
+                [91, 108, 12, 0],
+                59_930,
+            ),
+            (
+                "RIPEstat announced-prefixes AS44907, 2026-11-15: 91.108.20.0/22",
+                [91, 108, 20, 0],
+                44_907,
+            ),
+            (
+                "RIPEstat announced-prefixes AS211157, 2026-11-15: 185.76.151.0/24",
+                [185, 76, 151, 0],
+                211_157,
+            ),
+        ] {
+            assert_eq!(
+                lists.classify_on(Ipv4Addr::from(address), Some(AsNumber(network)), &SILENT),
+                known(IpType::Unknown, Matched::Nothing),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn names_each_vpn_company_from_real_rows_of_its_list() {
         for (key, owner) in [
             ("nordvpn", "NordVPN"),
@@ -1603,6 +1631,8 @@ mod tests {
             "MF-MOSCOW-MBB-FIXEDIP GPRS pool for APN",
             "BOUYGTEL Mobile Pool for APN 2G/3G/4G End users",
             "pool 5g",
+            "MF-CENTER-3G-Static-Pool",
+            "Center Branch of OJSC MegaFon GPRS Static Pool",
         ] {
             assert!(has_a_mobile_network(text), "{text}");
         }
