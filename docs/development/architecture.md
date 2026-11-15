@@ -143,3 +143,7 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 Where each file lives is in [storage.md](../reference/storage.md).
 
 A hide rule is one module, `crates/engine/src/hiding.rs`: it names a rule's target, approves targets with their confirmations, plans which rules to keep, turn on or add, and sorts a sightings read, while the storage service writes a plan in one SQLite transaction.
+
+A notebook that couldn't be opened is refused in one place, `Stored::readable`: every notebook read, a peer's notes, the hide rules and the file an export writes, answers that problem, whether `Sniffer` or `StorageOnly` asks.
+An export is checked inside the notebook module, by `NotebookFile::export`, which reads its own text back as an import would and counts what it holds, so a front end only writes the text and words the counts.
+Adding every address of a file to a list is its own notebook command, `StorageOnly::add_to_list`, one transaction that shares its list step with an import.

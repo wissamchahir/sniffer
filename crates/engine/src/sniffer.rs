@@ -27,8 +27,9 @@ use crate::service::{
 use crate::session::{Numbers, Owners, Session, SessionService};
 use crate::special::Registry;
 use crate::storage::{
-    Command as StorageCommand, Edit, Event, ImportReport, NotebookFile, PeerHistory, PeerNotes,
-    Problem, Query, StorageService, Stored, ask,
+    AddressList, Command as StorageCommand, Counts, Edit, Event, Export, ExportFailure,
+    ImportReport, ListName, NotebookFile, PeerHistory, PeerNotes, Problem, Query, StorageService,
+    Stored, ask,
 };
 use crate::watching::DeviceChoice;
 
@@ -436,13 +437,7 @@ impl Sniffer {
     }
 
     pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
-        let (notes, unavailable) = self
-            .storage
-            .read(|stored| (stored.notes(peer), stored.notebook_problem.clone()));
-        match unavailable {
-            Some(problem) => Err(problem),
-            None => Ok(notes),
-        }
+        self.storage.read(|stored| stored.notes(peer))
     }
 
     #[must_use]
@@ -451,16 +446,7 @@ impl Sniffer {
     }
 
     pub fn rules(&self) -> Result<Vec<Rule>, Problem> {
-        let (problem, rules) = self.storage.read(|stored| {
-            (
-                stored.notebook_problem.clone(),
-                stored.rules.rules().to_vec(),
-            )
-        });
-        match problem {
-            Some(problem) => Err(problem),
-            None => Ok(rules),
-        }
+        self.storage.read(Stored::rules)
     }
 
     pub fn hide(
@@ -627,29 +613,29 @@ impl StorageOnly {
     }
 
     pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
-        let (notes, unavailable) = self
-            .storage
-            .read(|stored| (stored.notes(peer), stored.notebook_problem.clone()));
-        match unavailable {
-            Some(problem) => Err(problem),
-            None => Ok(notes),
-        }
+        self.storage.read(|stored| stored.notes(peer))
     }
 
-    pub fn export(&self) -> Result<NotebookFile, Problem> {
-        let (file, unavailable) = self
+    pub fn export(&self) -> Result<Export, ExportFailure> {
+        let file = self
             .storage
-            .read(|stored| (stored.export(), stored.notebook_problem.clone()));
-        match unavailable {
-            Some(problem) => Err(problem),
-            None => Ok(file),
-        }
+            .read(Stored::file)
+            .map_err(ExportFailure::Notebook)?;
+        file.export().map_err(ExportFailure::Refused)
     }
 
     pub fn import(&self, file: NotebookFile, is_replace: bool) -> Result<ImportReport, Problem> {
         ask(&self.storage, |reply| StorageCommand::Import {
             file,
             is_replace,
+            reply,
+        })
+    }
+
+    pub fn add_to_list(&self, list: ListName, addresses: AddressList) -> Result<Counts, Problem> {
+        ask(&self.storage, |reply| StorageCommand::AddToList {
+            list,
+            addresses,
             reply,
         })
     }

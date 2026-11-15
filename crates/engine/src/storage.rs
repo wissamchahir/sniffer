@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use crate::adapter::Choice;
 use crate::watching::DeviceChoice;
 
-use crate::hiding::RuleBook;
+use crate::hiding::{Rule, RuleBook};
 #[cfg(any(test, feature = "test-support"))]
 use files::File;
 #[cfg(test)]
@@ -21,12 +21,12 @@ pub use files::{FileFailure, sweep_parts, write_atomically};
 pub use history::{PeerHistory, SeenCounts, StoredJoin};
 use notebook::{Change, Lists, Notes, Settings};
 pub use notebook::{
-    Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, NonEmptyText, PeerNotes,
-    Stamped, TextKind, check_list_name, has_words,
+    Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListName, NonEmptyText,
+    PeerNotes, Stamped, TextKind, has_words,
 };
 pub use notebook_file::{
-    AddressList, AddressListFailure, Counts, EntryProblem, FORMAT, ImportFailure, ImportReport,
-    LONGEST_FILE, MOST_ADDRESSES, NotebookFile, Section, VERSION,
+    AddressList, AddressListFailure, Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT,
+    ImportFailure, ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, Section, VERSION,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use service::{Command, Event, Query, StorageService};
@@ -38,7 +38,7 @@ pub struct Stored {
     pub(crate) rules: RuleBook,
     pub(crate) settings: Settings,
     pub skipped: usize,
-    pub notebook_problem: Option<Problem>,
+    pub(crate) notebook_problem: Option<Problem>,
     pub history_problem: Option<Problem>,
     pub final_save_problem: Option<Problem>,
     pub saved: LastSave,
@@ -80,13 +80,25 @@ impl Stored {
         self.settings.line_target()
     }
 
-    #[must_use]
-    pub fn notes(&self, peer: IpAddr) -> PeerNotes {
-        PeerNotes {
+    pub(crate) fn readable(&self) -> Result<(), Problem> {
+        match &self.notebook_problem {
+            Some(problem) => Err(problem.clone()),
+            None => Ok(()),
+        }
+    }
+
+    pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
+        self.readable()?;
+        Ok(PeerNotes {
             label: self.notes.label(peer).cloned(),
             note: self.notes.note(peer).cloned(),
             lists: self.lists.of(peer),
-        }
+        })
+    }
+
+    pub fn rules(&self) -> Result<Vec<Rule>, Problem> {
+        self.readable()?;
+        Ok(self.rules.rules().to_vec())
     }
 
     #[must_use]
@@ -94,9 +106,9 @@ impl Stored {
         self.notes.label(peer)
     }
 
-    #[must_use]
-    pub fn export(&self) -> NotebookFile {
-        NotebookFile {
+    pub fn file(&self) -> Result<NotebookFile, Problem> {
+        self.readable()?;
+        Ok(NotebookFile {
             labels: self
                 .notes
                 .labels()
@@ -113,7 +125,7 @@ impl Stored {
                 .iter()
                 .map(|(peer, names)| (*peer, names.clone()))
                 .collect(),
-        }
+        })
     }
 
     pub(crate) fn apply(&mut self, change: Change) {
@@ -149,10 +161,10 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Command, Counts, Edit, EditError, Event, File, FileFailure, ImportFailure, LONGEST_LABEL,
-        LONGEST_LIST_NAME, LONGEST_NOTE, LastSave, NonEmptyText, NotebookFile, Problem,
-        ProblemFailure, Query, StorageReply, StorageService, Stored, TextKind, ask,
-        check_list_name, refuse_rule,
+        AddressList, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
+        FileFailure, ImportFailure, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, LastSave,
+        ListName, NonEmptyText, NotebookFile, Problem, ProblemFailure, Query, StorageReply,
+        StorageService, Stored, TextKind, ask, refuse_rule,
     };
     use crate::adapter::Choice;
     use crate::block::AddressBlock;
@@ -699,10 +711,21 @@ pub(crate) mod tests {
         ] {
             storage.edit(edit).expect("the edit is saved");
         }
-        let exported = storage.export().expect("the notebook exports");
-        let text = exported.write();
-        assert!(!text.contains("D2C4A6E8"));
-        assert_eq!(NotebookFile::read(Cursor::new(&text)), Ok(exported.clone()));
+        let export = storage.export().expect("the notebook exports");
+        assert!(!export.text().contains("D2C4A6E8"));
+        assert_eq!(
+            export.contents(),
+            Contents {
+                labels: 2,
+                notes: 1,
+                lists: 2
+            }
+        );
+        let exported = read_back(&storage);
+        assert_eq!(
+            NotebookFile::read(export.text().as_bytes()),
+            Ok(exported.clone())
+        );
         assert!(storage.stop().is_ok());
 
         let second = Scratch::new();
@@ -728,8 +751,13 @@ pub(crate) mod tests {
                 },
             }
         );
-        assert_eq!(storage.export().expect("the notebook exports"), exported);
+        assert_eq!(read_back(&storage), exported);
         assert!(storage.stop().is_ok());
+    }
+
+    fn read_back(storage: &StorageOnly) -> NotebookFile {
+        let export = storage.export().expect("the notebook exports");
+        NotebookFile::read(export.text().as_bytes()).expect("the export reads back")
     }
 
     fn import_file(text: &str) -> NotebookFile {
@@ -789,7 +817,7 @@ pub(crate) mod tests {
                 },
             }
         );
-        let kept = storage.export().expect("the notebook exports");
+        let kept = read_back(&storage);
         assert_eq!(
             kept.labels.get(&IpAddr::from(FRIEND)),
             Some(&"Own".to_owned())
@@ -831,7 +859,7 @@ pub(crate) mod tests {
                 },
             }
         );
-        let won = storage.export().expect("the notebook exports");
+        let won = read_back(&storage);
         assert_eq!(
             won.labels.get(&IpAddr::from(FRIEND)),
             Some(&"File".to_owned())
@@ -854,7 +882,7 @@ pub(crate) mod tests {
         storage
             .import(import_file("File"), true)
             .expect("the first import adds");
-        let before = storage.export().expect("the notebook exports");
+        let before = read_back(&storage);
         let again = storage
             .import(import_file("File"), true)
             .expect("the second import keeps");
@@ -878,7 +906,7 @@ pub(crate) mod tests {
                 },
             }
         );
-        assert_eq!(storage.export().expect("the notebook exports"), before);
+        assert_eq!(read_back(&storage), before);
         assert!(storage.stop().is_ok());
     }
 
@@ -887,7 +915,7 @@ pub(crate) mod tests {
         let scratch = Scratch::new();
         let storage = StorageOnly::open(Ok(folders(&scratch))).expect("the storage starts");
         storage.edit(label("Own")).expect("the edit is saved");
-        let before = storage.export().expect("the notebook exports");
+        let before = read_back(&storage);
         let text = r#"{"format":"sniffer-notebook","version":1,"labels":{"198.51.100.20":"Good","203.0.113.7.8":"Bad"},"notes":{},"lists":{}}"#;
         assert_eq!(
             NotebookFile::read(Cursor::new(text)),
@@ -896,7 +924,85 @@ pub(crate) mod tests {
                 problem: super::EntryProblem::NotAnAddress
             })
         );
-        assert_eq!(storage.export().expect("the notebook exports"), before);
+        assert_eq!(read_back(&storage), before);
+        assert!(storage.stop().is_ok());
+    }
+
+    fn addresses(text: &str) -> AddressList {
+        AddressList::read(Cursor::new(text)).expect("an address list")
+    }
+
+    #[test]
+    fn adds_every_address_to_a_list_once_and_keeps_one_already_on_it() {
+        let scratch = Scratch::new();
+        let storage = StorageOnly::open(Ok(folders(&scratch))).expect("the storage starts");
+        storage
+            .edit(Edit::AddToList {
+                list: "Friends".to_owned(),
+                peer: FRIEND.into(),
+            })
+            .expect("the edit is saved");
+        let friends = ListName::parse("Friends").expect("a list name");
+        assert_eq!(
+            storage.add_to_list(
+                friends.clone(),
+                addresses("203.0.113.7\n198.51.100.20\n198.51.100.20\n")
+            ),
+            Ok(Counts {
+                added: 1,
+                kept: 1,
+                replaced: 0
+            })
+        );
+        let lists = BTreeSet::from(["Friends".to_owned()]);
+        assert_eq!(
+            read_back(&storage).lists,
+            BTreeMap::from([
+                (IpAddr::from(Ipv4Addr::new(198, 51, 100, 20)), lists.clone()),
+                (IpAddr::from(FRIEND), lists.clone()),
+            ])
+        );
+        assert_eq!(
+            storage
+                .notes(Ipv4Addr::new(198, 51, 100, 20).into())
+                .map(|notes| notes.lists),
+            Ok(lists)
+        );
+        assert_eq!(
+            storage.add_to_list(friends, addresses("")),
+            Ok(Counts::default())
+        );
+        assert!(storage.stop().is_ok());
+    }
+
+    #[test]
+    fn an_add_to_a_list_that_fails_part_way_adds_nobody() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        File::Notebook
+            .open(folders.local())
+            .expect("the notebook opens")
+            .execute(
+                "CREATE TRIGGER refuse BEFORE INSERT ON members WHEN new.address = '203.0.113.7' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;",
+            )
+            .expect("a refusing member table");
+        let storage = StorageOnly::open(Ok(folders)).expect("the storage starts");
+        assert_eq!(
+            storage.add_to_list(
+                ListName::parse("Friends").expect("a list name"),
+                addresses("198.51.100.20\n203.0.113.7\n")
+            ),
+            Err(Problem::Failed(ProblemFailure::Refused(Message::new(
+                "the disk said no"
+            ))))
+        );
+        assert_eq!(read_back(&storage), NotebookFile::default());
+        assert_eq!(
+            storage
+                .notes(Ipv4Addr::new(198, 51, 100, 20).into())
+                .map(|notes| notes.lists),
+            Ok(BTreeSet::new())
+        );
         assert!(storage.stop().is_ok());
     }
 
@@ -938,13 +1044,25 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_export_refuses_the_problem_the_notebook_reported() {
+    fn every_notebook_read_refuses_the_problem_the_notebook_reported() {
         let scratch = Scratch::new();
         let first = StorageOnly::open(Ok(folders(&scratch))).expect("the first storage");
+        first.edit(label("Own")).expect("the edit is saved");
         let second = StorageOnly::open(Ok(folders(&scratch))).expect("the second storage");
-        assert_eq!(second.export().err(), Some(Problem::Held));
-        assert!(first.stop().is_ok());
+        assert_eq!(second.export(), Err(ExportFailure::Notebook(Problem::Held)));
+        assert_eq!(second.notes(FRIEND.into()), Err(Problem::Held));
+        let held = sniffer(Ok(folders(&scratch)), TestCapture::opened());
+        assert_eq!(held.notes(FRIEND.into()), Err(Problem::Held));
+        assert_eq!(held.rules(), Err(Problem::Held));
+        assert!(held.stop().is_ok());
         assert!(second.stop().is_ok());
+        assert_eq!(
+            first
+                .notes(FRIEND.into())
+                .map(|notes| notes.label.map(|label| label.text)),
+            Ok(Some("Own".to_owned()))
+        );
+        assert!(first.stop().is_ok());
     }
 
     #[test]
@@ -983,12 +1101,19 @@ pub(crate) mod tests {
                 Err(Problem::Edit(EditError::TooLong { kind, longest }))
             );
         }
+        assert_eq!(read_back(&storage), NotebookFile::default());
         assert_eq!(
-            storage.export().expect("the notebook exports"),
-            NotebookFile::default()
+            ListName::parse("Friends").map(|list| list.text().to_owned()),
+            Ok("Friends".to_owned())
         );
-        assert_eq!(check_list_name("Friends"), Ok(()));
-        assert_eq!(check_list_name(" "), Err(EditError::EmptyListName));
+        assert_eq!(ListName::parse(" "), Err(EditError::EmptyListName));
+        assert_eq!(
+            ListName::parse(&"a".repeat(LONGEST_LIST_NAME + 1)),
+            Err(EditError::TooLong {
+                kind: TextKind::ListName,
+                longest: LONGEST_LIST_NAME
+            })
+        );
         assert!(storage.stop().is_ok());
     }
 

@@ -11,7 +11,7 @@ use crate::lists::{Lists, TrialAnswer};
 use crate::lookups::{self, Answers, LookUpAnswer, LookUpRefusal, Lookups};
 use crate::service::{Cause, Handle, Reply, Service, Stopped, Waited};
 use crate::session::Session;
-use crate::storage::Problem;
+use crate::storage::{Problem, Stored};
 
 pub const CAPTURE_PATIENCE: Duration = Duration::from_secs(30);
 
@@ -122,12 +122,10 @@ impl Sniffer {
                         .read(|capturing| capturing.state().failure().is_some()))
                 })
             }),
-            Need::Notebook => self
-                .storage
-                .read(|stored| stored.notebook_problem.clone())
-                .map_or(Readiness::Ready, |problem| {
-                    Readiness::Stopped(Why::Notebook(problem))
-                }),
+            Need::Notebook => self.storage.read(Stored::readable).map_or_else(
+                |problem| Readiness::Stopped(Why::Notebook(problem)),
+                |()| Readiness::Ready,
+            ),
             Need::Lists => self.until(wait, || self.lists_are(Lists::is_loaded)),
             Need::Refreshed => self.until(wait, || self.lists_are(Lists::is_idle)),
             Need::Tried { key, from } => self.try_list(key, from, wait),

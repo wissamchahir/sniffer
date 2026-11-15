@@ -18,8 +18,8 @@ use sniffer_engine::service::{Cause, StartFailure, Step, Stopped};
 use sniffer_engine::session::{Contradiction, HEADING, Refusal};
 use sniffer_engine::sniffer::{CAPTURE_PATIENCE, Need, StopError, Why};
 use sniffer_engine::storage::{
-    AddressListFailure, EditError, EntryProblem, FORMAT, ImportFailure, LONGEST_LABEL,
-    LONGEST_LIST_NAME, LONGEST_NOTE, Problem, ProblemFailure, Section, VERSION,
+    AddressListFailure, EditError, EntryProblem, ExportFailure, FORMAT, ImportFailure,
+    LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, Problem, ProblemFailure, Section, VERSION,
 };
 use sniffer_engine::text::{self, Counted};
 
@@ -627,6 +627,16 @@ pub(crate) fn edit_error(error: &EditError) -> String {
     }
 }
 
+pub(crate) fn export_failure(path: &str, failure: &ExportFailure) -> String {
+    match failure {
+        ExportFailure::Notebook(problem) => storage_problem(problem),
+        ExportFailure::Refused(refusal) => format!(
+            "Sniffer couldn't export {path}: {}",
+            import_failure(refusal)
+        ),
+    }
+}
+
 pub(crate) fn import_failure(failure: &ImportFailure) -> String {
     match failure {
         ImportFailure::TooBig { longest } => format!("it is larger than {longest} bytes"),
@@ -746,16 +756,17 @@ mod tests {
     use sniffer_engine::session::{Contradiction, Measurement, Refusal};
     use sniffer_engine::sniffer::{Need, StopError, Why};
     use sniffer_engine::storage::{
-        AddressListFailure, EditError, EntryProblem, FileFailure, ImportFailure, LONGEST_FILE,
-        LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Problem, ProblemFailure,
-        Section, TextKind,
+        AddressListFailure, EditError, EntryProblem, ExportFailure, FileFailure, ImportFailure,
+        LONGEST_FILE, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Problem,
+        ProblemFailure, Section, TextKind,
     };
 
     use super::{
-        address_error, address_list_failure, as_number, capture_failure, cause, hostname_failure,
-        import_failure, late, line, list_failure, listing_failure, lists_problem, lookup,
-        lookup_failure, lookup_problem, parse_error, place_text, read_error, recording_error,
-        recording_failure, refusal, start_failure, stop_error, storage_problem, why,
+        address_error, address_list_failure, as_number, capture_failure, cause, export_failure,
+        hostname_failure, import_failure, late, line, list_failure, listing_failure, lists_problem,
+        lookup, lookup_failure, lookup_problem, parse_error, place_text, read_error,
+        recording_error, recording_failure, refusal, start_failure, stop_error, storage_problem,
+        why,
     };
 
     #[test]
@@ -1606,6 +1617,32 @@ mod tests {
         ];
         for (problem, sentence) in problems {
             assert_eq!(storage_problem(&problem), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_a_notebook_cannot_be_exported() {
+        let failures = [
+            (
+                ExportFailure::Notebook(Problem::Held),
+                "Another Sniffer is using your storage. Close it and try again.",
+            ),
+            (
+                ExportFailure::Refused(ImportFailure::TooBig {
+                    longest: 67_108_864,
+                }),
+                "Sniffer couldn't export notebook.json: it is larger than 67108864 bytes",
+            ),
+            (
+                ExportFailure::Refused(ImportFailure::Entry {
+                    address: Message::new("203.0.113.7"),
+                    problem: EntryProblem::NoteTooLong,
+                }),
+                "Sniffer couldn't export notebook.json: entry 203.0.113.7 has a note longer than 16384 bytes",
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(export_failure("notebook.json", &failure), sentence);
         }
     }
 

@@ -568,31 +568,38 @@ Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::
 
 ### Moving a notebook
 
-`StorageOnly::export()` gives every label, note and list as one `storage::NotebookFile`, and `StorageOnly::import(file, is_replace)` merges one back and answers an `storage::ImportReport`.
+`StorageOnly::export()` gives every label, note and list as one `storage::Export`, the file's text and its `storage::Contents`, and `StorageOnly::import(file, is_replace)` merges one back and answers an `storage::ImportReport`.
+An export is valid by construction: the engine reads its own text back as an import would, and answers `storage::ExportFailure::Refused` with the `ImportFailure` that import would give, such as a notebook larger than an import takes, or `ExportFailure::Notebook` with the notebook's problem.
 A file is JSON with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text, as [storage.md](../reference/storage.md) says.
 An import's file is untrusted: `NotebookFile::read_limited(reader)` bounds its size, and `NotebookFile::read(reader)` reads one back.
 Both name the entry they refuse, and `NotebookFile::write()` prints it.
 An import is one transaction, it never removes an entry, and `is_replace` makes the file win where both hold one and they differ, while an identical value, and a list entry already present, counts as kept.
 `storage::AddressList::read(reader)` reads one IPv4 or IPv6 address per line, skips blank lines and names the line it refuses.
-`storage::check_list_name(list)` answers the same `EditError` the notebook would, so a front end that builds a list name from its own input refuses it before a transaction.
+`storage::ListName::parse(list)` answers the same `EditError` the notebook would, so a front end refuses a bad list name before it reads a file.
+`StorageOnly::add_to_list(list, addresses)` adds every address of an `AddressList` to that list in one transaction, counts an address named twice once, and answers a `storage::Counts` of the addresses added and the ones already on the list.
 
 ```rust
 use std::fs::File;
-use sniffer_engine::storage::{AddressList, NotebookFile};
+use sniffer_engine::storage::{AddressList, ListName, NotebookFile};
 
-let exported = storage.export().map_err(|problem| problem.to_string())?;
-std::fs::write(path, exported.write()).map_err(|error| error.to_string())?;
+let export = storage.export().map_err(|failure| failure.to_string())?;
+std::fs::write(path, export.text()).map_err(|error| error.to_string())?;
+let labels = export.contents().labels;
 let file = NotebookFile::read_limited(File::open(path).map_err(|error| error.to_string())?)
     .map_err(|refusal| refusal.to_string())?;
 let report = storage.import(file, false).map_err(|problem| problem.to_string())?;
 let added = report.labels.added;
+let friends = ListName::parse("Friends").map_err(|error| error.to_string())?;
 let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to_string())?)
     .map_err(|refusal| refusal.to_string())?;
+let counts = storage.add_to_list(friends, addresses).map_err(|problem| problem.to_string())?;
 ```
 
 | Type                     | Values                                                                                                                                                                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::NotebookFile`  | `labels: BTreeMap<IpAddr, String>`, `notes`, and `lists: BTreeMap<IpAddr, BTreeSet<String>>`; `read`, `read_limited`, `write`, `FORMAT` and `VERSION`                                                                                 |
+| `storage::Export`        | `text()`, the file to write, and `contents()`, a `storage::Contents` of its `labels`, `notes` and `lists`, the list entries it holds                                                                                                 |
+| `storage::ExportFailure` | `Notebook`, the notebook's `Problem`, or `Refused`, the `ImportFailure` a later import of the text would give; the app words it in `wording::export_failure`                                                                         |
 | `storage::ImportReport`  | `labels`, `notes` and `lists`, each a `storage::Counts`                                                                                                                                                                               |
 | `storage::Counts`        | `added`, `kept` and `replaced`                                                                                                                                                                                                        |
 | `storage::ImportFailure` | why a file is refused: `TooBig`, `Unreadable`, `NotJson`, `Missing`, `NotObject`, `WrongFormat`, `WrongVersion`, `Newer` or `Entry`, which names the address and what is wrong with it; the app words it in `wording::import_failure` |

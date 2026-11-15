@@ -8,6 +8,7 @@ use crate::peers::PEER_LIMIT;
 
 use super::files::FileFailure;
 use super::notebook::{LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, has_words};
+use super::reply::Problem;
 
 pub const FORMAT: &str = "sniffer-notebook";
 pub const VERSION: u32 = 1;
@@ -21,6 +22,37 @@ pub struct NotebookFile {
     pub labels: BTreeMap<IpAddr, String>,
     pub notes: BTreeMap<IpAddr, String>,
     pub lists: BTreeMap<IpAddr, BTreeSet<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Export {
+    text: String,
+    contents: Contents,
+}
+
+impl Export {
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    #[must_use]
+    pub fn contents(&self) -> Contents {
+        self.contents
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    pub labels: usize,
+    pub notes: usize,
+    pub lists: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportFailure {
+    Notebook(Problem),
+    Refused(ImportFailure),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -201,6 +233,25 @@ impl NotebookFile {
         Ok(file)
     }
 
+    pub(crate) fn export(&self) -> Result<Export, ImportFailure> {
+        let text = self.write();
+        if text.len() > LONGEST_FILE {
+            return Err(ImportFailure::TooBig {
+                longest: LONGEST_FILE,
+            });
+        }
+        let written = Self::parse(text.as_bytes())?;
+        let contents = Contents {
+            labels: written.labels.len(),
+            notes: written.notes.len(),
+            lists: written
+                .lists
+                .values()
+                .fold(0_usize, |total, names| total.saturating_add(names.len())),
+        };
+        Ok(Export { text, contents })
+    }
+
     #[must_use]
     pub fn write(&self) -> String {
         let labels = Json::Object(
@@ -331,9 +382,9 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     use super::{
-        AddressList, AddressListFailure, EntryProblem, FileFailure, ImportFailure, LONGEST_FILE,
-        LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Message, NotebookFile,
-        Section,
+        AddressList, AddressListFailure, Contents, EntryProblem, FileFailure, ImportFailure,
+        LONGEST_FILE, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Message,
+        NotebookFile, Section,
     };
 
     struct Broken;
@@ -639,6 +690,83 @@ mod tests {
             Err(AddressListFailure::TooBig {
                 longest: LONGEST_FILE
             })
+        );
+    }
+
+    fn notes_of(lengths: &[usize]) -> NotebookFile {
+        NotebookFile {
+            notes: lengths
+                .iter()
+                .zip(0..)
+                .map(|(length, number): (&usize, u32)| {
+                    (
+                        IpAddr::V4(Ipv4Addr::from(0x0B00_0000 + number)),
+                        "a".repeat(*length),
+                    )
+                })
+                .collect(),
+            ..NotebookFile::default()
+        }
+    }
+
+    #[test]
+    fn exports_a_notebook_exactly_as_long_as_the_longest_file() {
+        let mut lengths = vec![LONGEST_NOTE; 4_097];
+        let mut excess = notes_of(&lengths).write().len() - LONGEST_FILE;
+        for length in &mut lengths {
+            let cut = excess.min(LONGEST_NOTE - 1);
+            *length -= cut;
+            excess -= cut;
+        }
+        assert_eq!(excess, 0);
+        let export = notes_of(&lengths)
+            .export()
+            .expect("a file of the longest length");
+        assert_eq!(export.text().len(), LONGEST_FILE);
+        assert_eq!(
+            export.contents(),
+            Contents {
+                labels: 0,
+                notes: 4_097,
+                lists: 0
+            }
+        );
+    }
+
+    #[test]
+    fn refuses_to_export_a_notebook_a_later_import_would_refuse() {
+        assert_eq!(
+            notes_of(&[LONGEST_NOTE; 4_097]).export(),
+            Err(ImportFailure::TooBig {
+                longest: LONGEST_FILE
+            })
+        );
+        let too_long = NotebookFile {
+            notes: [(IpAddr::V4(FRIEND), "a".repeat(LONGEST_NOTE + 1))].into(),
+            ..NotebookFile::default()
+        };
+        assert_eq!(
+            too_long.export(),
+            Err(ImportFailure::Entry {
+                address: Message::new("203.0.113.7"),
+                problem: EntryProblem::NoteTooLong
+            })
+        );
+        let within_limits = file();
+        let export = within_limits
+            .export()
+            .expect("a notebook within the limits");
+        assert_eq!(
+            export.contents(),
+            Contents {
+                labels: 2,
+                notes: 1,
+                lists: 2
+            }
+        );
+        assert_eq!(
+            NotebookFile::read(export.text().as_bytes()),
+            Ok(within_limits)
         );
     }
 }
