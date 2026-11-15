@@ -29,6 +29,13 @@ Without the ARM64 target, Rust stops on every crate with "can't find crate for `
 `Cargo.lock` is committed, so `--locked` builds the same versions every time, and the release profile sets `lto = "fat"` with `codegen-units = 1`.
 On 2026-11-15, with rustc 1.100.0 and the generated bindings, `sniffer.exe` measured 12,949,504 bytes for x64 and 12,584,960 bytes for ARM64, and one clean build took 78.6 seconds for x64 and 82.1 seconds for ARM64, against 99.8 and 103.6 seconds with the `windows` crate the same night.
 
+`cargo build --profile profiling --target x86_64-pc-windows-msvc` builds the same optimized code with full debug information, no stripping and no LTO, for a profiler or a benchmark, into `target\x86_64-pc-windows-msvc\profiling\sniffer.exe`.
+That profile inherits `release`, so a change to the shipped settings reaches it too, and [Cargo's profiles](https://doc.rust-lang.org/cargo/reference/profiles.html) has the settings themselves.
+
+`.cargo/config.toml` sets `registry.global-min-publish-age` to `3 days`, so Cargo skips a version published less than three days ago and prints the version it held back, as [Cargo's configuration](https://doc.rust-lang.org/cargo/reference/config.html#registryglobal-min-publish-age) describes.
+Three days is the age [Rust 1.100's release notes](https://blog.rust-lang.org/2026/11/12/Rust-1.100.0/) use, and it covers the hours or days in which scanners and the community usually catch a malicious release.
+`CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update CRATE --precise VERSION` overrides it for one crate when a new version is needed at once.
+
 ## What the build does
 
 - `crates/engine/src/libpcap.rs` binds the `wpcap.dll` functions Sniffer uses, resolving them from the Npcap that detection loaded, so no `wpcap` import is linked, `sniffer.exe` starts without Npcap, and the build needs no Npcap SDK.

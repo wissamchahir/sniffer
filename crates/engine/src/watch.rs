@@ -406,6 +406,7 @@ mod tests {
             }),
             classification_source: None,
             owner: Owner::Unlisted,
+            is_tunnel: false,
             organization: None,
             organization_source: None,
             hostname: None,

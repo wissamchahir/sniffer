@@ -137,7 +137,10 @@ pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) ->
         ),
         detail(
             kind,
-            Some(wording::classification(&sighting.classification)),
+            Some(wording::classification(
+                &sighting.classification,
+                sighting.is_tunnel,
+            )),
             sighting.classification_source,
         ),
         detail(
@@ -263,7 +266,10 @@ fn row(
         now,
     ));
     if layout == SightingsLayout::Watch {
-        cells.push(wording::classification(&sighting.classification));
+        cells.push(wording::classification(
+            &sighting.classification,
+            sighting.is_tunnel,
+        ));
         cells.push(wording::owner(sighting.owner).to_owned());
         cells.push(
             sighting
@@ -345,7 +351,7 @@ fn classification_row(sighting: &Sighting) -> String {
     format!(
         "{:<ADDRESS_WIDTH$}  {}",
         sighting.address.to_string(),
-        wording::classification(&sighting.classification)
+        wording::classification(&sighting.classification, sighting.is_tunnel)
     )
 }
 
@@ -485,6 +491,7 @@ mod tests {
             }),
             classification_source: Some(source),
             owner: Owner::Unlisted,
+            is_tunnel: false,
             organization_source: organization.as_ref().map(|_| source),
             organization,
             hostname: Some(ResolvedHostname::Verified("dns.google".to_owned())),
@@ -952,6 +959,84 @@ mod tests {
         assert!(text.contains("GOGL\\nStorage: fake"), "{text}");
         assert!(text.contains("dns.google\\nStorage: fake"), "{text}");
         assert!(!text.contains("\nStorage: fake"), "{text}");
+    }
+
+    #[test]
+    fn marks_a_tunnel_address_in_the_details_and_the_watch() {
+        let mut row = sighting([74, 125, 250, 129], None);
+        row.address = IpAddr::V6("2002:c001:0203::".parse().expect("an IPv6 address"));
+        row.is_tunnel = true;
+        let details = super::peer_details(&row, None);
+        assert!(
+            details
+                .iter()
+                .any(|line| line.contains("Hosting, Cloudflare (tunnel)")),
+            "{details:?}"
+        );
+        let sightings = Sightings {
+            rows: vec![row],
+            ..Sightings::default()
+        };
+        let text = render(
+            &capture(),
+            &sightings,
+            now(),
+            &Locations::built_in(),
+            SightingsLayout::Watch,
+            None,
+            None,
+        );
+        assert!(text.contains("Hosting, Cloudflare (tunnel)"), "{text}");
+        let plain = render(
+            &capture(),
+            &Sightings {
+                rows: vec![sighting([74, 125, 250, 129], None)],
+                ..Sightings::default()
+            },
+            now(),
+            &Locations::built_in(),
+            SightingsLayout::Watch,
+            None,
+            None,
+        );
+        assert!(!plain.contains("tunnel"), "{plain}");
+    }
+
+    #[test]
+    fn marks_a_mobile_or_relay_peer_as_located_unreliably_in_the_details_and_the_watch() {
+        let mut relay = sighting([172, 224, 226, 31], None);
+        relay.classification = Classification::Known(Typing {
+            ip_type: IpType::Relay,
+            matched: Matched::List("iCloud Private Relay"),
+            is_stale: false,
+        });
+        let details = super::peer_details(&relay, None);
+        assert!(
+            details
+                .iter()
+                .any(|line| line.contains("Relay, iCloud Private Relay (location unreliable)")),
+            "{details:?}"
+        );
+        let hosting = sighting([74, 125, 250, 129], None);
+        let sightings = Sightings {
+            rows: vec![relay, hosting],
+            ..Sightings::default()
+        };
+        let text = render(
+            &capture(),
+            &sightings,
+            now(),
+            &Locations::built_in(),
+            SightingsLayout::Watch,
+            None,
+            None,
+        );
+        assert!(
+            text.contains("Relay, iCloud Private Relay (location unreliable)"),
+            "{text}"
+        );
+        assert!(text.contains("Hosting, Cloudflare"), "{text}");
+        assert_eq!(text.matches("location unreliable").count(), 1, "{text}");
     }
 
     #[test]

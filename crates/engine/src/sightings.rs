@@ -60,6 +60,7 @@ pub struct Sighting {
     pub classification: Classification<'static>,
     pub classification_source: Option<Source>,
     pub owner: Owner,
+    pub is_tunnel: bool,
     pub organization: Option<String>,
     pub organization_source: Option<Source>,
     pub hostname: Option<ResolvedHostname>,
@@ -139,6 +140,7 @@ impl Sniffer {
                     country,
                     place,
                     network,
+                    is_tunnel,
                 } = located.take(address);
                 let registration = registrations.get(&address);
                 let hostname = hostnames.get(&address);
@@ -165,6 +167,7 @@ impl Sniffer {
                     network: network.map(|network| network.value),
                     classification: observed.classification,
                     classification_source,
+                    is_tunnel,
                     owner: self.owner_of(address),
                     organization,
                     organization_source,
@@ -462,6 +465,30 @@ mod tests {
         );
         assert_eq!(located.take(address), first);
         assert_eq!(located.take(address), Located::default());
+    }
+
+    #[test]
+    fn flags_the_addresses_the_iana_registry_gives_no_reachability_of_their_own() {
+        let lists = holding_at(&[], Some(clock()));
+        let tunnel = |text: &str| text.parse::<IpAddr>().expect("an address");
+        let addresses = [
+            tunnel("2002:c001:0203::"),
+            tunnel("2002:09fe:fdfc::1"),
+            tunnel("2001:0:cb00:7178:0:efff:3fff:fdfe"),
+            tunnel("2606:4700:4700::1111"),
+            tunnel("2001:db8::1"),
+            tunnel("192.1.2.3"),
+        ];
+        let mut located = located(&lists, &addresses);
+        let flags: Vec<bool> = addresses
+            .iter()
+            .map(|address| located.take(*address).is_tunnel)
+            .collect();
+        assert_eq!(
+            flags,
+            [true, true, true, false, false, false],
+            "RFC 3056 section 5.1 sites A and B, RFC 6081 figure 2, Cloudflare's public DNS, the IANA documentation row and an IPv4 address"
+        );
     }
 
     #[test]
