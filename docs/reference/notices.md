@@ -64,15 +64,11 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 | <https://crates.io/crates/serde>                | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/serde_core>           | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/thiserror>            | 2.0.21  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
-| <https://crates.io/crates/windows>              | 0.62.2  | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows-collections>  | 0.3.2   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows-core>         | 0.62.2  | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows-future>       | 0.3.2   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows-link>         | 0.2.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows-numerics>     | 0.3.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows-result>       | 0.4.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows-strings>      | 0.5.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows-threading>    | 0.2.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-collections>  | 0.100.0 | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-core>         | 0.100.0 | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-link>         | 0.100.0 | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-result>       | 0.100.0 | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-strings>      | 0.100.0 | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/zlib-rs>              | 0.6.8   | Zlib                      | Zlib         | (C) 2024 Trifecta Tech Foundation                            |
 
 Rust's standard library, `std`, `core` and `alloc`, is linked into `sniffer.exe` too, under MIT OR Apache-2.0, and Sniffer uses it under the MIT License, Copyright (c) The Rust Project Developers (see <https://thanks.rust-lang.org>).

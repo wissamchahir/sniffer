@@ -1,0 +1,3263 @@
+#[inline]
+pub unsafe fn BCryptHash(
+    halgorithm: BCRYPT_ALG_HANDLE,
+    pbsecret: Option<&[u8]>,
+    pbinput: &[u8],
+    pboutput: *mut u8,
+    cboutput: u32,
+) -> windows_core::NTSTATUS {
+    windows_core::link!("bcrypt.dll" "system" fn BCryptHash(halgorithm : BCRYPT_ALG_HANDLE, pbsecret : *const u8, cbsecret : u32, pbinput : *const u8, cbinput : u32, pboutput : *mut u8, cboutput : u32) -> windows_core::NTSTATUS);
+    unsafe {
+        BCryptHash(
+            halgorithm as _,
+            pbsecret.map_or(core::ptr::null(), |slice| slice.as_ptr()),
+            pbsecret.map_or(0, |slice| slice.len().try_into().unwrap()),
+            pbinput.as_ptr(),
+            pbinput.len().try_into().unwrap(),
+            pboutput as _,
+            cboutput,
+        )
+    }
+}
+#[inline]
+pub unsafe fn CancelMibChangeNotify2(notificationhandle: HANDLE) -> windows_core::NTSTATUS {
+    windows_core::link!("iphlpapi.dll" "system" fn CancelMibChangeNotify2(notificationhandle : HANDLE) -> windows_core::NTSTATUS);
+    unsafe { CancelMibChangeNotify2(notificationhandle) }
+}
+#[inline]
+pub unsafe fn CloseHandle(hobject: HANDLE) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn CloseHandle(hobject : HANDLE) -> windows_core::BOOL);
+    unsafe { CloseHandle(hobject) }
+}
+#[inline]
+pub unsafe fn CoTaskMemFree(pv: *mut core::ffi::c_void) {
+    windows_core::link!("ole32.dll" "system" fn CoTaskMemFree(pv : *mut core::ffi::c_void));
+    unsafe { CoTaskMemFree(pv as _) }
+}
+#[inline]
+pub unsafe fn CreateToolhelp32Snapshot(dwflags: u32, th32processid: u32) -> HANDLE {
+    windows_core::link!("kernel32.dll" "system" fn CreateToolhelp32Snapshot(dwflags : u32, th32processid : u32) -> HANDLE);
+    unsafe { CreateToolhelp32Snapshot(dwflags, th32processid) }
+}
+#[inline]
+pub unsafe fn DnsCancelQueryRaw(cancelhandle: *const DNS_QUERY_RAW_CANCEL) -> DNS_STATUS {
+    windows_core::link!("dnsapi.dll" "system" fn DnsCancelQueryRaw(cancelhandle : *const DNS_QUERY_RAW_CANCEL) -> DNS_STATUS);
+    unsafe { DnsCancelQueryRaw(cancelhandle) }
+}
+#[inline]
+pub unsafe fn DnsQueryRaw(
+    queryrequest: *const DNS_QUERY_RAW_REQUEST,
+    cancelhandle: *mut DNS_QUERY_RAW_CANCEL,
+) -> DNS_STATUS {
+    windows_core::link!("dnsapi.dll" "system" fn DnsQueryRaw(queryrequest : *const DNS_QUERY_RAW_REQUEST, cancelhandle : *mut DNS_QUERY_RAW_CANCEL) -> DNS_STATUS);
+    unsafe { DnsQueryRaw(queryrequest, cancelhandle as _) }
+}
+#[inline]
+pub unsafe fn DnsQueryRawResultFree(queryresults: *mut DNS_QUERY_RAW_RESULT) {
+    windows_core::link!("dnsapi.dll" "system" fn DnsQueryRawResultFree(queryresults : *mut DNS_QUERY_RAW_RESULT));
+    unsafe { DnsQueryRawResultFree(queryresults as _) }
+}
+#[inline]
+pub unsafe fn FreeLibrary(hlibmodule: HMODULE) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn FreeLibrary(hlibmodule : HMODULE) -> windows_core::BOOL);
+    unsafe { FreeLibrary(hlibmodule) }
+}
+#[inline]
+pub unsafe fn FreeMibTable(memory: *const core::ffi::c_void) {
+    windows_core::link!("iphlpapi.dll" "system" fn FreeMibTable(memory : *const core::ffi::c_void));
+    unsafe { FreeMibTable(memory) }
+}
+#[inline]
+pub unsafe fn GetAdaptersAddresses(
+    family: u32,
+    flags: u32,
+    reserved: Option<*const core::ffi::c_void>,
+    adapteraddresses: Option<*mut IP_ADAPTER_ADDRESSES_LH>,
+    sizepointer: *mut u32,
+) -> u32 {
+    windows_core::link!("iphlpapi.dll" "system" fn GetAdaptersAddresses(family : u32, flags : u32, reserved : *const core::ffi::c_void, adapteraddresses : *mut IP_ADAPTER_ADDRESSES_LH, sizepointer : *mut u32) -> u32);
+    unsafe {
+        GetAdaptersAddresses(
+            family,
+            flags,
+            reserved.unwrap_or(core::mem::zeroed()) as _,
+            adapteraddresses.unwrap_or(core::mem::zeroed()) as _,
+            sizepointer as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn GetBestRoute2(
+    interfaceluid: Option<*const NET_LUID>,
+    interfaceindex: NET_IFINDEX,
+    sourceaddress: Option<*const SOCKADDR_INET>,
+    destinationaddress: *const SOCKADDR_INET,
+    addresssortoptions: u32,
+    bestroute: *mut MIB_IPFORWARD_ROW2,
+    bestsourceaddress: *mut SOCKADDR_INET,
+) -> windows_core::NTSTATUS {
+    windows_core::link!("iphlpapi.dll" "system" fn GetBestRoute2(interfaceluid : *const NET_LUID, interfaceindex : NET_IFINDEX, sourceaddress : *const SOCKADDR_INET, destinationaddress : *const SOCKADDR_INET, addresssortoptions : u32, bestroute : *mut MIB_IPFORWARD_ROW2, bestsourceaddress : *mut SOCKADDR_INET) -> windows_core::NTSTATUS);
+    unsafe {
+        GetBestRoute2(
+            interfaceluid.unwrap_or(core::mem::zeroed()) as _,
+            interfaceindex,
+            sourceaddress.unwrap_or(core::mem::zeroed()) as _,
+            destinationaddress,
+            addresssortoptions,
+            bestroute as _,
+            bestsourceaddress as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn GetCurrentProcess() -> HANDLE {
+    windows_core::link!("kernel32.dll" "system" fn GetCurrentProcess() -> HANDLE);
+    unsafe { GetCurrentProcess() }
+}
+#[inline]
+pub unsafe fn GetCurrentProcessId() -> u32 {
+    windows_core::link!("kernel32.dll" "system" fn GetCurrentProcessId() -> u32);
+    unsafe { GetCurrentProcessId() }
+}
+#[inline]
+pub unsafe fn GetIpNetTable2(
+    family: ADDRESS_FAMILY,
+    table: *mut PMIB_IPNET_TABLE2,
+) -> windows_core::NTSTATUS {
+    windows_core::link!("iphlpapi.dll" "system" fn GetIpNetTable2(family : ADDRESS_FAMILY, table : *mut PMIB_IPNET_TABLE2) -> windows_core::NTSTATUS);
+    unsafe { GetIpNetTable2(family, table as _) }
+}
+#[inline]
+pub unsafe fn GetModuleFileNameW(
+    hmodule: Option<HMODULE>,
+    lpfilename: windows_core::PWSTR,
+    nsize: u32,
+) -> u32 {
+    windows_core::link!("kernel32.dll" "system" fn GetModuleFileNameW(hmodule : HMODULE, lpfilename : windows_core::PWSTR, nsize : u32) -> u32);
+    unsafe {
+        GetModuleFileNameW(
+            hmodule.unwrap_or(core::mem::zeroed()) as _,
+            lpfilename,
+            nsize,
+        )
+    }
+}
+#[inline]
+pub unsafe fn GetModuleHandleW<P0>(lpmodulename: P0) -> HMODULE
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn GetModuleHandleW(lpmodulename : windows_core::PCWSTR) -> HMODULE);
+    unsafe { GetModuleHandleW(lpmodulename.param().abi()) }
+}
+#[inline]
+pub unsafe fn GetProcAddress<P1>(hmodule: HMODULE, lpprocname: P1) -> FARPROC
+where
+    P1: windows_core::Param<windows_core::PCSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn GetProcAddress(hmodule : HMODULE, lpprocname : windows_core::PCSTR) -> FARPROC);
+    unsafe { GetProcAddress(hmodule, lpprocname.param().abi()) }
+}
+#[inline]
+pub unsafe fn GetProcessMemoryInfo(
+    process: HANDLE,
+    ppsmemcounters: *mut PROCESS_MEMORY_COUNTERS,
+    cb: u32,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" "K32GetProcessMemoryInfo" fn GetProcessMemoryInfo(process : HANDLE, ppsmemcounters : *mut PROCESS_MEMORY_COUNTERS, cb : u32) -> windows_core::BOOL);
+    unsafe { GetProcessMemoryInfo(process, ppsmemcounters as _, cb) }
+}
+#[inline]
+pub unsafe fn GetThreadDescription(hthread: HANDLE) -> windows_core::Result<windows_core::PWSTR> {
+    windows_core::link!("kernel32.dll" "system" fn GetThreadDescription(hthread : HANDLE, ppszthreaddescription : *mut windows_core::PWSTR) -> windows_core::HRESULT);
+    unsafe {
+        let mut result__ = core::mem::zeroed();
+        GetThreadDescription(hthread, &mut result__).map(|| result__)
+    }
+}
+#[inline]
+pub unsafe fn Icmp6CreateFile() -> HANDLE {
+    windows_core::link!("iphlpapi.dll" "system" fn Icmp6CreateFile() -> HANDLE);
+    unsafe { Icmp6CreateFile() }
+}
+#[inline]
+pub unsafe fn Icmp6SendEcho2(
+    icmphandle: HANDLE,
+    event: Option<HANDLE>,
+    apcroutine: FARPROC,
+    apccontext: Option<*const core::ffi::c_void>,
+    sourceaddress: *const SOCKADDR_IN6_LH,
+    destinationaddress: *const SOCKADDR_IN6_LH,
+    requestdata: *const core::ffi::c_void,
+    requestsize: u16,
+    requestoptions: Option<*const IP_OPTION_INFORMATION>,
+    replybuffer: *mut core::ffi::c_void,
+    replysize: u32,
+    timeout: u32,
+) -> u32 {
+    windows_core::link!("iphlpapi.dll" "system" fn Icmp6SendEcho2(icmphandle : HANDLE, event : HANDLE, apcroutine : FARPROC, apccontext : *const core::ffi::c_void, sourceaddress : *const SOCKADDR_IN6_LH, destinationaddress : *const SOCKADDR_IN6_LH, requestdata : *const core::ffi::c_void, requestsize : u16, requestoptions : *const IP_OPTION_INFORMATION, replybuffer : *mut core::ffi::c_void, replysize : u32, timeout : u32) -> u32);
+    unsafe {
+        Icmp6SendEcho2(
+            icmphandle,
+            event.unwrap_or(core::mem::zeroed()) as _,
+            apcroutine,
+            apccontext.unwrap_or(core::mem::zeroed()) as _,
+            sourceaddress,
+            destinationaddress,
+            requestdata,
+            requestsize,
+            requestoptions.unwrap_or(core::mem::zeroed()) as _,
+            replybuffer as _,
+            replysize,
+            timeout,
+        )
+    }
+}
+#[inline]
+pub unsafe fn IcmpCloseHandle(icmphandle: HANDLE) -> windows_core::BOOL {
+    windows_core::link!("iphlpapi.dll" "system" fn IcmpCloseHandle(icmphandle : HANDLE) -> windows_core::BOOL);
+    unsafe { IcmpCloseHandle(icmphandle) }
+}
+#[inline]
+pub unsafe fn IcmpCreateFile() -> HANDLE {
+    windows_core::link!("iphlpapi.dll" "system" fn IcmpCreateFile() -> HANDLE);
+    unsafe { IcmpCreateFile() }
+}
+#[inline]
+pub unsafe fn IcmpSendEcho2Ex(
+    icmphandle: HANDLE,
+    event: Option<HANDLE>,
+    apcroutine: FARPROC,
+    apccontext: Option<*const core::ffi::c_void>,
+    sourceaddress: IPAddr,
+    destinationaddress: IPAddr,
+    requestdata: *const core::ffi::c_void,
+    requestsize: u16,
+    requestoptions: Option<*const IP_OPTION_INFORMATION>,
+    replybuffer: *mut core::ffi::c_void,
+    replysize: u32,
+    timeout: u32,
+) -> u32 {
+    windows_core::link!("iphlpapi.dll" "system" fn IcmpSendEcho2Ex(icmphandle : HANDLE, event : HANDLE, apcroutine : FARPROC, apccontext : *const core::ffi::c_void, sourceaddress : IPAddr, destinationaddress : IPAddr, requestdata : *const core::ffi::c_void, requestsize : u16, requestoptions : *const IP_OPTION_INFORMATION, replybuffer : *mut core::ffi::c_void, replysize : u32, timeout : u32) -> u32);
+    unsafe {
+        IcmpSendEcho2Ex(
+            icmphandle,
+            event.unwrap_or(core::mem::zeroed()) as _,
+            apcroutine,
+            apccontext.unwrap_or(core::mem::zeroed()) as _,
+            sourceaddress,
+            destinationaddress,
+            requestdata,
+            requestsize,
+            requestoptions.unwrap_or(core::mem::zeroed()) as _,
+            replybuffer as _,
+            replysize,
+            timeout,
+        )
+    }
+}
+#[inline]
+pub unsafe fn LoadLibraryExW<P0>(lplibfilename: P0, hfile: Option<HANDLE>, dwflags: u32) -> HMODULE
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn LoadLibraryExW(lplibfilename : windows_core::PCWSTR, hfile : HANDLE, dwflags : u32) -> HMODULE);
+    unsafe {
+        LoadLibraryExW(
+            lplibfilename.param().abi(),
+            hfile.unwrap_or(core::mem::zeroed()) as _,
+            dwflags,
+        )
+    }
+}
+#[inline]
+pub unsafe fn LocalFree(hmem: HLOCAL) -> HLOCAL {
+    windows_core::link!("kernel32.dll" "system" fn LocalFree(hmem : HLOCAL) -> HLOCAL);
+    unsafe { LocalFree(hmem) }
+}
+#[inline]
+pub unsafe fn NotifyNetworkConnectivityHintChange(
+    callback: PNETWORK_CONNECTIVITY_HINT_CHANGE_CALLBACK,
+    callercontext: Option<*const core::ffi::c_void>,
+    initialnotification: bool,
+    notificationhandle: *mut HANDLE,
+) -> windows_core::NTSTATUS {
+    windows_core::link!("iphlpapi.dll" "system" fn NotifyNetworkConnectivityHintChange(callback : PNETWORK_CONNECTIVITY_HINT_CHANGE_CALLBACK, callercontext : *const core::ffi::c_void, initialnotification : bool, notificationhandle : *mut HANDLE) -> windows_core::NTSTATUS);
+    unsafe {
+        NotifyNetworkConnectivityHintChange(
+            callback,
+            callercontext.unwrap_or(core::mem::zeroed()) as _,
+            initialnotification,
+            notificationhandle as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn NotifyUnicastIpAddressChange(
+    family: ADDRESS_FAMILY,
+    callback: PUNICAST_IPADDRESS_CHANGE_CALLBACK,
+    callercontext: Option<*const core::ffi::c_void>,
+    initialnotification: bool,
+    notificationhandle: *mut HANDLE,
+) -> windows_core::NTSTATUS {
+    windows_core::link!("iphlpapi.dll" "system" fn NotifyUnicastIpAddressChange(family : ADDRESS_FAMILY, callback : PUNICAST_IPADDRESS_CHANGE_CALLBACK, callercontext : *const core::ffi::c_void, initialnotification : bool, notificationhandle : *mut HANDLE) -> windows_core::NTSTATUS);
+    unsafe {
+        NotifyUnicastIpAddressChange(
+            family,
+            callback,
+            callercontext.unwrap_or(core::mem::zeroed()) as _,
+            initialnotification,
+            notificationhandle as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn OpenThread(dwdesiredaccess: u32, binherithandle: bool, dwthreadid: u32) -> HANDLE {
+    windows_core::link!("kernel32.dll" "system" fn OpenThread(dwdesiredaccess : u32, binherithandle : windows_core::BOOL, dwthreadid : u32) -> HANDLE);
+    unsafe { OpenThread(dwdesiredaccess, binherithandle.into(), dwthreadid) }
+}
+#[inline]
+pub unsafe fn RegCloseKey(hkey: HKEY) -> LSTATUS {
+    windows_core::link!("advapi32.dll" "system" fn RegCloseKey(hkey : HKEY) -> LSTATUS);
+    unsafe { RegCloseKey(hkey) }
+}
+#[inline]
+pub unsafe fn RegGetValueW<P1, P2>(
+    hkey: HKEY,
+    lpsubkey: P1,
+    lpvalue: P2,
+    dwflags: u32,
+    pdwtype: Option<*mut u32>,
+    pvdata: Option<*mut core::ffi::c_void>,
+    pcbdata: Option<*mut u32>,
+) -> LSTATUS
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+    P2: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("advapi32.dll" "system" fn RegGetValueW(hkey : HKEY, lpsubkey : windows_core::PCWSTR, lpvalue : windows_core::PCWSTR, dwflags : u32, pdwtype : *mut u32, pvdata : *mut core::ffi::c_void, pcbdata : *mut u32) -> LSTATUS);
+    unsafe {
+        RegGetValueW(
+            hkey,
+            lpsubkey.param().abi(),
+            lpvalue.param().abi(),
+            dwflags,
+            pdwtype.unwrap_or(core::mem::zeroed()) as _,
+            pvdata.unwrap_or(core::mem::zeroed()) as _,
+            pcbdata.unwrap_or(core::mem::zeroed()) as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn RegOpenKeyExW<P1>(
+    hkey: HKEY,
+    lpsubkey: P1,
+    uloptions: Option<u32>,
+    samdesired: REGSAM,
+    phkresult: *mut HKEY,
+) -> LSTATUS
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("advapi32.dll" "system" fn RegOpenKeyExW(hkey : HKEY, lpsubkey : windows_core::PCWSTR, uloptions : u32, samdesired : REGSAM, phkresult : *mut HKEY) -> LSTATUS);
+    unsafe {
+        RegOpenKeyExW(
+            hkey,
+            lpsubkey.param().abi(),
+            uloptions.unwrap_or(core::mem::zeroed()) as _,
+            samdesired,
+            phkresult as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn RoInitialize(inittype: RO_INIT_TYPE) -> windows_core::HRESULT {
+    windows_core::link!("api-ms-win-core-winrt-l1-1-0.dll" "system" fn RoInitialize(inittype : RO_INIT_TYPE) -> windows_core::HRESULT);
+    unsafe { RoInitialize(inittype) }
+}
+#[inline]
+pub unsafe fn RoUninitialize() {
+    windows_core::link!("api-ms-win-core-winrt-l1-1-0.dll" "system" fn RoUninitialize());
+    unsafe { RoUninitialize() }
+}
+#[inline]
+pub unsafe fn SHGetKnownFolderPath(
+    rfid: *const KNOWNFOLDERID,
+    dwflags: u32,
+    htoken: Option<HANDLE>,
+) -> windows_core::Result<windows_core::PWSTR> {
+    windows_core::link!("shell32.dll" "system" fn SHGetKnownFolderPath(rfid : *const KNOWNFOLDERID, dwflags : u32, htoken : HANDLE, ppszpath : *mut windows_core::PWSTR) -> windows_core::HRESULT);
+    unsafe {
+        let mut result__ = core::mem::zeroed();
+        SHGetKnownFolderPath(
+            rfid,
+            dwflags,
+            htoken.unwrap_or(core::mem::zeroed()) as _,
+            &mut result__,
+        )
+        .map(|| result__)
+    }
+}
+#[inline]
+pub unsafe fn SetConsoleCtrlHandler(
+    handlerroutine: PHANDLER_ROUTINE,
+    add: bool,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn SetConsoleCtrlHandler(handlerroutine : PHANDLER_ROUTINE, add : windows_core::BOOL) -> windows_core::BOOL);
+    unsafe { SetConsoleCtrlHandler(handlerroutine, add.into()) }
+}
+#[inline]
+pub unsafe fn SetFileInformationByHandle(
+    hfile: HANDLE,
+    fileinformationclass: FILE_INFO_BY_HANDLE_CLASS,
+    lpfileinformation: *const core::ffi::c_void,
+    dwbuffersize: u32,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn SetFileInformationByHandle(hfile : HANDLE, fileinformationclass : FILE_INFO_BY_HANDLE_CLASS, lpfileinformation : *const core::ffi::c_void, dwbuffersize : u32) -> windows_core::BOOL);
+    unsafe {
+        SetFileInformationByHandle(hfile, fileinformationclass, lpfileinformation, dwbuffersize)
+    }
+}
+#[inline]
+pub unsafe fn Thread32First(hsnapshot: HANDLE, lpte: *mut THREADENTRY32) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn Thread32First(hsnapshot : HANDLE, lpte : *mut THREADENTRY32) -> windows_core::BOOL);
+    unsafe { Thread32First(hsnapshot, lpte as _) }
+}
+#[inline]
+pub unsafe fn Thread32Next(hsnapshot: HANDLE, lpte: *mut THREADENTRY32) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn Thread32Next(hsnapshot : HANDLE, lpte : *mut THREADENTRY32) -> windows_core::BOOL);
+    unsafe { Thread32Next(hsnapshot, lpte as _) }
+}
+#[inline]
+pub unsafe fn WinHttpCloseHandle(hinternet: HINTERNET) -> windows_core::BOOL {
+    windows_core::link!("winhttp.dll" "system" fn WinHttpCloseHandle(hinternet : HINTERNET) -> windows_core::BOOL);
+    unsafe { WinHttpCloseHandle(hinternet) }
+}
+#[inline]
+pub unsafe fn WinHttpConnect<P1>(
+    hsession: HINTERNET,
+    pswzservername: P1,
+    nserverport: INTERNET_PORT,
+    dwreserved: u32,
+) -> HINTERNET
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("winhttp.dll" "system" fn WinHttpConnect(hsession : HINTERNET, pswzservername : windows_core::PCWSTR, nserverport : INTERNET_PORT, dwreserved : u32) -> HINTERNET);
+    unsafe {
+        WinHttpConnect(
+            hsession,
+            pswzservername.param().abi(),
+            nserverport,
+            dwreserved,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WinHttpOpen<P0, P2, P3>(
+    pszagentw: P0,
+    dwaccesstype: u32,
+    pszproxyw: P2,
+    pszproxybypassw: P3,
+    dwflags: u32,
+) -> HINTERNET
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+    P2: windows_core::Param<windows_core::PCWSTR>,
+    P3: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("winhttp.dll" "system" fn WinHttpOpen(pszagentw : windows_core::PCWSTR, dwaccesstype : u32, pszproxyw : windows_core::PCWSTR, pszproxybypassw : windows_core::PCWSTR, dwflags : u32) -> HINTERNET);
+    unsafe {
+        WinHttpOpen(
+            pszagentw.param().abi(),
+            dwaccesstype,
+            pszproxyw.param().abi(),
+            pszproxybypassw.param().abi(),
+            dwflags,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WinHttpOpenRequest<P1, P2, P3, P4>(
+    hconnect: HINTERNET,
+    pwszverb: P1,
+    pwszobjectname: P2,
+    pwszversion: P3,
+    pwszreferrer: P4,
+    ppwszaccepttypes: Option<*const windows_core::PCWSTR>,
+    dwflags: u32,
+) -> HINTERNET
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+    P2: windows_core::Param<windows_core::PCWSTR>,
+    P3: windows_core::Param<windows_core::PCWSTR>,
+    P4: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("winhttp.dll" "system" fn WinHttpOpenRequest(hconnect : HINTERNET, pwszverb : windows_core::PCWSTR, pwszobjectname : windows_core::PCWSTR, pwszversion : windows_core::PCWSTR, pwszreferrer : windows_core::PCWSTR, ppwszaccepttypes : *const windows_core::PCWSTR, dwflags : u32) -> HINTERNET);
+    unsafe {
+        WinHttpOpenRequest(
+            hconnect,
+            pwszverb.param().abi(),
+            pwszobjectname.param().abi(),
+            pwszversion.param().abi(),
+            pwszreferrer.param().abi(),
+            ppwszaccepttypes.unwrap_or(core::mem::zeroed()) as _,
+            dwflags,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WinHttpQueryHeaders<P2>(
+    hrequest: HINTERNET,
+    dwinfolevel: u32,
+    pwszname: P2,
+    lpbuffer: Option<*mut core::ffi::c_void>,
+    lpdwbufferlength: *mut u32,
+    lpdwindex: Option<*mut u32>,
+) -> windows_core::BOOL
+where
+    P2: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("winhttp.dll" "system" fn WinHttpQueryHeaders(hrequest : HINTERNET, dwinfolevel : u32, pwszname : windows_core::PCWSTR, lpbuffer : *mut core::ffi::c_void, lpdwbufferlength : *mut u32, lpdwindex : *mut u32) -> windows_core::BOOL);
+    unsafe {
+        WinHttpQueryHeaders(
+            hrequest,
+            dwinfolevel,
+            pwszname.param().abi(),
+            lpbuffer.unwrap_or(core::mem::zeroed()) as _,
+            lpdwbufferlength as _,
+            lpdwindex.unwrap_or(core::mem::zeroed()) as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WinHttpQueryOption(
+    hinternet: HINTERNET,
+    dwoption: u32,
+    lpbuffer: Option<*mut core::ffi::c_void>,
+    lpdwbufferlength: *mut u32,
+) -> windows_core::BOOL {
+    windows_core::link!("winhttp.dll" "system" fn WinHttpQueryOption(hinternet : HINTERNET, dwoption : u32, lpbuffer : *mut core::ffi::c_void, lpdwbufferlength : *mut u32) -> windows_core::BOOL);
+    unsafe {
+        WinHttpQueryOption(
+            hinternet,
+            dwoption,
+            lpbuffer.unwrap_or(core::mem::zeroed()) as _,
+            lpdwbufferlength as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WinHttpReadData(
+    hrequest: HINTERNET,
+    lpbuffer: *mut core::ffi::c_void,
+    dwnumberofbytestoread: u32,
+    lpdwnumberofbytesread: *mut u32,
+) -> windows_core::BOOL {
+    windows_core::link!("winhttp.dll" "system" fn WinHttpReadData(hrequest : HINTERNET, lpbuffer : *mut core::ffi::c_void, dwnumberofbytestoread : u32, lpdwnumberofbytesread : *mut u32) -> windows_core::BOOL);
+    unsafe {
+        WinHttpReadData(
+            hrequest,
+            lpbuffer as _,
+            dwnumberofbytestoread,
+            lpdwnumberofbytesread as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WinHttpReceiveResponse(
+    hrequest: HINTERNET,
+    lpreserved: *const core::ffi::c_void,
+) -> windows_core::BOOL {
+    windows_core::link!("winhttp.dll" "system" fn WinHttpReceiveResponse(hrequest : HINTERNET, lpreserved : *const core::ffi::c_void) -> windows_core::BOOL);
+    unsafe { WinHttpReceiveResponse(hrequest, lpreserved) }
+}
+#[inline]
+pub unsafe fn WinHttpSendRequest(
+    hrequest: HINTERNET,
+    lpszheaders: Option<&[u16]>,
+    lpoptional: Option<*const core::ffi::c_void>,
+    dwoptionallength: u32,
+    dwtotallength: u32,
+    dwcontext: usize,
+) -> windows_core::BOOL {
+    windows_core::link!("winhttp.dll" "system" fn WinHttpSendRequest(hrequest : HINTERNET, lpszheaders : windows_core::PCWSTR, dwheaderslength : u32, lpoptional : *const core::ffi::c_void, dwoptionallength : u32, dwtotallength : u32, dwcontext : usize) -> windows_core::BOOL);
+    unsafe {
+        WinHttpSendRequest(
+            hrequest,
+            core::mem::transmute(lpszheaders.map_or(core::ptr::null(), |slice| slice.as_ptr())),
+            lpszheaders.map_or(0, |slice| slice.len().try_into().unwrap()),
+            lpoptional.unwrap_or(core::mem::zeroed()) as _,
+            dwoptionallength,
+            dwtotallength,
+            dwcontext,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WinHttpSetOption(
+    hinternet: Option<HINTERNET>,
+    dwoption: u32,
+    lpbuffer: *mut core::ffi::c_void,
+    dwbufferlength: u32,
+) -> windows_core::BOOL {
+    windows_core::link!("winhttp.dll" "system" fn WinHttpSetOption(hinternet : HINTERNET, dwoption : u32, lpbuffer : *mut core::ffi::c_void, dwbufferlength : u32) -> windows_core::BOOL);
+    unsafe {
+        WinHttpSetOption(
+            hinternet.unwrap_or(core::mem::zeroed()) as _,
+            dwoption,
+            lpbuffer as _,
+            dwbufferlength,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WinHttpSetStatusCallback(
+    hinternet: HINTERNET,
+    lpfninternetcallback: WINHTTP_STATUS_CALLBACK,
+    dwnotificationflags: u32,
+    dwreserved: usize,
+) -> WINHTTP_STATUS_CALLBACK {
+    windows_core::link!("winhttp.dll" "system" fn WinHttpSetStatusCallback(hinternet : HINTERNET, lpfninternetcallback : WINHTTP_STATUS_CALLBACK, dwnotificationflags : u32, dwreserved : usize) -> WINHTTP_STATUS_CALLBACK);
+    unsafe {
+        WinHttpSetStatusCallback(
+            hinternet,
+            lpfninternetcallback,
+            dwnotificationflags,
+            dwreserved,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WinHttpSetTimeouts(
+    hinternet: HINTERNET,
+    nresolvetimeout: i32,
+    nconnecttimeout: i32,
+    nsendtimeout: i32,
+    nreceivetimeout: i32,
+) -> windows_core::BOOL {
+    windows_core::link!("winhttp.dll" "system" fn WinHttpSetTimeouts(hinternet : HINTERNET, nresolvetimeout : i32, nconnecttimeout : i32, nsendtimeout : i32, nreceivetimeout : i32) -> windows_core::BOOL);
+    unsafe {
+        WinHttpSetTimeouts(
+            hinternet,
+            nresolvetimeout,
+            nconnecttimeout,
+            nsendtimeout,
+            nreceivetimeout,
+        )
+    }
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ACCESS_MASK(pub u32);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ADDRESS_FAMILY(pub u16);
+pub const AF_APPLETALK: i32 = 16;
+pub const AF_INET: i32 = 2;
+pub const AF_INET6: i32 = 23;
+pub const AF_UNSPEC: i32 = 0;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct BCRYPT_ALG_HANDLE(pub *mut core::ffi::c_void);
+pub const BCRYPT_SHA256_ALG_HANDLE: BCRYPT_ALG_HANDLE = BCRYPT_ALG_HANDLE(65 as _);
+pub const CTRL_BREAK_EVENT: i32 = 1;
+pub const CTRL_CLOSE_EVENT: i32 = 2;
+pub const CTRL_C_EVENT: i32 = 0;
+pub const CTRL_LOGOFF_EVENT: i32 = 5;
+pub const CTRL_SHUTDOWN_EVENT: i32 = 6;
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConnectionProfile(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    ConnectionProfile,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for ConnectionProfile {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IConnectionProfile>();
+}
+unsafe impl windows_core::Interface for ConnectionProfile {
+    type Vtable = <IConnectionProfile as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IConnectionProfile as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for ConnectionProfile {
+    const NAME: &'static str = "Windows.Networking.Connectivity.ConnectionProfile";
+}
+unsafe impl Send for ConnectionProfile {}
+unsafe impl Sync for ConnectionProfile {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConnectionProfileFilter(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    ConnectionProfileFilter,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl ConnectionProfileFilter {
+    pub fn new() -> windows_core::Result<Self> {
+        Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+    }
+    fn IActivationFactory<
+        R,
+        F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            ConnectionProfileFilter,
+            windows_core::imp::IGenericFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for ConnectionProfileFilter {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IConnectionProfileFilter>();
+}
+unsafe impl windows_core::Interface for ConnectionProfileFilter {
+    type Vtable = <IConnectionProfileFilter as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IConnectionProfileFilter as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for ConnectionProfileFilter {
+    const NAME: &'static str = "Windows.Networking.Connectivity.ConnectionProfileFilter";
+}
+unsafe impl Send for ConnectionProfileFilter {}
+unsafe impl Sync for ConnectionProfileFilter {}
+pub const DELETE: i32 = 65536;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DNS_AAAA_DATA {
+    pub Ip6Address: IP6_ADDRESS,
+}
+impl Default for DNS_AAAA_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_ATMA_DATA {
+    pub AddressType: u8,
+    pub Address: [u8; 20],
+}
+impl Default for DNS_ATMA_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_A_DATA {
+    pub IpAddress: IP4_ADDRESS,
+}
+pub type DNS_CHARSET = i32;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DNS_CUSTOM_SERVER {
+    pub dwServerType: u32,
+    pub ullFlags: u64,
+    pub Anonymous: DNS_CUSTOM_SERVER_0,
+    pub Anonymous2: DNS_CUSTOM_SERVER_1,
+}
+impl Default for DNS_CUSTOM_SERVER {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DNS_CUSTOM_SERVER_0 {
+    pub pwszTemplate: windows_core::PWSTR,
+    pub pwszHostname: windows_core::PWSTR,
+}
+impl Default for DNS_CUSTOM_SERVER_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DNS_CUSTOM_SERVER_1 {
+    pub ServerAddr: SOCKADDR_INET,
+    pub MaxSa: [i8; 32],
+}
+impl Default for DNS_CUSTOM_SERVER_1 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_DHCID_DATA {
+    pub dwByteCount: u32,
+    pub DHCID: [u8; 1],
+}
+impl Default for DNS_DHCID_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_DNSKEY_DATA {
+    pub wFlags: u16,
+    pub chProtocol: u8,
+    pub chAlgorithm: u8,
+    pub wKeyLength: u16,
+    pub wPad: u16,
+    pub Key: [u8; 1],
+}
+impl Default for DNS_DNSKEY_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_DS_DATA {
+    pub wKeyTag: u16,
+    pub chAlgorithm: u8,
+    pub chDigestType: u8,
+    pub wDigestLength: u16,
+    pub wPad: u16,
+    pub Digest: [u8; 1],
+}
+impl Default for DNS_DS_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const DNS_ERROR_RCODE_NAME_ERROR: i32 = 9003;
+pub const DNS_INFO_NO_RECORDS: i32 = 9501;
+pub type DNS_KEY_DATA = DNS_DNSKEY_DATA;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_MINFO_DATAA {
+    pub pNameMailbox: windows_core::PSTR,
+    pub pNameErrorsMailbox: windows_core::PSTR,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_MX_DATAA {
+    pub pNameExchange: windows_core::PSTR,
+    pub wPreference: u16,
+    pub Pad: u16,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_NAPTR_DATAA {
+    pub wOrder: u16,
+    pub wPreference: u16,
+    pub pFlags: windows_core::PSTR,
+    pub pService: windows_core::PSTR,
+    pub pRegularExpression: windows_core::PSTR,
+    pub pReplacement: windows_core::PSTR,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_NSEC3PARAM_DATA {
+    pub chAlgorithm: u8,
+    pub bFlags: u8,
+    pub wIterations: u16,
+    pub bSaltLength: u8,
+    pub bPad: [u8; 3],
+    pub pbSalt: [u8; 1],
+}
+impl Default for DNS_NSEC3PARAM_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_NSEC3_DATA {
+    pub chAlgorithm: u8,
+    pub bFlags: u8,
+    pub wIterations: u16,
+    pub bSaltLength: u8,
+    pub bHashLength: u8,
+    pub wTypeBitMapsLength: u16,
+    pub chData: [u8; 1],
+}
+impl Default for DNS_NSEC3_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_NSEC_DATAA {
+    pub pNextDomainName: windows_core::PSTR,
+    pub wTypeBitMapsLength: u16,
+    pub wPad: u16,
+    pub TypeBitMaps: [u8; 1],
+}
+impl Default for DNS_NSEC_DATAA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_NULL_DATA {
+    pub dwByteCount: u32,
+    pub Data: [u8; 1],
+}
+impl Default for DNS_NULL_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_NXT_DATAA {
+    pub pNameNext: windows_core::PSTR,
+    pub wNumTypes: u16,
+    pub wTypes: [u16; 1],
+}
+impl Default for DNS_NXT_DATAA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_OPT_DATA {
+    pub wDataLength: u16,
+    pub wPad: u16,
+    pub Data: [u8; 1],
+}
+impl Default for DNS_OPT_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const DNS_PROTOCOL_TCP: i32 = 2;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_PTR_DATAA {
+    pub pNameHost: windows_core::PSTR,
+}
+pub const DNS_QUERY_NO_MULTICAST: i32 = 2048;
+pub const DNS_QUERY_NO_NETBT: i32 = 128;
+#[repr(C, align(8))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_QUERY_RAW_CANCEL {
+    pub reserved: [i8; 32],
+}
+impl Default for DNS_QUERY_RAW_CANCEL {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type DNS_QUERY_RAW_COMPLETION_ROUTINE = Option<
+    unsafe extern "system" fn(
+        querycontext: *const core::ffi::c_void,
+        queryresults: *const DNS_QUERY_RAW_RESULT,
+    ),
+>;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DNS_QUERY_RAW_REQUEST {
+    pub version: u32,
+    pub resultsVersion: u32,
+    pub dnsQueryRawSize: u32,
+    pub dnsQueryRaw: *mut u8,
+    pub dnsQueryName: windows_core::PWSTR,
+    pub dnsQueryType: u16,
+    pub queryOptions: u64,
+    pub interfaceIndex: u32,
+    pub queryCompletionCallback: DNS_QUERY_RAW_COMPLETION_ROUTINE,
+    pub queryContext: *mut core::ffi::c_void,
+    pub queryRawOptions: u64,
+    pub customServersSize: u32,
+    pub customServers: *mut DNS_CUSTOM_SERVER,
+    pub protocol: u32,
+    pub Anonymous: DNS_QUERY_RAW_REQUEST_0,
+}
+impl Default for DNS_QUERY_RAW_REQUEST {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DNS_QUERY_RAW_REQUEST_0 {
+    pub sourceAddr: SOCKADDR_INET,
+    pub maxSa: [i8; 32],
+}
+impl Default for DNS_QUERY_RAW_REQUEST_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const DNS_QUERY_RAW_REQUEST_VERSION1: i32 = 1;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DNS_QUERY_RAW_RESULT {
+    pub version: u32,
+    pub queryStatus: DNS_STATUS,
+    pub queryOptions: u64,
+    pub queryRawOptions: u64,
+    pub responseFlags: u64,
+    pub queryRawResponseSize: u32,
+    pub queryRawResponse: *mut u8,
+    pub queryRecords: PDNS_RECORD,
+    pub protocol: u32,
+    pub Anonymous: DNS_QUERY_RAW_RESULT_0,
+}
+impl Default for DNS_QUERY_RAW_RESULT {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DNS_QUERY_RAW_RESULT_0 {
+    pub sourceAddr: SOCKADDR_INET,
+    pub maxSa: [i8; 32],
+}
+impl Default for DNS_QUERY_RAW_RESULT_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const DNS_QUERY_RAW_RESULTS_VERSION1: i32 = 1;
+pub const DNS_QUERY_TREAT_AS_FQDN: i32 = 4096;
+pub const DNS_QUERY_WIRE_ONLY: i32 = 256;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DNS_RECORDA {
+    pub pNext: *mut Self,
+    pub pName: windows_core::PSTR,
+    pub wType: u16,
+    pub wDataLength: u16,
+    pub Flags: DNS_RECORDA_0,
+    pub dwTtl: u32,
+    pub dwReserved: u32,
+    pub Data: DNS_RECORDA_1,
+}
+impl Default for DNS_RECORDA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DNS_RECORDA_0 {
+    pub DW: u32,
+    pub S: DNS_RECORD_FLAGS,
+}
+impl Default for DNS_RECORDA_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DNS_RECORDA_1 {
+    pub A: DNS_A_DATA,
+    pub SOA: DNS_SOA_DATAA,
+    pub Soa: DNS_SOA_DATAA,
+    pub PTR: DNS_PTR_DATAA,
+    pub Ptr: DNS_PTR_DATAA,
+    pub NS: DNS_PTR_DATAA,
+    pub Ns: DNS_PTR_DATAA,
+    pub CNAME: DNS_PTR_DATAA,
+    pub Cname: DNS_PTR_DATAA,
+    pub DNAME: DNS_PTR_DATAA,
+    pub Dname: DNS_PTR_DATAA,
+    pub MB: DNS_PTR_DATAA,
+    pub Mb: DNS_PTR_DATAA,
+    pub MD: DNS_PTR_DATAA,
+    pub Md: DNS_PTR_DATAA,
+    pub MF: DNS_PTR_DATAA,
+    pub Mf: DNS_PTR_DATAA,
+    pub MG: DNS_PTR_DATAA,
+    pub Mg: DNS_PTR_DATAA,
+    pub MR: DNS_PTR_DATAA,
+    pub Mr: DNS_PTR_DATAA,
+    pub MINFO: DNS_MINFO_DATAA,
+    pub Minfo: DNS_MINFO_DATAA,
+    pub RP: DNS_MINFO_DATAA,
+    pub Rp: DNS_MINFO_DATAA,
+    pub MX: DNS_MX_DATAA,
+    pub Mx: DNS_MX_DATAA,
+    pub AFSDB: DNS_MX_DATAA,
+    pub Afsdb: DNS_MX_DATAA,
+    pub RT: DNS_MX_DATAA,
+    pub Rt: DNS_MX_DATAA,
+    pub HINFO: DNS_TXT_DATAA,
+    pub Hinfo: DNS_TXT_DATAA,
+    pub ISDN: DNS_TXT_DATAA,
+    pub Isdn: DNS_TXT_DATAA,
+    pub TXT: DNS_TXT_DATAA,
+    pub Txt: DNS_TXT_DATAA,
+    pub X25: DNS_TXT_DATAA,
+    pub Null: DNS_NULL_DATA,
+    pub WKS: DNS_WKS_DATA,
+    pub Wks: DNS_WKS_DATA,
+    pub AAAA: DNS_AAAA_DATA,
+    pub KEY: DNS_KEY_DATA,
+    pub Key: DNS_KEY_DATA,
+    pub SIG: DNS_SIG_DATAA,
+    pub Sig: DNS_SIG_DATAA,
+    pub ATMA: DNS_ATMA_DATA,
+    pub Atma: DNS_ATMA_DATA,
+    pub NXT: DNS_NXT_DATAA,
+    pub Nxt: DNS_NXT_DATAA,
+    pub SRV: DNS_SRV_DATAA,
+    pub Srv: DNS_SRV_DATAA,
+    pub NAPTR: DNS_NAPTR_DATAA,
+    pub Naptr: DNS_NAPTR_DATAA,
+    pub OPT: DNS_OPT_DATA,
+    pub Opt: DNS_OPT_DATA,
+    pub DS: DNS_DS_DATA,
+    pub Ds: DNS_DS_DATA,
+    pub RRSIG: DNS_RRSIG_DATAA,
+    pub Rrsig: DNS_RRSIG_DATAA,
+    pub NSEC: DNS_NSEC_DATAA,
+    pub Nsec: DNS_NSEC_DATAA,
+    pub DNSKEY: DNS_DNSKEY_DATA,
+    pub Dnskey: DNS_DNSKEY_DATA,
+    pub TKEY: DNS_TKEY_DATAA,
+    pub Tkey: DNS_TKEY_DATAA,
+    pub TSIG: DNS_TSIG_DATAA,
+    pub Tsig: DNS_TSIG_DATAA,
+    pub WINS: DNS_WINS_DATA,
+    pub Wins: DNS_WINS_DATA,
+    pub WINSR: DNS_WINSR_DATAA,
+    pub WinsR: DNS_WINSR_DATAA,
+    pub NBSTAT: DNS_WINSR_DATAA,
+    pub Nbstat: DNS_WINSR_DATAA,
+    pub DHCID: DNS_DHCID_DATA,
+    pub NSEC3: DNS_NSEC3_DATA,
+    pub Nsec3: DNS_NSEC3_DATA,
+    pub NSEC3PARAM: DNS_NSEC3PARAM_DATA,
+    pub Nsec3Param: DNS_NSEC3PARAM_DATA,
+    pub TLSA: DNS_TLSA_DATA,
+    pub Tlsa: DNS_TLSA_DATA,
+    pub SVCB: DNS_SVCB_DATA,
+    pub Svcb: DNS_SVCB_DATA,
+    pub UNKNOWN: DNS_UNKNOWN_DATA,
+    pub Unknown: DNS_UNKNOWN_DATA,
+    pub pDataPtr: PBYTE,
+}
+impl Default for DNS_RECORDA_1 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_RECORD_FLAGS {
+    pub _bitfield: u32,
+}
+impl DNS_RECORD_FLAGS {
+    pub fn Section(&self) -> u32 {
+        (self._bitfield << 30) >> 30
+    }
+    pub fn set_Section(&mut self, value: u32) {
+        self._bitfield = (self._bitfield & !3) | (value & 3);
+    }
+    pub fn Delete(&self) -> bool {
+        (self._bitfield >> 2) & 1 != 0
+    }
+    pub fn set_Delete(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 2)) | ((value as u32) << 2);
+    }
+    pub fn CharSet(&self) -> u32 {
+        (self._bitfield << 27) >> 30
+    }
+    pub fn set_CharSet(&mut self, value: u32) {
+        self._bitfield = (self._bitfield & !(3 << 3)) | ((value & 3) << 3);
+    }
+    pub fn Unused(&self) -> u32 {
+        (self._bitfield << 24) >> 29
+    }
+    pub fn set_Unused(&mut self, value: u32) {
+        self._bitfield = (self._bitfield & !(7 << 5)) | ((value & 7) << 5);
+    }
+    pub fn Reserved(&self) -> u32 {
+        self._bitfield >> 8
+    }
+    pub fn set_Reserved(&mut self, value: u32) {
+        self._bitfield = (self._bitfield & !(16777215 << 8)) | ((value & 16777215) << 8);
+    }
+}
+pub const DNS_REQUEST_PENDING: i32 = 9506;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_RRSIG_DATAA {
+    pub wTypeCovered: u16,
+    pub chAlgorithm: u8,
+    pub chLabelCount: u8,
+    pub dwOriginalTtl: u32,
+    pub dwExpiration: u32,
+    pub dwTimeSigned: u32,
+    pub wKeyTag: u16,
+    pub wSignatureLength: u16,
+    pub pNameSigner: windows_core::PSTR,
+    pub Signature: [u8; 1],
+}
+impl Default for DNS_RRSIG_DATAA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type DNS_SECTION = i32;
+pub type DNS_SIG_DATAA = DNS_RRSIG_DATAA;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_SOA_DATAA {
+    pub pNamePrimaryServer: windows_core::PSTR,
+    pub pNameAdministrator: windows_core::PSTR,
+    pub dwSerialNo: u32,
+    pub dwRefresh: u32,
+    pub dwRetry: u32,
+    pub dwExpire: u32,
+    pub dwDefaultTtl: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_SRV_DATAA {
+    pub pNameTarget: windows_core::PSTR,
+    pub wPriority: u16,
+    pub wWeight: u16,
+    pub wPort: u16,
+    pub Pad: u16,
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct DNS_STATUS(pub i32);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_SVCB_DATA {
+    pub wSvcPriority: u16,
+    pub pszTargetName: windows_core::PSTR,
+    pub cSvcParams: u16,
+    pub pSvcParams: *mut DNS_SVCB_PARAM,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DNS_SVCB_PARAM {
+    pub wSvcParamKey: u16,
+    pub Anonymous: DNS_SVCB_PARAM_0,
+}
+impl Default for DNS_SVCB_PARAM {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union DNS_SVCB_PARAM_0 {
+    pub pIpv4Hints: *mut DNS_SVCB_PARAM_IPV4,
+    pub pIpv6Hints: *mut DNS_SVCB_PARAM_IPV6,
+    pub pMandatory: *mut DNS_SVCB_PARAM_MANDATORY,
+    pub pAlpn: *mut DNS_SVCB_PARAM_ALPN,
+    pub wPort: u16,
+    pub pUnknown: *mut DNS_SVCB_PARAM_UNKNOWN,
+    pub pszDohPath: windows_core::PSTR,
+    pub pReserved: *mut core::ffi::c_void,
+}
+impl Default for DNS_SVCB_PARAM_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_SVCB_PARAM_ALPN {
+    pub cIds: u16,
+    pub rgIds: [DNS_SVCB_PARAM_ALPN_ID; 1],
+}
+impl Default for DNS_SVCB_PARAM_ALPN {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_SVCB_PARAM_ALPN_ID {
+    pub cBytes: u8,
+    pub pbId: *mut u8,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_SVCB_PARAM_IPV4 {
+    pub cIps: u16,
+    pub rgIps: [IP4_ADDRESS; 1],
+}
+impl Default for DNS_SVCB_PARAM_IPV4 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DNS_SVCB_PARAM_IPV6 {
+    pub cIps: u16,
+    pub rgIps: [IP6_ADDRESS; 1],
+}
+impl Default for DNS_SVCB_PARAM_IPV6 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_SVCB_PARAM_MANDATORY {
+    pub cMandatoryKeys: u16,
+    pub rgwMandatoryKeys: [u16; 1],
+}
+impl Default for DNS_SVCB_PARAM_MANDATORY {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_SVCB_PARAM_UNKNOWN {
+    pub cBytes: u16,
+    pub pbSvcParamValue: [u8; 1],
+}
+impl Default for DNS_SVCB_PARAM_UNKNOWN {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_TKEY_DATAA {
+    pub pNameAlgorithm: windows_core::PSTR,
+    pub pAlgorithmPacket: PBYTE,
+    pub pKey: PBYTE,
+    pub pOtherData: PBYTE,
+    pub dwCreateTime: u32,
+    pub dwExpireTime: u32,
+    pub wMode: u16,
+    pub wError: u16,
+    pub wKeyLength: u16,
+    pub wOtherLength: u16,
+    pub cAlgNameLength: u8,
+    pub bPacketPointers: windows_core::BOOL,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_TLSA_DATA {
+    pub bCertUsage: u8,
+    pub bSelector: u8,
+    pub bMatchingType: u8,
+    pub bCertificateAssociationDataLength: u16,
+    pub bPad: [u8; 3],
+    pub bCertificateAssociationData: [u8; 1],
+}
+impl Default for DNS_TLSA_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_TSIG_DATAA {
+    pub pNameAlgorithm: windows_core::PSTR,
+    pub pAlgorithmPacket: PBYTE,
+    pub pSignature: PBYTE,
+    pub pOtherData: PBYTE,
+    pub i64CreateTime: i64,
+    pub wFudgeTime: u16,
+    pub wOriginalXid: u16,
+    pub wError: u16,
+    pub wSigLength: u16,
+    pub wOtherLength: u16,
+    pub cAlgNameLength: u8,
+    pub bPacketPointers: windows_core::BOOL,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_TXT_DATAA {
+    pub dwStringCount: u32,
+    pub pStringArray: [windows_core::PSTR; 1],
+}
+impl Default for DNS_TXT_DATAA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const DNS_TYPE_A: i32 = 1;
+pub const DNS_TYPE_AAAA: i32 = 28;
+pub const DNS_TYPE_MX: i32 = 15;
+pub const DNS_TYPE_PTR: i32 = 12;
+pub const DNS_TYPE_SOA: i32 = 6;
+pub const DNS_TYPE_TEXT: i32 = 16;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_UNKNOWN_DATA {
+    pub dwByteCount: u32,
+    pub bData: [u8; 1],
+}
+impl Default for DNS_UNKNOWN_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DNS_WINSR_DATAA {
+    pub dwMappingFlag: u32,
+    pub dwLookupTimeout: u32,
+    pub dwCacheTimeout: u32,
+    pub pNameResultDomain: windows_core::PSTR,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_WINS_DATA {
+    pub dwMappingFlag: u32,
+    pub dwLookupTimeout: u32,
+    pub dwCacheTimeout: u32,
+    pub cWinsServerCount: u32,
+    pub WinsServers: [IP4_ADDRESS; 1],
+}
+impl Default for DNS_WINS_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DNS_WKS_DATA {
+    pub IpAddress: IP4_ADDRESS,
+    pub chProtocol: u8,
+    pub BitMask: [u8; 1],
+}
+impl Default for DNS_WKS_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const DnsCharSetAnsi: DNS_CHARSET = 3;
+pub const DnsCharSetUnicode: DNS_CHARSET = 1;
+pub const DnsSectionAnswer: DNS_SECTION = 1;
+pub const DnsSectionAuthority: DNS_SECTION = 2;
+pub const DnsSectionQuestion: DNS_SECTION = 0;
+pub const ERROR_BUFFER_OVERFLOW: i32 = 111;
+pub const ERROR_INVALID_FUNCTION: i32 = 1;
+pub const ERROR_INVALID_PARAMETER: i32 = 87;
+pub const ERROR_NOT_FOUND: i32 = 1168;
+pub const ERROR_NOT_SUPPORTED: i32 = 50;
+pub const ERROR_SUCCESS: i32 = 0;
+pub const E_INVALIDARG: windows_core::HRESULT = windows_core::HRESULT(0x80070057_u32 as _);
+pub const E_POINTER: windows_core::HRESULT = windows_core::HRESULT(0x80004003_u32 as _);
+pub type FARPROC = Option<unsafe extern "system" fn() -> isize>;
+pub const FILE_DISPOSITION_FLAG_DELETE: i32 = 1;
+pub const FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE: i32 = 16;
+pub const FILE_DISPOSITION_FLAG_POSIX_SEMANTICS: i32 = 2;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FILE_DISPOSITION_INFO_EX {
+    pub Flags: u32,
+}
+pub const FILE_FLAG_BACKUP_SEMANTICS: i32 = 33554432;
+pub const FILE_FLAG_OPEN_REPARSE_POINT: i32 = 2097152;
+pub type FILE_INFO_BY_HANDLE_CLASS = i32;
+pub const FILE_RENAME_IGNORE_READONLY_ATTRIBUTE: i32 = 64;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FILE_RENAME_INFO {
+    pub Anonymous: FILE_RENAME_INFO_0,
+    pub RootDirectory: HANDLE,
+    pub FileNameLength: u32,
+    pub FileName: [u16; 1],
+}
+impl Default for FILE_RENAME_INFO {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union FILE_RENAME_INFO_0 {
+    pub ReplaceIfExists: bool,
+    pub Flags: u32,
+}
+impl Default for FILE_RENAME_INFO_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const FILE_RENAME_POSIX_SEMANTICS: i32 = 2;
+pub const FILE_RENAME_REPLACE_IF_EXISTS: i32 = 1;
+pub const FileDispositionInfoEx: FILE_INFO_BY_HANDLE_CLASS = 21;
+pub const FileRenameInfoEx: FILE_INFO_BY_HANDLE_CLASS = 22;
+pub const GAA_FLAG_SKIP_ANYCAST: i32 = 2;
+pub const GAA_FLAG_SKIP_DNS_SERVER: i32 = 8;
+pub const GAA_FLAG_SKIP_MULTICAST: i32 = 4;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HANDLE(pub *mut core::ffi::c_void);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HINSTANCE(pub *mut core::ffi::c_void);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HINTERNET(pub *mut core::ffi::c_void);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HKEY(pub *mut core::ffi::c_void);
+pub const HKEY_LOCAL_MACHINE: HKEY = HKEY(-2147483646 as _);
+pub type HLOCAL = HANDLE;
+pub type HMODULE = HINSTANCE;
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HostName(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    HostName,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl HostName {
+    pub fn DisplayName(&self) -> windows_core::Result<windows_core::HSTRING> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).DisplayName)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    pub fn CanonicalName(&self) -> windows_core::Result<windows_core::HSTRING> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CanonicalName)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    pub fn CreateHostName(hostname: &windows_core::HSTRING) -> windows_core::Result<Self> {
+        Self::IHostNameFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateHostName)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(hostname),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    pub fn Compare(
+        value1: &windows_core::HSTRING,
+        value2: &windows_core::HSTRING,
+    ) -> windows_core::Result<i32> {
+        Self::IHostNameStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).Compare)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(value1),
+                core::mem::transmute_copy(value2),
+                &mut result__,
+            )
+            .map(|| result__)
+        })
+    }
+    fn IHostNameFactory<R, F: FnOnce(&IHostNameFactory) -> windows_core::Result<R>>(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<HostName, IHostNameFactory> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn IHostNameStatics<R, F: FnOnce(&IHostNameStatics) -> windows_core::Result<R>>(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<HostName, IHostNameStatics> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for HostName {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IHostName>();
+}
+unsafe impl windows_core::Interface for HostName {
+    type Vtable = <IHostName as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IHostName as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for HostName {
+    const NAME: &'static str = "Windows.Networking.HostName";
+}
+unsafe impl Send for HostName {}
+unsafe impl Sync for HostName {}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ICMPV6_ECHO_REPLY_LH {
+    pub Address: IPV6_ADDRESS_EX,
+    pub Status: u32,
+    pub RoundTripTime: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ICMP_ECHO_REPLY {
+    pub Address: IPAddr,
+    pub Status: u32,
+    pub RoundTripTime: u32,
+    pub DataSize: u16,
+    pub Reserved: u16,
+    pub Data: *mut core::ffi::c_void,
+    pub Options: IP_OPTION_INFORMATION,
+}
+#[repr(C)]
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ICMP_ECHO_REPLY32 {
+    pub Address: IPAddr,
+    pub Status: u32,
+    pub RoundTripTime: u32,
+    pub DataSize: u16,
+    pub Reserved: u16,
+    pub Data: *mut core::ffi::c_void,
+    pub Options: IP_OPTION_INFORMATION32,
+}
+windows_core::imp::define_interface!(
+    IConnectionProfile,
+    IConnectionProfile_Vtbl,
+    0x71ba143c_598e_49d0_84eb_8febaedcc195
+);
+impl windows_core::RuntimeType for IConnectionProfile {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.Connectivity.IConnectionProfile",
+    );
+}
+#[repr(C)]
+pub struct IConnectionProfile_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IConnectionProfileFilter,
+    IConnectionProfileFilter_Vtbl,
+    0x204c7cc8_bd2d_4e8d_a4b3_455ec337388a
+);
+impl windows_core::RuntimeType for IConnectionProfileFilter {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.Connectivity.IConnectionProfileFilter",
+    );
+}
+#[repr(C)]
+pub struct IConnectionProfileFilter_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct IFTYPE(pub u32);
+pub type IF_INDEX = NET_IFINDEX;
+pub type IF_LUID = NET_LUID;
+pub type IF_OPER_STATUS = i32;
+windows_core::imp::define_interface!(
+    IHostName,
+    IHostName_Vtbl,
+    0xbf8ecaad_ed96_49a7_9084_d416cae88dcb
+);
+impl windows_core::RuntimeType for IHostName {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Networking.IHostName");
+}
+#[repr(C)]
+pub struct IHostName_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    IPInformation: usize,
+    RawName: usize,
+    pub DisplayName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub CanonicalName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IHostNameFactory,
+    IHostNameFactory_Vtbl,
+    0x458c23ed_712f_4576_adf1_c20b2c643558
+);
+impl windows_core::RuntimeType for IHostNameFactory {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Networking.IHostNameFactory");
+}
+#[repr(C)]
+pub struct IHostNameFactory_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub CreateHostName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IHostNameStatics,
+    IHostNameStatics_Vtbl,
+    0xf68cd4bf_a388_4e8b_91ea_54dd6dd901c0
+);
+impl windows_core::RuntimeType for IHostNameStatics {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Networking.IHostNameStatics");
+}
+#[repr(C)]
+pub struct IHostNameStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Compare: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut i32,
+    ) -> windows_core::HRESULT,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IN6_ADDR {
+    pub u: IN6_ADDR_0,
+}
+impl Default for IN6_ADDR {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IN6_ADDR_0 {
+    pub Byte: [u8; 16],
+    pub Word: [u16; 8],
+}
+impl Default for IN6_ADDR_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct INTERNET_PORT(pub u16);
+pub const INVALID_HANDLE_VALUE: HANDLE = HANDLE(-1 as _);
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IN_ADDR {
+    pub S_un: IN_ADDR_0,
+}
+impl Default for IN_ADDR {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IN_ADDR_0 {
+    pub S_un_b: IN_ADDR_0_0,
+    pub S_un_w: IN_ADDR_0_1,
+    pub S_addr: u32,
+}
+impl Default for IN_ADDR_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IN_ADDR_0_0 {
+    pub s_b1: u8,
+    pub s_b2: u8,
+    pub s_b3: u8,
+    pub s_b4: u8,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IN_ADDR_0_1 {
+    pub s_w1: u16,
+    pub s_w2: u16,
+}
+windows_core::imp::define_interface!(
+    INetworkAdapter,
+    INetworkAdapter_Vtbl,
+    0x3b542e03_5388_496c_a8a3_affd39aec2e6
+);
+impl windows_core::RuntimeType for INetworkAdapter {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.Connectivity.INetworkAdapter",
+    );
+}
+#[repr(C)]
+pub struct INetworkAdapter_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    INetworkInformationStatics,
+    INetworkInformationStatics_Vtbl,
+    0x5074f851_950d_4165_9c15_365619481eea
+);
+impl windows_core::RuntimeType for INetworkInformationStatics {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.Connectivity.INetworkInformationStatics",
+    );
+}
+#[repr(C)]
+pub struct INetworkInformationStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    GetConnectionProfiles: usize,
+    pub GetInternetConnectionProfile: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    INetworkInformationStatics2,
+    INetworkInformationStatics2_Vtbl,
+    0x459ced14_2832_49b6_ba6e_e265f04786a8
+);
+impl windows_core::RuntimeType for INetworkInformationStatics2 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.Connectivity.INetworkInformationStatics2",
+    );
+}
+#[repr(C)]
+pub struct INetworkInformationStatics2_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    INetworkOperatorTetheringClient,
+    INetworkOperatorTetheringClient_Vtbl,
+    0x709d254c_595f_4847_bb30_646935542918
+);
+impl windows_core::RuntimeType for INetworkOperatorTetheringClient {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.NetworkOperators.INetworkOperatorTetheringClient",
+    );
+}
+#[repr(C)]
+pub struct INetworkOperatorTetheringClient_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub MacAddress: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub HostNames: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    INetworkOperatorTetheringClientManager,
+    INetworkOperatorTetheringClientManager_Vtbl,
+    0x91b14016_8dca_4225_bbed_eef8b8d718d7
+);
+impl windows_core::RuntimeType for INetworkOperatorTetheringClientManager {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.NetworkOperators.INetworkOperatorTetheringClientManager",
+    );
+}
+#[repr(C)]
+pub struct INetworkOperatorTetheringClientManager_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub GetTetheringClients: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    INetworkOperatorTetheringManager,
+    INetworkOperatorTetheringManager_Vtbl,
+    0xd45a8da0_0e86_4d98_8ba4_dd70d4b764d3
+);
+impl windows_core::RuntimeType for INetworkOperatorTetheringManager {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.NetworkOperators.INetworkOperatorTetheringManager",
+    );
+}
+#[repr(C)]
+pub struct INetworkOperatorTetheringManager_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    MaxClientCount: usize,
+    ClientCount: usize,
+    pub TetheringOperationalState: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut TetheringOperationalState,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    INetworkOperatorTetheringManagerStatics,
+    INetworkOperatorTetheringManagerStatics_Vtbl,
+    0x3ebcbacc_f8c3_405c_9964_70a1eeabe194
+);
+impl windows_core::RuntimeType for INetworkOperatorTetheringManagerStatics {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.NetworkOperators.INetworkOperatorTetheringManagerStatics",
+    );
+}
+#[repr(C)]
+pub struct INetworkOperatorTetheringManagerStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub GetTetheringCapability: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut TetheringCapability,
+    ) -> windows_core::HRESULT,
+    pub CreateFromNetworkAccountId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    INetworkOperatorTetheringManagerStatics2,
+    INetworkOperatorTetheringManagerStatics2_Vtbl,
+    0x5b235412_35f0_49e7_9b08_16d278fbaa42
+);
+impl windows_core::RuntimeType for INetworkOperatorTetheringManagerStatics2 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.NetworkOperators.INetworkOperatorTetheringManagerStatics2",
+    );
+}
+#[repr(C)]
+pub struct INetworkOperatorTetheringManagerStatics2_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    GetTetheringCapabilityFromConnectionProfile: usize,
+    pub CreateFromConnectionProfile: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    INetworkOperatorTetheringManagerStatics3,
+    INetworkOperatorTetheringManagerStatics3_Vtbl,
+    0x8fdaadb6_4af9_4f21_9b58_d53e9f24231e
+);
+impl windows_core::RuntimeType for INetworkOperatorTetheringManagerStatics3 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.NetworkOperators.INetworkOperatorTetheringManagerStatics3",
+    );
+}
+#[repr(C)]
+pub struct INetworkOperatorTetheringManagerStatics3_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub CreateFromConnectionProfileWithTargetAdapter:
+        unsafe extern "system" fn(
+            *mut core::ffi::c_void,
+            *mut core::ffi::c_void,
+            *mut core::ffi::c_void,
+            *mut *mut core::ffi::c_void,
+        ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    INetworkOperatorTetheringManagerStatics4,
+    INetworkOperatorTetheringManagerStatics4_Vtbl,
+    0xb3b9f9d0_ebff_46a4_a847_d663d8b0977e
+);
+impl windows_core::RuntimeType for INetworkOperatorTetheringManagerStatics4 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.NetworkOperators.INetworkOperatorTetheringManagerStatics4",
+    );
+}
+#[repr(C)]
+pub struct INetworkOperatorTetheringManagerStatics4_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub IsNoConnectionsTimeoutEnabled:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
+    pub EnableNoConnectionsTimeout:
+        unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+    EnableNoConnectionsTimeoutAsync: usize,
+    pub DisableNoConnectionsTimeout:
+        unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct IP4_ADDRESS(pub u32);
+#[repr(C)]
+#[cfg(target_arch = "x86")]
+#[derive(Clone, Copy)]
+pub union IP6_ADDRESS {
+    pub IP6Dword: [u32; 4],
+    pub IP6Word: [u16; 8],
+    pub IP6Byte: [u8; 16],
+}
+#[cfg(target_arch = "x86")]
+impl Default for IP6_ADDRESS {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+#[derive(Clone, Copy)]
+pub union IP6_ADDRESS {
+    pub IP6Qword: [u64; 2],
+    pub IP6Dword: [u32; 4],
+    pub IP6Word: [u16; 8],
+    pub IP6Byte: [u8; 16],
+}
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+impl Default for IP6_ADDRESS {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct IPAddr(pub u32);
+#[repr(C, packed(1))]
+#[derive(Clone, Copy)]
+pub struct IPV6_ADDRESS_EX {
+    pub sin6_port: u16,
+    pub sin6_flowinfo: u32,
+    pub sin6_addr: [u16; 8],
+    pub sin6_scope_id: u32,
+}
+impl Default for IPV6_ADDRESS_EX {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IP_ADAPTER_ADDRESSES_LH {
+    pub Anonymous: IP_ADAPTER_ADDRESSES_LH_0,
+    pub Next: *mut Self,
+    pub AdapterName: PCHAR,
+    pub FirstUnicastAddress: PIP_ADAPTER_UNICAST_ADDRESS_LH,
+    pub FirstAnycastAddress: PIP_ADAPTER_ANYCAST_ADDRESS_XP,
+    pub FirstMulticastAddress: PIP_ADAPTER_MULTICAST_ADDRESS_XP,
+    pub FirstDnsServerAddress: PIP_ADAPTER_DNS_SERVER_ADDRESS_XP,
+    pub DnsSuffix: PWCHAR,
+    pub Description: PWCHAR,
+    pub FriendlyName: PWCHAR,
+    pub PhysicalAddress: [u8; 8],
+    pub PhysicalAddressLength: u32,
+    pub Anonymous2: IP_ADAPTER_ADDRESSES_LH_1,
+    pub Mtu: u32,
+    pub IfType: IFTYPE,
+    pub OperStatus: IF_OPER_STATUS,
+    pub Ipv6IfIndex: IF_INDEX,
+    pub ZoneIndices: [u32; 16],
+    pub FirstPrefix: PIP_ADAPTER_PREFIX_XP,
+    pub TransmitLinkSpeed: u64,
+    pub ReceiveLinkSpeed: u64,
+    pub FirstWinsServerAddress: PIP_ADAPTER_WINS_SERVER_ADDRESS_LH,
+    pub FirstGatewayAddress: PIP_ADAPTER_GATEWAY_ADDRESS_LH,
+    pub Ipv4Metric: u32,
+    pub Ipv6Metric: u32,
+    pub Luid: IF_LUID,
+    pub Dhcpv4Server: SOCKET_ADDRESS,
+    pub CompartmentId: NET_IF_COMPARTMENT_ID,
+    pub NetworkGuid: NET_IF_NETWORK_GUID,
+    pub ConnectionType: NET_IF_CONNECTION_TYPE,
+    pub TunnelType: TUNNEL_TYPE,
+    pub Dhcpv6Server: SOCKET_ADDRESS,
+    pub Dhcpv6ClientDuid: [u8; 130],
+    pub Dhcpv6ClientDuidLength: u32,
+    pub Dhcpv6Iaid: u32,
+    pub FirstDnsSuffix: PIP_ADAPTER_DNS_SUFFIX,
+}
+impl Default for IP_ADAPTER_ADDRESSES_LH {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IP_ADAPTER_ADDRESSES_LH_0 {
+    pub Alignment: u64,
+    pub Anonymous: IP_ADAPTER_ADDRESSES_LH_0_0,
+}
+impl Default for IP_ADAPTER_ADDRESSES_LH_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_ADAPTER_ADDRESSES_LH_0_0 {
+    pub Length: u32,
+    pub IfIndex: IF_INDEX,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IP_ADAPTER_ADDRESSES_LH_1 {
+    pub Flags: u32,
+    pub Anonymous: IP_ADAPTER_ADDRESSES_LH_1_0,
+}
+impl Default for IP_ADAPTER_ADDRESSES_LH_1 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_ADAPTER_ADDRESSES_LH_1_0 {
+    pub _bitfield: u32,
+}
+impl IP_ADAPTER_ADDRESSES_LH_1_0 {
+    pub fn DdnsEnabled(&self) -> bool {
+        self._bitfield & 1 != 0
+    }
+    pub fn set_DdnsEnabled(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !1) | (value as u32);
+    }
+    pub fn RegisterAdapterSuffix(&self) -> bool {
+        (self._bitfield >> 1) & 1 != 0
+    }
+    pub fn set_RegisterAdapterSuffix(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 1)) | ((value as u32) << 1);
+    }
+    pub fn Dhcpv4Enabled(&self) -> bool {
+        (self._bitfield >> 2) & 1 != 0
+    }
+    pub fn set_Dhcpv4Enabled(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 2)) | ((value as u32) << 2);
+    }
+    pub fn ReceiveOnly(&self) -> bool {
+        (self._bitfield >> 3) & 1 != 0
+    }
+    pub fn set_ReceiveOnly(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 3)) | ((value as u32) << 3);
+    }
+    pub fn NoMulticast(&self) -> bool {
+        (self._bitfield >> 4) & 1 != 0
+    }
+    pub fn set_NoMulticast(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 4)) | ((value as u32) << 4);
+    }
+    pub fn Ipv6OtherStatefulConfig(&self) -> bool {
+        (self._bitfield >> 5) & 1 != 0
+    }
+    pub fn set_Ipv6OtherStatefulConfig(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 5)) | ((value as u32) << 5);
+    }
+    pub fn NetbiosOverTcpipEnabled(&self) -> bool {
+        (self._bitfield >> 6) & 1 != 0
+    }
+    pub fn set_NetbiosOverTcpipEnabled(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 6)) | ((value as u32) << 6);
+    }
+    pub fn Ipv4Enabled(&self) -> bool {
+        (self._bitfield >> 7) & 1 != 0
+    }
+    pub fn set_Ipv4Enabled(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 7)) | ((value as u32) << 7);
+    }
+    pub fn Ipv6Enabled(&self) -> bool {
+        (self._bitfield >> 8) & 1 != 0
+    }
+    pub fn set_Ipv6Enabled(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 8)) | ((value as u32) << 8);
+    }
+    pub fn Ipv6ManagedAddressConfigurationSupported(&self) -> bool {
+        (self._bitfield >> 9) & 1 != 0
+    }
+    pub fn set_Ipv6ManagedAddressConfigurationSupported(&mut self, value: bool) {
+        self._bitfield = (self._bitfield & !(1 << 9)) | ((value as u32) << 9);
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IP_ADAPTER_ANYCAST_ADDRESS_XP {
+    pub Anonymous: IP_ADAPTER_ANYCAST_ADDRESS_XP_0,
+    pub Next: *mut Self,
+    pub Address: SOCKET_ADDRESS,
+}
+impl Default for IP_ADAPTER_ANYCAST_ADDRESS_XP {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IP_ADAPTER_ANYCAST_ADDRESS_XP_0 {
+    pub Alignment: u64,
+    pub Anonymous: IP_ADAPTER_ANYCAST_ADDRESS_XP_0_0,
+}
+impl Default for IP_ADAPTER_ANYCAST_ADDRESS_XP_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_ADAPTER_ANYCAST_ADDRESS_XP_0_0 {
+    pub Length: u32,
+    pub Flags: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IP_ADAPTER_DNS_SERVER_ADDRESS_XP {
+    pub Anonymous: IP_ADAPTER_DNS_SERVER_ADDRESS_XP_0,
+    pub Next: *mut Self,
+    pub Address: SOCKET_ADDRESS,
+}
+impl Default for IP_ADAPTER_DNS_SERVER_ADDRESS_XP {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IP_ADAPTER_DNS_SERVER_ADDRESS_XP_0 {
+    pub Alignment: u64,
+    pub Anonymous: IP_ADAPTER_DNS_SERVER_ADDRESS_XP_0_0,
+}
+impl Default for IP_ADAPTER_DNS_SERVER_ADDRESS_XP_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_ADAPTER_DNS_SERVER_ADDRESS_XP_0_0 {
+    pub Length: u32,
+    pub Reserved: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IP_ADAPTER_DNS_SUFFIX {
+    pub Next: *mut Self,
+    pub String: [u16; 256],
+}
+impl Default for IP_ADAPTER_DNS_SUFFIX {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IP_ADAPTER_GATEWAY_ADDRESS_LH {
+    pub Anonymous: IP_ADAPTER_GATEWAY_ADDRESS_LH_0,
+    pub Next: *mut Self,
+    pub Address: SOCKET_ADDRESS,
+}
+impl Default for IP_ADAPTER_GATEWAY_ADDRESS_LH {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IP_ADAPTER_GATEWAY_ADDRESS_LH_0 {
+    pub Alignment: u64,
+    pub Anonymous: IP_ADAPTER_GATEWAY_ADDRESS_LH_0_0,
+}
+impl Default for IP_ADAPTER_GATEWAY_ADDRESS_LH_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_ADAPTER_GATEWAY_ADDRESS_LH_0_0 {
+    pub Length: u32,
+    pub Reserved: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IP_ADAPTER_MULTICAST_ADDRESS_XP {
+    pub Anonymous: IP_ADAPTER_MULTICAST_ADDRESS_XP_0,
+    pub Next: *mut Self,
+    pub Address: SOCKET_ADDRESS,
+}
+impl Default for IP_ADAPTER_MULTICAST_ADDRESS_XP {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IP_ADAPTER_MULTICAST_ADDRESS_XP_0 {
+    pub Alignment: u64,
+    pub Anonymous: IP_ADAPTER_MULTICAST_ADDRESS_XP_0_0,
+}
+impl Default for IP_ADAPTER_MULTICAST_ADDRESS_XP_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_ADAPTER_MULTICAST_ADDRESS_XP_0_0 {
+    pub Length: u32,
+    pub Flags: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IP_ADAPTER_PREFIX_XP {
+    pub Anonymous: IP_ADAPTER_PREFIX_XP_0,
+    pub Next: *mut Self,
+    pub Address: SOCKET_ADDRESS,
+    pub PrefixLength: u32,
+}
+impl Default for IP_ADAPTER_PREFIX_XP {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IP_ADAPTER_PREFIX_XP_0 {
+    pub Alignment: u64,
+    pub Anonymous: IP_ADAPTER_PREFIX_XP_0_0,
+}
+impl Default for IP_ADAPTER_PREFIX_XP_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_ADAPTER_PREFIX_XP_0_0 {
+    pub Length: u32,
+    pub Flags: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IP_ADAPTER_UNICAST_ADDRESS_LH {
+    pub Anonymous: IP_ADAPTER_UNICAST_ADDRESS_LH_0,
+    pub Next: *mut Self,
+    pub Address: SOCKET_ADDRESS,
+    pub PrefixOrigin: IP_PREFIX_ORIGIN,
+    pub SuffixOrigin: IP_SUFFIX_ORIGIN,
+    pub DadState: IP_DAD_STATE,
+    pub ValidLifetime: u32,
+    pub PreferredLifetime: u32,
+    pub LeaseLifetime: u32,
+    pub OnLinkPrefixLength: u8,
+}
+impl Default for IP_ADAPTER_UNICAST_ADDRESS_LH {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IP_ADAPTER_UNICAST_ADDRESS_LH_0 {
+    pub Alignment: u64,
+    pub Anonymous: IP_ADAPTER_UNICAST_ADDRESS_LH_0_0,
+}
+impl Default for IP_ADAPTER_UNICAST_ADDRESS_LH_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_ADAPTER_UNICAST_ADDRESS_LH_0_0 {
+    pub Length: u32,
+    pub Flags: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IP_ADAPTER_WINS_SERVER_ADDRESS_LH {
+    pub Anonymous: IP_ADAPTER_WINS_SERVER_ADDRESS_LH_0,
+    pub Next: *mut Self,
+    pub Address: SOCKET_ADDRESS,
+}
+impl Default for IP_ADAPTER_WINS_SERVER_ADDRESS_LH {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union IP_ADAPTER_WINS_SERVER_ADDRESS_LH_0 {
+    pub Alignment: u64,
+    pub Anonymous: IP_ADAPTER_WINS_SERVER_ADDRESS_LH_0_0,
+}
+impl Default for IP_ADAPTER_WINS_SERVER_ADDRESS_LH_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_ADAPTER_WINS_SERVER_ADDRESS_LH_0_0 {
+    pub Length: u32,
+    pub Reserved: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct IP_ADDRESS_PREFIX {
+    pub Prefix: SOCKADDR_INET,
+    pub PrefixLength: u8,
+}
+impl Default for IP_ADDRESS_PREFIX {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct IP_DAD_STATE(pub NL_DAD_STATE);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_OPTION_INFORMATION {
+    pub Ttl: u8,
+    pub Tos: u8,
+    pub Flags: u8,
+    pub OptionsSize: u8,
+    pub OptionsData: PUCHAR,
+}
+#[repr(C)]
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IP_OPTION_INFORMATION32 {
+    pub Ttl: u8,
+    pub Tos: u8,
+    pub Flags: u8,
+    pub OptionsSize: u8,
+    pub OptionsData: *mut u8,
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct IP_PREFIX_ORIGIN(pub NL_PREFIX_ORIGIN);
+pub const IP_SUCCESS: i32 = 0;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct IP_SUFFIX_ORIGIN(pub NL_SUFFIX_ORIGIN);
+pub const KEY_READ: i32 = 131097;
+pub const KF_FLAG_DEFAULT: KNOWN_FOLDER_FLAG = 0;
+pub type KNOWNFOLDERID = windows_core::GUID;
+pub type KNOWN_FOLDER_FLAG = u32;
+pub const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: i32 = 256;
+pub const LOAD_LIBRARY_SEARCH_SYSTEM32: i32 = 2048;
+pub type LPSOCKADDR = *mut SOCKADDR;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct LSTATUS(pub i32);
+pub const MAX_PATH: i32 = 260;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MIB_IPFORWARD_ROW2 {
+    pub InterfaceLuid: NET_LUID,
+    pub InterfaceIndex: NET_IFINDEX,
+    pub DestinationPrefix: IP_ADDRESS_PREFIX,
+    pub NextHop: SOCKADDR_INET,
+    pub SitePrefixLength: u8,
+    pub ValidLifetime: u32,
+    pub PreferredLifetime: u32,
+    pub Metric: u32,
+    pub Protocol: NL_ROUTE_PROTOCOL,
+    pub Loopback: bool,
+    pub AutoconfigureAddress: bool,
+    pub Publish: bool,
+    pub Immortal: bool,
+    pub Age: u32,
+    pub Origin: NL_ROUTE_ORIGIN,
+}
+impl Default for MIB_IPFORWARD_ROW2 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MIB_IPNET_ROW2 {
+    pub Address: SOCKADDR_INET,
+    pub InterfaceIndex: NET_IFINDEX,
+    pub InterfaceLuid: NET_LUID,
+    pub PhysicalAddress: [u8; 32],
+    pub PhysicalAddressLength: u32,
+    pub State: NL_NEIGHBOR_STATE,
+    pub Anonymous: MIB_IPNET_ROW2_0,
+    pub ReachabilityTime: MIB_IPNET_ROW2_1,
+}
+impl Default for MIB_IPNET_ROW2 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union MIB_IPNET_ROW2_0 {
+    pub Anonymous: MIB_IPNET_ROW2_0_0,
+    pub Flags: u8,
+}
+impl Default for MIB_IPNET_ROW2_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MIB_IPNET_ROW2_0_0 {
+    pub _bitfield: bool,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union MIB_IPNET_ROW2_1 {
+    pub LastReachable: u32,
+    pub LastUnreachable: u32,
+}
+impl Default for MIB_IPNET_ROW2_1 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MIB_IPNET_TABLE2 {
+    pub NumEntries: u32,
+    pub Table: [MIB_IPNET_ROW2; 1],
+}
+impl Default for MIB_IPNET_TABLE2 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type MIB_NOTIFICATION_TYPE = i32;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MIB_UNICASTIPADDRESS_ROW {
+    pub Address: SOCKADDR_INET,
+    pub InterfaceLuid: NET_LUID,
+    pub InterfaceIndex: NET_IFINDEX,
+    pub PrefixOrigin: NL_PREFIX_ORIGIN,
+    pub SuffixOrigin: NL_SUFFIX_ORIGIN,
+    pub ValidLifetime: u32,
+    pub PreferredLifetime: u32,
+    pub OnLinkPrefixLength: u8,
+    pub SkipAsSource: bool,
+    pub DadState: NL_DAD_STATE,
+    pub ScopeId: SCOPE_ID,
+    pub CreationTimeStamp: i64,
+}
+impl Default for MIB_UNICASTIPADDRESS_ROW {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub const MibAddInstance: MIB_NOTIFICATION_TYPE = 1;
+pub const MibDeleteInstance: MIB_NOTIFICATION_TYPE = 2;
+pub const MibInitialNotification: MIB_NOTIFICATION_TYPE = 3;
+pub const MibParameterNotification: MIB_NOTIFICATION_TYPE = 0;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct NET_IFINDEX(pub u32);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct NET_IF_COMPARTMENT_ID(pub u32);
+pub type NET_IF_CONNECTION_TYPE = i32;
+pub type NET_IF_NETWORK_GUID = windows_core::GUID;
+pub type NET_LUID = NET_LUID_LH;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union NET_LUID_LH {
+    pub Value: u64,
+    pub Info: NET_LUID_LH_0,
+}
+impl Default for NET_LUID_LH {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NET_LUID_LH_0 {
+    pub _bitfield: u64,
+}
+impl NET_LUID_LH_0 {
+    pub fn Reserved(&self) -> u64 {
+        (self._bitfield << 40) >> 40
+    }
+    pub fn set_Reserved(&mut self, value: u64) {
+        self._bitfield = (self._bitfield & !16777215) | (value & 16777215);
+    }
+    pub fn NetLuidIndex(&self) -> u64 {
+        (self._bitfield << 16) >> 40
+    }
+    pub fn set_NetLuidIndex(&mut self, value: u64) {
+        self._bitfield = (self._bitfield & !(16777215 << 24)) | ((value & 16777215) << 24);
+    }
+    pub fn IfType(&self) -> u64 {
+        self._bitfield >> 48
+    }
+    pub fn set_IfType(&mut self, value: u64) {
+        self._bitfield = (self._bitfield & !(65535 << 48)) | ((value & 65535) << 48);
+    }
+}
+pub type NL_DAD_STATE = i32;
+pub type NL_NEIGHBOR_STATE = i32;
+pub type NL_NETWORK_CONNECTIVITY_COST_HINT = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NL_NETWORK_CONNECTIVITY_HINT {
+    pub ConnectivityLevel: NL_NETWORK_CONNECTIVITY_LEVEL_HINT,
+    pub ConnectivityCost: NL_NETWORK_CONNECTIVITY_COST_HINT,
+    pub ApproachingDataLimit: bool,
+    pub OverDataLimit: bool,
+    pub Roaming: bool,
+}
+pub type NL_NETWORK_CONNECTIVITY_LEVEL_HINT = i32;
+pub type NL_PREFIX_ORIGIN = i32;
+pub type NL_ROUTE_ORIGIN = i32;
+pub type NL_ROUTE_PROTOCOL = i32;
+pub type NL_SUFFIX_ORIGIN = i32;
+pub const NO_ERROR: i32 = 0;
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NetworkAdapter(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    NetworkAdapter,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for NetworkAdapter {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, INetworkAdapter>();
+}
+unsafe impl windows_core::Interface for NetworkAdapter {
+    type Vtable = <INetworkAdapter as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <INetworkAdapter as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for NetworkAdapter {
+    const NAME: &'static str = "Windows.Networking.Connectivity.NetworkAdapter";
+}
+unsafe impl Send for NetworkAdapter {}
+unsafe impl Sync for NetworkAdapter {}
+pub const NetworkConnectivityLevelHintConstrainedInternetAccess:
+    NL_NETWORK_CONNECTIVITY_LEVEL_HINT = 4;
+pub const NetworkConnectivityLevelHintHidden: NL_NETWORK_CONNECTIVITY_LEVEL_HINT = 5;
+pub const NetworkConnectivityLevelHintInternetAccess: NL_NETWORK_CONNECTIVITY_LEVEL_HINT = 3;
+pub const NetworkConnectivityLevelHintLocalAccess: NL_NETWORK_CONNECTIVITY_LEVEL_HINT = 2;
+pub const NetworkConnectivityLevelHintNone: NL_NETWORK_CONNECTIVITY_LEVEL_HINT = 1;
+pub const NetworkConnectivityLevelHintUnknown: NL_NETWORK_CONNECTIVITY_LEVEL_HINT = 0;
+pub struct NetworkInformation;
+impl NetworkInformation {
+    pub fn GetInternetConnectionProfile() -> windows_core::Result<ConnectionProfile> {
+        Self::INetworkInformationStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).GetInternetConnectionProfile)(
+                windows_core::Interface::as_raw(this),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    fn INetworkInformationStatics<
+        R,
+        F: FnOnce(&INetworkInformationStatics) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            NetworkInformation,
+            INetworkInformationStatics,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn INetworkInformationStatics2<
+        R,
+        F: FnOnce(&INetworkInformationStatics2) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            NetworkInformation,
+            INetworkInformationStatics2,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeName for NetworkInformation {
+    const NAME: &'static str = "Windows.Networking.Connectivity.NetworkInformation";
+}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NetworkOperatorTetheringClient(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    NetworkOperatorTetheringClient,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl NetworkOperatorTetheringClient {
+    pub fn MacAddress(&self) -> windows_core::Result<windows_core::HSTRING> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).MacAddress)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    pub fn HostNames(&self) -> windows_core::Result<windows_collections::IVectorView<HostName>> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).HostNames)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+}
+impl windows_core::RuntimeType for NetworkOperatorTetheringClient {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, INetworkOperatorTetheringClient>();
+}
+unsafe impl windows_core::Interface for NetworkOperatorTetheringClient {
+    type Vtable = <INetworkOperatorTetheringClient as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID =
+        <INetworkOperatorTetheringClient as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for NetworkOperatorTetheringClient {
+    const NAME: &'static str = "Windows.Networking.NetworkOperators.NetworkOperatorTetheringClient";
+}
+unsafe impl Send for NetworkOperatorTetheringClient {}
+unsafe impl Sync for NetworkOperatorTetheringClient {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NetworkOperatorTetheringManager(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    NetworkOperatorTetheringManager,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl NetworkOperatorTetheringManager {
+    pub fn GetTetheringClients(
+        &self,
+    ) -> windows_core::Result<windows_collections::IVectorView<NetworkOperatorTetheringClient>>
+    {
+        let this = &windows_core::Interface::cast::<INetworkOperatorTetheringClientManager>(self)?;
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).GetTetheringClients)(
+                windows_core::Interface::as_raw(this),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub fn TetheringOperationalState(&self) -> windows_core::Result<TetheringOperationalState> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).TetheringOperationalState)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub fn GetTetheringCapability(
+        networkaccountid: &windows_core::HSTRING,
+    ) -> windows_core::Result<TetheringCapability> {
+        Self::INetworkOperatorTetheringManagerStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).GetTetheringCapability)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(networkaccountid),
+                &mut result__,
+            )
+            .map(|| result__)
+        })
+    }
+    pub fn CreateFromNetworkAccountId(
+        networkaccountid: &windows_core::HSTRING,
+    ) -> windows_core::Result<Self> {
+        Self::INetworkOperatorTetheringManagerStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateFromNetworkAccountId)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(networkaccountid),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    pub fn CreateFromConnectionProfile<P0>(profile: P0) -> windows_core::Result<Self>
+    where
+        P0: windows_core::Param<ConnectionProfile>,
+    {
+        Self::INetworkOperatorTetheringManagerStatics2(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateFromConnectionProfile)(
+                windows_core::Interface::as_raw(this),
+                profile.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    pub fn CreateFromConnectionProfileWithTargetAdapter<P0, P1>(
+        profile: P0,
+        adapter: P1,
+    ) -> windows_core::Result<Self>
+    where
+        P0: windows_core::Param<ConnectionProfile>,
+        P1: windows_core::Param<NetworkAdapter>,
+    {
+        Self::INetworkOperatorTetheringManagerStatics3(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateFromConnectionProfileWithTargetAdapter)(
+                windows_core::Interface::as_raw(this),
+                profile.param().abi(),
+                adapter.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    pub fn IsNoConnectionsTimeoutEnabled() -> windows_core::Result<bool> {
+        Self::INetworkOperatorTetheringManagerStatics4(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).IsNoConnectionsTimeoutEnabled)(
+                windows_core::Interface::as_raw(this),
+                &mut result__,
+            )
+            .map(|| result__)
+        })
+    }
+    pub fn EnableNoConnectionsTimeout() -> windows_core::Result<()> {
+        Self::INetworkOperatorTetheringManagerStatics4(|this| unsafe {
+            (windows_core::Interface::vtable(this).EnableNoConnectionsTimeout)(
+                windows_core::Interface::as_raw(this),
+            )
+            .ok()
+        })
+    }
+    pub fn DisableNoConnectionsTimeout() -> windows_core::Result<()> {
+        Self::INetworkOperatorTetheringManagerStatics4(|this| unsafe {
+            (windows_core::Interface::vtable(this).DisableNoConnectionsTimeout)(
+                windows_core::Interface::as_raw(this),
+            )
+            .ok()
+        })
+    }
+    fn INetworkOperatorTetheringManagerStatics<
+        R,
+        F: FnOnce(&INetworkOperatorTetheringManagerStatics) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            NetworkOperatorTetheringManager,
+            INetworkOperatorTetheringManagerStatics,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn INetworkOperatorTetheringManagerStatics2<
+        R,
+        F: FnOnce(&INetworkOperatorTetheringManagerStatics2) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            NetworkOperatorTetheringManager,
+            INetworkOperatorTetheringManagerStatics2,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn INetworkOperatorTetheringManagerStatics3<
+        R,
+        F: FnOnce(&INetworkOperatorTetheringManagerStatics3) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            NetworkOperatorTetheringManager,
+            INetworkOperatorTetheringManagerStatics3,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn INetworkOperatorTetheringManagerStatics4<
+        R,
+        F: FnOnce(&INetworkOperatorTetheringManagerStatics4) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            NetworkOperatorTetheringManager,
+            INetworkOperatorTetheringManagerStatics4,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for NetworkOperatorTetheringManager {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, INetworkOperatorTetheringManager>();
+}
+unsafe impl windows_core::Interface for NetworkOperatorTetheringManager {
+    type Vtable = <INetworkOperatorTetheringManager as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID =
+        <INetworkOperatorTetheringManager as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for NetworkOperatorTetheringManager {
+    const NAME: &'static str =
+        "Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager";
+}
+pub const NlnsDelay: NL_NEIGHBOR_STATE = 3;
+pub const NlnsIncomplete: NL_NEIGHBOR_STATE = 1;
+pub const NlnsMaximum: NL_NEIGHBOR_STATE = 7;
+pub const NlnsPermanent: NL_NEIGHBOR_STATE = 6;
+pub const NlnsProbe: NL_NEIGHBOR_STATE = 2;
+pub const NlnsReachable: NL_NEIGHBOR_STATE = 5;
+pub const NlnsStale: NL_NEIGHBOR_STATE = 4;
+pub const NlnsUnreachable: NL_NEIGHBOR_STATE = 0;
+pub type PBYTE = *mut u8;
+pub type PCHAR = *mut i8;
+pub type PDNS_RECORD = *mut DNS_RECORDA;
+pub type PHANDLER_ROUTINE = Option<unsafe extern "system" fn(ctrltype: u32) -> windows_core::BOOL>;
+pub type PIP_ADAPTER_ANYCAST_ADDRESS_XP = *mut IP_ADAPTER_ANYCAST_ADDRESS_XP;
+pub type PIP_ADAPTER_DNS_SERVER_ADDRESS_XP = *mut IP_ADAPTER_DNS_SERVER_ADDRESS_XP;
+pub type PIP_ADAPTER_DNS_SUFFIX = *mut IP_ADAPTER_DNS_SUFFIX;
+pub type PIP_ADAPTER_GATEWAY_ADDRESS_LH = *mut IP_ADAPTER_GATEWAY_ADDRESS_LH;
+pub type PIP_ADAPTER_MULTICAST_ADDRESS_XP = *mut IP_ADAPTER_MULTICAST_ADDRESS_XP;
+pub type PIP_ADAPTER_PREFIX_XP = *mut IP_ADAPTER_PREFIX_XP;
+pub type PIP_ADAPTER_UNICAST_ADDRESS_LH = *mut IP_ADAPTER_UNICAST_ADDRESS_LH;
+pub type PIP_ADAPTER_WINS_SERVER_ADDRESS_LH = *mut IP_ADAPTER_WINS_SERVER_ADDRESS_LH;
+pub type PMIB_IPNET_TABLE2 = *mut MIB_IPNET_TABLE2;
+pub type PNETWORK_CONNECTIVITY_HINT_CHANGE_CALLBACK = Option<
+    unsafe extern "system" fn(
+        callercontext: *const core::ffi::c_void,
+        connectivityhint: NL_NETWORK_CONNECTIVITY_HINT,
+    ),
+>;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PROCESS_MEMORY_COUNTERS {
+    pub cb: u32,
+    pub PageFaultCount: u32,
+    pub PeakWorkingSetSize: usize,
+    pub WorkingSetSize: usize,
+    pub QuotaPeakPagedPoolUsage: usize,
+    pub QuotaPagedPoolUsage: usize,
+    pub QuotaPeakNonPagedPoolUsage: usize,
+    pub QuotaNonPagedPoolUsage: usize,
+    pub PagefileUsage: usize,
+    pub PeakPagefileUsage: usize,
+}
+pub type PUCHAR = *mut u8;
+pub type PUNICAST_IPADDRESS_CHANGE_CALLBACK = Option<
+    unsafe extern "system" fn(
+        callercontext: *const core::ffi::c_void,
+        row: *const MIB_UNICASTIPADDRESS_ROW,
+        notificationtype: MIB_NOTIFICATION_TYPE,
+    ),
+>;
+pub type PWCHAR = *mut u16;
+pub type REGSAM = ACCESS_MASK;
+pub const RO_INIT_MULTITHREADED: RO_INIT_TYPE = 1;
+pub type RO_INIT_TYPE = i32;
+pub const RPC_E_CHANGED_MODE: windows_core::HRESULT = windows_core::HRESULT(0x80010106_u32 as _);
+pub const RRF_RT_REG_DWORD: i32 = 16;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SCOPE_ID {
+    pub Anonymous: SCOPE_ID_0,
+}
+impl Default for SCOPE_ID {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union SCOPE_ID_0 {
+    pub Anonymous: SCOPE_ID_0_0,
+    pub Value: u32,
+}
+impl Default for SCOPE_ID_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SCOPE_ID_0_0 {
+    pub _bitfield: u32,
+}
+impl SCOPE_ID_0_0 {
+    pub fn Zone(&self) -> u32 {
+        (self._bitfield << 4) >> 4
+    }
+    pub fn set_Zone(&mut self, value: u32) {
+        self._bitfield = (self._bitfield & !268435455) | (value & 268435455);
+    }
+    pub fn Level(&self) -> u32 {
+        self._bitfield >> 28
+    }
+    pub fn set_Level(&mut self, value: u32) {
+        self._bitfield = (self._bitfield & !(15 << 28)) | ((value & 15) << 28);
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SOCKADDR {
+    pub sa_family: ADDRESS_FAMILY,
+    pub sa_data: [i8; 14],
+}
+impl Default for SOCKADDR {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SOCKADDR_IN {
+    pub sin_family: ADDRESS_FAMILY,
+    pub sin_port: u16,
+    pub sin_addr: IN_ADDR,
+    pub sin_zero: [i8; 8],
+}
+impl Default for SOCKADDR_IN {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type SOCKADDR_IN6 = SOCKADDR_IN6_LH;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SOCKADDR_IN6_LH {
+    pub sin6_family: ADDRESS_FAMILY,
+    pub sin6_port: u16,
+    pub sin6_flowinfo: u32,
+    pub sin6_addr: IN6_ADDR,
+    pub Anonymous: SOCKADDR_IN6_LH_0,
+}
+impl Default for SOCKADDR_IN6_LH {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union SOCKADDR_IN6_LH_0 {
+    pub sin6_scope_id: u32,
+    pub sin6_scope_struct: SCOPE_ID,
+}
+impl Default for SOCKADDR_IN6_LH_0 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union SOCKADDR_INET {
+    pub Ipv4: SOCKADDR_IN,
+    pub Ipv6: SOCKADDR_IN6,
+    pub si_family: ADDRESS_FAMILY,
+}
+impl Default for SOCKADDR_INET {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SOCKET_ADDRESS {
+    pub lpSockaddr: LPSOCKADDR,
+    pub iSockaddrLength: i32,
+}
+pub const TH32CS_SNAPTHREAD: i32 = 4;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct THREADENTRY32 {
+    pub dwSize: u32,
+    pub cntUsage: u32,
+    pub th32ThreadID: u32,
+    pub th32OwnerProcessID: u32,
+    pub tpBasePri: i32,
+    pub tpDeltaPri: i32,
+    pub dwFlags: u32,
+}
+pub const THREAD_QUERY_LIMITED_INFORMATION: i32 = 2048;
+pub type TUNNEL_TYPE = i32;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TetheringCapability(pub i32);
+impl TetheringCapability {
+    pub const Enabled: Self = Self(0);
+    pub const DisabledByGroupPolicy: Self = Self(1);
+    pub const DisabledByHardwareLimitation: Self = Self(2);
+    pub const DisabledByOperator: Self = Self(3);
+    pub const DisabledBySku: Self = Self(4);
+    pub const DisabledByRequiredAppNotInstalled: Self = Self(5);
+    pub const DisabledDueToUnknownCause: Self = Self(6);
+    pub const DisabledBySystemCapability: Self = Self(7);
+}
+impl windows_core::imp::TypeKind for TetheringCapability {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for TetheringCapability {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.Networking.NetworkOperators.TetheringCapability;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.NetworkOperators.TetheringCapability",
+    );
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TetheringOperationalState(pub i32);
+impl TetheringOperationalState {
+    pub const Unknown: Self = Self(0);
+    pub const On: Self = Self(1);
+    pub const Off: Self = Self(2);
+    pub const InTransition: Self = Self(3);
+}
+impl windows_core::imp::TypeKind for TetheringOperationalState {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for TetheringOperationalState {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.Networking.NetworkOperators.TetheringOperationalState;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.NetworkOperators.TetheringOperationalState",
+    );
+}
+pub const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: i32 = 4;
+pub const WINHTTP_ACCESS_TYPE_NAMED_PROXY: i32 = 3;
+pub const WINHTTP_ACCESS_TYPE_NO_PROXY: i32 = 1;
+pub const WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH: i32 = 2;
+pub const WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING: i32 = 2048;
+pub const WINHTTP_CALLBACK_STATUS_HANDLE_CREATED: i32 = 1024;
+pub const WINHTTP_DECOMPRESSION_FLAG_DEFLATE: i32 = 2;
+pub const WINHTTP_DECOMPRESSION_FLAG_GZIP: i32 = 1;
+pub const WINHTTP_DISABLE_COOKIES: i32 = 1;
+pub const WINHTTP_FLAG_SECURE: i32 = 8388608;
+pub const WINHTTP_OPTION_AUTOLOGON_POLICY: i32 = 77;
+pub const WINHTTP_OPTION_CLIENT_CERT_CONTEXT: i32 = 47;
+pub const WINHTTP_OPTION_CONTEXT_VALUE: i32 = 45;
+pub const WINHTTP_OPTION_DECOMPRESSION: i32 = 118;
+pub const WINHTTP_OPTION_DISABLE_FEATURE: i32 = 63;
+pub const WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS: i32 = 89;
+pub const WINHTTP_OPTION_PROXY: i32 = 38;
+pub const WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT: i32 = 7;
+pub const WINHTTP_OPTION_RECEIVE_TIMEOUT: i32 = 6;
+pub const WINHTTP_OPTION_REDIRECT_POLICY: i32 = 88;
+pub const WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP: i32 = 1;
+pub const WINHTTP_OPTION_REQUEST_STATS: i32 = 146;
+pub const WINHTTP_OPTION_URL: i32 = 34;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WINHTTP_PROXY_INFO {
+    pub dwAccessType: u32,
+    pub lpszProxy: windows_core::PWSTR,
+    pub lpszProxyBypass: windows_core::PWSTR,
+}
+pub const WINHTTP_QUERY_ACCEPT: i32 = 24;
+pub const WINHTTP_QUERY_FLAG_REQUEST_HEADERS: u32 = 2147483648;
+pub const WINHTTP_QUERY_RAW_HEADERS_CRLF: i32 = 22;
+pub const WINHTTP_QUERY_SET_COOKIE: i32 = 43;
+pub const WINHTTP_QUERY_STATUS_CODE: i32 = 19;
+pub const WINHTTP_QUERY_USER_AGENT: i32 = 39;
+#[repr(C, packed(4))]
+#[cfg(target_arch = "x86")]
+#[derive(Clone, Copy)]
+pub struct WINHTTP_REQUEST_STATS {
+    pub ullFlags: u64,
+    pub ulIndex: u32,
+    pub cStats: u32,
+    pub rgullStats: [u64; 32],
+}
+#[cfg(target_arch = "x86")]
+impl Default for WINHTTP_REQUEST_STATS {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WINHTTP_REQUEST_STATS {
+    pub ullFlags: u64,
+    pub ulIndex: u32,
+    pub cStats: u32,
+    pub rgullStats: [u64; 32],
+}
+#[cfg(any(
+    target_arch = "aarch64",
+    target_arch = "arm64ec",
+    target_arch = "x86_64"
+))]
+impl Default for WINHTTP_REQUEST_STATS {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type WINHTTP_REQUEST_STAT_ENTRY = i32;
+pub type WINHTTP_STATUS_CALLBACK = Option<
+    unsafe extern "system" fn(
+        hinternet: HINTERNET,
+        dwcontext: usize,
+        dwinternetstatus: u32,
+        lpvstatusinformation: *mut core::ffi::c_void,
+        dwstatusinformationlength: u32,
+    ),
+>;
+pub const WinHttpConnectFailureCount: WINHTTP_REQUEST_STAT_ENTRY = 0;
+pub const WinHttpProxyFailureCount: WINHTTP_REQUEST_STAT_ENTRY = 1;
+pub const WinHttpProxyTlsHandshakeClientLeg1Size: WINHTTP_REQUEST_STAT_ENTRY = 12;
+pub const WinHttpProxyTlsHandshakeClientLeg2Size: WINHTTP_REQUEST_STAT_ENTRY = 14;
+pub const WinHttpProxyTlsHandshakeServerLeg1Size: WINHTTP_REQUEST_STAT_ENTRY = 13;
+pub const WinHttpProxyTlsHandshakeServerLeg2Size: WINHTTP_REQUEST_STAT_ENTRY = 15;
+pub const WinHttpRequestHeadersCompressedSize: WINHTTP_REQUEST_STAT_ENTRY = 7;
+pub const WinHttpRequestHeadersSize: WINHTTP_REQUEST_STAT_ENTRY = 6;
+pub const WinHttpRequestStatLast: WINHTTP_REQUEST_STAT_ENTRY = 16;
+pub const WinHttpRequestStatMax: WINHTTP_REQUEST_STAT_ENTRY = 32;
+pub const WinHttpResponseBodyCompressedSize: WINHTTP_REQUEST_STAT_ENTRY = 11;
+pub const WinHttpResponseBodySize: WINHTTP_REQUEST_STAT_ENTRY = 10;
+pub const WinHttpResponseHeadersCompressedSize: WINHTTP_REQUEST_STAT_ENTRY = 9;
+pub const WinHttpResponseHeadersSize: WINHTTP_REQUEST_STAT_ENTRY = 8;
+pub const WinHttpTlsHandshakeClientLeg1Size: WINHTTP_REQUEST_STAT_ENTRY = 2;
+pub const WinHttpTlsHandshakeClientLeg2Size: WINHTTP_REQUEST_STAT_ENTRY = 4;
+pub const WinHttpTlsHandshakeServerLeg1Size: WINHTTP_REQUEST_STAT_ENTRY = 3;
+pub const WinHttpTlsHandshakeServerLeg2Size: WINHTTP_REQUEST_STAT_ENTRY = 5;

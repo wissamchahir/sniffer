@@ -7,18 +7,18 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{DNS_REQUEST_PENDING, HANDLE, WIN32_ERROR};
-use windows::Win32::NetworkManagement::Dns::{
+use sniffer_bindings::PWSTR;
+use sniffer_bindings::{ADDRESS_FAMILY, AF_INET, NL_NETWORK_CONNECTIVITY_HINT, NO_ERROR, NTSTATUS};
+use sniffer_bindings::{
+    CancelMibChangeNotify2, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
+    NotifyNetworkConnectivityHintChange, NotifyUnicastIpAddressChange,
+};
+use sniffer_bindings::{
     DNS_PROTOCOL_TCP, DNS_QUERY_RAW_CANCEL, DNS_QUERY_RAW_REQUEST, DNS_QUERY_RAW_REQUEST_VERSION1,
     DNS_QUERY_RAW_RESULT, DNS_QUERY_RAW_RESULTS_VERSION1, DnsCancelQueryRaw, DnsQueryRaw,
     DnsQueryRawResultFree,
 };
-use windows::Win32::NetworkManagement::IpHelper::{
-    CancelMibChangeNotify2, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
-    NotifyNetworkConnectivityHintChange, NotifyUnicastIpAddressChange,
-};
-use windows::Win32::Networking::WinSock::{AF_INET, NL_NETWORK_CONNECTIVITY_HINT};
-use windows::core::PWSTR;
+use sniffer_bindings::{DNS_REQUEST_PENDING, HANDLE};
 
 use crate::service::{Cause, cause_of};
 
@@ -38,11 +38,11 @@ unsafe impl<Callback: Send + Sync + 'static> Send for ToastRegistration<Callback
 impl<Callback: Send + Sync + 'static> ToastRegistration<Callback> {
     pub(crate) fn start(
         callback: Callback,
-        register: impl FnOnce(*const Callback, &mut HANDLE) -> WIN32_ERROR,
+        register: impl FnOnce(*const Callback, &mut HANDLE) -> NTSTATUS,
     ) -> Option<Self> {
         let callback = Box::into_raw(Box::new(callback));
         let mut handle = HANDLE::default();
-        if register(callback.cast_const(), &mut handle).is_err() {
+        if register(callback.cast_const(), &mut handle).0 != NO_ERROR {
             drop(unsafe { Box::from_raw(callback) });
             return None;
         }
@@ -80,7 +80,7 @@ unsafe impl<Callback: Send + Sync> Send for Cancellation<Callback> {}
 
 impl<Callback> Cancellation<Callback> {
     fn run(self) {
-        if unsafe { CancelMibChangeNotify2(self.handle) }.is_ok() {
+        if unsafe { CancelMibChangeNotify2(self.handle) }.0 == NO_ERROR {
             drop(unsafe { Box::from_raw(self.callback) });
         }
     }
@@ -104,7 +104,7 @@ impl AddressChanges {
         });
         let registration = ToastRegistration::start(callback, |callback, handle| unsafe {
             NotifyUnicastIpAddressChange(
-                AF_INET,
+                ADDRESS_FAMILY(AF_INET as u16),
                 Some(address_changed),
                 Some(callback.cast()),
                 true,
@@ -308,20 +308,20 @@ pub(crate) fn query(
     let context = Arc::into_raw(Arc::clone(&query));
     let mut cancel = Box::new(DNS_QUERY_RAW_CANCEL::default());
     let request = DNS_QUERY_RAW_REQUEST {
-        version: DNS_QUERY_RAW_REQUEST_VERSION1.0,
-        resultsVersion: DNS_QUERY_RAW_RESULTS_VERSION1.0,
+        version: DNS_QUERY_RAW_REQUEST_VERSION1.cast_unsigned(),
+        resultsVersion: DNS_QUERY_RAW_RESULTS_VERSION1.cast_unsigned(),
         dnsQueryName: PWSTR(query.name.as_ptr().cast_mut()),
         dnsQueryType: question_type,
         queryOptions: options,
         queryCompletionCallback: Some(answered),
         queryContext: context.cast_mut().cast(),
-        protocol: DNS_PROTOCOL_TCP,
+        protocol: DNS_PROTOCOL_TCP.cast_unsigned(),
         ..DNS_QUERY_RAW_REQUEST::default()
     };
     let status = unsafe { DnsQueryRaw(&raw const request, &raw mut *cancel) };
-    if status != DNS_REQUEST_PENDING {
+    if status.0 != DNS_REQUEST_PENDING {
         drop(unsafe { Arc::from_raw(context) });
-        query.stop(ToastOutcome::Refused(status));
+        query.stop(ToastOutcome::Refused(status.0));
         return;
     }
     *query.cancel.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel);
@@ -346,7 +346,7 @@ unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_Q
         let _ = panic::catch_unwind(AssertUnwindSafe(|| answer(outcome)));
     }
     if !results.is_null() {
-        unsafe { DnsQueryRawResultFree(Some(results)) };
+        unsafe { DnsQueryRawResultFree(results.cast_mut()) };
     }
 }
 
@@ -358,20 +358,20 @@ mod tests {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
 
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
-    use windows::Win32::NetworkManagement::Dns::{
+    use sniffer_bindings::{ADDRESS_FAMILY, AF_APPLETALK};
+    use sniffer_bindings::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
+    use sniffer_bindings::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use sniffer_bindings::{
         DNS_QUERY_NO_MULTICAST, DNS_QUERY_NO_NETBT, DNS_QUERY_TREAT_AS_FQDN, DNS_QUERY_WIRE_ONLY,
         DNS_TYPE_A,
     };
-    use windows::Win32::NetworkManagement::IpHelper::{
-        MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
-    };
-    use windows::Win32::Networking::WinSock::{ADDRESS_FAMILY, AF_APPLETALK};
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
-    };
-    use windows::Win32::System::Threading::{
+    use sniffer_bindings::{
         GetCurrentProcessId, GetThreadDescription, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+    };
+    use sniffer_bindings::{
+        MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
     };
 
     use crate::message::Message;
@@ -383,12 +383,20 @@ mod tests {
     };
 
     fn description_of(thread_id: u32) -> Option<String> {
-        let thread =
-            unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, thread_id) }.ok()?;
+        let thread = unsafe {
+            OpenThread(
+                THREAD_QUERY_LIMITED_INFORMATION.cast_unsigned(),
+                false,
+                thread_id,
+            )
+        };
+        if thread.0.is_null() {
+            return None;
+        }
         let description = unsafe { GetThreadDescription(thread) }.ok();
         let text = description.and_then(|description| {
             let text = unsafe { description.to_string() }.ok();
-            unsafe { LocalFree(Some(HLOCAL(description.0.cast()))) };
+            unsafe { LocalFree(HANDLE(description.0.cast())) };
             text
         });
         let _ = unsafe { CloseHandle(thread) };
@@ -397,15 +405,15 @@ mod tests {
 
     fn threads_named(name: &str) -> usize {
         let process = unsafe { GetCurrentProcessId() };
-        let snapshot =
-            unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }.expect("a thread snapshot");
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD.cast_unsigned(), 0) };
+        assert_ne!(snapshot, INVALID_HANDLE_VALUE, "a thread snapshot");
         let mut entry = THREADENTRY32 {
             dwSize: u32::try_from(size_of::<THREADENTRY32>()).expect("a small entry"),
             ..THREADENTRY32::default()
         };
         let mut count = 0;
         let mut found = unsafe { Thread32First(snapshot, &raw mut entry) };
-        while found.is_ok() {
+        while found.as_bool() {
             if entry.th32OwnerProcessID == process
                 && description_of(entry.th32ThreadID).is_some_and(|description| description == name)
             {
@@ -424,11 +432,11 @@ mod tests {
                 | DNS_QUERY_NO_NETBT
                 | DNS_QUERY_NO_MULTICAST
                 | DNS_QUERY_TREAT_AS_FQDN)
-                .0,
+                .cast_unsigned(),
         );
         for _ in 0..100 {
             let (sender, receiver) = mpsc::channel();
-            query("localhost", DNS_TYPE_A.0, options, move |outcome| {
+            query("localhost", DNS_TYPE_A as u16, options, move |outcome| {
                 let _ = sender.send(matches!(outcome, ToastOutcome::Answered(_)));
             });
             assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(true));
@@ -449,7 +457,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel::<()>();
         let registration = ToastRegistration::start(sender, |callback, handle| unsafe {
             NotifyUnicastIpAddressChange(
-                ADDRESS_FAMILY(AF_APPLETALK),
+                ADDRESS_FAMILY(AF_APPLETALK as u16),
                 Some(never_called),
                 Some(callback.cast()),
                 true,
@@ -472,11 +480,7 @@ mod tests {
             callback: Box::into_raw(Box::new(callback)),
         };
         unsafe {
-            address_changed(
-                registration.callback.cast(),
-                ptr::null(),
-                MIB_NOTIFICATION_TYPE(0),
-            );
+            address_changed(registration.callback.cast(), ptr::null(), 0);
         }
         assert_eq!(receiver.try_recv(), Ok(()));
         std::mem::forget(registration);
@@ -507,11 +511,7 @@ mod tests {
         );
         assert_eq!(changed.recv_timeout(Duration::from_secs(5)), Ok(()));
         unsafe {
-            address_changed(
-                watch._registration.callback.cast(),
-                ptr::null(),
-                MIB_NOTIFICATION_TYPE(0),
-            );
+            address_changed(watch._registration.callback.cast(), ptr::null(), 0);
         }
         let second = failed
             .recv_timeout(Duration::from_secs(5))

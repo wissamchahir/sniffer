@@ -3,11 +3,13 @@ use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
-use windows::Win32::NetworkManagement::IpHelper::{
+use sniffer_bindings::{
+    ADDRESS_FAMILY, AF_INET6, HANDLE, INVALID_HANDLE_VALUE, IPAddr, SOCKADDR_IN6,
+};
+use sniffer_bindings::{
     ICMPV6_ECHO_REPLY_LH, IP_SUCCESS, Icmp6CreateFile, Icmp6SendEcho2, IcmpCloseHandle,
     IcmpCreateFile, IcmpSendEcho2Ex,
 };
-use windows::Win32::Networking::WinSock::{AF_INET6, SOCKADDR_IN6};
 
 use super::Pinger;
 
@@ -15,10 +17,10 @@ const REQUEST_BYTES: usize = 32;
 const TAIL_BYTES: usize = 32;
 
 #[cfg(target_pointer_width = "32")]
-type EchoReply = windows::Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY;
+type EchoReply = sniffer_bindings::ICMP_ECHO_REPLY;
 
 #[cfg(target_pointer_width = "64")]
-type EchoReply = windows::Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY32;
+type EchoReply = sniffer_bindings::ICMP_ECHO_REPLY32;
 
 #[repr(C)]
 struct Ipv4Reply {
@@ -69,18 +71,22 @@ fn milliseconds(timeout: Duration) -> u32 {
     u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX)
 }
 
+fn opened(handle: HANDLE) -> Option<HANDLE> {
+    (handle != INVALID_HANDLE_VALUE && !handle.0.is_null()).then_some(handle)
+}
+
 fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Option<Duration> {
     let request = [0_u8; REQUEST_BYTES];
     let mut reply = Ipv4Reply::default();
-    let handle = unsafe { IcmpCreateFile() }.ok()?;
+    let handle = opened(unsafe { IcmpCreateFile() })?;
     let replies = unsafe {
         IcmpSendEcho2Ex(
             handle,
             None,
             None,
             None,
-            0,
-            u32::from_ne_bytes(address.octets()),
+            IPAddr(0),
+            IPAddr(u32::from_ne_bytes(address.octets())),
             request.as_ptr().cast::<c_void>(),
             u16::try_from(REQUEST_BYTES).ok()?,
             None,
@@ -90,7 +96,7 @@ fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Option<Duration> {
         )
     };
     let _ = unsafe { IcmpCloseHandle(handle) };
-    if replies == 0 || reply.reply.Status != IP_SUCCESS {
+    if replies == 0 || reply.reply.Status != IP_SUCCESS.cast_unsigned() {
         return None;
     }
     Some(Duration::from_millis(u64::from(reply.reply.RoundTripTime)))
@@ -100,15 +106,15 @@ fn ping_ipv6(address: Ipv6Addr, timeout: Duration) -> Option<Duration> {
     let request = [0_u8; REQUEST_BYTES];
     let mut reply = Ipv6Reply::default();
     let source = SOCKADDR_IN6 {
-        sin6_family: AF_INET6,
+        sin6_family: ADDRESS_FAMILY(AF_INET6 as u16),
         ..SOCKADDR_IN6::default()
     };
     let mut destination = SOCKADDR_IN6 {
-        sin6_family: AF_INET6,
+        sin6_family: ADDRESS_FAMILY(AF_INET6 as u16),
         ..SOCKADDR_IN6::default()
     };
     destination.sin6_addr.u.Byte = address.octets();
-    let handle = unsafe { Icmp6CreateFile() }.ok()?;
+    let handle = opened(unsafe { Icmp6CreateFile() })?;
     let replies = unsafe {
         Icmp6SendEcho2(
             handle,
@@ -126,7 +132,7 @@ fn ping_ipv6(address: Ipv6Addr, timeout: Duration) -> Option<Duration> {
         )
     };
     let _ = unsafe { IcmpCloseHandle(handle) };
-    if replies == 0 || reply.reply.Status != IP_SUCCESS {
+    if replies == 0 || reply.reply.Status != IP_SUCCESS.cast_unsigned() {
         return None;
     }
     Some(Duration::from_millis(u64::from(reply.reply.RoundTripTime)))

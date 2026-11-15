@@ -561,9 +561,9 @@ mod bindings {
 
     #[cfg(windows)]
     impl Functions {
-        unsafe fn load(module: windows::Win32::Foundation::HMODULE) -> Result<Self, String> {
-            use windows::Win32::System::LibraryLoader::GetProcAddress;
-            use windows::core::s;
+        unsafe fn load(module: sniffer_bindings::HMODULE) -> Result<Self, String> {
+            use sniffer_bindings::GetProcAddress;
+            use sniffer_bindings::s;
 
             macro_rules! export {
                 ($name:literal, $type:ty) => {{
@@ -1153,11 +1153,11 @@ mod bindings {
         #[cfg(windows)]
         #[test]
         fn reports_the_missing_export_when_a_module_is_not_wpcap() {
-            use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-            use windows::core::w;
+            use sniffer_bindings::GetModuleHandleW;
+            use sniffer_bindings::w;
 
-            let module =
-                unsafe { GetModuleHandleW(w!("kernel32.dll")) }.expect("kernel32 is loaded");
+            let module = unsafe { GetModuleHandleW(w!("kernel32.dll")) };
+            assert!(!module.0.is_null(), "kernel32 is loaded");
             let loaded = unsafe { Functions::load(module) };
             let message = loaded.err().expect("kernel32 exports no pcap function");
             assert!(message.contains("pcap_create"), "{message}");

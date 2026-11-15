@@ -453,14 +453,12 @@ mod tests {
 
     #[cfg(windows)]
     fn working_set() -> usize {
-        use windows::Win32::System::ProcessStatus::{
-            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
-        };
-        use windows::Win32::System::Threading::GetCurrentProcess;
+        use sniffer_bindings::GetCurrentProcess;
+        use sniffer_bindings::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 
         let mut counters = PROCESS_MEMORY_COUNTERS::default();
         let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).expect("a small size");
-        unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) }
+        unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) }
             .ok()
             .expect("Windows reports the working set");
         counters.WorkingSetSize

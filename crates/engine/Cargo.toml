@@ -22,27 +22,5 @@ maxminddb = { version = "0.33.0", features = ["mmap"] }
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
-[target.'cfg(windows)'.dev-dependencies]
-windows = { version = "0.62.2", features = ["Win32_System_Diagnostics_ToolHelp"] }
-
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = [
-  "Networking_Connectivity",
-  "Networking_NetworkOperators",
-  "Wdk_Storage_FileSystem",
-  "Win32_NetworkManagement_Dns",
-  "Win32_NetworkManagement_IpHelper",
-  "Win32_NetworkManagement_Ndis",
-  "Win32_Networking_WinHttp",
-  "Win32_Networking_WinSock",
-  "Win32_Security_Cryptography",
-  "Win32_System_Com",
-  "Win32_System_IO",
-  "Win32_System_LibraryLoader",
-  "Win32_System_ProcessStatus",
-  "Win32_System_Threading",
-  "Win32_Storage_FileSystem",
-  "Win32_System_Registry",
-  "Win32_System_WinRT",
-  "Win32_UI_Shell",
-] }
+sniffer-bindings = { path = "../bindings", version = "0.1.0" }

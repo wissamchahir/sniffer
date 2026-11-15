@@ -91,8 +91,8 @@ pub(super) mod tests {
     use crate::sniffer::Sniffer;
     use crate::special::Registry;
     use crate::test_support::{PATIENCE, Scratch, TestEngine};
-    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-    use windows::Win32::System::Threading::GetCurrentProcess;
+    use sniffer_bindings::GetCurrentProcess;
+    use sniffer_bindings::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 
     pub(in crate::capture) fn open_recording(path: &Path) -> libpcap::Capture<libpcap::Offline> {
         let loaded = detect().expect("Npcap loads");
@@ -510,6 +510,7 @@ pub(super) mod tests {
         let mut counters = PROCESS_MEMORY_COUNTERS::default();
         let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).expect("the structure fits");
         unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) }
+            .ok()
             .map_or(0, |()| counters.WorkingSetSize)
     }
 

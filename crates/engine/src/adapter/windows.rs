@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 
-use windows::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
-use windows::Win32::Networking::WinSock::SOCKADDR_INET;
+use sniffer_bindings::SOCKADDR_INET;
+use sniffer_bindings::{GetBestRoute2, MIB_IPFORWARD_ROW2, NET_IFINDEX};
 
 use crate::notification::AddressChanges;
 use crate::service::Cause;
@@ -16,7 +16,7 @@ pub fn internet_address() -> Option<IpAddr> {
     let found = unsafe {
         GetBestRoute2(
             None,
-            0,
+            NET_IFINDEX(0),
             None,
             &raw const destination,
             0,

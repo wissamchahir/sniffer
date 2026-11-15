@@ -1,12 +1,12 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use windows::Win32::Foundation::{DNS_ERROR_RCODE_NAME_ERROR, DNS_INFO_NO_RECORDS};
-use windows::Win32::NetworkManagement::Dns::{
+use sniffer_bindings::{DNS_ERROR_RCODE_NAME_ERROR, DNS_INFO_NO_RECORDS};
+use sniffer_bindings::{
     DNS_QUERY_NO_MULTICAST, DNS_QUERY_NO_NETBT, DNS_QUERY_TREAT_AS_FQDN, DNS_QUERY_WIRE_ONLY,
-    DNS_RECORDA, DNS_TYPE, DNS_TYPE_A, DNS_TYPE_AAAA, DNS_TYPE_PTR, DNS_TYPE_SOA,
-    DnsCharSetUnicode, DnsSectionAnswer, DnsSectionAuthority,
+    DNS_RECORDA, DNS_TYPE_A, DNS_TYPE_AAAA, DNS_TYPE_PTR, DNS_TYPE_SOA, DnsCharSetUnicode,
+    DnsSectionAnswer, DnsSectionAuthority,
 };
-use windows::core::{PSTR, PWSTR};
+use sniffer_bindings::{PSTR, PWSTR};
 
 use super::LookupSystem;
 use super::hostname::{
@@ -29,22 +29,22 @@ impl LookupSystem for WindowsLookups {
 
 fn resolve(question: &Question, sink: Sink<DnsReply>) {
     let question_type = match question {
-        Question::Pointer(_) => DNS_TYPE_PTR.0,
+        Question::Pointer(_) => DNS_TYPE_PTR as u16,
         Question::Address {
             family: Family::Ipv4,
             ..
-        } => DNS_TYPE_A.0,
+        } => DNS_TYPE_A as u16,
         Question::Address {
             family: Family::Ipv6,
             ..
-        } => DNS_TYPE_AAAA.0,
+        } => DNS_TYPE_AAAA as u16,
     };
     let options = u64::from(
         (DNS_QUERY_WIRE_ONLY
             | DNS_QUERY_NO_NETBT
             | DNS_QUERY_NO_MULTICAST
             | DNS_QUERY_TREAT_AS_FQDN)
-            .0,
+            .cast_unsigned(),
     );
     let question = question.clone();
     query(&question.name(), question_type, options, move |outcome| {
@@ -55,11 +55,9 @@ fn resolve(question: &Question, sink: Sink<DnsReply>) {
 fn answer(outcome: &ToastOutcome<'_>, question: &Question) -> DnsReply {
     match outcome {
         ToastOutcome::Answered(result) => {
-            let status = match result.queryStatus {
+            let status = match result.queryStatus.0 {
                 0 => Status::Answered,
-                code if code == DNS_INFO_NO_RECORDS
-                    || u32::try_from(code) == Ok(DNS_ERROR_RCODE_NAME_ERROR.0) =>
-                {
+                code if code == DNS_INFO_NO_RECORDS || code == DNS_ERROR_RCODE_NAME_ERROR => {
                     Status::Missing
                 }
                 code => Status::Failed(code),
@@ -77,18 +75,18 @@ unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<DnsRecord> {
     while let Some(record) = unsafe { next.as_ref() } {
         let flags = unsafe { record.Flags.DW };
         let is_wide = i32::try_from((flags >> DNS_CHARACTER_SET_SHIFT) & DNS_CHARACTER_SET_MASK)
-            == Ok(DnsCharSetUnicode.0);
+            == Ok(DnsCharSetUnicode);
         let section = match i32::try_from(flags & DNS_SECTION_MASK) {
-            Ok(section) if section == DnsSectionAnswer.0 => Section::Answer,
-            Ok(section) if section == DnsSectionAuthority.0 => Section::Authority,
+            Ok(section) if section == DnsSectionAnswer => Section::Answer,
+            Ok(section) if section == DnsSectionAuthority => Section::Authority,
             Ok(_) | Err(_) => Section::Other,
         };
-        let content = match DNS_TYPE(record.wType) {
+        let content = match i32::from(record.wType) {
             DNS_TYPE_PTR => {
                 unsafe { text(record.Data.PTR.pNameHost, is_wide) }.map_or(Data::Other, Data::Name)
             }
             DNS_TYPE_A => Data::Address(IpAddr::V4(Ipv4Addr::from(u32::from_be(unsafe {
-                record.Data.A.IpAddress
+                record.Data.A.IpAddress.0
             })))),
             DNS_TYPE_AAAA => Data::Address(IpAddr::V6(Ipv6Addr::from(unsafe {
                 record.Data.AAAA.Ip6Address.IP6Byte
@@ -123,13 +121,13 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use windows::Win32::NetworkManagement::Dns::{
+    use sniffer_bindings::PSTR;
+    use sniffer_bindings::{
         DNS_A_DATA, DNS_AAAA_DATA, DNS_PTR_DATAA, DNS_RECORDA, DNS_RECORDA_0, DNS_RECORDA_1,
         DNS_SOA_DATAA, DNS_TYPE_A, DNS_TYPE_AAAA, DNS_TYPE_MX, DNS_TYPE_PTR, DNS_TYPE_SOA,
         DnsCharSetAnsi, DnsCharSetUnicode, DnsSectionAnswer, DnsSectionAuthority,
-        DnsSectionQuestion, IP6_ADDRESS,
+        DnsSectionQuestion, IP4_ADDRESS, IP6_ADDRESS,
     };
-    use windows::core::PSTR;
 
     use super::{answer, records, resolve};
     use crate::lookups::hostname::{
@@ -148,7 +146,7 @@ mod tests {
 
     fn pointer(flags: DNS_RECORDA_0, name: PSTR, seconds: u32) -> DNS_RECORDA {
         let mut record = DNS_RECORDA {
-            wType: DNS_TYPE_PTR.0,
+            wType: DNS_TYPE_PTR as u16,
             dwTtl: seconds,
             Flags: flags,
             ..DNS_RECORDA::default()
@@ -159,12 +157,12 @@ mod tests {
 
     fn address(address: Ipv4Addr, seconds: u32) -> DNS_RECORDA {
         DNS_RECORDA {
-            wType: DNS_TYPE_A.0,
+            wType: DNS_TYPE_A as u16,
             dwTtl: seconds,
-            Flags: flags(DnsSectionAnswer.0, DnsCharSetAnsi.0),
+            Flags: flags(DnsSectionAnswer, DnsCharSetAnsi),
             Data: DNS_RECORDA_1 {
                 A: DNS_A_DATA {
-                    IpAddress: u32::from_ne_bytes(address.octets()),
+                    IpAddress: IP4_ADDRESS(u32::from_ne_bytes(address.octets())),
                 },
             },
             ..DNS_RECORDA::default()
@@ -173,9 +171,9 @@ mod tests {
 
     fn ipv6_address(address: Ipv6Addr, seconds: u32) -> DNS_RECORDA {
         DNS_RECORDA {
-            wType: DNS_TYPE_AAAA.0,
+            wType: DNS_TYPE_AAAA as u16,
             dwTtl: seconds,
-            Flags: flags(DnsSectionAnswer.0, DnsCharSetAnsi.0),
+            Flags: flags(DnsSectionAnswer, DnsCharSetAnsi),
             Data: DNS_RECORDA_1 {
                 AAAA: DNS_AAAA_DATA {
                     Ip6Address: IP6_ADDRESS {
@@ -189,9 +187,9 @@ mod tests {
 
     fn authority(minimum: u32, seconds: u32) -> DNS_RECORDA {
         DNS_RECORDA {
-            wType: DNS_TYPE_SOA.0,
+            wType: DNS_TYPE_SOA as u16,
             dwTtl: seconds,
-            Flags: flags(DnsSectionAuthority.0, DnsCharSetAnsi.0),
+            Flags: flags(DnsSectionAuthority, DnsCharSetAnsi),
             Data: DNS_RECORDA_1 {
                 SOA: DNS_SOA_DATAA {
                     dwDefaultTtl: minimum,
@@ -204,9 +202,9 @@ mod tests {
 
     fn other(section: i32, seconds: u32) -> DNS_RECORDA {
         DNS_RECORDA {
-            wType: DNS_TYPE_MX.0,
+            wType: DNS_TYPE_MX as u16,
             dwTtl: seconds,
-            Flags: flags(section, DnsCharSetAnsi.0),
+            Flags: flags(section, DnsCharSetAnsi),
             ..DNS_RECORDA::default()
         }
     }
@@ -237,24 +235,20 @@ mod tests {
         let narrow_name = CString::new("ansi.example").expect("a name");
         let mut chain = [
             pointer(
-                flags(DnsSectionAnswer.0, DnsCharSetUnicode.0),
+                flags(DnsSectionAnswer, DnsCharSetUnicode),
                 PSTR::from_raw(wide_name.as_ptr().cast_mut().cast()),
                 60,
             ),
             pointer(
-                flags(DnsSectionAnswer.0, DnsCharSetAnsi.0),
+                flags(DnsSectionAnswer, DnsCharSetAnsi),
                 PSTR::from_raw(narrow_name.as_ptr().cast_mut().cast()),
                 120,
             ),
             address(Ipv4Addr::new(1, 2, 3, 4), 300),
             ipv6_address(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), 180),
             authority(517, 3600),
-            other(DnsSectionQuestion.0, 86400),
-            pointer(
-                flags(DnsSectionAnswer.0, DnsCharSetUnicode.0),
-                PSTR::null(),
-                30,
-            ),
+            other(DnsSectionQuestion, 86400),
+            pointer(flags(DnsSectionAnswer, DnsCharSetUnicode), PSTR::null(), 30),
         ];
         link(&mut chain);
         let found = unsafe { records(chain.as_ptr()) };
@@ -346,28 +340,26 @@ mod tests {
 
     #[test]
     fn reads_every_record_of_an_answer_too_large_for_one_datagram_over_the_internet() {
-        use windows::Win32::NetworkManagement::Dns::{
-            DNS_PROTOCOL_TCP, DNS_QUERY_WIRE_ONLY, DNS_TYPE_TEXT,
-        };
+        use sniffer_bindings::{DNS_PROTOCOL_TCP, DNS_QUERY_WIRE_ONLY, DNS_TYPE_TEXT};
 
         for name in ["google.com", "microsoft.com"] {
             let (sender, receiver) = mpsc::channel();
             crate::notification::query(
                 name,
-                DNS_TYPE_TEXT.0,
-                u64::from(DNS_QUERY_WIRE_ONLY.0),
+                DNS_TYPE_TEXT as u16,
+                u64::from(DNS_QUERY_WIRE_ONLY.cast_unsigned()),
                 move |outcome| {
                     let seen = match outcome {
                         ToastOutcome::Answered(result) => {
                             let mut parsed = 0_u32;
                             let mut next: *const DNS_RECORDA = result.queryRecords;
                             while let Some(record) = unsafe { next.as_ref() } {
-                                if record.wType == DNS_TYPE_TEXT.0 {
+                                if record.wType == DNS_TYPE_TEXT as u16 {
                                     parsed += 1;
                                 }
                                 next = record.pNext;
                             }
-                            let prefix = if result.protocol == DNS_PROTOCOL_TCP {
+                            let prefix = if result.protocol == DNS_PROTOCOL_TCP.cast_unsigned() {
                                 2
                             } else {
                                 0
@@ -394,7 +386,7 @@ mod tests {
                             (
                                 format!(
                                     "status {} bytes {} truncated {is_truncated} protocol {} header answers {answers} parsed records {parsed}",
-                                    result.queryStatus,
+                                    result.queryStatus.0,
                                     result.queryRawResponseSize,
                                     result.protocol
                                 ),
