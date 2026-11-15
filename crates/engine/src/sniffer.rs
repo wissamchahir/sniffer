@@ -19,6 +19,7 @@ use crate::lookups::{self, Answers, LookupProblem, LookupService, LookupSystem, 
 use crate::network::Network;
 #[cfg(windows)]
 use crate::network::WindowsNetwork;
+use crate::processes::ProcessName;
 use crate::recorder::{Recording, RecordingError};
 use crate::service::Sink;
 use crate::service::{
@@ -390,6 +391,11 @@ impl Sniffer {
     #[must_use]
     pub fn choose_device(&self, choice: DeviceChoice) -> bool {
         self.capture.has_sent(Command::ChooseDevice(choice))
+    }
+
+    #[must_use]
+    pub fn choose_process(&self, choice: Option<ProcessName>) -> bool {
+        self.capture.has_sent(Command::ChooseProcess(choice))
     }
 
     #[must_use]

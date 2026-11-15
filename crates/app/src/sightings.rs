@@ -6,6 +6,7 @@ use sniffer_engine::hiding::Rule;
 use sniffer_engine::line::LineState;
 use sniffer_engine::location::Locations;
 use sniffer_engine::peers::Traffic;
+use sniffer_engine::processes::ProcessName;
 use sniffer_engine::rates::Rates;
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -54,12 +55,26 @@ pub(crate) fn render(
         .filter(|sighting| sighting.hidden_by.is_none())
         .collect();
     if !shown.is_empty() {
+        let has_processes = layout == SightingsLayout::Watch
+            && shown.iter().any(|sighting| process(sighting).is_some());
         lines.extend(table::lines(
-            iter::once(header(layout)).chain(
-                shown
-                    .iter()
-                    .map(|sighting| row(sighting, now, locations, layout, sightings.is_measured)),
-            ),
+            iter::once(header(layout))
+                .chain(
+                    shown.iter().map(|sighting| {
+                        row(sighting, now, locations, layout, sightings.is_measured)
+                    }),
+                )
+                .zip(
+                    iter::once(wording::PROCESS_HEADING.to_owned()).chain(shown.iter().map(
+                        |sighting| process(sighting).map_or_else(String::new, wording::shown),
+                    )),
+                )
+                .map(|(mut cells, process)| {
+                    if has_processes {
+                        cells.push(process);
+                    }
+                    cells
+                }),
         ));
     }
     match layout {
@@ -82,6 +97,10 @@ pub(crate) fn classification_rows(sightings: &Sightings) -> String {
     }
     let rows: Vec<String> = sightings.rows.iter().map(classification_row).collect();
     format!("{}\n", rows.join("\n"))
+}
+
+fn process(sighting: &Sighting) -> Option<&str> {
+    sighting.process.as_ref().map(ProcessName::as_str)
 }
 
 pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
@@ -120,6 +139,14 @@ pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
             sighting.hostname.as_ref().map(wording::hostname),
             sighting.hostname_source,
         ),
+        process(sighting).map(|process| {
+            format!(
+                "{}: {}, {}",
+                wording::PROCESS_HEADING,
+                wording::shown(process),
+                wording::PROCESS_SOURCE
+            )
+        }),
     ]
     .into_iter()
     .flatten()
@@ -431,6 +458,7 @@ mod tests {
             label: None,
             hidden_by: None,
             session: None,
+            process: None,
         }
     }
 
@@ -456,7 +484,25 @@ mod tests {
             unread_teredo: 0,
             choice: sniffer_engine::adapter::Choice::Automatic,
             start_refusal: None,
+            process_choice: None,
+            other_processes: 0,
+            process_failure: None,
         }
+    }
+
+    #[test]
+    fn names_the_process_in_a_peers_details_with_where_it_came_from() {
+        let mut named = sighting([74, 125, 250, 129], None);
+        assert!(
+            !super::peer_details(&named)
+                .iter()
+                .any(|line| line.starts_with("Process"))
+        );
+        named.process = sniffer_engine::processes::ProcessName::new("cs2.exe");
+        assert_eq!(
+            super::peer_details(&named).last().map(String::as_str),
+            Some("Process: cs2.exe, from Windows' table of each UDP port's process")
+        );
     }
 
     #[test]

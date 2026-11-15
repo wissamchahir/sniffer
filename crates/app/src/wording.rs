@@ -17,10 +17,10 @@ pub(crate) use analysis::{numbers, report};
 pub(crate) use capture::{
     ADAPTER_HEADINGS, ADAPTERS_SUMMARY, ADAPTERS_USAGE, CHECKING_NPCAP, DEVICE_HEADINGS,
     DEVICES_SUMMARY, DEVICES_USAGE, LISTING_ADAPTERS, NO_ADAPTER_LISTED, NO_HARDWARE_ADDRESS,
-    NOT_FOLLOWING, STATUS_SUMMARY, STATUS_USAGE, THIS_COMPUTER, WATCH_SUMMARY, WATCH_USAGE,
-    absence, adapter, address_watch_failure, capture_state, line, neighbour_problem,
-    no_automatic_adapter, npcap, npcap_problem, offer, origin, seen_by, summary, unlisted,
-    watching,
+    NO_PROCESS_NAME, NOT_FOLLOWING, STATUS_SUMMARY, STATUS_USAGE, THIS_COMPUTER, WATCH_SUMMARY,
+    WATCH_USAGE, absence, adapter, address_watch_failure, capture_state, line, neighbour_problem,
+    no_automatic_adapter, npcap, npcap_problem, offer, origin, process_failure, seen_by, summary,
+    unlisted, watching, watching_process,
 };
 #[cfg(test)]
 pub(crate) use general::counted;
@@ -56,8 +56,9 @@ pub(crate) use recording::{
 };
 pub(crate) use session::{peer_kind, peer_state, refused_report, unreadable_report};
 pub(crate) use sightings::{
-    LOOKUPS_HEADING, NEW_SESSION, PEER_DETAIL_LABELS, SIGHTINGS_HEADINGS, UNMEASURED, device,
-    hidden_by, hidden_count, not_a_table_file, rejoins, sighting_storage_problem, table_unsaved,
+    LOOKUPS_HEADING, NEW_SESSION, PEER_DETAIL_LABELS, PROCESS_HEADING, PROCESS_SOURCE,
+    SIGHTINGS_HEADINGS, UNMEASURED, device, hidden_by, hidden_count, not_a_table_file, rejoins,
+    sighting_storage_problem, table_unsaved,
 };
 pub(crate) use storage::{
     CHOOSE_SUMMARY, CHOOSE_USAGE, EXPORT_SUMMARY, EXPORT_USAGE, HISTORY_SUMMARY, HISTORY_USAGE,

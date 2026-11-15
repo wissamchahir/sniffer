@@ -8,8 +8,10 @@ use sniffer_engine::capture::{CaptureFailure, NpcapError, Unopened};
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot};
 use sniffer_engine::devices::{NeighbourProblem, SeenBy};
 use sniffer_engine::line::{self, LineState};
+use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::peers::PEER_LIMIT;
+use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::Cause;
 use sniffer_engine::watching::DeviceChoice;
 
@@ -22,8 +24,9 @@ pub(crate) const STATUS_USAGE: &str = "sniffer status [--adapter ID]";
 pub(crate) const STATUS_SUMMARY: &str =
     "Prints Npcap's state, the adapter Sniffer would capture on and why, and exits";
 pub(crate) const WATCH_USAGE: &str =
-    "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]";
+    "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]";
 pub(crate) const WATCH_SUMMARY: &str = "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state";
+pub(crate) const NO_PROCESS_NAME: &str = "--process takes a process name, such as cs2.exe.";
 pub(crate) const NO_HARDWARE_ADDRESS: &str =
     "This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.";
 pub(crate) const NO_ADAPTER: &str = "No console adapter and no internet connection.";
@@ -47,6 +50,24 @@ pub(crate) fn watching(chosen: DeviceChoice, maker: Option<&str>) -> String {
         Some(maker) => format!("Watching {chosen}, {}", shown(maker)),
         None => format!("Watching {chosen}"),
     }
+}
+
+pub(crate) fn watching_process(process: &ProcessName, is_this_computer: bool) -> String {
+    let process = shown(process.as_str());
+    if is_this_computer {
+        format!("Watching only {process}'s traffic")
+    } else {
+        format!(
+            "Only this PC's own traffic names a process, so Sniffer counts every packet here, not only {process}'s"
+        )
+    }
+}
+
+pub(crate) fn process_failure(failure: &Message) -> String {
+    format!(
+        "Sniffer couldn't read which process owns each port: {}",
+        shown(failure.text())
+    )
 }
 
 pub(crate) fn npcap(npcap: Npcap) -> String {
@@ -149,7 +170,7 @@ pub(crate) fn address_watch_failure(failure: &Cause) -> String {
     )
 }
 
-pub(crate) fn capture_state(state: &CaptureState) -> String {
+pub(crate) fn capture_state(state: &CaptureState, process: Option<&ProcessName>) -> String {
     if let Some(run) = state.live_run() {
         return match state.statistics() {
             Some(statistics) => format!(
@@ -165,6 +186,14 @@ pub(crate) fn capture_state(state: &CaptureState) -> String {
     if let Some(run) = state.run() {
         return match state.pause_reason() {
             Some(PauseReason::You) => format!("Paused by you, run {}", run.number),
+            Some(PauseReason::Process) => match process {
+                Some(process) => format!(
+                    "Paused, run {}: {} isn't running, and Sniffer goes on when it starts",
+                    run.number,
+                    shown(process.as_str())
+                ),
+                None => format!("Paused, run {}: the process isn't running", run.number),
+            },
             Some(PauseReason::Adapter) | None => format!(
                 "Paused, run {}: the adapter went away, and Sniffer goes on when it comes back",
                 run.number
@@ -200,6 +229,12 @@ pub(crate) fn summary(snapshot: &Snapshot, peers: usize) -> String {
             counted_grouped(snapshot.other_devices, "packet", "packets")
         )
     });
+    let other_processes = (snapshot.other_processes > 0).then(|| {
+        format!(
+            "{} from other processes left out",
+            counted_grouped(snapshot.other_processes, "packet", "packets")
+        )
+    });
     let unread_ipv6 = (snapshot.unread_ipv6 > 0).then(|| {
         format!(
             "{} Sniffer can't read yet",
@@ -216,6 +251,7 @@ pub(crate) fn summary(snapshot: &Snapshot, peers: usize) -> String {
         .chain(before_console_sent)
         .chain(left_out)
         .chain(other_devices)
+        .chain(other_processes)
         .chain(unread_ipv6)
         .chain(unread_teredo)
         .collect::<Vec<_>>()

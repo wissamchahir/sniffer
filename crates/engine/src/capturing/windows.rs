@@ -4,7 +4,9 @@ use std::sync::{Arc, OnceLock};
 use super::CaptureSystem;
 use crate::adapter::{self, Adapter, AddressWatch, CaptureAdapter, ListFailure};
 use crate::capture::{self, CaptureEvent, Unopened};
+use crate::message::Message;
 use crate::npcap::{self, Npcap, NpcapLibrary, NpcapProblem};
+use crate::processes::{Processes, Reading, WindowsProcesses};
 use crate::service::{Cause, Sink};
 use crate::special::Registry;
 
@@ -14,6 +16,10 @@ pub struct WindowsCapture {
 }
 
 impl CaptureSystem for WindowsCapture {
+    fn read_processes(&self) -> Result<Reading, Message> {
+        WindowsProcesses.read()
+    }
+
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
         let loaded = npcap::detect()?;
         let npcap = loaded.npcap();

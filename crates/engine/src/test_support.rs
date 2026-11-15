@@ -29,6 +29,7 @@ use crate::lookups::{LookupSystem, ScriptedLookups};
 use crate::message::Message;
 use crate::network::{Network, UnpluggedNetwork};
 use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
+use crate::processes::Reading;
 use crate::service::Doorbell;
 use crate::service::{Cause, Clock, Moment, Sink, StartError, Stepping};
 use crate::session::{Numbers, Owners};
@@ -943,6 +944,8 @@ pub struct Shared {
     pub opened: Mutex<Vec<CaptureAdapter>>,
     pub probe: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub registrations: AtomicU32,
+    pub processes: Mutex<Result<Reading, Message>>,
+    pub process_reads: AtomicU32,
 }
 
 impl Default for Shared {
@@ -958,6 +961,8 @@ impl Default for Shared {
             opened: Mutex::new(Vec::new()),
             probe: Mutex::new(None),
             registrations: AtomicU32::new(0),
+            processes: Mutex::new(Ok(Reading::default())),
+            process_reads: AtomicU32::new(0),
         }
     }
 }
@@ -1222,6 +1227,15 @@ fn change_adapters(shared: &Shared, adapters: Vec<Adapter>) {
 }
 
 impl CaptureSystem for TestCapture {
+    fn read_processes(&self) -> Result<Reading, Message> {
+        self.shared.process_reads.fetch_add(1, Ordering::AcqRel);
+        self.shared
+            .processes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
         self.touched.store(true, Ordering::Release);
         if let Some(gate) = &self.gate {

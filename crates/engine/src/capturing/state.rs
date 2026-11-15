@@ -6,8 +6,10 @@ use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
 use crate::datagram::{Datagram, Unread};
 use crate::devices::Devices;
+use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
+use crate::processes::ProcessName;
 use crate::recording::{Opening, RunLifecycle, RunStatistics};
 use crate::service::Cause;
 use crate::watching::{DeviceChoice, DeviceMatch};
@@ -80,6 +82,7 @@ impl Run {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseReason {
     Adapter,
+    Process,
     You,
 }
 
@@ -250,6 +253,9 @@ pub struct Capturing {
     runs: Runs,
     feeds_sent: u64,
     runs_sent: u64,
+    process_choice: Option<ProcessName>,
+    other_processes: u64,
+    process_failure: Option<Message>,
 }
 
 impl Default for Capturing {
@@ -266,6 +272,9 @@ impl Default for Capturing {
             runs: Runs::default(),
             feeds_sent: 0,
             runs_sent: 0,
+            process_choice: None,
+            other_processes: 0,
+            process_failure: None,
         }
     }
 }
@@ -289,6 +298,9 @@ pub struct Snapshot {
     pub unread_teredo: u64,
     pub choice: Choice,
     pub start_refusal: Option<StartRefusal>,
+    pub process_choice: Option<ProcessName>,
+    pub other_processes: u64,
+    pub process_failure: Option<Message>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -363,6 +375,9 @@ impl Capturing {
             unread_teredo: self.unread_teredo(),
             choice: self.choice().clone(),
             start_refusal: self.start_refusal(),
+            process_choice: self.process_choice.clone(),
+            other_processes: self.other_processes,
+            process_failure: self.process_failure.clone(),
         }
     }
 
@@ -530,6 +545,63 @@ impl Capturing {
         self.device_choice = choice;
     }
 
+    pub(crate) fn choose_process(&mut self, choice: Option<ProcessName>) {
+        self.process_choice = choice;
+    }
+
+    #[must_use]
+    pub fn process_choice(&self) -> Option<&ProcessName> {
+        self.process_choice.as_ref()
+    }
+
+    pub(crate) fn is_on_this_computer(&self) -> bool {
+        self.state
+            .run()
+            .is_some_and(|run| run.adapter.origin == Origin::ThisComputer)
+    }
+
+    pub(crate) fn read_processes(&mut self, failure: Option<Message>) {
+        self.process_failure = failure;
+    }
+
+    pub(crate) fn follow_process(&mut self, is_running: bool) -> Vec<Transition> {
+        if self.process_choice.is_none() || !self.is_on_this_computer() {
+            return Vec::new();
+        }
+        match &self.state {
+            CaptureState::Capturing { run, statistics } if !is_running => {
+                let closing = Closing {
+                    run: run.number,
+                    statistics: *statistics,
+                };
+                self.state = CaptureState::Paused {
+                    run: run.clone(),
+                    reason: PauseReason::Process,
+                };
+                vec![Transition::Paused(closing)]
+            }
+            CaptureState::Paused {
+                run,
+                reason: PauseReason::Process,
+            } if is_running => {
+                let adapter = run.adapter.clone();
+                let next = self.next_run(adapter, false);
+                self.state = CaptureState::Capturing {
+                    run: next.clone(),
+                    statistics: None,
+                };
+                vec![Transition::Opened {
+                    run: next,
+                    is_new_list: false,
+                }]
+            }
+            CaptureState::Capturing { .. }
+            | CaptureState::Paused { .. }
+            | CaptureState::Failed { .. }
+            | CaptureState::Stopped => Vec::new(),
+        }
+    }
+
     pub(crate) fn follow_adapters(&mut self, is_following: bool) {
         self.discovery.follow_adapters(is_following);
     }
@@ -583,6 +655,7 @@ impl Capturing {
         self.can_tell_devices_apart = true;
         self.unread_ipv6 = 0;
         self.unread_teredo = 0;
+        self.other_processes = 0;
         let run = self.next_run(adapter, true);
         self.state = CaptureState::Capturing {
             run: run.clone(),
@@ -618,7 +691,7 @@ impl Capturing {
             }
             CaptureState::Paused { run, reason } => {
                 let number = run.number;
-                if *reason == PauseReason::Adapter {
+                if matches!(reason, PauseReason::Adapter | PauseReason::Process) {
                     self.state = CaptureState::Paused {
                         run: run.clone(),
                         reason: PauseReason::You,
@@ -742,10 +815,20 @@ impl Capturing {
         transitions
     }
 
+    #[cfg(test)]
     pub(crate) fn captured(
         &mut self,
         number: RunNumber,
         event: &CaptureEvent,
+    ) -> Option<Admission> {
+        self.captured_from(number, event, None)
+    }
+
+    pub(crate) fn captured_from(
+        &mut self,
+        number: RunNumber,
+        event: &CaptureEvent,
+        owner: Option<&ProcessName>,
     ) -> Option<Admission> {
         let CaptureState::Capturing { run, statistics } = &mut self.state else {
             return None;
@@ -755,7 +838,20 @@ impl Capturing {
         }
         match event {
             CaptureEvent::Datagram(datagram) => match self.device_choice.admit(datagram) {
-                DeviceMatch::Counted => Some(self.roster.record(*datagram)),
+                DeviceMatch::Counted => {
+                    if let Some(chosen) = &self.process_choice
+                        && run.adapter.origin == Origin::ThisComputer
+                        && !owner.is_some_and(|owner| owner.is_named(chosen))
+                    {
+                        self.other_processes = self.other_processes.saturating_add(1);
+                        return None;
+                    }
+                    let admission = self.roster.record(*datagram);
+                    if let (Some(owner), Admission::Kept { .. }) = (owner, admission) {
+                        self.roster.name_process(datagram.remote, owner);
+                    }
+                    Some(admission)
+                }
                 DeviceMatch::OtherDevice => {
                     self.other_devices = self.other_devices.saturating_add(1);
                     None

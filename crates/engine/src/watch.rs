@@ -11,6 +11,7 @@ use crate::location::{Location, Locations, Place};
 use crate::lookups::ResolvedHostname;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Traffic;
+use crate::processes::ProcessName;
 use crate::rates::Rate;
 use crate::recorder::{Progress, Recording, RecordingFailure};
 use crate::session::{Kind, State};
@@ -154,6 +155,7 @@ struct Listed {
     hostname: Option<ResolvedHostname>,
     label: Option<String>,
     session: Option<(Kind, State, u32, Duration)>,
+    process: Option<ProcessName>,
 }
 
 #[derive(PartialEq)]
@@ -288,6 +290,7 @@ impl Row {
             session: sighting
                 .session
                 .map(|session| (session.kind, session.state, session.rejoins, session.stayed)),
+            process: sighting.process.clone(),
         }))
     }
 }
@@ -393,6 +396,7 @@ mod tests {
             label: None,
             hidden_by: None,
             session: None,
+            process: None,
         }
     }
 

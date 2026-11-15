@@ -282,6 +282,10 @@ pub(super) mod tests {
     }
 
     impl crate::capturing::CaptureSystem for Flood {
+        fn read_processes(&self) -> Result<crate::processes::Reading, crate::message::Message> {
+            Ok(crate::processes::Reading::default())
+        }
+
         fn detect_npcap(&self) -> Result<crate::npcap::Npcap, crate::npcap::NpcapProblem> {
             detect().map(|loaded| loaded.npcap())
         }

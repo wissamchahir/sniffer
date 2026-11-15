@@ -140,6 +140,9 @@ let peers = capture.peer_count;                 // everyone seen in this session
 let device_choice = capture.device_choice;      // DeviceChoice, AllDevices or Device([u8; 6])
 let other_devices = capture.other_devices;      // packets from other devices left out
 let can_tell = capture.can_tell_devices_apart;  // false once a chosen capture saw no hardware address
+let process_choice = capture.process_choice;    // Option<ProcessName>, the one process whose packets count
+let other_processes = capture.other_processes;  // packets from other processes left out
+let process_failure = capture.process_failure;  // Option<Message>, why the last process reading failed
 
 let adapters = sniffer.adapters();
 let listed = adapters.listed;                   // Vec<Adapter>, every adapter Npcap can capture on
@@ -159,8 +162,8 @@ let counted = handled.total();                  // every datagram the peer table
 | `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                                   |
 | `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                                     |
 | `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run, reason: PauseReason }`; `Failed { run, reason }`                                                                                                                      |
-| `capturing::PauseReason`  | `Adapter`, the adapter went away, or `You`, you typed pause                                                                                                                                                                                                                             |
-| `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `address_watch_failure`, `offer`, `state`, `peer_count`, `device_choice`, `other_devices`, `can_tell_devices_apart`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6`, `unread_teredo`, `choice` and `start_refusal`, the frame's values from one read |
+| `capturing::PauseReason`  | `Adapter`, the adapter went away, `Process`, the chosen process isn't running, or `You`, you typed pause                                                                                                                                                                                                                          |
+| `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `address_watch_failure`, `offer`, `state`, `peer_count`, `device_choice`, `other_devices`, `can_tell_devices_apart`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6`, `unread_teredo`, `choice`, `start_refusal`, `process_choice`, `other_processes` and `process_failure`, the frame's values from one read |
 | `capturing::Adapters`     | `listed: Vec<Adapter>`, `automatic: Option<CaptureAdapter>`                                                                                                                                                                                                                             |
 | `capturing::Handled`      | `kept`, the packets the peer table kept; `before_console_sent`; `left_out`; `total()` adds them                                                                                                                                                                                       |
 | `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                                          |
@@ -202,6 +205,7 @@ A dropdown lists `sniffer.adapters().listed` and marks `automatic`; choosing one
 | `Sniffer::ready(&[Need::Started(choice)], ..)`              | Sets the choice when one is given, and starts capturing on the chosen adapter with an empty peer list; `Snapshot::start_refusal` says why a start was refused |
 | `Sniffer::choose(Choice)`                                  | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                                                     |
 | `Sniffer::choose_device(DeviceChoice)`                     | Sets which device's datagrams count, for the packets after it, without clearing the table                                                                                                          |
+| `Sniffer::choose_process(Option<ProcessName>)`             | Sets the one process whose datagrams count on this PC's own traffic, or every process with `None`, for the packets after it |
 | `Sniffer::device_choice()`                                 | The device saved in `Sniffer.sqlite`, which `assemble` copies into the capture                                                                                                                     |
 | `Sniffer::pause()`                                         | Closes the capture run and answers `Waited<PauseAnswer>`: paused with the run, already paused with the run, not capturing, or stopped                                                              |
 | `Sniffer::resume()`                                        | Opens a new run on the paused adapter and answers `Waited<ResumeAnswer>`: resumed with the new run, not paused, no adapter, or stopped                                                             |
@@ -251,6 +255,19 @@ With a device chosen, a datagram is kept only when `Datagram.local_hardware` equ
 A datagram with `local_hardware` `None` is left out, and `Snapshot::can_tell_devices_apart` turns false, so the frame can say the adapter can't tell devices apart.
 `Snapshot::other_devices` counts the datagrams from every other device, and none of them reaches the feed or the table.
 A new choice applies to the packets after it and never clears the table, and a new run resets `other_devices` and `can_tell_devices_apart` with the table.
+
+### Watching one process
+
+`processes::ProcessName` holds a program's file name, such as `cs2.exe`; `ProcessName::new(text)` trims it and refuses an empty one, and `is_named(wanted)` matches the whole name or the name without `.exe`, in any case.
+`CaptureSystem::read_processes()` answers `Result<processes::Reading, Message>`: every running `Process { id, name }` and every UDP `Endpoint { address, port, process }`.
+`processes::WindowsProcesses` reads them from `GetExtendedUdpTable` with `UDP_TABLE_OWNER_PID` for IPv4 and IPv6, and from a Toolhelp process snapshot, `CreateToolhelp32Snapshot` with `TH32CS_SNAPPROCESS`, which names every process without opening it.
+The capturing service reads them once a second, the statistics interval, while a run on `Origin::ThisComputer` is open or paused, and at once when a datagram this PC sent leaves from a port the last reading lacked, at most once per port per reading.
+A datagram's owner is the endpoint on its local port bound to its local address, else to the unspecified address of its family, else to `::`, a dual-stack socket.
+`Peers::process(address)` and `Sighting.process` name the owner of a kept peer's latest packet that had one, kept beside the peer table rather than in each `Peer`, so a console capture's peers hold no extra bytes.
+With a process chosen on a this-PC run, a datagram whose owner isn't that process is counted in `other_processes` and never reaches the feed or the table.
+A reading with no process of that name pauses a live run with `PauseReason::Process`, and a reading with one opens a new run, as the adapter pause does; a pause you typed is never resumed by a reading.
+A run on any other origin ignores the choice, since a console's packets have no process on the PC.
+A failed reading keeps the owners and the state from the last one that worked, and sets `process_failure` until a reading works.
 
 ### The feed
 
@@ -847,7 +864,7 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 From the capture it keeps the peer table and the devices of that one read, shared and not copied, so every row's traffic comes from the same snapshot.
 The rules it sorts by come from the storage service's published notebook, so no caller builds a rule book.
 `Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
-`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates`, `remote_ports`, `local_ports`, `received_gaps` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`, the live kind, state, rejoins and times.
+`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates`, `remote_ports`, `local_ports`, `received_gaps` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>`, `session: Option<SessionSighting>`, the live kind, state, rejoins and times, and `process: Option<ProcessName>`, the program behind the peer on this PC's own traffic.
 Each of `country`, `place`, `network`, `classification`, `organization` and `hostname` has a `*_source: Option<Source>` beside it, and `DeviceSighting.maker` is an `Option<Sourced<String>>`.
 `DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
 `Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.

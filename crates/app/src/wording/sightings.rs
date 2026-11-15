@@ -22,6 +22,8 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 14] = [
     "Session",
     "Stayed",
 ];
+pub(crate) const PROCESS_HEADING: &str = "Process";
+pub(crate) const PROCESS_SOURCE: &str = "from Windows' table of each UDP port's process";
 pub(crate) const PEER_DETAIL_LABELS: [&str; 6] = [
     "Country",
     "Region and city",
