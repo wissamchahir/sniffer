@@ -2,16 +2,18 @@ mod measure;
 mod report;
 mod timeline;
 
-pub use report::{MeasuredValue, Outcome};
+pub use report::{Evidence, MeasuredValue, Outcome, Prose, Sample, Source, Unmeasured};
 
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
     use std::time::Duration;
 
-    use super::{MeasuredValue, Outcome};
+    use super::{Evidence, MeasuredValue, Outcome, Sample, Source};
     use crate::analysis::RecordingName;
-    use crate::analysis::tests::{PLAYER, RELAY, STARTED, VOICE, facts, line, packet, recording};
+    use crate::analysis::tests::{
+        PLAYER, RELAY, STARTED, VOICE, facts, line, packet, prose, recording,
+    };
     use crate::session::Measurement;
     use crate::session::Numbers;
 
@@ -73,13 +75,21 @@ mod tests {
         found(&evening(), name)
     }
 
-    fn value(name: Measurement) -> Option<(MeasuredValue, usize, String)> {
+    fn of(sample: Sample, sources: usize, source: Source) -> Evidence {
+        Evidence::Of {
+            sample,
+            sources,
+            source,
+        }
+    }
+
+    fn value(name: Measurement) -> Option<(MeasuredValue, usize, Evidence)> {
         match outcome(name) {
             Outcome::Measured {
                 value,
                 count,
-                counted,
-            } => Some((value, count, counted)),
+                evidence,
+            } => Some((value, count, evidence)),
             Outcome::NotMeasured(_) => None,
         }
     }
@@ -91,81 +101,81 @@ mod tests {
                 Measurement::QuietAfter,
                 MeasuredValue::Microseconds(500_000),
                 2,
-                "gaps of 1 players",
+                of(Sample::Gaps, 1, Source::Players),
             ),
             (
                 Measurement::LeftAfter,
                 MeasuredValue::Microseconds(1_500_000),
                 4,
-                "gaps of 1 players",
+                of(Sample::Gaps, 1, Source::Players),
             ),
             (
                 Measurement::PacketsToShow,
                 MeasuredValue::Packets(2),
                 2,
-                "unlisted addresses at home",
+                Evidence::UnlistedAtHome,
             ),
             (
                 Measurement::StreamGap,
                 MeasuredValue::Microseconds(300_000),
                 2,
-                "gaps of 1 relay streams",
+                of(Sample::Gaps, 1, Source::RelayStreams),
             ),
             (
                 Measurement::StreamLasts,
                 MeasuredValue::Microseconds(200_000),
                 2,
-                "burst lengths of 1 company addresses",
+                of(Sample::BurstLengths, 1, Source::CompanyAddresses),
             ),
             (
                 Measurement::TogetherWithin,
                 MeasuredValue::Microseconds(850_000),
                 2,
-                "silent peers of 1 joins",
+                of(Sample::SilentPeers, 1, Source::Joins),
             ),
             (
                 Measurement::TogetherCount,
                 MeasuredValue::Peers(2),
                 1,
-                "joins",
+                Evidence::Joins,
             ),
             (
                 Measurement::VoiceSmallest,
                 MeasuredValue::Bytes(120),
                 3,
-                "packets of party chat",
+                Evidence::PartyChat,
             ),
             (
                 Measurement::VoiceLargest,
                 MeasuredValue::Bytes(160),
                 3,
-                "packets of party chat",
+                Evidence::PartyChat,
             ),
         ];
         for (name, measured, count, counted) in expected {
-            assert_eq!(
-                value(name),
-                Some((measured, count, counted.to_owned())),
-                "{name}"
-            );
+            assert_eq!(value(name), Some((measured, count, counted)), "{name}");
         }
         assert_eq!(value(Measurement::RelayingAbove), None);
     }
 
     #[test]
     fn writes_the_section_the_session_model_reads() {
-        let section = facts(&evening()).section();
+        let section = facts(&evening()).section(prose);
         assert!(section.starts_with(
-            "## Session numbers\n\n- Recording: test.recording, 10.000000 s, 31 packets\n- Quiet after: 0.500000 s, from 2 gaps of 1 players, the longest gap"
+            "## Session numbers\n\n- Recording: test.recording, 10.000000 s, 31 packets\n- Quiet after: 0.500000 s, from 2 Evidence(Of { sample: Gaps sources: 1 source: Players }), How(QuietAfter)\n"
         ), "{section}");
-        assert!(section.contains("\n- Together count: 2 peers, from 1 joins, "));
-        assert!(section.contains("\n- Voice smallest: 120 bytes, from 3 packets of party chat, "));
         assert!(
-            section.contains("\n- Packets to show: 2 packets, from 2 unlisted addresses at home, ")
+            section.contains(
+                "\n- Together count: 2 peers, from 1 Evidence(Joins), How(TogetherCount)\n"
+            )
         );
-        assert!(section.ends_with(
-            "\n- Relaying above: not measured, nothing at the console tells which player relays others\n"
+        assert!(section.contains(
+            "\n- Voice smallest: 120 bytes, from 3 Evidence(PartyChat), How(VoiceSmallest)\n"
         ));
+        assert!(section.contains(
+            "\n- Packets to show: 2 packets, from 2 Evidence(UnlistedAtHome), How(PacketsToShow)\n"
+        ));
+        assert!(section.ends_with("\n- Relaying above: not measured, Unmeasured(NoRelaySign)\n"));
         assert_eq!(section.lines().count(), 13);
         for address in [PLAYER, RELAY, VOICE, STRAY, LONE, FIRST, SECOND] {
             assert!(!section.contains(&address.to_string()), "{address}");
@@ -217,7 +227,7 @@ mod tests {
         let mut empty = facts(&evening());
         empty.observed = 0;
         empty.packets = 0;
-        let section = empty.section();
+        let section = empty.section(prose);
         assert!(
             section.starts_with(
                 "## Session numbers\n\n- Recording: test.recording, 0.000000 s, 0 packets\n"
@@ -239,13 +249,13 @@ mod tests {
             packet(400, "received", VOICE, 48),
             line(1000, "closed 1"),
         ]);
-        let section = facts(&text).section();
+        let section = facts(&text).section(prose);
         for expected in [
-            "- Quiet after: not measured, the recording has no gaps to measure\n",
-            "- Packets to show: not measured, the recording has no unlisted address at home\n",
-            "- Stream lasts: not measured, Stream gap was not measured\n",
-            "- Together count: not measured, the recording has no join whose playing stretch had a relay\n",
-            "- Voice largest: not measured, the recording has no party chat at home\n",
+            "- Quiet after: not measured, Unmeasured(Nothing(Gaps))\n",
+            "- Packets to show: not measured, Unmeasured(NoUnlistedAtHome)\n",
+            "- Stream lasts: not measured, Unmeasured(NoStreamGap)\n",
+            "- Together count: not measured, Unmeasured(NoRelayedJoin)\n",
+            "- Voice largest: not measured, Unmeasured(NoPartyChat)\n",
         ] {
             assert!(section.contains(expected), "{expected}\n{section}");
         }
@@ -264,7 +274,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Peers(2),
                 count: 1,
-                counted: "joins".to_owned()
+                evidence: Evidence::Joins
             }
         )));
     }
@@ -287,7 +297,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Microseconds(850_000),
                 count: 3,
-                counted: "silent peers of 1 joins".to_owned()
+                evidence: of(Sample::SilentPeers, 1, Source::Joins)
             }
         );
         assert_eq!(
@@ -295,7 +305,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Peers(3),
                 count: 1,
-                counted: "joins".to_owned()
+                evidence: Evidence::Joins
             }
         );
     }
@@ -323,7 +333,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Microseconds(800_000),
                 count: 2,
-                counted: "silent peers of 1 joins".to_owned()
+                evidence: of(Sample::SilentPeers, 1, Source::Joins)
             }
         );
         assert_eq!(
@@ -331,7 +341,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Peers(2),
                 count: 1,
-                counted: "joins".to_owned()
+                evidence: Evidence::Joins
             }
         );
     }
@@ -339,27 +349,23 @@ mod tests {
     #[test]
     fn names_the_recording_only_when_its_name_holds_no_address() {
         let mut named = facts(&evening());
-        for (name, shown) in [
-            ("81.2.0.1.recording", "the recording"),
-            ("lobby-81.2.0.1", "the recording"),
-            ("2001:db8::1.recording", "the recording"),
-            ("lobby-2001:4860:4860::8888", "the recording"),
-            ("lobby\n- Quiet after: 1 s", "the recording"),
-            ("", "the recording"),
-            ("   ", "the recording"),
-            ("ps5-evening-1.recording", "ps5-evening-1.recording"),
+        for (name, kept) in [
+            ("81.2.0.1.recording", None),
+            ("lobby-81.2.0.1", None),
+            ("2001:db8::1.recording", None),
+            ("lobby-2001:4860:4860::8888", None),
+            ("lobby\n- Quiet after: 1 s", None),
+            ("", None),
+            ("   ", None),
+            ("ps5-evening-1.recording", Some("ps5-evening-1.recording")),
         ] {
             named.name = RecordingName::parse(name);
+            assert_eq!(named.name.text(), kept, "{name}");
+            let shown = kept.unwrap_or("UnnamedRecording");
             assert!(
                 named
-                    .section()
+                    .section(prose)
                     .starts_with(&format!("## Session numbers\n\n- Recording: {shown}, ")),
-                "{name}"
-            );
-            assert!(
-                named
-                    .render()
-                    .starts_with(&format!("# Recording {shown}\n\n## Recording\n")),
                 "{name}"
             );
         }
@@ -421,7 +427,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Microseconds(300_000),
                 count: 2,
-                counted: "gaps of 1 relay streams".to_owned()
+                evidence: of(Sample::Gaps, 1, Source::RelayStreams)
             }
         );
     }
@@ -446,7 +452,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Microseconds(200_000),
                 count: 1,
-                counted: "gaps of 1 players".to_owned()
+                evidence: of(Sample::Gaps, 1, Source::Players)
             }
         );
     }
@@ -469,7 +475,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Microseconds(100_000),
                 count: 1,
-                counted: "gaps of 1 players".to_owned()
+                evidence: of(Sample::Gaps, 1, Source::Players)
             }
         );
     }
@@ -487,7 +493,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Peers(2),
                 count: 1,
-                counted: "joins".to_owned()
+                evidence: Evidence::Joins
             }
         );
         assert_eq!(
@@ -495,7 +501,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Microseconds(850_000),
                 count: 2,
-                counted: "silent peers of 1 joins".to_owned()
+                evidence: of(Sample::SilentPeers, 1, Source::Joins)
             }
         );
     }
@@ -528,7 +534,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Packets(2),
                 count: 1,
-                counted: "unlisted addresses at home".to_owned()
+                evidence: Evidence::UnlistedAtHome
             }
         );
         assert_eq!(
@@ -536,7 +542,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Peers(2),
                 count: 1,
-                counted: "joins".to_owned()
+                evidence: Evidence::Joins
             }
         );
         assert_eq!(
@@ -544,7 +550,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Microseconds(700_000),
                 count: 2,
-                counted: "silent peers of 1 joins".to_owned()
+                evidence: of(Sample::SilentPeers, 1, Source::Joins)
             }
         );
     }
@@ -557,7 +563,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Bytes(120),
                 count: 3,
-                counted: "packets of party chat".to_owned()
+                evidence: Evidence::PartyChat
             }
         );
     }
@@ -570,7 +576,7 @@ mod tests {
             Outcome::Measured {
                 value: MeasuredValue::Peers(2),
                 count: 1,
-                counted: "joins".to_owned()
+                evidence: Evidence::Joins
             }
         );
     }

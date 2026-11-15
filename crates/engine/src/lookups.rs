@@ -14,7 +14,7 @@ use std::time::{Instant, SystemTime};
 
 use crate::connectivity::Link;
 use crate::folders::FolderError;
-use crate::http::{AddressError, Ceiling, FetchError};
+use crate::http::{AddressError, Ceiling, FetchError, Unreached};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::message::Message;
 use crate::service::Sink;
@@ -47,7 +47,7 @@ pub enum LookupFailure {
     AnswerUnreadable,
     HttpUnavailable(Message),
     Hostname(HostnameFailure),
-    Unreachable(Message),
+    Unreachable(Unreached),
     RedirectRefused,
     LeftHttps,
     Status(u16),
@@ -468,7 +468,7 @@ mod tests {
     };
     use crate::connectivity::{Link, Reach};
     use crate::hiding::{Rule, RuleBook, RuleId, Target};
-    use crate::http::{Ceiling, FetchError, HttpsAddress, Outgoing};
+    use crate::http::{Ceiling, FetchError, HttpsAddress, Outgoing, Unreached};
     use crate::lists::Lists;
     use crate::lists::ip_types::{
         Answer, Classification, Hostname, IpType, LookupAnswers as _, Matched, Registered, Typing,
@@ -503,8 +503,8 @@ mod tests {
                 LookupFailure::HttpUnavailable(Message::new("WinHTTP is missing")),
             ),
             (
-                FetchError::Unreachable(Message::new("timed out")),
-                LookupFailure::Unreachable(Message::new("timed out")),
+                FetchError::Unreachable(Unreached::Said(Message::new("timed out"))),
+                LookupFailure::Unreachable(Unreached::Said(Message::new("timed out"))),
             ),
             (FetchError::RefusedRedirect, LookupFailure::RedirectRefused),
             (
@@ -1107,11 +1107,6 @@ mod tests {
                 .exchange(&Outgoing::new(&address, vec![], Duration::from_secs(30)))
                 .err()
         });
-        assert_eq!(
-            refused,
-            Ok(Some(
-                "Sniffer looks nothing up without a network".to_owned()
-            ))
-        );
+        assert_eq!(refused, Ok(Some(Unreached::NoNetwork)));
     }
 }

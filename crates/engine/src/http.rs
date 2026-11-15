@@ -365,7 +365,7 @@ pub enum Fetched {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchError {
     Stack(Message),
-    Unreachable(Message),
+    Unreachable(Unreached),
     RefusedRedirect,
     LeftHttps(Message),
     Status { code: u16, wait: Option<Duration> },
@@ -378,8 +378,15 @@ pub enum FetchError {
     Unsaved(Message),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unreached {
+    Said(Message),
+    NoStatusCode,
+    NoNetwork,
+}
+
 pub trait Exchange: Send {
-    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String>;
+    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached>;
 }
 
 pub struct Outgoing<'request> {
@@ -548,7 +555,7 @@ impl Http {
             mut body,
         } = match exchange {
             Ok(incoming) => incoming,
-            Err(reason) => return (Err(FetchError::Unreachable(Message::new(reason))), None),
+            Err(reason) => return (Err(FetchError::Unreachable(reason)), None),
         };
         let Ok(answered) = HttpsAddress::parse_final_address(&final_address) else {
             return (
@@ -669,11 +676,11 @@ impl Read for Guarded<'_> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         if self.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
             self.reached = Some(FetchError::Stopped);
-            return Err(io::Error::other("a capture started"));
+            return Err(io::Error::from(io::ErrorKind::Other));
         }
         if is_overdue(self.deadline) {
             self.reached = Some(FetchError::TimedOut);
-            return Err(io::Error::other("the request passed its budget"));
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
         }
         self.body.read(bytes)
     }
@@ -701,7 +708,7 @@ impl Write for Saving<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let written = match self {
             Self::Writing(sink) => sink.write(bytes),
-            Self::Failed => return Err(io::Error::other("the save already failed")),
+            Self::Failed => return Err(io::Error::from(io::ErrorKind::WriteZero)),
         };
         match written {
             Ok(written) if written > 0 => Ok(written),
@@ -719,7 +726,7 @@ impl Write for Saving<'_> {
     fn flush(&mut self) -> io::Result<()> {
         let flushed = match self {
             Self::Writing(sink) => sink.flush(),
-            Self::Failed => return Err(io::Error::other("the save already failed")),
+            Self::Failed => return Err(io::Error::from(io::ErrorKind::WriteZero)),
         };
         if let Some(error) = flushed.err() {
             *self = Self::Failed;
@@ -738,6 +745,7 @@ fn wait_asked_for(text: &str, received: SystemTime) -> Option<Duration> {
 
 #[cfg(test)]
 mod tests {
+    use super::Unreached;
     use std::io::{self, Write};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1612,7 +1620,9 @@ mod tests {
         let pages = failing("no route");
         assert_eq!(
             fetch_once(&pages),
-            Err(FetchError::Unreachable(Message::new("no route")))
+            Err(FetchError::Unreachable(Unreached::Said(Message::new(
+                "no route"
+            ))))
         );
     }
 

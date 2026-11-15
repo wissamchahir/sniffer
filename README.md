@@ -82,9 +82,8 @@ Every command and option is in [command-line.md](docs/reference/command-line.md)
 Sniffer reads data from others, and credits them as their licenses ask.
 
 - IP Geolocation by DB-IP, <https://db-ip.com>, under CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>.
-- Users per network by APNIC, <https://stats.labs.apnic.net/aspop/>. (C) APNIC Pty/Ltd.
-  Re-use with attribution permitted.
 - brianhama's bad-asn-list, under the MIT License.
+- gluetun's server lists, under the MIT License.
 
 `sniffer about` prints the same credits, and [notices.md](docs/reference/notices.md) holds every notice for the data Sniffer reads and the code built into `sniffer.exe`.
 

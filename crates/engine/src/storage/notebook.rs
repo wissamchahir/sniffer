@@ -1,22 +1,20 @@
 use std::collections::BTreeSet;
-use std::fmt;
 use std::net::IpAddr;
 
 use crate::adapter::Choice;
-use crate::database::{Database, DatabaseError, Row, Value};
+use crate::database::{Database, DatabaseError, DatabaseFailure, Row, Value};
 use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
-use crate::message::Message;
 use crate::recording::LONGEST_LINE;
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 use crate::watching::DeviceChoice;
 
-mod lists;
 mod notes;
+mod peer_lists;
 mod rules;
 mod settings;
 
-pub(crate) use lists::Lists;
 pub(crate) use notes::Notes;
+pub(crate) use peer_lists::PeerLists;
 pub(crate) use settings::Settings;
 
 const LAYOUT_1: &str = "
@@ -115,16 +113,6 @@ pub enum TextKind {
     ListName,
 }
 
-impl fmt::Display for TextKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Label => "label",
-            Self::Note => "note",
-            Self::ListName => "list name",
-        })
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NonEmptyText(String);
 
@@ -145,7 +133,7 @@ pub struct ListName(String);
 
 impl ListName {
     pub fn parse(text: &str) -> Result<Self, EditError> {
-        lists::check_name(text)?;
+        peer_lists::check_name(text)?;
         Ok(Self(text.to_owned()))
     }
 
@@ -198,19 +186,19 @@ pub enum EditError {
     NoSuchRule,
     TooLong { kind: TextKind, longest: usize },
     RuleNotReturned,
-    Failed(Message),
+    Failed(DatabaseFailure),
 }
 
 impl From<DatabaseError> for EditError {
     fn from(error: DatabaseError) -> Self {
-        Self::Failed(Message::new(error.to_string()))
+        Self::Failed(error.failure().clone())
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
     Note(notes::Change),
-    List(lists::Change),
+    List(peer_lists::Change),
     AddedRule(Rule),
     ChangedRule(Rule),
     RemovedRule(RuleId),
@@ -221,7 +209,7 @@ pub(crate) enum Change {
 
 pub(crate) struct Loaded {
     pub notes: Notes,
-    pub lists: Lists,
+    pub lists: PeerLists,
     pub rules: RuleBook,
     pub settings: Settings,
     pub skipped: usize,
@@ -234,7 +222,7 @@ pub fn has_words(text: &str) -> bool {
 
 pub(crate) fn load(database: &Database) -> Result<Loaded, DatabaseError> {
     let (notes, notes_skipped) = Notes::load(database)?;
-    let (lists, lists_skipped) = Lists::load(database)?;
+    let (lists, lists_skipped) = PeerLists::load(database)?;
     let (rules, rules_skipped) = rules::load(database)?;
     let (settings, settings_skipped) = Settings::load(database)?;
     Ok(Loaded {
@@ -256,9 +244,9 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
             notes::write_note(database, *peer, text.as_ref().map(NonEmptyText::text))
                 .map(Change::Note)
         }
-        Edit::AddToList { list, peer } => lists::add(database, list, *peer).map(Change::List),
+        Edit::AddToList { list, peer } => peer_lists::add(database, list, *peer).map(Change::List),
         Edit::RemoveFromList { list, peer } => {
-            lists::remove(database, list, *peer).map(Change::List)
+            peer_lists::remove(database, list, *peer).map(Change::List)
         }
         Edit::Choose(choice) => settings::choose(database, choice).map(Change::Chose),
         Edit::ChooseDevice(choice) => {
@@ -369,7 +357,7 @@ fn join(
     if is_on_list(database, list, peer)? {
         counts.keep();
     } else {
-        changes.push(Change::List(lists::add(database, list, peer)?));
+        changes.push(Change::List(peer_lists::add(database, list, peer)?));
         counts.add();
     }
     Ok(())
@@ -486,6 +474,7 @@ fn read<T>(
 
 #[cfg(test)]
 mod tests {
+    use crate::database::DatabaseFailure;
     use std::collections::BTreeSet;
     use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
@@ -714,7 +703,9 @@ mod tests {
         let added = add_rule(&database, &key(RuleKind::Type, "Hosting"));
         assert_eq!(
             added.err(),
-            Some(EditError::Failed(Message::new("no such table: rules")))
+            Some(EditError::Failed(DatabaseFailure::Said(Message::new(
+                "no such table: rules"
+            ))))
         );
     }
 
@@ -1060,8 +1051,10 @@ mod tests {
                 .execute(&format!("DROP TABLE {table};"))
                 .expect("a broken file");
             assert_eq!(
-                load(&database).err().map(|error| error.to_string()),
-                Some(format!("no such table: {table}"))
+                load(&database).err().map(|error| error.failure().clone()),
+                Some(DatabaseFailure::Said(Message::new(format!(
+                    "no such table: {table}"
+                ))))
             );
         }
     }
@@ -1085,7 +1078,9 @@ mod tests {
         ] {
             assert_eq!(
                 apply(&database, &edit).err(),
-                Some(EditError::Failed(Message::new("no such table: peers")))
+                Some(EditError::Failed(DatabaseFailure::Said(Message::new(
+                    "no such table: peers"
+                ))))
             );
         }
         database
@@ -1093,11 +1088,15 @@ mod tests {
             .expect("a broken file");
         assert_eq!(
             change_rule(&database, RuleId(1), true),
-            Err(EditError::Failed(Message::new("no such table: rules")))
+            Err(EditError::Failed(DatabaseFailure::Said(Message::new(
+                "no such table: rules"
+            ))))
         );
         assert_eq!(
             remove_rule(&database, RuleId(1)),
-            Err(EditError::Failed(Message::new("no such table: rules")))
+            Err(EditError::Failed(DatabaseFailure::Said(Message::new(
+                "no such table: rules"
+            ))))
         );
     }
 }

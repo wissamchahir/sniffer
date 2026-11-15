@@ -4,7 +4,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::StaticText;
 use crate::lists::catalogue::CatalogueEntry;
-use crate::text;
 
 const BUILD_AT: &str = env!("SNIFFER_BUILD_AT");
 
@@ -85,17 +84,6 @@ impl Source {
     }
 }
 
-impl fmt::Display for Source {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "from {}, {}",
-            self.origin,
-            text::date(self.as_of)
-        )
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sourced<T> {
     pub value: T,
@@ -141,20 +129,6 @@ mod tests {
         assert_eq!(list.key(), "user-country");
         assert_eq!(list.owner(), "ip-location-db");
         assert_eq!(list.to_string(), "ip-location-db user-country");
-    }
-
-    #[test]
-    fn words_each_origin_and_the_date_a_value_is_from() {
-        let at = UNIX_EPOCH + Duration::from_secs(1_762_527_385);
-        assert_eq!(
-            Source::list(entry("origin-asn"), at).to_string(),
-            "from ip-location-db origin-asn, 2025-11-07"
-        );
-        assert_eq!(Source::rdap(at).to_string(), "from RDAP, 2025-11-07");
-        assert_eq!(
-            Source::reverse_dns(at).to_string(),
-            "from reverse DNS, 2025-11-07"
-        );
         assert_eq!(
             [Origin::Rdap, Origin::ReverseDns].map(|origin| origin.to_string()),
             ["RDAP".to_owned(), "reverse DNS".to_owned()]

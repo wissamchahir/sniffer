@@ -5,10 +5,11 @@ use std::time::Duration;
 pub(crate) const DECIMALS: u32 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Microseconds(u64);
+pub struct Microseconds(u64);
 
 impl Microseconds {
-    pub(crate) const fn of(microseconds: u64) -> Self {
+    #[must_use]
+    pub const fn of(microseconds: u64) -> Self {
         Self(microseconds)
     }
 
@@ -29,7 +30,7 @@ impl fmt::Display for Microseconds {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct UnreadableMicroseconds;
+pub struct UnreadableMicroseconds;
 
 impl FromStr for Microseconds {
     type Err = UnreadableMicroseconds;

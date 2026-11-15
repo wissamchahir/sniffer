@@ -12,10 +12,7 @@ pub(crate) fn hosting_networks(download: &[u8]) -> Result<Networks, ParseError> 
         .next()
         .is_none_or(|header| header.fields.first().map(Deref::deref) != Some("ASN"))
     {
-        return Err(ParseError::NoColumn {
-            list: "the list".to_owned(),
-            column: "ASN".to_owned(),
-        });
+        return Err(ParseError::NoHostingColumn);
     }
     rows.filter(|row| !row.is_blank())
         .map(|row| {
@@ -41,10 +38,7 @@ pub(crate) fn shares(download: &[u8]) -> Result<Shares, ParseError> {
                 header.iter().position(|name| name == "% of Country")?,
             ))
         })
-        .ok_or_else(|| ParseError::NoColumns {
-            list: "the report".to_owned(),
-            columns: "AS and % of Country".to_owned(),
-        })?;
+        .ok_or(ParseError::NoShareColumns)?;
     rows.filter(|row| !row.is_blank())
         .map(|row| {
             row.fields

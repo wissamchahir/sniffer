@@ -1,4 +1,4 @@
-use super::report::{MeasuredValue, Outcome, how};
+use super::report::{Evidence, MeasuredValue, Outcome, Sample, Source, Unmeasured};
 use super::timeline::{Activity, Span, Timeline, is_in_play, segments};
 use crate::analysis::{Facts, Owner, Packet, Series};
 use crate::datagram::Direction;
@@ -64,16 +64,20 @@ impl Longest {
 fn measured(
     longest: &Longest,
     unit: impl Fn(u64) -> MeasuredValue,
-    what: &str,
-    sources: &str,
+    sample: Sample,
+    source: Source,
 ) -> Outcome {
     match longest.value {
         Some(longest_value) => Outcome::Measured {
             value: unit(longest_value),
             count: longest.count,
-            counted: format!("{what} of {} {sources}", longest.sources),
+            evidence: Evidence::Of {
+                sample,
+                sources: longest.sources,
+                source,
+            },
         },
-        None => Outcome::NotMeasured(format!("the recording has no {what} to measure")),
+        None => Outcome::NotMeasured(Unmeasured::Nothing(sample)),
     }
 }
 
@@ -109,30 +113,36 @@ impl Facts {
             .into_iter()
             .map(|name| {
                 let outcome = match name {
-                    Measurement::QuietAfter => {
-                        measured(&quiet, MeasuredValue::Microseconds, "gaps", "players")
-                    }
-                    Measurement::LeftAfter => {
-                        measured(&left, MeasuredValue::Microseconds, "gaps", "players")
-                    }
-                    Measurement::PacketsToShow => packets_to_show.clone(),
+                    Measurement::QuietAfter => measured(
+                        &quiet,
+                        MeasuredValue::Microseconds,
+                        Sample::Gaps,
+                        Source::Players,
+                    ),
+                    Measurement::LeftAfter => measured(
+                        &left,
+                        MeasuredValue::Microseconds,
+                        Sample::Gaps,
+                        Source::Players,
+                    ),
+                    Measurement::PacketsToShow => packets_to_show,
                     Measurement::StreamGap => measured(
                         &stream_gap,
                         MeasuredValue::Microseconds,
-                        "gaps",
-                        "relay streams",
+                        Sample::Gaps,
+                        Source::RelayStreams,
                     ),
-                    Measurement::StreamLasts => stream_lasts.clone(),
+                    Measurement::StreamLasts => stream_lasts,
                     Measurement::TogetherWithin => measured(
                         &within,
                         MeasuredValue::Microseconds,
-                        "silent peers",
-                        "joins",
+                        Sample::SilentPeers,
+                        Source::Joins,
                     ),
-                    Measurement::TogetherCount => together.clone(),
-                    Measurement::VoiceSmallest => voice.0.clone(),
-                    Measurement::VoiceLargest => voice.1.clone(),
-                    Measurement::RelayingAbove => Outcome::NotMeasured(how(name).to_owned()),
+                    Measurement::TogetherCount => together,
+                    Measurement::VoiceSmallest => voice.0,
+                    Measurement::VoiceLargest => voice.1,
+                    Measurement::RelayingAbove => Outcome::NotMeasured(Unmeasured::NoRelaySign),
                 };
                 (name, outcome)
             })
@@ -194,11 +204,11 @@ impl Facts {
             })
             .collect();
         scarcer.iter().max().map_or_else(
-            || Outcome::NotMeasured("the recording has no unlisted address at home".to_owned()),
+            || Outcome::NotMeasured(Unmeasured::NoUnlistedAtHome),
             |most| Outcome::Measured {
                 value: MeasuredValue::Packets(most + 1),
                 count: scarcer.len(),
-                counted: "unlisted addresses at home".to_owned(),
+                evidence: Evidence::UnlistedAtHome,
             },
         )
     }
@@ -224,7 +234,7 @@ impl Facts {
 
     fn stream_lasts(&self, timeline: &Timeline, stream_gap: Option<u64>) -> Outcome {
         let Some(stream_gap) = stream_gap else {
-            return Outcome::NotMeasured("Stream gap was not measured".to_owned());
+            return Outcome::NotMeasured(Unmeasured::NoStreamGap);
         };
         let mut longest = Longest::new();
         for series in self.series.iter().filter(|series| series.is_company()) {
@@ -255,8 +265,8 @@ impl Facts {
         measured(
             &longest,
             MeasuredValue::Microseconds,
-            "burst lengths",
-            "company addresses",
+            Sample::BurstLengths,
+            Source::CompanyAddresses,
         )
     }
 
@@ -313,15 +323,11 @@ impl Facts {
             }
         }
         let together = fewest.map_or_else(
-            || {
-                Outcome::NotMeasured(
-                    "the recording has no join whose playing stretch had a relay".to_owned(),
-                )
-            },
+            || Outcome::NotMeasured(Unmeasured::NoRelayedJoin),
             |fewest| Outcome::Measured {
                 value: MeasuredValue::Peers(fewest),
                 count: joins,
-                counted: "joins".to_owned(),
+                evidence: Evidence::Joins,
             },
         );
         (within, together)
@@ -341,8 +347,8 @@ impl Facts {
             .filter(|(count, _)| *count > 0)
             .max_by_key(|(count, _)| *count);
         let Some((count, host)) = host else {
-            let why = "the recording has no party chat at home".to_owned();
-            return (Outcome::NotMeasured(why.clone()), Outcome::NotMeasured(why));
+            let why = Outcome::NotMeasured(Unmeasured::NoPartyChat);
+            return (why, why);
         };
         let sizes = || {
             host.packets
@@ -356,7 +362,7 @@ impl Facts {
         let outcome = |size| Outcome::Measured {
             value: MeasuredValue::Bytes(size),
             count,
-            counted: "packets of party chat".to_owned(),
+            evidence: Evidence::PartyChat,
         };
         (outcome(smallest), outcome(largest))
     }

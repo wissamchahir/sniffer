@@ -2,6 +2,7 @@
 
 Every list and lookup Sniffer reads, grouped by what it gives.
 How each list gets onto the PC and stays current is in [Updates](#updates).
+A refresh time marked "Sniffer's choice" is one Sniffer picked, as of 2026-11-15, since the list's owner states no update schedule.
 
 ## For IP types
 
@@ -9,54 +10,54 @@ Each list is read for IPv4 and IPv6 ranges where its source publishes both.
 
 ### Local
 
-| Owner | Source                                                                                                                        | Refreshed                   |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| IANA  | [IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv) | Built in, and every 30 days |
-| IANA  | [IPv6 special-purpose registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv) | Built in, and every 30 days |
+| Owner | Source                                                                                                                        | Refreshed                                     |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| IANA  | [IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv) | Built in, and every 30 days, Sniffer's choice |
+| IANA  | [IPv6 special-purpose registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv) | Built in, and every 30 days, Sniffer's choice |
 
 ### Game server
 
-| Owner                                         | Source                                                                                                | Refreshed |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------- |
-| Valve                                         | [Steam relay list](https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730)                | Daily     |
-| Rockstar, Sony, Valve, Blizzard, Riot, Bungie | Their networks, listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn` | Daily     |
+| Owner                                         | Source                                                                                                | Refreshed               |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------- |
+| Valve                                         | [Steam relay list](https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730)                | Daily, Sniffer's choice |
+| Rockstar, Sony, Valve, Blizzard, Riot, Bungie | Their networks, listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn` | Daily                   |
 
 Sniffer matches these companies by network number, so new address blocks count without a change to Sniffer.
 
 ### Relay
 
-| Owner      | Source                                                                         | Refreshed |
-| ---------- | ------------------------------------------------------------------------------ | --------- |
-| Apple      | [iCloud Private Relay egress list](https://mask-api.icloud.com/egress-ip-ranges.csv) | Daily     |
-| Cloudflare | [Egress geofeed](https://api.cloudflare.com/local-ip-ranges.csv)               | Daily     |
-| Tor        | [Bulk exit list](https://check.torproject.org/torbulkexitlist), IPv4 only      | Daily     |
+| Owner      | Source                                                                               | Refreshed               |
+| ---------- | ------------------------------------------------------------------------------------ | ----------------------- |
+| Apple      | [iCloud Private Relay egress list](https://mask-api.icloud.com/egress-ip-ranges.csv) | Daily, Sniffer's choice |
+| Cloudflare | [Egress geofeed](https://api.cloudflare.com/local-ip-ranges.csv)                     | Daily, Sniffer's choice |
+| Tor        | [Bulk exit list](https://check.torproject.org/torbulkexitlist), IPv4 only            | Daily, Sniffer's choice |
 
 Cloudflare names the geofeed in the remarks of [ARIN's record](https://rdap.arin.net/registry/ip/104.28.88.130) for `CLOUDFLARENET`, 104.16.0.0 to 104.31.255.255.
 Apple's list is about 12 MB and the Cloudflare geofeed about 6 MB, so both are lists a capture holds back.
 
 ### VPN
 
-| Owner                   | Source                                                                                                                             | Refreshed     |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| NordVPN                 | [Server list](https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station])                 | Daily         |
-| Mullvad                 | [Server list](https://api.mullvad.net/www/relays/all/)                                                                             | Daily         |
-| Private Internet Access | [Server list](https://serverlist.piaservers.net/vpninfo/servers/v6)                                                                | Daily         |
-| Private Internet Access | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json) | Daily         |
-| IVPN                    | [Server list](https://api.ivpn.net/v5/servers.json)                                                                                | Daily         |
-| Windscribe              | [Server list](https://assets.windscribe.com/serverlist/desktop/1/1)                                                                | Daily         |
-| Google                  | [VPN by Google feed](https://www.gstatic.com/vpn/geofeed)                                                                          | Daily         |
-| ExpressVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/expressvpn.json)                  | Daily         |
-| CyberGhost              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/cyberghost.json)                  | Daily         |
-| Proton                  | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/protonvpn.json)                   | Daily         |
-| Surfshark               | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/surfshark.json)                   | Daily         |
-| PureVPN                 | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/purevpn.json)                     | Daily         |
-| PrivateVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privatevpn.json)                  | Daily         |
-| PrivadoVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privado.json)                     | Daily         |
-| VPNSecure               | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/vpnsecure.json)                   | Daily         |
-| FastestVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/fastestvpn.json)                  | Daily         |
+| Owner                   | Source                                                                                                                             | Refreshed               |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| NordVPN                 | [Server list](https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station])                 | Daily, Sniffer's choice |
+| Mullvad                 | [Server list](https://api.mullvad.net/www/relays/all/)                                                                             | Daily, Sniffer's choice |
+| Private Internet Access | [Server list](https://serverlist.piaservers.net/vpninfo/servers/v6)                                                                | Daily, Sniffer's choice |
+| Private Internet Access | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json) | Every 30 days           |
+| IVPN                    | [Server list](https://api.ivpn.net/v5/servers.json)                                                                                | Daily, Sniffer's choice |
+| Windscribe              | [Server list](https://assets.windscribe.com/serverlist/desktop/1/1)                                                                | Daily, Sniffer's choice |
+| Google                  | [VPN by Google feed](https://www.gstatic.com/vpn/geofeed)                                                                          | Daily, Sniffer's choice |
+| ExpressVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/expressvpn.json)                  | Every 30 days           |
+| CyberGhost              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/cyberghost.json)                  | Every 30 days           |
+| Proton                  | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/protonvpn.json)                   | Every 30 days           |
+| Surfshark               | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/surfshark.json)                   | Every 30 days           |
+| PureVPN                 | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/purevpn.json)                     | Every 30 days           |
+| PrivateVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privatevpn.json)                  | Every 30 days           |
+| PrivadoVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privado.json)                     | Every 30 days           |
+| VPNSecure               | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/vpnsecure.json)                   | Every 30 days           |
+| FastestVPN              | [gluetun's server list](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/fastestvpn.json)                  | Every 30 days           |
 
 gluetun's lists hold the servers the gluetun project finds for VPN companies that publish no list of their own, from each company's config files and DNS.
-gluetun updates them every month.
+gluetun's [README](https://raw.githubusercontent.com/qdm12/gluetun-servers/main/README.md) says "Every month, all the servers data is updated", so Sniffer asks for them every 30 days.
 They hold the addresses a VPN app connects to, and a company can send its users' traffic out through other addresses.
 For Private Internet Access, Sniffer reads both lists, since gluetun's held 3,261 addresses that PIA's own list left out on 2026-11-15.
 
@@ -64,52 +65,53 @@ Sniffer also matches the VPN companies' own networks listed in [ip-types.md](../
 
 ### Hosting
 
-| Owner        | Source                                                                                               | Refreshed     |
-| ------------ | ---------------------------------------------------------------------------------------------------- | ------------- |
-| AWS          | [Address list](https://ip-ranges.amazonaws.com/ip-ranges.json)                                       | Daily         |
-| Google Cloud | [Address list](https://www.gstatic.com/ipranges/cloud.json)                                          | Daily         |
-| Azure        | [Address list](https://www.microsoft.com/en-us/download/details.aspx?id=56519)                       | Every 7 days  |
-| Oracle Cloud | [Address list](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json)                       | Every 7 days  |
-| DigitalOcean | [Address list](https://www.digitalocean.com/geo/google.csv)                                          | Daily         |
-| Linode       | [Address list](https://ipgeo.akamai.com/linode-geofeed.csv)                                          | Daily         |
-| Vultr        | [Address list](https://geofeed.constant.com/)                                                        | Daily         |
-| Cloudflare   | [Address list](https://www.cloudflare.com/ips-v4) and [IPv6 list](https://www.cloudflare.com/ips-v6) | Every 30 days |
-| Fastly       | [Address list](https://api.fastly.com/public-ip-list)                                                | Every 30 days |
+| Owner        | Source                                                                                               | Refreshed                       |
+| ------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------- |
+| AWS          | [Address list](https://ip-ranges.amazonaws.com/ip-ranges.json)                                       | Daily, Sniffer's choice         |
+| Google Cloud | [Address list](https://www.gstatic.com/ipranges/cloud.json)                                          | Daily, Sniffer's choice         |
+| Azure        | [Address list](https://www.microsoft.com/en-us/download/details.aspx?id=56519)                       | Every 7 days                    |
+| Oracle Cloud | [Address list](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json)                       | Every 7 days                    |
+| DigitalOcean | [Address list](https://www.digitalocean.com/geo/google.csv)                                          | Daily, Sniffer's choice         |
+| Linode       | [Address list](https://ipgeo.akamai.com/linode-geofeed.csv)                                          | Daily, Sniffer's choice         |
+| Vultr        | [Address list](https://geofeed.constant.com/)                                                        | Daily, Sniffer's choice         |
+| Cloudflare   | [Address list](https://www.cloudflare.com/ips-v4) and [IPv6 list](https://www.cloudflare.com/ips-v6) | Every 30 days, Sniffer's choice |
+| Fastly       | [Address list](https://api.fastly.com/public-ip-list)                                                | Every 30 days, Sniffer's choice |
 
 Sniffer also matches the hosting companies' networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 
 Sniffer also matches networks registered to hosting companies, through these lists.
 
-| Owner     | Source                                                                                               | Refreshed    |
-| --------- | ---------------------------------------------------------------------------------------------------- | ------------ |
-| ipverse   | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json)                | Every 7 days |
-| brianhama | [Hosting networks](https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv) | Every 7 days |
+| Owner     | Source                                                                                               | Refreshed                      |
+| --------- | ---------------------------------------------------------------------------------------------------- | ------------------------------ |
+| ipverse   | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json)                | Every 7 days, Sniffer's choice |
+| brianhama | [Hosting networks](https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv) | Every 7 days, Sniffer's choice |
 
 The ipverse file is about 70 MB, so it is one of the lists a capture holds back, and Sniffer keeps only its hosting and ISP networks.
-The Azure link is a download page, and Sniffer takes the dated file named in it, which changes every week.
+The Azure link is a download page, and Sniffer takes the dated file named in it, which the page says "is updated weekly".
+Oracle's [page on its address ranges](https://docs.oracle.com/en-us/iaas/Content/General/Concepts/addressranges.htm) says "We recommend that you poll the published file at least weekly."
 
 ### Mobile
 
 | Owner                        | Source                                       | Refreshed                                                                      |
 | ---------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
-| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer, retried after a failure, then kept 24 hours                     |
+| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer, retried after a failure, then kept 24 hours, Sniffer's choice   |
 | Each network                 | Reverse DNS                                  | Once per peer, retried after a failure, then kept as long as its record allows |
 
 ### Satellite
 
-| Owner    | Source                                                   | Refreshed |
-| -------- | -------------------------------------------------------- | --------- |
-| Starlink | [Address feed](https://geoip.starlinkisp.net/feed.csv)   | Daily     |
+| Owner    | Source                                                 | Refreshed               |
+| -------- | ------------------------------------------------------ | ----------------------- |
+| Starlink | [Address feed](https://geoip.starlinkisp.net/feed.csv) | Daily, Sniffer's choice |
 
 Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 On 2026-11-15, 8,521 of the feed's 13,103 rows sat in prefixes Cloudflare's AS13335 announces, and Sniffer skips a feed row whose `origin-asn` network is AS13335.
 
 ### ISP
 
-| Owner   | Source                                                                                                                 | Refreshed    |
-| ------- | ---------------------------------------------------------------------------------------------------------------------- | ------------ |
-| APNIC   | [Users per network](https://stats.labs.apnic.net/aspop/?f=c)                                                           | Every 7 days |
-| ipverse | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json), for networks APNIC doesn't list | Every 7 days |
+| Owner   | Source                                                                                                                 | Refreshed                      |
+| ------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| APNIC   | [Users per network](https://stats.labs.apnic.net/aspop/?f=c)                                                           | Every 7 days, Sniffer's choice |
+| ipverse | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json), for networks APNIC doesn't list | Every 7 days, Sniffer's choice |
 
 ## For peer details
 
@@ -118,6 +120,8 @@ On 2026-11-15, 8,521 of the feed's 13,103 rows sat in prefixes Cloudflare's AS13
 | Owner          | Source                                                                                                                                                                                                      | Refreshed                                      |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
 | ip-location-db | [`user-country`](https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb) and [`origin-asn`](https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb) | Built in for IPv4, and daily for IPv4 and IPv6 |
+
+ip-location-db's [README](https://raw.githubusercontent.com/sapics/ip-location-db/main/README.md) marks both files as updated "Daily".
 
 ### Region and city
 
@@ -132,17 +136,17 @@ For 104.28.88.130, City Lite says Algiers in Algeria while `user-country` says S
 
 ### Device maker
 
-| Owner | Source                                                      | Refreshed     |
-| ----- | ----------------------------------------------------------- | ------------- |
-| IEEE  | [OUI registry](https://standards-oui.ieee.org/oui/oui.csv)  | Every 30 days |
+| Owner | Source                                                     | Refreshed                       |
+| ----- | ---------------------------------------------------------- | ------------------------------- |
+| IEEE  | [OUI registry](https://standards-oui.ieee.org/oui/oui.csv) | Every 30 days, Sniffer's choice |
 
 `sniffer watch` names the maker of each device on the PC's side above the peer table, since only a frame that never crossed a router carries a device's hardware address.
 
 ### Organization, address block and abuse contact
 
-| Owner                        | Source                                       | Refreshed                                                  |
-| ---------------------------- | -------------------------------------------- | ---------------------------------------------------------- |
-| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer, retried after a failure, then kept 24 hours |
+| Owner                        | Source                                       | Refreshed                                                                    |
+| ---------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------- |
+| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer, retried after a failure, then kept 24 hours, Sniffer's choice |
 
 ### Hostname
 
@@ -207,11 +211,12 @@ The daily country and AS downloads add IPv6 answers.
 
 ## Licenses
 
-| Owner          | License                             | Sniffer must            |
-| -------------- | ----------------------------------- | ----------------------- |
-| DB-IP          | CC BY 4.0                           | Credit DB-IP            |
-| APNIC          | "Re-use with attribution permitted" | Credit APNIC            |
-| ip-location-db | PDDL, public domain                 | Nothing                 |
-| ipverse        | CC0, public domain                  | Nothing                 |
-| brianhama      | MIT                                 | Keep its license notice |
-| Everyone else  | None stated                         | Nothing                 |
+| Owner          | License                                                 | Sniffer must            |
+| -------------- | ------------------------------------------------------- | ----------------------- |
+| DB-IP          | CC BY 4.0                                               | Credit DB-IP            |
+| ip-location-db | PDDL, public domain                                     | Nothing                 |
+| ipverse        | CC0, public domain                                      | Nothing                 |
+| brianhama      | MIT                                                     | Keep its license notice |
+| gluetun        | MIT                                                     | Keep its license notice |
+| Tor            | CC0 for its metrics site, none stated for the exit list | Nothing                 |
+| Everyone else  | None stated                                             | Nothing                 |

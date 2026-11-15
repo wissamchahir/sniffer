@@ -8,8 +8,8 @@ use crate::http::{Header, Http, Validators};
 use crate::lists::catalogue::{CATALOGUE, CatalogueEntry};
 use crate::lists::failure::Failure;
 use crate::lists::month::Month;
-use crate::lists::tests::digest;
 use crate::lists::upkeep::Stamp;
+use crate::lists::{KnownDigests, ListsSystem};
 use crate::test_support::{NOW, Page, Scratch, ServedPages};
 
 pub(super) fn ready() -> (Scratch, Shelf, AtomicBool, Validators) {
@@ -80,7 +80,7 @@ pub(super) fn order<'order>(
         },
         stop,
         now: UNIX_EPOCH + Duration::from_secs(NOW),
-        digest: &digest,
+        digest: &|bytes| KnownDigests::default().sha256(bytes),
     }
 }
 

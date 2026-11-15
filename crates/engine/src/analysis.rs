@@ -1,6 +1,5 @@
 pub mod numbers;
 mod owners;
-mod report;
 
 pub use owners::owner;
 
@@ -67,8 +66,38 @@ pub enum Ending {
     Unended,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flow {
+    pub packets: usize,
+    pub bytes: u64,
+    pub sizes: Option<Spread>,
+    pub gaps: Option<Spread>,
+}
+
+impl Series {
+    #[must_use]
+    pub fn flow(&self, direction: Direction) -> Flow {
+        let sizes: Vec<u64> = self
+            .packets
+            .iter()
+            .filter(|packet| packet.direction == direction)
+            .map(|packet| u64::from(packet.bytes))
+            .collect();
+        let gaps = gaps(&self.packets, |packet| packet.direction == direction)
+            .iter()
+            .map(|(from, to)| to.saturating_sub(*from))
+            .collect();
+        Flow {
+            packets: sizes.len(),
+            bytes: sizes.iter().sum(),
+            sizes: Spread::of(sizes),
+            gaps: Spread::of(gaps),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RecordingName(String);
+pub struct RecordingName(Option<String>);
 
 impl RecordingName {
     #[must_use]
@@ -83,12 +112,12 @@ impl RecordingName {
             .any(|part| part.trim_matches('.').parse::<std::net::Ipv6Addr>().is_ok());
         let is_safe =
             !(has_ipv4 || has_ipv6 || name.chars().any(char::is_control) || name.trim().is_empty());
-        Self(if is_safe { name } else { "the recording" }.to_owned())
+        Self(is_safe.then(|| name.to_owned()))
     }
 
     #[must_use]
-    pub fn text(&self) -> &str {
-        &self.0
+    pub fn text(&self) -> Option<&str> {
+        self.0.as_deref()
     }
 }
 
@@ -104,6 +133,22 @@ pub struct Facts {
     pub ending: Ending,
     pub packets: u64,
     pub series: Vec<Series>,
+}
+
+impl Facts {
+    #[must_use]
+    pub fn kernel_statistics(&self) -> Vec<RunStatistics> {
+        self.statistics
+            .iter()
+            .enumerate()
+            .filter(|(index, statistics)| {
+                self.statistics
+                    .get(index + 1)
+                    .is_none_or(|next| next.run != statistics.run)
+            })
+            .map(|(_, statistics)| *statistics)
+            .collect()
+    }
 }
 
 #[must_use]
@@ -285,7 +330,8 @@ fn gaps(packets: &[Packet], is_counted: impl Fn(&Packet) -> bool) -> Vec<(u64, u
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{Ending, Facts, Owner, Packet, RunCounter, Spread, gaps, gather, owner};
+    use super::numbers::Prose;
+    use super::{Ending, Facts, Flow, Owner, Packet, RunCounter, Spread, gaps, gather, owner};
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
     use crate::datagram::Direction;
@@ -353,6 +399,10 @@ pub(crate) mod tests {
 
     pub(crate) fn recording(lines: &[String]) -> String {
         format!("{}\n{}", crate::recording::first_line(), lines.concat())
+    }
+
+    pub(crate) fn prose(prose: Prose) -> String {
+        format!("{prose:?}").replace(", ", " ")
     }
 
     pub(crate) fn facts(text: &str) -> Facts {
@@ -552,7 +602,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reports_the_recording_its_notes_and_each_peer() {
+    fn gathers_the_recording_its_notes_and_each_peers_flow() {
         let text = recording(&[
             line(0, STARTED),
             packet(1000, "sent", PLAYER, 100),
@@ -564,20 +614,73 @@ pub(crate) mod tests {
             line(5000, "closed 1"),
             line(5000, "ended"),
         ]);
-        let report = facts(&text).render();
-        for expected in [
-            "# Recording test.recording\n",
-            "- Observed for 5.000000 s, in 1 runs, 3 packets, ended\n",
-            "- Kernel, run 1: 530 packets received, 2 dropped\n",
-            "- 3.000000 s playing\n",
-            "### Peer 1: 81.12.40.7, unknown country, unknown network, Unlisted\n",
-            "- First packet 1.000000 s, last 2.000000 s\n",
-            "- Sent: 1 packets, 100 bytes; sizes 100, 100, 100, 100, 100 bytes; gaps none\n",
-            "- Received: 2 packets, 260 bytes; sizes 120, 120, 120, 140, 140 bytes; gaps 0.500000, 0.500000, 0.500000, 0.500000, 0.500000 s\n",
-        ] {
-            assert!(report.contains(expected), "{expected}\n{report}");
-        }
-        assert!(!report.contains("500 packets received"), "{report}");
+        let gathered = facts(&text);
+        assert_eq!(
+            (
+                gathered.observed,
+                gathered.runs.len(),
+                gathered.packets,
+                gathered.ending
+            ),
+            (5_000_000, 1, 3, Ending::Ended)
+        );
+        assert_eq!(
+            gathered.kernel_statistics(),
+            [RunStatistics {
+                run: RunNumber::of(1),
+                statistics: Statistics {
+                    received: 530,
+                    dropped: 2,
+                },
+            }]
+        );
+        let start = gathered.first.expect("a first entry");
+        assert_eq!(
+            gathered
+                .notes
+                .iter()
+                .map(|(time, note)| (time - start, note.as_str()))
+                .collect::<Vec<_>>(),
+            [(3_000_000, "playing")]
+        );
+        let series = gathered.series.first().expect("one peer");
+        assert_eq!(
+            (series.address, series.owner),
+            (IpAddr::V4(PLAYER), Owner::Unlisted)
+        );
+        let same = |value| Spread {
+            count: 1,
+            minimum: value,
+            lower_quartile: value,
+            median: value,
+            upper_quartile: value,
+            maximum: value,
+        };
+        assert_eq!(
+            series.flow(Direction::Sent),
+            Flow {
+                packets: 1,
+                bytes: 100,
+                sizes: Some(same(100)),
+                gaps: None,
+            }
+        );
+        assert_eq!(
+            series.flow(Direction::Received),
+            Flow {
+                packets: 2,
+                bytes: 260,
+                sizes: Some(Spread {
+                    count: 2,
+                    minimum: 120,
+                    lower_quartile: 120,
+                    median: 120,
+                    upper_quartile: 140,
+                    maximum: 140,
+                }),
+                gaps: Some(same(500_000)),
+            }
+        );
     }
 
     #[test]
@@ -613,38 +716,52 @@ pub(crate) mod tests {
             packet(11_000, "received", PLAYER, 48),
             line(12_000, "ended"),
         ]);
-        let report = facts(&text).render();
-        assert!(
-            report.contains(
-                "- Received: 2 packets, 96 bytes; sizes 48, 48, 48, 48, 48 bytes; gaps none\n"
-            ),
-            "{report}"
+        let gathered = facts(&text);
+        let series = gathered.series.first().expect("one peer");
+        let received = series.flow(Direction::Received);
+        assert_eq!((received.packets, received.bytes), (2, 96));
+        assert_eq!(received.sizes.map(|sizes| sizes.count), Some(2));
+        assert_eq!(received.gaps, None);
+        assert_eq!(
+            series.flow(Direction::Sent),
+            Flow {
+                packets: 0,
+                bytes: 0,
+                sizes: None,
+                gaps: None,
+            }
         );
-        assert!(report.contains("- Sent: 0 packets, 0 bytes; sizes none; gaps none\n"));
     }
 
     #[test]
-    fn reports_how_the_recording_ended_and_each_peers_network() {
-        let started = line(0, STARTED);
-        let peers = [
+    fn sorts_each_peer_by_the_network_that_owns_it() {
+        let unended = recording(&[
+            line(0, STARTED),
             packet(1000, "sent", RELAY, 48),
             packet(1500, "sent", VOICE, 48),
-        ];
-        let unended = recording(&[started.clone(), peers[0].clone(), peers[1].clone()]);
-        let report = facts(&unended).render();
-        assert!(
-            report.contains(", 2 packets, stopped without its end line\n"),
-            "{report}"
+        ]);
+        let gathered = facts(&unended);
+        assert_eq!(gathered.ending, Ending::Unended);
+        assert_eq!(
+            gathered
+                .series
+                .iter()
+                .map(|series| (
+                    series.address,
+                    series.owner,
+                    series
+                        .location
+                        .network
+                        .as_ref()
+                        .map(|network| network.number)
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (IpAddr::V4(RELAY), Owner::Company, Some(AsNumber(46_555))),
+                (IpAddr::V4(VOICE), Owner::PartyHost, Some(AsNumber(33_353))),
+            ]
         );
-        assert!(report.contains(
-            "### Peer 1: 185.56.65.1, unknown country, Rockstar Games (AS46555), Company\n"
-        ));
-        assert!(report.contains("### Peer 2: 100.42.96.9, unknown country, Sony Interactive Entertainment (AS33353), PartyHost\n"));
         let cut = format!("{unended}1793999002.000000 sent");
-        assert!(
-            facts(&cut)
-                .render()
-                .contains(", 2 packets, cut short, its last line left out\n")
-        );
+        assert_eq!(facts(&cut).ending, Ending::Cut);
     }
 }

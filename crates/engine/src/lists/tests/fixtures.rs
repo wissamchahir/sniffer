@@ -1,19 +1,18 @@
-use std::fmt::Write;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::capturing::Feed;
 use crate::connectivity::Reach;
 use crate::folders::{FolderError, Folders};
-use crate::http::{Exchange, Header, HttpsAddress};
+use crate::http::{Header, HttpsAddress};
 use crate::lists::catalogue::{CATALOGUE, CatalogueEntry};
 use crate::lists::{
-    Command as ListsCommand, Failure, ListStatus, Lists, ListsService, ListsSystem, SHA_256_BYTES,
+    Command as ListsCommand, Failure, KnownDigests, ListStatus, Lists, ListsService, ListsSystem,
     Settings, Sources, TrialAnswer,
 };
-use crate::network::Network;
+use crate::network::{Network, ScriptedNetwork};
 use crate::service::{Changes, Handle, Reply, Sink, start};
 use crate::special::Registry;
 use crate::test_support::fixtures::{CLOUDFLARE, CLOUDFLARE_V6, COUNTRIES, NETWORKS};
@@ -33,21 +32,6 @@ pub(super) const IANA_V6: &[u8] = b"Address Block,Globally Reachable\n2001:db8::
 pub(super) const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
 pub(super) const TAG: &str = "\"seven\"";
 
-#[derive(Clone, Copy)]
-pub(super) enum Hashing {
-    Hashes,
-    Refuses,
-}
-
-impl Hashing {
-    fn of(self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-        match self {
-            Self::Hashes => digest(bytes),
-            Self::Refuses => None,
-        }
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct Computer {
     pub(super) root: Scratch,
@@ -55,10 +39,9 @@ pub(crate) struct Computer {
     pub(super) slows: String,
     pub(super) panics_on: Option<String>,
     pub(super) pages: ServedPages,
-    pub(super) reach: Arc<Mutex<Option<Sink<Reach>>>>,
     pub(super) reports: Option<Reach>,
     pub(super) has_no_watch: bool,
-    pub(super) hashing: Hashing,
+    pub(super) hashing: KnownDigests,
     pub(super) can_exchange: bool,
     pub(super) has_folders: bool,
     pub(super) folders_problem: Option<String>,
@@ -66,13 +49,6 @@ pub(crate) struct Computer {
 }
 
 impl Computer {
-    pub(crate) fn offline() -> Self {
-        Self {
-            can_exchange: false,
-            ..Self::new()
-        }
-    }
-
     pub(crate) fn new() -> Self {
         Self {
             root: Scratch::new(),
@@ -80,10 +56,9 @@ impl Computer {
             slows: "nothing slows".to_owned(),
             panics_on: None,
             pages: ServedPages::default(),
-            reach: Arc::default(),
             reports: Some(Reach::Internet),
             has_no_watch: false,
-            hashing: Hashing::Hashes,
+            hashing: KnownDigests::default(),
             can_exchange: true,
             has_folders: true,
             folders_problem: None,
@@ -122,23 +97,29 @@ impl Computer {
         );
         pages.serve_containing(
             "checksum/user-country.mmdb.sha256",
-            Page::answering(200, published(COUNTRIES)),
+            Page::answering(200, KnownDigests::published(COUNTRIES)),
         );
         pages.serve_containing("latest/user-country", Page::answering(200, COUNTRIES));
         pages.serve_containing(
             "checksum/origin-asn.mmdb.sha256",
-            Page::answering(200, published(NETWORKS)),
+            Page::answering(200, KnownDigests::published(NETWORKS)),
         );
         pages.serve_containing("latest/origin-asn", Page::answering(200, NETWORKS));
         pages
     }
 
-    pub(super) fn has_rung(&self, reach: Reach) -> bool {
-        self.reach
-            .lock()
-            .expect("the watch is readable")
-            .as_ref()
-            .is_some_and(|sink| sink.has_delivered(reach))
+    pub(crate) fn network(&self) -> ScriptedNetwork {
+        let network = ScriptedNetwork::serving(self.served_pages()).reporting(self.reports);
+        let network = if self.can_exchange {
+            network
+        } else {
+            network.refusing_exchange("WinHTTP didn't open")
+        };
+        if self.has_no_watch {
+            network.without_watch()
+        } else {
+            network
+        }
     }
 
     pub(super) fn shelf(&self) -> PathBuf {
@@ -161,61 +142,11 @@ impl Computer {
     }
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "an order takes the system's digest, which can fail"
-)]
-pub(crate) fn digest(bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-    let mut digest = [0; SHA_256_BYTES];
-    for (index, byte) in bytes.iter().enumerate() {
-        digest[index % SHA_256_BYTES] ^=
-            byte.wrapping_add(u8::try_from(index % 251).expect("a small index"));
-    }
-    Some(digest)
-}
-
-pub(crate) fn published(bytes: &[u8]) -> Vec<u8> {
-    let hex = digest(bytes)
-        .expect("a digest")
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        });
-    format!("{hex}  file.mmdb\n").into_bytes()
-}
-
-impl ListsSystem for Computer {
-    fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-        self.hashing.of(bytes)
-    }
-}
-
-impl Network for Computer {
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-        if self.can_exchange {
-            Ok(Box::new(self.served_pages()))
-        } else {
-            Err("WinHTTP didn't open".to_owned())
-        }
-    }
-
-    fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-        if self.has_no_watch {
-            return None;
-        }
-        *self.reach.lock().expect("the watch is writable") = Some(changes.clone());
-        if let Some(reach) = self.reports {
-            changes.has_delivered(reach);
-        }
-        Some(Box::new(()))
-    }
-}
-
 pub(super) struct Refresher {
     pub(super) changes: Changes,
     pub(super) handle: Handle<ListsService>,
     pub(super) special: Arc<Registry>,
+    pub(super) network: ScriptedNetwork,
 }
 
 impl Refresher {
@@ -236,8 +167,9 @@ impl Refresher {
         let changes = Changes::default();
         let special = Arc::new(Registry::built_in());
         let installed = Arc::clone(&special);
-        let system: Arc<dyn ListsSystem> = Arc::new(computer.clone());
-        let network: Arc<dyn Network> = Arc::new(computer.clone());
+        let system: Arc<dyn ListsSystem> = Arc::new(computer.hashing);
+        let scripted = computer.network();
+        let network: Arc<dyn Network> = Arc::new(scripted.clone());
         let folders = computer.folders();
         let handle = start(Lists::default(), &changes, move |publisher, mailbox| {
             ListsService::with(
@@ -261,6 +193,7 @@ impl Refresher {
             changes,
             handle,
             special: installed,
+            network: scripted,
         }
     }
 

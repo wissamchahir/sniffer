@@ -3,7 +3,6 @@ use std::time::SystemTime;
 
 use crate::database::{Database, DatabaseError, Value};
 use crate::storage::columns::milliseconds;
-use crate::text;
 
 use super::counted;
 
@@ -21,20 +20,6 @@ pub struct SeenCounts {
     pub month: u64,
     pub year: u64,
     pub all_time: u64,
-}
-
-impl SeenCounts {
-    #[must_use]
-    pub fn summary(&self) -> String {
-        format!(
-            "Seen in {} in the last 24 hours, {} in 7 days, {} in 30 days, {} in 365 days, {} in all",
-            text::counted(self.day, "session", "sessions"),
-            self.week,
-            self.month,
-            self.year,
-            self.all_time
-        )
-    }
 }
 
 pub(super) fn counts(
@@ -73,37 +58,12 @@ fn cutoff(now: i64, period: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use crate::database::DatabaseFailure;
+    use crate::database::DatabaseRefusal;
     use std::time::SystemTime;
 
-    use super::SeenCounts;
     use crate::storage::files::File;
     use crate::test_support::{FRIEND, Scratch};
-
-    #[test]
-    fn words_the_seen_line_with_sessions_and_each_period() {
-        assert_eq!(
-            SeenCounts {
-                day: 2,
-                week: 5,
-                month: 9,
-                year: 9,
-                all_time: 14,
-            }
-            .summary(),
-            "Seen in 2 sessions in the last 24 hours, 5 in 7 days, 9 in 30 days, 9 in 365 days, 14 in all"
-        );
-        assert_eq!(
-            SeenCounts {
-                day: 1,
-                week: 1,
-                month: 1,
-                year: 1,
-                all_time: 1,
-            }
-            .summary(),
-            "Seen in 1 session in the last 24 hours, 1 in 7 days, 1 in 30 days, 1 in 365 days, 1 in all"
-        );
-    }
 
     #[test]
     fn refuses_to_count_after_sqlite_rolled_the_transaction_back() {
@@ -119,8 +79,8 @@ mod tests {
             super::counts(history, FRIEND.into(), SystemTime::UNIX_EPOCH)
         });
         assert_eq!(
-            outcome.err().map(|error| error.to_string()),
-            Some("SQLite ended the transaction after an earlier error".to_owned())
+            outcome.err().map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(DatabaseRefusal::EndedTransaction))
         );
     }
 }

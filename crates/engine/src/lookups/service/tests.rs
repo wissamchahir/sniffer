@@ -8,13 +8,12 @@ use std::time::{Duration, Instant};
 use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 use crate::connectivity::{Link, Reach};
 use crate::folders::{FolderError, Folders};
-use crate::http::Exchange;
 use crate::lookups::{
     Answers, DnsReply, Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, LookupSystem,
     Lookups, Pending, Question, ResolvedHostname,
 };
 use crate::message::Message;
-use crate::network::Network;
+use crate::network::{Network, ScriptedNetwork};
 use crate::service::{Changes, Clock, FINISH_PATIENCE, Handle, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
 use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages, UnpluggedLookups};
@@ -35,48 +34,47 @@ pub(crate) fn ipv6(text: &str) -> IpAddr {
     IpAddr::V6(text.parse().expect("an address"))
 }
 
-type Shared<T> = Arc<Mutex<T>>;
-
 #[derive(Clone)]
 pub(crate) struct Fake {
     pub(crate) replies: Arc<Mutex<HashMap<String, DnsReply>>>,
     pub(crate) asked: Arc<Mutex<Vec<String>>>,
-    pub(crate) reach: Shared<(Option<Sink<Reach>>, Option<Reach>)>,
-    pub(crate) has_no_watch: bool,
     pub(crate) goes_offline_on: Option<String>,
-    pub(crate) has_early_reconnect: bool,
-    pub(crate) panics_on: Option<String>,
-    pub(crate) pages: ServedPages,
-    pub(crate) has_broken_http: bool,
+    pub(crate) network: ScriptedNetwork,
     pub(crate) shelf_root: Option<PathBuf>,
     pub(crate) shelf_problem: Option<String>,
     pub(crate) clock: Clock,
 }
 
+pub(crate) fn pages(clock: &Clock) -> ServedPages {
+    let pages = ServedPages::default().with_clock(clock.clone());
+    pages.failing_missing("no such page in the fake");
+    pages
+}
+
 impl Default for Fake {
     fn default() -> Self {
-        Self {
-            replies: Arc::default(),
-            asked: Arc::default(),
-            reach: Arc::new(Mutex::new((None, Some(Reach::Internet)))),
-            has_no_watch: false,
-            goes_offline_on: None,
-            has_early_reconnect: false,
-            panics_on: None,
-            pages: ServedPages::default(),
-            has_broken_http: false,
-            shelf_root: None,
-            shelf_problem: None,
-            clock: Clock::default(),
-        }
+        Self::on(Clock::default())
     }
 }
 
 impl Fake {
-    pub(crate) fn waiting_for_windows() -> Self {
+    pub(crate) fn on(clock: Clock) -> Self {
         Self {
-            reach: Arc::new(Mutex::new((None, None))),
-            ..Self::default()
+            replies: Arc::default(),
+            asked: Arc::default(),
+            goes_offline_on: None,
+            network: ScriptedNetwork::serving(pages(&clock)),
+            shelf_root: None,
+            shelf_problem: None,
+            clock,
+        }
+    }
+
+    pub(crate) fn waiting_for_windows() -> Self {
+        let fake = Self::default();
+        Self {
+            network: fake.network.clone().reporting(None),
+            ..fake
         }
     }
 
@@ -94,11 +92,7 @@ impl Fake {
     }
 
     pub(crate) fn set_reach(&self, reach: Reach) {
-        let mut watch = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
-        watch.1 = Some(reach);
-        if let Some(sink) = watch.0.as_ref() {
-            sink.has_delivered(reach);
-        }
+        self.network.set_reach(reach);
     }
 
     pub(crate) fn serve(&self, address: &str, status: u16, body: &[u8]) {
@@ -117,15 +111,16 @@ impl Fake {
             Some(wait) => page.with_retry_after(wait),
             None => page,
         };
-        self.pages.serve(address, page);
+        self.network.pages().serve(address, page);
     }
 
     pub(crate) fn serve_redirecting(&self, address: &str, to: &str) {
-        self.pages.serve(address, Page::redirecting(to));
+        self.network.pages().serve(address, Page::redirecting(to));
     }
 
     pub(crate) fn fetched(&self) -> Vec<String> {
-        self.pages
+        self.network
+            .pages()
             .asked()
             .into_iter()
             .map(|(address, _)| address)
@@ -133,7 +128,7 @@ impl Fake {
     }
 
     pub(crate) fn fetched_at(&self) -> Vec<(String, Instant)> {
-        self.pages.asked_at()
+        self.network.pages().asked_at()
     }
 
     pub(crate) fn asked(&self) -> Vec<String> {
@@ -162,48 +157,6 @@ impl LookupSystem for Fake {
             .cloned()
             .unwrap_or(DnsReply::Failed(HostnameFailure::NoResult));
         reply.has_delivered(answer);
-    }
-}
-
-impl Network for Fake {
-    fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-        if self.has_no_watch {
-            return None;
-        }
-        let mut watch = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(reach) = watch.1 {
-            changes.has_delivered(reach);
-        }
-        watch.0 = Some(changes);
-        Some(Box::new(()))
-    }
-
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-        if self.has_broken_http {
-            return Err("WinHTTP is missing".to_owned());
-        }
-        self.pages.failing_missing("no such page in the fake");
-        if let Some(fragment) = self.panics_on.as_deref() {
-            self.pages.panics_on(fragment);
-        }
-        let fake = self.clone();
-        let offline = self.goes_offline_on.clone();
-        Ok(Box::new(
-            self.pages
-                .clone()
-                .with_clock(self.clock.clone())
-                .on_request(move |address, _headers| {
-                    if offline.as_deref() != Some(address) {
-                        return;
-                    }
-                    fake.set_reach(Reach::Offline);
-                    let is_first_fetch =
-                        !fake.pages.asked().iter().any(|(seen, _)| seen == address);
-                    if fake.has_early_reconnect && is_first_fetch {
-                        fake.set_reach(Reach::Internet);
-                    }
-                }),
-        ))
     }
 }
 
@@ -240,11 +193,13 @@ impl LookupRun {
 pub(crate) fn run(fake: &Fake) -> LookupRun {
     let running = run_with(
         Box::new(fake.clone()),
-        Arc::new(fake.clone()),
+        Arc::new(fake.network.clone()),
         fake.folders(),
         &fake.clock,
     );
-    fake.pages.ring_when_asked(running.changes.doorbell());
+    fake.network
+        .pages()
+        .ring_when_asked(running.changes.doorbell());
     running
 }
 
@@ -380,9 +335,10 @@ fn a_reach_that_changes_nothing_does_not_wake_the_screen() {
 
 #[test]
 fn shows_a_failure_and_looks_up_without_a_connectivity_watch() {
+    let fake = Fake::default();
     let fake = Fake {
-        has_no_watch: true,
-        ..Fake::default()
+        network: fake.network.clone().without_watch(),
+        ..fake
     };
     let running = run(&fake);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
@@ -401,9 +357,10 @@ fn shows_a_failure_and_looks_up_without_a_connectivity_watch() {
 
 #[test]
 fn says_why_when_windows_http_stack_cannot_open() {
+    let fake = Fake::default();
     let fake = Fake {
-        has_broken_http: true,
-        ..Fake::default()
+        network: fake.network.clone().refusing_exchange("WinHTTP is missing"),
+        ..fake
     };
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
@@ -498,7 +455,7 @@ pub(crate) fn organization(answers: &Answers) -> Option<&str> {
 #[test]
 fn joins_its_fetch_thread_before_it_finishes() {
     let fake = Fake::default();
-    fake.pages.serve(IANA, Page::empty(200).slowing());
+    fake.network.pages().serve(IANA, Page::empty(200).slowing());
     let running = run(&fake);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(until(&running.changes, || fake
@@ -508,5 +465,5 @@ fn joins_its_fetch_thread_before_it_finishes() {
     let started = Instant::now();
     assert_eq!(running.handle.finish(), Ok(()));
     assert!(started.elapsed() < FINISH_PATIENCE);
-    assert!(!fake.pages.is_held_elsewhere());
+    assert!(!fake.network.pages().is_held_elsewhere());
 }

@@ -10,7 +10,7 @@ use crate::hiding::RuleBook;
 use crate::hiding::{Approved, Outcome, Rule, RuleId, Step};
 use crate::service::{Moment, Publisher, Service};
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory};
-use crate::storage::notebook::{Change, Edit, ListName, Lists, Loaded, Notes, Settings};
+use crate::storage::notebook::{Change, Edit, ListName, Loaded, Notes, PeerLists, Settings};
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 
 use super::{history, notebook};
@@ -213,7 +213,7 @@ impl StorageService {
                 Err(problem) => {
                     stored.notebook_problem = Some(problem);
                     stored.notes = Notes::default();
-                    stored.lists = Lists::default();
+                    stored.lists = PeerLists::default();
                     stored.rules = RuleBook::default();
                     stored.settings = Settings::default();
                 }

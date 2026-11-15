@@ -95,7 +95,7 @@ impl Shelf {
         }
         let path = self.path(name);
         match File::open(&path) {
-            Ok(file) if file.metadata()?.len() > longest => Err(too_long(longest)),
+            Ok(file) if file.metadata()?.len() > longest => Err(too_long()),
             Ok(_) => Ok(Some(path)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
@@ -181,16 +181,13 @@ fn bounded(reader: impl Read, longest: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.take(limit).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > longest {
-        return Err(too_long(longest));
+        return Err(too_long());
     }
     Ok(bytes)
 }
 
-fn too_long(longest: u64) -> io::Error {
-    io::Error::new(
-        ErrorKind::InvalidData,
-        format!("the file is longer than {longest} bytes"),
-    )
+fn too_long() -> io::Error {
+    io::Error::from(ErrorKind::FileTooLarge)
 }
 
 pub(crate) struct Held {
@@ -412,10 +409,7 @@ mod tests {
     #[test]
     fn names_and_owners_that_differ_only_in_case_are_one_file_and_one_folder() {
         let scratch = Scratch::new();
-        let folders = Folders::under(
-            &scratch.path().join("Roaming"),
-            &scratch.path().join("Local"),
-        );
+        let folders = scratch.folders();
         let upper = Shelf::open(&folders, &name("Lists"));
         save(&upper, &name("GEO.mmdb"), b"first");
         save(&upper, &name("geo.MMDB"), b"second");
@@ -464,7 +458,7 @@ mod tests {
         save(&shelf, &mullvad, b"relays!!!");
         assert_eq!(
             shelf.read(&mullvad, longest).map_err(|error| error.kind()),
-            Err(ErrorKind::InvalidData),
+            Err(ErrorKind::FileTooLarge),
             "a file longer than {longest} bytes is refused"
         );
         let mut counted = Counted {
@@ -473,7 +467,7 @@ mod tests {
         };
         assert_eq!(
             bounded(&mut counted, longest).map_err(|error| error.kind()),
-            Err(ErrorKind::InvalidData)
+            Err(ErrorKind::FileTooLarge)
         );
         assert_eq!(
             counted.bytes_read,
@@ -501,11 +495,8 @@ mod tests {
         assert_eq!(
             shelf
                 .found(&cities, 5)
-                .map_err(|error| (error.kind(), error.to_string())),
-            Err((
-                ErrorKind::InvalidData,
-                "the file is longer than 5 bytes".to_owned()
-            ))
+                .map_err(|error| (error.kind(), error.get_ref().is_some())),
+            Err((ErrorKind::FileTooLarge, false))
         );
     }
 

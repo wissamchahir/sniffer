@@ -1,11 +1,12 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
-use crate::adapter::{Adapter, AdapterId, Choice, InterfaceAddress};
-use crate::block::AddressBlock;
+use crate::adapter::{Adapter, AdapterId, Choice};
 use crate::capture::CaptureEvent;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::npcap::Npcap;
+use crate::test_support::WI_FI_DESCRIPTION;
+pub(crate) use crate::test_support::adapter;
 
 use super::discovery::Listing;
 use super::{Capturing, RunNumber};
@@ -21,34 +22,22 @@ pub(crate) fn npcap() -> Npcap {
     crate::test_support::standard()
 }
 
-pub(crate) fn adapter(name: &str, description: &str, address: [u8; 4]) -> Adapter {
-    let address = Ipv4Addr::from(address);
-    Adapter {
-        name: name.to_owned(),
-        description: description.to_owned(),
-        addresses: vec![InterfaceAddress {
-            address,
-            network: AddressBlock::new(address, 24).expect("a block"),
-        }],
-    }
-}
-
 pub(crate) fn computer_adapters(
     wifi: [u8; 4],
     hotspot: [u8; 4],
     other_hotspot: [u8; 4],
 ) -> Vec<Adapter> {
     vec![
-        adapter(WIFI, "Intel(R) Wi-Fi 6 AX201 160MHz", wifi),
+        adapter(WIFI, WI_FI_DESCRIPTION, wifi.into()),
         adapter(
             HOTSPOT,
             "Microsoft Wi-Fi Direct Virtual Adapter #2",
-            hotspot,
+            hotspot.into(),
         ),
         adapter(
             OTHER_HOTSPOT,
             "Microsoft Wi-Fi Direct Virtual Adapter",
-            other_hotspot,
+            other_hotspot.into(),
         ),
     ]
 }

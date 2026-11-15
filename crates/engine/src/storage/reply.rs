@@ -1,8 +1,7 @@
 use std::sync::mpsc::{self, Receiver};
 
-use crate::database::DatabaseError;
+use crate::database::{DatabaseError, DatabaseFailure};
 use crate::folders::FolderError;
-use crate::message::Message;
 use crate::service::{Handle, Sink};
 
 use super::files::{FileFailure, Unopened};
@@ -22,11 +21,11 @@ pub enum Problem {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProblemFailure {
-    Database(Message),
+    Database(DatabaseFailure),
     Unreadable,
     File(FileFailure),
     Foreign(String),
-    Refused(Message),
+    Refused(DatabaseFailure),
 }
 
 impl From<Unopened> for Problem {
@@ -38,7 +37,7 @@ impl From<Unopened> for Problem {
                 Self::Failed(ProblemFailure::Unreadable)
             }
             Unopened::Database(error) => {
-                Self::Failed(ProblemFailure::Database(Message::new(error.to_string())))
+                Self::Failed(ProblemFailure::Database(error.failure().clone()))
             }
             Unopened::File(error) => Self::Failed(ProblemFailure::File(error)),
             Unopened::Foreign(name) => Self::Failed(ProblemFailure::Foreign(name)),

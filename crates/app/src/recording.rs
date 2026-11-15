@@ -7,18 +7,19 @@ use std::io::{self, Write};
 use self::analyse::analyse;
 use self::record::record;
 use crate::command::{CommandFailure, Subcommand, positional};
+use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "record",
-        usage: "sniffer record FILE [--adapter ID] [--for N]",
-        summary: "Captures as watch does and saves each packet's time, direction, addresses, ports and size to a new FILE, with each line you type as a note",
+        usage: wording::RECORD_USAGE,
+        summary: wording::RECORD_SUMMARY,
         run: record,
     },
     Subcommand {
         name: "analyse",
-        usage: "sniffer analyse FILE [--save NEW]",
-        summary: "Prints the report of a recording, with the session numbers, and saves those numbers alone to a new file",
+        usage: wording::ANALYSE_USAGE,
+        summary: wording::ANALYSE_SUMMARY,
         run: analyse,
     },
 ];
@@ -40,43 +41,34 @@ fn first_path<'file>(
 
 #[cfg(test)]
 use std::path::PathBuf;
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(test)]
 use sniffer_engine::recording::{Entry, entries};
 
 #[cfg(test)]
-static FILES: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-pub(crate) struct Recording(PathBuf);
+pub(crate) struct Recording {
+    pub(crate) file: PathBuf,
+    _scratch: sniffer_engine::test_support::Scratch,
+}
 
 #[cfg(test)]
 impl Recording {
     pub(crate) fn new() -> Self {
-        Self(std::env::temp_dir().join(format!(
-            "sniffer-record-{}-{}.recording",
-            std::process::id(),
-            FILES.fetch_add(1, Ordering::Relaxed)
-        )))
+        let scratch = sniffer_engine::test_support::Scratch::new();
+        Self {
+            file: scratch.path().join("test.recording"),
+            _scratch: scratch,
+        }
     }
 
     pub(crate) fn path(&self) -> &str {
-        self.0.to_str().expect("a path in text")
+        self.file.to_str().expect("a path in text")
     }
 
     pub(crate) fn entries(&self) -> Vec<Entry> {
-        let text = std::fs::read(&self.0).expect("the recording");
+        let text = std::fs::read(&self.file).expect("the recording");
         entries(text.as_slice())
             .collect::<Result<_, _>>()
             .expect("whole entries")
-    }
-}
-
-#[cfg(test)]
-impl Drop for Recording {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
     }
 }

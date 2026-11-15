@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::catalogue::{CATALOGUE, CatalogueEntry};
-use super::failure::Failure;
+use super::failure::{Failure, FailureKind};
 use super::upkeep::{Memory, Retry, Stamp};
 use crate::cache::{Durability, FileName, Held, Shelf};
 use crate::http::{EntityTag, LastModified, Validators};
@@ -11,7 +11,7 @@ use crate::message::Message;
 
 pub(crate) const NAME: &str = "ledger.tsv";
 pub(crate) const LOCK: &str = "ledger.lock";
-const VERSION: &str = "ledger 2";
+const VERSION: &str = "ledger 3";
 const TOLD: &str = "told";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,9 +131,7 @@ pub(crate) fn encode<'memory>(
     let mut ledger = String::from(VERSION);
     ledger.push('\n');
     for (key, memory) in memories {
-        let error = memory
-            .error()
-            .map(|error| error.recorded().replace(['\t', '\r', '\n'], " "));
+        let error = memory.error().map(|error| error.kind().word());
         let retry = memory.retry().and_then(|retry| {
             let not_before = seconds(Some(retry.not_before()));
             (!not_before.is_empty()).then(|| {
@@ -174,9 +172,10 @@ pub(crate) fn encode<'memory>(
 fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, UnreadLedger> {
     let ledger = String::from_utf8_lossy(ledger);
     match version(&ledger)? {
-        Some(1 | 2) => Ok(memories(ledger.lines().skip(1), true)),
+        Some(3) => Ok(memories(ledger.lines().skip(1), true, FailureKind::of)),
+        Some(1 | 2) => Ok(memories(ledger.lines().skip(1), true, unknown)),
         Some(version) => Err(UnreadLedger::UnknownVersion(version)),
-        None => Ok(memories(ledger.lines(), false)),
+        None => Ok(memories(ledger.lines(), false, unknown)),
     }
 }
 
@@ -201,14 +200,21 @@ fn version(ledger: &str) -> Result<Option<u64>, UnreadLedger> {
         .map_err(|_| UnreadLedger::NoVersion)
 }
 
+fn unknown(_: &str) -> FailureKind {
+    FailureKind::Unknown
+}
+
 fn memories<'ledger>(
     lines: impl Iterator<Item = &'ledger str>,
     is_escaped: bool,
+    kind: fn(&str) -> FailureKind,
 ) -> Vec<(String, Memory)> {
-    lines.filter_map(|line| memory(line, is_escaped)).collect()
+    lines
+        .filter_map(|line| memory(line, is_escaped, kind))
+        .collect()
 }
 
-fn memory(line: &str, is_escaped: bool) -> Option<(String, Memory)> {
+fn memory(line: &str, is_escaped: bool, kind: fn(&str) -> FailureKind) -> Option<(String, Memory)> {
     let mut fields = line.split('\t');
     let key = fields.next()?;
     if key.is_empty() {
@@ -221,8 +227,8 @@ fn memory(line: &str, is_escaped: bool) -> Option<(String, Memory)> {
     let not_before = fields.next().and_then(time);
     let error = fields
         .next()
-        .and_then(raw)
-        .map(|error| Failure::Stored(Message::new(error)));
+        .filter(|field| !field.is_empty())
+        .map(|field| Failure::Recorded(kind(field)));
     let stamp = fields
         .next()
         .and_then(|field| text(field, is_escaped))
@@ -292,10 +298,6 @@ fn unescape(field: &str) -> String {
     plain
 }
 
-fn raw(field: &str) -> Option<String> {
-    (!field.is_empty()).then(|| field.to_owned())
-}
-
 fn text(field: &str, is_escaped: bool) -> Option<String> {
     (!field.is_empty()).then(|| {
         if is_escaped {
@@ -308,10 +310,7 @@ fn text(field: &str, is_escaped: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::env;
     use std::fs;
-    use std::path::PathBuf;
-    use std::process;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use proptest::prelude::*;
@@ -319,13 +318,12 @@ mod tests {
 
     use super::{Ledger, LedgerProblem, UnreadLedger, decode, encode, escape, longest};
     use crate::cache::{FileName, Shelf};
-    use crate::folders::Folders;
-    use crate::http::{EntityTag, LastModified, Validators};
-    use crate::lists::Failure;
+    use crate::http::{EntityTag, FetchError, LastModified, Validators};
     use crate::lists::month::Month;
     use crate::lists::upkeep::{Memory, Retry, Stamp};
-    use crate::message::Message;
+    use crate::lists::{Failure, FailureKind};
     use crate::test_support::NOW;
+    use crate::test_support::Scratch;
 
     fn fixed(cases: u32) -> ProptestConfig {
         ProptestConfig {
@@ -334,16 +332,6 @@ mod tests {
             failure_persistence: None,
             ..ProptestConfig::default()
         }
-    }
-
-    fn a_plain_text() -> impl Strategy<Value = String> {
-        prop::collection::vec(
-            any::<char>().prop_filter("no line break or tab", |character| {
-                !matches!(character, '\t' | '\r' | '\n')
-            }),
-            1..12,
-        )
-        .prop_map(|characters| characters.into_iter().collect())
     }
 
     fn a_field_value() -> impl Strategy<Value = String> {
@@ -379,7 +367,7 @@ mod tests {
             any::<u32>(),
             a_field_value(),
             a_field_value(),
-            a_plain_text(),
+            prop::sample::select(FailureKind::ALL.as_slice()),
             a_stamp(),
         )
             .prop_map(
@@ -410,7 +398,7 @@ mod tests {
                                 is_told,
                             )
                         }),
-                        Some(Failure::Stored(Message::new(error))),
+                        Some(Failure::Recorded(error)),
                         stamp,
                     )
                 },
@@ -429,18 +417,18 @@ mod tests {
                 Some("Fri, 06 Nov 2026 11:05:08 GMT".to_owned()),
             ),
             Some(Retry::new(at(NOW + 60), 1, true)),
-            Some(Failure::Stored(Message::new("Mullvad answered 503"))),
+            Some(Failure::Recorded(FailureKind::Status)),
             Some(Stamp::Day("20261107".to_owned())),
         )
     }
 
-    fn scratch(test: &str) -> (PathBuf, Shelf) {
-        let root = env::temp_dir().join(format!("sniffer-ledger-{test}-{}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("a scratch folder");
-        let folders = Folders::under(&root, &root);
-        let shelf = Shelf::open(&folders, &FileName::new("lists").expect("a shelf name"));
-        (root, shelf)
+    fn scratch() -> (Scratch, Shelf) {
+        let scratch = Scratch::new();
+        let shelf = Shelf::open(
+            &scratch.folders(),
+            &FileName::new("lists").expect("a shelf name"),
+        );
+        (scratch, shelf)
     }
 
     #[test]
@@ -454,8 +442,52 @@ mod tests {
     }
 
     #[test]
+    fn saves_a_failures_kind_and_not_its_sentence() {
+        let memory = Memory::new(
+            None,
+            Validators::default(),
+            None,
+            Some(Failure::Fetch(FetchError::Status {
+                code: 503,
+                wait: None,
+            })),
+            None,
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&encode([("mullvad", &memory)])),
+            "ledger 3\nmullvad\t\t\t\t\t\tstatus\t\t\n"
+        );
+    }
+
+    #[test]
+    fn reads_an_old_ledgers_sentence_as_an_unknown_failure_it_retries() {
+        let ledger =
+            b"ledger 2\nmullvad\t1794052800\t\t\t2\t1794052860\tthe server answered 503\t\ttold\n";
+        let [(key, memory)] =
+            <[(String, Memory); 1]>::try_from(decode(ledger).expect("an old ledger"))
+                .expect("one list");
+        assert_eq!(key, "mullvad");
+        assert_eq!(
+            memory.error(),
+            Some(&Failure::Recorded(FailureKind::Unknown))
+        );
+        assert_eq!(memory.retry(), Some(Retry::new(at(NOW + 60), 2, true)));
+    }
+
+    #[test]
+    fn reads_a_kind_it_does_not_know_as_an_unknown_failure() {
+        let ledger = b"ledger 3\nmullvad\t\t\t\t\t\tsolar-flare\t\t\n";
+        let [(_, memory)] =
+            <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
+        assert_eq!(
+            memory.error(),
+            Some(&Failure::Recorded(FailureKind::Unknown))
+        );
+    }
+
+    #[test]
     fn writes_a_version_line_first() {
-        assert!(encode([("mullvad", &remembered())]).starts_with(b"ledger 2\n"));
+        assert!(encode([("mullvad", &remembered())]).starts_with(b"ledger 3\n"));
     }
 
     #[test]
@@ -507,7 +539,7 @@ mod tests {
         );
         assert_eq!(
             memory.error(),
-            Some(&Failure::Stored(Message::new("an error")))
+            Some(&Failure::Recorded(FailureKind::Unknown))
         );
         assert_eq!(
             memory.stamp().cloned(),
@@ -517,9 +549,9 @@ mod tests {
 
     #[test]
     fn refuses_a_ledger_from_a_newer_sniffer() {
-        let reason = decode(b"ledger 3\nmullvad\t1794052800\t\t\t\t\t\t\n")
+        let reason = decode(b"ledger 4\nmullvad\t1794052800\t\t\t\t\t\t\n")
             .expect_err("a newer version is refused");
-        assert_eq!(reason, UnreadLedger::UnknownVersion(3));
+        assert_eq!(reason, UnreadLedger::UnknownVersion(4));
     }
 
     #[test]
@@ -531,7 +563,7 @@ mod tests {
                 Some("Fri,\t06 Nov 2026".to_owned()),
             ),
             Some(Retry::new(at(NOW + 60), 1, false)),
-            Some(Failure::Stored(Message::new("line one\r\nline\ttwo"))),
+            Some(Failure::Recorded(FailureKind::Unfinished)),
             Some(Stamp::Day("20261107".to_owned())),
         );
         let [(key, decoded)] = <[(String, Memory); 1]>::try_from(
@@ -541,10 +573,7 @@ mod tests {
         assert_eq!(key, "aws");
         assert_eq!(decoded.validators(), memory.validators());
         assert_eq!(decoded.stamp(), memory.stamp());
-        assert_eq!(
-            decoded.error(),
-            Some(&Failure::Stored(Message::new("line one  line two")))
-        );
+        assert_eq!(decoded.error(), memory.error());
     }
 
     #[test]
@@ -616,7 +645,7 @@ mod tests {
 
     #[test]
     fn reads_the_ledger_of_a_second_sniffer_but_refuses_to_write_it() {
-        let (root, shelf) = scratch("held");
+        let (_scratch, shelf) = scratch();
         let mut first = Ledger::new();
         let mut second = Ledger::new();
         first.load(&shelf).expect("the first reads");
@@ -644,26 +673,19 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["nordvpn"]
         );
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn says_when_it_cannot_hold_the_ledger() {
-        let (root, shelf) = scratch("unholdable");
-        fs::create_dir_all(
-            root.join("Sniffer")
-                .join("Cache")
-                .join("lists")
-                .join("ledger.lock"),
-        )
-        .expect("a folder where the lock belongs");
+        let (scratch, shelf) = scratch();
+        fs::create_dir_all(scratch.shelf_folder("lists").join("ledger.lock"))
+            .expect("a folder where the lock belongs");
         let mut ledger = Ledger::new();
         ledger.load(&shelf).expect("the ledger reads");
         let refusal = ledger
             .save(&shelf, &[("mullvad", remembered())])
             .expect_err("the save is refused");
         assert!(matches!(refusal, LedgerProblem::Save(_)), "{refusal:?}");
-        let _ = fs::remove_dir_all(&root);
     }
 
     proptest! {

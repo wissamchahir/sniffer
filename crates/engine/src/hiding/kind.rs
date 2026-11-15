@@ -1,5 +1,3 @@
-use std::fmt;
-
 use super::Target;
 use crate::StaticText;
 use crate::block::AddressBlock;
@@ -20,9 +18,7 @@ struct RuleKindEntry {
     kind: RuleKind,
     name: StaticText<'static>,
     option: StaticText<'static>,
-    expects: fn() -> String,
     parse: fn(&str) -> Option<Target>,
-    show: fn(&str) -> String,
 }
 
 const RULE_KINDS: [RuleKindEntry; 5] = [
@@ -30,23 +26,18 @@ const RULE_KINDS: [RuleKindEntry; 5] = [
         kind: RuleKind::Address,
         name: "address",
         option: "--hide-address",
-        expects: || "an IP address".to_owned(),
         parse: |text| text.parse().ok().map(Target::Address),
-        show: |pattern| format!("address {pattern}"),
     },
     RuleKindEntry {
         kind: RuleKind::Block,
         name: "block",
         option: "--hide-block",
-        expects: || "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
         parse: |text| AddressBlock::try_from(text).ok().map(Target::Block),
-        show: |pattern| format!("block {pattern}"),
     },
     RuleKindEntry {
         kind: RuleKind::Network,
         name: "network",
         option: "--hide-network",
-        expects: || "an AS number like AS46555".to_owned(),
         parse: |text| {
             text.strip_prefix(AS_PREFIX)
                 .or_else(|| text.strip_prefix(AS_PREFIX_LOWERCASE))
@@ -56,37 +47,18 @@ const RULE_KINDS: [RuleKindEntry; 5] = [
                 .map(AsNumber)
                 .map(Target::Network)
         },
-        show: |pattern| format!("network {pattern}"),
     },
     RuleKindEntry {
         kind: RuleKind::Organization,
         name: "organization",
         option: "--hide-organization",
-        expects: || "an organization's name".to_owned(),
         parse: |text| (!text.trim().is_empty()).then(|| Target::Organization(text.to_owned())),
-        show: |pattern| format!("organization {pattern}"),
     },
     RuleKindEntry {
         kind: RuleKind::Type,
         name: "type",
         option: "--hide-type",
-        expects: || {
-            format!(
-                "one of {}",
-                IpType::ALL
-                    .iter()
-                    .map(|ip_type| ip_type.key())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        },
         parse: |text| IpType::of(text).map(Target::Type),
-        show: |pattern| {
-            format!(
-                "type {}",
-                IpType::of(pattern).unwrap_or(IpType::Unknown).name()
-            )
-        },
     },
 ];
 
@@ -126,11 +98,6 @@ impl RuleKind {
     #[must_use]
     pub fn of_option(option: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.option() == option)
-    }
-
-    #[must_use]
-    pub fn expects(self) -> String {
-        (self.entry().expects)()
     }
 }
 
@@ -177,12 +144,6 @@ impl Target {
     }
 }
 
-impl fmt::Display for Target {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&(self.kind().entry().show)(&self.pattern()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -225,10 +186,6 @@ mod tests {
         for ip_type in IpType::ALL {
             let target = Target::Type(ip_type);
             assert_eq!(target.entry(), format!("type:{}", ip_type.key()));
-            assert_eq!(
-                Target::parse(RuleKind::Type, ip_type.name()),
-                Some(target.clone())
-            );
             assert_eq!(Target::parse(RuleKind::Type, ip_type.key()), Some(target));
         }
         assert_eq!(
@@ -238,14 +195,8 @@ mod tests {
             "network:AS46555"
         );
         assert_eq!(
-            Target::from_entry("network:AS46555")
-                .expect("a confirmation reads")
-                .to_string(),
-            "network AS46555"
-        );
-        assert_eq!(
-            Target::Type(IpType::GameServer).to_string(),
-            "type Game server"
+            Target::from_entry("network:AS46555"),
+            Some(Target::Network(AsNumber(46_555)))
         );
     }
 

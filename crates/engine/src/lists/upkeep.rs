@@ -315,6 +315,7 @@ fn later(now: SystemTime, delay: Duration) -> SystemTime {
 
 #[cfg(test)]
 mod tests {
+    use crate::http::Unreached;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use proptest::prelude::*;
@@ -328,7 +329,7 @@ mod tests {
     use crate::lists::catalogue::{
         Bytes, CATALOGUE, CatalogueEntry, Every, Expected, Freshness, ListKind, ListSource, Remote,
     };
-    use crate::lists::failure::Failure;
+    use crate::lists::failure::{Failure, FailureKind};
     use crate::lists::month::Month;
     use crate::message::Message;
     use crate::retry as retry_policy;
@@ -445,7 +446,7 @@ mod tests {
     fn a_success_confirms_the_list_and_clears_its_wait_and_error() {
         let mut memory = Memory::default()
             .with_retry(waiting(NOW + 60))
-            .with_error(Failure::Stored(Message::new("the server answered 503")));
+            .with_error(Failure::Recorded(FailureKind::Status));
         memory.succeeded(at(NOW));
         assert_eq!(memory.confirmed, Some(at(NOW)));
         assert_eq!(memory.retry, None);
@@ -455,13 +456,15 @@ mod tests {
     #[test]
     fn a_failure_backs_off_and_keeps_the_wait_the_server_asked_for() {
         let mut memory = Memory::default();
-        let unreachable = Failure::Fetch(FetchError::Unreachable(Message::new("0x80072EE7")));
+        let unreachable = Failure::Fetch(FetchError::Unreachable(Unreached::Said(Message::new(
+            "0x80072EE7",
+        ))));
         memory.failed(&unreachable, Every::Days(1), at(NOW));
         assert_eq!(memory.retry, Some(waiting(NOW + 60)));
         assert_eq!(
             memory.error.as_ref(),
-            Some(&Failure::Fetch(FetchError::Unreachable(Message::new(
-                "0x80072EE7"
+            Some(&Failure::Fetch(FetchError::Unreachable(Unreached::Said(
+                Message::new("0x80072EE7")
             ))))
         );
         memory.failed(&unreachable, Every::Days(1), at(NOW + 60));

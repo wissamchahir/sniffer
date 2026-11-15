@@ -2,63 +2,6 @@ use std::time::{Duration, SystemTime};
 
 use crate::time::{Date, SECONDS_PER_DAY, date_of_days};
 
-pub const UNKNOWN: &str = "Unknown";
-
-const UNITS: [(u64, &str); 4] = [
-    (SECONDS_PER_DAY.unsigned_abs(), "day"),
-    (60 * 60, "hour"),
-    (60, "minute"),
-    (1, "second"),
-];
-
-pub trait Counted {
-    fn number(self) -> u64;
-}
-
-impl Counted for u64 {
-    fn number(self) -> u64 {
-        self
-    }
-}
-
-impl Counted for u32 {
-    fn number(self) -> u64 {
-        u64::from(self)
-    }
-}
-
-impl Counted for usize {
-    fn number(self) -> u64 {
-        u64::try_from(self).unwrap_or(u64::MAX)
-    }
-}
-
-#[must_use]
-pub fn counted(count: impl Counted, singular: &str, plural: &str) -> String {
-    let count = count.number();
-    let unit = if count == 1 { singular } else { plural };
-    format!("{count} {unit}")
-}
-
-#[must_use]
-pub fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
-    let count = count.number();
-    let unit = if count == 1 { singular } else { plural };
-    format!("{} {unit}", grouped(count))
-}
-
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
-    for (position, digit) in digits.chars().enumerate() {
-        if position > 0 && (digits.len() - position).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
-}
-
 #[must_use]
 pub fn size(bytes: u64) -> String {
     match bytes {
@@ -84,38 +27,6 @@ pub fn shown(text: &str) -> String {
         }
     }
     line
-}
-
-#[must_use]
-pub fn ago(now: SystemTime, then: SystemTime) -> String {
-    format!("{} ago", span(now.duration_since(then).unwrap_or_default()))
-}
-
-#[must_use]
-pub fn duration(duration: Duration) -> String {
-    let mut seconds = duration.as_secs();
-    let mut parts = Vec::new();
-    for (size, unit) in UNITS {
-        if parts.len() == 2 {
-            break;
-        }
-        let count = seconds / size;
-        if count > 0 || (size == 1 && parts.is_empty()) {
-            parts.push(counted(count, unit, &format!("{unit}s")));
-            seconds %= size;
-        }
-    }
-    parts.join(" ")
-}
-
-fn span(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    let (size, unit) = UNITS
-        .iter()
-        .find(|(size, _)| seconds >= *size)
-        .copied()
-        .unwrap_or((1, "second"));
-    counted(seconds / size, unit, &format!("{unit}s"))
 }
 
 #[must_use]
@@ -177,51 +88,7 @@ fn date_time(time: SystemTime) -> (Date, u64, u64, u64) {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{ago, counted, counted_grouped, date, duration, rfc3339, shown, size, utc};
-
-    const NOW: SystemTime = SystemTime::UNIX_EPOCH;
-
-    #[test]
-    fn writes_a_duration_in_its_two_largest_units() {
-        let at = |seconds| duration(Duration::from_secs(seconds));
-        assert_eq!(at(0), "0 seconds");
-        assert_eq!(at(1), "1 second");
-        assert_eq!(at(59), "59 seconds");
-        assert_eq!(at(60), "1 minute");
-        assert_eq!(at(61), "1 minute 1 second");
-        assert_eq!(at(90), "1 minute 30 seconds");
-        assert_eq!(at(3_600), "1 hour");
-        assert_eq!(at(3_661), "1 hour 1 minute");
-        assert_eq!(at(90_061), "1 day 1 hour");
-    }
-
-    #[test]
-    fn words_a_count_in_its_singular_or_plural() {
-        assert_eq!(counted(0_u64, "packet", "packets"), "0 packets");
-        assert_eq!(counted(1_u64, "packet", "packets"), "1 packet");
-        assert_eq!(counted(2_u64, "packet", "packets"), "2 packets");
-        assert_eq!(counted(1_usize, "record", "records"), "1 record");
-        assert_eq!(counted(4_usize, "record", "records"), "4 records");
-    }
-
-    #[test]
-    fn groups_a_large_count_into_thousands() {
-        assert_eq!(counted_grouped(0_u64, "packet", "packets"), "0 packets");
-        assert_eq!(counted_grouped(1_u64, "packet", "packets"), "1 packet");
-        assert_eq!(counted_grouped(999_u64, "packet", "packets"), "999 packets");
-        assert_eq!(
-            counted_grouped(1_000_u64, "packet", "packets"),
-            "1,000 packets"
-        );
-        assert_eq!(
-            counted_grouped(1_204_u64, "packet", "packets"),
-            "1,204 packets"
-        );
-        assert_eq!(
-            counted_grouped(1_234_567_u64, "packet", "packets"),
-            "1,234,567 packets"
-        );
-    }
+    use super::{date, rfc3339, shown, size, utc};
 
     #[test]
     fn writes_a_size_in_whole_bytes_or_one_decimal_of_a_larger_unit() {
@@ -234,22 +101,6 @@ mod tests {
         assert_eq!(size(26_583_120), "26.5 MB");
         assert_eq!(size(1_000_000_000), "1.0 GB");
         assert_eq!(size(4_512_000_000), "4.5 GB");
-    }
-
-    #[test]
-    fn writes_an_age_in_whole_units() {
-        let at = |seconds| ago(NOW + Duration::from_secs(seconds), NOW);
-        assert_eq!(at(0), "0 seconds ago");
-        assert_eq!(at(1), "1 second ago");
-        assert_eq!(at(61), "1 minute ago");
-        assert_eq!(at(3_600), "1 hour ago");
-        assert_eq!(at(7_200), "2 hours ago");
-        assert_eq!(at(259_200), "3 days ago");
-        assert_eq!(
-            ago(NOW, NOW + Duration::from_secs(2)),
-            "0 seconds ago",
-            "a packet stamped after the clock still has an age"
-        );
     }
 
     #[test]

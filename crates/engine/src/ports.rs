@@ -1,7 +1,3 @@
-use std::fmt;
-
-use crate::text;
-
 pub const BETWEEN_LIMIT: usize = 8;
 
 const NO_PORTS: [u16; BETWEEN_LIMIT] = [0; BETWEEN_LIMIT];
@@ -132,38 +128,22 @@ impl PortTrail {
     }
 }
 
-impl fmt::Display for PortTrail {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let between = if self.between.count() == 0 {
-            "none".to_owned()
-        } else {
-            self.between
-                .ports()
-                .map(|port| port.to_string())
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        let more = if self.has_more {
-            ", and more".to_owned()
-        } else {
-            String::new()
-        };
-        write!(
-            formatter,
-            "first {}, last {}, between {between}{more}, {}",
-            self.first,
-            self.last,
-            text::counted(self.changes, "change", "changes")
-        )
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
     use super::{BETWEEN_LIMIT, PortTrail};
+
+    pub(crate) fn trail_parts(trail: &PortTrail) -> (u16, u16, Vec<u16>, bool, u32) {
+        (
+            trail.first,
+            trail.last,
+            trail.between.ports().collect(),
+            trail.has_more,
+            trail.changes,
+        )
+    }
 
     fn fixed(cases: u32) -> ProptestConfig {
         ProptestConfig {
@@ -189,10 +169,7 @@ mod tests {
             (50_000, 50_000, 0, false)
         );
         assert_eq!(trail.changes, 0);
-        assert_eq!(
-            trail.to_string(),
-            "first 50000, last 50000, between none, 0 changes"
-        );
+        assert_eq!(trail_parts(&trail), (50000, 50000, vec![], false, 0));
     }
 
     #[test]
@@ -203,10 +180,7 @@ mod tests {
         assert_eq!((trail.first, trail.last, trail.changes), (3074, 3074, 2));
         let between: Vec<u16> = trail.between.ports().collect();
         assert_eq!(between, [3075]);
-        assert_eq!(
-            trail.to_string(),
-            "first 3074, last 3074, between 3075, 2 changes"
-        );
+        assert_eq!(trail_parts(&trail), (3074, 3074, vec![3075], false, 2));
     }
 
     #[test]
@@ -216,8 +190,8 @@ mod tests {
             trail.add(port);
         }
         assert_eq!(
-            trail.to_string(),
-            "first 3074, last 61234, between 50000 50001, 3 changes"
+            trail_parts(&trail),
+            (3074, 61234, vec![50000, 50001], false, 3)
         );
         assert_eq!(trail.changes, 3);
         assert_eq!(trail.between.count(), 2);
@@ -234,8 +208,8 @@ mod tests {
         assert_eq!((trail.first, trail.last), (1, 12));
         assert_eq!((trail.has_more, trail.changes), (true, 11));
         assert_eq!(
-            trail.to_string(),
-            "first 1, last 12, between 2 3 4 5 6 7 8 9, and more, 11 changes"
+            trail_parts(&trail),
+            (1, 12, vec![2, 3, 4, 5, 6, 7, 8, 9], true, 11)
         );
     }
 
@@ -286,8 +260,8 @@ mod tests {
             "the side used ports 1 to 11: first 1, last 10, eight between, so it used more"
         );
         assert_eq!(
-            trail.to_string(),
-            "first 1, last 10, between 2 3 4 5 6 7 8 9, and more, 109 changes"
+            trail_parts(&trail),
+            (1, 10, vec![2, 3, 4, 5, 6, 7, 8, 9], true, 109)
         );
     }
 

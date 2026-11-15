@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::fixtures::{
-    Computer, Hashing, MULLVAD, PATIENCE, Refresher, TAG, shelf_files, tried, unsubscribed,
+    Computer, MULLVAD, PATIENCE, Refresher, TAG, shelf_files, tried, unsubscribed,
 };
 use crate::connectivity::Reach;
 use crate::http::{EntityTag, FetchError, Header, HttpsAddress, Validators};
@@ -11,7 +11,8 @@ use crate::lists::ip_types::Classification;
 use crate::lists::ledger;
 use crate::lists::upkeep::Memory;
 use crate::lists::{
-    Age, Command as ListsCommand, Failure, Lists, ListsProblem, ParseError, Trial, TrialAnswer,
+    Age, Command as ListsCommand, Failure, KnownDigests, Lists, ListsProblem, ParseError, Trial,
+    TrialAnswer,
 };
 use crate::lookups::AnswerSet;
 use crate::message::Message;
@@ -87,7 +88,7 @@ fn says_when_a_download_thread_will_not_start() {
 #[test]
 fn says_when_the_pc_cannot_hash_a_download() {
     let computer = Computer {
-        hashing: Hashing::Refuses,
+        hashing: KnownDigests::refusing(),
         ..Computer::new()
     };
     let refresher = Refresher::start(&computer, unsubscribed(), None);
@@ -261,8 +262,8 @@ fn keeps_the_old_list_until_the_ledger_names_the_new_one() {
     let ledger = computer.shelf().join("ledger.tsv");
     fs::remove_file(&ledger).expect("the ledger is taken");
     fs::create_dir(&ledger).expect("the ledger cannot be written");
-    assert!(computer.has_rung(Reach::Offline));
-    assert!(computer.has_rung(Reach::Internet));
+    assert!(refresher.network.has_delivered(Reach::Offline));
+    assert!(refresher.network.has_delivered(Reach::Internet));
     assert!(settle(&refresher.changes, &refresher.handle, |lists| {
         lists
             .problem()
@@ -489,8 +490,8 @@ fn asks_again_when_the_network_returns_after_a_zero_retry_after() {
             })
     }));
     let asked = computer.asked().len();
-    assert!(computer.has_rung(Reach::Offline));
-    assert!(computer.has_rung(Reach::Internet));
+    assert!(refresher.network.has_delivered(Reach::Offline));
+    assert!(refresher.network.has_delivered(Reach::Internet));
     assert!(
         until(&refresher.changes, || {
             computer.asked()[asked..]
@@ -595,7 +596,7 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
             "the download is refused",
             true,
             Computer {
-                hashing: Hashing::Refuses,
+                hashing: KnownDigests::refusing(),
                 ..good.clone()
             },
         ),
@@ -653,8 +654,12 @@ fn has_asked(refresher: &Refresher, computer: &Computer, fragment: &str) -> bool
 }
 
 fn finishes_and_joins(refresher: Refresher, computer: &Computer) {
+    let Refresher {
+        handle, network, ..
+    } = refresher;
+    drop(network);
     let started = Instant::now();
-    assert_eq!(refresher.handle.finish(), Ok(()));
+    assert_eq!(handle.finish(), Ok(()));
     assert!(started.elapsed() < FINISH_PATIENCE);
     assert!(!computer.pages.is_held_elsewhere());
 }

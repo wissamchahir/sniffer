@@ -20,10 +20,10 @@ use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, Approved, Target};
 use crate::http::{
-    EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter,
+    EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter, Unreached,
 };
 use crate::line::Pinger;
-use crate::lists::ListsSystem;
+use crate::lists::{KnownDigests, ListsSystem};
 use crate::location::Locations;
 use crate::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
 use crate::message::Message;
@@ -39,6 +39,7 @@ mod wait;
 
 pub use crate::connectivity::Reach;
 pub use crate::sizes::Sizes;
+pub use crate::sniffer::waiting_for;
 pub use wait::{PATIENCE, has_rung, has_rung_already, settle, until};
 pub const SECONDS_PER_DAY: i64 = crate::time::SECONDS_PER_DAY;
 
@@ -204,9 +205,8 @@ pub struct TestEngine {
     clock: ManualClock,
 }
 
-impl TestEngine {
-    #[must_use]
-    pub fn new(lists: Arc<dyn ListsSystem>) -> Self {
+impl Default for TestEngine {
+    fn default() -> Self {
         Self {
             capture: Box::new(TestCapture::opened()),
             folders: Err(FolderError::Windows(Message::new(
@@ -214,14 +214,16 @@ impl TestEngine {
             ))),
             network: Arc::new(UnpluggedNetwork),
             lookups: Box::new(UnpluggedLookups),
-            lists,
+            lists: Arc::new(KnownDigests::default()),
             line: Box::new(SteadyPinger),
             neighbours: Box::new(NoNeighbours),
             session: None,
             clock: ManualClock::default(),
         }
     }
+}
 
+impl TestEngine {
     #[must_use]
     pub fn on(mut self, clock: &ManualClock) -> Self {
         self.clock = clock.clone();
@@ -259,6 +261,12 @@ impl TestEngine {
     }
 
     #[must_use]
+    pub fn hashing(mut self, lists: impl ListsSystem + 'static) -> Self {
+        self.lists = Arc::new(lists);
+        self
+    }
+
+    #[must_use]
     pub fn pinging(mut self, line: impl Pinger + 'static) -> Self {
         self.line = Box::new(line);
         self
@@ -279,20 +287,23 @@ impl TestEngine {
         self
     }
 
-    pub fn build(self) -> Result<Sniffer, StartError> {
-        Sniffer::assemble_on(
-            Parts {
-                capture: self.capture,
-                folders: self.folders,
-                network: self.network,
-                lookups: self.lookups,
-                lists: self.lists,
-                line: self.line,
-                neighbours: self.neighbours,
-            },
-            self.session,
-            self.clock.clock(),
-        )
+    #[must_use]
+    pub fn parts(self) -> Parts {
+        Parts {
+            capture: self.capture,
+            folders: self.folders,
+            network: self.network,
+            lookups: self.lookups,
+            lists: self.lists,
+            line: self.line,
+            neighbours: self.neighbours,
+        }
+    }
+
+    pub fn build(mut self) -> Result<Sniffer, StartError> {
+        let session = self.session.take();
+        let clock = self.clock.clock();
+        Sniffer::assemble_on(self.parts(), session, clock)
     }
 }
 
@@ -638,7 +649,7 @@ impl ServedPages {
         }
     }
 
-    fn page_for(shared: &Served, address: &str) -> Result<Page, String> {
+    fn page_for(shared: &Served, address: &str) -> Result<Page, Unreached> {
         let served = shared.pages.iter().find(|page| match page.matched {
             Matched::Whole => address == page.text,
             Matched::Part => address.contains(&page.text),
@@ -650,14 +661,14 @@ impl ServedPages {
             },
             None => match &shared.missing {
                 Missing::NotFound => Ok(Page::empty(NOT_FOUND)),
-                Missing::Failing(reason) => Err(reason.clone()),
+                Missing::Failing(reason) => Err(Unreached::Said(Message::new(reason.clone()))),
             },
         }
     }
 }
 
 impl Exchange for ServedPages {
-    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
+    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached> {
         let address = outgoing.address().text().to_owned();
         let headers = outgoing.headers().to_vec();
         if let Some(observer) = &self.observer {
@@ -685,7 +696,9 @@ impl Exchange for ServedPages {
             page = Self::page_for(&shared, &final_address)?;
         }
         if page.redirect.is_some() {
-            return Err("the fake redirected too many times".to_owned());
+            return Err(Unreached::Said(Message::new(
+                "the fake redirected too many times",
+            )));
         }
         let received = page.received;
         let is_not_modified = answers_not_modified(&page, &headers, received);
@@ -802,10 +815,10 @@ pub fn approved(target: Target) -> Vec<Approved> {
 }
 
 #[must_use]
-pub fn adapter(id: &str, description: &str, address: Ipv4Addr) -> Adapter {
+pub fn adapter(name: &str, description: &str, address: Ipv4Addr) -> Adapter {
     let network = AddressBlock::new(address, PREFIX_LENGTH).unwrap_or(AddressBlock::MULTICAST);
     Adapter {
-        name: format!("\\Device\\NPF_{id}"),
+        name: name.to_owned(),
         description: description.to_owned(),
         addresses: vec![InterfaceAddress { address, network }],
     }
@@ -813,13 +826,17 @@ pub fn adapter(id: &str, description: &str, address: Ipv4Addr) -> Adapter {
 
 #[must_use]
 pub fn wi_fi() -> Adapter {
-    adapter(WI_FI_ID, WI_FI_DESCRIPTION, THIS_COMPUTER)
+    adapter(
+        &format!("\\Device\\NPF_{WI_FI_ID}"),
+        WI_FI_DESCRIPTION,
+        THIS_COMPUTER,
+    )
 }
 
 #[must_use]
 pub fn hotspot() -> Adapter {
     adapter(
-        HOTSPOT_ID,
+        &format!("\\Device\\NPF_{HOTSPOT_ID}"),
         "Microsoft Wi-Fi Direct Virtual Adapter #2",
         HOTSPOT,
     )
@@ -1317,11 +1334,12 @@ mod tests {
     };
     use crate::adapter::CaptureAdapter;
     use crate::block::AddressBlock;
-    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
+    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Unopened};
     use crate::capturing::CaptureSystem;
     use crate::datagram::Datagram;
     use crate::http::{
-        Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Validators,
+        Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Unreached,
+        Validators,
     };
     use crate::message::Message;
     use crate::service::Sink;
@@ -1426,13 +1444,15 @@ mod tests {
     fn reports_a_refused_adapter_through_ended_failed() {
         let computer = TestCapture::with(
             vec![wi_fi()],
-            Opening::Fails(CaptureFailure::Npcap(Message::new("the adapter is gone"))),
+            Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                "the adapter is gone",
+            )))),
         );
         let (heard, _sink) = opened(&computer);
         assert_eq!(
             heard.try_recv(),
             Ok(CaptureEvent::Ended(CaptureEnd::Failed(
-                CaptureFailure::Npcap(Message::new("the adapter is gone"))
+                CaptureFailure::Npcap(NpcapError::Said(Message::new("the adapter is gone")))
             )))
         );
     }
@@ -1491,11 +1511,11 @@ mod tests {
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(computer.listing_count(), 0);
-        computer.change_adapters(vec![adapter("OTHER", "Other adapter", OTHER)]);
+        computer.change_adapters(vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]);
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(
             computer.list_adapters().expect("the adapters list"),
-            vec![adapter("OTHER", "Other adapter", OTHER)]
+            vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]
         );
         assert_eq!(computer.listing_count(), 1);
     }
@@ -1509,7 +1529,7 @@ mod tests {
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         drop(watch);
-        computer.change_adapters(vec![adapter("OTHER", "Other adapter", OTHER)]);
+        computer.change_adapters(vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]);
         assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
     }
 
@@ -1519,7 +1539,7 @@ mod tests {
             vec![wi_fi()],
             Opening::ListsAfter(
                 Duration::from_millis(10),
-                vec![adapter("OTHER", "Other adapter", OTHER)],
+                vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)],
             ),
         );
         let (rings, heard) = mpsc::channel();
@@ -1541,13 +1561,13 @@ mod tests {
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(
             computer.list_adapters().expect("the adapters list"),
-            vec![adapter("OTHER", "Other adapter", OTHER)]
+            vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)]
         );
     }
 
     #[test]
     fn lists_the_adapters_a_capture_announces_at_once() {
-        let other = vec![adapter("OTHER", "Other adapter", OTHER)];
+        let other = vec![adapter("\\Device\\NPF_OTHER", "Other adapter", OTHER)];
         let computer = TestCapture::with(vec![wi_fi()], Opening::Lists(other.clone()));
         let (rings, heard) = mpsc::channel();
         let watch = computer.watch_addresses(
@@ -1666,9 +1686,9 @@ mod tests {
         pages.failing_missing("no such page in the fake");
         assert_eq!(
             fetch(&pages, PAGE, None).0,
-            Err(FetchError::Unreachable(Message::new(
+            Err(FetchError::Unreachable(Unreached::Said(Message::new(
                 "no such page in the fake"
-            )))
+            ))))
         );
     }
 
@@ -1732,9 +1752,9 @@ mod tests {
         );
         assert_eq!(
             fetch(&pages, "https://example.com/loop-one", None).0,
-            Err(FetchError::Unreachable(Message::new(
+            Err(FetchError::Unreachable(Unreached::Said(Message::new(
                 "the fake redirected too many times"
-            )))
+            ))))
         );
     }
 

@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use sniffer_bindings::PWSTR;
@@ -180,23 +180,25 @@ type Deadline = (Instant, u64);
 struct Waiting {
     queries: BTreeMap<Deadline, Weak<ToastQuery>>,
     next: u64,
-    is_running: bool,
+    timer: Option<JoinHandle<()>>,
 }
 
 struct Deadlines {
+    name: &'static str,
     waiting: Mutex<Waiting>,
     changed: Condvar,
 }
 
-static DEADLINES: Deadlines = Deadlines::new();
+static DEADLINES: Deadlines = Deadlines::new("dns-timeout");
 
 impl Deadlines {
-    const fn new() -> Self {
+    const fn new(name: &'static str) -> Self {
         Self {
+            name,
             waiting: Mutex::new(Waiting {
                 queries: BTreeMap::new(),
                 next: 0,
-                is_running: false,
+                timer: None,
             }),
             changed: Condvar::new(),
         }
@@ -212,14 +214,14 @@ impl Deadlines {
         let mut waiting = self.waiting();
         let deadline = (at, waiting.next);
         waiting.next = waiting.next.wrapping_add(1);
-        if !waiting.is_running {
-            let spawned = thread::Builder::new()
-                .name("dns-timeout".to_owned())
-                .spawn(move || self.run());
-            if spawned.is_err() {
+        if waiting.timer.is_none() {
+            let Ok(timer) = thread::Builder::new()
+                .name(self.name.to_owned())
+                .spawn(move || self.run())
+            else {
                 return false;
-            }
-            waiting.is_running = true;
+            };
+            waiting.timer = Some(timer);
         }
         let is_first = waiting
             .queries
@@ -263,7 +265,7 @@ impl Deadlines {
                 continue;
             }
             let Some(((first, _), _)) = waiting.queries.first_key_value() else {
-                waiting.is_running = false;
+                waiting.timer = None;
                 return;
             };
             let wait = first.saturating_duration_since(now);
@@ -354,8 +356,9 @@ unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_Q
 mod tests {
     use std::ffi::c_void;
     use std::ptr;
-    use std::sync::mpsc::{self, TryRecvError};
+    use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
     use std::sync::{Arc, Mutex, PoisonError};
+    use std::thread;
     use std::time::Duration;
 
     use sniffer_bindings::{ADDRESS_FAMILY, AF_APPLETALK};
@@ -376,6 +379,7 @@ mod tests {
 
     use crate::message::Message;
     use crate::service::Cause;
+    use crate::test_support::PATIENCE;
 
     use super::{
         AddressCallback, AddressChanges, Deadlines, ToastOutcome, ToastQuery, ToastRegistration,
@@ -439,10 +443,7 @@ mod tests {
             query("localhost", DNS_TYPE_A as u16, options, move |outcome| {
                 let _ = sender.send(matches!(outcome, ToastOutcome::Answered(_)));
             });
-            assert_eq!(
-                receiver.recv_timeout(crate::test_support::PATIENCE),
-                Ok(true)
-            );
+            assert_eq!(receiver.recv_timeout(PATIENCE), Ok(true));
         }
         let timers = threads_named("dns-timeout");
         assert!(timers <= 1, "{timers} timer threads");
@@ -506,18 +507,18 @@ mod tests {
         )
         .expect("Windows accepts the address watch");
         let cause = failed
-            .recv_timeout(crate::test_support::PATIENCE)
+            .recv_timeout(PATIENCE)
             .expect("the failure is reported");
         assert_eq!(
             cause,
             Cause::Said(Message::new("an address change that panics"))
         );
-        assert_eq!(changed.recv_timeout(crate::test_support::PATIENCE), Ok(()));
+        assert_eq!(changed.recv_timeout(PATIENCE), Ok(()));
         unsafe {
             address_changed(watch._registration.callback.cast(), ptr::null(), 0);
         }
         let second = failed
-            .recv_timeout(crate::test_support::PATIENCE)
+            .recv_timeout(PATIENCE)
             .expect("a later failure is reported too");
         assert_eq!(
             second,
@@ -558,21 +559,36 @@ mod tests {
         })
     }
 
+    fn leaked(name: &'static str) -> &'static Deadlines {
+        Box::leak(Box::new(Deadlines::new(name)))
+    }
+
+    fn has_ended(deadlines: &Deadlines) -> bool {
+        let Some(timer) = deadlines.waiting().timer.take() else {
+            return true;
+        };
+        let (ended, has_ended) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = ended.send(timer.join().is_ok());
+        });
+        has_ended.recv_timeout(PATIENCE) == Ok(true)
+    }
+
     #[test]
     fn delivers_a_timeout_once_when_no_answer_comes() {
-        let deadlines: &'static Deadlines = Box::leak(Box::new(Deadlines::new()));
+        let deadlines = leaked("test-timeout-once");
         let (later_sender, later_receiver) = mpsc::channel();
         let later = waiting_query(later_sender);
         assert!(deadlines.has_scheduled(&later, Duration::from_secs(10)));
         let (sooner_sender, sooner_receiver) = mpsc::channel();
         let sooner = waiting_query(sooner_sender);
         assert!(deadlines.has_scheduled(&sooner, Duration::from_millis(20)));
-        assert_eq!(
-            sooner_receiver.recv_timeout(crate::test_support::PATIENCE),
-            Ok(true)
-        );
+        assert_eq!(sooner_receiver.recv_timeout(PATIENCE), Ok(true));
         sooner.stop(ToastOutcome::TimedOut);
-        assert_eq!(sooner_receiver.try_recv(), Err(TryRecvError::Disconnected));
+        assert_eq!(
+            sooner_receiver.recv_timeout(PATIENCE),
+            Err(RecvTimeoutError::Disconnected)
+        );
         deadlines.forget(&later);
         assert!(deadlines.waiting().queries.is_empty());
         assert_eq!(later_receiver.try_recv(), Err(TryRecvError::Empty));
@@ -580,14 +596,7 @@ mod tests {
         let answered = waiting_query(answered_sender);
         assert!(deadlines.has_scheduled(&answered, Duration::from_millis(20)));
         deadlines.forget(&answered);
-        let started = std::time::Instant::now();
-        while deadlines.waiting().is_running {
-            assert!(
-                started.elapsed() < crate::test_support::PATIENCE,
-                "the timer thread ends"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        assert!(has_ended(deadlines), "the timer thread ends");
         assert_eq!(answered_receiver.try_recv(), Err(TryRecvError::Empty));
     }
 }

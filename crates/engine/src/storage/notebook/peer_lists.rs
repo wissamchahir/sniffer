@@ -7,7 +7,7 @@ use crate::storage::columns::address;
 use super::{EditError, LONGEST_LIST_NAME, TextKind, checked, has_words, read};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Lists {
+pub(crate) struct PeerLists {
     names: BTreeSet<String>,
     members: BTreeMap<IpAddr, BTreeSet<String>>,
 }
@@ -18,7 +18,7 @@ pub(crate) enum Change {
     Removed { list: String, peer: IpAddr },
 }
 
-impl Lists {
+impl PeerLists {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
         let names = read(database, "SELECT name FROM lists", &[], |row| {
             row.required_text(0)

@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
-use crate::database::DatabaseError;
+use crate::database::{DatabaseError, DatabaseRefusal};
 
 pub(crate) fn milliseconds(time: SystemTime) -> i64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
@@ -14,16 +14,18 @@ pub(crate) fn time(milliseconds: i64) -> Result<SystemTime, DatabaseError> {
     u64::try_from(milliseconds)
         .ok()
         .and_then(|since| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(since)))
-        .ok_or_else(|| DatabaseError::refused("the storage holds a time Sniffer never saved"))
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::UnsavedTime))
 }
 
 pub(crate) fn address(text: &str) -> Result<IpAddr, DatabaseError> {
     text.parse()
-        .map_err(|_| DatabaseError::refused("the storage holds a value that isn't an address"))
+        .map_err(|_| DatabaseError::refused(DatabaseRefusal::NotAnAddress))
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::database::DatabaseFailure;
+    use crate::database::DatabaseRefusal;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
@@ -64,8 +66,8 @@ mod tests {
         }
         for text in ["203.0.113.7/24", "nowhere", "2001:db8::/32"] {
             assert_eq!(
-                address(text).err().map(|error| error.to_string()),
-                Some("the storage holds a value that isn't an address".to_owned())
+                address(text).err().map(|error| error.failure().clone()),
+                Some(DatabaseFailure::Refused(DatabaseRefusal::NotAnAddress))
             );
         }
     }

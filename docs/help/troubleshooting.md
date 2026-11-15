@@ -81,6 +81,7 @@ One that can't pass, such as an address no registry lists or a Windows HTTP stac
 | `the file for 2026-11 isn't published yet`                      | DB-IP's file for this month isn't out, and Sniffer keeps last month's                         |
 | `Sniffer couldn't read the saved LIST list: REASON`             | The saved copy was unreadable or corrupt, and Sniffer downloads that list again               |
 
+After a restart, a list's last error names only its kind, such as `the server answered with an error code`, and `the last download failed` when an older Sniffer saved it, until the list's next try.
 A failed list tries again after 1 minute, then waits twice as long each time, up to 6 hours, and runs again as soon as the network comes back.
 When the lists thread ends by surprise, every command that reads the lists stops and says `Sniffer's lists service stopped`, with the cause when the service left one, before it prints anything.
 

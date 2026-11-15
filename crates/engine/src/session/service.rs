@@ -113,7 +113,7 @@ impl SessionService {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::sync::{Mutex, PoisonError, mpsc};
     use std::time::{Duration, Instant, SystemTime};
 
     use super::super::clock::TICK;
@@ -275,7 +275,7 @@ mod tests {
     }
 
     fn assembled(computer: &TestCapture, numbers: Numbers, clock: &ManualClock) -> Sniffer {
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(computer.clone())
             .with_session(numbers, EveryAddressUnlisted)
             .on(clock)
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn starts_with_the_capture_and_sees_its_first_run() {
         let computer = computer();
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(computer)
             .with_session(quick(), EveryAddressUnlisted)
             .build()
@@ -621,7 +621,7 @@ mod tests {
     #[test]
     fn takes_each_address_owner_from_the_lists() {
         let computer = computer();
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(computer)
             .with_session(quick(), Companies)
             .build()
@@ -635,7 +635,7 @@ mod tests {
     fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
         let scratch = Scratch::new();
         let computer = on_demand();
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(computer.clone())
             .keeping(&scratch)
             .with_session(slow(), EveryAddressUnlisted)
@@ -681,7 +681,7 @@ mod tests {
         let scratch = Scratch::new();
         let clock = ManualClock::default();
         let computer = on_demand();
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(computer.clone())
             .keeping(&scratch)
             .on(&clock)
@@ -760,7 +760,7 @@ mod tests {
         let clock = ManualClock::default();
         let computer = on_demand();
         let (owners, release) = Gate::new(3);
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(computer.clone())
             .keeping(&scratch)
             .on(&clock)

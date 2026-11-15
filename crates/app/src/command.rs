@@ -117,14 +117,14 @@ const GROUPS: &[&[Subcommand]] = &[
 const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "help",
-        usage: "sniffer help",
-        summary: "Lists every command with its usage",
+        usage: wording::HELP_USAGE,
+        summary: wording::HELP_SUMMARY,
         run: help,
     },
     Subcommand {
         name: "about",
-        usage: "sniffer about",
-        summary: "Prints Sniffer's version, its copyright holder and license, and credits the data it reads",
+        usage: wording::ABOUT_USAGE,
+        summary: wording::ABOUT_SUMMARY,
         run: about,
     },
 ];
@@ -146,15 +146,11 @@ impl CommandFailure {
 }
 
 pub(crate) fn unwritable(error: &io::Error) -> CommandFailure {
-    CommandFailure::Unable(format!("Sniffer couldn't write its output: {error}"))
+    CommandFailure::Unable(wording::unwritable(error))
 }
 
 pub(crate) fn unable_to_start(error: &StartError) -> CommandFailure {
-    CommandFailure::Unable(format!(
-        "Sniffer couldn't start its {} thread: {}",
-        error.thread,
-        wording::start_failure(&error.failure)
-    ))
+    CommandFailure::Unable(wording::unable_to_start(error))
 }
 
 pub(crate) fn with_engine<T>(
@@ -226,10 +222,7 @@ pub(crate) fn main(
             Ok(text) => texts.push(text),
             Err(_) => {
                 return write_failure(
-                    &CommandFailure::Unable(format!(
-                        "Sniffer couldn't read argument {}, since it isn't text.",
-                        position + 1
-                    )),
+                    &CommandFailure::Unable(wording::not_text(position + 1)),
                     errors,
                 );
             }
@@ -271,12 +264,10 @@ fn dispatch(
     };
     let command = commands()
         .find(|command| command.name == name)
-        .ok_or_else(|| {
-            CommandFailure::Usage(format!("Unknown command {name}.\n\n{}", listing()))
-        })?;
+        .ok_or_else(|| CommandFailure::Usage(wording::unknown_command(name, &listing())))?;
     (command.run)(rest, output, host).map_err(|failure| match failure {
         CommandFailure::Usage(problem) => {
-            CommandFailure::Usage(format!("{problem}\nUsage: {}", command.usage))
+            CommandFailure::Usage(wording::with_usage(&problem, command.usage))
         }
         CommandFailure::Unable(_) | CommandFailure::Reported => failure,
     })
@@ -293,7 +284,7 @@ fn listing() -> String {
     let lines: Vec<String> = commands()
         .map(|command| format!("  {:width$}  {}", command.usage, command.summary))
         .collect();
-    format!("Commands:\n{}", lines.join("\n"))
+    format!("{}\n{}", wording::COMMANDS_HEADING, lines.join("\n"))
 }
 
 pub(crate) fn positional(arguments: &[String]) -> Option<(&str, &[String])> {
@@ -325,14 +316,14 @@ pub(crate) fn options<'given>(
     let mut rest = arguments.iter().map(String::as_str);
     while let Some(name) = rest.next() {
         if !names.contains(&name) {
-            return Err(CommandFailure::Usage(format!("Unknown option {name}.")));
+            return Err(CommandFailure::Usage(wording::unknown_option(name)));
         }
         let argument = rest
             .next()
             .filter(|argument| !argument.starts_with(FLAG_PREFIX))
-            .ok_or_else(|| CommandFailure::Usage(format!("{name} needs a value.")))?;
+            .ok_or_else(|| CommandFailure::Usage(wording::no_value(name)))?;
         if given.get(name).is_some() {
-            return Err(CommandFailure::Usage(format!("{name} is given twice.")));
+            return Err(CommandFailure::Usage(wording::given_twice(name)));
         }
         given.0.push((name, argument));
     }
@@ -343,14 +334,13 @@ pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, Command
     options
         .get(FOR_FLAG)
         .map(|seconds| {
-            let duration = seconds.parse().map(Duration::from_secs).map_err(|_| {
-                CommandFailure::Usage(format!(
-                    "{FOR_FLAG} takes a whole number of seconds, not {seconds}."
-                ))
-            })?;
+            let duration = seconds
+                .parse()
+                .map(Duration::from_secs)
+                .map_err(|_| CommandFailure::Usage(wording::not_whole_seconds(seconds)))?;
             if Instant::now().checked_add(duration).is_none() {
-                return Err(CommandFailure::Usage(format!(
-                    "{FOR_FLAG} takes a number of seconds Sniffer can wait, not {seconds}."
+                return Err(CommandFailure::Usage(wording::not_waitable_seconds(
+                    seconds,
                 )));
             }
             Ok(duration)
@@ -363,9 +353,8 @@ pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, CommandFailu
 }
 
 pub(crate) fn deadline_at(now: Instant, duration: Duration) -> Result<Instant, CommandFailure> {
-    now.checked_add(duration).ok_or_else(|| {
-        CommandFailure::Usage(format!("{FOR_FLAG} is longer than Sniffer can wait."))
-    })
+    now.checked_add(duration)
+        .ok_or_else(|| CommandFailure::Usage(wording::too_long()))
 }
 
 pub(crate) fn adapter_choice(options: &Options<'_>) -> Option<Choice> {
@@ -387,16 +376,13 @@ fn about(
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     options(arguments, &[])?;
-    let text = format!(
-        "Sniffer {}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n{}",
-        env!("CARGO_PKG_VERSION"),
-        wording::credits()
-    );
+    let text = wording::about(env!("CARGO_PKG_VERSION"), &wording::credits());
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use sniffer_engine::test_support::TestEngine;
     use std::collections::HashSet;
     use std::ffi::OsString;
     use std::io::{self, Write};
@@ -417,8 +403,8 @@ pub(crate) mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{
-        ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, Host, commands, deadline_after, main,
-        options, positional, run, unable_to_start, with_engine,
+        ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, commands, deadline_after, main, options,
+        positional, run, unable_to_start, with_engine,
     };
     use crate::capture::tests::{Opening, Scratch, TestCapture, wi_fi};
     use crate::recording;
@@ -445,12 +431,8 @@ pub(crate) mod tests {
             typed,
             create,
             recording::link,
-            &is_never_interrupted,
+            crate::test_support::is_never_interrupted,
         )
-    }
-
-    fn is_never_interrupted() -> bool {
-        false
     }
 
     pub(crate) fn run_creating_with(
@@ -459,7 +441,7 @@ pub(crate) mod tests {
         typed: &str,
         create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
         link: fn(&str, &str) -> io::Result<()>,
-        is_interrupted: &'static (dyn Fn() -> bool + Sync),
+        is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Outcome {
         let arguments: Vec<String> = arguments
             .iter()
@@ -469,17 +451,14 @@ pub(crate) mod tests {
         let typed = typed.to_owned();
         thread::spawn(move || {
             let (mut output, mut errors) = (Vec::new(), Vec::new());
-            let pacer = &crate::command::REAL_PACER;
-            let host = Host {
-                parts: &parts,
-                clock: &now,
-                pacer,
-                typed: &Mutex::new(Some(Box::new(io::Cursor::new(typed)))),
-                create: &create,
-                link: &link,
-                is_interrupted,
-                pending_stop: Mutex::new(None),
-            };
+            let typed: Mutex<Option<Box<dyn io::BufRead + Send>>> =
+                Mutex::new(Some(Box::new(io::Cursor::new(typed))));
+            let host = crate::test_support::host()
+                .assembling(&parts)
+                .typing(&typed)
+                .creating(&create)
+                .linking(&link)
+                .interrupted_by(&is_interrupted);
             let code = run(&arguments, &mut output, &mut errors, &host);
             let _ = sender.send(Outcome {
                 code,
@@ -515,7 +494,7 @@ pub(crate) mod tests {
             "",
             recording::create,
             link,
-            &is_never_interrupted,
+            crate::test_support::is_never_interrupted,
         )
     }
 
@@ -560,9 +539,7 @@ pub(crate) mod tests {
                 "\nDB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.\n"
             )
         );
-        assert!(outcome.output.contains(
-            "\nAPNIC:\nUsers per network by APNIC, https://stats.labs.apnic.net/aspop/. (C) APNIC Pty/Ltd. Re-use with attribution permitted.\n"
-        ));
+        assert!(!outcome.output.contains("APNIC"));
         assert!(outcome.output.contains("\nbrianhama:\nMIT License\n"));
         assert!(
             outcome
@@ -592,18 +569,7 @@ pub(crate) mod tests {
     }
 
     fn run_main(arguments: &[OsString]) -> Outcome {
-        let parts = || -> Parts { unreachable!("no engine") };
-        let typed = Mutex::new(None);
-        let host = Host {
-            parts: &parts,
-            clock: &now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &typed,
-            create: &recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
-        };
+        let host = crate::test_support::host();
         let (mut output, mut errors) = (Vec::new(), Vec::new());
         let code = main(arguments.iter().cloned(), &mut output, &mut errors, &host);
         Outcome {
@@ -749,17 +715,7 @@ pub(crate) mod tests {
     #[test]
     fn fails_when_its_output_is_closed() {
         let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
-        let parts = || unreachable!("no engine");
-        let host = Host {
-            parts: &parts,
-            clock: &now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
-        };
+        let host = crate::test_support::host();
         let code = run(&given(&["help"]), &mut closed, &mut errors, &host);
         assert_eq!(code, 1);
         assert_eq!(
@@ -828,18 +784,14 @@ pub(crate) mod tests {
         let address = "203.0.113.7";
         let peer = address.parse().expect("an address");
         let storage = Sniffer::assemble(
-            Parts {
-                capture: Box::new(TestCapture::with(
+            TestEngine::default()
+                .capturing(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(Vec::new()),
-                )),
-                folders: Ok(folders.clone()),
-                lookups: Box::new(crate::test_support::UnpluggedLookups),
-                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-                lists: Arc::new(crate::lists::tests::Served),
-                network: Arc::new(crate::lists::tests::Unplugged),
-                line: Box::new(crate::test_support::SteadyPinger),
-            },
+                ))
+                .with_folders(Ok(folders.clone()))
+                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                .parts(),
             None,
         )
         .expect("the engine opens");
@@ -849,32 +801,21 @@ pub(crate) mod tests {
         assert!(storage.stop().is_ok());
         let (release, gate) = mpsc::channel();
         let gate = Mutex::new(Some(gate));
-        let parts = move || Parts {
-            capture: Box::new(TestCapture {
-                npcap: None,
-                should_panic_on_detection: true,
-                gate: Some(Arc::new(Mutex::new(
-                    gate.lock().expect("the gate").take().expect("one Sniffer"),
-                ))),
-                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
-            }),
-            folders: Ok(folders.clone()),
-            lookups: Box::new(crate::test_support::UnpluggedLookups),
-            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-            lists: Arc::new(crate::lists::tests::Served),
-            network: Arc::new(crate::lists::tests::Unplugged),
-            line: Box::new(crate::test_support::SteadyPinger),
+        let parts = move || {
+            TestEngine::default()
+                .capturing(TestCapture {
+                    npcap: None,
+                    should_panic_on_detection: true,
+                    gate: Some(Arc::new(Mutex::new(
+                        gate.lock().expect("the gate").take().expect("one Sniffer"),
+                    ))),
+                    ..TestCapture::with(vec![wi_fi()], Opening::Panics)
+                })
+                .with_folders(Ok(folders.clone()))
+                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                .parts()
         };
-        let host = Host {
-            parts: &parts,
-            clock: &now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
-        };
+        let host = crate::test_support::host().assembling(&parts);
         let mut output = Releasing {
             written: Vec::new(),
             release: Some(release),
@@ -909,28 +850,17 @@ pub(crate) mod tests {
         let (signalled, is_signalled) = mpsc::channel();
         let written_in_thread = Arc::clone(&written);
         let command = thread::spawn(move || {
-            let parts = move || Parts {
-                capture: Box::new(TestCapture {
-                    gate: Some(Arc::clone(&gate)),
-                    ..TestCapture::with(vec![wi_fi()], Opening::Panics)
-                }),
-                folders: Ok(folders.clone()),
-                lookups: Box::new(crate::test_support::UnpluggedLookups),
-                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-                lists: Arc::new(crate::lists::tests::Served),
-                network: Arc::new(crate::lists::tests::Unplugged),
-                line: Box::new(crate::test_support::SteadyPinger),
+            let parts = move || {
+                TestEngine::default()
+                    .capturing(TestCapture {
+                        gate: Some(Arc::clone(&gate)),
+                        ..TestCapture::with(vec![wi_fi()], Opening::Panics)
+                    })
+                    .with_folders(Ok(folders.clone()))
+                    .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                    .parts()
             };
-            let host = Host {
-                parts: &parts,
-                clock: &now,
-                pacer: &crate::command::REAL_PACER,
-                typed: &Mutex::new(None),
-                create: &recording::create,
-                link: &recording::link,
-                is_interrupted: &is_never_interrupted,
-                pending_stop: Mutex::new(None),
-            };
+            let host = crate::test_support::host().assembling(&parts);
             let mut output = Vec::new();
             let mut errors = ReportingErrors {
                 written: written_in_thread,
@@ -965,30 +895,19 @@ pub(crate) mod tests {
     fn a_failed_command_waits_for_a_last_save_that_takes_longer_than_a_second() {
         let folder = Scratch::new();
         let folders = folder.folders();
-        let parts = move || Parts {
-            capture: Box::new(TestCapture::with(
-                vec![wi_fi()],
-                Opening::Delivers(Vec::new()),
-            )),
-            folders: Ok(folders.clone()),
-            lookups: Box::new(crate::test_support::UnpluggedLookups),
-            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
-            lists: Arc::new(crate::lists::tests::Served),
-            network: Arc::new(crate::lists::tests::Unplugged),
-            line: Box::new(crate::test_support::SteadyPinger),
+        let parts = move || {
+            TestEngine::default()
+                .capturing(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(Vec::new()),
+                ))
+                .with_folders(Ok(folders.clone()))
+                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                .parts()
         };
         let (started, is_started) = mpsc::channel();
         let (finished, is_finished) = mpsc::channel();
-        let host = Host {
-            parts: &parts,
-            clock: &now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &recording::create,
-            link: &recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
-        };
+        let host = crate::test_support::host().assembling(&parts);
         let outcome = with_engine(&host, |sniffer| {
             let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerHistory>, Problem>| {
                 let _ = started.send(());

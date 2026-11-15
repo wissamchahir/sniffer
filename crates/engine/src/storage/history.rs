@@ -5,7 +5,7 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::capturing::Feed;
-use crate::database::{Database, DatabaseError};
+use crate::database::{Database, DatabaseError, DatabaseRefusal};
 use crate::datagram::Datagram;
 use crate::gaps::Gaps;
 use crate::peers::Traffic;
@@ -29,7 +29,7 @@ pub(crate) use table::{LAYOUTS, TABLES, add_missing_gap_columns};
 pub(super) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) fn counted(count: i64) -> Result<u64, DatabaseError> {
-    u64::try_from(count).map_err(|_| DatabaseError::refused("the storage holds a count below zero"))
+    u64::try_from(count).map_err(|_| DatabaseError::refused(DatabaseRefusal::CountBelowZero))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -373,6 +373,9 @@ impl HistoryRecorder {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::database::DatabaseFailure;
+    use crate::database::DatabaseRefusal;
+    use crate::ports::tests::trail_parts;
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
@@ -1873,12 +1876,12 @@ pub(crate) mod tests {
             .expect("a query")
             .expect("the friend");
         assert_eq!(
-            found.joins[0].remote_ports.map(|ports| ports.to_string()),
-            Some("first 30740, last 30740, between 30741, 2 changes".to_owned())
+            found.joins[0].remote_ports.map(|ports| trail_parts(&ports)),
+            Some((30740, 30740, vec![30741], false, 2))
         );
         assert_eq!(
-            found.joins[0].local_ports.map(|ports| ports.to_string()),
-            Some("first 50000, last 50002, between 50001, 2 changes".to_owned())
+            found.joins[0].local_ports.map(|ports| trail_parts(&ports)),
+            Some((50000, 50002, vec![50001], false, 2))
         );
     }
 
@@ -2126,7 +2129,7 @@ pub(crate) mod tests {
         );
     }
 
-    fn refused_size(packets: u64, smallest: &str, largest: &str) -> Option<String> {
+    fn refused_size(packets: u64, smallest: &str, largest: &str) -> Option<DatabaseFailure> {
         let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         history
@@ -2140,30 +2143,34 @@ pub(crate) mod tests {
             .expect("a saved join");
         peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .err()
-            .map(|error| error.to_string())
+            .map(|error| error.failure().clone())
     }
 
     #[test]
     fn refuses_a_saved_packet_size_it_cannot_read() {
         assert_eq!(
             refused_size(1, "70000", "70000"),
-            Some("the storage holds a size that isn't a packet size".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::NotAPacketSize))
         );
         assert_eq!(
             refused_size(1, "60", "48"),
-            Some("the storage holds a smallest packet larger than its largest".to_owned())
+            Some(DatabaseFailure::Refused(
+                DatabaseRefusal::SmallestAboveLargest
+            ))
         );
         assert_eq!(
             refused_size(1, "60", "NULL"),
-            Some("the storage holds only one end of a packet size".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::OneSizeEnd))
         );
         assert_eq!(
             refused_size(1, "NULL", "60"),
-            Some("the storage holds only one end of a packet size".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::OneSizeEnd))
         );
         assert_eq!(
             refused_size(0, "60", "60"),
-            Some("the storage holds packet sizes without a packet".to_owned())
+            Some(DatabaseFailure::Refused(
+                DatabaseRefusal::SizesWithoutPacket
+            ))
         );
     }
 
@@ -2183,8 +2190,10 @@ pub(crate) mod tests {
         assert_eq!(
             peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
                 .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds a smallest packet larger than its largest".to_owned())
+                .map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(
+                DatabaseRefusal::SmallestAboveLargest
+            ))
         );
     }
 
@@ -2284,8 +2293,8 @@ pub(crate) mod tests {
         assert_eq!(
             everyone(&history, at_now())
                 .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds a value that isn't an address".to_owned())
+                .map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(DatabaseRefusal::NotAnAddress))
         );
     }
 
@@ -2299,8 +2308,8 @@ pub(crate) mod tests {
         assert_eq!(
             everyone(&history, at_now())
                 .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds a count below zero".to_owned())
+                .map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(DatabaseRefusal::CountBelowZero))
         );
     }
 
@@ -2314,8 +2323,8 @@ pub(crate) mod tests {
         assert_eq!(
             everyone(&history, at_now())
                 .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds a time Sniffer never saved".to_owned())
+                .map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(DatabaseRefusal::UnsavedTime))
         );
     }
 
@@ -2330,8 +2339,8 @@ pub(crate) mod tests {
         assert_eq!(
             everyone(&history, at_now())
                 .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds a time Sniffer never saved".to_owned())
+                .map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(DatabaseRefusal::UnsavedTime))
         );
     }
 
@@ -2351,8 +2360,8 @@ pub(crate) mod tests {
         assert_eq!(
             peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
                 .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds half a peak".to_owned())
+                .map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(DatabaseRefusal::HalfPeak))
         );
         history
             .execute(
@@ -2366,8 +2375,8 @@ pub(crate) mod tests {
         assert_eq!(
             peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
                 .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds a rate above its count".to_owned())
+                .map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(DatabaseRefusal::RateAboveCount))
         );
     }
 
@@ -2376,21 +2385,21 @@ pub(crate) mod tests {
         let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         for (gaps, values, expected) in [
-            ("gap_count", "1", "the storage holds half a gap spread"),
+            ("gap_count", "1", DatabaseRefusal::HalfGapSpread),
             (
                 "gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest",
                 "0, 0, 0, 0, 0, 0",
-                "the storage holds a gap count outside the ring",
+                DatabaseRefusal::GapCountOutsideRing,
             ),
             (
                 "gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest",
                 "1, -1, 0, 0, 0, 0",
-                "the storage holds a gap that is not a count",
+                DatabaseRefusal::GapNotACount,
             ),
             (
                 "gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest",
                 "2, 20, 10, 10, 10, 10",
-                "the storage holds gap figures out of order",
+                DatabaseRefusal::GapsOutOfOrder,
             ),
         ] {
             history
@@ -2408,8 +2417,8 @@ pub(crate) mod tests {
             assert_eq!(
                 peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
                     .err()
-                    .map(|error| error.to_string()),
-                Some(expected.to_owned())
+                    .map(|error| error.failure().clone()),
+                Some(DatabaseFailure::Refused(expected))
             );
         }
     }
@@ -2422,31 +2431,19 @@ pub(crate) mod tests {
         for (ports, message) in [
             (
                 "3074, NULL, NULL, NULL, NULL",
-                "the storage holds half a port trail",
+                DatabaseRefusal::HalfPortTrail,
             ),
-            (
-                "70000, 61234, '', 0, 0",
-                "the storage holds a port above its range",
-            ),
-            (
-                "3074, 61234, 'one', 0, 3",
-                "the storage holds a value that isn't a port",
-            ),
+            ("70000, 61234, '', 0, 0", DatabaseRefusal::PortAboveRange),
+            ("3074, 61234, 'one', 0, 3", DatabaseRefusal::NotAPort),
             (
                 "3074, 61234, '2 3 4 5 6 7 8 9 10', 2, 11",
-                "the storage holds ports that do not fit a trail",
+                DatabaseRefusal::PortsOffTrail,
             ),
-            (
-                "3074, 61234, '2 2', 0, 2",
-                "the storage holds ports that do not fit a trail",
-            ),
-            (
-                "3074, 4, '3074 2', 0, 2",
-                "the storage holds ports that do not fit a trail",
-            ),
+            ("3074, 61234, '2 2', 0, 2", DatabaseRefusal::PortsOffTrail),
+            ("3074, 4, '3074 2', 0, 2", DatabaseRefusal::PortsOffTrail),
             (
                 "3074, 61234, '50000', 4294967296, 3",
-                "the storage holds a count above its range",
+                DatabaseRefusal::CountAboveRange,
             ),
         ] {
             history
@@ -2462,8 +2459,8 @@ pub(crate) mod tests {
             assert_eq!(
                 peer(&history, address.into(), at_now())
                     .err()
-                    .map(|error| error.to_string()),
-                Some(message.to_owned()),
+                    .map(|error| error.failure().clone()),
+                Some(DatabaseFailure::Refused(message)),
                 "{ports}"
             );
         }

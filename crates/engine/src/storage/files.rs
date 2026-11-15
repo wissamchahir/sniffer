@@ -324,7 +324,7 @@ fn write_through(
 ) -> io::Result<()> {
     let name = path
         .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?;
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     let path = &std::path::absolute(path)?;
     let folder = folder_of(path);
     let part = Part {
@@ -460,12 +460,13 @@ mod tests {
 
     #[test]
     fn review_writes_a_file_named_with_forward_slashes() {
-        let folder = std::env::temp_dir();
-        let name = format!("sniffer-review-slash-{}.csv", std::process::id());
-        let path = format!("{}/{name}", folder.display().to_string().replace('\\', "/"));
+        let scratch = Scratch::new();
+        let path = format!(
+            "{}/review.csv",
+            scratch.path().display().to_string().replace('\\', "/")
+        );
         let written = write_atomically(Path::new(&path), b"new");
         let read = std::fs::read(&path).ok();
-        let _ = std::fs::remove_file(&path);
         assert_eq!(written.map_err(|error| error.to_string()), Ok(()));
         assert_eq!(read, Some(b"new".to_vec()));
     }

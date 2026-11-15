@@ -16,19 +16,14 @@ use super::{Capped, Refresh, Unpacking, admit, request};
 use crate::block::IpRange;
 use crate::cache::FileName;
 use crate::http::{Conditional, EntityTag, FetchError, Header, Http, HttpsAddress, Validators};
-use crate::lists::SHA_256_BYTES;
 use crate::lists::catalogue::{CATALOGUE, Expected, ListKind, ListSource};
 use crate::lists::failure::Failure;
 use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
-use crate::lists::tests::published;
+use crate::lists::{KnownDigests, ListsSystem};
 use crate::location::GeoIpError;
 use crate::test_support::fixtures::{CITIES, CITIES_V6, CLOUDFLARE, COUNTRIES, NETWORKS, looping};
 use crate::test_support::{NOW, Page, ServedPages};
-
-fn refusing_digest(_bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-    None
-}
 
 #[test]
 fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
@@ -372,7 +367,7 @@ fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
     let (_scratch, shelf, stop, validators) = ready();
     let origin = entry("origin-asn");
     let (mut http, _) = serving(vec![
-        ("sha256", answer(200, &published(NETWORKS))),
+        ("sha256", answer(200, &KnownDigests::published(NETWORKS))),
         ("latest/origin-asn", answer(200, NETWORKS)),
     ]);
     let mut held = order(origin, 0, &stop, &validators);
@@ -383,7 +378,7 @@ fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
     let held_stamp = day("20261106");
     newer.held.stamp = Some(&held_stamp);
     let (mut http, _) = serving(vec![
-        ("sha256", answer(200, &published(NETWORKS))),
+        ("sha256", answer(200, &KnownDigests::published(NETWORKS))),
         ("latest/origin-asn", answer(200, NETWORKS)),
     ]);
     let refreshed = refresh(&newer, &mut http, &shelf);
@@ -407,7 +402,10 @@ fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
     );
     assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
     let (mut http, _) = serving(vec![
-        ("sha256", answer(200, &published(b"another file"))),
+        (
+            "sha256",
+            answer(200, &KnownDigests::published(b"another file")),
+        ),
         ("latest/origin-asn", answer(200, NETWORKS)),
     ]);
     assert_eq!(
@@ -429,11 +427,11 @@ fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
 fn says_when_the_download_cannot_be_hashed() {
     let (_scratch, shelf, stop, validators) = ready();
     let (mut http, _) = serving(vec![
-        ("sha256", answer(200, &published(NETWORKS))),
+        ("sha256", answer(200, &KnownDigests::published(NETWORKS))),
         ("latest/origin-asn", answer(200, NETWORKS)),
     ]);
     let mut order = order(entry("origin-asn"), 0, &stop, &validators);
-    order.digest = &refusing_digest;
+    order.digest = &|bytes| KnownDigests::refusing().sha256(bytes);
     assert_eq!(
         refresh(&order, &mut http, &shelf).err(),
         Some(Failure::Unhashed)
@@ -454,7 +452,7 @@ fn keeps_the_old_geoip_file_until_the_ledger_names_the_new_one() {
         .commit()
         .expect("the old file commits");
     let (mut http, _) = serving(vec![
-        ("sha256", answer(200, &published(NETWORKS))),
+        ("sha256", answer(200, &KnownDigests::published(NETWORKS))),
         ("latest/origin-asn", answer(200, NETWORKS)),
     ]);
     let mut held = order(origin, 1, &stop, &validators);
@@ -694,7 +692,7 @@ fn leaves_everything_as_it_was_when_any_step_of_a_source_fails() {
         (
             "origin-asn",
             vec![
-                ("sha256", answer(200, &published(NETWORKS))),
+                ("sha256", answer(200, &KnownDigests::published(NETWORKS))),
                 ("latest/origin-asn", answer(503, b"")),
             ],
         ),

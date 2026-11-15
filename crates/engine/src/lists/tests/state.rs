@@ -75,8 +75,7 @@ fn credits_exactly_the_lists_whose_license_asks_for_it() {
     let credits = credits();
     assert!(credits.iter().any(|&(owner, credit)| owner == "DB-IP"
         && credit.starts_with("IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0")));
-    assert!(credits.iter().any(|&(owner, credit)| owner == "APNIC"
-        && credit.ends_with("Re-use with attribution permitted.")));
+    assert!(credits.iter().all(|&(owner, _)| owner != "APNIC"));
     assert!(
         credits
             .iter()
@@ -87,7 +86,7 @@ fn credits_exactly_the_lists_whose_license_asks_for_it() {
             .iter()
             .any(|&(owner, credit)| owner == "gluetun" && credit.starts_with("MIT License"))
     );
-    assert_eq!(credits.len(), 4);
+    assert_eq!(credits.len(), 3);
 }
 
 #[test]
@@ -195,7 +194,7 @@ fn joins_every_problem_it_is_given() {
 fn keeps_a_lists_ledger_from_a_newer_sniffer() {
     let computer = Computer::new();
     fs::create_dir_all(computer.shelf()).expect("the shelf is made");
-    let ledger = b"ledger 3\nmullvad\t1700000000\t\n";
+    let ledger = b"ledger 4\nmullvad\t1700000000\t\n";
     fs::write(computer.shelf().join("ledger.tsv"), ledger).expect("the ledger is kept");
     let refresher = Refresher::start(&computer, unsubscribed(), None);
     assert!(settle(
@@ -435,7 +434,7 @@ fn takes_the_ledger_and_downloads_once_the_holder_closes() {
         "{held:?}"
     );
     assert!(first.handle.stop().is_ok());
-    assert!(computer.has_rung(Reach::Internet));
+    assert!(second.network.has_delivered(Reach::Internet));
     let has_downloaded = settle(&second.changes, &second.handle, |lists| {
         lists.problem().is_none()
             && lists

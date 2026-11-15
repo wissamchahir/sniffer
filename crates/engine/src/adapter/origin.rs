@@ -1,5 +1,3 @@
-use std::fmt;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sharing {
     MobileHotspot,
@@ -34,16 +32,5 @@ impl Origin {
     #[must_use]
     pub fn named(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|origin| origin.word() == word)
-    }
-}
-
-impl fmt::Display for Origin {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Console(Sharing::MobileHotspot) => "Mobile Hotspot",
-            Self::Console(Sharing::InternetConnectionSharing) => "Internet Connection Sharing",
-            Self::ThisComputer => "This PC",
-            Self::Chosen => "Your choice",
-        })
     }
 }

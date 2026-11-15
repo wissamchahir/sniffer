@@ -1,4 +1,3 @@
-use std::fmt;
 use std::net::IpAddr;
 
 use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
@@ -10,12 +9,10 @@ use super::names::{
 };
 use super::refresh::Index;
 use super::{Lists, Shelved};
-use crate::StaticText;
 use crate::location::AsNumber;
 use crate::lookups::Family;
 use crate::source::Source;
 use crate::special::PublicAddress;
-use crate::text;
 
 type CompanyTable<'text> = [(&'text str, &'text [u32])];
 
@@ -61,25 +58,10 @@ impl IpType {
     }
 
     #[must_use]
-    pub fn name(self) -> StaticText<'static> {
-        match self {
-            Self::Local => "Local",
-            Self::GameServer => "Game server",
-            Self::Relay => "Relay",
-            Self::Vpn => "VPN",
-            Self::Satellite => "Satellite",
-            Self::Hosting => "Hosting",
-            Self::Mobile => "Mobile",
-            Self::Isp => "ISP",
-            Self::Unknown => "Unknown",
-        }
-    }
-
-    #[must_use]
     pub fn of(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|ip_type| {
-            ip_type.key().eq_ignore_ascii_case(text) || ip_type.name().eq_ignore_ascii_case(text)
-        })
+        Self::ALL
+            .into_iter()
+            .find(|ip_type| ip_type.key().eq_ignore_ascii_case(text))
     }
 }
 
@@ -199,36 +181,6 @@ impl<'list> Classification<'list> {
         match self {
             Self::Known(typing) | Self::Provisional(typing) => *typing,
         }
-    }
-}
-
-impl fmt::Display for Classification<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let typing = self.typing();
-        write!(formatter, "{}", typing.ip_type.name())?;
-        match typing.matched {
-            Matched::List(owner) => write!(formatter, ", {}", text::shown(owner))?,
-            Matched::Company { name, network } => {
-                write!(formatter, ", {} {network}", text::shown(name))?;
-            }
-            Matched::Network { owner, network } => {
-                write!(formatter, ", {} {network}", text::shown(owner))?;
-            }
-            Matched::Hostname => formatter.write_str(", reverse DNS")?,
-            Matched::Registration => formatter.write_str(", RDAP")?,
-            Matched::Nothing => {}
-        }
-        let mut marks = Vec::new();
-        if typing.is_stale {
-            marks.push("stale");
-        }
-        if matches!(self, Self::Provisional(_)) {
-            marks.push("provisional");
-        }
-        if !marks.is_empty() {
-            write!(formatter, " ({})", marks.join(", "))?;
-        }
-        Ok(())
     }
 }
 
@@ -830,15 +782,12 @@ mod tests {
     #[test]
     fn gives_every_type_but_unknown_a_row_in_the_precedence_table() {
         for ip_type in IpType::ALL {
-            let name = ip_type.name();
-            assert_eq!(IpType::of(name), Some(ip_type));
+            let key = ip_type.key();
+            assert_eq!(IpType::of(key), Some(ip_type));
             if ip_type == IpType::Unknown {
                 continue;
             }
-            assert!(
-                PRECEDENCE.iter().any(|row| row.ip_type == ip_type),
-                "{name}"
-            );
+            assert!(PRECEDENCE.iter().any(|row| row.ip_type == ip_type), "{key}");
         }
     }
 
@@ -1004,20 +953,38 @@ mod tests {
             ],
             &[],
         );
-        for (address, shown) in [
-            ("104.28.88.130", "Relay, iCloud Private Relay"),
-            ("2a02:26f7:b000:4000::1", "Relay, iCloud Private Relay"),
-            ("104.28.8.1", "Relay, Cloudflare"),
-            ("80.67.167.81", "Relay, Tor"),
-            ("172.70.220.9", "Relay, Cloudflare"),
-            ("2a09:bac1:180::1", "Relay, Cloudflare"),
-            ("172.64.0.1", "Hosting, Cloudflare"),
-            ("104.28.0.5", "Unknown"),
+        for (address, expected) in [
+            (
+                "104.28.88.130",
+                known(IpType::Relay, Matched::List("iCloud Private Relay")),
+            ),
+            (
+                "2a02:26f7:b000:4000::1",
+                known(IpType::Relay, Matched::List("iCloud Private Relay")),
+            ),
+            (
+                "104.28.8.1",
+                known(IpType::Relay, Matched::List("Cloudflare")),
+            ),
+            ("80.67.167.81", known(IpType::Relay, Matched::List("Tor"))),
+            (
+                "172.70.220.9",
+                known(IpType::Relay, Matched::List("Cloudflare")),
+            ),
+            (
+                "2a09:bac1:180::1",
+                known(IpType::Relay, Matched::List("Cloudflare")),
+            ),
+            (
+                "172.64.0.1",
+                known(IpType::Hosting, Matched::List("Cloudflare")),
+            ),
+            ("104.28.0.5", known(IpType::Unknown, Matched::Nothing)),
         ] {
             let address: IpAddr = address.parse().expect("an address");
             assert_eq!(
-                lists.classify_on(address, None, &SILENT).to_string(),
-                shown,
+                lists.classify_on(address, None, &SILENT),
+                expected,
                 "{address}"
             );
         }
@@ -1035,16 +1002,32 @@ mod tests {
             )],
             &[],
         );
-        for (address, network, shown) in [
-            ("69.195.160.49", Some(AsNumber(13_335)), "Unknown"),
-            ("2605:59c7:a000::1", Some(AsNumber(13_335)), "Unknown"),
-            ("69.195.160.49", None, "Satellite, Starlink"),
-            ("98.97.8.5", Some(AsNumber(14_593)), "Satellite, Starlink"),
+        for (address, network, expected) in [
+            (
+                "69.195.160.49",
+                Some(AsNumber(13_335)),
+                known(IpType::Unknown, Matched::Nothing),
+            ),
+            (
+                "2605:59c7:a000::1",
+                Some(AsNumber(13_335)),
+                known(IpType::Unknown, Matched::Nothing),
+            ),
+            (
+                "69.195.160.49",
+                None,
+                known(IpType::Satellite, Matched::List("Starlink")),
+            ),
+            (
+                "98.97.8.5",
+                Some(AsNumber(14_593)),
+                known(IpType::Satellite, Matched::List("Starlink")),
+            ),
         ] {
             let address: IpAddr = address.parse().expect("an address");
             assert_eq!(
-                lists.classify_on(address, network, &SILENT).to_string(),
-                shown,
+                lists.classify_on(address, network, &SILENT),
+                expected,
                 "{address} on {network:?}"
             );
         }
@@ -1636,61 +1619,6 @@ mod tests {
             "DMHS PartGmbB Steuerberater",
         ] {
             assert!(!has_a_mobile_network(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn words_a_classification_with_its_match_and_marks() {
-        let typing = |ip_type, matched| Typing {
-            ip_type,
-            matched,
-            is_stale: false,
-        };
-        for (classification, text) in [
-            (
-                Classification::Known(typing(IpType::Vpn, Matched::List("NordVPN"))),
-                "VPN, NordVPN",
-            ),
-            (
-                Classification::Provisional(Typing {
-                    is_stale: true,
-                    ..typing(
-                        IpType::GameServer,
-                        Matched::Company {
-                            name: "Rockstar",
-                            network: AsNumber(46_555),
-                        },
-                    )
-                }),
-                "Game server, Rockstar AS46555 (stale, provisional)",
-            ),
-            (
-                Classification::Known(Typing {
-                    is_stale: true,
-                    ..typing(
-                        IpType::Isp,
-                        Matched::Network {
-                            owner: "APNIC",
-                            network: AsNumber(3_320),
-                        },
-                    )
-                }),
-                "ISP, APNIC AS3320 (stale)",
-            ),
-            (
-                Classification::Known(typing(IpType::Mobile, Matched::Hostname)),
-                "Mobile, reverse DNS",
-            ),
-            (
-                Classification::Known(typing(IpType::Mobile, Matched::Registration)),
-                "Mobile, RDAP",
-            ),
-            (
-                Classification::Provisional(typing(IpType::Unknown, Matched::Nothing)),
-                "Unknown (provisional)",
-            ),
-        ] {
-            assert_eq!(classification.to_string(), text);
         }
     }
 }

@@ -291,6 +291,7 @@ impl LookupService {
 
 #[cfg(test)]
 mod tests {
+    use crate::http::Unreached;
     use std::time::{Duration, Instant};
 
     use super::super::tests::{
@@ -453,10 +454,8 @@ mod tests {
     #[test]
     fn carries_on_when_a_fetch_thread_stops_mid_lookup() {
         let second = ipv4([8, 8, 4, 4]);
-        let fake = Fake {
-            panics_on: Some(ARIN.to_owned()),
-            ..Fake::default()
-        };
+        let fake = Fake::default();
+        fake.network.pages().panics_on(ARIN);
         bootstrap(&fake);
         fake.serve(
             "https://rdap.arin.net/registry/ip/8.8.4.4",
@@ -634,10 +633,7 @@ mod tests {
     #[test]
     fn spaces_two_lacnic_lookups_six_seconds_apart() {
         let clock = ManualClock::default();
-        let fake = Fake {
-            clock: clock.clock(),
-            ..Fake::default()
-        };
+        let fake = Fake::on(clock.clock());
         fake.serve(
             IANA,
             200,
@@ -789,10 +785,7 @@ mod tests {
     #[test]
     fn a_redirected_retry_waits_for_the_host_it_asks_first() {
         let clock = ManualClock::default();
-        let fake = Fake {
-            clock: clock.clock(),
-            ..Fake::default()
-        };
+        let fake = Fake::on(clock.clock());
         bootstrap(&fake);
         let redirected = ipv4([8, 8, 8, 8]);
         let other = ipv4([8, 8, 4, 4]);
@@ -833,7 +826,7 @@ mod tests {
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
-            &LookupFailure::Unreachable(Message::new("no such page in the fake"))
+            &LookupFailure::Unreachable(Unreached::Said(Message::new("no such page in the fake")))
         )));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
     }
@@ -846,30 +839,29 @@ mod tests {
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
-            &LookupFailure::Unreachable(Message::new("no such page in the fake"))
+            &LookupFailure::Unreachable(Unreached::Said(Message::new("no such page in the fake")))
         )));
         assert_eq!(fake.fetched(), [IANA]);
     }
 
     #[test]
     fn waits_offline_when_the_network_drops_while_asking_iana() {
-        asks_again_after_waiting_offline(
-            &Fake {
-                goes_offline_on: Some(IANA.to_owned()),
-                ..Fake::default()
-            },
-            IANA,
-        );
+        asks_again_after_waiting_offline(&going_offline_on(IANA), IANA);
     }
 
     #[test]
     fn waits_offline_when_the_network_drops_while_asking_a_registry() {
-        let fake = Fake {
-            goes_offline_on: Some(ARIN.to_owned()),
-            ..Fake::default()
-        };
+        let fake = going_offline_on(ARIN);
         bootstrap(&fake);
         asks_again_after_waiting_offline(&fake, ARIN);
+    }
+
+    fn going_offline_on(address: &str) -> Fake {
+        let fake = Fake::default();
+        Fake {
+            network: fake.network.clone().going_offline_on(address),
+            ..fake
+        }
     }
 
     fn asks_again_after_waiting_offline(fake: &Fake, dropped: &str) {
@@ -889,10 +881,10 @@ mod tests {
     #[test]
     fn retries_at_once_when_the_network_returns_before_a_fetch_answers() {
         for dropped in [IANA, ARIN] {
+            let fake = Fake::default();
             let fake = Fake {
-                goes_offline_on: Some(dropped.to_owned()),
-                has_early_reconnect: true,
-                ..Fake::default()
+                network: fake.network.clone().blinking_offline_on(dropped),
+                ..fake
             };
             if dropped == ARIN {
                 bootstrap(&fake);

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::{
-    CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, Unopened, filtered,
-    run,
+    CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Reporter, STATISTICS_INTERVAL, Unopened,
+    filtered, run,
 };
 use crate::block::AddressBlock;
 use crate::libpcap;
@@ -55,11 +55,7 @@ fn start_on(
                 opened(&loaded, &adapter)
                     .and_then(|capture| filtered(capture, network))
                     .map_or_else(
-                        |error| {
-                            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
-                                error.to_string(),
-                            )))
-                        },
+                        |error| CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::from(error))),
                         |mut live| run(&mut live, network, &special, STATISTICS_INTERVAL, send),
                     )
             });
@@ -334,9 +330,9 @@ pub(super) mod tests {
                     let live = opened(&loaded, &adapter.name)
                         .and_then(|capture| crate::capture::filtered(capture, network))
                         .map_err(|error| {
-                            crate::capture::Unopened::Thread(crate::message::Message::new(
-                                error.to_string(),
-                            ))
+                            crate::capture::Unopened::Thread(crate::message::Message::new(format!(
+                                "{error:?}"
+                            )))
                         })?;
                     let mut frames = Rewritten {
                         live,
@@ -404,7 +400,7 @@ pub(super) mod tests {
 
     fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
         let delivered = Arc::new(AtomicU64::new(0));
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(flood_system(load, shape, &delivered))
             .build()
             .expect("the services start");
@@ -418,7 +414,7 @@ pub(super) mod tests {
     ) -> (Sniffer, Arc<AtomicU64>, recorder::Recording, Scratch) {
         let delivered = Arc::new(AtomicU64::new(0));
         let scratch = Scratch::new();
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(flood_system(load, shape, &delivered))
             .keeping(&scratch)
             .with_session(

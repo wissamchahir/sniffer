@@ -34,10 +34,11 @@ mod tests {
     use sniffer_engine::sniffer::Sniffer;
 
     use super::Frame;
-    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
+    use crate::capture::tests::{Opening, TestCapture, wi_fi};
 
     fn frame_of(computer: TestCapture) -> Frame {
-        let sniffer = Sniffer::assemble(computer.parts(), None).expect("the Sniffer starts");
+        let sniffer = Sniffer::assemble(crate::test_support::engine(computer).parts(), None)
+            .expect("the Sniffer starts");
         assert!(crate::test_support::until(
             &sniffer,
             sniffer_engine::capturing::Capturing::is_settled
@@ -53,10 +54,11 @@ mod tests {
         assert!(!frame_of(TestCapture::with(vec![adapter.clone()], Opening::Panics)).is_over());
         assert!(frame_of(TestCapture::with(Vec::new(), Opening::Panics)).is_over());
         let unlisted = TestCapture::with(vec![adapter.clone()], Opening::Panics);
-        *unlisted.shared.adapters.lock().expect("the adapters") =
-            Err(sniffer_engine::adapter::ListFailure::Npcap(
+        *unlisted.shared.adapters.lock().expect("the adapters") = Err(
+            sniffer_engine::adapter::ListFailure::Npcap(sniffer_engine::capture::NpcapError::Said(
                 sniffer_engine::message::Message::new("access denied"),
-            ));
+            )),
+        );
         assert!(frame_of(unlisted).is_over());
         assert!(frame_of(TestCapture::with(vec![adapter], Opening::Panics).unchecked()).is_over());
         assert!(

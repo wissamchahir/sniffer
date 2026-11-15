@@ -3,9 +3,9 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use super::origin::Origin;
 use crate::block::AddressBlock;
+use crate::capture::NpcapError;
 #[cfg(any(windows, test))]
 use crate::libpcap;
-use crate::message::Message;
 
 pub(super) const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 pub(super) const HOTSPOT_DESCRIPTION: &str = "Microsoft Wi-Fi Direct Virtual Adapter";
@@ -136,7 +136,7 @@ pub enum NetmaskProblem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListFailure {
     NotLoaded,
-    Npcap(Message),
+    Npcap(NpcapError),
     ConsoleNetmask {
         adapter: String,
         host: Ipv4Addr,
@@ -261,7 +261,7 @@ impl CaptureAdapter {
 #[cfg(windows)]
 pub fn list(loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
     let devices = libpcap::Device::list(loaded)
-        .map_err(|error| ListFailure::Npcap(Message::new(error.to_string())))?;
+        .map_err(|error| ListFailure::Npcap(NpcapError::from(error)))?;
     devices.into_iter().map(Adapter::try_from).collect()
 }
 

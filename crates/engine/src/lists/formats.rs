@@ -1,5 +1,3 @@
-use std::fmt;
-
 use crate::json::JsonError;
 use crate::location::GeoIpError;
 use crate::message::Message;
@@ -24,8 +22,9 @@ pub enum ParseError {
     NotJson { offset: usize },
     TooDeep { offset: usize, deepest: usize },
     GeoIp(GeoIpError),
-    NoColumns { list: String, columns: String },
-    NoColumn { list: String, column: String },
+    NoMakerColumns,
+    NoHostingColumn,
+    NoShareColumns,
     NoAssignment { line: usize },
     NoAsNumber { line: usize },
     NoAsShare { line: usize },
@@ -44,69 +43,6 @@ impl From<JsonError> for ParseError {
         match error {
             JsonError::NotJson { offset } => Self::NotJson { offset },
             JsonError::TooDeep { offset, deepest } => Self::TooDeep { offset, deepest },
-        }
-    }
-}
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotText(reason) => {
-                write!(formatter, "the list isn't UTF-8 text: {}", reason.text())
-            }
-            Self::NotJson { offset } => write!(formatter, "not JSON at byte {offset}"),
-            Self::TooDeep { offset, deepest } => write!(
-                formatter,
-                "nested deeper than {deepest} levels at byte {offset}"
-            ),
-            Self::GeoIp(GeoIpError::Unreadable(reason)) => write!(
-                formatter,
-                "the file isn't a GeoIP database: {}",
-                reason.text()
-            ),
-            Self::GeoIp(GeoIpError::Loops) => {
-                formatter.write_str("the file isn't a GeoIP database: its search tree loops")
-            }
-            Self::GeoIp(GeoIpError::BuiltInUnreadable) => formatter.write_str(
-                "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind",
-            ),
-            Self::GeoIp(GeoIpError::WrongDatabase { found, expected }) => write!(
-                formatter,
-                "the database is {}, not {}",
-                found.text(),
-                expected.text()
-            ),
-            Self::NoColumns { list, columns } => {
-                write!(formatter, "{list} has no {columns} columns")
-            }
-            Self::NoColumn { list, column } => {
-                write!(formatter, "{list} has no {column} column")
-            }
-            Self::NoAssignment { line } => write!(formatter, "line {line} holds no assignment"),
-            Self::NoAsNumber { line } => write!(formatter, "line {line} holds no AS number"),
-            Self::NoAsShare { line } => {
-                write!(formatter, "line {line} holds no AS number and share")
-            }
-            Self::NoAddressBlock { line } => {
-                write!(formatter, "line {line} holds no address block")
-            }
-            Self::NotAnAddress(address) => {
-                write!(formatter, "{address} is no IP address or block")
-            }
-            Self::BlockTooWide { block, widest } => {
-                write!(formatter, "{block} is wider than a /{widest} block")
-            }
-            Self::NoChecksum => formatter.write_str("the checksum file holds no SHA-256"),
-            Self::NoPageLink => formatter.write_str("the page link needs a start and an end"),
-            Self::NoPageFile { starts, ends } => {
-                write!(formatter, "the page names no {starts}…{ends} file")
-            }
-            Self::TwoPageFiles { first, second } => {
-                write!(formatter, "the page names two files, {first} and {second}")
-            }
-            Self::NoRegistryRows => formatter.write_str(
-                "the registry has no rows, no Address Block and Globally Reachable columns, or a row without them",
-            ),
         }
     }
 }
@@ -130,8 +66,7 @@ mod tests {
     use crate::json::Step;
     use crate::lists::csv;
     use crate::lists::index::{Category, Share};
-    use crate::location::{AsNumber, GeoIpError};
-    use crate::message::Message;
+    use crate::location::AsNumber;
 
     fn cuts(text: &str) -> impl Iterator<Item = &str> {
         text.char_indices()
@@ -333,10 +268,7 @@ mod tests {
         assert_eq!(networks.records(), 2);
         assert_eq!(
             hosting_networks(b"Entity,ASN\n"),
-            Err(ParseError::NoColumn {
-                list: "the list".to_owned(),
-                column: "ASN".to_owned(),
-            })
+            Err(ParseError::NoHostingColumn)
         );
         for row in ["AS12,x", "+12,x", ",x"] {
             let list = format!("ASN,Entity\n{row}\n");
@@ -354,7 +286,7 @@ mod tests {
         let shares = shares(report).expect("the sample is APNIC's report");
         assert_eq!(shares.of(&AsNumber(55_836)).copied(), Some(Share::of(4856)));
         assert_eq!(shares.of(&AsNumber(24_940)).copied(), Some(Share::of(146)));
-        assert!(super::shares(b"AS,CC\n").is_err());
+        assert_eq!(super::shares(b"AS,CC\n"), Err(ParseError::NoShareColumns));
         for network in ["\"55836\"", "AS+12", "AS"] {
             let report = format!("AS,% of Country\n{network},1.00\n");
             assert_eq!(
@@ -420,7 +352,10 @@ mod tests {
             Some("The \"Quoted\" Maker")
         );
         assert_eq!(makers.records(), 3);
-        assert!(super::makers(b"Registry,Assignment\n").is_err());
+        assert_eq!(
+            super::makers(b"Registry,Assignment\n"),
+            Err(ParseError::NoMakerColumns)
+        );
         assert_eq!(
             super::makers(b"Registry,Assignment,Organization Name\nMA-L,28-6F-B9,Nokia\n"),
             Err(ParseError::NoAssignment { line: 2 })
@@ -593,110 +528,6 @@ mod tests {
             Err(ParseError::NotJson { offset: 0 })
         );
         assert!(text(b"10.0.0.0/8\xff").is_err());
-    }
-
-    #[test]
-    fn says_each_parse_failure_in_a_sentence() {
-        let failures = [
-            (
-                ParseError::NotText(Message::new("invalid utf-8")),
-                "the list isn't UTF-8 text: invalid utf-8",
-            ),
-            (ParseError::NotJson { offset: 0 }, "not JSON at byte 0"),
-            (
-                ParseError::TooDeep {
-                    offset: 72,
-                    deepest: 64,
-                },
-                "nested deeper than 64 levels at byte 72",
-            ),
-            (
-                ParseError::GeoIp(GeoIpError::Unreadable(Message::new("not a database"))),
-                "the file isn't a GeoIP database: not a database",
-            ),
-            (
-                ParseError::GeoIp(GeoIpError::Loops),
-                "the file isn't a GeoIP database: its search tree loops",
-            ),
-            (
-                ParseError::GeoIp(GeoIpError::BuiltInUnreadable),
-                "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind",
-            ),
-            (
-                ParseError::GeoIp(GeoIpError::WrongDatabase {
-                    found: Message::new("DBIP-City-Lite"),
-                    expected: Message::new("GeoIP2-Country"),
-                }),
-                "the database is DBIP-City-Lite, not GeoIP2-Country",
-            ),
-            (
-                ParseError::NoColumns {
-                    list: "the registry".to_owned(),
-                    columns: "Assignment and Organization Name".to_owned(),
-                },
-                "the registry has no Assignment and Organization Name columns",
-            ),
-            (
-                ParseError::NoColumn {
-                    list: "the list".to_owned(),
-                    column: "ASN".to_owned(),
-                },
-                "the list has no ASN column",
-            ),
-            (
-                ParseError::NoAssignment { line: 2 },
-                "line 2 holds no assignment",
-            ),
-            (
-                ParseError::NoAsNumber { line: 2 },
-                "line 2 holds no AS number",
-            ),
-            (
-                ParseError::NoAsShare { line: 2 },
-                "line 2 holds no AS number and share",
-            ),
-            (
-                ParseError::NoAddressBlock { line: 2 },
-                "line 2 holds no address block",
-            ),
-            (
-                ParseError::NotAnAddress("x".to_owned()),
-                "x is no IP address or block",
-            ),
-            (
-                ParseError::BlockTooWide {
-                    block: "0.0.0.0/0".to_owned(),
-                    widest: 8,
-                },
-                "0.0.0.0/0 is wider than a /8 block",
-            ),
-            (ParseError::NoChecksum, "the checksum file holds no SHA-256"),
-            (
-                ParseError::NoPageLink,
-                "the page link needs a start and an end",
-            ),
-            (
-                ParseError::NoPageFile {
-                    starts: "a".to_owned(),
-                    ends: "b".to_owned(),
-                },
-                "the page names no a…b file",
-            ),
-            (
-                ParseError::TwoPageFiles {
-                    first: "a".to_owned(),
-                    second: "b".to_owned(),
-                },
-                "the page names two files, a and b",
-            ),
-            (
-                ParseError::NoRegistryRows,
-                "the registry has no rows, no Address Block and Globally Reachable columns, or a row without them",
-            ),
-        ];
-        for (failure, words) in failures {
-            assert_eq!(failure.to_string(), words);
-        }
     }
 
     #[test]

@@ -488,7 +488,7 @@ mod tests {
     };
     use crate::adapter::{CaptureAdapter, Origin};
     use crate::block::AddressBlock;
-    use crate::capture::{CaptureEvent, STATISTICS_INTERVAL, Statistics};
+    use crate::capture::{CaptureEvent, NpcapError, STATISTICS_INTERVAL, Statistics};
     use crate::capturing::{
         CaptureState, Capturing, Closing, Command as CaptureCommand, Feed, Run, RunNumber,
     };
@@ -689,7 +689,7 @@ mod tests {
     }
 
     fn engine_on(computer: &TestCapture, clock: &ManualClock) -> Sniffer {
-        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(computer.clone())
             .on(clock)
             .build()
@@ -1192,7 +1192,7 @@ mod tests {
         assert!(until(sniffer.changes_handle(), || computer.has_delivered(
             0,
             CaptureEvent::Ended(crate::capture::CaptureEnd::Failed(
-                crate::capture::CaptureFailure::Npcap(Message::new("read error"))
+                crate::capture::CaptureFailure::Npcap(NpcapError::Said(Message::new("read error")))
             ))
         )));
         assert!(until(sniffer.changes_handle(), || sniffer

@@ -16,10 +16,12 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 | No test checks only something trivial                               | A test fails when the behavior a user sees breaks                          |
 | No `unwrap`, `expect`, `panic!` or panicking indexing outside tests | A hostile packet can't crash Sniffer                                       |
 | Windows-only code stays thin, in `windows.rs` files                 | The tests on any system reach everything else through a trait they replace |
+| Every sentence the program shows comes from `crates/app/src/wording/` | A rewording is one change in one place, and `every_sentence_the_program_shows_comes_from_wording` finds a sentence literal anywhere else in the program |
+| The engine builds no sentence a user reads | `displays_only_the_values_a_file_or_a_format_holds` lists every type the engine gives a `Display`, each a value a file or a format holds, and `builds_no_error_or_message_from_words_of_its_own` finds a `Message` or `io::Error` the engine makes from its own words |
 
 ## Tests that stay independent
 
-Eight ways a test once broke another test, or passed only by timing, and what to do instead:
+Nine ways a test once broke another test, or passed only by timing, and what to do instead:
 
 - A test waits through the one wait module, `crates/engine/src/test_support/wait.rs`: `until` and `settle` look first and look again at each ring of `Changes`, and `has_rung` waits for a ring.
   Each waits up to `PATIENCE`, the one deadline the tests own: 60 seconds, the time after which Rust's test harness reports a test as running too long.
@@ -29,10 +31,26 @@ Eight ways a test once broke another test, or passed only by timing, and what to
 - A test of the whole engine builds it with `crate::test_support::TestEngine`, which assembles every service on a `ManualClock`, handed in with `TestEngine::on` when the test steps it, so a timer fires only when the test advances the clock and flushes the service twice, and a late answer or a wake comes from stepped time, not from a sleep.
 - A test proves that something did not happen with `Handle::has_gone_idle`, never by waiting out a timeout.
   It answers once the service has no letter waiting, no timer already due and no worker still owing an answer, because `Mailbox::spawn` and the `lookups-fetch` courier hold an `Errand` until their answer is delivered.
+- A test of a whole command can't reach `has_gone_idle`, since the command builds its own `Sniffer`, so it acts from the command's interrupt check instead.
+  `crate::test_support::waiting_for` names the `Need` that `Sniffer::ready` is waiting on in the calling thread, so the check releases a held test adapter, or reads what has happened so far, at the moment the command waits for that need.
 - A flush, `Handle::has_flushed`, answers once the service handled every letter queued before it, and ends the service's batch there, so a second flush answers only after the service came round its loop and woke if its time had come.
 - A test capture from `crate::test_support::TestCapture` queues its scripted events inside `open`, so the capture service holds them before its start answer, and it sends no `Idle`; only `Opening::DeliversWhen`, behind a gate the test opens, and `Opening::ListsAfter`, after the delay the test names, deliver later.
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.
 - A test on Windows replaces a file the way `replace` in `crates/engine/src/replacing/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
+
+## Test adapters
+
+Each seam a test replaces has one scripted test adapter, kept beside the seam, that keeps the real adapter's contract.
+
+- `sniffer_engine::test_support::TestEngine` is the one builder of the engine's `Parts`: it starts from a scripted adapter for every seam, a test replaces only the adapters it cares about, and `TestEngine::build` assembles the engine while `TestEngine::parts` hands the `Parts` to an app command, so a change to `Parts` touches only `TestEngine`.
+  The app's `crate::test_support::engine` starts it from a test capture, a scratch folder and `UnpluggedNetwork`.
+- `sniffer_engine::test_support::adapter` builds every network adapter a test lists, and `wi_fi` and `hotspot` are the two the tests share.
+- `sniffer_engine::test_support::Scratch` is the one temporary folder: a test that writes a file writes it in a `Scratch`, which is fresh for each test and removed when the test drops it, and `Scratch::folders` gives the engine its folders inside it.
+- `crate::test_support::host` is the one builder of the app's `Host`, with no engine, the tests' fixed clock, the real pacer and nothing typed, and a test names only what it changes, such as `assembling` for its parts or `interrupted_by` for its interrupt check.
+- `sniffer_engine::lists::KnownDigests` answers the hashing seam with real SHA-256 digests from a table of fixed inputs, each named by its source, and `KnownDigests::refusing` answers as a failed BCrypt call does.
+  A Windows test checks every digest in the table against BCrypt, and an input outside the table ends the test, so no test passes on a wrong digest.
+- `sniffer_engine::network::ScriptedNetwork` answers the network seam: it serves the pages of a `ServedPages`, or refuses with a reason, reports the reach the test names to every watcher, and can go offline when an address is fetched.
+  A service that has to stop is scripted by name, with `dying_in_watch` or `dying_in_exchange`, and a start the test holds is scripted with a `Hold` it releases.
 
 ## The checks
 

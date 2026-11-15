@@ -35,6 +35,8 @@ use crate::watching::DeviceChoice;
 
 mod readiness;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use readiness::waiting_for;
 pub use readiness::{CAPTURE_PATIENCE, Need, Readiness, Why};
 
 #[derive(Default)]
@@ -681,9 +683,7 @@ mod tests {
     use crate::connectivity::Reach;
     use crate::datagram::Datagram;
     use crate::devices::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
-    use crate::folders::Folders;
     use crate::hiding::{Outcome, RuleId, Target};
-    use crate::http::Exchange;
     use crate::line::Pinger;
     use crate::lists::Lists;
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
@@ -692,18 +692,17 @@ mod tests {
     use crate::lookups::service::tests::{Fake, addresses, names};
     use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup};
     use crate::message::Message;
-    use crate::network::Network;
+    use crate::network::ScriptedNetwork;
     use crate::peers::Traffic;
-    use crate::service::Sink;
     use crate::service::{
         Cause, Changes, Clock, StartError, StartFailure, Step, Stopped, Waited, start,
     };
     use crate::special::Registry;
     use crate::storage::tests::refuse_joins;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, ask};
-    use crate::test_support::Scratch;
     use crate::test_support::{GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
     use crate::test_support::{PATIENCE, settle, until};
+    use crate::test_support::{Page, Scratch, ServedPages};
     use crate::watching::DeviceChoice;
 
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
@@ -767,85 +766,23 @@ mod tests {
         }
     }
 
-    #[derive(Clone)]
-    struct Watching {
-        computer: Computer,
-        sinks: Arc<Mutex<Vec<Sink<Reach>>>>,
-    }
-
-    impl Watching {
-        fn new(computer: &Computer) -> Self {
-            Self {
-                computer: computer.clone(),
-                sinks: Arc::default(),
-            }
-        }
-
-        fn count(&self) -> usize {
-            self.sinks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .len()
-        }
-
-        fn has_rung(&self, reach: Reach) -> bool {
-            self.sinks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .iter()
-                .all(|sink| sink.has_delivered(reach))
-        }
-    }
-
-    impl Network for Watching {
-        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            self.computer.exchange()
-        }
-
-        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            self.sinks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(changes.clone());
-            self.computer.watch_reach(changes)
-        }
-    }
-
-    #[derive(Clone)]
-    struct OneList(Computer);
-
-    impl Network for OneList {
-        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            self.0
-                .exchange()
-                .map(|inner| -> Box<dyn Exchange> { Box::new(OnlyCloudflare(inner)) })
-        }
-
-        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            self.0.watch_reach(changes)
-        }
-    }
-
-    struct OnlyCloudflare(Box<dyn Exchange>);
-
-    impl Exchange for OnlyCloudflare {
-        fn exchange(
-            &mut self,
-            outgoing: &crate::http::Outgoing<'_>,
-        ) -> Result<crate::http::Incoming<'_>, String> {
-            if outgoing.address().text().contains("ips-v4") {
-                self.0.exchange(outgoing)
-            } else {
-                Err("this test downloads only the Cloudflare list".to_owned())
-            }
-        }
+    fn only_cloudflare() -> ScriptedNetwork {
+        let pages = ServedPages::default();
+        pages.failing_missing("this test downloads only the Cloudflare list");
+        pages.serve_containing(
+            "ips-v4",
+            Page::answering(200, crate::test_support::fixtures::CLOUDFLARE),
+        );
+        ScriptedNetwork::serving(pages)
     }
 
     #[test]
     fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service() {
         fn problem() -> crate::storage::Problem {
             crate::storage::Problem::Failed(crate::storage::ProblemFailure::Refused(
-                crate::message::Message::new("disk I/O error"),
+                crate::storage::DatabaseFailure::Said(crate::message::Message::new(
+                    "disk I/O error",
+                )),
             ))
         }
 
@@ -946,8 +883,7 @@ mod tests {
 
     #[test]
     fn starts_every_service_on_the_shared_doorbell() {
-        let computer = Computer::offline();
-        let sniffer = TestEngine::new(Arc::new(computer))
+        let sniffer = TestEngine::default()
             .capturing(two_pcs())
             .build()
             .expect("the services start");
@@ -976,8 +912,7 @@ mod tests {
 
     #[test]
     fn pauses_and_resumes_the_capture_through_the_sniffer() {
-        let computer = Computer::offline();
-        let sniffer = TestEngine::new(Arc::new(computer))
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .build()
             .expect("the services start");
@@ -1010,8 +945,7 @@ mod tests {
 
     #[test]
     fn says_which_service_died_first_and_why() {
-        let computer = Computer::offline();
-        let sniffer = TestEngine::new(Arc::new(computer))
+        let sniffer = TestEngine::default()
             .capturing(panicking_pc())
             .build()
             .expect("the services start");
@@ -1039,8 +973,7 @@ mod tests {
 
     #[test]
     fn one_sightings_read_joins_the_peer_with_its_capture() {
-        let computer = Computer::offline();
-        let sniffer = TestEngine::new(Arc::new(computer))
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .build()
             .expect("the services start");
@@ -1079,7 +1012,7 @@ mod tests {
 
     #[test]
     fn sightings_of_names_the_addresses_it_is_given_without_the_capture() {
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .build()
             .expect("the services start");
@@ -1098,7 +1031,7 @@ mod tests {
         let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
         assert_eq!(storage.edit(Edit::ChooseDevice(saved)), Ok(()));
         assert!(storage.stop().is_ok());
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .with_folders(Ok(scratch.folders()))
             .build()
@@ -1126,7 +1059,7 @@ mod tests {
         let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
         assert_eq!(storage.edit(Edit::Choose(saved.clone())), Ok(()));
         assert!(storage.stop().is_ok());
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .with_folders(Ok(scratch.folders()))
             .build()
@@ -1156,7 +1089,7 @@ mod tests {
             local: captured_address.into(),
             ..Datagram::sample(GOOGLE.into())
         };
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(TestCapture::with(
                 vec![crate::test_support::wi_fi()],
                 Opening::Delivers(vec![CaptureEvent::Datagram(datagram)]),
@@ -1203,8 +1136,7 @@ mod tests {
     #[test]
     fn a_sighting_holds_a_public_ipv6_peer_without_details_of_the_ipv4_lists() {
         let scratch = Scratch::new();
-        let computer = Computer::offline();
-        let sniffer = TestEngine::new(Arc::new(computer))
+        let sniffer = TestEngine::default()
             .capturing(two_pcs())
             .keeping(&scratch)
             .build()
@@ -1291,10 +1223,7 @@ mod tests {
     #[test]
     fn a_storage_only_start_saves_the_notebook_without_the_other_services() {
         let scratch = Scratch::new();
-        let folders = Folders::under(
-            &scratch.path().join("Roaming"),
-            &scratch.path().join("Local"),
-        );
+        let folders = scratch.folders();
         let friend = Ipv4Addr::new(203, 0, 113, 7);
         let label = |storage: &StorageOnly| {
             storage
@@ -1338,7 +1267,7 @@ mod tests {
     fn a_stop_names_a_service_thread_still_running_at_its_deadline() {
         let (started, is_started) = mpsc::channel();
         let (gate, is_open) = mpsc::channel();
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+        let sniffer = TestEngine::default()
             .pinging(HeldPinger {
                 started,
                 gate: Mutex::new(is_open),
@@ -1360,7 +1289,7 @@ mod tests {
     fn a_storage_only_stop_says_when_the_last_save_failed() {
         let scratch = Scratch::new();
         refuse_joins(&scratch.folders());
-        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .keeping(&scratch)
             .build()
@@ -1384,14 +1313,14 @@ mod tests {
     #[test]
     fn both_services_watch_the_one_network_parts_built() {
         let computer = Computer::new();
-        let watching = Watching::new(&computer);
-        let sniffer = TestEngine::new(Arc::new(computer))
+        let network = computer.network();
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
-            .watching(watching.clone())
+            .watching(network.clone())
             .resolving(Fake::default())
             .build()
             .expect("the services start");
-        assert!(until(&sniffer.changes, || { watching.count() == 2 }));
+        assert!(until(&sniffer.changes, || network.watch_count() == 2));
         let (reply, _) =
             crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
         assert!(
@@ -1404,7 +1333,7 @@ mod tests {
                 .lookups
                 .read(|lookups| lookups.answers(GOOGLE).is_some())
         }));
-        assert!(watching.has_rung(Reach::Offline));
+        assert!(network.has_delivered(Reach::Offline));
         assert!(until(&sniffer.changes, || {
             sniffer.lookups.read(|lookups| {
                 lookups
@@ -1418,16 +1347,13 @@ mod tests {
     #[test]
     fn downloads_the_due_lists_as_soon_as_the_network_watch_registers() {
         let scratch = Scratch::new();
-        let folders = Folders::under(
-            &scratch.path().join("Roaming"),
-            &scratch.path().join("Local"),
-        );
+        let folders = scratch.folders();
         let computer = Computer::new();
-        let watching = Watching::new(&computer);
-        let sniffer = TestEngine::new(Arc::new(computer))
+        let network = computer.network();
+        let sniffer = TestEngine::default()
             .capturing(one_pc())
             .with_folders(Ok(folders))
-            .watching(watching)
+            .watching(network)
             .resolving(Fake::default())
             .build()
             .expect("the services start");
@@ -1443,18 +1369,16 @@ mod tests {
     #[test]
     fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
         let scratch = Scratch::new();
-        let root = scratch.path().to_path_buf();
-        let folders = Folders::under(&root.join("Roaming"), &root.join("Local"));
-        let computer = Computer::new();
+        let folders = scratch.folders();
         let fake = Fake::answering(&[
             ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
             ("dns.google", addresses(&[GOOGLE.into()])),
         ]);
         let parts = || {
-            TestEngine::new(Arc::new(computer.clone()))
+            TestEngine::default()
                 .capturing(one_pc())
                 .with_folders(Ok(folders.clone()))
-                .watching(OneList(computer.clone()))
+                .watching(only_cloudflare())
                 .resolving(fake.clone())
                 .build()
                 .expect("the services start")
@@ -1492,7 +1416,7 @@ mod tests {
             "Cache/lists/cloudflare",
             "Cache/lookups/hostname-8.8.8.8",
         ] {
-            let path = root.join("Local").join("Sniffer").join(file);
+            let path = scratch.path().join("Local").join("Sniffer").join(file);
             assert!(path.is_file(), "{}", path.display());
         }
         let asked = fake.asked().len();

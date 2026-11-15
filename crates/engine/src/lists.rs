@@ -5,6 +5,8 @@ mod failure;
 mod formats;
 mod index;
 pub mod ip_types;
+#[cfg(any(test, feature = "test-support"))]
+mod known_digests;
 mod ledger;
 mod month;
 mod names;
@@ -90,8 +92,10 @@ pub(crate) fn reads_list(download: &[u8]) -> usize {
 #[cfg(windows)]
 pub use windows::WindowsLists;
 
-pub use self::failure::{Failure, SavedFailure};
+pub use self::failure::{Failure, FailureKind, SavedFailure};
 pub use self::formats::ParseError;
+#[cfg(any(test, feature = "test-support"))]
+pub use self::known_digests::KnownDigests;
 pub use self::ledger::{LedgerProblem, UnreadLedger};
 pub use self::observed::Observed;
 #[cfg(test)]

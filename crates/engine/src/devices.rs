@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -7,10 +6,6 @@ use crate::adapter::CaptureAdapter;
 use crate::datagram::Datagram;
 use crate::message::Message;
 use crate::peers::PEER_LIMIT;
-
-const MOBILE_HOTSPOT: &str = "Mobile Hotspot";
-const NEIGHBOUR_TABLE: &str = "neighbour table";
-const CAPTURED_PACKETS: &str = "captured packets";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -79,26 +74,6 @@ pub struct SeenBy {
     pub is_neighbour_table: bool,
     pub is_mobile_hotspot: bool,
     pub is_captured: bool,
-}
-
-impl fmt::Display for SeenBy {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut is_first = true;
-        for (is_named, name) in [
-            (self.is_mobile_hotspot, MOBILE_HOTSPOT),
-            (self.is_neighbour_table, NEIGHBOUR_TABLE),
-            (self.is_captured, CAPTURED_PACKETS),
-        ] {
-            if is_named {
-                if !is_first {
-                    formatter.write_str(", ")?;
-                }
-                formatter.write_str(name)?;
-                is_first = false;
-            }
-        }
-        Ok(())
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -535,13 +510,6 @@ mod tests {
                 },
             }]
         );
-        assert_eq!(
-            neighbourhood
-                .neighbours
-                .first()
-                .map(|neighbour| neighbour.seen_by.to_string()),
-            Some("Mobile Hotspot, neighbour table, captured packets".to_owned())
-        );
     }
 
     #[test]
@@ -637,8 +605,12 @@ mod tests {
             neighbourhood
                 .neighbours
                 .first()
-                .map(|neighbour| neighbour.seen_by.to_string()),
-            Some("neighbour table".to_owned())
+                .map(|neighbour| neighbour.seen_by),
+            Some(SeenBy {
+                is_neighbour_table: true,
+                is_mobile_hotspot: false,
+                is_captured: false,
+            })
         );
     }
 

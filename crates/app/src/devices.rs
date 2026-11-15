@@ -15,12 +15,10 @@ use crate::frame::Frame;
 use crate::table;
 use crate::wording::{self, UNKNOWN};
 
-const HEADER: [&str; 4] = ["Hardware address", "Address", "Maker", "Seen by"];
-
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "devices",
-    usage: "sniffer devices [--adapter ID]",
-    summary: "Lists each device on the adapter's network, with its maker and the sources that named it",
+    usage: wording::DEVICES_USAGE,
+    summary: wording::DEVICES_SUMMARY,
     run: devices,
 }];
 
@@ -59,7 +57,13 @@ fn shown_adapter(frame: &Frame) -> Option<sniffer_engine::adapter::CaptureAdapte
 
 fn render(lists: &Lists, neighbourhood: &Neighbourhood) -> String {
     let mut lines = table::lines(
-        std::iter::once(HEADER.iter().map(|title| (*title).to_owned()).collect()).chain(
+        std::iter::once(
+            wording::DEVICE_HEADINGS
+                .iter()
+                .map(|title| (*title).to_owned())
+                .collect(),
+        )
+        .chain(
             neighbourhood
                 .neighbours
                 .iter()
@@ -81,9 +85,15 @@ fn row(lists: &Lists, neighbour: &Neighbour) -> Vec<String> {
         addresses(&neighbour.addresses),
         lists.sourced_maker(neighbour.hardware).map_or_else(
             || UNKNOWN.to_owned(),
-            |maker| format!("{}, {}", wording::shown(&maker.value), maker.source),
+            |maker| {
+                format!(
+                    "{}, {}",
+                    wording::shown(&maker.value),
+                    wording::source(maker.source)
+                )
+            },
         ),
-        neighbour.seen_by.to_string(),
+        wording::seen_by(neighbour.seen_by),
     ]
 }
 
@@ -111,6 +121,7 @@ fn addresses(addresses: &[IpAddr]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use sniffer_engine::test_support::TestEngine;
     use std::sync::{Arc, Mutex, PoisonError};
 
     use sniffer_engine::adapter::CaptureAdapter;
@@ -172,14 +183,13 @@ mod tests {
         root: Scratch,
         naming: Naming,
     ) -> impl Fn() -> Parts + Send + 'static {
-        move || Parts {
-            capture: Box::new(TestCapture::with(adapters.clone(), Opening::Panics)),
-            folders: Ok(root.folders()),
-            network: Arc::new(crate::lists::tests::Served),
-            lookups: Box::new(crate::test_support::UnpluggedLookups),
-            lists: Arc::new(crate::lists::tests::Served),
-            line: Box::new(crate::test_support::SteadyPinger),
-            neighbours: Box::new(naming.clone()),
+        move || {
+            TestEngine::default()
+                .capturing(TestCapture::with(adapters.clone(), Opening::Panics))
+                .keeping(&root)
+                .watching(crate::lists::tests::served_network())
+                .naming(naming.clone())
+                .parts()
         }
     }
 

@@ -2,6 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::AddressBlock;
+use crate::capture::NpcapError;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction, Unread};
 use crate::message::Message;
@@ -539,7 +540,7 @@ fn follows_this_computer_when_windows_routes_the_internet_through_another_adapte
     adapters.push(adapter(
         "\\Device\\NPF_{2767E945-4140-4467-88D0-E01EE0481F21}",
         "Intel(R) Ethernet Connection (10) I219-LM",
-        cable,
+        cable.into(),
     ));
     let transitions = capturing.listed(Ok(listing(adapters, cable)));
     assert_eq!(
@@ -602,13 +603,15 @@ fn a_failure_on_a_listed_adapter_waits_for_start() {
     capturing.start();
     capturing.end(
         RunNumber(1),
-        CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
+        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+            "read error",
+        )))),
         None,
     );
     capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
     assert!(matches!(
         capturing.state(),
-        CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Npcap(Message::new("read error"))
+        CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Npcap(NpcapError::Said(Message::new("read error")))
     ));
     capturing.start();
     assert_eq!(
@@ -623,7 +626,9 @@ fn a_failure_whose_adapter_then_vanishes_is_a_pause() {
     capturing.start();
     capturing.end(
         RunNumber(1),
-        CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
+        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+            "read error",
+        )))),
         None,
     );
     capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
@@ -652,7 +657,9 @@ fn nothing_from_an_old_run_or_after_stop_changes_anything() {
     assert_eq!(
         capturing.end(
             RunNumber(1),
-            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("late"))),
+            CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                "late"
+            )))),
             None,
         ),
         []
@@ -666,7 +673,9 @@ fn nothing_from_an_old_run_or_after_stop_changes_anything() {
     assert_eq!(
         capturing.end(
             RunNumber(2),
-            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("later"))),
+            CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                "later"
+            )))),
             None,
         ),
         []
@@ -831,8 +840,8 @@ fn a_capture_end_is_not_a_datagram_and_changes_nothing() {
     assert_eq!(
         capturing.captured(
             RunNumber(1),
-            &CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
-                "read error"
+            &CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+                Message::new("read error")
             ))))
         ),
         None
@@ -1145,7 +1154,9 @@ fn answers_each_pause_and_resume_that_changes_nothing() {
     failed.start();
     failed.end(
         RunNumber(1),
-        CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
+        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+            "read error",
+        )))),
         None,
     );
     assert_eq!(failed.pause(), (PauseAnswer::NotCapturing, Vec::new()));
@@ -1227,7 +1238,9 @@ fn a_resume_after_a_pause_carries_the_list_on() {
     ));
     let transitions = capturing.end(
         RunNumber(2),
-        CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
+        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+            "read error",
+        )))),
         None,
     );
     assert!(matches!(
@@ -1253,7 +1266,11 @@ fn a_resume_after_a_pause_carries_the_list_on() {
 
 #[test]
 fn a_failure_announces_the_same_whether_its_listing_comes_with_it_or_after() {
-    let failure = || CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error")));
+    let failure = || {
+        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+            "read error",
+        ))))
+    };
     let moved = || Ok(listing(computer_adapters(HOME, IDLE, SHARED), HOME));
     let statistics = Statistics {
         received: 40,

@@ -7,13 +7,14 @@ use sniffer_engine::sniffer::{Need, Sniffer};
 
 use crate::command::{CommandFailure, Host, Subcommand, unwritable, with_engine};
 use crate::waiting;
+use crate::wording;
 
 const LABEL_WIDTH: usize = 18;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "details",
-    usage: "sniffer details ADDRESS",
-    summary: "Looks up one public IP address through RDAP and reverse DNS, and prints its details",
+    usage: wording::DETAILS_USAGE,
+    summary: wording::DETAILS_SUMMARY,
     run: details,
 }];
 
@@ -23,13 +24,11 @@ fn details(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let [address] = arguments else {
-        return Err(CommandFailure::Usage(
-            "details takes one address.".to_owned(),
-        ));
+        return Err(CommandFailure::Usage(wording::DETAILS_ARGUMENTS.to_owned()));
     };
     let address: IpAddr = address
         .parse()
-        .map_err(|_| CommandFailure::Usage(format!("{address} is not a public IP address.")))?;
+        .map_err(|_| CommandFailure::Usage(wording::not_public(address)))?;
     with_engine(host, |sniffer| look_up(sniffer, address, output, host))
 }
 
@@ -45,13 +44,11 @@ fn look_up(
         &[Need::Lists, Need::Addresses(vec![address])],
     )?;
     let Some(answers) = sniffer.lookups(|lookups| lookups.answers(address)) else {
-        return Err(CommandFailure::Usage(format!(
-            "{address} is not a public IP address."
-        )));
+        return Err(CommandFailure::Usage(wording::not_public(address)));
     };
     let place = sniffer.lists(|lists| lists.place(address));
     if let Some(problem) = sniffer.lookups(|lookups| lookups.problem().cloned()) {
-        writeln!(output, "{}", crate::wording::lookup_problem(&problem))
+        writeln!(output, "{}", wording::lookup_problem(&problem))
             .map_err(|error| unwritable(&error))?;
     }
     write!(output, "{}", render(address, &answers, place)).map_err(|error| unwritable(&error))?;
@@ -66,75 +63,49 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
 
 fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
     let registration = |read: fn(&Registration) -> String| {
-        crate::wording::lookup(&answers.registration, read, "Not registered")
+        wording::lookup(&answers.registration, read, wording::NOT_REGISTERED)
     };
-    let lines = [
-        (
-            "Organization",
-            registration(|found| listed(found.organization())),
-        ),
-        (
-            "Address block",
-            registration(|found| match &found.name {
-                Some(name) => format!(
-                    "{} - {} ({})",
-                    found.first_address,
-                    found.last_address,
-                    crate::wording::shown(name)
-                ),
-                None => format!("{} - {}", found.first_address, found.last_address),
-            }),
-        ),
-        (
-            "Registered country",
-            registration(|found| listed(found.country.as_deref())),
-        ),
-        ("Region and city", crate::wording::place_text(place)),
-        (
-            "Abuse contact",
-            registration(|found| listed(found.abuse.as_deref())),
-        ),
-        (
-            "Hostname",
-            crate::wording::lookup(&answers.hostname, ToString::to_string, "None"),
-        ),
+    let values = [
+        registration(|found| wording::listed(found.organization())),
+        registration(|found| {
+            wording::address_block(
+                found.first_address,
+                found.last_address,
+                found.name.as_deref(),
+            )
+        }),
+        registration(|found| wording::listed(found.country.as_deref())),
+        wording::place_text(place),
+        registration(|found| wording::listed(found.abuse.as_deref())),
+        wording::lookup(&answers.hostname, wording::hostname, wording::NO_HOSTNAME),
     ];
-    let body: Vec<String> = lines
+    let body: Vec<String> = wording::DETAILS_LABELS
         .iter()
+        .zip(values)
         .map(|(label, text)| format!("  {label:<LABEL_WIDTH$}  {text}"))
         .collect();
     format!("{address}\n{}\n", body.join("\n"))
 }
 
-fn listed(text: Option<&str>) -> String {
-    text.map_or_else(|| "Not listed".to_owned(), crate::wording::shown)
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::mpsc::{self, Receiver};
-    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant, SystemTime};
 
     use sniffer_engine::folders::FolderError;
-    use sniffer_engine::http::Exchange;
-    use sniffer_engine::lists::{ListsSystem, SHA_256_BYTES};
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
         Answers, DnsReply, Host as LookupHost, HostnameFailure, Lookup, LookupFailure,
         LookupSystem, Pending, Question, Registration, ResolvedHostname,
     };
     use sniffer_engine::message::Message;
-    use sniffer_engine::network::Network;
+    use sniffer_engine::network::{Hold, NO_SERVER, ScriptedNetwork};
     use sniffer_engine::service::{Cause, Sink};
-    use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer, Why};
-    use sniffer_engine::test_support::Reach;
+    use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 
     use super::{look_up, render};
-    use crate::capture::tests::{IntoParts, Opening, TestCapture};
+    use crate::capture::tests::{Opening, TestCapture};
     use crate::command::CommandFailure;
-    use crate::command::Host;
     use crate::command::tests::{run_creating, run_creating_with};
     use sniffer_engine::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages};
 
@@ -160,19 +131,6 @@ mod tests {
         }
     }
 
-    struct Served;
-
-    impl Network for Served {
-        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Ok(Box::new(pages()))
-        }
-
-        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            changes.has_delivered(Reach::Internet);
-            Some(Box::new(()))
-        }
-    }
-
     fn pages() -> ServedPages {
         let pages = ServedPages::default();
         pages.failing_missing("no such page in the fake");
@@ -193,53 +151,16 @@ mod tests {
         pages
     }
 
-    struct NoShelf;
-
-    impl LookupSystem for NoShelf {
-        fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-            reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
-        }
-    }
-
-    impl Network for NoShelf {
-        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Err("the fake has no HTTP".to_owned())
-        }
-
-        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            changes.has_delivered(Reach::Internet);
-            Some(Box::new(()))
-        }
-    }
-
     #[derive(Clone)]
-    struct Dying {
-        is_dying_early: bool,
-        gate: Option<Arc<Mutex<Receiver<()>>>>,
-    }
+    struct Dying;
 
     impl LookupSystem for Dying {
         fn resolve(&self, _question: &Question, _reply: Sink<DnsReply>) {
-            panic!("the lookups service gives up");
+            panic!("{GIVES_UP}");
         }
     }
 
-    impl Network for Dying {
-        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Err("the lookups service gives up".to_owned())
-        }
-
-        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            if std::thread::current().name() == Some("lookups") {
-                if let Some(gate) = &self.gate {
-                    let _ = gate.lock().expect("the gate").recv();
-                }
-                assert!(!self.is_dying_early, "the lookups service gives up");
-            }
-            changes.has_delivered(Reach::Internet);
-            Some(Box::new(()))
-        }
-    }
+    const GIVES_UP: &str = "the lookups service gives up";
 
     fn google() -> Registration {
         Registration {
@@ -306,10 +227,10 @@ mod tests {
         let outcome = run_creating(
             &["details", "2001:4860:4860::8888"],
             || {
-                let mut parts = TestCapture::with(vec![], Opening::Panics).parts();
-                parts.lookups = Box::new(Names);
-                parts.network = Arc::new(Served);
-                parts
+                crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+                    .resolving(Names)
+                    .watching(ScriptedNetwork::serving(pages()))
+                    .parts()
             },
             "",
             crate::recording::create,
@@ -330,10 +251,10 @@ mod tests {
         let outcome = run_creating(
             &["details", "2001:4860:4860::8888"],
             || {
-                let mut parts = TestCapture::with(vec![], Opening::Panics).parts();
-                parts.lookups = Box::new(Names);
-                parts.network = Arc::new(Served);
-                parts
+                crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+                    .resolving(Names)
+                    .watching(ScriptedNetwork::serving(pages()))
+                    .parts()
             },
             "",
             crate::recording::create,
@@ -464,7 +385,7 @@ mod tests {
     fn details_says_offline_and_refuses_an_address_it_cannot_look_up() {
         let offline = run_creating(
             &["details", "8.8.8.8"],
-            || TestCapture::with(vec![], Opening::Panics).parts(),
+            || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
             "",
             crate::recording::create,
         );
@@ -493,7 +414,7 @@ mod tests {
         ] {
             let refused = run_creating(
                 arguments,
-                || TestCapture::with(vec![], Opening::Panics).parts(),
+                || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
                 "",
                 crate::recording::create,
             );
@@ -504,16 +425,15 @@ mod tests {
 
     #[test]
     fn details_stops_with_the_reason_its_lookups_service_stopped() {
-        let dying = Dying {
-            is_dying_early: true,
-            gate: None,
-        };
         let outcome = run_creating(
             &["details", "8.8.8.8"],
-            move || Parts {
-                lookups: Box::new(dying.clone()),
-                network: Arc::new(dying.clone()),
-                ..TestCapture::with(vec![], Opening::Panics).parts()
+            move || {
+                crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+                    .resolving(Dying)
+                    .watching(
+                        ScriptedNetwork::refusing(GIVES_UP).dying_in_watch("lookups", GIVES_UP),
+                    )
+                    .parts()
             },
             "",
             crate::recording::create,
@@ -528,16 +448,13 @@ mod tests {
 
     #[test]
     fn details_stops_when_a_resolution_gives_up() {
-        let dying = Dying {
-            is_dying_early: false,
-            gate: None,
-        };
         let outcome = run_creating(
             &["details", "8.8.8.8"],
-            move || Parts {
-                lookups: Box::new(dying.clone()),
-                network: Arc::new(dying.clone()),
-                ..TestCapture::with(vec![], Opening::Panics).parts()
+            move || {
+                crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+                    .resolving(Dying)
+                    .watching(ScriptedNetwork::refusing(GIVES_UP))
+                    .parts()
             },
             "",
             crate::recording::create,
@@ -550,23 +467,14 @@ mod tests {
         );
     }
 
-    fn is_never_interrupted() -> bool {
-        false
-    }
-
     #[test]
     fn a_lookup_that_never_answers_ends_at_its_deadline() {
-        let (release, gate) = mpsc::channel();
-        let dying = Dying {
-            is_dying_early: false,
-            gate: Some(Arc::new(Mutex::new(gate))),
-        };
+        let (hold, _entered, release) = Hold::new();
         let sniffer = Sniffer::assemble(
-            Parts {
-                lookups: Box::new(dying.clone()),
-                network: Arc::new(dying.clone()),
-                ..TestCapture::with(vec![], Opening::Panics).parts()
-            },
+            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+                .resolving(Dying)
+                .watching(ScriptedNetwork::refusing(GIVES_UP).holding("lookups", hold))
+                .parts(),
             None,
         )
         .expect("the Sniffer starts");
@@ -574,7 +482,7 @@ mod tests {
         let readiness = sniffer.ready(
             std::slice::from_ref(&google),
             Some(Instant::now()),
-            &is_never_interrupted,
+            &crate::test_support::is_never_interrupted,
         );
         assert_eq!(readiness, Readiness::Late(google));
         assert_eq!(
@@ -595,11 +503,11 @@ mod tests {
     fn details_stops_with_no_reason_when_interrupted_before_its_answer() {
         let outcome = run_creating_with(
             &["details", "8.8.8.8"],
-            || TestCapture::with(vec![], Opening::Panics).parts(),
+            || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
             "",
             crate::recording::create,
             crate::recording::link,
-            &is_always_interrupted,
+            is_always_interrupted,
         );
         assert_eq!(outcome.code, 1);
         assert_eq!(outcome.output, "");
@@ -611,13 +519,13 @@ mod tests {
         let outcome = run_creating(
             &["details", "8.8.8.8"],
             || {
-                let mut parts = TestCapture::with(vec![], Opening::Panics).parts();
-                parts.lookups = Box::new(NoShelf);
-                parts.network = Arc::new(NoShelf);
-                parts.folders = Err(FolderError::Windows(sniffer_engine::message::Message::new(
-                    "Windows named no folder",
-                )));
-                parts
+                crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+                    .resolving(crate::test_support::UnpluggedLookups)
+                    .watching(ScriptedNetwork::refusing("the fake has no HTTP"))
+                    .with_folders(Err(FolderError::Windows(
+                        sniffer_engine::message::Message::new("Windows named no folder"),
+                    )))
+                    .parts()
             },
             "",
             crate::recording::create,
@@ -639,65 +547,40 @@ mod tests {
         );
     }
 
-    #[derive(Clone, Default)]
-    struct DyingServices {
-        gate: Option<Arc<Mutex<Receiver<()>>>>,
-    }
-
-    impl ListsSystem for DyingServices {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-            None
-        }
-    }
-
-    impl Network for DyingServices {
-        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Err("the tests reach no server".to_owned())
-        }
-
-        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            match std::thread::current().name() {
-                Some("lists") => panic!("the lists service gives up"),
-                Some("lookups") => {
-                    if let Some(gate) = &self.gate {
-                        let _ = gate.lock().expect("the gate").recv();
-                    }
-                    panic!("the lookups service gives up");
-                }
-                _ => {
-                    changes.has_delivered(Reach::Internet);
-                    Some(Box::new(()))
-                }
-            }
-        }
-    }
-
     fn sniffer_with_two_deaths() -> Sniffer {
-        let (release, gate) = mpsc::channel();
-        let network = Arc::new(DyingServices {
-            gate: Some(Arc::new(Mutex::new(gate))),
-        });
+        let (hold, _entered, release) = Hold::new();
         let sniffer = Sniffer::assemble(
-            Parts {
-                network: network.clone(),
-                lists: network,
-                line: Box::new(crate::test_support::SteadyPinger),
-                ..TestCapture::with(vec![], Opening::Panics).parts()
-            },
+            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+                .watching(
+                    ScriptedNetwork::refusing(NO_SERVER)
+                        .dying_in_watch("lists", "the lists service gives up")
+                        .holding("lookups", hold)
+                        .dying_in_watch("lookups", GIVES_UP),
+                )
+                .parts(),
             None,
         )
         .expect("the Sniffer starts");
         assert!(crate::test_support::until_true(&sniffer, || sniffer
             .died()
             .is_some()));
-        let lists = sniffer.ready(&[Need::Lists], None, &is_never_interrupted);
+        let lists = sniffer.ready(
+            &[Need::Lists],
+            None,
+            &crate::test_support::is_never_interrupted,
+        );
         assert!(
             matches!(lists, Readiness::Stopped(Why::Service(ref stopped)) if stopped.cause == Cause::Said(Message::new("the lists service gives up"))),
             "{lists:?}"
         );
         drop(release);
-        let lookups_stopped =
-            || sniffer.ready(&[Need::Addresses(Vec::new())], None, &is_never_interrupted);
+        let lookups_stopped = || {
+            sniffer.ready(
+                &[Need::Addresses(Vec::new())],
+                None,
+                &crate::test_support::is_never_interrupted,
+            )
+        };
         assert!(crate::test_support::until_true(
             &sniffer,
             || lookups_stopped() != Readiness::Ready
@@ -713,17 +596,7 @@ mod tests {
     #[test]
     fn details_names_the_service_that_died_first() {
         let sniffer = sniffer_with_two_deaths();
-        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
-        let host = Host {
-            parts: &parts,
-            clock: &SystemTime::now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &crate::recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
-        };
+        let host = crate::test_support::host().on_clock(&SystemTime::now);
         let mut output = Vec::new();
         assert_eq!(
             look_up(&sniffer, GOOGLE, &mut output, &host).err(),
@@ -733,9 +606,6 @@ mod tests {
         );
         assert_eq!(output, []);
         let _ = sniffer.stop();
-        let fake = DyingServices::default();
-        assert_eq!(fake.sha256(b"abc"), None);
-        assert!(fake.watch_reach(Sink::new(|_| true)).is_some());
     }
 
     #[test]
@@ -745,7 +615,7 @@ mod tests {
             crate::waiting::answer(sniffer.ready(
                 &[Need::Addresses(vec![GOOGLE])],
                 None,
-                &is_never_interrupted
+                &crate::test_support::is_never_interrupted
             )),
             Err(CommandFailure::Unable(
                 "Sniffer's lookups service stopped: the lookups service gives up".to_owned()
@@ -757,17 +627,9 @@ mod tests {
     #[test]
     fn details_says_nothing_when_interrupted_while_it_waits_for_a_dead_service() {
         let sniffer = sniffer_with_two_deaths();
-        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
-        let host = Host {
-            parts: &parts,
-            clock: &SystemTime::now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &crate::recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_always_interrupted,
-            pending_stop: Mutex::new(None),
-        };
+        let host = crate::test_support::host()
+            .on_clock(&SystemTime::now)
+            .interrupted_by(&is_always_interrupted);
         let mut output = Vec::new();
         assert_eq!(
             look_up(&sniffer, GOOGLE, &mut output, &host).err(),

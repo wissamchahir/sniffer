@@ -73,7 +73,7 @@ fn fetches_what_is_due_at_each_launch() {
         .all(|kept| !address.contains(kept))),
         "{newest:?}"
     );
-    assert!(computer.has_rung(Reach::Internet));
+    assert!(again.network.has_delivered(Reach::Internet));
     assert!(again.handle.has_flushed());
     assert_eq!(computer.asked().len(), asked.len() + newest.len());
     assert!(
@@ -99,7 +99,7 @@ fn waits_for_windows_to_report_the_network_before_downloading() {
     ));
     assert!(!refresher.handle.read(Lists::is_idle));
     assert_eq!(computer.asked(), Vec::new());
-    assert!(computer.has_rung(Reach::Internet));
+    assert!(refresher.network.has_delivered(Reach::Internet));
     assert!(settle(
         &refresher.changes,
         &refresher.handle,
@@ -129,7 +129,7 @@ fn a_wake_with_nothing_to_do_does_not_ring() {
     ));
     assert!(refresher.handle.has_flushed());
     while crate::test_support::has_rung_already(&refresher.changes) {}
-    assert!(computer.has_rung(Reach::Internet));
+    assert!(refresher.network.has_delivered(Reach::Internet));
     assert!(refresher.handle.has_flushed());
     assert!(!crate::test_support::has_rung_already(&refresher.changes));
     assert!(refresher.handle.stop().is_ok());
@@ -205,8 +205,8 @@ fn retries_what_failed_once_the_network_comes_back() {
         refresher.status("nordvpn").error,
         Some(Failure::Fetch(FetchError::Status { code: 404, .. }))
     ));
-    assert!(computer.has_rung(Reach::Offline));
-    assert!(computer.has_rung(Reach::Internet));
+    assert!(refresher.network.has_delivered(Reach::Offline));
+    assert!(refresher.network.has_delivered(Reach::Internet));
     assert!(
         settle(&refresher.changes, &refresher.handle, Lists::is_idle)
             && until(&refresher.changes, || {
@@ -443,7 +443,7 @@ fn turns_idle_when_windows_reports_an_unknown_network() {
         "the lists never turn idle, so sniffer lists waits with no end"
     );
     assert_eq!(computer.asked(), Vec::new());
-    assert!(computer.has_rung(Reach::Internet));
+    assert!(refresher.network.has_delivered(Reach::Internet));
     assert!(until(&refresher.changes, || computer
         .asked()
         .iter()

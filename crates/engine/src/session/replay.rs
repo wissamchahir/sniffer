@@ -175,7 +175,7 @@ mod tests {
             line(4000, "note home"),
             line(5000, "closed 1"),
         ]);
-        let section = analysis::tests::facts(&text).section();
+        let section = analysis::tests::facts(&text).section(analysis::tests::prose);
         let measured = |name: &str| {
             section
                 .lines()
@@ -237,7 +237,7 @@ mod tests {
             &|address| locations.locate(address),
         )
         .expect("the recording is analysed");
-        let section = facts.section();
+        let section = facts.section(analysis::tests::prose);
         let why = section
             .lines()
             .find_map(|line| line.strip_prefix("- Quiet after: not measured, "))

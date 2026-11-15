@@ -1,5 +1,3 @@
-use sniffer_engine::text::counted_grouped;
-
 use super::measure::{self, Measurement};
 
 pub struct Table {
@@ -28,19 +26,21 @@ impl Table {
                 measurement.mode.unit(),
                 measurement.elapsed.as_secs_f64(),
                 grouped(measurement.rate()),
-                counted_grouped(measurement.most_held, "byte", "bytes"),
+                bytes(u64::try_from(measurement.most_held).unwrap_or(u64::MAX)),
                 measurement.start.as_secs_f64()
             ));
         }
         match self.executable_bytes {
-            Some(bytes) => text.push_str(&format!(
-                "sniffer.exe {}\n",
-                counted_grouped(bytes, "byte", "bytes")
-            )),
+            Some(bytes) => text.push_str(&format!("sniffer.exe {}\n", self::bytes(bytes))),
             None => text.push_str("sniffer.exe absent\n"),
         }
         text
     }
+}
+
+fn bytes(count: u64) -> String {
+    let unit = if count == 1 { "byte" } else { "bytes" };
+    format!("{} {unit}", grouped(count))
 }
 
 fn grouped(number: u64) -> String {

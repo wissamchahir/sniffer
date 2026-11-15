@@ -1,9 +1,10 @@
 use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_int};
-use std::fmt;
 use std::marker::PhantomData;
 use std::path::Path;
 use std::ptr::{self, NonNull};
+
+use crate::message::Message;
 
 #[repr(C)]
 struct Connection([u8; 0]);
@@ -81,25 +82,76 @@ unsafe extern "system" {
     fn sqlite3_libversion() -> *const c_char;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DatabaseRefusal {
+    NotUnicodePath,
+    NoConnection,
+    NulInSql,
+    NoStatement,
+    ManyStatements,
+    FailedRollback,
+    EndedTransaction,
+    ValueCount,
+    UnknownValueName,
+    ValueNamedTwice,
+    EmptyColumn,
+    NoSuchColumn,
+    OtherType,
+    NoText,
+    NotUtf8,
+    HalfPeak,
+    RateAboveCount,
+    SizesWithoutPacket,
+    SmallestAboveLargest,
+    OneSizeEnd,
+    NotAPort,
+    PortsOffTrail,
+    HalfPortTrail,
+    TooManyGaps,
+    GapCountOutsideRing,
+    GapsOutOfOrder,
+    HalfGapSpread,
+    NotAPacketSize,
+    GapNotACount,
+    PortAboveRange,
+    CountAboveRange,
+    UnsavedTime,
+    NotAnAddress,
+    CountBelowZero,
+    RuleWithoutNumber,
+    UnknownRuleKind,
+    UnreadableRule,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DatabaseFailure {
+    Said(Message),
+    Refused(DatabaseRefusal),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DatabaseError {
     code: c_int,
-    message: String,
+    failure: DatabaseFailure,
 }
 
 impl DatabaseError {
-    pub(crate) fn refused(message: &str) -> Self {
+    pub(crate) fn refused(refusal: DatabaseRefusal) -> Self {
         Self {
             code: GENERIC_ERROR,
-            message: message.to_owned(),
+            failure: DatabaseFailure::Refused(refusal),
         }
     }
 
-    pub(crate) fn corrupt(message: &str) -> Self {
+    pub(crate) fn corrupt(found: &str) -> Self {
         Self {
             code: CORRUPT,
-            message: message.to_owned(),
+            failure: DatabaseFailure::Said(Message::new(found)),
         }
+    }
+
+    pub(crate) fn failure(&self) -> &DatabaseFailure {
+        &self.failure
     }
 
     pub(crate) fn is_busy(&self) -> bool {
@@ -115,12 +167,6 @@ impl DatabaseError {
             self.code & PRIMARY_RESULT_CODE_MASK,
             CORRUPT | NOT_A_DATABASE
         )
-    }
-}
-
-impl fmt::Display for DatabaseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message)
     }
 }
 
@@ -152,7 +198,7 @@ impl Database {
         let file = path
             .to_str()
             .and_then(|file| CString::new(file).ok())
-            .ok_or_else(|| DatabaseError::refused("SQLite takes only a Unicode path"))?;
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NotUnicodePath))?;
         let mut connection = ptr::null_mut();
         let code =
             unsafe { sqlite3_open_v2(file.as_ptr(), &raw mut connection, flags, ptr::null()) };
@@ -162,7 +208,7 @@ impl Database {
                 is_in_transaction: Cell::new(false),
                 is_broken: Cell::new(false),
             })
-            .ok_or(DatabaseError::refused("SQLite couldn't open a connection"))?;
+            .ok_or(DatabaseError::refused(DatabaseRefusal::NoConnection))?;
         if code == OK {
             Ok(database)
         } else {
@@ -171,7 +217,8 @@ impl Database {
     }
 
     pub(crate) fn execute(&self, sql: &str) -> Result<(), DatabaseError> {
-        let text = CString::new(sql).map_err(|_| DatabaseError::refused("SQL holds a NUL"))?;
+        let text =
+            CString::new(sql).map_err(|_| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
         let mut rest = text.as_ptr();
         while let Some(mut statement) = self.compile(&mut rest)? {
             statement.run(&[])?;
@@ -180,14 +227,15 @@ impl Database {
     }
 
     pub(crate) fn prepare(&self, sql: &str) -> Result<Statement<'_>, DatabaseError> {
-        let text = CString::new(sql).map_err(|_| DatabaseError::refused("SQL holds a NUL"))?;
+        let text =
+            CString::new(sql).map_err(|_| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
         let mut rest = text.as_ptr();
         let statement = self
             .compile(&mut rest)?
-            .ok_or_else(|| DatabaseError::refused("SQL holds no statement"))?;
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoStatement))?;
         match self.compile(&mut rest)? {
             None => Ok(statement),
-            Some(_) => Err(DatabaseError::refused("SQL holds more than one statement")),
+            Some(_) => Err(DatabaseError::refused(DatabaseRefusal::ManyStatements)),
         }
     }
 
@@ -241,9 +289,9 @@ impl Database {
         let connection = self.connection.as_ptr();
         DatabaseError {
             code: unsafe { sqlite3_extended_errcode(connection) },
-            message: unsafe { CStr::from_ptr(sqlite3_errmsg(connection)) }
-                .to_string_lossy()
-                .into_owned(),
+            failure: DatabaseFailure::Said(Message::new(
+                unsafe { CStr::from_ptr(sqlite3_errmsg(connection)) }.to_string_lossy(),
+            )),
         }
     }
 }
@@ -302,14 +350,10 @@ impl Statement<'_> {
         mut each: impl FnMut(&Row<'_>) -> Result<(), DatabaseError>,
     ) -> Result<(), DatabaseError> {
         if self.database.is_broken.get() {
-            return Err(DatabaseError::refused(
-                "SQLite left a transaction open after a failed rollback",
-            ));
+            return Err(DatabaseError::refused(DatabaseRefusal::FailedRollback));
         }
         if self.database.has_lost_its_transaction() {
-            return Err(DatabaseError::refused(
-                "SQLite ended the transaction after an earlier error",
-            ));
+            return Err(DatabaseError::refused(DatabaseRefusal::EndedTransaction));
         }
         let prepared = self.prepared.as_ptr();
         let outcome = bind(&mut *self).and_then(|()| {
@@ -335,9 +379,7 @@ impl Statement<'_> {
         let prepared = self.prepared.as_ptr();
         let count = unsafe { sqlite3_bind_parameter_count(prepared) };
         if c_int::try_from(values.len()).ok() != Some(count) {
-            return Err(DatabaseError::refused(
-                "SQL takes a different number of values",
-            ));
+            return Err(DatabaseError::refused(DatabaseRefusal::ValueCount));
         }
         for (position, bound) in (1..).zip(values) {
             if bind_value(prepared, position, *bound) != OK {
@@ -351,20 +393,18 @@ impl Statement<'_> {
         let prepared = self.prepared.as_ptr();
         let count = unsafe { sqlite3_bind_parameter_count(prepared) };
         if c_int::try_from(values.len()).ok() != Some(count) {
-            return Err(DatabaseError::refused(
-                "SQL takes a different number of values",
-            ));
+            return Err(DatabaseError::refused(DatabaseRefusal::ValueCount));
         }
         let mut positions = Vec::with_capacity(values.len());
         for (name, bound) in values {
-            let name =
-                CString::new(*name).map_err(|_| DatabaseError::refused("SQL holds a NUL"))?;
+            let name = CString::new(*name)
+                .map_err(|_| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
             let position = unsafe { sqlite3_bind_parameter_index(prepared, name.as_ptr()) };
             if position == 0 {
-                return Err(DatabaseError::refused("SQL has no such value name"));
+                return Err(DatabaseError::refused(DatabaseRefusal::UnknownValueName));
             }
             if positions.contains(&position) {
-                return Err(DatabaseError::refused("SQL names one value twice"));
+                return Err(DatabaseError::refused(DatabaseRefusal::ValueNamedTwice));
             }
             positions.push(position);
             if bind_value(prepared, position, *bound) != OK {
@@ -424,15 +464,13 @@ impl Row<'_> {
     }
 
     pub(crate) fn required_integer(&self, column: usize) -> Result<i64, DatabaseError> {
-        self.integer(column)?.ok_or_else(|| {
-            DatabaseError::refused("SQLite holds no value in a column that needs one")
-        })
+        self.integer(column)?
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::EmptyColumn))
     }
 
     pub(crate) fn required_text(&self, column: usize) -> Result<String, DatabaseError> {
-        self.text(column)?.ok_or_else(|| {
-            DatabaseError::refused("SQLite holds no value in a column that needs one")
-        })
+        self.text(column)?
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::EmptyColumn))
     }
 
     fn column(
@@ -445,24 +483,24 @@ impl Row<'_> {
         let index = c_int::try_from(column)
             .ok()
             .filter(|&index| index < count)
-            .ok_or_else(|| DatabaseError::refused("SQL returns no such column"))?;
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoSuchColumn))?;
         match unsafe { sqlite3_column_type(prepared, index) } {
             NULL_TYPE => Ok((prepared, None)),
             found if found == wanted => Ok((prepared, Some(index))),
-            _ => Err(DatabaseError::refused("SQLite holds another type there")),
+            _ => Err(DatabaseError::refused(DatabaseRefusal::OtherType)),
         }
     }
 }
 
 fn text_from(text: Option<&[u8]>) -> Result<String, DatabaseError> {
-    let text =
-        text.ok_or_else(|| DatabaseError::refused("SQLite returned no text for a text column"))?;
-    String::from_utf8(text.to_vec())
-        .map_err(|_| DatabaseError::refused("SQLite holds text that isn't UTF-8"))
+    let text = text.ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoText))?;
+    String::from_utf8(text.to_vec()).map_err(|_| DatabaseError::refused(DatabaseRefusal::NotUtf8))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::database::{DatabaseFailure, DatabaseRefusal};
+    use crate::message::Message;
     #[cfg(windows)]
     use std::ffi::CStr;
     use std::ffi::c_int;
@@ -531,21 +569,23 @@ pub(crate) mod tests {
                 .is_constraint()
         );
         assert_eq!(
-            duplicate.to_string(),
-            "UNIQUE constraint failed: words.number"
+            duplicate.failure(),
+            &DatabaseFailure::Said(Message::new("UNIQUE constraint failed: words.number"))
         );
         assert_eq!(
             database
                 .execute("LOOK AT words")
                 .err()
-                .map(|error| error.to_string()),
-            Some("near \"LOOK\": syntax error".to_owned())
+                .map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Said(Message::new(
+                "near \"LOOK\": syntax error"
+            )))
         );
         assert_eq!(words(&database), [(1, Some("one".to_owned()))]);
     }
 
-    fn refusal<T>(result: Result<T, DatabaseError>) -> Option<String> {
-        result.err().map(|error| error.to_string())
+    fn refusal<T>(result: Result<T, DatabaseError>) -> Option<DatabaseFailure> {
+        result.err().map(|error| error.failure().clone())
     }
 
     #[test]
@@ -554,19 +594,19 @@ pub(crate) mod tests {
         let database = with_words(&scratch);
         assert_eq!(
             refusal(database.execute("SELECT 1\0")),
-            Some("SQL holds a NUL".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::NulInSql))
         );
         assert_eq!(
             refusal(database.prepare("SELECT 1\0").map(|_| ())),
-            Some("SQL holds a NUL".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::NulInSql))
         );
         assert_eq!(
             refusal(database.prepare(" ").map(|_| ())),
-            Some("SQL holds no statement".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::NoStatement))
         );
         assert_eq!(
             refusal(database.prepare("SELECT 1; SELECT 2").map(|_| ())),
-            Some("SQL holds more than one statement".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::ManyStatements))
         );
         assert!(database.prepare("SELECT 1; -- a note").is_ok());
         assert!(database.prepare("SELECT 1;;").is_ok());
@@ -575,7 +615,7 @@ pub(crate) mod tests {
             .expect("an insert");
         assert_eq!(
             refusal(insert.run(&[Value::Integer(1)])),
-            Some("SQL takes a different number of values".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::ValueCount))
         );
         let mut select = database.prepare("SELECT 'text', 2").expect("a query");
         let mut columns = Vec::new();
@@ -590,9 +630,9 @@ pub(crate) mod tests {
         assert_eq!(
             columns,
             [
-                Some("SQLite holds another type there".to_owned()),
-                Some("SQLite holds another type there".to_owned()),
-                Some("SQL returns no such column".to_owned()),
+                Some(DatabaseFailure::Refused(DatabaseRefusal::OtherType)),
+                Some(DatabaseFailure::Refused(DatabaseRefusal::OtherType)),
+                Some(DatabaseFailure::Refused(DatabaseRefusal::NoSuchColumn)),
             ]
         );
     }
@@ -613,8 +653,8 @@ pub(crate) mod tests {
         assert_eq!(
             answers,
             [
-                Some("SQLite holds no value in a column that needs one".to_owned()),
-                Some("SQLite holds no value in a column that needs one".to_owned()),
+                Some(DatabaseFailure::Refused(DatabaseRefusal::EmptyColumn)),
+                Some(DatabaseFailure::Refused(DatabaseRefusal::EmptyColumn)),
             ]
         );
     }
@@ -623,7 +663,7 @@ pub(crate) mod tests {
     fn refuses_a_text_pointer_sqlite_did_not_return() {
         assert_eq!(
             refusal(super::text_from(None)),
-            Some("SQLite returned no text for a text column".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::NoText))
         );
         assert_eq!(super::text_from(Some(b"")), Ok(String::new()));
     }
@@ -638,7 +678,9 @@ pub(crate) mod tests {
             .expect("an insert");
         assert_eq!(
             refusal(insert.run(&[Value::Integer(1), Value::Text(&"x".repeat(40))])),
-            Some("string or blob too big".to_owned())
+            Some(DatabaseFailure::Said(Message::new(
+                "string or blob too big"
+            )))
         );
     }
 
@@ -652,8 +694,8 @@ pub(crate) mod tests {
         let mut select = database.prepare("SELECT word FROM words").expect("a query");
         let read = select.rows(&[], |row| row.text(0).map(|_| ()));
         assert_eq!(
-            read.err().map(|error| error.to_string()),
-            Some("SQLite holds text that isn't UTF-8".to_owned())
+            read.err().map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(DatabaseRefusal::NotUtf8))
         );
     }
 
@@ -670,9 +712,12 @@ pub(crate) mod tests {
         let mut seen = 0;
         let read = select.rows(&[], |_| {
             seen += 1;
-            Err(DatabaseError::refused("enough"))
+            Err(DatabaseError::refused(DatabaseRefusal::NoStatement))
         });
-        assert_eq!(read, Err(DatabaseError::refused("enough")));
+        assert_eq!(
+            read,
+            Err(DatabaseError::refused(DatabaseRefusal::NoStatement))
+        );
         assert_eq!(seen, 1);
         assert_eq!(select.run(&[]), Ok(0));
         let mut rename = database
@@ -695,9 +740,12 @@ pub(crate) mod tests {
         assert_eq!(kept, Ok("kept"));
         let failed = database.transaction(|database| {
             database.execute("INSERT INTO words VALUES (2, 'two');")?;
-            Err::<(), _>(DatabaseError::refused("the work failed"))
+            Err::<(), _>(DatabaseError::refused(DatabaseRefusal::NoStatement))
         });
-        assert_eq!(failed, Err(DatabaseError::refused("the work failed")));
+        assert_eq!(
+            failed,
+            Err(DatabaseError::refused(DatabaseRefusal::NoStatement))
+        );
         let unfinished = database.transaction(|database| {
             database.execute("INSERT INTO words VALUES (3, 'three'); INSERT INTO uses VALUES (9);")
         });
@@ -779,28 +827,28 @@ pub(crate) mod tests {
             .expect("an insert");
         assert_eq!(
             refusal(insert.run_named(&[(":number", Value::Integer(1))])),
-            Some("SQL takes a different number of values".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::ValueCount))
         );
         assert_eq!(
             refusal(insert.run_named(&[
                 (":number", Value::Integer(1)),
                 (":other", Value::Text("one")),
             ])),
-            Some("SQL has no such value name".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::UnknownValueName))
         );
         assert_eq!(
             refusal(insert.run_named(&[
                 (":number", Value::Integer(1)),
                 (":number", Value::Text("one")),
             ])),
-            Some("SQL names one value twice".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::ValueNamedTwice))
         );
         assert_eq!(
             refusal(insert.run_named(&[
                 (":number\0", Value::Integer(1)),
                 (":word", Value::Text("one")),
             ])),
-            Some("SQL holds a NUL".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::NulInSql))
         );
         unsafe { super::sqlite3_limit(database.connection.as_ptr(), 0, 30) };
         assert_eq!(
@@ -808,7 +856,9 @@ pub(crate) mod tests {
                 (":number", Value::Integer(1)),
                 (":word", Value::Text(&"x".repeat(40))),
             ])),
-            Some("string or blob too big".to_owned())
+            Some(DatabaseFailure::Said(Message::new(
+                "string or blob too big"
+            )))
         );
         assert_eq!(words(&database), []);
     }
@@ -824,12 +874,17 @@ pub(crate) mod tests {
             database.execute("INSERT INTO words VALUES (1, 'first');")?;
             let mut insert = database.prepare("INSERT INTO words VALUES (?, ?)")?;
             let full = insert.run(&[Value::Integer(2), Value::Text(&"x".repeat(20_000))]);
-            assert_eq!(refusal(full), Some("database or disk is full".to_owned()));
+            assert_eq!(
+                refusal(full),
+                Some(DatabaseFailure::Said(Message::new(
+                    "database or disk is full"
+                )))
+            );
             insert.run(&[Value::Integer(3), Value::Text("after")])
         });
         assert_eq!(
             refusal(outcome),
-            Some("SQLite ended the transaction after an earlier error".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::EndedTransaction))
         );
         drop(database);
         let database = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
@@ -857,13 +912,16 @@ pub(crate) mod tests {
         let outcome = database.transaction(|database| {
             database.execute("INSERT INTO words VALUES (1, 'one');")?;
             limit_sql_length(database, SHORTER_THAN_ROLLBACK);
-            Err::<(), _>(DatabaseError::refused("the work failed"))
+            Err::<(), _>(DatabaseError::refused(DatabaseRefusal::NoStatement))
         });
-        assert_eq!(outcome, Err(DatabaseError::refused("the work failed")));
+        assert_eq!(
+            outcome,
+            Err(DatabaseError::refused(DatabaseRefusal::NoStatement))
+        );
         limit_sql_length(&database, original);
         assert_eq!(
             refusal(database.execute("INSERT INTO words VALUES (2, 'two');")),
-            Some("SQLite left a transaction open after a failed rollback".to_owned())
+            Some(DatabaseFailure::Refused(DatabaseRefusal::FailedRollback))
         );
     }
 
@@ -889,14 +947,16 @@ pub(crate) mod tests {
         let scratch = Scratch::new();
         let missing = Database::open(&scratch.path().join("missing").join("words.sqlite"));
         assert_eq!(
-            missing.err().map(|error| error.to_string()),
-            Some("unable to open database file".to_owned())
+            missing.err().map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Said(Message::new(
+                "unable to open database file"
+            )))
         );
         assert_eq!(
             Database::open(&not_unicode())
                 .err()
-                .map(|error| error.to_string()),
-            Some("SQLite takes only a Unicode path".to_owned())
+                .map(|error| error.failure().clone()),
+            Some(DatabaseFailure::Refused(DatabaseRefusal::NotUnicodePath))
         );
     }
 

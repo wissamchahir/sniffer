@@ -1,19 +1,11 @@
 use std::iter;
 
-use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, Origin};
-use sniffer_engine::capturing::{CaptureState, PauseReason, Source};
-use sniffer_engine::npcap::{CaptureAccess, NpcapProblem, NpcapVersion};
-use sniffer_engine::peers::PEER_LIMIT;
+use sniffer_engine::adapter::{Adapter, CaptureAdapter, Origin};
+use sniffer_engine::capturing::Source;
 
 use crate::frame::Frame;
 use crate::table;
 use crate::wording;
-
-const DOWNLOAD: &str = "https://npcap.com/#download";
-const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. \
-                       Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.";
-const NOT_FOLLOWING: &str = "Windows doesn't report address changes, \
-                             so Sniffer won't see the adapter go away or come back.";
 
 impl Frame {
     pub(crate) fn render(&self, peers: usize) -> String {
@@ -22,104 +14,32 @@ impl Frame {
 
     pub(crate) fn lines(&self, peers: usize) -> Vec<String> {
         let npcap = match self.snapshot.npcap {
-            None => return vec!["Sniffer is checking Npcap.".to_owned()],
-            Some(Err(problem)) => return vec![trouble(problem)],
+            None => return vec![wording::CHECKING_NPCAP.to_owned()],
+            Some(Err(problem)) => return vec![wording::npcap_problem(problem)],
             Some(Ok(npcap)) => npcap,
         };
-        let mut lines = vec![match npcap.access {
-            CaptureAccess::StandardUser => {
-                format!("Npcap {}, captures as a standard user", npcap.version)
-            }
-            CaptureAccess::Administrators => format!(
-                "Npcap {}, each capture start asks for administrator approval",
-                npcap.version
-            ),
-        }];
+        let mut lines = vec![wording::npcap(&npcap)];
         match self.adapter() {
             Ok(adapter) => {
-                lines.push(format!(
-                    "Adapter: {}, {}, {}",
-                    adapter.name(),
-                    adapter.origin,
-                    adapter.network
-                ));
+                lines.push(wording::adapter(adapter));
                 if adapter.origin == Origin::ThisComputer && self.snapshot.offer.is_none() {
-                    lines.push(THIS_COMPUTER.to_owned());
+                    lines.push(wording::THIS_COMPUTER.to_owned());
                 }
             }
             Err(reason) => lines.push(reason),
         }
         if let Some(console) = &self.snapshot.offer {
-            lines.push(format!(
-                "{} appeared for a console, with {}. Run sniffer watch again to capture it.",
-                console.name(),
-                console.origin
-            ));
+            lines.push(wording::offer(console));
         }
         if let Some(cause) = &self.snapshot.address_watch_failure {
-            lines.push(format!(
-                "Following address changes failed: {}. Sniffer keeps capturing.",
-                wording::cause(cause)
-            ));
+            lines.push(wording::address_watch_failure(cause));
         }
         if !self.snapshot.is_following_adapters {
-            lines.push(NOT_FOLLOWING.to_owned());
+            lines.push(wording::NOT_FOLLOWING.to_owned());
         }
-        lines.push(state(&self.snapshot.state));
-        lines.push(self.summary(peers));
+        lines.push(wording::capture_state(&self.snapshot.state));
+        lines.push(wording::summary(&self.snapshot, peers));
         lines
-    }
-
-    fn summary(&self, peers: usize) -> String {
-        let count = match peers {
-            PEER_LIMIT => format!("{PEER_LIMIT} peers, the most Sniffer keeps"),
-            count => wording::counted(count, "peer", "peers"),
-        };
-        let before_console_sent = before_console_sent(
-            self.snapshot.packets_before_console_sent,
-            self.snapshot.addresses_before_console_sent,
-        );
-        let left_out = (self.snapshot.left_out > 0).then(|| {
-            let addresses = if self.snapshot.left_out == 1 {
-                "a new address"
-            } else {
-                "new addresses"
-            };
-            format!(
-                "{} to {addresses} left out",
-                wording::counted(self.snapshot.left_out, "packet", "packets")
-            )
-        });
-        let other_devices = (self.snapshot.other_devices > 0).then(|| {
-            format!(
-                "{} from other devices left out",
-                wording::counted_grouped(self.snapshot.other_devices, "packet", "packets")
-            )
-        });
-        let unread_ipv6 = (self.snapshot.unread_ipv6 > 0).then(|| {
-            format!(
-                "{} Sniffer can't read yet",
-                wording::counted(self.snapshot.unread_ipv6, "IPv6 packet", "IPv6 packets")
-            )
-        });
-        let unread_teredo = (self.snapshot.unread_teredo > 0).then(|| {
-            format!(
-                "{} Sniffer can't read yet",
-                wording::counted(
-                    self.snapshot.unread_teredo,
-                    "Teredo packet",
-                    "Teredo packets"
-                )
-            )
-        });
-        iter::once(count)
-            .chain(before_console_sent)
-            .chain(left_out)
-            .chain(other_devices)
-            .chain(unread_ipv6)
-            .chain(unread_teredo)
-            .collect::<Vec<_>>()
-            .join(", ")
     }
 
     fn adapter(&self) -> Result<&CaptureAdapter, String> {
@@ -128,78 +48,14 @@ impl Frame {
         }
         match &self.snapshot.source {
             Source::Found(adapter) => Ok(adapter),
-            Source::Absent(absence) => Err(match absence {
-                Absence::NoAdapter => format!(
-                    "{} Turn on Mobile Hotspot or Internet Connection Sharing in Windows.",
-                    wording::NO_ADAPTER
-                ),
-                Absence::NoAddress(id) => {
-                    format!("The adapter {id} has no IPv4 address, so Sniffer can't capture on it.")
-                }
-                Absence::UnknownAdapter(id) => {
-                    format!(
-                        "No adapter has the ID {id}. Run sniffer adapters to see every adapter."
-                    )
-                }
-            }),
-            Source::Unlisted(reason) => Err(format!(
-                "Sniffer couldn't list the network adapters: {}",
-                wording::listing_failure(reason)
-            )),
-            Source::Unchecked => Err("Sniffer is listing the network adapters.".to_owned()),
+            Source::Absent(absence) => Err(wording::absence(absence)),
+            Source::Unlisted(reason) => Err(wording::unlisted(reason)),
+            Source::Unchecked => Err(wording::LISTING_ADAPTERS.to_owned()),
         }
     }
 }
 
-fn trouble(problem: NpcapProblem) -> String {
-    match problem {
-        NpcapProblem::Missing => format!(
-            "Npcap is missing. Its license doesn't let Sniffer install it for you, \
-             so install it from {DOWNLOAD}, then run Sniffer again."
-        ),
-        NpcapProblem::Outdated(version) => format!(
-            "Npcap {version} is too old. Sniffer needs Npcap {} or newer, \
-             so install the newest Npcap from {DOWNLOAD} over this one.",
-            NpcapVersion::MINIMUM
-        ),
-        NpcapProblem::Broken => format!(
-            "Npcap is installed, but Sniffer can't load it. \
-             Repair it with FixInstall.bat in Npcap's folder, or reinstall it from {DOWNLOAD}."
-        ),
-    }
-}
-
-fn state(state: &CaptureState) -> String {
-    if let Some(run) = state.live_run() {
-        return match state.statistics() {
-            Some(statistics) => format!(
-                "Capturing, run {}, kernel drops {}",
-                run.number, statistics.dropped
-            ),
-            None => format!("Capturing, run {}", run.number),
-        };
-    }
-    if let (Some(run), Some(reason)) = (state.run(), state.failure()) {
-        return format!(
-            "Stopped, run {}: {}",
-            run.number,
-            wording::capture_failure(reason)
-        );
-    }
-    if let Some(run) = state.run() {
-        return match state.pause_reason() {
-            Some(PauseReason::You) => format!("Paused by you, run {}", run.number),
-            Some(PauseReason::Adapter) | None => format!(
-                "Paused, run {}: the adapter went away, and Sniffer goes on when it comes back",
-                run.number
-            ),
-        };
-    }
-    "Stopped".to_owned()
-}
-
 pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -> String {
-    let header = ["ID", "Name", "IPv4 addresses", "Automatic"];
     let rows = listed.iter().map(|adapter| {
         vec![
             adapter.id().to_string(),
@@ -207,34 +63,19 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
             adapter.addresses_text(),
             automatic
                 .filter(|pick| pick.name == adapter.name)
-                .map(|pick| pick.origin.to_string())
+                .map(|pick| wording::origin(pick.origin).to_owned())
                 .unwrap_or_default(),
         ]
     });
     let mut lines = if listed.is_empty() {
-        vec!["Npcap lists no adapter.".to_owned()]
+        vec![wording::NO_ADAPTER_LISTED.to_owned()]
     } else {
-        table::lines(iter::once(header.map(str::to_owned).to_vec()).chain(rows))
+        table::lines(iter::once(wording::ADAPTER_HEADINGS.map(str::to_owned).to_vec()).chain(rows))
     };
     if automatic.is_none() {
-        lines.push(format!(
-            "Automatic picks no adapter. {}",
-            wording::NO_ADAPTER
-        ));
+        lines.push(wording::no_automatic_adapter());
     }
     format!("{}\n", lines.join("\n"))
-}
-
-fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
-    if packets == 0 {
-        return None;
-    }
-    let them = if addresses == 1 { "it" } else { "them" };
-    Some(format!(
-        "{} from {} before your console sent to {them}",
-        wording::counted(packets, "packet", "packets"),
-        wording::counted(addresses, "address", "addresses")
-    ))
 }
 
 #[cfg(test)]
