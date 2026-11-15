@@ -46,7 +46,7 @@ fn fetches_what_is_due_at_each_launch() {
     assert!(
         refresher
             .special
-            .is_public(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1))
+            .is_public(Ipv6Addr::new(0x2001, 2, 0, 0, 0, 0, 0, 1))
     );
     assert!(!refresher.special.is_public(Ipv4Addr::new(10, 0, 0, 1)));
     assert_eq!(refresher.status("origin-asn").records, Some(1));

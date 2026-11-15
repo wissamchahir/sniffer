@@ -11,6 +11,7 @@ const BUILT_IN_REGISTRY_V6: &str = include_str!("special/iana-ipv6-special-regis
 const ADDRESS_BLOCK: &str = "Address Block";
 const GLOBALLY_REACHABLE: &str = "Globally Reachable";
 const SIX_TO_FOUR_PREFIX: u16 = 0x2002;
+const NAT64_PREFIX_SEGMENTS: [u16; 6] = [0x64, 0xff9b, 0, 0, 0, 0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SpecialBlock {
@@ -108,7 +109,10 @@ impl SpecialBlocks {
                 !address.is_multicast()
                     && self.ipv6.as_ref().is_some_and(|ipv6| {
                         match reachability(ipv6, IpAddr::V6(address)) {
-                            Reachability::Reachable => true,
+                            Reachability::Reachable => match translated(address) {
+                                Some(embedded) => self.is_public(embedded),
+                                None => AddressBlock::GLOBAL_UNICAST_IPV6.has_address(address),
+                            },
                             Reachability::Unreachable => false,
                             Reachability::ByCarriedAddress => {
                                 carried(address).is_some_and(|carried| self.is_public(carried))
@@ -137,6 +141,12 @@ fn family_blocks(registry: &str, family: Family) -> Option<Arc<[SpecialBlock]>> 
         .filter(|special| Family::of(special.block.first_address()) == family)
         .collect();
     (!blocks.is_empty()).then(|| Arc::from(blocks))
+}
+
+fn translated(address: Ipv6Addr) -> Option<Ipv4Addr> {
+    let [first, second, third, fourth, fifth, sixth, high, low] = address.segments();
+    ([first, second, third, fourth, fifth, sixth] == NAT64_PREFIX_SEGMENTS)
+        .then(|| Ipv4Addr::from((u32::from(high) << 16) | u32::from(low)))
 }
 
 fn carried(address: Ipv6Addr) -> Option<Ipv4Addr> {
@@ -211,6 +221,7 @@ mod tests {
         SpecialBlock, SpecialBlocks, is_public, parse_registry,
     };
     use crate::block::AddressBlock;
+    use crate::lists::csv::rows;
     use crate::lookups::Family;
     use crate::test_support::{GOOGLE, INTERNET_PEER};
 
@@ -274,9 +285,9 @@ mod tests {
     fn replaces_only_the_family_a_refreshed_registry_holds() {
         let registry = Registry::built_in();
         let documentation = ipv6("2001:db8::1");
-        let link_local = ipv6("fe80::1");
+        let benchmarking = ipv6("2001:2::1");
         assert!(!registry.is_public(documentation));
-        assert!(!registry.is_public(link_local));
+        assert!(!registry.is_public(benchmarking));
         let refreshed = SpecialBlocks::parse(
             "Address Block,Name,RFC,Allocation Date,Termination Date,Source,Destination,Forwardable,Globally Reachable,Reserved-by-Protocol\n\
              2001:db8::/32,Documentation,[RFC 3849],2004-07,N/A,False,False,False,False,False\n",
@@ -286,7 +297,7 @@ mod tests {
         assert_eq!(refreshed.records(), 1);
         registry.install(&refreshed);
         assert!(!registry.is_public(documentation));
-        assert!(registry.is_public(link_local));
+        assert!(registry.is_public(benchmarking));
         assert!(!registry.is_public(Ipv4Addr::new(10, 0, 0, 1)));
         assert_eq!(
             SpecialBlocks::parse(
@@ -544,6 +555,82 @@ mod tests {
             "ff02::1",
         ] {
             assert!(!is_public(ipv6(address)), "{address}");
+        }
+    }
+
+    #[test]
+    fn counts_an_ipv6_address_as_public_only_inside_the_global_unicast_block() {
+        let address_space = "IPv6 Prefix,Allocation,Reference,Notes\n\
+             ::/8,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             100::/8,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             200::/7,Reserved by IETF,[RFC 4048],\n\
+             400::/6,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             800::/5,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             1000::/4,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             2000::/3,Global Unicast,[RFC 3513]; [RFC 4291],\n\
+             4000::/3,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             6000::/3,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             8000::/3,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             a000::/3,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             c000::/3,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             e000::/4,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             f000::/5,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
+             f800::/6,Reserved by IETF,[RFC 3513]; [RFC 4291],\n";
+        let mut checked = 0;
+        for row in rows(address_space).skip(1) {
+            let [prefix, allocation, ..] = row.fields.as_slice() else {
+                panic!("a short row");
+            };
+            let block = AddressBlock::try_from(&**prefix).expect("a block");
+            let IpAddr::V6(first) = block.first_address() else {
+                panic!("{block} is not IPv6");
+            };
+            let last = Ipv6Addr::from_bits(first.to_bits() | (u128::MAX >> block.prefix_length()));
+            let is_global = &**allocation == "Global Unicast";
+            assert_eq!(
+                is_public(IpAddr::V6(first)),
+                is_global,
+                "{first} in {block}"
+            );
+            if !is_global {
+                assert!(!is_public(IpAddr::V6(last)), "{last} in {block}");
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 15);
+        assert!(is_public(ipv6("2000::1")));
+    }
+
+    #[test]
+    fn judges_a_nat64_address_by_the_ipv4_address_it_embeds() {
+        for (source, address) in [
+            (
+                "the IANA row 192.31.196.0/24, globally reachable, in 64:ff9b::/96",
+                "64:ff9b::c01f:c401",
+            ),
+            (
+                "the IANA row 192.0.0.9/32, globally reachable, in 64:ff9b::/96",
+                "64:ff9b::c000:9",
+            ),
+        ] {
+            assert!(is_public(ipv6(address)), "{source}");
+        }
+        for (source, address) in [
+            (
+                "RFC 6052 section 2.4, the documentation address 192.0.2.33",
+                "64:ff9b::c000:221",
+            ),
+            (
+                "the IANA row 10.0.0.0/8, private-use, in 64:ff9b::/96",
+                "64:ff9b::a00:1",
+            ),
+            (
+                "the IANA row 127.0.0.0/8, loopback, in 64:ff9b::/96",
+                "64:ff9b::7f00:1",
+            ),
+            ("the IANA row 64:ff9b:1::/48", "64:ff9b:1::1"),
+        ] {
+            assert!(!is_public(ipv6(address)), "{source}");
         }
     }
 

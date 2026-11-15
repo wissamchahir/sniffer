@@ -13,6 +13,11 @@ impl AddressBlock {
         prefix_length: 4,
     };
 
+    pub const GLOBAL_UNICAST_IPV6: Self = Self::Ipv6 {
+        first: Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0),
+        prefix_length: 3,
+    };
+
     #[must_use]
     pub fn new(address: impl Into<IpAddr>, prefix_length: u8) -> Option<Self> {
         match address.into() {

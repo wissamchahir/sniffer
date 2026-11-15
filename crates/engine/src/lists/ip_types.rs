@@ -5,7 +5,7 @@ use super::index::{Category, Share};
 use super::names::{
     EDUCATION_NETWORKS, FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS,
     HOSTING_NETWORKS, HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, ISP_NETWORKS, MOBILE_NETWORKS,
-    NON_EDUCATION_NETWORKS, NON_SATELLITE_NETWORKS, SATELLITE_NETWORKS, VPN_NETWORKS,
+    NON_EDUCATION_NETWORKS, SATELLITE_NETWORKS, STARLINK_NETWORKS, VPN_NETWORKS,
     has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
 };
 use super::refresh::Index;
@@ -403,7 +403,7 @@ impl Lists {
         network: Option<AsNumber>,
     ) -> Option<(Typing<'static>, Option<Source>)> {
         if wanted == Role::Satellite
-            && network.is_some_and(|network| NON_SATELLITE_NETWORKS.contains(&network.number()))
+            && network.is_some_and(|network| !STARLINK_NETWORKS.contains(&network.number()))
         {
             return None;
         }
@@ -1092,13 +1092,13 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_starlink_row_that_cloudflare_originates_as_no_satellite() {
+    fn reads_a_starlink_row_as_satellite_only_on_a_network_starlink_announces() {
         let lists = shelves(
             vec![(
                 "starlink",
                 excerpt(
                     "starlink",
-                    "69.195.160.48/28,GB,GB-LND,London,\n2605:59c7:a000::/64,PA,PA-8,Panama City,\n98.97.8.0/24,US,US-IL,Chicago,\n",
+                    "69.195.160.48/28,GB,GB-LND,London,\n2605:59c7:a000::/64,PA,PA-8,Panama City,\n98.97.8.0/24,US,US-IL,Chicago,\n103.114.116.0/25,ID,ID-JK,Jakarta,\n103.228.240.0/24,ID,ID-JK,Jakarta,\n173.250.192.0/24,US,US-CA,Hawthorne,\n",
                 ),
             )],
             &[],
@@ -1123,6 +1123,21 @@ mod tests {
                 "98.97.8.5",
                 Some(AsNumber(14_593)),
                 known(IpType::Satellite, Matched::List("Starlink")),
+            ),
+            (
+                "103.228.240.1",
+                Some(AsNumber(45_700)),
+                known(IpType::Satellite, Matched::List("Starlink")),
+            ),
+            (
+                "173.250.192.1",
+                Some(AsNumber(27_277)),
+                known(IpType::Satellite, Matched::List("Starlink")),
+            ),
+            (
+                "103.114.116.1",
+                Some(AsNumber(4_787)),
+                known(IpType::Unknown, Matched::Nothing),
             ),
         ] {
             let address: IpAddr = address.parse().expect("an address");
@@ -1335,14 +1350,15 @@ mod tests {
 
     #[test]
     fn reads_comcast_networks_ipverse_files_as_hosting_as_isp() {
-        const IPVERSE_ROWS: &str = r#"[{"asn":33654,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}},{"asn":33655,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}},{"asn":33656,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}}]"#;
+        const IPVERSE_ROWS: &str = r#"[{"asn":33654,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}},{"asn":33655,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}},{"asn":33656,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}},{"asn":33665,"metadata":{"handle":"CMCS","description":"Comcast Cable Communications LLC","category":"hosting"}}]"#;
         const APNIC_ROWS: &str = r#"#Rank,AS,"AS Name",CC,"Users (est.)","% of Country","% of Internet","Samples"
 8,"AS7922","COMCAST-7922 - Comcast Cable Communications, LLC","US",44348401,17.73,1.0627,28798071
 "#;
-        const ANNOUNCED_ON_RIPESTAT: [(AsNumber, &str); 3] = [
+        const ANNOUNCED_ON_RIPESTAT: [(AsNumber, &str); 4] = [
             (AsNumber(33_654), "2001:559:24d::"),
             (AsNumber(33_655), "2001:559:8689::"),
             (AsNumber(33_656), "2001:559:1e2::"),
+            (AsNumber(33_665), "2001:559:868b::"),
         ];
         let lists = shelves(
             vec![
@@ -1897,6 +1913,9 @@ mod tests {
             "AUTOMOBILE CLUB FIRENZE",
             "BANCA DELL'IMMOBILE DI FRIGENI EBAN",
             "Scheiber-Reisemobile GesmbH",
+            "BYTEMOBILE",
+            "FTIP003138366 Bytemobile Europe Ltd",
+            "SE-SONYMOBILE",
             "DMHS PartGmbB Steuerberater",
         ] {
             assert!(!has_a_mobile_network(text), "{text}");

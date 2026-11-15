@@ -96,6 +96,7 @@ The ipverse file is about 70 MB, so it is one of the lists a capture holds back,
 brianhama's list is stale, since its last commit on [GitHub](https://github.com/brianhama/bad-asn-list/commits/master) is from 2026-04-12, read on 2026-11-15.
 It also lists mobile carriers as hosting, among them AS29465, held by MTN NIGERIA Communication limited in [RIPE's record](https://rdap.db.ripe.net/autnum/29465), and AS36873, held by Airtel Networks Limited in [AFRINIC's record](https://rdap.afrinic.net/rdap/autnum/36873).
 The Azure link is a download page, and Sniffer takes the dated file named in it, which the page says "is updated weekly".
+Microsoft's page answers a plain `curl` with 403, while Sniffer's own client reads it: `sniffer lists` on the Windows PC showed Azure with no error and 1,785 records on 2026-11-15.
 Oracle's [page on its address ranges](https://docs.oracle.com/en-us/iaas/Content/General/Concepts/addressranges.htm) says "We recommend that you poll the published file at least weekly."
 Cloudflare's address list is the one its [API reference](https://developers.cloudflare.com/api/resources/ips/methods/list/) gives, with its IPv4 and IPv6 ranges in one file.
 
