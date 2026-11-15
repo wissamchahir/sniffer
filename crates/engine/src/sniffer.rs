@@ -98,6 +98,17 @@ pub struct Sniffer {
     neighbours: Box<dyn Neighbours>,
 }
 
+fn history_sink<S: Service>(
+    mailbox: &Mailbox<S>,
+    wrap: impl Fn(Vec<Feed>) -> S::Event + Send + Sync + 'static,
+) -> Sink<Vec<Feed>> {
+    mailbox.sink_weighing(
+        wrap,
+        |feeds| feeds.iter().any(Feed::is_run_letter),
+        |feeds| u64::try_from(feeds.len()).unwrap_or(u64::MAX),
+    )
+}
+
 fn start_session(
     parts: SessionParts,
     events: Option<Mailbox<StorageService>>,
@@ -110,9 +121,7 @@ fn start_session(
         let fallback = Sink::new(|_: Event| false);
         let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
         wiring.join(
-            capture.has_subscribed(Subscription::History(
-                mailbox.sink_reserving_room(|feed| feed, Feed::is_run_letter),
-            )),
+            capture.has_subscribed(Subscription::History(history_sink(&mailbox, |feeds| feeds))),
             Step::SessionFeed,
         );
         SessionService::new(publisher, owners, history)
@@ -169,9 +178,7 @@ fn start_storage(
     let storage = start(Stored::default(), changes, move |publisher, mailbox| {
         let service = StorageService::new(publisher, folders);
         wire.join(
-            feed.has_subscribed(Subscription::History(
-                mailbox.sink_reserving_room(Event::Feed, Feed::is_run_letter),
-            )),
+            feed.has_subscribed(Subscription::History(history_sink(&mailbox, Event::Feeds))),
             Step::HistoryFeed,
         );
         *slot = Some(mailbox);

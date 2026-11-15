@@ -361,9 +361,13 @@ impl Service for ListsService {
     }
 
     fn end(&mut self, _now: Moment) {
-        for (_, trial) in self.trials.drain() {
-            trial.detach();
+        for trial in self.trials.values() {
+            trial.stop();
         }
+        if let Some(running) = &self.running {
+            running.worker.stop();
+        }
+        self.trials.clear();
         self.running = None;
     }
 }

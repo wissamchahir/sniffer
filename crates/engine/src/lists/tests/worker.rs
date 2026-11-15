@@ -1,6 +1,6 @@
 use std::fs;
 use std::net::IpAddr;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::fixtures::{
     Computer, Hashing, MULLVAD, PATIENCE, Refresher, TAG, shelf_files, tried, unsubscribed,
@@ -15,7 +15,7 @@ use crate::lists::{
 };
 use crate::lookups::AnswerSet;
 use crate::message::Message;
-use crate::service::Reply;
+use crate::service::{FINISH_PATIENCE, Reply};
 use crate::test_support::fixtures::NETWORKS;
 use crate::test_support::{settle, until};
 
@@ -641,4 +641,51 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
         assert_eq!(records(&after.0), records(&before.0), "{name}");
     }
     let _ = fs::remove_dir_all(good.root.path());
+}
+
+fn has_asked(refresher: &Refresher, computer: &Computer, fragment: &str) -> bool {
+    until(&refresher.changes, PATIENCE, || {
+        computer
+            .asked()
+            .iter()
+            .any(|(address, _)| address.contains(fragment))
+    })
+}
+
+fn finishes_and_joins(refresher: Refresher, computer: &Computer) {
+    let started = Instant::now();
+    assert_eq!(refresher.handle.finish(), Ok(()));
+    assert!(started.elapsed() < FINISH_PATIENCE);
+    assert!(!computer.pages.is_held_elsewhere());
+}
+
+#[test]
+fn joins_a_download_before_it_finishes() {
+    let mut computer = Computer::new();
+    computer.slows = "cloudflare".to_owned();
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(has_asked(&refresher, &computer, "cloudflare"));
+    finishes_and_joins(refresher, &computer);
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn joins_a_trial_before_it_finishes() {
+    let mut computer = Computer::new();
+    computer.slows = "example.com/slow".to_owned();
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    let (reply, _answer) = Reply::channel(TrialAnswer::Stopped);
+    assert!(refresher.handle.has_sent(ListsCommand::Try {
+        key: "cloudflare".to_owned(),
+        from: HttpsAddress::parse("https://example.com/slow").expect("an HTTPS address"),
+        reply,
+    }));
+    assert!(has_asked(&refresher, &computer, "example.com/slow"));
+    finishes_and_joins(refresher, &computer);
+    let _ = fs::remove_dir_all(computer.root.path());
 }

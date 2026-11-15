@@ -50,7 +50,6 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 
 | Crate                                           | Version | Offered under             | License used | Copyright                                                    |
 | ----------------------------------------------- | ------- | ------------------------- | ------------ | ------------------------------------------------------------ |
-| <https://crates.io/crates/adler2>               | 2.0.1   | 0BSD OR MIT OR Apache-2.0 | 0BSD         | None needed                                                  |
 | <https://crates.io/crates/arrayvec>             | 0.7.8   | MIT OR Apache-2.0         | MIT          | Copyright (c) Ulrik Sverdrup "bluss" 2015-2023               |
 | <https://crates.io/crates/bitflags>             | 2.13.2  | MIT OR Apache-2.0         | MIT          | Copyright (c) 2014 The Rust Project Developers               |
 | <https://crates.io/crates/cfg-if>               | 1.0.5   | MIT OR Apache-2.0         | MIT          | Copyright (c) 2014 Alex Crichton                             |
@@ -62,10 +61,8 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 | <https://crates.io/crates/maxminddb>            | 0.33.0  | ISC                       | ISC          | Copyright (c) 2015, Gregory J. Oschwald <oschwald@gmail.com> |
 | <https://crates.io/crates/memchr>               | 2.8.3   | Unlicense OR MIT          | Unlicense    | None needed                                                  |
 | <https://crates.io/crates/memmap2>              | 0.9.12  | MIT OR Apache-2.0         | MIT          | Copyright (c) 2020 Yevhenii Reizner, (c) 2015 Dan Burkert    |
-| <https://crates.io/crates/miniz_oxide>          | 0.9.1   | MIT OR Zlib OR Apache-2.0 | Zlib         | None needed                                                  |
 | <https://crates.io/crates/serde>                | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/serde_core>           | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
-| <https://crates.io/crates/simd-adler32>         | 0.3.10  | MIT                       | MIT          | Copyright (c) [2021] [Marvin Countryman]                     |
 | <https://crates.io/crates/thiserror>            | 2.0.21  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/windows>              | 0.62.2  | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/windows-collections>  | 0.3.2   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
@@ -76,6 +73,7 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 | <https://crates.io/crates/windows-result>       | 0.4.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/windows-strings>      | 0.5.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/windows-threading>    | 0.2.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/zlib-rs>              | 0.6.8   | Zlib                      | Zlib         | (C) 2024 Trifecta Tech Foundation                            |
 
 Rust's standard library, `std`, `core` and `alloc`, is linked into `sniffer.exe` too, under MIT OR Apache-2.0, and Sniffer uses it under the MIT License, Copyright (c) The Rust Project Developers (see <https://thanks.rust-lang.org>).
 
@@ -109,4 +107,28 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+### The Zlib License of <https://crates.io/crates/zlib-rs>
+
+```text
+(C) 2024 Trifecta Tech Foundation
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
 ```

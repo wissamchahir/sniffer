@@ -51,6 +51,7 @@ impl Hashing {
 pub(crate) struct Computer {
     pub(super) root: Scratch,
     pub(super) trickles: String,
+    pub(super) slows: String,
     pub(super) panics_on: Option<String>,
     pub(super) pages: ServedPages,
     pub(super) reach: Arc<Mutex<Option<Sink<Reach>>>>,
@@ -75,6 +76,7 @@ impl Computer {
         Self {
             root: Scratch::new(),
             trickles: "nothing trickles".to_owned(),
+            slows: "nothing slows".to_owned(),
             panics_on: None,
             pages: ServedPages::default(),
             reach: Arc::default(),
@@ -102,6 +104,7 @@ impl Computer {
         }
         pages.panics_on("example.com/panic");
         pages.serve_containing(&self.trickles, Page::empty(200).trickling());
+        pages.serve_containing(&self.slows, Page::empty(200).slowing());
         pages.serve_containing("ips-v4", Page::answering(200, CLOUDFLARE));
         pages.serve_containing("ips-v6", Page::answering(200, CLOUDFLARE_V6));
         pages.serve_containing("example.com/one", Page::answering(200, b"10.0.0.0/8\n"));

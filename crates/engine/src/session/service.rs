@@ -1,4 +1,3 @@
-use std::convert::Infallible;
 use std::net::IpAddr;
 use std::time::{Instant, SystemTime};
 
@@ -41,17 +40,35 @@ impl SessionService {
 }
 
 impl Service for SessionService {
-    type Command = Infallible;
-    type Event = Feed;
+    type Command = !;
+    type Event = Vec<Feed>;
     type State = Session;
 
     const THREAD: &str = "session";
 
-    fn command(&mut self, command: Infallible, _now: Moment) {
+    fn command(&mut self, command: !, _now: Moment) {
         match command {}
     }
 
-    fn event(&mut self, feed: Feed, now: Moment) {
+    fn event(&mut self, feeds: Vec<Feed>, now: Moment) {
+        for feed in feeds {
+            self.hear(feed, now);
+        }
+    }
+
+    fn due(&self, _now: Moment) -> Option<Instant> {
+        self.session.read(Session::next_wake)
+    }
+
+    fn wake(&mut self, now: Moment) {
+        let moment = self.moment(now);
+        self.session
+            .update(|session| moment.into_iter().for_each(|at| session.advance(at)));
+    }
+}
+
+impl SessionService {
+    fn hear(&mut self, feed: Feed, now: Moment) {
         let at = self.moment(now).unwrap_or(now.wall);
         if let Some(lifecycle) = feed.run_lifecycle() {
             self.session.update(|session| {
@@ -89,16 +106,6 @@ impl Service for SessionService {
                     .has_delivered(StorageEvent::Feed(Feed::Closed(run)));
             }
         }
-    }
-
-    fn due(&self, _now: Moment) -> Option<Instant> {
-        self.session.read(Session::next_wake)
-    }
-
-    fn wake(&mut self, now: Moment) {
-        let moment = self.moment(now);
-        self.session
-            .update(|session| moment.into_iter().for_each(|at| session.advance(at)));
     }
 }
 
@@ -341,7 +348,7 @@ mod tests {
                 Session::new(numbers),
                 &changes,
                 move |publisher, mailbox| {
-                    let _ = sinks.send(mailbox.sink(|feed| feed));
+                    let _ = sinks.send(mailbox.sink(|feed| vec![feed]));
                     super::SessionService::new(
                         publisher,
                         Box::new(EveryAddressUnlisted),
@@ -486,7 +493,7 @@ mod tests {
         let changes = Changes::default();
         let (sinks, sink) = mpsc::channel();
         let handle = start(initial, &changes, move |publisher, mailbox| {
-            let _ = sinks.send(mailbox.sink(|feed| feed));
+            let _ = sinks.send(mailbox.sink(|feed| vec![feed]));
             super::SessionService::new(
                 publisher,
                 Box::new(EveryAddressUnlisted),
@@ -852,7 +859,7 @@ mod tests {
         let changes = Changes::default();
         let (sinks, sink) = mpsc::channel();
         let handle = start(initial, &changes, move |publisher, mailbox| {
-            let _ = sinks.send(mailbox.sink(Feed::Datagram));
+            let _ = sinks.send(mailbox.sink(|datagram| vec![Feed::Datagram(datagram)]));
             super::SessionService::new(
                 publisher,
                 Box::new(EveryAddressUnlisted),

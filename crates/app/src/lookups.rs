@@ -206,7 +206,6 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant, SystemTime};
 
-    use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::http::Exchange;
     use sniffer_engine::lists::{ListsSystem, SHA_256_BYTES};
@@ -219,6 +218,7 @@ mod tests {
     use sniffer_engine::network::Network;
     use sniffer_engine::service::{Cause, Sink};
     use sniffer_engine::sniffer::{Parts, Sniffer};
+    use sniffer_engine::test_support::Reach;
 
     use super::{look_up, read_answers, render, request_within, wait_settled};
     use crate::capture::tests::{IntoParts, Opening, TestCapture};

@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::fs::File;
 use std::io::{self, ErrorKind, Write};
+use std::mem::DropGuard;
 use std::path::Path;
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -49,33 +50,21 @@ pub(super) fn analyse(
     Ok(())
 }
 
-struct Part {
-    path: String,
-}
-
-impl Part {
-    fn new(saved: &str) -> Self {
-        Self {
-            path: format!(
-                "{saved}.part.{}-{}",
-                process::id(),
-                STAGES.fetch_add(1, Ordering::Relaxed)
-            ),
-        }
-    }
-}
-
-impl Drop for Part {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
+fn part_path(saved: &str) -> String {
+    format!(
+        "{saved}.part.{}-{}",
+        process::id(),
+        STAGES.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 fn save_numbers(saved: &str, numbers: &str, host: &Host<'_>) -> io::Result<()> {
     sweep_parts(Path::new(saved));
-    let part = Part::new(saved);
-    let lock = write_part(&part.path, numbers, host)?;
-    let linked = (host.link)(&part.path, saved);
+    let part = DropGuard::new(part_path(saved), |path| {
+        let _ = fs::remove_file(path);
+    });
+    let lock = write_part(&part, numbers, host)?;
+    let linked = (host.link)(&part, saved);
     drop(lock);
     linked.map_err(save_failure)
 }

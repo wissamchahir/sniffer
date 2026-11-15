@@ -2,7 +2,7 @@
 mod windows;
 
 #[cfg(windows)]
-pub use windows::ConnectivityWatch;
+pub(crate) use windows::ConnectivityWatch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {

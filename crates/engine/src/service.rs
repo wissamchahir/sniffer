@@ -74,7 +74,7 @@ pub trait Service: Send + Sized + 'static {
 }
 
 enum Letter<S: Service> {
-    Event(S::Event),
+    Event(S::Event, u64),
     Ring,
     #[cfg(test)]
     Barrier(Sender<()>),
@@ -90,8 +90,8 @@ struct Inbox<S: Service> {
 
 impl<S: Service> Inbox<S> {
     fn take(&self, letter: Option<Letter<S>>) -> Option<Letter<S>> {
-        if matches!(letter.as_ref(), Some(Letter::Event(_))) {
-            self.backlog.fetch_sub(1, Ordering::Relaxed);
+        if let Some(Letter::Event(_, weight)) = letter.as_ref() {
+            self.backlog.fetch_sub(*weight, Ordering::Relaxed);
         }
         letter
     }
@@ -408,7 +408,7 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
             let batch_started = Instant::now();
             while let Some(next) = letter {
                 match next {
-                    Letter::Event(event) => service.event(event, clock.now()),
+                    Letter::Event(event, _) => service.event(event, clock.now()),
                     #[cfg(test)]
                     Letter::Barrier(answered) => {
                         let _ = answered.send(());
@@ -459,7 +459,7 @@ fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>, clock: &Clock) {
             continue;
         }
         match inbox.try_receive() {
-            Some(Letter::Event(event)) => {
+            Some(Letter::Event(event, _)) => {
                 service.event(event, clock.now());
                 continue;
             }
@@ -605,30 +605,41 @@ impl<S: Service> Mailbox<S> {
         wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
         is_run_letter: impl Fn(&T) -> bool + Send + Sync + 'static,
     ) -> Sink<T> {
+        self.sink_weighing(wrap, is_run_letter, |_| 1)
+    }
+
+    #[must_use]
+    pub fn sink_weighing<T: 'static>(
+        &self,
+        wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
+        is_run_letter: impl Fn(&T) -> bool + Send + Sync + 'static,
+        weight: impl Fn(&T) -> u64 + Send + Sync + 'static,
+    ) -> Sink<T> {
         let letters = self.letters.clone();
         let lifecycle = Arc::clone(&self.lifecycle);
         let backlog = Arc::clone(&self.backlog);
         let left_behind = Arc::clone(&self.left_behind);
         Sink::new(move |item| {
-            backlog.fetch_add(1, Ordering::SeqCst);
+            let count = weight(&item);
+            backlog.fetch_add(count, Ordering::SeqCst);
             if !lifecycle.is_accepting_letters() {
-                backlog.fetch_sub(1, Ordering::SeqCst);
+                backlog.fetch_sub(count, Ordering::SeqCst);
                 return false;
             }
             if !is_run_letter(&item) && backlog.load(Ordering::SeqCst) > DATAGRAM_CEILING {
-                left_behind.fetch_add(1, Ordering::Relaxed);
-                backlog.fetch_sub(1, Ordering::SeqCst);
+                left_behind.fetch_add(count, Ordering::Relaxed);
+                backlog.fetch_sub(count, Ordering::SeqCst);
                 return true;
             }
-            match letters.try_send(Letter::Event(wrap(item))) {
+            match letters.try_send(Letter::Event(wrap(item), count)) {
                 Ok(()) => true,
                 Err(TrySendError::Full(_)) => {
-                    left_behind.fetch_add(1, Ordering::Relaxed);
-                    backlog.fetch_sub(1, Ordering::SeqCst);
+                    left_behind.fetch_add(count, Ordering::Relaxed);
+                    backlog.fetch_sub(count, Ordering::SeqCst);
                     true
                 }
                 Err(TrySendError::Disconnected(_)) => {
-                    backlog.fetch_sub(1, Ordering::SeqCst);
+                    backlog.fetch_sub(count, Ordering::SeqCst);
                     false
                 }
             }
@@ -757,11 +768,6 @@ impl Worker {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
-    }
-
-    pub fn detach(mut self) {
-        self.stop();
-        drop(self.thread.take());
     }
 }
 
@@ -946,9 +952,9 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Cause, Changes, Doorbell, FinishError, Lifecycle, MAILBOX_CEILING, Mailbox, Moment,
-        Publisher, Reply, Service, ServicePhase, Sink, StartError, StartFailure, Stopped, View,
-        Worker, cause_of, start, start_on,
+        Cause, Changes, DATAGRAM_CEILING, Doorbell, FinishError, Lifecycle, MAILBOX_CEILING,
+        Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink, StartError, StartFailure,
+        Stopped, View, Worker, cause_of, start, start_on,
     };
     use crate::message::Message;
     use crate::test_support::{settle, settle_within, until};
@@ -2119,6 +2125,80 @@ pub(crate) mod tests {
         assert!(!heard.contains(&u32::MAX));
         assert_eq!(handle.backlog(), 0);
         assert_eq!(handle.left_behind(), 1);
+    }
+
+    #[test]
+    fn a_letter_left_behind_counts_as_much_as_it_weighs() {
+        let changes = Changes::default();
+        let (started, starts) = mpsc::channel();
+        let (opener, gate) = mpsc::channel();
+        let (heard, numbers) = mpsc::channel();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
+            let _ = sinks.send((
+                mailbox.sink(|number: u32| number),
+                mailbox.sink_weighing(|number: u32| number, |_| true, |number| u64::from(*number)),
+            ));
+            Gated {
+                started,
+                gate,
+                heard,
+            }
+        })
+        .expect("it starts");
+        let (sink, weighed) = sink.recv().expect("two sinks");
+        assert!(sink.has_delivered(0));
+        assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
+        let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
+        for number in 1..=ceiling {
+            assert!(sink.has_delivered(number));
+        }
+        assert!(weighed.has_delivered(7));
+        assert_eq!(handle.left_behind(), 7);
+        for _ in 0..=ceiling {
+            assert!(opener.send(()).is_ok());
+        }
+        let heard: Vec<u32> = (0..=ceiling)
+            .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
+            .collect();
+        assert_eq!(heard.len(), MAILBOX_CEILING + 1);
+        assert_eq!(handle.left_behind(), 7);
+    }
+
+    #[test]
+    fn a_letter_that_weighs_past_the_ceiling_is_left_behind_in_an_empty_queue() {
+        let changes = Changes::default();
+        let (started, starts) = mpsc::channel();
+        let (opener, gate) = mpsc::channel();
+        let (heard, numbers) = mpsc::channel();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
+            let _ = sinks.send(mailbox.sink_weighing(
+                |number: u32| number,
+                |_| false,
+                |number| u64::from(*number),
+            ));
+            Gated {
+                started,
+                gate,
+                heard,
+            }
+        })
+        .expect("it starts");
+        let weighed = sink.recv().expect("a sink");
+        let past = u32::try_from(DATAGRAM_CEILING + 1).expect("the ceiling fits a u32");
+        assert!(weighed.has_delivered(1));
+        assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
+        assert!(weighed.has_delivered(past));
+        assert_eq!(handle.backlog(), 0);
+        assert_eq!(handle.left_behind(), u64::from(past));
+        assert!(weighed.has_delivered(3));
+        assert_eq!(handle.backlog(), 3);
+        assert!(opener.send(()).is_ok());
+        assert!(opener.send(()).is_ok());
+        assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
+        assert_eq!(numbers.recv_timeout(PATIENCE), Ok(3));
+        assert!(until(&changes, PATIENCE, || handle.backlog() == 0));
     }
 
     #[test]

@@ -127,7 +127,7 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::lists::{Age, ListStatus};
-    use sniffer_engine::time::SECONDS_PER_DAY;
+    use sniffer_engine::test_support::SECONDS_PER_DAY;
 
     use super::ListRow;
     use crate::command::tests::now;

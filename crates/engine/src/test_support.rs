@@ -1,4 +1,5 @@
 use std::io::{self, Cursor, Read};
+use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -33,6 +34,10 @@ use crate::service::{Cause, Changes, Clock, Moment, Sink, StartError, View};
 use crate::session::{Numbers, Owners};
 use crate::sniffer::{Parts, SessionParts, Sniffer};
 use crate::special::Registry;
+
+pub use crate::connectivity::Reach;
+pub use crate::sizes::Sizes;
+pub const SECONDS_PER_DAY: i64 = crate::time::SECONDS_PER_DAY;
 
 const POLL: Duration = Duration::from_millis(5);
 const PREFIX_LENGTH: u8 = 24;
@@ -603,6 +608,12 @@ impl ServedPages {
         self
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn is_held_elsewhere(&self) -> bool {
+        Arc::strong_count(&self.shared) > 1
+    }
+
     #[must_use]
     pub fn asked(&self) -> Vec<(String, Vec<Header>)> {
         self.shared
@@ -745,9 +756,12 @@ impl Read for Trickle {
 struct Slow;
 
 impl Read for Slow {
-    fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
-        thread::sleep(Duration::from_hours(1));
-        Ok(0)
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        thread::sleep(Duration::from_millis(200));
+        Ok(bytes.first_mut().map_or(0, |first| {
+            *first = b'[';
+            1
+        }))
     }
 }
 
@@ -864,16 +878,6 @@ impl Default for Shared {
             opened: Mutex::new(Vec::new()),
             probe: Mutex::new(None),
             registrations: AtomicU32::new(0),
-        }
-    }
-}
-
-struct WatchGuard(Weak<Shared>);
-
-impl Drop for WatchGuard {
-    fn drop(&mut self) {
-        if let Some(shared) = self.0.upgrade() {
-            *shared.watch.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
     }
 }
@@ -1168,7 +1172,14 @@ impl CaptureSystem for TestCapture {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(changes.clone());
         changes.has_delivered(());
-        Some(Box::new(WatchGuard(Arc::downgrade(&self.shared))))
+        Some(Box::new(DropGuard::new(
+            Arc::downgrade(&self.shared),
+            |shared: Weak<Shared>| {
+                if let Some(shared) = shared.upgrade() {
+                    *shared.watch.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                }
+            },
+        )))
     }
 
     fn open(

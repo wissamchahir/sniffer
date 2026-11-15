@@ -32,7 +32,7 @@ Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so
 | Capture           | Npcap, through direct `wpcap.dll` bindings                           |
 | Packet reading    | `etherparse`                                                         |
 | IP lookups        | `maxminddb`                                                          |
-| Unpacking lists   | Gzip, through <https://crates.io/crates/flate2> and its Rust backend |
+| Unpacking lists   | Gzip, through <https://crates.io/crates/flate2> and its zlib-rs backend |
 | Storage           | SQLite, the copy that comes with Windows, `winsqlite3.dll`           |
 | Downloads         | Windows' own HTTP stack, WinHTTP, through the `windows` crate        |
 | Reverse DNS       | Windows' `DnsQueryRaw`                                               |
@@ -75,6 +75,7 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 - A test builds `Changes` with a clock it can advance, so a wait for a period needs no real time.
 - The thread calls `begin`, then takes queued commands first, asks `due(now)` once for the batch with the loop's moment, waits for one event until that time, drains every event already waiting, and calls `wake` when the time came; a batch whose `due` is not a future time ends after a second, so a flood can't hold the timer back.
 - A service's events wait in a queue of at most 32,768 letters, and a full queue leaves the newest letter behind and counts it, so a service slower than the capture can't grow its queue without a number that shows it.
+- A letter can carry a batch, and then the queue counts each packet in it: the backlog, the ceiling and the count left behind are in packets, so the history route's batches of up to 64 hold no more than single packets would.
 - A service asked to finish handles every command and event already queued, then runs `end`.
 - `Publisher::update` changes the state under a lock and rings `Changes`, `Publisher::update_if` rings only when the state would change, and a reader gets a shared snapshot, so reading never blocks a service.
 - The peer table shares its peers with a snapshot in chunks of 16, so a datagram that arrives while a reader holds a snapshot copies its peer's chunk and not the table.
@@ -85,7 +86,8 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 - A service that panics still runs `end`, and when a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
 - Every worker thread is a `service::Worker`, which names the thread and gives the worker a `Stop`, and dropping it asks the worker to stop and joins it, so a service's workers end before its `finish` returns.
 - `Mailbox::spawn` starts a worker that delivers exactly one answer, or the `lost` answer it was given when the worker panics; `lookups-fetch` answers many jobs, so it sends one `Reply` per job instead.
-- A stopping lists service asks each `lists-trial` to stop and leaves it behind unjoined, since a trial keeps nothing and Windows can't cut short a synchronous WinHTTP read, which can take up to 30 seconds.
+- A stopping lists service asks its `lists-download` and every `lists-trial` to stop before it joins any of them, so their last reads end together.
+- Windows can't cut short a synchronous WinHTTP read, which can take up to 30 seconds, so a worker ends at its next read and `finish` can wait that long.
 
 ### Threads
 

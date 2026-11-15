@@ -4,10 +4,10 @@ const YEARS_PER_ERA: i64 = 400;
 const DAYS_PER_YEAR: i64 = 365;
 const MONTHS_PER_YEAR: i64 = 12;
 
-pub const SECONDS_PER_DAY: i64 = 86_400;
+pub(crate) const SECONDS_PER_DAY: i64 = 86_400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Date {
+pub(crate) struct Date {
     pub year: i64,
     pub month: u8,
     pub day: u8,
@@ -19,7 +19,7 @@ pub struct Date {
     clippy::cast_sign_loss,
     reason = "the algorithm returns a month from 1 to 12 and a day from 1 to 31"
 )]
-pub fn date_of_days(days_since_epoch: i64) -> Date {
+pub(crate) fn date_of_days(days_since_epoch: i64) -> Date {
     let days = days_since_epoch.saturating_add(DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH);
     let era = days.div_euclid(DAYS_PER_ERA);
     let day_of_era = days.rem_euclid(DAYS_PER_ERA);
@@ -41,7 +41,7 @@ pub fn date_of_days(days_since_epoch: i64) -> Date {
 }
 
 #[must_use]
-pub fn days_of_date(date: Date) -> i64 {
+pub(crate) fn days_of_date(date: Date) -> i64 {
     let Date { year, month, day } = date;
     let month = i64::from(month);
     let day = i64::from(day);

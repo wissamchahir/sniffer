@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
@@ -21,7 +22,7 @@ use super::discovery::StartRefusal;
 pub enum Subscription {
     Feed(Sink<Feed>),
     Runs(Sink<Feed>),
-    History(Sink<Feed>),
+    History(Sink<Vec<Feed>>),
     Peers(Sink<IpAddr>),
 }
 
@@ -88,8 +89,11 @@ pub struct CaptureService {
     subscribers: Vec<Sink<Feed>>,
     run_subscribers: Vec<Sink<Feed>>,
     peer_subscribers: Vec<Sink<IpAddr>>,
-    history: Option<Sink<Feed>>,
+    history: Option<Sink<Vec<Feed>>>,
+    heard: Vec<Feed>,
 }
+
+pub(crate) const HISTORY_BATCH: usize = 64;
 
 struct OpenRun {
     number: RunNumber,
@@ -120,6 +124,7 @@ impl CaptureService {
             run_subscribers: Vec::new(),
             peer_subscribers: Vec::new(),
             history: None,
+            heard: Vec::new(),
         }
     }
 
@@ -256,18 +261,32 @@ impl CaptureService {
     }
 
     fn feed(&mut self, item: &Feed) {
-        if self
-            .history
-            .as_ref()
-            .is_some_and(|history| !history.has_delivered(item.clone()))
-        {
-            self.history = None;
+        if self.history.is_some() {
+            self.heard.push(item.clone());
+            if item.is_run_letter() || self.heard.len() >= HISTORY_BATCH {
+                self.send_heard();
+            }
         }
         self.subscribers
             .retain(|subscriber| subscriber.has_delivered(item.clone()));
         if !matches!(item, Feed::Datagram(_)) {
             self.run_subscribers
                 .retain(|subscriber| subscriber.has_delivered(item.clone()));
+        }
+    }
+
+    fn send_heard(&mut self) {
+        if self.heard.is_empty() {
+            return;
+        }
+        let capacity = self.heard.len();
+        let heard = std::mem::replace(&mut self.heard, Vec::with_capacity(capacity));
+        if self
+            .history
+            .as_ref()
+            .is_some_and(|history| !history.has_delivered(heard))
+        {
+            self.history = None;
         }
     }
 
@@ -302,11 +321,12 @@ impl CaptureService {
         self.peer_subscribers.push(subscriber);
     }
 
-    fn route_history(&mut self, history: Sink<Feed>) {
+    fn route_history(&mut self, history: Sink<Vec<Feed>>) {
+        self.send_heard();
         let live = self
             .capturing
             .read(|capturing| capturing.state().live_run().cloned());
-        if live.is_none_or(|run| history.has_delivered(Feed::Resumed(run))) {
+        if live.is_none_or(|run| history.has_delivered(vec![Feed::Resumed(run)])) {
             self.history = Some(history);
         }
     }
@@ -387,8 +407,17 @@ impl Service for CaptureService {
         }
     }
 
+    fn due(&self, now: Moment) -> Option<Instant> {
+        (!self.heard.is_empty()).then_some(now.instant)
+    }
+
+    fn wake(&mut self, _now: Moment) {
+        self.send_heard();
+    }
+
     fn end(&mut self, _now: Moment) {
         self.apply(Capturing::stop);
+        self.send_heard();
     }
 }
 
