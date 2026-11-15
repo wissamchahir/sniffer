@@ -662,6 +662,7 @@ mod tests {
     };
     use crate::block::IpRange;
     use crate::lists::Observed;
+    use crate::lists::catalogue::tests::EXCERPTS;
     use crate::lists::catalogue::{CATALOGUE, ListKind};
     use crate::lists::formats::addresses;
     use crate::lists::index::{Blocks, Categories, Category, Networks, Share, Shares};
@@ -936,6 +937,40 @@ mod tests {
                 lists.classify_on(Ipv4Addr::from(address), network, &SILENT),
                 expected,
                 "{address:?} on {network:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_each_vpn_company_from_real_rows_of_its_list() {
+        for (key, owner) in [
+            ("nordvpn", "NordVPN"),
+            ("mullvad", "Mullvad"),
+            ("pia", "Private Internet Access"),
+            ("ivpn", "IVPN"),
+            ("windscribe", "Windscribe"),
+            ("google-vpn", "Google"),
+            ("expressvpn", "ExpressVPN"),
+            ("cyberghost", "CyberGhost"),
+            ("protonvpn", "Proton"),
+            ("surfshark", "Surfshark"),
+            ("purevpn", "PureVPN"),
+            ("privatevpn", "PrivateVPN"),
+            ("privado", "PrivadoVPN"),
+            ("vpnsecure", "VPNSecure"),
+            ("fastestvpn", "FastestVPN"),
+            ("pia-gluetun", "Private Internet Access"),
+        ] {
+            let (_, rows, inside) = EXCERPTS
+                .iter()
+                .find(|(listed, _, _)| *listed == key)
+                .expect("an excerpt of the real list");
+            let lists = shelves(vec![(key, excerpt(key, rows))], &[]);
+            let inside: IpAddr = inside.parse().expect("an address");
+            assert_eq!(
+                lists.classify_on(inside, None, &SILENT),
+                known(IpType::Vpn, Matched::List(owner)),
+                "{key}"
             );
         }
     }
