@@ -393,7 +393,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -461,7 +461,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -479,7 +479,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -497,7 +497,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -515,7 +515,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -533,7 +533,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -551,7 +551,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -569,7 +569,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -587,7 +587,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -605,7 +605,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             },
         }),
         is_built_in: false,
-        every: DAILY,
+        every: MONTHLY,
         credit: Some(GLUETUN),
     },
     CatalogueEntry {
@@ -910,10 +910,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         }),
         is_built_in: false,
         every: WEEKLY,
-        credit: Some(Credit {
-            owner: "APNIC",
-            text: "Users per network by APNIC, https://stats.labs.apnic.net/aspop/. (C) APNIC Pty/Ltd. Re-use with attribution permitted.",
-        }),
+        credit: None,
     },
     CatalogueEntry {
         key: "user-country",
@@ -1005,7 +1002,7 @@ pub(crate) mod tests {
     use std::collections::HashSet;
     use std::net::IpAddr;
 
-    use super::{CATALOGUE, ListKind, ListSource};
+    use super::{CATALOGUE, CatalogueEntry, GLUETUN, ListKind, ListSource, MONTHLY};
     use crate::cache::FileName;
     use crate::http::HttpsAddress;
     use crate::lists::formats::addresses;
@@ -1328,7 +1325,6 @@ pub(crate) mod tests {
             credited,
             HashSet::from([
                 "brianhama",
-                "apnic",
                 "dbip-city-lite",
                 "expressvpn",
                 "cyberghost",
@@ -1360,6 +1356,18 @@ pub(crate) mod tests {
                 .text
                 .starts_with("MIT License\n\nCopyright (c) 2026 Quentin McGaw")
         );
+    }
+
+    #[test]
+    fn asks_for_gluetun_lists_each_month_as_gluetun_updates_them() {
+        let gluetun: Vec<&CatalogueEntry> = CATALOGUE
+            .iter()
+            .filter(|entry| entry.credit == Some(GLUETUN))
+            .collect();
+        assert_eq!(gluetun.len(), 10);
+        for entry in gluetun {
+            assert_eq!(entry.every, MONTHLY, "{}", entry.key);
+        }
     }
 
     #[test]
@@ -1396,6 +1404,34 @@ pub(crate) mod tests {
                     credit.owner
                 );
             }
+        }
+    }
+
+    #[test]
+    fn notices_quote_each_owners_page_or_say_it_states_no_license() {
+        const NOTICES: &str = include_str!("../../../../docs/reference/notices.md");
+        let data = NOTICES
+            .split("## Data\n")
+            .nth(1)
+            .and_then(|after| after.split("\n## ").next())
+            .expect("a data section");
+        let rows: Vec<&str> = data
+            .lines()
+            .filter(|line| line.starts_with("| "))
+            .skip(2)
+            .collect();
+        assert!(rows.len() >= 6);
+        for row in rows {
+            let says = row
+                .split('|')
+                .nth(3)
+                .expect("a cell for what the owner's page says")
+                .trim();
+            assert!(
+                says.starts_with("No license stated")
+                    || (says.starts_with('"') && says.contains("<https://")),
+                "{row}"
+            );
         }
     }
 

@@ -75,8 +75,7 @@ fn credits_exactly_the_lists_whose_license_asks_for_it() {
     let credits = credits();
     assert!(credits.iter().any(|&(owner, credit)| owner == "DB-IP"
         && credit.starts_with("IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0")));
-    assert!(credits.iter().any(|&(owner, credit)| owner == "APNIC"
-        && credit.ends_with("Re-use with attribution permitted.")));
+    assert!(credits.iter().all(|&(owner, _)| owner != "APNIC"));
     assert!(
         credits
             .iter()
@@ -87,7 +86,7 @@ fn credits_exactly_the_lists_whose_license_asks_for_it() {
             .iter()
             .any(|&(owner, credit)| owner == "gluetun" && credit.starts_with("MIT License"))
     );
-    assert_eq!(credits.len(), 4);
+    assert_eq!(credits.len(), 3);
 }
 
 #[test]
