@@ -549,6 +549,7 @@ mod tests {
             "Address Block,Name,RFC,Allocation Date,Termination Date,Source,Destination,Forwardable,Globally Reachable,Reserved-by-Protocol\n\
              2001::/23,IETF Protocol Assignments,[RFC 2928],2000-09,N/A,False [1],False [1],False [1],False [1],False\n\
              2001::/32,TEREDO,[RFC 4380]; [RFC 8190],2006-01,N/A,True,True,True,N/A [2],False\n\
+             2001:2::/48,Benchmarking,[RFC 5180]; [RFC Errata 1752],2008-04,N/A,True,True,True,False,False\n\
              2002::/16 [3],6to4,[RFC 3056],2001-02,N/A,True,True,True,N/A [3],False\n",
         )
         .expect("the IPv6 rows parse");
@@ -558,26 +559,34 @@ mod tests {
             )),
             ipv6: Some(Arc::new(specials)),
         };
-        for address in [
-            "2002:808:808::1",
-            "2002:4a7d:fa81:1::7",
-            "2001:0:4136:e378:8000:63bf:f7f7:f7f7",
-            "2001:0:4136:e378:8000:63bf:b582:57e",
+        for (source, address) in [
+            (
+                "RFC 3056 section 5.1, site A of 192.1.2.3",
+                "2002:c001:0203::",
+            ),
+            (
+                "RFC 3056 section 5.1, site B of 9.254.253.252",
+                "2002:09fe:fdfc::",
+            ),
         ] {
-            assert!(registry.is_public(ipv6(address)), "{address}");
+            assert!(registry.is_public(ipv6(address)), "{source}");
         }
-        for address in [
-            "2002::1",
-            "2002:c000:22d::1",
-            "2002:c0a8:8917::1",
-            "2001::1",
-            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
-            "2001:2::1",
+        for (source, address) in [
+            ("the IANA row 2002::/16, carrying 0.0.0.0", "2002::"),
+            ("the IANA row 2001::/32", "2001::"),
+            ("the IANA row 2001:2::/48", "2001:2::"),
+            (
+                "RFC 6081 figure 2, client A behind 192.0.2.1",
+                "2001:0:cb00:7178:0:efff:3fff:fdfe",
+            ),
+            (
+                "RFC 6081 figure 2, client B behind 192.0.2.10",
+                "2001:0:c633:6476:0:dfff:3fff:fdf5",
+            ),
         ] {
-            assert!(!registry.is_public(ipv6(address)), "{address}");
+            assert!(!registry.is_public(ipv6(address)), "{source}");
         }
-        assert!(is_public(ipv6("2002:808:808::1")));
-        assert!(is_public(ipv6("2001:0:4136:e378:8000:63bf:f7f7:f7f7")));
+        assert!(is_public(ipv6("2002:c001:0203::")));
     }
 
     #[test]

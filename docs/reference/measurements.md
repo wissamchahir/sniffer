@@ -68,7 +68,7 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 | Number                                 | Value                                     | From                                                                            |
 | -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- |
 | How often each list refreshes          | Daily, every 7 or 30 days, or each month  | Each list's own updates, as [ip-data.md](ip-data.md) says                       |
-| A list's size ceiling                  | 4 times its size                          | Sizes measured on 2026-11-09 and 2026-11-13, and the factor chosen              |
+| A list's size ceiling                  | 4 times its size                          | Sizes measured on 2026-11-15, and the factor chosen                             |
 | How often Sniffer checks for due lists | Every hour                                | Chosen                                                                          |
 | The largest download during a capture  | 5 MB                                      | Chosen, and a list whose size ceiling would pass it waits until no capture runs |
 | A list refused for shrinking           | Under half the records of the copy in use | Chosen                                                                          |
@@ -81,31 +81,32 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 | The widest block a list may hold       | /8 for IPv4 and /12 for IPv6              | IANA's widest allocation to one registry, in its IPv4 address space and IPv6 unicast address assignments registries |
 | Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen, and the server's `Retry-After` on a refusal, from RFC 9110              |
 | A list counts as stale                 | After 3 missed refreshes                  | Chosen                                                                          |
-| Hosting networks' share of a country   | Under 1%, or up to 3% on brianhama's list | APNIC's counts, checked on 17 known networks                                    |
+| Hosting networks' share of a country   | Under 1%, or up to 3% on brianhama's list | Sniffer's own choice, unmeasured as of 2026-11-15, over APNIC's counts          |
 | IEEE names that are not makers         | IEEE Registration Authority and Private   | The IEEE OUI registry uses them for assignments, not device makers              |
 
 ### Each list's measured size
 
 Each size was measured from the address in `crates/engine/src/lists/catalogue.rs`, and the 4 times ceiling above uses it.
-All were measured on 2026-11-09 except Starlink's and Google's VPN, measured again on 2026-11-13, and IANA's IPv6 registry, measured on 2026-11-15.
-icloud-private-relay, cloudflare-egress, tor and gluetun's lists were measured on 2026-11-15.
+All were measured on 2026-11-15 with the script below, and 17 of them had drifted from their earlier measurement, the largest Google's VPN feed, up 10%.
+A size is a dated measurement, since each owner updates its list, and PIA's list changes size between two requests.
 A page entry has a size for its page and a size for the file behind it.
 A checksummed entry has a size for its file and one for its checksum.
-DB-IP City Lite's unpacked size was measured by unpacking its download on 2026-11-09.
+DB-IP City Lite's unpacked size was measured by unpacking its download.
+`scripts/check-list-sizes.sh` downloads every list again with GET, on macOS, Linux or Git Bash with `curl`, and prints its live size beside the size recorded here, so anyone can re-measure them.
 
 | List                     | Measured bytes |
 | ------------------------ | -------------- |
 | iana                     | 2,445          |
 | iana-ipv6                | 2,300          |
-| steam                    | 28,807         |
+| steam                    | 28,790         |
 | icloud-private-relay     | 12,050,243     |
 | cloudflare-egress        | 5,864,535      |
-| tor                      | 17,806         |
-| nordvpn                  | 326,310        |
-| mullvad                  | 294,007        |
-| pia                      | 183,075        |
+| tor                      | 17,775         |
+| nordvpn                  | 320,568        |
+| mullvad                  | 296,085        |
+| pia                      | 171,258        |
 | pia-gluetun              | 226,810        |
-| ivpn                     | 73,754         |
+| ivpn                     | 74,348         |
 | windscribe               | 233,861        |
 | expressvpn               | 40,179         |
 | cyberghost               | 109,876        |
@@ -116,29 +117,29 @@ DB-IP City Lite's unpacked size was measured by unpacking its download on 2026-1
 | privado                  | 32,937         |
 | vpnsecure                | 13,074         |
 | fastestvpn               | 30,927         |
-| google-vpn               | 1,078,375      |
-| aws                      | 2,753,473      |
+| google-vpn               | 1,186,032      |
+| aws                      | 2,754,476      |
 | google-cloud             | 117,975        |
-| azure page               | 128,294        |
-| azure file               | 4,570,790      |
+| azure page               | 128,298        |
+| azure file               | 4,655,501      |
 | oracle                   | 236,787        |
-| digitalocean             | 53,286         |
+| digitalocean             | 53,437         |
 | linode                   | 192,744        |
-| vultr                    | 21,039         |
+| vultr                    | 20,991         |
 | cloudflare               | 230            |
 | cloudflare-v6            | 104            |
 | fastly                   | 451            |
 | starlink                 | 521,300        |
-| ipverse                  | 70,098,296     |
+| ipverse                  | 70,172,159     |
 | brianhama                | 24,159         |
-| apnic                    | 3,884,963      |
-| user-country file        | 7,844,864      |
+| apnic                    | 3,907,689      |
+| user-country file        | 7,919,072      |
 | user-country checksum    | 84             |
-| origin-asn file          | 10,604,740     |
+| origin-asn file          | 10,606,287     |
 | origin-asn checksum      | 82             |
 | dbip-city-lite           | 60,125,343     |
 | dbip-city-lite unpacked  | 126,873,350    |
-| ieee-oui                 | 3,870,579      |
+| ieee-oui                 | 3,875,121      |
 
 ## Lookups
 
@@ -182,9 +183,9 @@ DB-IP City Lite's unpacked size was measured by unpacking its download on 2026-1
 
 ## IP types
 
-The mobile rules of [ip-types.md](../concepts/ip-types.md) were checked by hand on a sample of carrier addresses before any capture, and the hosting caps on a sample of known networks.
-The sample and the check are not in this repository, so neither check can be re-run.
-Both get checked again on real captures.
+The mobile and fixed-line words and domains of [ip-types.md](../concepts/ip-types.md), and its 1% and 3% hosting caps, are Sniffer's own choice, unmeasured as of 2026-11-15.
+An earlier hand check on a sample isn't in this repository, so it can't be re-run and counts as no measurement.
+Real captures measure them.
 
 ## Build
 
