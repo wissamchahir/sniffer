@@ -187,6 +187,38 @@ fn no_engine() -> sniffer_engine::sniffer::Parts {
 }
 
 #[cfg(test)]
+pub(crate) struct ClosesAt {
+    pub(crate) written: Vec<u8>,
+    pub(crate) at: &'static str,
+}
+
+#[cfg(test)]
+impl ClosesAt {
+    pub(crate) fn new(at: &'static str) -> Self {
+        Self {
+            written: Vec::new(),
+            at,
+        }
+    }
+}
+
+#[cfg(test)]
+impl std::io::Write for ClosesAt {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.written.extend_from_slice(bytes);
+        if String::from_utf8_lossy(&self.written).contains(self.at) {
+            Err(std::io::Error::other("the pipe closed"))
+        } else {
+            Ok(bytes.len())
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn is_never_interrupted() -> bool {
     false
 }

@@ -5,6 +5,7 @@ mod general;
 mod history;
 mod lists;
 mod lookups;
+mod ping;
 #[cfg(not(windows))]
 mod platform;
 mod recording;
@@ -13,6 +14,7 @@ mod sightings;
 mod storage;
 #[cfg(test)]
 mod tests;
+mod traceroute;
 
 pub(crate) use analysis::{numbers, owner, report};
 pub(crate) use capture::{
@@ -50,6 +52,11 @@ pub(crate) use lookups::{
     address_block, hostname, listed, lookup, lookup_problem, network_name, not_public, place,
     place_text,
 };
+pub(crate) use ping::{
+    PING_ARGUMENTS, PING_SUMMARY, PING_USAGE, echo_reply, not_a_count, not_a_listed_peer,
+    not_a_timeout, not_an_echo_address, not_one_host, peer_verdict, ping_tally, pinging,
+    pinging_peer,
+};
 #[cfg(not(windows))]
 pub(crate) use platform::WINDOWS_ONLY;
 pub(crate) use recording::{
@@ -73,4 +80,8 @@ pub(crate) use storage::{
     neither_add_nor_remove, no_choice, no_peer, not_a_hardware_address, not_an_address,
     not_on_or_off, note_saved, notebook_refused, read_failure, removed, replace_twice,
     storage_problem, write_failure,
+};
+pub(crate) use traceroute::{
+    TRACEROUTE_ARGUMENTS, TRACEROUTE_SUMMARY, TRACEROUTE_USAGE, not_hops, trace_ending,
+    trace_heading, trace_hop,
 };

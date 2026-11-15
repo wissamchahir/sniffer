@@ -4,13 +4,16 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::ping::PingOnly;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOnly};
 
 #[cfg(all(windows, not(test)))]
 use crate::interrupt;
-use crate::{capture, check, devices, lists, lookups, recording, storage, wording};
+use crate::{
+    capture, check, devices, lists, lookups, ping, recording, storage, traceroute, wording,
+};
 
 type StaticText<'text> = &'text str;
 
@@ -69,8 +72,11 @@ pub(crate) const TEXT_FLAG: &str = "--text";
 pub(crate) const ADD_FLAG: &str = "--add";
 pub(crate) const REMOVE_FLAG: &str = "--remove";
 pub(crate) const REPLACE_FLAG: &str = "--replace";
+pub(crate) const COUNT_FLAG: &str = "--count";
+pub(crate) const TIMEOUT_FLAG: &str = "--timeout";
+pub(crate) const HOPS_FLAG: &str = "--hops";
 #[cfg(test)]
-pub(crate) const ALL_FLAGS: [&str; 14] = [
+pub(crate) const ALL_FLAGS: [&str; 17] = [
     ADAPTER_FLAG,
     DEVICE_FLAG,
     MIRROR_FLAG,
@@ -85,6 +91,9 @@ pub(crate) const ALL_FLAGS: [&str; 14] = [
     TEXT_FLAG,
     ADD_FLAG,
     REMOVE_FLAG,
+    COUNT_FLAG,
+    TIMEOUT_FLAG,
+    HOPS_FLAG,
 ];
 
 const GROUPS: &[&[Subcommand]] = &[
@@ -96,6 +105,8 @@ const GROUPS: &[&[Subcommand]] = &[
     recording::COMMANDS,
     lookups::COMMANDS,
     lists::COMMANDS,
+    ping::COMMANDS,
+    traceroute::COMMANDS,
 ];
 
 const COMMANDS: &[Subcommand] = &[
@@ -172,6 +183,20 @@ pub(crate) fn with_session<T>(
         interrupt::stop_listening();
     }
     finished(outcome, stopped)
+}
+
+pub(crate) fn with_pinging<T>(
+    host: &Host<'_>,
+    work: impl FnOnce(&PingOnly) -> Result<T, CommandFailure>,
+) -> Result<T, CommandFailure> {
+    let Parts { line, clock, .. } = (host.parts)();
+    let pinging = PingOnly::open(line, clock);
+    #[cfg(all(windows, not(test)))]
+    interrupt::listen(&pinging.doorbell());
+    let outcome = work(&pinging);
+    #[cfg(all(windows, not(test)))]
+    interrupt::stop_listening();
+    outcome
 }
 
 pub(crate) fn with_storage<T>(

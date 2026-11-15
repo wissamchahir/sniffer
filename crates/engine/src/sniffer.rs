@@ -792,7 +792,7 @@ mod tests {
     use crate::datagram::Datagram;
     use crate::devices::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
     use crate::hiding::{Outcome, RuleId, Target};
-    use crate::line::Pinger;
+    use crate::line::{Pinger, Reply};
     use crate::lists::Lists;
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::lists::tests::Computer;
@@ -1478,14 +1478,14 @@ mod tests {
     }
 
     impl Pinger for HeldPinger {
-        fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
+        fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
             let _ = self.started.send(());
             let _ = self
                 .gate
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .recv();
-            None
+            Reply::TimedOut
         }
     }
 

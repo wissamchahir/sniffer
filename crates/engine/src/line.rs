@@ -21,8 +21,69 @@ pub fn tenths_of_a_millisecond(duration: Duration) -> u128 {
     duration.as_nanos().saturating_add(50_000) / 100_000
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreachable {
+    Network,
+    Host,
+    Protocol,
+    Port,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Answered {
+        from: IpAddr,
+        delay: Duration,
+    },
+    HopLimitExceeded {
+        from: IpAddr,
+        delay: Duration,
+    },
+    Unreachable {
+        from: IpAddr,
+        delay: Duration,
+        kind: Unreachable,
+    },
+    TimedOut,
+    Failed {
+        code: u32,
+    },
+}
+
+impl Reply {
+    #[must_use]
+    pub fn responder(&self) -> Option<IpAddr> {
+        match self {
+            Self::Answered { from, .. }
+            | Self::HopLimitExceeded { from, .. }
+            | Self::Unreachable { from, .. } => Some(*from),
+            Self::TimedOut | Self::Failed { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn delay(&self) -> Option<Duration> {
+        match self {
+            Self::Answered { delay, .. }
+            | Self::HopLimitExceeded { delay, .. }
+            | Self::Unreachable { delay, .. } => Some(*delay),
+            Self::TimedOut | Self::Failed { .. } => None,
+        }
+    }
+}
+
 pub trait Pinger: Send + 'static {
-    fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration>;
+    fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply;
+
+    fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration> {
+        match self.echo(target, timeout, None) {
+            Reply::Answered { delay, .. } => Some(delay),
+            Reply::HopLimitExceeded { .. }
+            | Reply::Unreachable { .. }
+            | Reply::TimedOut
+            | Reply::Failed { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,14 +247,14 @@ mod tests {
 
     use super::{
         DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, LOG_LIMIT, LineService, LineState,
-        Pinger,
+        Pinger, Reply, Unreachable,
     };
     use crate::adapter::{CaptureAdapter, Origin};
     use crate::block::AddressBlock;
     use crate::capturing::{Closing, Feed, Run, RunNumber};
     use crate::datagram::Datagram;
     use crate::service::{Changes, Handle, Service, Sink, start};
-    use crate::test_support::{GOOGLE, ManualClock, PATIENCE, THIS_COMPUTER, until};
+    use crate::test_support::{GOOGLE, ManualClock, PATIENCE, THIS_COMPUTER, reply_after, until};
 
     const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
@@ -203,6 +264,7 @@ mod tests {
     struct FakePinger {
         answers: Arc<Mutex<VecDeque<Option<Duration>>>>,
         asked: Arc<Mutex<Vec<(IpAddr, Duration)>>>,
+        hop_limits: Arc<Mutex<Vec<Option<u8>>>>,
     }
 
     impl FakePinger {
@@ -210,7 +272,15 @@ mod tests {
             Self {
                 answers: Arc::new(Mutex::new(answers.into())),
                 asked: Arc::default(),
+                hop_limits: Arc::default(),
             }
+        }
+
+        fn hop_limits(&self) -> Vec<Option<u8>> {
+            self.hop_limits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
         }
 
         fn asked(&self) -> Vec<(IpAddr, Duration)> {
@@ -222,16 +292,31 @@ mod tests {
     }
 
     impl Pinger for FakePinger {
-        fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration> {
+        fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
             self.asked
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push((target, timeout));
-            self.answers
+            self.hop_limits
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .pop_front()
-                .flatten()
+                .push(hop_limit);
+            reply_after(
+                target,
+                self.answers
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .pop_front()
+                    .flatten(),
+            )
+        }
+    }
+
+    struct Fixed(Reply);
+
+    impl Pinger for Fixed {
+        fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
+            self.0
         }
     }
 
@@ -643,5 +728,61 @@ mod tests {
             [IpAddr::V4(CLOUDFLARE)]
         );
         assert_eq!(started.handle.stop(), Ok(()));
+    }
+
+    #[test]
+    fn the_line_sets_no_hop_limit_on_any_echo() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        started.run();
+        started.advance(ECHO_INTERVAL);
+        assert!(started.until(|state| state.sent == 2));
+        assert_eq!(started.pinger.hop_limits(), [None, None]);
+        assert_eq!(started.handle.stop(), Ok(()));
+    }
+
+    #[test]
+    fn only_an_answer_from_the_target_counts_as_a_delay() {
+        let from = IpAddr::V4(CLOUDFLARE);
+        let delay = milliseconds(9);
+        let replies = [
+            (Reply::Answered { from, delay }, Some(delay)),
+            (Reply::HopLimitExceeded { from, delay }, None),
+            (
+                Reply::Unreachable {
+                    from,
+                    delay,
+                    kind: Unreachable::Host,
+                },
+                None,
+            ),
+            (Reply::TimedOut, None),
+            (Reply::Failed { code: 11_050 }, None),
+        ];
+        for (reply, counted) in replies {
+            assert_eq!(Fixed(reply).ping(from, ECHO_TIMEOUT), counted, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn a_reply_names_its_responder_and_delay_only_when_a_host_answered() {
+        let from = IpAddr::V4(FRIEND);
+        let delay = milliseconds(9);
+        let heard = [
+            Reply::Answered { from, delay },
+            Reply::HopLimitExceeded { from, delay },
+            Reply::Unreachable {
+                from,
+                delay,
+                kind: Unreachable::Port,
+            },
+        ];
+        for reply in heard {
+            assert_eq!(reply.responder(), Some(from), "{reply:?}");
+            assert_eq!(reply.delay(), Some(delay), "{reply:?}");
+        }
+        for reply in [Reply::TimedOut, Reply::Failed { code: 1 }] {
+            assert_eq!(reply.responder(), None, "{reply:?}");
+            assert_eq!(reply.delay(), None, "{reply:?}");
+        }
     }
 }

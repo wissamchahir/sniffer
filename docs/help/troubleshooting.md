@@ -89,6 +89,23 @@ The Session column says `Unmeasured` until you give `sniffer watch --numbers REP
 A lookup that may pass tries again after 1 minute, then waits twice as long each time, up to 6 hours.
 One that can't pass, such as an address no registry lists or a Windows HTTP stack that won't open, is not retried.
 
+## Pinging and tracing
+
+| Message                                                            | Means                                                                                               |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `No answer from ADDRESS within N ms.`                              | Nothing answered in time, which can mean the address ignores echoes, as many routers and consoles do |
+| `Reply from ROUTER: the host is unreachable.`                      | A router on the way says it can't reach the host, and Sniffer counts the echo as lost               |
+| `Reply from ROUTER: the hop limit ran out on the way.`             | The echo passed through more routers than its hop limit allowed, and Sniffer counts it as lost      |
+| `Windows couldn't send the echo to ADDRESS: its code is N.`        | Windows refused the echo, and N is the code it gave, such as 1231, the network location can't be reached, when the PC has no route to an IPv6 address |
+| `ADDRESS is not the address of one host, so Sniffer sends it no echo.` | `0.0.0.0`, `::`, a multicast address and `255.255.255.255` name no single host                  |
+| `ADDRESS is not an IPv4 or IPv6 address.`                          | `sniffer ping` and `sniffer traceroute` take an address, not a name                                 |
+| `ADDRESS is not in your history, so Sniffer has not listed it as a peer.` | `--peer` pings only a peer in your history; leave `--peer` out to ping any address           |
+| `ADDRESS did not answer. That doesn't mean it left, ...`           | A peer's router or console often ignores echoes, so only an answer proves a peer is up              |
+| `*` in a hop's times, or `No answer.`                              | Nothing answered that probe or hop, and many routers never answer an echo whose hop limit ran out   |
+| `Stopped at hop N: ADDRESS says the network is unreachable.`       | A router on the way can't carry the echo on, so the trace ends there                                |
+| `Didn't reach ADDRESS within N hops.`                              | The target didn't answer within `--hops N`, 30 by default, which a target that ignores echoes never does |
+| `--hops takes a whole number from 1 to 255, not X.`                | A hop limit is one byte, so 255 is the most                                                         |
+
 ## Lists
 
 `sniffer lists` names each list's last error in its last column.

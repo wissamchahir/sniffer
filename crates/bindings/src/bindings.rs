@@ -2469,6 +2469,10 @@ impl Default for IP_ADDRESS_PREFIX {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct IP_DAD_STATE(pub NL_DAD_STATE);
+pub const IP_DEST_HOST_UNREACHABLE: i32 = 11003;
+pub const IP_DEST_NET_UNREACHABLE: i32 = 11002;
+pub const IP_DEST_PORT_UNREACHABLE: i32 = 11005;
+pub const IP_DEST_PROT_UNREACHABLE: i32 = 11004;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct IP_OPTION_INFORMATION {
@@ -2495,10 +2499,12 @@ pub struct IP_OPTION_INFORMATION32 {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct IP_PREFIX_ORIGIN(pub NL_PREFIX_ORIGIN);
+pub const IP_REQ_TIMED_OUT: i32 = 11010;
 pub const IP_SUCCESS: i32 = 0;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct IP_SUFFIX_ORIGIN(pub NL_SUFFIX_ORIGIN);
+pub const IP_TTL_EXPIRED_TRANSIT: i32 = 11013;
 pub const KEY_READ: i32 = 131097;
 pub const KF_FLAG_DEFAULT: KNOWN_FOLDER_FLAG = 0;
 pub type KNOWNFOLDERID = windows_core::GUID;

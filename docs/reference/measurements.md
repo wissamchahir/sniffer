@@ -51,6 +51,17 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 | The echo's payload                     | 32 bytes of zeroes | Microsoft's `ping` page, whose default data size is 32 bytes                                          |
 | The echo reply's spare room            | 32 bytes           | Chosen, above the 8 bytes Microsoft's `IcmpSendEcho` page asks for beyond the payload                 |
 
+## Pinging
+
+| Number                                            | Value             | From                                                                                                                                                                 |
+| ------------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Echoes `sniffer ping` sends                       | 4                 | Microsoft's `ping` page, whose `/n` count defaults to 4                                                                                                              |
+| How long `sniffer ping` waits for an answer       | 4000 milliseconds | Microsoft's `ping` page, whose `/w` time-out defaults to 4000 milliseconds                                                                                           |
+| Time between `sniffer ping` echoes                | 1 second          | The line's own interval above, and the default of Linux's `ping`, whose manual waits one second between packets, <https://man7.org/linux/man-pages/man8/ping.8.html> |
+| Hops `sniffer traceroute` tries                   | 30                | Microsoft's `tracert` page, whose maximum number of hops defaults to 30                                                                                              |
+| Probes `sniffer traceroute` sends for each hop    | 3                 | Microsoft's `tracert` page, whose output shows three round-trip times for each hop                                                                                   |
+| How long `sniffer traceroute` waits for an answer | 4000 milliseconds | Microsoft's `tracert` page, whose `/w` time-out defaults to 4000 milliseconds                                                                                        |
+
 ## Session numbers
 
 Every time and count behind a peer's kind and state comes from an analyser's report of a real recording, never from the code, as [recording.md](../guides/recording.md) says.

@@ -1109,11 +1109,16 @@ pub(crate) mod tests {
     struct HeldPinger(Mutex<Receiver<()>>);
 
     impl sniffer_engine::line::Pinger for HeldPinger {
-        fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
+        fn echo(
+            &self,
+            target: IpAddr,
+            _timeout: Duration,
+            _hop_limit: Option<u8>,
+        ) -> sniffer_engine::line::Reply {
             let _ = sniffer_engine::test_support::waiting_outside(|| {
                 self.0.lock().unwrap_or_else(PoisonError::into_inner).recv()
             });
-            Some(Duration::from_millis(14))
+            sniffer_engine::test_support::reply_after(target, Some(Duration::from_millis(14)))
         }
     }
 

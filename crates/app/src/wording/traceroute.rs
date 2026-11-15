@@ -1,0 +1,116 @@
+use std::net::IpAddr;
+use std::time::Duration;
+
+use sniffer_engine::line::Reply;
+use sniffer_engine::ping::{Ending, Hop};
+
+use super::general::counted;
+use super::ping::unreachable_part;
+use crate::command::HOPS_FLAG;
+
+pub(crate) const TRACEROUTE_USAGE: &str =
+    "sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS]";
+pub(crate) const TRACEROUTE_SUMMARY: &str = "Sends ICMP echoes to an IPv4 or IPv6 address with a hop limit that rises one hop at a time, and prints each hop's address and times";
+pub(crate) const TRACEROUTE_ARGUMENTS: &str = "traceroute takes one IPv4 or IPv6 address.";
+
+const TIME_WIDTH: usize = 6;
+const NUMBER_WIDTH: usize = 2;
+
+pub(crate) fn not_hops(given: &str) -> String {
+    format!("{HOPS_FLAG} takes a whole number from 1 to 255, not {given}.")
+}
+
+pub(crate) fn trace_heading(target: IpAddr, maximum_hops: u8, timeout: Duration) -> String {
+    format!(
+        "Tracing the route to {target} over at most {}, waiting up to {} ms for each probe.",
+        counted(u32::from(maximum_hops), "hop", "hops"),
+        timeout.as_millis()
+    )
+}
+
+fn probe_time(reply: &Reply) -> String {
+    match reply.delay() {
+        Some(delay) if delay.as_millis() == 0 => "<1 ms".to_owned(),
+        Some(delay) => format!("{} ms", delay.as_millis()),
+        None => "*".to_owned(),
+    }
+}
+
+fn places(hop: &Hop) -> String {
+    let mut addresses: Vec<IpAddr> = Vec::new();
+    for address in hop.replies.iter().filter_map(Reply::responder) {
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    if addresses.is_empty() {
+        let failure = hop.replies.iter().find_map(|reply| match reply {
+            Reply::Failed { code } => Some(*code),
+            Reply::Answered { .. }
+            | Reply::HopLimitExceeded { .. }
+            | Reply::Unreachable { .. }
+            | Reply::TimedOut => None,
+        });
+        return failure.map_or_else(
+            || "No answer.".to_owned(),
+            |code| format!("Windows couldn't send the echo: its code is {code}."),
+        );
+    }
+    let listed = addresses
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let refusal = hop.replies.iter().find_map(|reply| match reply {
+        Reply::Unreachable { kind, .. } => Some(*kind),
+        Reply::Answered { .. }
+        | Reply::HopLimitExceeded { .. }
+        | Reply::TimedOut
+        | Reply::Failed { .. } => None,
+    });
+    match refusal {
+        Some(kind) => format!(
+            "{listed}, which says {} is unreachable",
+            unreachable_part(kind)
+        ),
+        None => listed,
+    }
+}
+
+pub(crate) fn trace_hop(hop: &Hop) -> String {
+    let times: Vec<String> = hop
+        .replies
+        .iter()
+        .map(|reply| format!("{:>TIME_WIDTH$}", probe_time(reply)))
+        .collect();
+    format!(
+        "{:>NUMBER_WIDTH$}  {}  {}",
+        hop.number,
+        times.join("  "),
+        places(hop)
+    )
+}
+
+pub(crate) fn trace_ending(
+    target: IpAddr,
+    ending: Ending,
+    last_hop: u8,
+    maximum_hops: u8,
+) -> String {
+    match ending {
+        Ending::Reached => format!("Reached {target} at hop {last_hop}."),
+        Ending::Unreachable { from, kind } => format!(
+            "Stopped at hop {last_hop}: {from} says {} is unreachable.",
+            unreachable_part(kind)
+        ),
+        Ending::Failed { code } => format!(
+            "Stopped at hop {last_hop}: Windows couldn't send the echo, its code is {code}."
+        ),
+        Ending::OutOfHops => format!(
+            "Didn't reach {target} within {}.",
+            counted(u32::from(maximum_hops), "hop", "hops")
+        ),
+        Ending::Interrupted if last_hop == 0 => "You stopped it before the first hop.".to_owned(),
+        Ending::Interrupted => format!("You stopped it at hop {last_hop}."),
+    }
+}

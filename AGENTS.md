@@ -13,7 +13,7 @@ Start with [docs/README.md](docs/README.md), which links every doc, and [docs/de
 - Capture only listens, and never sends, spoofs or redirects traffic.
 - Sniffer never looks up usernames.
 - Labels, lists, notes and history stay on the PC.
-- Only RDAP and reverse DNS lookups see a peer's address.
+- Only RDAP and reverse DNS lookups, and the pinger's ICMP echoes that you ask for, see a peer's address.
 - No guessed numbers: every time, count or threshold comes from a source or from a real capture.
 - Use the newest Windows 11 and Rust APIs, and no third-party code where Windows has a native API.
 

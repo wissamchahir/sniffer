@@ -21,9 +21,14 @@ While a capture runs, it sends one ICMP echo a second to your line's target, bel
 | Reverse DNS    | The DNS servers Windows uses                                       | Yes, as its `in-addr.arpa` or `ip6.arpa` name | Once per peer, again after a failure, from 1 minute up to 6 hours, then kept as long as its record allows |
 | Its check      | The DNS servers Windows uses                                       | Only as far as the name it got back spells it | After each reverse DNS answer, to check that the name points back                                         |
 | Your line      | The target saved in `Sniffer.sqlite`, `1.1.1.1` by default         | No                                            | Once a second while a capture runs, and only then                                                         |
+| Your ping      | The address you give `sniffer ping`, or its `--peer`               | Yes, the address you typed or the peer you name | One echo for each of the 4 or the `--count` you ask for, one a second, and only while the command runs |
+| Your traceroute | The address you give `sniffer traceroute`, which each router on the way sees | Yes, the address you typed, in every probe | 3 probes for each hop, up to the 30 or the `--hops` you ask for, one after another, and only while the command runs |
 
 Your line's echo is one ICMP echo request with 32 bytes of zeroes, and it carries your PC's public address like any other packet.
-Sniffer never echoes a peer, a player or any address from the peer table: the target is the one address saved in `Sniffer.sqlite`, and no command changes it yet.
+Your line never echoes a peer, a player or any address from the peer table: the target is the one address saved in `Sniffer.sqlite`, and no command changes it yet.
+Your ping's echo is the same request, and `sniffer ping` sends it only to the address you give it, a peer's from your history included with `--peer`, and only while the command runs.
+The only packets Sniffer sends to a peer's own address are those echoes, and the probes of a `sniffer traceroute` you run toward it.
+A traceroute probe is the same echo with a hop limit that rises by one hop, so each router on the way sees the address the probe is going to, as it does for any packet.
 
 Sniffer looks up each public address your console sends to, during `sniffer watch`, `record` and `types`, and the addresses you give `sniffer details`, `sniffer type` and `sniffer peer`.
 An address joins the peer list only once your console sends to it, so a stranger's probe never triggers a lookup.

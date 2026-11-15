@@ -19,6 +19,8 @@ mod lists;
 #[cfg(any(windows, test))]
 mod lookups;
 #[cfg(any(windows, test))]
+mod ping;
+#[cfg(any(windows, test))]
 mod recording;
 #[cfg(any(windows, test))]
 mod session;
@@ -30,6 +32,8 @@ mod storage;
 mod table;
 #[cfg(test)]
 mod test_support;
+#[cfg(any(windows, test))]
+mod traceroute;
 #[cfg(any(windows, test))]
 mod waiting;
 #[cfg(windows)]
@@ -57,7 +61,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 32] = [
+    const SOURCES: [(&str, &str); 36] = [
         ("capture.rs", include_str!("capture.rs")),
         ("check.rs", include_str!("check.rs")),
         ("command.rs", include_str!("command.rs")),
@@ -69,6 +73,7 @@ mod tests {
         ("lists/render.rs", include_str!("lists/render.rs")),
         ("lookups.rs", include_str!("lookups.rs")),
         ("main.rs", include_str!("main.rs")),
+        ("ping.rs", include_str!("ping.rs")),
         ("recording.rs", include_str!("recording.rs")),
         ("recording/analyse.rs", include_str!("recording/analyse.rs")),
         ("recording/record.rs", include_str!("recording/record.rs")),
@@ -78,6 +83,7 @@ mod tests {
         ("storage/render.rs", include_str!("storage/render.rs")),
         ("table.rs", include_str!("table.rs")),
         ("test_support.rs", include_str!("test_support.rs")),
+        ("traceroute.rs", include_str!("traceroute.rs")),
         ("waiting.rs", include_str!("waiting.rs")),
         ("windows.rs", include_str!("windows.rs")),
         ("wording.rs", include_str!("wording.rs")),
@@ -86,10 +92,15 @@ mod tests {
         ("wording/general.rs", include_str!("wording/general.rs")),
         ("wording/lists.rs", include_str!("wording/lists.rs")),
         ("wording/lookups.rs", include_str!("wording/lookups.rs")),
+        ("wording/ping.rs", include_str!("wording/ping.rs")),
         ("wording/recording.rs", include_str!("wording/recording.rs")),
         ("wording/session.rs", include_str!("wording/session.rs")),
         ("wording/storage.rs", include_str!("wording/storage.rs")),
         ("wording/tests.rs", include_str!("wording/tests.rs")),
+        (
+            "wording/traceroute.rs",
+            include_str!("wording/traceroute.rs"),
+        ),
     ];
 
     #[test]
