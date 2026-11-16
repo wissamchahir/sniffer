@@ -707,21 +707,26 @@ pub enum ReadError {
     Failed(Message),
 }
 
+#[derive(Clone, Copy)]
+enum Stage {
+    Header,
+    Body(Layout),
+    Finished(Option<Layout>),
+}
+
 pub struct Entries<R> {
     input: R,
-    layout: Option<Layout>,
+    stage: Stage,
     line: usize,
     bytes: Vec<u8>,
-    is_done: bool,
 }
 
 pub fn entries<R: BufRead>(input: R) -> Entries<R> {
     Entries {
         input,
-        layout: None,
+        stage: Stage::Header,
         line: 0,
         bytes: Vec::new(),
-        is_done: false,
     }
 }
 
@@ -745,7 +750,10 @@ enum Line<'text> {
 impl<R: BufRead> Entries<R> {
     #[must_use]
     pub fn can_hold_syns(&self) -> bool {
-        self.layout.is_some_and(Layout::has_syn)
+        match self.stage {
+            Stage::Header | Stage::Finished(None) => false,
+            Stage::Body(layout) | Stage::Finished(Some(layout)) => layout.has_syn(),
+        }
     }
 
     fn next_line(&mut self) -> Option<Result<Line<'_>, ReadError>> {
@@ -778,17 +786,11 @@ impl<R: BufRead> Entries<R> {
         }
     }
 
-    fn first(&mut self) -> Option<ReadError> {
+    fn first(&mut self) -> Result<Layout, ReadError> {
         match self.next_line() {
-            Some(Ok(Line::Whole(Some(line)))) => match version(line) {
-                Ok(layout) => {
-                    self.layout = Some(layout);
-                    None
-                }
-                Err(error) => Some(error),
-            },
-            Some(Err(error)) => Some(error),
-            Some(Ok(_)) | None => Some(ReadError::NotARecording),
+            Some(Ok(Line::Whole(Some(line)))) => version(line),
+            Some(Err(error)) => Err(error),
+            Some(Ok(_)) | None => Err(ReadError::NotARecording),
         }
     }
 }
@@ -815,16 +817,20 @@ impl<R: BufRead> Iterator for Entries<R> {
     type Item = Result<Entry, ReadError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.is_done {
-            return None;
-        }
-        if self.line == 0
-            && let Some(error) = self.first()
-        {
-            self.is_done = true;
-            return Some(Err(error));
-        }
-        let layout = self.layout.unwrap_or(Layout::NEWEST);
+        let layout = match self.stage {
+            Stage::Finished(_) => return None,
+            Stage::Header => match self.first() {
+                Ok(layout) => {
+                    self.stage = Stage::Body(layout);
+                    layout
+                }
+                Err(error) => {
+                    self.stage = Stage::Finished(None);
+                    return Some(Err(error));
+                }
+            },
+            Stage::Body(layout) => layout,
+        };
         let line = self.line + 1;
         let item = match self.next_line()? {
             Ok(Line::Whole(Some(text))) => parse(text, layout)
@@ -834,7 +840,9 @@ impl<R: BufRead> Iterator for Entries<R> {
             Ok(Line::Cut) => Err(ReadError::Cut { line }),
             Err(error) => Err(error),
         };
-        self.is_done = item.is_err();
+        if item.is_err() {
+            self.stage = Stage::Finished(Some(layout));
+        }
         Some(item)
     }
 }

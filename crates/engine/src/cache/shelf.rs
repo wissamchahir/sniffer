@@ -2,6 +2,7 @@ use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::file_name::{FileName, PARTIAL, partial_file_name};
@@ -11,13 +12,13 @@ use crate::replacing::{remove_entry, replace};
 const CACHE: &str = "Cache";
 pub(crate) const LISTS_SHELF: &str = "lists";
 pub(crate) const LOOKUPS_SHELF: &str = "lookups";
-static STAGES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone)]
 pub(crate) struct Shelf {
     sniffer: PathBuf,
     cache: PathBuf,
     folder: PathBuf,
+    stages: Arc<AtomicU64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,6 +37,7 @@ impl Shelf {
             sniffer,
             cache,
             folder,
+            stages: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -145,7 +147,7 @@ impl Shelf {
 
     pub(crate) fn stage(&self, name: &FileName) -> io::Result<Staged> {
         self.build()?;
-        let stage = STAGES.fetch_add(1, Ordering::Relaxed);
+        let stage = self.stages.fetch_add(1, Ordering::Relaxed);
         let path = self
             .folder
             .join(partial_file_name(name.text(), process::id(), stage));

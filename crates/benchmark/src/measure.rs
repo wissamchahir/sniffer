@@ -70,8 +70,7 @@ pub(crate) fn measure(recording: &str) -> Result<Vec<Measurement>, String> {
 }
 
 fn measure_one(mode: Mode, recording: &str) -> Result<Measurement, String> {
-    let held_before = memory::held();
-    memory::begin();
+    let peak = memory::Peak::begin();
     let began = Instant::now();
     let (count, start) = match mode {
         Mode::Floor => floor(recording, began),
@@ -83,7 +82,7 @@ fn measure_one(mode: Mode, recording: &str) -> Result<Measurement, String> {
         mode,
         count,
         elapsed: began.elapsed(),
-        most_held: memory::most_held().saturating_sub(held_before),
+        most_held: peak.most_held(),
         start,
     })
 }

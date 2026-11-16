@@ -5,34 +5,53 @@ use crate::analysis::Spread;
 pub(crate) const CAPACITY: usize = 64;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Gaps {
-    previous: Option<SystemTime>,
-    ring: Option<Box<Ring>>,
+pub enum Gaps {
+    #[default]
+    Empty,
+    One(SystemTime),
+    Many {
+        previous: SystemTime,
+        ring: Box<Ring>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Ring {
+pub struct Ring {
     values: [u32; CAPACITY],
     next: usize,
     length: usize,
 }
 
+fn gap_between(previous: SystemTime, time: SystemTime) -> u32 {
+    time.duration_since(previous).map_or(0, |since| {
+        u32::try_from(since.as_micros()).unwrap_or(u32::MAX)
+    })
+}
+
 impl Gaps {
     pub fn add(&mut self, time: SystemTime) {
-        let Some(previous) = self.previous else {
-            self.previous = Some(time);
-            return;
-        };
-        let gap = time.duration_since(previous).map_or(0, |since| {
-            u32::try_from(since.as_micros()).unwrap_or(u32::MAX)
-        });
-        self.ring.get_or_insert_with(Box::default).push(gap);
-        self.previous = Some(time);
+        match self {
+            Self::Empty => *self = Self::One(time),
+            Self::One(previous) => {
+                let mut ring = Box::<Ring>::default();
+                ring.push(gap_between(*previous, time));
+                *self = Self::Many {
+                    previous: time,
+                    ring,
+                };
+            }
+            Self::Many { previous, ring } => {
+                ring.push(gap_between(*previous, time));
+                *previous = time;
+            }
+        }
     }
 
     #[must_use]
     pub fn spread(&self) -> Option<Spread> {
-        let ring = self.ring.as_ref()?;
+        let Self::Many { ring, .. } = self else {
+            return None;
+        };
         let values = ring
             .values
             .iter()
