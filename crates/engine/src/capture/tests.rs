@@ -1,3 +1,5 @@
+mod alone;
+
 use std::env;
 use std::fs;
 use std::iter;
@@ -31,6 +33,10 @@ use crate::test_support::{INTERNET_PEER, Scratch, fixed};
 
 const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.txt");
 
+const CONSOLE_TEREDO: [u8; 16] = [
+    0x20, 0x01, 0, 0, 0x41, 0x36, 0xe3, 0x78, 0x80, 0, 0x3c, 0xaf, 0x3f, 0x57, 0x76, 0xe8,
+];
+
 struct Recording {
     path: PathBuf,
     _scratch: Scratch,
@@ -48,8 +54,8 @@ impl Recording {
                     .as_bytes()
                     .chunks(2)
                     .map(|pair| {
-                        let pair = str::from_utf8(pair).expect("hex digits");
-                        u8::from_str_radix(pair, 16).expect("a hex byte")
+                        let hex_digits = str::from_utf8(pair).expect("hex digits");
+                        u8::from_str_radix(hex_digits, 16).expect("a hex byte")
                     })
                     .collect();
                 (
@@ -74,7 +80,7 @@ impl Recording {
             }
             file.extend_from_slice(bytes);
         }
-        file.truncate(file.len() - cut_bytes);
+        file.truncate(file.len().saturating_sub(cut_bytes));
         let scratch = Scratch::new();
         let path = scratch.path().join("recording.pcap");
         fs::write(&path, file).expect("the recording writes");
@@ -98,6 +104,30 @@ impl Recording {
 impl Drop for Recording {
     fn drop(&mut self) {
         fs::remove_file(&self.path).expect("the recording is removed");
+    }
+}
+
+struct Script {
+    link_type: libpcap::Linktype,
+    frames: Vec<Next<'static>>,
+    statistics: Result<Option<Statistics>, Fault>,
+}
+
+impl Frames for Script {
+    fn link_type(&self) -> libpcap::Linktype {
+        self.link_type
+    }
+
+    fn next_frame(&mut self) -> Next<'_> {
+        if self.frames.is_empty() {
+            Next::Finished
+        } else {
+            self.frames.remove(0)
+        }
+    }
+
+    fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
+        self.statistics.clone()
     }
 }
 
@@ -252,9 +282,9 @@ fn the_kernel_filter_counts_fragments_as_the_reader_does() {
 fn counted(events: &[Observation]) -> (u64, u64) {
     events
         .iter()
-        .fold((0, 0), |(ipv6, teredo), event| match event {
-            Observation::Unread(Unread::Ipv6) => (ipv6 + 1, teredo),
-            Observation::Unread(Unread::Teredo) => (ipv6, teredo + 1),
+        .fold((0_u64, 0_u64), |(ipv6, teredo), event| match event {
+            Observation::Unread(Unread::Ipv6) => (ipv6.saturating_add(1), teredo),
+            Observation::Unread(Unread::Teredo) => (ipv6, teredo.saturating_add(1)),
             Observation::Datagram(_)
             | Observation::Arp(_)
             | Observation::Syn(_)
@@ -311,10 +341,6 @@ fn expected_peers_beside_unread_packets() -> Vec<(String, Traffic, Traffic)> {
         ),
     ]
 }
-
-const CONSOLE_TEREDO: [u8; 16] = [
-    0x20, 0x01, 0, 0, 0x41, 0x36, 0xe3, 0x78, 0x80, 0, 0x3c, 0xaf, 0x3f, 0x57, 0x76, 0xe8,
-];
 
 fn unread_teredo_packet() -> Vec<u8> {
     let mut packet = Vec::new();
@@ -684,30 +710,6 @@ fn fails_on_a_recording_that_is_cut_short() {
     assert!(matches!(end, Conclusion::Failed(_)), "{end:?}");
 }
 
-struct Script {
-    link_type: libpcap::Linktype,
-    frames: Vec<Next<'static>>,
-    statistics: Result<Option<Statistics>, Fault>,
-}
-
-impl Frames for Script {
-    fn link_type(&self) -> libpcap::Linktype {
-        self.link_type
-    }
-
-    fn next_frame(&mut self) -> Next<'_> {
-        if self.frames.is_empty() {
-            Next::Finished
-        } else {
-            self.frames.remove(0)
-        }
-    }
-
-    fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
-        self.statistics.clone()
-    }
-}
-
 #[test]
 fn reports_statistics_when_they_are_due() {
     let statistics = Statistics {
@@ -846,8 +848,6 @@ fn removes_a_recording_while_a_child_started_during_its_replay_runs() {
     let output = child.wait_with_output().expect("the child ends");
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
-
-mod alone;
 
 #[test]
 fn a_recording_has_no_kernel_statistics() {

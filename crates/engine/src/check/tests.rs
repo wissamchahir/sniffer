@@ -51,8 +51,8 @@ fn checked_with(
 ) -> Check {
     let scratch = Scratch::new();
     let sniffer = engine(capture, neighbours, &scratch);
-    if let Some(choice) = &choice {
-        assert!(sniffer.choose(choice.clone()));
+    if let Some(selected_choice) = &choice {
+        assert!(sniffer.choose(selected_choice.clone()));
     }
     assert_eq!(
         sniffer.ready(&[Need::Settled(choice)], None, &|| false),

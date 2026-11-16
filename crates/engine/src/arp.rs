@@ -352,7 +352,7 @@ pub(crate) mod tests {
     fn numbered(index: u32) -> Claim {
         let [_, high, middle, low] = index.to_be_bytes();
         claim(
-            Ipv4Addr::from(0x0a00_0000 + index),
+            Ipv4Addr::from(0x0a00_0000_u32.saturating_add(index)),
             [0x02, 0, high, middle, low, 1],
         )
     }
@@ -377,7 +377,10 @@ pub(crate) mod tests {
         let hardware = [0x02, 0, 0, 0, 0, 1];
         let mut watch = Watch::default();
         for index in 0..u32::try_from(PEER_LIMIT + 5).expect("a small number") {
-            watch.record(claim(Ipv4Addr::from(0x0a00_0000 + index), hardware));
+            watch.record(claim(
+                Ipv4Addr::from(0x0a00_0000_u32.saturating_add(index)),
+                hardware,
+            ));
         }
         assert_eq!(watch.warnings().len(), PEER_LIMIT);
     }

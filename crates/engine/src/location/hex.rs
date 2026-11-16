@@ -42,9 +42,9 @@ pub(crate) fn decode(text: &str) -> Result<Vec<u8>, HexProblem> {
 
 fn nibble(digit: u8) -> u8 {
     match digit {
-        b'0'..=b'9' => digit - b'0',
-        b'a'..=b'f' => digit - b'a' + 10,
-        _ => digit - b'A' + 10,
+        b'0'..=b'9' => digit.saturating_sub(b'0'),
+        b'a'..=b'f' => digit.saturating_sub(b'a').saturating_add(10),
+        _ => digit.saturating_sub(b'A').saturating_add(10),
     }
 }
 

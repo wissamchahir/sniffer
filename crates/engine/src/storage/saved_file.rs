@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{self, Path, PathBuf};
@@ -51,18 +54,6 @@ impl SavedFile {
     }
 }
 
-fn kept_failure(error: io::Error) -> SaveFailure {
-    let kind = error.kind();
-    let is_invalid_function = cfg!(windows) && error.raw_os_error() == Some(INVALID_FUNCTION);
-    if kind == ErrorKind::Unsupported || is_invalid_function {
-        SaveFailure::DriveCannotHold
-    } else if kind == ErrorKind::AlreadyExists {
-        SaveFailure::AlreadyExists
-    } else {
-        SaveFailure::Other(error)
-    }
-}
-
 trait Steps {
     fn write(&self, file: &mut fs::File, bytes: &[u8]) -> io::Result<()>;
     fn publish(&self, part: &Path, target: &Path, policy: Policy) -> io::Result<()>;
@@ -83,13 +74,35 @@ impl Steps for Disk {
     }
 }
 
+struct Part {
+    path: PathBuf,
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        drop(fs::remove_file(&self.path));
+    }
+}
+
+fn kept_failure(error: io::Error) -> SaveFailure {
+    let kind = error.kind();
+    let is_invalid_function = cfg!(windows) && error.raw_os_error() == Some(INVALID_FUNCTION);
+    if kind == ErrorKind::Unsupported || is_invalid_function {
+        SaveFailure::DriveCannotHold
+    } else if kind == ErrorKind::AlreadyExists {
+        SaveFailure::AlreadyExists
+    } else {
+        SaveFailure::Other(error)
+    }
+}
+
 fn write_through(path: &Path, policy: Policy, disk: &impl Steps, bytes: &[u8]) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?;
-    let path = &path::absolute(path)?;
+    let absolute_path = &path::absolute(path)?;
     let part = Part {
-        path: folder_of(path).join(format!(
+        path: folder_of(absolute_path).join(format!(
             "{}.part.{}-{}",
             name.to_string_lossy(),
             process::id(),
@@ -107,7 +120,7 @@ fn write_through(path: &Path, policy: Policy, disk: &impl Steps, bytes: &[u8]) -
     disk.write(&mut file, bytes)?;
     file.flush()?;
     file.sync_all()?;
-    let published = disk.publish(&part.path, path, policy);
+    let published = disk.publish(&part.path, absolute_path, policy);
     drop(file);
     published
 }
@@ -149,16 +162,3 @@ fn folder_of(path: &Path) -> &Path {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
 }
-
-struct Part {
-    path: PathBuf,
-}
-
-impl Drop for Part {
-    fn drop(&mut self) {
-        drop(fs::remove_file(&self.path));
-    }
-}
-
-#[cfg(test)]
-mod tests;

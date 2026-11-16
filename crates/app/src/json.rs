@@ -114,7 +114,7 @@ mod tests {
         );
         let paths = test_support::json_paths(&written.to_string());
         assert_eq!(
-            paths.map(|paths| paths.into_iter().collect::<Vec<_>>()),
+            paths.map(|present_paths| present_paths.into_iter().collect::<Vec<_>>()),
             Some(
                 [
                     "bytes",

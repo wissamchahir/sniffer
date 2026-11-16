@@ -11,6 +11,9 @@ use super::{
 use crate::json;
 use crate::test_support;
 
+const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
+const FRIEND6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);
+
 struct Broken;
 
 impl io::Read for Broken {
@@ -18,9 +21,6 @@ impl io::Read for Broken {
         Err(io::Error::from(ErrorKind::Other))
     }
 }
-
-const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
-const FRIEND6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);
 
 fn file() -> NotebookFile {
     NotebookFile {
@@ -352,7 +352,7 @@ fn notes_of(lengths: &[usize]) -> NotebookFile {
             .zip(0..)
             .map(|(length, number): (&usize, u32)| {
                 (
-                    IpAddr::V4(Ipv4Addr::from(0x0B00_0000 + number)),
+                    IpAddr::V4(Ipv4Addr::from(0x0B00_0000_u32.saturating_add(number))),
                     "a".repeat(*length),
                 )
             })

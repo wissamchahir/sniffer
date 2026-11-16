@@ -45,12 +45,12 @@ impl Blocks {
     }
 
     pub(crate) fn has_address(&self, address: impl Into<IpAddr>) -> bool {
-        let address = address.into();
+        let converted_address = address.into();
         self.ranges
-            .partition_point(|range| range.first() <= address)
+            .partition_point(|range| range.first() <= converted_address)
             .checked_sub(1)
             .and_then(|index| self.ranges.get(index))
-            .is_some_and(|range| range.has_address(address))
+            .is_some_and(|range| range.has_address(converted_address))
     }
 }
 
@@ -378,8 +378,12 @@ mod tests {
             ("2a04:4e41::1", true),
             ("2a04:4e42::1", false),
         ] {
-            let address: Ipv6Addr = address.parse().expect("an IPv6 address");
-            assert_eq!(blocks.has_address(address), is_inside, "{address}");
+            let parsed_address: Ipv6Addr = address.parse().expect("an IPv6 address");
+            assert_eq!(
+                blocks.has_address(parsed_address),
+                is_inside,
+                "{parsed_address}"
+            );
         }
         assert!(blocks.has_address(Ipv4Addr::new(8, 8, 8, 8)));
         assert!(!blocks.has_address(Ipv4Addr::new(8, 8, 9, 8)));

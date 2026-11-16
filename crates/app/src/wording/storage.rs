@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fmt::Display;
 use std::net::IpAddr;
 
@@ -172,17 +175,6 @@ pub(crate) const LOGS_COMMAND: CommandText = CommandText {
         "sniffer logs --follow --json",
     ],
 };
-pub(crate) fn log_problem(problem: &Trouble) -> String {
-    match problem {
-        Trouble::Folder(error) => format!(
-            "Sniffer couldn't find your AppData folders: {}",
-            super::general::folder_error(error)
-        ),
-        Trouble::Unreadable(why) => format!("Sniffer couldn't read its log: {}", why.text()),
-        Trouble::Unwritable(error) => super::unwritable(error),
-    }
-}
-
 pub(crate) const IMPORT_COMMAND: CommandText = CommandText {
     usage: "sniffer import FILE [--replace] [--check] [--json]",
     summary: "Merges a notebook file into yours, or lets the file win with --replace",
@@ -219,6 +211,17 @@ const PEER_OPTION: CommandOption = CommandOption::new(
 pub(crate) const NO_EXPORT_FILE: &str = "Give the file to export to.";
 pub(crate) const NO_IMPORT_FILE: &str = "Give the file to import.";
 pub(crate) const MORE_THAN_ONE_IMPORT_FILE: &str = "Give one file to import.";
+
+pub(crate) fn log_problem(problem: &Trouble) -> String {
+    match problem {
+        Trouble::Folder(error) => format!(
+            "Sniffer couldn't find your AppData folders: {}",
+            super::general::folder_error(error)
+        ),
+        Trouble::Unreadable(why) => format!("Sniffer couldn't read its log: {}", why.text()),
+        Trouble::Unwritable(error) => super::unwritable(error),
+    }
+}
 
 pub(crate) fn no_peer() -> String {
     format!("{PEER_FLAG} is needed.")
@@ -297,7 +300,7 @@ pub(crate) fn write_failure(path: &str, why: impl Display) -> String {
 
 pub(crate) fn label_saved(peer: IpAddr, text: Option<&str>) -> String {
     match text {
-        Some(text) => format!("Saved {peer}'s label, {}.", shown(text)),
+        Some(present_text) => format!("Saved {peer}'s label, {}.", shown(present_text)),
         None => format!("Cleared {peer}'s label."),
     }
 }
@@ -406,9 +409,8 @@ pub(crate) fn storage_problem(problem: &Problem) -> String {
 
 fn problem_failure(failure: &ProblemFailure) -> String {
     match failure {
-        ProblemFailure::Database(failure) | ProblemFailure::Refused(failure) => {
-            database_failure(failure)
-        }
+        ProblemFailure::Database(underlying_failure)
+        | ProblemFailure::Refused(underlying_failure) => database_failure(underlying_failure),
         ProblemFailure::Unreadable => "a storage file is unreadable".to_owned(),
         ProblemFailure::File(error) => shown(error.reason().text()),
         ProblemFailure::Foreign(name) => format!("{name} holds another program's data"),
@@ -563,6 +565,3 @@ pub(crate) fn address_list_failure(failure: &AddressListFailure) -> String {
         AddressListFailure::TooMany { most } => format!("it holds more than {most} addresses"),
     }
 }
-
-#[cfg(test)]
-mod tests;

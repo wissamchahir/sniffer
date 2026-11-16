@@ -57,14 +57,15 @@ impl Prober {
             if is_interrupted() {
                 return Wait::Interrupted;
             }
-            let Some(due) = due else {
+            let Some(present_due) = due else {
                 return Wait::Due;
             };
             let now = self.changes.clock().now().instant;
-            if now >= due {
+            if now >= present_due {
                 return Wait::Due;
             }
-            self.changes.wait(due.saturating_duration_since(now));
+            self.changes
+                .wait(present_due.saturating_duration_since(now));
         }
     }
 }

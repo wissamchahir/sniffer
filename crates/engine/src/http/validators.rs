@@ -1,15 +1,8 @@
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 use std::time::SystemTime;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 use super::date;
-
-fn is_field_value(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_graphic() || byte == b' ' || byte == b'\t')
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntityTag(String);
@@ -36,7 +29,7 @@ impl LastModified {
         &self.0
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn is_no_later_than(&self, other: &Self, received: SystemTime) -> bool {
         match (
             date::http_date(self.text(), received),
@@ -75,4 +68,11 @@ impl Validators {
             last_modified: last_modified.and_then(LastModified::parse),
         }
     }
+}
+
+fn is_field_value(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte == b' ' || byte == b'\t')
 }

@@ -41,17 +41,19 @@ impl Headers {
             let Some((name, field)) = line.trim_end_matches('\r').split_once(':') else {
                 continue;
             };
-            let field = field.trim();
+            let trimmed_field = field.trim();
             if name.eq_ignore_ascii_case(ENTITY_TAG) {
-                entity_tag.get_or_insert(field);
+                entity_tag.get_or_insert(trimmed_field);
             } else if name.eq_ignore_ascii_case(LAST_MODIFIED) {
-                last_modified.get_or_insert(field);
+                last_modified.get_or_insert(trimmed_field);
             } else if name.eq_ignore_ascii_case(RETRY_AFTER) {
                 headers
                     .retry_after
-                    .get_or_insert_with(|| RetryAfter::of(field.to_owned()));
+                    .get_or_insert_with(|| RetryAfter::of(trimmed_field.to_owned()));
             } else if name.eq_ignore_ascii_case(CONTENT_LENGTH) {
-                headers.content_length = headers.content_length.or_else(|| field.parse().ok());
+                headers.content_length = headers
+                    .content_length
+                    .or_else(|| trimmed_field.parse().ok());
             }
         }
         headers.entity_tag = entity_tag.and_then(|field| EntityTag::parse(field.to_owned()));

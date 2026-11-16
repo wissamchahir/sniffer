@@ -1,3 +1,5 @@
+pub(crate) const TENTHS_PER_WHOLE: u128 = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sizes {
     pub smallest: u16,
@@ -19,8 +21,6 @@ impl Sizes {
     }
 }
 
-pub(crate) const TENTHS_PER_WHOLE: u128 = 10;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Average {
     pub whole: u64,
@@ -30,13 +30,12 @@ pub struct Average {
 impl Average {
     #[must_use]
     pub fn of(bytes: u64, packets: u64) -> Option<Self> {
-        if packets == 0 {
-            return None;
-        }
-        let remainder = u128::from(bytes % packets);
-        let tenths = remainder * TENTHS_PER_WHOLE / u128::from(packets);
+        let remainder = u128::from(bytes.checked_rem(packets)?);
+        let tenths = remainder
+            .saturating_mul(TENTHS_PER_WHOLE)
+            .checked_div(u128::from(packets))?;
         Some(Self {
-            whole: bytes / packets,
+            whole: bytes.checked_div(packets)?,
             tenths: u8::try_from(tenths).ok()?,
         })
     }

@@ -120,14 +120,14 @@ impl PortTrail {
         has_more: bool,
         changes: u32,
     ) -> Option<Self> {
-        let between = Between::restored(between)?;
-        if between.contains(first) || between.contains(last) {
+        let restored_between = Between::restored(between)?;
+        if restored_between.contains(first) || restored_between.contains(last) {
             return None;
         }
         Some(Self {
             first,
             last,
-            between,
+            between: restored_between,
             has_more,
             changes,
         })

@@ -1,3 +1,5 @@
+pub mod as_u16;
+
 use std::net::{SocketAddrV4, SocketAddrV6};
 
 use crate::{
@@ -92,5 +94,3 @@ mod tests {
         assert_eq!(unsafe { ipv6.Anonymous.sin6_scope_id }, 9);
     }
 }
-
-pub mod as_u16;

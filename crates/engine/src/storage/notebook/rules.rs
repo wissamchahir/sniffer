@@ -52,12 +52,12 @@ pub(crate) fn add(database: &Database, target: &Target) -> Result<Rule, EditErro
 }
 
 pub(crate) fn change(database: &Database, id: RuleId, is_on: bool) -> Result<Rule, EditError> {
-    let id = i64::try_from(id.0).ok().ok_or(EditError::NoSuchRule)?;
+    let rule_id = i64::try_from(id.0).ok().ok_or(EditError::NoSuchRule)?;
     let mut found = None;
     let changed = database
         .prepare("UPDATE rules SET is_on = ? WHERE id = ? RETURNING id, kind, value, is_on")?
         .rows(
-            &[Value::Integer(i64::from(is_on)), Value::Integer(id)],
+            &[Value::Integer(i64::from(is_on)), Value::Integer(rule_id)],
             |row| {
                 found = Some(read_rule(row)?);
                 Ok(())

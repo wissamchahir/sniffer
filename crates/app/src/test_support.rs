@@ -29,10 +29,6 @@ pub(crate) use sniffer_engine::test_support::{
     Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi,
 };
 
-pub(crate) fn until(sniffer: &Sniffer, is_done: impl Fn(&Snapshot) -> bool) -> bool {
-    until_true(sniffer, || is_done(&sniffer.capture()))
-}
-
 pub(crate) const CLASSED_PEERS: [Ipv4Addr; 5] = [
     Ipv4Addr::new(104, 255, 104, 10),
     Ipv4Addr::new(185, 56, 64, 1),
@@ -41,6 +37,214 @@ pub(crate) const CLASSED_PEERS: [Ipv4Addr; 5] = [
     Ipv4Addr::new(81, 2, 69, 160),
 ];
 
+static NOTHING_TYPED: Typed = Mutex::new(None);
+
+const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
+
+pub(crate) const ZONED_CITIES: &[u8] = include_bytes!("../tests/cities-zones.mmdb.gz");
+
+const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
+
+const COUNTRIES_CHECKSUM: &[u8] =
+    b"96f60dfbe497b04691503e3544431c368ebdbcac30f3d90ee382bdab3be3e898  user-country.mmdb\n";
+
+const ORIGIN_ASN_CHECKSUM: &[u8] =
+    b"9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc  origin-asn.mmdb\n";
+
+const BOOTSTRAP: &[u8] =
+    b"{\"services\":[[[\"8.0.0.0/8\",\"173.245.48.0/20\"],[\"https://rdap.arin.net/registry/\"]]]}";
+
+pub(crate) struct TypedLines {
+    pub(crate) typed: Typed,
+    has_read: Mutex<Option<Receiver<()>>>,
+}
+
+impl TypedLines {
+    pub(crate) fn new(text: &str) -> Self {
+        let (is_read, has_read) = mpsc::channel();
+        Self {
+            typed: Mutex::new(Some(Box::new(Typing {
+                text: Cursor::new(text.to_owned()),
+                _is_read: is_read,
+            }))),
+            has_read: Mutex::new(Some(has_read)),
+        }
+    }
+
+    pub(crate) fn wait_once_taken(&self) {
+        let is_taken = self.typed.lock().recovered().is_none();
+        if is_taken && let Some(has_read) = self.has_read.lock().recovered().take() {
+            assert_eq!(
+                has_read.recv_timeout(PATIENCE),
+                Err(RecvTimeoutError::Disconnected),
+                "the command reads every typed line"
+            );
+        }
+    }
+}
+
+struct Typing {
+    text: Cursor<String>,
+    _is_read: Sender<()>,
+}
+
+impl io::Read for Typing {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.text.read(bytes)
+    }
+}
+
+impl BufRead for Typing {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.text.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.text.consume(amount);
+    }
+}
+
+type Typed = Mutex<Option<Box<dyn BufRead + Send>>>;
+
+pub(crate) struct ClosesAt {
+    pub(crate) written: Vec<u8>,
+    pub(crate) at: &'static str,
+}
+
+impl ClosesAt {
+    pub(crate) fn new(at: &'static str) -> Self {
+        Self {
+            written: Vec::new(),
+            at,
+        }
+    }
+}
+
+impl io::Write for ClosesAt {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.written.extend_from_slice(bytes);
+        if String::from_utf8_lossy(&self.written).contains(self.at) {
+            Err(io::Error::other("the pipe closed"))
+        } else {
+            Ok(bytes.len())
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct ListensToNothing;
+
+impl Listener for ListensToNothing {
+    fn listen(&self, _: &Doorbell) {}
+
+    fn stop_listening(&self) {}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Moment {
+    Listening,
+    Stopped,
+}
+
+#[derive(Default)]
+pub(crate) struct Listens(Mutex<Vec<Moment>>);
+
+impl Listens {
+    pub(crate) fn moments(&self) -> Vec<Moment> {
+        self.0.lock().expect("the moments").clone()
+    }
+}
+
+impl Listener for Listens {
+    fn listen(&self, _: &Doorbell) {
+        self.0.lock().expect("the moments").push(Moment::Listening);
+    }
+
+    fn stop_listening(&self) {
+        self.0.lock().expect("the moments").push(Moment::Stopped);
+    }
+}
+
+impl<'host> Host<'host> {
+    pub(crate) fn assembling(mut self, parts: &'host dyn Fn() -> Parts) -> Self {
+        self.parts = parts;
+        self
+    }
+
+    pub(crate) fn typing(mut self, typed: &'host Typed) -> Self {
+        self.typed = typed;
+        self
+    }
+
+    pub(crate) fn creating(
+        mut self,
+        create: &'host dyn Fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
+    ) -> Self {
+        self.create = create;
+        self
+    }
+
+    pub(crate) fn interrupted_by(
+        mut self,
+        is_interrupted: &'host (dyn Fn() -> bool + Sync),
+    ) -> Self {
+        self.is_interrupted = is_interrupted;
+        self
+    }
+
+    pub(crate) fn listening_to(mut self, listener: &'host Listens) -> Self {
+        self.listener = listener;
+        self
+    }
+
+    pub(crate) fn notifying(
+        mut self,
+        notify: &'host (dyn Fn(&Notice) -> Result<(), Refusal> + Sync),
+    ) -> Self {
+        self.notify = notify;
+        self
+    }
+}
+
+pub(crate) struct Outcome {
+    pub(crate) code: u8,
+    pub(crate) output: String,
+    pub(crate) errors: String,
+}
+
+pub(crate) struct Recording {
+    pub(crate) file: PathBuf,
+    _scratch: Scratch,
+}
+
+impl Recording {
+    pub(crate) fn new() -> Self {
+        let scratch = Scratch::new();
+        Self {
+            file: scratch.path().join("test.recording"),
+            _scratch: scratch,
+        }
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        self.file.to_str().expect("a path in text")
+    }
+
+    pub(crate) fn entries(&self) -> Vec<Entry> {
+        let text = fs::read(&self.file).expect("the recording");
+        entries(text.as_slice())
+            .collect::<Result<_, _>>()
+            .expect("whole entries")
+    }
+}
+
+pub(crate) fn until(sniffer: &Sniffer, is_done: impl Fn(&Snapshot) -> bool) -> bool {
+    until_true(sniffer, || is_done(&sniffer.capture()))
+}
+
 pub(crate) fn recording_of(peers: &[Ipv4Addr]) -> String {
     use sniffer_engine::test_support::recording_text::{STARTED, line, packet, recording};
 
@@ -48,7 +252,7 @@ pub(crate) fn recording_of(peers: &[Ipv4Addr]) -> String {
     let mut milliseconds: u64 = 1_000;
     for peer in peers {
         for direction in ["sent", "received", "sent", "received"] {
-            milliseconds += 100;
+            milliseconds = milliseconds.saturating_add(100);
             lines.push(packet(milliseconds, direction, peer, 60));
         }
     }
@@ -115,91 +319,8 @@ pub(crate) fn stepped() -> TestEngine {
     TestEngine::default().on(&ManualClock::stepped_by_waits())
 }
 
-pub(crate) struct TypedLines {
-    pub(crate) typed: Typed,
-    has_read: Mutex<Option<Receiver<()>>>,
-}
-
-impl TypedLines {
-    pub(crate) fn new(text: &str) -> Self {
-        let (is_read, has_read) = mpsc::channel();
-        Self {
-            typed: Mutex::new(Some(Box::new(Typing {
-                text: Cursor::new(text.to_owned()),
-                _is_read: is_read,
-            }))),
-            has_read: Mutex::new(Some(has_read)),
-        }
-    }
-
-    pub(crate) fn wait_once_taken(&self) {
-        let is_taken = self.typed.lock().recovered().is_none();
-        if is_taken && let Some(has_read) = self.has_read.lock().recovered().take() {
-            assert_eq!(
-                has_read.recv_timeout(PATIENCE),
-                Err(RecvTimeoutError::Disconnected),
-                "the command reads every typed line"
-            );
-        }
-    }
-}
-
-struct Typing {
-    text: Cursor<String>,
-    _is_read: Sender<()>,
-}
-
-impl io::Read for Typing {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.text.read(bytes)
-    }
-}
-
-impl BufRead for Typing {
-    fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        self.text.fill_buf()
-    }
-
-    fn consume(&mut self, amount: usize) {
-        self.text.consume(amount);
-    }
-}
-
-type Typed = Mutex<Option<Box<dyn BufRead + Send>>>;
-
-static NOTHING_TYPED: Typed = Mutex::new(None);
-
 pub(crate) fn no_engine() -> Parts {
     panic!("this test assembles no engine")
-}
-
-pub(crate) struct ClosesAt {
-    pub(crate) written: Vec<u8>,
-    pub(crate) at: &'static str,
-}
-
-impl ClosesAt {
-    pub(crate) fn new(at: &'static str) -> Self {
-        Self {
-            written: Vec::new(),
-            at,
-        }
-    }
-}
-
-impl io::Write for ClosesAt {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.written.extend_from_slice(bytes);
-        if String::from_utf8_lossy(&self.written).contains(self.at) {
-            Err(io::Error::other("the pipe closed"))
-        } else {
-            Ok(bytes.len())
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 pub(crate) fn is_never_interrupted() -> bool {
@@ -214,39 +335,6 @@ pub(crate) fn accepts_notice(_: &Notice) -> Result<(), Refusal> {
     Ok(())
 }
 
-struct ListensToNothing;
-
-impl Listener for ListensToNothing {
-    fn listen(&self, _: &Doorbell) {}
-
-    fn stop_listening(&self) {}
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Moment {
-    Listening,
-    Stopped,
-}
-
-#[derive(Default)]
-pub(crate) struct Listens(Mutex<Vec<Moment>>);
-
-impl Listens {
-    pub(crate) fn moments(&self) -> Vec<Moment> {
-        self.0.lock().expect("the moments").clone()
-    }
-}
-
-impl Listener for Listens {
-    fn listen(&self, _: &Doorbell) {
-        self.0.lock().expect("the moments").push(Moment::Listening);
-    }
-
-    fn stop_listening(&self) {
-        self.0.lock().expect("the moments").push(Moment::Stopped);
-    }
-}
-
 pub(crate) fn host() -> Host<'static> {
     Host {
         parts: &no_engine,
@@ -257,53 +345,6 @@ pub(crate) fn host() -> Host<'static> {
         listener: &ListensToNothing,
         pending_stop: Mutex::new(None),
     }
-}
-
-impl<'host> Host<'host> {
-    pub(crate) fn assembling(mut self, parts: &'host dyn Fn() -> Parts) -> Self {
-        self.parts = parts;
-        self
-    }
-
-    pub(crate) fn typing(mut self, typed: &'host Typed) -> Self {
-        self.typed = typed;
-        self
-    }
-
-    pub(crate) fn creating(
-        mut self,
-        create: &'host dyn Fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
-    ) -> Self {
-        self.create = create;
-        self
-    }
-
-    pub(crate) fn interrupted_by(
-        mut self,
-        is_interrupted: &'host (dyn Fn() -> bool + Sync),
-    ) -> Self {
-        self.is_interrupted = is_interrupted;
-        self
-    }
-
-    pub(crate) fn listening_to(mut self, listener: &'host Listens) -> Self {
-        self.listener = listener;
-        self
-    }
-
-    pub(crate) fn notifying(
-        mut self,
-        notify: &'host (dyn Fn(&Notice) -> Result<(), Refusal> + Sync),
-    ) -> Self {
-        self.notify = notify;
-        self
-    }
-}
-
-pub(crate) struct Outcome {
-    pub(crate) code: u8,
-    pub(crate) output: String,
-    pub(crate) errors: String,
 }
 
 pub(crate) fn run_creating(
@@ -340,26 +381,26 @@ pub(crate) fn run_notifying(
     is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
     notify: impl Fn(&Notice) -> Result<(), Refusal> + Send + Sync + 'static,
 ) -> Outcome {
-    let arguments: Vec<String> = arguments
+    let owned_arguments: Vec<String> = arguments
         .iter()
         .map(|&argument| argument.to_owned())
         .collect();
     let (sender, receiver) = mpsc::channel();
-    let typed = typed.to_owned();
+    let owned_typed = typed.to_owned();
     thread::spawn(move || {
         let (mut output, mut errors) = (Vec::new(), Vec::new());
-        let typed = TypedLines::new(&typed);
+        let typed_lines = TypedLines::new(&owned_typed);
         let is_interrupted_once_read = || {
-            typed.wait_once_taken();
+            typed_lines.wait_once_taken();
             is_interrupted()
         };
         let host = host()
             .assembling(&parts)
-            .typing(&typed.typed)
+            .typing(&typed_lines.typed)
             .creating(&create)
             .interrupted_by(&is_interrupted_once_read)
             .notifying(&notify);
-        let code = command::run(&arguments, &mut output, &mut errors, &host);
+        let code = command::run(&owned_arguments, &mut output, &mut errors, &host);
         drop(sender.send(Outcome {
             code,
             output: String::from_utf8(output).expect("the output is text"),
@@ -374,21 +415,6 @@ pub(crate) fn run_notifying(
 pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
     run_creating(arguments, no_engine, "", recording::create)
 }
-
-const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
-
-pub(crate) const ZONED_CITIES: &[u8] = include_bytes!("../tests/cities-zones.mmdb.gz");
-
-const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
-
-const COUNTRIES_CHECKSUM: &[u8] =
-    b"96f60dfbe497b04691503e3544431c368ebdbcac30f3d90ee382bdab3be3e898  user-country.mmdb\n";
-
-const ORIGIN_ASN_CHECKSUM: &[u8] =
-    b"9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc  origin-asn.mmdb\n";
-
-const BOOTSTRAP: &[u8] =
-    b"{\"services\":[[[\"8.0.0.0/8\",\"173.245.48.0/20\"],[\"https://rdap.arin.net/registry/\"]]]}";
 
 pub(crate) fn served_network() -> ScriptedNetwork {
     ScriptedNetwork::serving(pages())
@@ -463,31 +489,5 @@ pub(crate) fn fixed(cases: u32) -> test_runner::Config {
         rng_seed: RngSeed::Fixed(0),
         failure_persistence: None,
         ..test_runner::Config::default()
-    }
-}
-
-pub(crate) struct Recording {
-    pub(crate) file: PathBuf,
-    _scratch: Scratch,
-}
-
-impl Recording {
-    pub(crate) fn new() -> Self {
-        let scratch = Scratch::new();
-        Self {
-            file: scratch.path().join("test.recording"),
-            _scratch: scratch,
-        }
-    }
-
-    pub(crate) fn path(&self) -> &str {
-        self.file.to_str().expect("a path in text")
-    }
-
-    pub(crate) fn entries(&self) -> Vec<Entry> {
-        let text = fs::read(&self.file).expect("the recording");
-        entries(text.as_slice())
-            .collect::<Result<_, _>>()
-            .expect("whole entries")
     }
 }

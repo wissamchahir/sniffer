@@ -4,8 +4,6 @@ use super::{Hasher, SHA_256_BYTES};
 use crate::test_support;
 use crate::test_support::fixtures::{COUNTRIES, NETWORKS};
 
-type Digest = [u8; SHA_256_BYTES];
-
 const ABC_FROM_FIPS_180_2_APPENDIX_B_1: (&[u8], Digest) = (
     b"abc",
     [
@@ -59,6 +57,8 @@ pub(crate) const KNOWN: [(&[u8], Digest); 5] = [
     NOT_A_DATABASE_FROM_SHASUM_A_256,
 ];
 
+type Digest = [u8; SHA_256_BYTES];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct KnownDigests {
     is_refusing: bool,
@@ -82,6 +82,12 @@ impl KnownDigests {
     }
 }
 
+impl Hasher for KnownDigests {
+    fn sha256(&self, bytes: &[u8]) -> Option<Digest> {
+        (!self.is_refusing).then(|| digest_of(bytes))
+    }
+}
+
 fn digest_of(bytes: &[u8]) -> Digest {
     let known = KNOWN.iter().find(|(input, _)| *input == bytes);
     test_support::gives_up_when(
@@ -89,12 +95,6 @@ fn digest_of(bytes: &[u8]) -> Digest {
         "a test hashed bytes whose SHA-256 KnownDigests doesn't hold",
     );
     known.map_or_default(|(_, digest)| *digest)
-}
-
-impl Hasher for KnownDigests {
-    fn sha256(&self, bytes: &[u8]) -> Option<Digest> {
-        (!self.is_refusing).then(|| digest_of(bytes))
-    }
 }
 
 #[cfg(test)]

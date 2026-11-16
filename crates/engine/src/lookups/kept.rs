@@ -280,13 +280,16 @@ impl Kept {
         until: Option<SystemTime>,
         now: SystemTime,
     ) {
-        let Some(until) = until.and_then(time::seconds_since_epoch) else {
+        let Some(until_seconds) = until.and_then(time::seconds_since_epoch) else {
             return;
         };
         let Some(kept) = time::seconds_since_epoch(now) else {
             return;
         };
-        let text = format!("{UNTIL}{until}\n{KEPT}{kept}\n{}\n", lines.join("\n"));
+        let text = format!(
+            "{UNTIL}{until_seconds}\n{KEPT}{kept}\n{}\n",
+            lines.join("\n")
+        );
         match self.shelf.put(name, text.as_bytes(), Durability::Unsynced) {
             Ok(()) => self.problem = None,
             Err(error) => {
@@ -380,8 +383,8 @@ fn line(word: &str, text: impl Display) -> String {
 
 fn address_text(address: IpAddr) -> String {
     match address {
-        IpAddr::V4(address) => address.to_string(),
-        IpAddr::V6(address) => format!("{:032x}", address.to_bits()),
+        IpAddr::V4(ipv4_address) => ipv4_address.to_string(),
+        IpAddr::V6(ipv6_address) => format!("{:032x}", ipv6_address.to_bits()),
     }
 }
 

@@ -11,6 +11,7 @@ use crate::datagram::{Datagram, Direction, Ports};
 use crate::message::Message;
 use crate::peers::PEER_LIMIT;
 use crate::recording::{self, Entry};
+use crate::test_support::after_epoch;
 
 const CONSOLE: [u8; 4] = [192, 168, 137, 23];
 const PHONE: [u8; 4] = [192, 168, 137, 50];
@@ -20,7 +21,7 @@ const RANDOM: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
 const ROUTER: [u8; 6] = [0xac, 0xde, 0x48, 0x00, 0x00, 0x01];
 
 fn at(seconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    after_epoch(Duration::from_secs(seconds))
 }
 
 fn datagram(

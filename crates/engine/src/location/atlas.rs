@@ -62,13 +62,13 @@ impl Locations {
 
     #[must_use]
     pub fn locate(&self, address: impl Into<IpAddr>) -> Location {
-        let address = address.into();
+        let converted_address = address.into();
         Location {
-            country: self.country(address).map(|(country, _)| country),
+            country: self.country(converted_address).map(|(country, _)| country),
             network: self
                 .networks
                 .as_ref()
-                .and_then(|database| database.network(address)),
+                .and_then(|database| database.network(converted_address)),
         }
     }
 
@@ -148,7 +148,7 @@ impl Locations {
         self.networks
             .as_ref()
             .zip(cidr)
-            .map_or_default(|(database, cidr)| database.within(cidr))
+            .map_or_default(|(database, zipped_cidr)| database.within(zipped_cidr))
     }
 
     pub(crate) fn network_number(&self, address: impl Into<IpAddr>) -> Option<AsNumber> {

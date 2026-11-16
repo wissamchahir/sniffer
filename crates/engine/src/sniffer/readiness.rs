@@ -1,4 +1,4 @@
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 use std::cell::RefCell;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -62,28 +62,22 @@ pub(super) enum Check {
     Stopped(Why),
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 thread_local! {
     static WAITING_FOR: RefCell<Option<Need>> = const { RefCell::new(None) };
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[must_use]
-pub fn waiting_for() -> Option<Need> {
-    WAITING_FOR.with(|waiting| waiting.borrow().clone())
-}
-
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub(super) struct Waiting(Option<Need>);
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 impl Waiting {
     pub(super) fn on(need: &Need) -> Self {
         Self(WAITING_FOR.with(|waiting| waiting.replace(Some(need.clone()))))
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 impl Drop for Waiting {
     fn drop(&mut self) {
         let earlier = self.0.take();
@@ -91,10 +85,10 @@ impl Drop for Waiting {
     }
 }
 
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(any(test, feature = "testing")))]
 pub(super) struct Waiting;
 
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(any(test, feature = "testing")))]
 impl Waiting {
     pub(super) fn on(_need: &Need) -> Self {
         Self
@@ -105,6 +99,12 @@ pub(super) struct Wait<'need> {
     pub(super) need: &'need Need,
     pub(super) deadline: Option<Instant>,
     pub(super) is_interrupted: &'need dyn Fn() -> bool,
+}
+
+#[cfg(any(test, feature = "testing"))]
+#[must_use]
+pub fn waiting_for() -> Option<Need> {
+    WAITING_FOR.with(|waiting| waiting.borrow().clone())
 }
 
 pub(super) fn has_caught_up<S>(
@@ -175,6 +175,16 @@ mod tests {
 
     const STEADY_DELAY: Duration = Duration::from_millis(14);
 
+    #[derive(Debug)]
+    struct HeldPinger(Mutex<Receiver<()>>);
+
+    impl Pinger for HeldPinger {
+        fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
+            self.0.lock().recovered().recv().unwrap_or_default();
+            reply_after(target, Some(STEADY_DELAY))
+        }
+    }
+
     fn is_never_interrupted() -> bool {
         false
     }
@@ -205,16 +215,6 @@ mod tests {
             .on(clock)
             .build()
             .expect("the services start")
-    }
-
-    #[derive(Debug)]
-    struct HeldPinger(Mutex<Receiver<()>>);
-
-    impl Pinger for HeldPinger {
-        fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-            self.0.lock().recovered().recv().unwrap_or_default();
-            reply_after(target, Some(STEADY_DELAY))
-        }
     }
 
     #[test]
@@ -464,12 +464,14 @@ mod tests {
         }));
         sniffer.doorbell().ring();
         let asked = Need::Started(Some(Choice::Automatic));
-        let release = Mutex::new(Some(release));
+        let release_slot = Mutex::new(Some(release));
         let released_when_waiting = || {
             if waiting_for().as_ref() == Some(&asked)
-                && let Some(release) = release.lock().expect("the release").take()
+                && let Some(taken_release) = release_slot.lock().expect("the release").take()
             {
-                release.send(()).expect("the second Npcap check continues");
+                taken_release
+                    .send(())
+                    .expect("the second Npcap check continues");
             }
             false
         };
@@ -478,7 +480,7 @@ mod tests {
             Readiness::Ready
         );
         assert_eq!(
-            release.lock().expect("the release").as_ref().map(drop),
+            release_slot.lock().expect("the release").as_ref().map(drop),
             None,
             "the start was waiting when the second Npcap check was released"
         );

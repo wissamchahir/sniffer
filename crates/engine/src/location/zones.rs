@@ -28,7 +28,7 @@ impl Zone {
         self.0
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub const fn named(name: &'static str) -> Self {
         Self(name)
@@ -93,30 +93,6 @@ impl Coordinates {
     }
 }
 
-fn closeness(left: &Direction, right: &Direction) -> f64 {
-    left.iter()
-        .zip(right)
-        .map(|(first, second)| first * second)
-        .sum()
-}
-
-fn day_of(text: &str) -> Option<SystemTime> {
-    let mut parts = text.split('-');
-    let date = Date {
-        year: parts.next()?.parse().ok()?,
-        month: parts.next()?.parse().ok()?,
-        day: parts.next()?.parse().ok()?,
-    };
-    if parts.next().is_some()
-        || !(FIRST_MONTH..=LAST_MONTH).contains(&date.month)
-        || !(FIRST_DAY..=LAST_DAY).contains(&date.day)
-    {
-        return None;
-    }
-    let seconds = days_of_date(date).checked_mul(SECONDS_PER_DAY)?;
-    UNIX_EPOCH.checked_add(Duration::from_secs(u64::try_from(seconds).ok()?))
-}
-
 impl ZoneCities {
     fn parse(text: &'static str) -> Option<Self> {
         let mut lines = text.lines();
@@ -171,6 +147,30 @@ impl ZoneCities {
         zones.dedup();
         zones
     }
+}
+
+fn closeness(left: &Direction, right: &Direction) -> f64 {
+    left.iter()
+        .zip(right)
+        .map(|(first, second)| first * second)
+        .sum()
+}
+
+fn day_of(text: &str) -> Option<SystemTime> {
+    let mut parts = text.split('-');
+    let date = Date {
+        year: parts.next()?.parse().ok()?,
+        month: parts.next()?.parse().ok()?,
+        day: parts.next()?.parse().ok()?,
+    };
+    if parts.next().is_some()
+        || !(FIRST_MONTH..=LAST_MONTH).contains(&date.month)
+        || !(FIRST_DAY..=LAST_DAY).contains(&date.day)
+    {
+        return None;
+    }
+    let seconds = days_of_date(date).checked_mul(SECONDS_PER_DAY)?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(u64::try_from(seconds).ok()?))
 }
 
 #[cfg(test)]

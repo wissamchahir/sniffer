@@ -65,9 +65,9 @@ pub(crate) struct Captured<'snapshot> {
 
 pub(crate) fn check(check: &Check, captured: Option<&Captured<'_>>) -> String {
     let scope = match captured {
-        Some(captured) => format!(
+        Some(present_captured) => format!(
             "{CHECKED}, and a capture of {}.",
-            duration(captured.longest)
+            duration(present_captured.longest)
         ),
         None => format!("{CHECKED}."),
     };
@@ -80,10 +80,15 @@ pub(crate) fn check(check: &Check, captured: Option<&Captured<'_>>) -> String {
         None => ADD_FOR.to_owned(),
     };
     let idle = match captured {
-        Some(captured) if check.players == Players::NoneShown && check.findings.is_empty() => {
+        Some(present_captured)
+            if check.players == Players::NoneShown && check.findings.is_empty() =>
+        {
             format!(
                 "What the capture kept: {}.\n{START_A_GAME}\n",
-                summary(captured.snapshot, captured.snapshot.peer_count)
+                summary(
+                    present_captured.snapshot,
+                    present_captured.snapshot.peer_count
+                )
             )
         }
         Some(_) | None => String::new(),
@@ -92,7 +97,7 @@ pub(crate) fn check(check: &Check, captured: Option<&Captured<'_>>) -> String {
         .findings
         .iter()
         .enumerate()
-        .map(|(position, finding)| numbered(position + 1, &check_problem(finding)))
+        .map(|(position, finding)| numbered(position.saturating_add(1), &check_problem(finding)))
         .collect();
     format!("{scope}\n{verdict}\n{players}\n{idle}{problems}")
 }

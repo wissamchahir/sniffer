@@ -14,8 +14,8 @@ use sniffer_engine::recording::Entry;
 use sniffer_engine::service::{Changes, Doorbell};
 use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
 use sniffer_engine::test_support::{
-    INTERNET_PEER, PATIENCE, THIS_COMPUTER, hold_capture_at_its_next_feed, recorded_computer,
-    until, waiting_outside,
+    INTERNET_PEER, PATIENCE, THIS_COMPUTER, after_epoch, hold_capture_at_its_next_feed,
+    recorded_computer, until, waiting_outside,
 };
 
 use super::record_to;
@@ -24,6 +24,81 @@ use crate::recording;
 use crate::test_support::{
     self, Opening, Recording, Scratch, TestCapture, run_creating, run_without_engine, wi_fi,
 };
+
+const FLOOD: usize = 33_000;
+
+#[derive(Clone)]
+struct Shown {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    doorbell: Doorbell,
+}
+
+impl Write for Shown {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.bytes
+            .lock()
+            .ok()
+            .ok_or_else(|| io::Error::other("the output is poisoned"))?
+            .extend_from_slice(bytes);
+        self.doorbell.ring();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Shown {
+    fn text(&self) -> String {
+        String::from_utf8(self.bytes.lock().expect("the output").clone()).expect("text")
+    }
+}
+
+struct Held {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    is_first_flush: bool,
+    flushed: mpsc::Sender<()>,
+    gate: mpsc::Receiver<()>,
+}
+
+impl Write for Held {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.bytes
+            .lock()
+            .ok()
+            .ok_or_else(|| io::Error::other("the recording is poisoned"))?
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.is_first_flush {
+            self.is_first_flush = false;
+            self.flushed.send(()).unwrap_or_default();
+            waiting_outside(|| self.gate.recv_timeout(PATIENCE)).unwrap_or_default();
+        }
+        Ok(())
+    }
+}
+
+struct Panicking {
+    writes: usize,
+}
+
+impl Write for Panicking {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.writes = self.writes.saturating_add(1);
+        if self.writes > 1 {
+            panic::panic_any("the disk vanished");
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 fn datagram() -> Datagram {
     Datagram {
@@ -41,7 +116,7 @@ fn datagram() -> Datagram {
                 has_zero_identification: false,
             }),
         }),
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+        time: after_epoch(Duration::from_secs(1_793_999_534)),
         ..Datagram::sample(INTERNET_PEER.into())
     }
 }
@@ -161,7 +236,7 @@ fn from_device(remote: &str, hardware: [u8; 6]) -> Observation {
     Observation::Datagram(Datagram {
         sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+        time: after_epoch(Duration::from_secs(1_793_999_534)),
         ..Datagram::sample(remote.parse().expect("an address"))
     })
 }
@@ -388,63 +463,6 @@ fn saves_every_packet_the_capture_delivered() {
     )));
 }
 
-#[derive(Clone)]
-struct Shown {
-    bytes: Arc<Mutex<Vec<u8>>>,
-    doorbell: Doorbell,
-}
-
-impl Write for Shown {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.bytes
-            .lock()
-            .ok()
-            .ok_or_else(|| io::Error::other("the output is poisoned"))?
-            .extend_from_slice(bytes);
-        self.doorbell.ring();
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Shown {
-    fn text(&self) -> String {
-        String::from_utf8(self.bytes.lock().expect("the output").clone()).expect("text")
-    }
-}
-
-struct Held {
-    bytes: Arc<Mutex<Vec<u8>>>,
-    is_first_flush: bool,
-    flushed: mpsc::Sender<()>,
-    gate: mpsc::Receiver<()>,
-}
-
-impl Write for Held {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.bytes
-            .lock()
-            .ok()
-            .ok_or_else(|| io::Error::other("the recording is poisoned"))?
-            .extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        if self.is_first_flush {
-            self.is_first_flush = false;
-            self.flushed.send(()).unwrap_or_default();
-            waiting_outside(|| self.gate.recv_timeout(PATIENCE)).unwrap_or_default();
-        }
-        Ok(())
-    }
-}
-
-const FLOOD: usize = 33_000;
-
 #[test]
 fn says_when_the_capture_service_left_packets_behind() {
     let computer = TestCapture::with(vec![wi_fi()], Opening::Holds);
@@ -532,18 +550,22 @@ fn says_when_packets_were_left_behind() {
     let (ended, ending) = mpsc::channel();
     let command = thread::spawn(move || {
         let parts = move || test_support::engine(feeding.clone()).parts();
-        let gate = Mutex::new(Some(gate));
-        let flushed = Mutex::new(Some(flushed));
+        let gate_slot = Mutex::new(Some(gate));
+        let flushed_slot = Mutex::new(Some(flushed));
         let create = move |_path: &str| -> io::Result<Box<dyn Write + Send>> {
             Ok(Box::new(Held {
                 bytes: Arc::clone(&bytes),
                 is_first_flush: true,
-                flushed: flushed
+                flushed: flushed_slot
                     .lock()
                     .expect("the flush")
                     .take()
                     .expect("one flush"),
-                gate: gate.lock().expect("the gate").take().expect("one gate"),
+                gate: gate_slot
+                    .lock()
+                    .expect("the gate")
+                    .take()
+                    .expect("one gate"),
             }))
         };
         let host = test_support::host().assembling(&parts).creating(&create);
@@ -599,24 +621,6 @@ fn says_when_packets_were_left_behind() {
         .and_then(|count| count.parse::<u64>().ok())
         .expect("the saved line names the packets left behind");
     assert!(left_behind > 0, "{saved}");
-}
-
-struct Panicking {
-    writes: usize,
-}
-
-impl Write for Panicking {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.writes += 1;
-        if self.writes > 1 {
-            panic::panic_any("the disk vanished");
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 fn panic_to_write(path: &str) -> io::Result<Box<dyn Write + Send>> {

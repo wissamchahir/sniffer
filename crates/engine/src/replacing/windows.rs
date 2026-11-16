@@ -99,8 +99,10 @@ pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     let partial = open_for_delete(source)?;
     let old_copy = open_for_delete(target);
     let name = extended_path(target);
-    let name_bytes = name.len() * size_of::<u16>();
-    let size = offset_of!(FILE_RENAME_INFO, FileName) + name_bytes + size_of::<u16>();
+    let name_bytes = name.len().saturating_mul(size_of::<u16>());
+    let size = offset_of!(FILE_RENAME_INFO, FileName)
+        .saturating_add(name_bytes)
+        .saturating_add(size_of::<u16>());
     let mut buffer = vec![0_u64; size.div_ceil(size_of::<u64>())];
     let information = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     let name_length = length(name_bytes)?;

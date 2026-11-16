@@ -22,11 +22,11 @@ impl DeviceChoice {
 
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim();
-        if text.eq_ignore_ascii_case(Self::ALL_WORD) {
+        let trimmed_text = text.trim();
+        if trimmed_text.eq_ignore_ascii_case(Self::ALL_WORD) {
             return Some(Self::AllDevices);
         }
-        HardwareAddress::parse(text).map(|address| Self::Device(address.0))
+        HardwareAddress::parse(trimmed_text).map(|address| Self::Device(address.0))
     }
 
     pub(crate) fn admit(self, datagram: &Datagram) -> DeviceMatch {

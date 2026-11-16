@@ -28,6 +28,46 @@ use crate::wording::HELP_COMMAND;
 
 const HELP_LINE: &str = "  sniffer help";
 
+struct Releasing {
+    written: Vec<u8>,
+    release: Option<mpsc::Sender<()>>,
+}
+
+impl Write for Releasing {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.written.extend_from_slice(bytes);
+        drop(self.release.take());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.written.flush()
+    }
+}
+
+struct ReportingErrors {
+    written: Arc<Mutex<Vec<u8>>>,
+    expected: &'static [u8],
+    reported: Option<mpsc::Sender<()>>,
+}
+
+impl Write for ReportingErrors {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut written = self.written.lock().recovered();
+        written.extend_from_slice(bytes);
+        if written.ends_with(self.expected)
+            && let Some(reported) = self.reported.take()
+        {
+            reported.send(()).unwrap_or_default();
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn help_lists_every_command_with_its_usage() {
     let outcome = run_without_engine(&["help"]);
@@ -471,46 +511,6 @@ fn refuses_a_deadline_no_instant_can_hold() {
     );
 }
 
-struct Releasing {
-    written: Vec<u8>,
-    release: Option<mpsc::Sender<()>>,
-}
-
-impl Write for Releasing {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.written.extend_from_slice(bytes);
-        drop(self.release.take());
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.written.flush()
-    }
-}
-
-struct ReportingErrors {
-    written: Arc<Mutex<Vec<u8>>>,
-    expected: &'static [u8],
-    reported: Option<mpsc::Sender<()>>,
-}
-
-impl Write for ReportingErrors {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let mut written = self.written.lock().recovered();
-        written.extend_from_slice(bytes);
-        if written.ends_with(self.expected)
-            && let Some(reported) = self.reported.take()
-        {
-            reported.send(()).unwrap_or_default();
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 #[test]
 fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
     let folder = Scratch::new();
@@ -534,14 +534,18 @@ fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
         .expect("a saved rule");
     assert_eq!(storage.stop(), Ok(()));
     let (release, gate) = mpsc::channel();
-    let gate = Mutex::new(Some(gate));
+    let gate_slot = Mutex::new(Some(gate));
     let parts = move || {
         test_support::stepped()
             .capturing(TestCapture {
                 npcap: None,
                 should_panic_on_detection: true,
                 gate: Some(Arc::new(Mutex::new(
-                    gate.lock().expect("the gate").take().expect("one Sniffer"),
+                    gate_slot
+                        .lock()
+                        .expect("the gate")
+                        .take()
+                        .expect("one Sniffer"),
                 ))),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics)
             })
@@ -580,7 +584,7 @@ fn a_failed_command_reports_before_a_blocked_service_can_stop() {
     let expected =
         "192.168.1.1 is not a public IP address.\nUsage: sniffer details ADDRESS [--json]\n";
     let (release, gate) = mpsc::channel();
-    let gate = Arc::new(Mutex::new(gate));
+    let shared_gate = Arc::new(Mutex::new(gate));
     let written = Arc::new(Mutex::new(Vec::new()));
     let (signalled, is_signalled) = mpsc::channel();
     let written_in_thread = Arc::clone(&written);
@@ -588,7 +592,7 @@ fn a_failed_command_reports_before_a_blocked_service_can_stop() {
         let parts = move || {
             test_support::stepped()
                 .capturing(TestCapture {
-                    gate: Some(Arc::clone(&gate)),
+                    gate: Some(Arc::clone(&shared_gate)),
                     ..TestCapture::with(vec![wi_fi()], Opening::Panics)
                 })
                 .with_folders(Ok(folders.clone()))

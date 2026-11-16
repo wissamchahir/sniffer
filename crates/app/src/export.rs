@@ -30,9 +30,13 @@ impl Save {
                 return Err(CommandFailure::Usage(wording::not_a_table_file(path)));
             }
         };
-        let path = PathBuf::from(path);
-        let file = SavedFile::at(&path, Policy::Replace);
-        Ok(Self { path, file, format })
+        let owned_path = PathBuf::from(path);
+        let file = SavedFile::at(&owned_path, Policy::Replace);
+        Ok(Self {
+            path: owned_path,
+            file,
+            format,
+        })
     }
 
     pub(crate) fn save(

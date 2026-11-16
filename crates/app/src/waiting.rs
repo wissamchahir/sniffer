@@ -5,17 +5,17 @@ use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 use crate::command::{CommandFailure, Host};
 use crate::wording;
 
+pub(crate) enum Reached {
+    Ready,
+    Late,
+}
+
 pub(crate) fn ready(
     sniffer: &Sniffer,
     host: &Host<'_>,
     needs: &[Need],
 ) -> Result<(), CommandFailure> {
     answer(sniffer.ready(needs, None, host.is_interrupted))
-}
-
-pub(crate) enum Reached {
-    Ready,
-    Late,
 }
 
 pub(crate) fn ready_by(

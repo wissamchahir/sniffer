@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::net::IpAddr;
@@ -15,6 +18,8 @@ pub use crate::sizes::Average;
 use crate::sizes::Sizes;
 
 pub const PEER_LIMIT: usize = 20_000;
+
+const CHUNK: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PacketsBeforeConsoleSent {
@@ -133,8 +138,6 @@ impl Peer {
     }
 }
 
-const CHUNK: usize = 16;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Peers {
     positions: Arc<HashMap<IpAddr, u32>>,
@@ -178,10 +181,10 @@ impl Peers {
     }
 
     fn peer_mut(&mut self, position: u32) -> Option<&mut Peer> {
-        let position = usize::try_from(position).ok()?;
-        match self.chunks.get_mut(position / CHUNK) {
-            Some(chunk) => Arc::make_mut(chunk).get_mut(position % CHUNK),
-            None => self.newest.get_mut(position % CHUNK),
+        let usize_position = usize::try_from(position).ok()?;
+        match self.chunks.get_mut(usize_position / CHUNK) {
+            Some(chunk) => Arc::make_mut(chunk).get_mut(usize_position % CHUNK),
+            None => self.newest.get_mut(usize_position % CHUNK),
         }
     }
 
@@ -205,7 +208,10 @@ impl Peers {
 
     #[must_use]
     pub fn count(&self) -> usize {
-        self.chunks.len() * CHUNK + self.newest.len()
+        self.chunks
+            .len()
+            .saturating_mul(CHUNK)
+            .saturating_add(self.newest.len())
     }
 
     #[must_use]
@@ -246,7 +252,11 @@ impl<'peers> Iterator for Iter<'peers> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.current.len() + self.chunks.len() * CHUNK + self.newest.len();
+        let left = self
+            .current
+            .len()
+            .saturating_add(self.chunks.len().saturating_mul(CHUNK))
+            .saturating_add(self.newest.len());
         (left, Some(left))
     }
 }
@@ -327,6 +337,3 @@ impl Roster {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

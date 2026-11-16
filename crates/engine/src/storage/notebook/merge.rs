@@ -36,6 +36,75 @@ pub(crate) struct Merge<'file, Report> {
     writes: Vec<Write<'file>>,
 }
 
+impl<Report> Merge<'_, Report> {
+    pub(crate) fn write(self, database: &Database) -> Result<Changed<Report>, EditError> {
+        let changes = self
+            .writes
+            .into_iter()
+            .map(|write| match write {
+                Write::Noted {
+                    noted: Noted::Label,
+                    peer,
+                    text,
+                } => notes::write_label(database, peer, Some(text)).map(Change::Note),
+                Write::Noted {
+                    noted: Noted::Note,
+                    peer,
+                    text,
+                } => notes::write_note(database, peer, Some(text)).map(Change::Note),
+                Write::Join { peer, list } => {
+                    peer_lists::add(database, list, peer).map(Change::List)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Changed {
+            value: self.report,
+            changes,
+        })
+    }
+}
+
+impl Current for Database {
+    fn noted(&self, peer: IpAddr, noted: Noted) -> Result<Option<String>, DatabaseError> {
+        let address = peer.to_string();
+        let sql = match noted {
+            Noted::Label => "SELECT label FROM peers WHERE address = ?",
+            Noted::Note => "SELECT note FROM peers WHERE address = ?",
+        };
+        let mut found = None;
+        self.prepare(sql)?.rows(&[Value::Text(&address)], |row| {
+            found = row.text(0)?;
+            Ok(())
+        })?;
+        Ok(found)
+    }
+
+    fn is_listed(&self, peer: IpAddr, list: &str) -> Result<bool, DatabaseError> {
+        let address = peer.to_string();
+        let mut found = false;
+        self.prepare("SELECT 1 FROM members WHERE list = ? AND address = ?")?
+            .rows(&[Value::Text(list), Value::Text(&address)], |_row| {
+                found = true;
+                Ok(())
+            })?;
+        Ok(found)
+    }
+}
+
+impl Current for Stored {
+    fn noted(&self, peer: IpAddr, noted: Noted) -> Result<Option<String>, DatabaseError> {
+        let saved = match noted {
+            Noted::Label => self.notes.label(peer),
+            Noted::Note => self.notes.note(peer),
+        };
+        Ok(saved.map(str::to_owned))
+    }
+
+    fn is_listed(&self, peer: IpAddr, list: &str) -> Result<bool, DatabaseError> {
+        Ok(self.lists.has(peer, list))
+    }
+}
+
 pub(crate) fn import<'file>(
     current: &impl Current,
     file: &'file NotebookFile,
@@ -108,73 +177,4 @@ fn join<'file>(
     list: &'file str,
 ) -> Result<Option<Write<'file>>, DatabaseError> {
     Ok((!current.is_listed(peer, list)?).then_some(Write::Join { peer, list }))
-}
-
-impl<Report> Merge<'_, Report> {
-    pub(crate) fn write(self, database: &Database) -> Result<Changed<Report>, EditError> {
-        let changes = self
-            .writes
-            .into_iter()
-            .map(|write| match write {
-                Write::Noted {
-                    noted: Noted::Label,
-                    peer,
-                    text,
-                } => notes::write_label(database, peer, Some(text)).map(Change::Note),
-                Write::Noted {
-                    noted: Noted::Note,
-                    peer,
-                    text,
-                } => notes::write_note(database, peer, Some(text)).map(Change::Note),
-                Write::Join { peer, list } => {
-                    peer_lists::add(database, list, peer).map(Change::List)
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Changed {
-            value: self.report,
-            changes,
-        })
-    }
-}
-
-impl Current for Database {
-    fn noted(&self, peer: IpAddr, noted: Noted) -> Result<Option<String>, DatabaseError> {
-        let address = peer.to_string();
-        let sql = match noted {
-            Noted::Label => "SELECT label FROM peers WHERE address = ?",
-            Noted::Note => "SELECT note FROM peers WHERE address = ?",
-        };
-        let mut found = None;
-        self.prepare(sql)?.rows(&[Value::Text(&address)], |row| {
-            found = row.text(0)?;
-            Ok(())
-        })?;
-        Ok(found)
-    }
-
-    fn is_listed(&self, peer: IpAddr, list: &str) -> Result<bool, DatabaseError> {
-        let address = peer.to_string();
-        let mut found = false;
-        self.prepare("SELECT 1 FROM members WHERE list = ? AND address = ?")?
-            .rows(&[Value::Text(list), Value::Text(&address)], |_row| {
-                found = true;
-                Ok(())
-            })?;
-        Ok(found)
-    }
-}
-
-impl Current for Stored {
-    fn noted(&self, peer: IpAddr, noted: Noted) -> Result<Option<String>, DatabaseError> {
-        let saved = match noted {
-            Noted::Label => self.notes.label(peer),
-            Noted::Note => self.notes.note(peer),
-        };
-        Ok(saved.map(str::to_owned))
-    }
-
-    fn is_listed(&self, peer: IpAddr, list: &str) -> Result<bool, DatabaseError> {
-        Ok(self.lists.has(peer, list))
-    }
 }

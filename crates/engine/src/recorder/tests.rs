@@ -3,7 +3,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use std::{fs, panic};
 
 use super::{
@@ -25,26 +25,11 @@ use crate::service::{
 use crate::sniffer::Sniffer;
 use crate::special::Registry;
 use crate::test_support;
+use crate::test_support::after_epoch;
 use crate::test_support::{ManualClock, Opening, Scratch, TestCapture, TestEngine};
 use crate::test_support::{has_started, until};
 
 const PATIENCE: Duration = test_support::PATIENCE;
-
-fn create(path: &str) -> io::Result<Box<dyn Write + Send>> {
-    Ok(Box::new(fs::File::create_new(path)?))
-}
-
-fn scratch_file() -> PathBuf {
-    Scratch::new().path().join("recording")
-}
-
-fn delivering(events: Vec<Observation>) -> TestCapture {
-    TestCapture::with(vec![test_support::wi_fi()], Opening::Delivers(events))
-}
-
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().recovered()
-}
 
 #[derive(Clone, Default)]
 struct File(Arc<Mutex<Vec<u8>>>);
@@ -160,6 +145,22 @@ impl Write for Panicking {
     }
 }
 
+fn create(path: &str) -> io::Result<Box<dyn Write + Send>> {
+    Ok(Box::new(fs::File::create_new(path)?))
+}
+
+fn scratch_file() -> PathBuf {
+    Scratch::new().path().join("recording")
+}
+
+fn delivering(events: Vec<Observation>) -> TestCapture {
+    TestCapture::with(vec![test_support::wi_fi()], Opening::Delivers(events))
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().recovered()
+}
+
 fn datagram(bytes: u16) -> Datagram {
     Datagram {
         ports: Ports {
@@ -167,7 +168,7 @@ fn datagram(bytes: u16) -> Datagram {
             remote: 3478,
         },
         bytes,
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+        time: after_epoch(Duration::from_secs(1_793_999_534)),
         ..Datagram::sample(Ipv4Addr::new(162, 159, 207, 0).into())
     }
 }
@@ -178,7 +179,7 @@ fn syn(remote: Ipv4Addr) -> Syn {
             local: 6672,
             remote: 50_000,
         },
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_535),
+        time: after_epoch(Duration::from_secs(1_793_999_535)),
         ..Syn::sample(remote.into())
     }
 }
@@ -641,7 +642,7 @@ fn writes_no_statistics_of_a_run_its_file_has_not_opened_yet() {
     };
     let now = Moment {
         instant: Instant::now(),
-        wall: SystemTime::UNIX_EPOCH + Duration::from_secs(1_794_000_000),
+        wall: after_epoch(Duration::from_secs(1_794_000_000)),
     };
     let changes = Changes::default();
     let file = File::default();
@@ -912,11 +913,11 @@ fn saves_a_note_queued_just_before_it_finishes() {
         .expect("the recording finishes");
     assert_eq!(progress.notes, 1);
     let saved = lock(&bytes).clone();
-    let saved = entries(saved.as_slice())
+    let saved_entries = entries(saved.as_slice())
         .map_while(Result::ok)
         .collect::<Vec<Entry>>();
-    assert_eq!(kinds(&saved), ["note", "ended"]);
-    assert!(saved.iter().any(
+    assert_eq!(kinds(&saved_entries), ["note", "ended"]);
+    assert!(saved_entries.iter().any(
         |entry| matches!(entry, Entry::Note { note, .. } if note.to_string() == "friend left")
     ));
 }

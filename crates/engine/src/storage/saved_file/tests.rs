@@ -7,24 +7,6 @@ use std::sync::Mutex;
 use super::{Disk, Policy, SaveFailure, SavedFile, Steps, folder_of, sweep_parts};
 use crate::test_support::Scratch;
 
-fn part_names(folder: &Path) -> Vec<String> {
-    fs::read_dir(folder)
-        .expect("the folder reads")
-        .filter_map(|entry| {
-            let name = entry.ok()?.file_name().to_string_lossy().into_owned();
-            name.contains(".part").then_some(name)
-        })
-        .collect()
-}
-
-fn kind(saved: Result<(), SaveFailure>) -> Result<(), String> {
-    saved.map_err(|failure| match failure {
-        SaveFailure::DriveCannotHold => "drive cannot hold".to_owned(),
-        SaveFailure::AlreadyExists => "already exists".to_owned(),
-        SaveFailure::Other(error) => format!("other: {:?}", error.kind()),
-    })
-}
-
 struct Faulty<Writing, Publishing> {
     write: Writing,
     publish: Publishing,
@@ -42,6 +24,24 @@ where
     fn publish(&self, part: &Path, target: &Path, policy: Policy) -> io::Result<()> {
         (self.publish)(part, target, policy)
     }
+}
+
+fn part_names(folder: &Path) -> Vec<String> {
+    fs::read_dir(folder)
+        .expect("the folder reads")
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+            name.contains(".part").then_some(name)
+        })
+        .collect()
+}
+
+fn kind(saved: Result<(), SaveFailure>) -> Result<(), String> {
+    saved.map_err(|failure| match failure {
+        SaveFailure::DriveCannotHold => "drive cannot hold".to_owned(),
+        SaveFailure::AlreadyExists => "already exists".to_owned(),
+        SaveFailure::Other(error) => format!("other: {:?}", error.kind()),
+    })
 }
 
 fn publishing(publish: impl Fn(&Path, &Path, Policy) -> io::Result<()>) -> impl Steps {

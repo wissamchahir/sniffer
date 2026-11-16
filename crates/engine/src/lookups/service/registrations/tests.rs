@@ -612,18 +612,18 @@ fn asks_again_after_waiting_offline(fake: &Fake, dropped: &str) {
 fn retries_at_once_when_the_network_returns_before_a_fetch_answers() {
     for dropped in [IANA, ARIN] {
         let fake = Fake::default();
-        let fake = Fake {
+        let blinking_fake = Fake {
             network: fake.network.clone().blinking_offline_on(dropped),
             ..fake
         };
         if dropped == ARIN {
-            bootstrap(&fake);
+            bootstrap(&blinking_fake);
         }
-        let running = run(&fake);
-        fake.set_reach(Reach::Internet);
+        let running = run(&blinking_fake);
+        blinking_fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(
-            until(&running.changes, || fake
+            until(&running.changes, || blinking_fake
                 .fetched()
                 .iter()
                 .filter(|address| *address == dropped)

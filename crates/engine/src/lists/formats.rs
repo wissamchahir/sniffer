@@ -1,12 +1,15 @@
-use crate::json::JsonError;
-use crate::location::GeoIpError;
-use crate::message::Message;
-
 mod addresses;
 mod categories;
 mod networks;
 mod pages;
 mod registry;
+
+#[cfg(test)]
+mod tests;
+
+use crate::json::JsonError;
+use crate::location::GeoIpError;
+use crate::message::Message;
 
 pub(crate) use addresses::{AddressFormat, After, addresses};
 #[cfg(test)]
@@ -55,6 +58,3 @@ pub(crate) fn text(download: &[u8]) -> Result<&str, ParseError> {
         .map_err(|error| ParseError::NotText(Message::new(error.to_string())))?;
     Ok(text.strip_prefix('\u{feff}').unwrap_or(text))
 }
-
-#[cfg(test)]
-mod tests;

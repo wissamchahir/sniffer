@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::ffi::c_void;
 use std::io::{self, Read};
 use std::ptr;
@@ -39,9 +42,9 @@ impl WinHttpHandle {
 
     fn set_option(&self, option: i32, bytes: Option<&[u8]>) -> Result<(), String> {
         let (buffer, length) = match bytes {
-            Some(bytes) => (
-                bytes.as_ptr().cast_mut().cast(),
-                u32::try_from(bytes.len()).map_err(|error| error.to_string())?,
+            Some(value_bytes) => (
+                value_bytes.as_ptr().cast_mut().cast(),
+                u32::try_from(value_bytes.len()).map_err(|error| error.to_string())?,
             ),
             None => (ptr::null_mut(), 0),
         };
@@ -169,14 +172,14 @@ struct ExchangeRequest(WinHttpHandle);
 
 impl ExchangeRequest {
     fn send(&self, headers: &[Header]) -> Result<(), String> {
-        let headers: Vec<u16> = headers
+        let encoded_headers: Vec<u16> = headers
             .iter()
             .map(Header::line)
             .collect::<String>()
             .encode_utf16()
             .collect();
-        let headers = (!headers.is_empty()).then_some(headers.as_slice());
-        unsafe { WinHttpSendRequest(self.0.0, headers, None, 0, 0, 0) }
+        let request_headers = (!encoded_headers.is_empty()).then_some(encoded_headers.as_slice());
+        unsafe { WinHttpSendRequest(self.0.0, request_headers, None, 0, 0, 0) }
             .ok()
             .map_err(|error| error.to_string())?;
         unsafe { WinHttpReceiveResponse(self.0.0, ptr::null()) }
@@ -291,10 +294,6 @@ impl Exchange for WindowsExchange {
     }
 }
 
-fn said(reason: String) -> Unreached {
-    Unreached::Said(Message::new(reason))
-}
-
 struct Exchanged {
     request: ExchangeRequest,
     #[cfg_attr(not(test), expect(dead_code, reason = "held until the exchange drops"))]
@@ -327,6 +326,10 @@ impl Read for Body {
     }
 }
 
+fn said(reason: String) -> Unreached {
+    Unreached::Said(Message::new(reason))
+}
+
 fn text(
     query: impl Fn(Option<*mut c_void>, *mut u32) -> sniffer_bindings::Result<()>,
 ) -> sniffer_bindings::Result<String> {
@@ -351,6 +354,3 @@ fn milliseconds(budget: Duration) -> i32 {
         .unwrap_or(i32::MAX)
         .max(1)
 }
-
-#[cfg(test)]
-mod tests;

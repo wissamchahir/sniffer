@@ -13,8 +13,8 @@ pub(super) fn adapters(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, wording::JSON_ONLY)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    options(&remaining_arguments, wording::JSON_ONLY)?;
     with_engine(host, |sniffer| {
         waiting::ready(sniffer, host, &[Need::Settled(None)])?;
         let snapshot = sniffer.capture();

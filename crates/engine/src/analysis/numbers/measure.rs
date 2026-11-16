@@ -13,14 +13,6 @@ use crate::session::numbers::{
     SECONDS_SUFFIX, VALUE_SEPARATOR,
 };
 
-fn pairs(packets: &[&Packet]) -> impl Iterator<Item = (u64, u64)> {
-    packets
-        .iter()
-        .zip(packets.iter().skip(1))
-        .filter(|(first, second)| first.run == second.run)
-        .map(|(first, second)| (first.time, second.time))
-}
-
 struct Longest {
     value: Option<u64>,
     count: usize,
@@ -39,35 +31,15 @@ impl Longest {
     fn add_all(&mut self, values: impl Iterator<Item = u64>) {
         let before = self.count;
         for candidate in values {
-            self.count += 1;
+            self.count = self.count.saturating_add(1);
             self.value = Some(
                 self.value
                     .map_or(candidate, |longest| longest.max(candidate)),
             );
         }
         if self.count > before {
-            self.sources += 1;
+            self.sources = self.sources.saturating_add(1);
         }
-    }
-}
-
-fn measured(
-    longest: &Longest,
-    unit: impl Fn(u64) -> MeasuredValue,
-    sample: Sample,
-    source: Source,
-) -> Outcome {
-    match longest.value {
-        Some(longest_value) => Outcome::Measured {
-            value: unit(longest_value),
-            count: longest.count,
-            evidence: Evidence::Of {
-                sample,
-                sources: longest.sources,
-                source,
-            },
-        },
-        None => Outcome::NotMeasured(Unmeasured::Nothing(sample)),
     }
 }
 
@@ -83,8 +55,10 @@ impl Facts {
         });
         let left = self.silences(|first, second| {
             let (from, to) = (timeline.segment(first), timeline.segment(second));
-            from.zip(to).is_some_and(|(from, to)| {
-                from.region == to.region && is_in_play(from.activity) && is_in_play(to.activity)
+            from.zip(to).is_some_and(|(from_segment, to_segment)| {
+                from_segment.region == to_segment.region
+                    && is_in_play(from_segment.activity)
+                    && is_in_play(to_segment.activity)
             })
         });
         let stream_gap = self.stream_gap(&timeline);
@@ -192,13 +166,13 @@ impl Facts {
                     u64::try_from(packets).unwrap_or(u64::MAX)
                 };
                 let (sent, received) = (at_home(Direction::Sent), at_home(Direction::Received));
-                (sent + received > 0).then_some(sent.min(received))
+                (sent.saturating_add(received) > 0).then_some(sent.min(received))
             })
             .collect();
         scarcer.iter().max().map_or_else(
             || Outcome::NotMeasured(Unmeasured::NoUnlistedAtHome),
             |most| Outcome::Measured {
-                value: MeasuredValue::Packets(most + 1),
+                value: MeasuredValue::Packets(most.saturating_add(1)),
                 count: scarcer.len(),
                 evidence: Evidence::UnlistedAtHome,
             },
@@ -225,7 +199,7 @@ impl Facts {
     }
 
     fn stream_lasts(&self, timeline: &Timeline, stream_gap: Option<u64>) -> Outcome {
-        let Some(stream_gap) = stream_gap else {
+        let Some(known_stream_gap) = stream_gap else {
             return Outcome::NotMeasured(Unmeasured::NoStreamGap);
         };
         let mut longest = Longest::new();
@@ -244,7 +218,7 @@ impl Facts {
             for (first, second) in at_home.iter().zip(at_home.iter().skip(1)) {
                 let is_steady = first.run == second.run
                     && timeline.run(first.time) == timeline.run(second.time)
-                    && second.time.saturating_sub(first.time) <= stream_gap;
+                    && second.time.saturating_sub(first.time) <= known_stream_gap;
                 if is_steady {
                     let began = *start.get_or_insert(first.time);
                     bursts.push(second.time.saturating_sub(began));
@@ -300,23 +274,23 @@ impl Facts {
     fn together(&self, timeline: &Timeline, least_each_way: Option<u64>) -> (Longest, Outcome) {
         let mut within = Longest::new();
         let mut fewest: Option<u64> = None;
-        let mut joins = 0;
+        let mut joins = 0_usize;
         for window in join_windows(timeline) {
             let Some(at) = self.relay_start(timeline, window.playing) else {
                 continue;
             };
             let distances = self.silent_players(timeline, &window, at, least_each_way);
             if !distances.is_empty() {
-                joins += 1;
+                joins = joins.saturating_add(1);
                 let count = u64::try_from(distances.len()).unwrap_or(u64::MAX);
-                fewest = Some(fewest.map_or(count, |fewest| fewest.min(count)));
+                fewest = Some(fewest.map_or(count, |present_fewest| present_fewest.min(count)));
                 within.add_all(distances.into_iter());
             }
         }
         let together = fewest.map_or_else(
             || Outcome::NotMeasured(Unmeasured::NoRelayedJoin),
-            |fewest| Outcome::Measured {
-                value: MeasuredValue::Peers(fewest),
+            |present_fewest| Outcome::Measured {
+                value: MeasuredValue::Peers(present_fewest),
                 count: joins,
                 evidence: Evidence::Joins,
             },
@@ -337,12 +311,13 @@ impl Facts {
             .map(|series| (series.packets.iter().filter(is_voice).count(), series))
             .filter(|(count, _)| *count > 0)
             .max_by_key(|(count, _)| *count);
-        let Some((count, host)) = host else {
+        let Some((count, chat_host)) = host else {
             let why = Outcome::NotMeasured(Unmeasured::NoPartyChat);
             return (why, why);
         };
         let sizes = || {
-            host.packets
+            chat_host
+                .packets
                 .iter()
                 .filter(is_voice)
                 .map(|packet| u64::from(packet.bytes))
@@ -365,7 +340,7 @@ impl Facts {
             .enumerate()
             .filter(|(index, statistics)| {
                 self.statistics
-                    .get(index + 1)
+                    .get(index.saturating_add(1))
                     .is_none_or(|next| next.run != statistics.run)
             })
             .map(|(_, statistics)| *statistics)
@@ -418,6 +393,34 @@ struct JoinWindow {
     next_session: Option<u64>,
 }
 
+fn pairs(packets: &[&Packet]) -> impl Iterator<Item = (u64, u64)> {
+    packets
+        .iter()
+        .zip(packets.iter().skip(1))
+        .filter(|(first, second)| first.run == second.run)
+        .map(|(first, second)| (first.time, second.time))
+}
+
+fn measured(
+    longest: &Longest,
+    unit: impl Fn(u64) -> MeasuredValue,
+    sample: Sample,
+    source: Source,
+) -> Outcome {
+    match longest.value {
+        Some(longest_value) => Outcome::Measured {
+            value: unit(longest_value),
+            count: longest.count,
+            evidence: Evidence::Of {
+                sample,
+                sources: longest.sources,
+                source,
+            },
+        },
+        None => Outcome::NotMeasured(Unmeasured::Nothing(sample)),
+    }
+}
+
 fn join_windows(timeline: &Timeline) -> Vec<JoinWindow> {
     let runs = timeline.runs();
     let mut windows = Vec::new();
@@ -426,7 +429,7 @@ fn join_windows(timeline: &Timeline) -> Vec<JoinWindow> {
         .enumerate()
         .filter(|(_, run)| run.activity == Some(Activity::Joining))
     {
-        let after = runs.iter().skip(position + 1);
+        let after = runs.iter().skip(position.saturating_add(1));
         let next_session = after
             .clone()
             .find(|run| matches!(run.activity, Some(Activity::Home | Activity::Joining)))

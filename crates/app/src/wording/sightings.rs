@@ -48,10 +48,10 @@ pub(crate) const NEVER: &str = "Never";
 
 pub(crate) fn device(address: impl Display, maker: Option<&Sourced<String>>) -> String {
     match maker {
-        Some(maker) => format!(
+        Some(present_maker) => format!(
             "Device {address}, {}, {}",
-            shown(&maker.value),
-            source(maker.source)
+            shown(&present_maker.value),
+            source(present_maker.source)
         ),
         None => format!("Device {address}"),
     }
@@ -80,7 +80,7 @@ pub(crate) fn seen_before(count: Option<u64>) -> String {
     match count {
         None => UNKNOWN.to_owned(),
         Some(0) => NEVER.to_owned(),
-        Some(count) => counted(count, "time", "times"),
+        Some(present_count) => counted(present_count, "time", "times"),
     }
 }
 
@@ -96,7 +96,9 @@ pub(crate) fn rate_factor(factors: Factors) -> Option<String> {
     let parts: Vec<String> = [(factors.packets, "packets"), (factors.bytes, "bytes")]
         .into_iter()
         .filter_map(|(factor, unit)| {
-            factor.map(|factor| format!("{}.{}x {unit}", factor.whole, factor.tenths))
+            factor.map(|present_factor| {
+                format!("{}.{}x {unit}", present_factor.whole, present_factor.tenths)
+            })
         })
         .collect();
     (!parts.is_empty()).then(|| parts.join(", "))

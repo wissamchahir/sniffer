@@ -11,10 +11,6 @@ use crate::command::{
 use crate::json::Json;
 use crate::wording;
 
-fn text_of(options: &Options<'_>) -> Option<NonEmptyText> {
-    NonEmptyText::parse(options.get(TEXT_FLAG)?)
-}
-
 #[derive(Clone, Copy)]
 enum TextKind {
     Label,
@@ -51,14 +47,18 @@ impl TextKind {
     }
 }
 
+fn text_of(options: &Options<'_>) -> Option<NonEmptyText> {
+    NonEmptyText::parse(options.get(TEXT_FLAG)?)
+}
+
 fn text(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,
     kind: TextKind,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, kind.options())?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, kind.options())?;
     let peer = resolve(&options, host)?;
     let text = text_of(&options);
     let shown = text.as_ref().map(NonEmptyText::text);

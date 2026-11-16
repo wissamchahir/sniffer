@@ -9,21 +9,6 @@ const OWNERS: [(NetworkTable, Owner); 2] = [
     (NetworkTable::PartyHost, Owner::PartyHost),
 ];
 
-fn owner_of(network: AsNumber) -> Owner {
-    OWNERS
-        .iter()
-        .find(|(table, _)| NetworkTables::built_in().has_network(*table, network.number()))
-        .map_or(Owner::Unlisted, |(_, owner)| *owner)
-}
-
-#[must_use]
-pub fn owner(location: &Location) -> Owner {
-    location
-        .network
-        .as_ref()
-        .map_or(Owner::Unlisted, |network| owner_of(network.number))
-}
-
 #[derive(Debug)]
 pub struct NetworkOwners {
     locations: Locations,
@@ -44,4 +29,19 @@ impl Owners for NetworkOwners {
             .network_number(address)
             .map_or(Owner::Unlisted, owner_of)
     }
+}
+
+fn owner_of(network: AsNumber) -> Owner {
+    OWNERS
+        .iter()
+        .find(|(table, _)| NetworkTables::built_in().has_network(*table, network.number()))
+        .map_or(Owner::Unlisted, |(_, owner)| *owner)
+}
+
+#[must_use]
+pub fn owner(location: &Location) -> Owner {
+    location
+        .network
+        .as_ref()
+        .map_or(Owner::Unlisted, |network| owner_of(network.number))
 }

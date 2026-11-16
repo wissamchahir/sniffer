@@ -15,6 +15,9 @@ use std::ptr::NonNull;
 use super::{Database, DatabaseError, Value};
 use crate::test_support::Scratch;
 
+const SQL_LENGTH_LIMIT: c_int = 1;
+const SHORTER_THAN_ROLLBACK: c_int = 7;
+
 fn words(database: &Database) -> Vec<(i64, Option<String>)> {
     let mut statement = database
         .prepare("SELECT number, word FROM words ORDER BY number")
@@ -252,21 +255,22 @@ fn a_transaction_keeps_all_or_nothing() {
     database
         .execute("PRAGMA foreign_keys = ON; CREATE TABLE uses(word INTEGER REFERENCES words(number) DEFERRABLE INITIALLY DEFERRED);")
         .expect("a table with a deferred reference");
-    let kept: Result<&str, DatabaseError> = database.transaction(|database| {
-        database.execute("INSERT INTO words VALUES (1, 'one');")?;
+    let kept: Result<&str, DatabaseError> = database.transaction(|transacted_database| {
+        transacted_database.execute("INSERT INTO words VALUES (1, 'one');")?;
         Ok("kept")
     });
     assert_eq!(kept, Ok("kept"));
-    let failed = database.transaction(|database| {
-        database.execute("INSERT INTO words VALUES (2, 'two');")?;
+    let failed = database.transaction(|transacted_database| {
+        transacted_database.execute("INSERT INTO words VALUES (2, 'two');")?;
         Err::<(), _>(DatabaseError::refused(DatabaseRefusal::NoStatement))
     });
     assert_eq!(
         failed,
         Err(DatabaseError::refused(DatabaseRefusal::NoStatement))
     );
-    let unfinished = database.transaction(|database| {
-        database.execute("INSERT INTO words VALUES (3, 'three'); INSERT INTO uses VALUES (9);")
+    let unfinished = database.transaction(|transacted_database| {
+        transacted_database
+            .execute("INSERT INTO words VALUES (3, 'three'); INSERT INTO uses VALUES (9);")
     });
     assert!(unfinished.is_err_and(|error| error.is_constraint()));
     assert_eq!(words(&database), [(1, Some("one".to_owned()))]);
@@ -376,9 +380,9 @@ fn writes_nothing_after_sqlite_ends_a_transaction_on_its_own() {
     database
         .execute("PRAGMA max_page_count = 3;")
         .expect("a small ceiling");
-    let outcome = database.transaction(|database| {
-        database.execute("INSERT INTO words VALUES (1, 'first');")?;
-        let mut insert = database.prepare("INSERT INTO words VALUES (?, ?)")?;
+    let outcome = database.transaction(|transacted_database| {
+        transacted_database.execute("INSERT INTO words VALUES (1, 'first');")?;
+        let mut insert = transacted_database.prepare("INSERT INTO words VALUES (?, ?)")?;
         let full = insert.run(&[Value::Integer(2), Value::Text(&"x".repeat(20_000))]);
         assert_eq!(
             refusal(full),
@@ -396,14 +400,12 @@ fn writes_nothing_after_sqlite_ends_a_transaction_on_its_own() {
     let reopened = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
     assert_eq!(words(&reopened), []);
     assert_eq!(
-        reopened.transaction(|reopened| reopened.execute("INSERT INTO words VALUES (4, 'four');")),
+        reopened.transaction(|transacted_reopened| transacted_reopened
+            .execute("INSERT INTO words VALUES (4, 'four');")),
         Ok(())
     );
     assert_eq!(words(&reopened), [(4, Some("four".to_owned()))]);
 }
-
-const SQL_LENGTH_LIMIT: c_int = 1;
-const SHORTER_THAN_ROLLBACK: c_int = 7;
 
 fn limit_sql_length(database: &Database, bytes: c_int) -> c_int {
     unsafe { super::sqlite3_limit(database.connection.as_ptr(), SQL_LENGTH_LIMIT, bytes) }
@@ -414,9 +416,9 @@ fn refuses_later_writes_after_a_rollback_fails() {
     let scratch = Scratch::new();
     let database = with_words(&scratch);
     let original = limit_sql_length(&database, -1);
-    let outcome = database.transaction(|database| {
-        database.execute("INSERT INTO words VALUES (1, 'one');")?;
-        limit_sql_length(database, SHORTER_THAN_ROLLBACK);
+    let outcome = database.transaction(|transacted_database| {
+        transacted_database.execute("INSERT INTO words VALUES (1, 'one');")?;
+        limit_sql_length(transacted_database, SHORTER_THAN_ROLLBACK);
         Err::<(), _>(DatabaseError::refused(DatabaseRefusal::NoStatement))
     });
     assert_eq!(
@@ -470,17 +472,17 @@ fn says_why_a_database_does_not_open() {
 fn pins_the_thread_safety_and_version_of_windows_sqlite() {
     assert_ne!(unsafe { super::sqlite3_threadsafe() }, 0_i32);
     let version = unsafe { super::sqlite3_libversion() };
-    let version = NonNull::new(version.cast_mut())
-        .map(|version| unsafe { CStr::from_ptr(version.as_ptr()) })
+    let version_pointer = NonNull::new(version.cast_mut())
+        .map(|present_version| unsafe { CStr::from_ptr(present_version.as_ptr()) })
         .map_or_default(CStr::to_string_lossy);
-    let mut numbers = version
+    let mut numbers = version_pointer
         .split('.')
         .filter_map(|part| part.parse::<u64>().ok());
     let major = numbers.next().unwrap_or_default();
     let minor = numbers.next().unwrap_or_default();
     assert!(
         (major, minor) >= (3, 37),
-        "winsqlite3 is {version}, older than the 3.37 its storage layout needs"
+        "winsqlite3 is {version_pointer}, older than the 3.37 its storage layout needs"
     );
 }
 

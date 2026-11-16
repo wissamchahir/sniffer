@@ -92,14 +92,6 @@ impl Job {
     }
 }
 
-pub(crate) fn base(text: &str) -> Result<HttpsAddress, AddressError> {
-    HttpsAddress::parse_list(text)
-}
-
-pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress> {
-    (!base.object().contains('?')).then(|| base.with_object(&format!("ip/{address}")))
-}
-
 #[derive(Debug)]
 pub struct Fetch {
     pub job: Job,
@@ -123,6 +115,14 @@ impl Drop for Courier {
     fn drop(&mut self) {
         self.worker.stop();
     }
+}
+
+pub(crate) fn base(text: &str) -> Result<HttpsAddress, AddressError> {
+    HttpsAddress::parse_list(text)
+}
+
+pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress> {
+    (!base.object().contains('?')).then(|| base.with_object(&format!("ip/{address}")))
 }
 
 pub(crate) fn start_courier(
@@ -160,11 +160,11 @@ pub(crate) fn start_courier(
             let Ok((outcome, final_host)) = fetched else {
                 continue;
             };
-            let final_host = final_host.unwrap_or_else(|| job.host().clone());
+            let resolved_host = final_host.unwrap_or_else(|| job.host().clone());
             reply.send(Fetch {
                 job,
                 outcome,
-                final_host,
+                final_host: resolved_host,
             });
         }
     })
@@ -200,13 +200,20 @@ fn until_midnight(wall: SystemTime) -> Duration {
         .unwrap_or(Duration::ZERO)
         .as_secs();
     let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
-    Duration::from_secs((seconds_per_day - seconds % seconds_per_day) % seconds_per_day)
+    let into_day = seconds.checked_rem(seconds_per_day).unwrap_or_default();
+    Duration::from_secs(
+        seconds_per_day
+            .saturating_sub(into_day)
+            .checked_rem(seconds_per_day)
+            .unwrap_or_default(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::after_epoch;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::Duration;
 
     use crate::test_support::fixed;
     use proptest::prelude::*;
@@ -223,7 +230,7 @@ mod tests {
     }
 
     fn at(seconds: u64) -> Moment {
-        test_support::moment_at(UNIX_EPOCH + Duration::from_secs(seconds))
+        test_support::moment_at(after_epoch(Duration::from_secs(seconds)))
     }
 
     #[test]
@@ -231,7 +238,7 @@ mod tests {
         let base = address("https://rdap.lacnic.net/rdap/");
         let job = Job::registration(&base, IpAddr::V4(Ipv4Addr::new(200, 3, 14, 10)));
         assert_eq!(
-            job.as_ref().map(|job| job.host().text()),
+            job.as_ref().map(|present_job| present_job.host().text()),
             Some("rdap.lacnic.net")
         );
         assert_eq!(
@@ -239,7 +246,8 @@ mod tests {
             Some(IpAddr::V4(Ipv4Addr::new(200, 3, 14, 10)))
         );
         assert_eq!(
-            job.map(|job| job.address().text().to_owned()).as_deref(),
+            job.map(|present_job| present_job.address().text().to_owned())
+                .as_deref(),
             Some("https://rdap.lacnic.net/rdap/ip/200.3.14.10")
         );
         assert_eq!(

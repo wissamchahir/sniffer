@@ -6,6 +6,7 @@ use std::str;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::test_support::after_epoch;
 use crate::test_support::fixed;
 use etherparse::{IpDscp, IpEcn};
 use proptest::option;
@@ -22,8 +23,38 @@ use crate::capture::Statistics;
 use crate::capturing::RunNumber;
 use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
 
+const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+
+const RECORDING: &str = "sniffer-recording 2\n\
+        1793999534.000000 started 1 this-pc 192.168.1.0/24 {D2C4A6E8}\n\
+        1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -\r\n\
+        1793999540.512000 note friend left\n";
+
+struct Long {
+    remaining: usize,
+    read: Arc<AtomicUsize>,
+}
+
+impl Read for Long {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let count = bytes.len().min(self.remaining);
+        self.remaining = self.remaining.saturating_sub(count);
+        self.read.fetch_add(count, Ordering::Relaxed);
+        bytes[..count].fill(b'a');
+        Ok(count)
+    }
+}
+
+struct Broken;
+
+impl Read for Broken {
+    fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("the disk is gone"))
+    }
+}
+
 fn at(microseconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_micros(microseconds)
+    after_epoch(Duration::from_micros(microseconds))
 }
 
 fn opening(run: RunNumber, origin: Origin) -> Opening {
@@ -626,8 +657,6 @@ fn with_hardware(mut datagram: Datagram, hardware: [u8; 6]) -> Datagram {
     datagram
 }
 
-const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
-
 #[test]
 fn keeps_a_packets_hardware_address() {
     let sent = with_hardware(datagram(Direction::Sent, 3478), SONY);
@@ -862,11 +891,6 @@ fn refuses_a_line_it_does_not_write() {
     }
 }
 
-const RECORDING: &str = "sniffer-recording 2\n\
-        1793999534.000000 started 1 this-pc 192.168.1.0/24 {D2C4A6E8}\n\
-        1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -\r\n\
-        1793999540.512000 note friend left\n";
-
 fn read(text: &str) -> Vec<Result<Entry, ReadError>> {
     entries(text.as_bytes()).collect()
 }
@@ -927,21 +951,6 @@ fn leaves_out_a_last_line_that_was_cut_short() {
     assert_eq!(read.last(), Some(&Err(ReadError::Cut { line: 5 })));
 }
 
-struct Long {
-    remaining: usize,
-    read: Arc<AtomicUsize>,
-}
-
-impl Read for Long {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        let count = bytes.len().min(self.remaining);
-        self.remaining -= count;
-        self.read.fetch_add(count, Ordering::Relaxed);
-        bytes[..count].fill(b'a');
-        Ok(count)
-    }
-}
-
 #[test]
 fn refuses_a_line_longer_than_the_longest_line() {
     let read = Arc::new(AtomicUsize::new(0));
@@ -958,14 +967,6 @@ fn refuses_a_line_longer_than_the_longest_line() {
     .collect();
     assert_eq!(entries, [Err(ReadError::TooLong { line: 2 })]);
     assert!(read.load(Ordering::Relaxed) <= LONGEST_LINE.saturating_add(2));
-}
-
-struct Broken;
-
-impl Read for Broken {
-    fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
-        Err(io::Error::other("the disk is gone"))
-    }
 }
 
 #[test]
@@ -1231,9 +1232,9 @@ proptest! {
             text.extend_from_slice(&changed);
             text.push(b'\n');
             let read: Vec<_> = entries(text.as_slice()).collect();
-            if let [Ok(read)] = read.as_slice() {
-                let changed = str::from_utf8(&changed).expect("a line the reader accepts");
-                prop_assert_eq!(read.to_string(), changed, "byte {}", place);
+            if let [Ok(read_entry)] = read.as_slice() {
+                let changed_text = str::from_utf8(&changed).expect("a line the reader accepts");
+                prop_assert_eq!(read_entry.to_string(), changed_text, "byte {}", place);
             }
         }
     }

@@ -11,8 +11,9 @@ pub struct Located {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::after_epoch;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::Duration;
 
     use crate::lists::Lists;
     use crate::lists::details::holding_at;
@@ -22,6 +23,11 @@ mod tests {
     use crate::test_support::fixtures::{CITIES, CITIES_ATLAS, COUNTRIES, NETWORKS};
     use crate::test_support::{INTERNET_PEER, NOW};
 
+    const CLOUDFLARE_LOCAL_IP_RANGES: &[u8] =
+        b"104.28.67.232/32,,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n104.28.88.131/32,ES,ES-MD,Madrid,\n";
+
+    type Told = (Option<(String, Source)>, Option<(Place, Source)>);
+
     fn refreshed() -> Lists {
         holding_at(
             &[
@@ -29,13 +35,13 @@ mod tests {
                 ("origin-asn", NETWORKS),
                 ("dbip-city-lite", CITIES),
             ],
-            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
+            Some(after_epoch(Duration::from_secs(NOW))),
         )
     }
 
     #[test]
     fn names_the_country_list_and_when_the_refreshed_copy_arrived() {
-        let at = UNIX_EPOCH + Duration::from_secs(NOW);
+        let at = after_epoch(Duration::from_secs(NOW));
         let located = refreshed().located(Ipv4Addr::new(1, 2, 3, 4));
         assert_eq!(
             located.country,
@@ -47,11 +53,6 @@ mod tests {
             })
         );
     }
-
-    const CLOUDFLARE_LOCAL_IP_RANGES: &[u8] =
-        b"104.28.67.232/32,,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n104.28.88.131/32,ES,ES-MD,Madrid,\n";
-
-    type Told = (Option<(String, Source)>, Option<(Place, Source)>);
 
     fn told(lists: &Lists, address: &str) -> Told {
         let located = lists.located(address.parse::<IpAddr>().expect("an address"));
@@ -72,7 +73,7 @@ mod tests {
 
     #[test]
     fn takes_the_country_from_a_geofeed_then_db_ip_then_user_country() {
-        let at = UNIX_EPOCH + Duration::from_secs(NOW);
+        let at = after_epoch(Duration::from_secs(NOW));
         let lists = holding_at(
             &[
                 ("cloudflare-egress", CLOUDFLARE_LOCAL_IP_RANGES),
@@ -119,7 +120,7 @@ mod tests {
 
     #[test]
     fn names_the_network_list_and_when_the_refreshed_copy_arrived() {
-        let at = UNIX_EPOCH + Duration::from_secs(NOW);
+        let at = after_epoch(Duration::from_secs(NOW));
         let located = refreshed().located(Ipv4Addr::new(1, 2, 3, 4));
         assert_eq!(
             located.network,
@@ -135,7 +136,7 @@ mod tests {
 
     #[test]
     fn names_the_city_list_and_when_the_refreshed_copy_arrived() {
-        let at = UNIX_EPOCH + Duration::from_secs(NOW);
+        let at = after_epoch(Duration::from_secs(NOW));
         let located = refreshed().located(Ipv4Addr::new(1, 2, 3, 4));
         assert_eq!(
             located.place,
@@ -160,7 +161,7 @@ mod tests {
             built_in.network.as_ref().map(|network| network.source),
             Some(Source::list(catalogue_entry("origin-asn"), built_at()))
         );
-        let at = UNIX_EPOCH + Duration::from_secs(NOW);
+        let at = after_epoch(Duration::from_secs(NOW));
         let refreshed = holding_at(
             &[("user-country", COUNTRIES), ("origin-asn", NETWORKS)],
             Some(at),

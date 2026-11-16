@@ -22,8 +22,8 @@ pub(super) fn classify(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let addresses = arguments
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let addresses = remaining_arguments
         .iter()
         .map(|argument| {
             argument
@@ -101,8 +101,8 @@ pub(super) fn capture_types(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, wording::TYPES_COMMAND.options)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, wording::TYPES_COMMAND.options)?;
     let longest =
         seconds(&options)?.ok_or_else(|| CommandFailure::Usage(wording::no_duration()))?;
     let approvals = approvals(&options)?;

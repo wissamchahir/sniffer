@@ -61,13 +61,14 @@ pub(super) struct Storage {
 impl Storage {
     pub(super) fn open(folders: Result<Folders, FolderError>) -> Self {
         let (notebook, history, warnings) = match folders {
-            Ok(folders) => {
-                let moved = File::Notebook.move_from(folders.roaming(), folders.local());
+            Ok(ready_folders) => {
+                let moved =
+                    File::Notebook.move_from(ready_folders.roaming(), ready_folders.local());
                 let (notebook, notebook_warning) = match moved {
-                    Ok(()) => open_file(File::Notebook, folders.local()),
+                    Ok(()) => open_file(File::Notebook, ready_folders.local()),
                     Err(problem) => (Err(problem.into()), None),
                 };
-                let (history, history_warning) = open_file(File::History, folders.local());
+                let (history, history_warning) = open_file(File::History, ready_folders.local());
                 (
                     notebook,
                     history,
@@ -143,27 +144,6 @@ impl Storage {
     }
 }
 
-fn opened(file: &Result<Database, Problem>) -> Result<&Database, Problem> {
-    file.as_ref().map_err(Clone::clone)
-}
-
-pub(super) fn open_file(file: File, folder: &Path) -> (Result<Database, Problem>, Option<Problem>) {
-    match file.open(folder) {
-        Ok(database) => (Ok(database), None),
-        Err(Unopened::Database(error)) if error.is_corrupt() => match file.set_aside(folder) {
-            Ok(kept_as) => {
-                let warning = Problem::Corrupt {
-                    file: file.name().to_owned(),
-                    kept_as,
-                };
-                (file.open(folder).map_err(Problem::from), Some(warning))
-            }
-            Err(problem) => (Err(problem.into()), None),
-        },
-        Err(problem) => (Err(problem.into()), None),
-    }
-}
-
 #[derive(Debug)]
 pub struct StorageService {
     stored: Publisher<Stored>,
@@ -177,9 +157,9 @@ impl StorageService {
         let loaded = storage.load();
         let history = storage.history_problem();
         let warnings = mem::take(&mut storage.warnings);
-        stored.update(|stored| {
-            stored.history_problem = history;
-            stored.warnings = warnings;
+        stored.update(|current_stored| {
+            current_stored.history_problem = history;
+            current_stored.warnings = warnings;
             match loaded {
                 Ok(Loaded {
                     notes,
@@ -188,13 +168,13 @@ impl StorageService {
                     settings,
                     skipped,
                 }) => {
-                    stored.notes = notes;
-                    stored.lists = lists;
-                    stored.rules = rules;
-                    stored.settings = settings;
-                    stored.skipped = skipped;
+                    current_stored.notes = notes;
+                    current_stored.lists = lists;
+                    current_stored.rules = rules;
+                    current_stored.settings = settings;
+                    current_stored.skipped = skipped;
                 }
-                Err(problem) => stored.notebook_problem = Some(problem),
+                Err(problem) => current_stored.notebook_problem = Some(problem),
             }
         });
         Self { stored, storage }
@@ -293,7 +273,8 @@ impl Service for StorageService {
                     .map(|rule| Changed::one(Change::ChangedRule(rule)))
             })),
             Command::RemoveRule(id, reply) => reply.send(self.write(|database| {
-                notebook::remove_rule(database, id).map(|id| Changed::one(Change::RemovedRule(id)))
+                notebook::remove_rule(database, id)
+                    .map(|removed_id| Changed::one(Change::RemovedRule(removed_id)))
             })),
             Command::Everyone(reply) => {
                 let found = self.storage.everyone(now);
@@ -334,5 +315,26 @@ impl Service for StorageService {
 
     fn end(&mut self, now: Moment) {
         self.finish(now);
+    }
+}
+
+fn opened(file: &Result<Database, Problem>) -> Result<&Database, Problem> {
+    file.as_ref().map_err(Clone::clone)
+}
+
+pub(super) fn open_file(file: File, folder: &Path) -> (Result<Database, Problem>, Option<Problem>) {
+    match file.open(folder) {
+        Ok(database) => (Ok(database), None),
+        Err(Unopened::Database(error)) if error.is_corrupt() => match file.set_aside(folder) {
+            Ok(kept_as) => {
+                let warning = Problem::Corrupt {
+                    file: file.name().to_owned(),
+                    kept_as,
+                };
+                (file.open(folder).map_err(Problem::from), Some(warning))
+            }
+            Err(problem) => (Err(problem.into()), None),
+        },
+        Err(problem) => (Err(problem.into()), None),
     }
 }

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -11,10 +14,6 @@ const SURROGATE_PAYLOAD_BITS: u32 = 10;
 const ESCAPE_HEX_DIGITS: usize = 4;
 const EVERY_BYTE: u64 = u64::from_le_bytes([1; size_of::<u64>()]);
 const EVERY_TOP_BIT: u64 = EVERY_BYTE << (u8::BITS - 1);
-
-fn zero_bytes(word: u64) -> u64 {
-    word.wrapping_sub(EVERY_BYTE) & !word & EVERY_TOP_BIT
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Step<'text> {
@@ -51,38 +50,6 @@ pub(crate) enum Part<'name> {
     Any,
 }
 
-pub(crate) fn texts_at<'text>(
-    text: &'text str,
-    deepest: usize,
-    patterns: &[&[Part<'_>]],
-) -> Result<Vec<Cow<'text, str>>, JsonError> {
-    let mut found = Vec::new();
-    visit(text, deepest, &mut |path, scalar| {
-        if let Scalar::Text(scalar_text) = scalar
-            && patterns.iter().any(|pattern| is_matching(pattern, path))
-        {
-            found.push(scalar_text);
-        }
-    })?;
-    Ok(found)
-}
-
-fn is_matching(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
-    pattern.len() == path.len() && is_leading_to(pattern, path)
-}
-
-fn is_leading_to(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
-    path.len() <= pattern.len()
-        && pattern
-            .iter()
-            .zip(path)
-            .all(|(part, step)| match (part, step) {
-                (Part::Key(name), Step::Key(key)) => name == key,
-                (Part::Each, Step::Index(_)) | (Part::Any, Step::Key(_)) => true,
-                _ => false,
-            })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Frame {
     Object,
@@ -103,56 +70,6 @@ struct Reader<'text, 'patterns> {
     frames: Vec<Frame>,
     path: Vec<Step<'text>>,
     patterns: Option<&'patterns [&'patterns [Part<'patterns>]]>,
-}
-
-pub(crate) fn visit<'text>(
-    text: &'text str,
-    deepest: usize,
-    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
-) -> Result<(), JsonError> {
-    walk(text, deepest, &mut |path, event| {
-        if let JsonEvent::Scalar(scalar) = event {
-            visitor(path, scalar);
-        }
-    })
-}
-
-pub(crate) fn visit_along<'text>(
-    text: &'text str,
-    deepest: usize,
-    patterns: &[&[Part<'_>]],
-    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
-) -> Result<(), JsonError> {
-    read(text, deepest, Some(patterns), &mut |path, event| {
-        if let JsonEvent::Scalar(scalar) = event {
-            visitor(path, scalar);
-        }
-    })
-}
-
-pub(crate) fn walk<'text>(
-    text: &'text str,
-    deepest: usize,
-    visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
-) -> Result<(), JsonError> {
-    read(text, deepest, None, visitor)
-}
-
-fn read<'text>(
-    text: &'text str,
-    deepest: usize,
-    patterns: Option<&[&[Part<'_>]]>,
-    visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
-) -> Result<(), JsonError> {
-    let mut reader = Reader {
-        text,
-        offset: 0,
-        deepest,
-        frames: Vec::new(),
-        path: Vec::new(),
-        patterns,
-    };
-    reader.document(visitor)
 }
 
 impl<'text> Reader<'text, '_> {
@@ -190,7 +107,7 @@ impl<'text> Reader<'text, '_> {
                     if is_object {
                         match self.peek() {
                             Some(b',') => {
-                                self.offset += 1;
+                                self.advance(1);
                                 self.path.pop();
                                 self.key()?;
                                 Expect::Value
@@ -204,7 +121,7 @@ impl<'text> Reader<'text, '_> {
                     } else {
                         match self.peek() {
                             Some(b',') => {
-                                self.offset += 1;
+                                self.advance(1);
                                 self.next_index();
                                 Expect::Value
                             }
@@ -243,14 +160,14 @@ impl<'text> Reader<'text, '_> {
         match self.peek() {
             Some(b'{') => {
                 self.enter()?;
-                self.offset += 1;
+                self.advance(1);
                 self.frames.push(Frame::Object);
                 self.emit(visitor, JsonEvent::Object);
                 Ok(Expect::KeyOrEnd)
             }
             Some(b'[') => {
                 self.enter()?;
-                self.offset += 1;
+                self.advance(1);
                 self.frames.push(Frame::Array);
                 self.emit(visitor, JsonEvent::List);
                 self.skip_space();
@@ -303,11 +220,11 @@ impl<'text> Reader<'text, '_> {
             match self.peek() {
                 Some(b'{') => {
                     self.enter()?;
-                    self.offset += 1;
+                    self.advance(1);
                     self.frames.push(Frame::Object);
                     self.skip_space();
                     if self.peek() == Some(b'}') {
-                        self.offset += 1;
+                        self.advance(1);
                         self.frames.pop();
                     } else {
                         self.pass_over_key()?;
@@ -316,11 +233,11 @@ impl<'text> Reader<'text, '_> {
                 }
                 Some(b'[') => {
                     self.enter()?;
-                    self.offset += 1;
+                    self.advance(1);
                     self.frames.push(Frame::Array);
                     self.skip_space();
                     if self.peek() == Some(b']') {
-                        self.offset += 1;
+                        self.advance(1);
                         self.frames.pop();
                     } else {
                         continue;
@@ -342,16 +259,16 @@ impl<'text> Reader<'text, '_> {
                 self.skip_space();
                 match (self.frames.last(), self.peek()) {
                     (Some(Frame::Object), Some(b',')) => {
-                        self.offset += 1;
+                        self.advance(1);
                         self.pass_over_key()?;
                         break;
                     }
                     (Some(Frame::Array), Some(b',')) => {
-                        self.offset += 1;
+                        self.advance(1);
                         break;
                     }
                     (Some(Frame::Object), Some(b'}')) | (Some(Frame::Array), Some(b']')) => {
-                        self.offset += 1;
+                        self.advance(1);
                         self.frames.pop();
                     }
                     _ => return Err(self.error()),
@@ -370,21 +287,21 @@ impl<'text> Reader<'text, '_> {
         if self.peek() != Some(b':') {
             return Err(self.error());
         }
-        self.offset += 1;
+        self.advance(1);
         Ok(())
     }
 
     fn pass_over_string(&mut self) -> Result<(), JsonError> {
-        self.offset += 1;
+        self.advance(1);
         loop {
             self.plain();
             match self.peek() {
                 Some(b'"') => {
-                    self.offset += 1;
+                    self.advance(1);
                     return Ok(());
                 }
                 Some(b'\\') => {
-                    self.offset += 1;
+                    self.advance(1);
                     self.escape()?;
                 }
                 _ => return Err(self.error()),
@@ -400,27 +317,28 @@ impl<'text> Reader<'text, '_> {
                 | zero_bytes(word ^ (EVERY_BYTE * u64::from(b'\\')))
                 | word.wrapping_sub(EVERY_BYTE * u64::from(b' ')) & !word & EVERY_TOP_BIT;
             if ends != 0 {
-                self.offset += usize::try_from(ends.trailing_zeros() / u8::BITS).unwrap_or(0);
+                self.advance(usize::try_from(ends.trailing_zeros() / u8::BITS).unwrap_or(0));
                 return;
             }
-            self.offset += bytes.len();
+            self.advance(bytes.len());
             rest = after;
         }
-        self.offset += rest
-            .iter()
-            .position(|byte| matches!(byte, b'"' | b'\\' | ..b' '))
-            .unwrap_or(rest.len());
+        self.advance(
+            rest.iter()
+                .position(|byte| matches!(byte, b'"' | b'\\' | ..b' '))
+                .unwrap_or(rest.len()),
+        );
     }
 
     fn close(&mut self, visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>)) {
-        self.offset += 1;
+        self.advance(1);
         self.path.pop();
         self.frames.pop();
         self.emit(visitor, JsonEvent::End);
     }
 
     fn close_empty(&mut self, visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>)) {
-        self.offset += 1;
+        self.advance(1);
         self.frames.pop();
         self.emit(visitor, JsonEvent::End);
     }
@@ -441,7 +359,7 @@ impl<'text> Reader<'text, '_> {
         if self.peek() != Some(b':') {
             return Err(self.error());
         }
-        self.offset += 1;
+        self.advance(1);
         self.path.push(Step::Key(key));
         Ok(())
     }
@@ -466,7 +384,7 @@ impl<'text> Reader<'text, '_> {
     }
 
     fn word(&mut self, word: &str) -> Result<(), JsonError> {
-        let end = self.offset + word.len();
+        let end = self.offset.saturating_add(word.len());
         if self.text.get(self.offset..end) != Some(word) {
             return Err(self.error());
         }
@@ -497,13 +415,13 @@ impl<'text> Reader<'text, '_> {
     fn digits(&mut self) -> usize {
         let start = self.offset;
         while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.offset += 1;
+            self.advance(1);
         }
-        self.offset - start
+        self.offset.saturating_sub(start)
     }
 
     fn string(&mut self) -> Result<Cow<'text, str>, JsonError> {
-        self.offset += 1;
+        self.advance(1);
         let start = self.offset;
         self.plain();
         match self.peek() {
@@ -512,7 +430,7 @@ impl<'text> Reader<'text, '_> {
                     .text
                     .get(start..self.offset)
                     .ok_or_else(|| self.error())?;
-                self.offset += 1;
+                self.advance(1);
                 Ok(Cow::Borrowed(text))
             }
             Some(b'\\') => {
@@ -532,11 +450,11 @@ impl<'text> Reader<'text, '_> {
         loop {
             match self.peek() {
                 Some(b'"') => {
-                    self.offset += 1;
+                    self.advance(1);
                     return Ok(());
                 }
                 Some(b'\\') => {
-                    self.offset += 1;
+                    self.advance(1);
                     let character = self.escape()?;
                     text.push(character);
                 }
@@ -546,7 +464,7 @@ impl<'text> Reader<'text, '_> {
                         .get(self.offset..)
                         .and_then(|rest| rest.chars().next())
                         .ok_or_else(|| self.error())?;
-                    self.offset += character.len_utf8();
+                    self.advance(character.len_utf8());
                     text.push(character);
                 }
                 _ => return Err(self.error()),
@@ -563,7 +481,7 @@ impl<'text> Reader<'text, '_> {
 
     fn escaped_character(&mut self) -> Option<char> {
         let byte = self.peek()?;
-        self.offset += 1;
+        self.advance(1);
         match byte {
             b'"' => Some('"'),
             b'\\' => Some('\\'),
@@ -584,8 +502,10 @@ impl<'text> Reader<'text, '_> {
                         return None;
                     }
                     SUPPLEMENTARY_CODE_POINT_BASE
-                        + ((first - HIGH_SURROGATES.start) << SURROGATE_PAYLOAD_BITS)
-                        + (second - LOW_SURROGATES.start)
+                        .saturating_add(
+                            first.saturating_sub(HIGH_SURROGATES.start) << SURROGATE_PAYLOAD_BITS,
+                        )
+                        .saturating_add(second.saturating_sub(LOW_SURROGATES.start))
                 } else {
                     first
                 };
@@ -598,18 +518,22 @@ impl<'text> Reader<'text, '_> {
     fn hexadecimal(&mut self) -> Option<u32> {
         let digits = self
             .text
-            .get(self.offset..self.offset + ESCAPE_HEX_DIGITS)
+            .get(self.offset..self.offset.saturating_add(ESCAPE_HEX_DIGITS))
             .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
-        self.offset += ESCAPE_HEX_DIGITS;
+        self.advance(ESCAPE_HEX_DIGITS);
         u32::from_str_radix(digits, HEXADECIMAL_RADIX).ok()
     }
 
     fn has_eaten(&mut self, byte: u8) -> bool {
         let is_next = self.peek() == Some(byte);
         if is_next {
-            self.offset += 1;
+            self.advance(1);
         }
         is_next
+    }
+
+    fn advance(&mut self, count: usize) {
+        self.offset = self.offset.saturating_add(count);
     }
 
     fn peek(&self) -> Option<u8> {
@@ -618,7 +542,7 @@ impl<'text> Reader<'text, '_> {
 
     fn skip_space(&mut self) {
         while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.offset += 1;
+            self.advance(1);
         }
     }
 
@@ -629,5 +553,88 @@ impl<'text> Reader<'text, '_> {
     }
 }
 
-#[cfg(test)]
-mod tests;
+fn zero_bytes(word: u64) -> u64 {
+    word.wrapping_sub(EVERY_BYTE) & !word & EVERY_TOP_BIT
+}
+
+pub(crate) fn texts_at<'text>(
+    text: &'text str,
+    deepest: usize,
+    patterns: &[&[Part<'_>]],
+) -> Result<Vec<Cow<'text, str>>, JsonError> {
+    let mut found = Vec::new();
+    visit(text, deepest, &mut |path, scalar| {
+        if let Scalar::Text(scalar_text) = scalar
+            && patterns.iter().any(|pattern| is_matching(pattern, path))
+        {
+            found.push(scalar_text);
+        }
+    })?;
+    Ok(found)
+}
+
+fn is_matching(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
+    pattern.len() == path.len() && is_leading_to(pattern, path)
+}
+
+fn is_leading_to(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
+    path.len() <= pattern.len()
+        && pattern
+            .iter()
+            .zip(path)
+            .all(|(part, step)| match (part, step) {
+                (Part::Key(name), Step::Key(key)) => name == key,
+                (Part::Each, Step::Index(_)) | (Part::Any, Step::Key(_)) => true,
+                _ => false,
+            })
+}
+
+pub(crate) fn visit<'text>(
+    text: &'text str,
+    deepest: usize,
+    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
+) -> Result<(), JsonError> {
+    walk(text, deepest, &mut |path, event| {
+        if let JsonEvent::Scalar(scalar) = event {
+            visitor(path, scalar);
+        }
+    })
+}
+
+pub(crate) fn visit_along<'text>(
+    text: &'text str,
+    deepest: usize,
+    patterns: &[&[Part<'_>]],
+    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
+) -> Result<(), JsonError> {
+    read(text, deepest, Some(patterns), &mut |path, event| {
+        if let JsonEvent::Scalar(scalar) = event {
+            visitor(path, scalar);
+        }
+    })
+}
+
+pub(crate) fn walk<'text>(
+    text: &'text str,
+    deepest: usize,
+    visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
+) -> Result<(), JsonError> {
+    read(text, deepest, None, visitor)
+}
+
+fn read<'text>(
+    text: &'text str,
+    deepest: usize,
+    patterns: Option<&[&[Part<'_>]]>,
+    visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
+) -> Result<(), JsonError> {
+    let mut reader = Reader {
+        text,
+        offset: 0,
+        deepest,
+        frames: Vec::new(),
+        path: Vec::new(),
+        patterns,
+    };
+    reader.document(visitor)
+}

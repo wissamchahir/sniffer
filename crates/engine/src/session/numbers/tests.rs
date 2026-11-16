@@ -39,7 +39,7 @@ pub(crate) fn report_with(number: &str, line: Option<&str>) -> String {
             is_inside &= !text.starts_with('#');
             is_inside |= text.trim_end() == HEADING;
             if is_inside && text.starts_with(&prefix) {
-                line.map(|line| format!("{prefix}{line}"))
+                line.map(|present_line| format!("{prefix}{present_line}"))
             } else {
                 Some(text.to_owned())
             }
@@ -107,7 +107,7 @@ fn reads_every_number_with_how_it_was_measured() {
     assert_eq!(
         ratio
             .relaying_above()
-            .map(|ratio| ratio.amount().millionths()),
+            .map(|present_ratio| present_ratio.amount().millionths()),
         Some(3_500_000)
     );
 }

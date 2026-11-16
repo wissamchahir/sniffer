@@ -1,3 +1,9 @@
+mod kind;
+mod proposal;
+
+#[cfg(test)]
+mod tests;
+
 use std::net::IpAddr;
 
 use crate::VariantArray;
@@ -6,9 +12,6 @@ use crate::lists::ip_types::{Classification, CompanyNetwork, IpType};
 use crate::lists::{AS_PREFIX, Observed};
 use crate::location::{AsNumber, Country, Locations};
 use crate::storage::Problem;
-
-mod kind;
-mod proposal;
 
 pub use kind::RuleKind;
 pub(crate) use proposal::approve;
@@ -97,7 +100,7 @@ impl Target {
             ),
             Self::Country(country) => peer.country.as_ref() == Some(&country.code),
             Self::Port { port, protocol } => {
-                protocol.is_none_or(|protocol| protocol == Protocol::SEEN)
+                protocol.is_none_or(|present_protocol| present_protocol == Protocol::SEEN)
                     && peer.ports.contains(port)
             }
         }
@@ -126,7 +129,7 @@ impl Target {
             Self::Type(ip_type) => ip_type.key().to_owned(),
             Self::Country(country) => country.code.clone(),
             Self::Port { port, protocol } => match protocol {
-                Some(protocol) => format!("{port}/{}", protocol.name()),
+                Some(present_protocol) => format!("{port}/{}", present_protocol.name()),
                 None => port.to_string(),
             },
         }
@@ -249,12 +252,12 @@ impl RuleBook {
 
     #[must_use]
     pub fn sort(&self, peers: impl IntoIterator<Item = Observed>) -> SortedPeers<'_> {
-        let peers = peers.into_iter();
+        let peer_iterator = peers.into_iter();
         let mut sorted = SortedPeers {
-            shown: Vec::with_capacity(peers.size_hint().0),
+            shown: Vec::with_capacity(peer_iterator.size_hint().0),
             hidden: Vec::new(),
         };
-        for peer in peers {
+        for peer in peer_iterator {
             match self
                 .rules
                 .iter()
@@ -275,6 +278,3 @@ fn has_company_name(organization: &str, company: &str) -> bool {
 fn fold_case(text: &str) -> String {
     text.to_lowercase()
 }
-
-#[cfg(test)]
-mod tests;

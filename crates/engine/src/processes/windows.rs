@@ -13,6 +13,14 @@ use crate::message::Message;
 
 use super::{Endpoint, Process, ProcessName, Reading};
 
+struct Snapshot(HANDLE);
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        let _ignored = unsafe { CloseHandle(self.0) };
+    }
+}
+
 pub fn read() -> Result<Reading, Message> {
     let processes = processes()?;
     let mut endpoints = rows(
@@ -72,22 +80,14 @@ where
     let count = table
         .first_chunk::<{ size_of::<u32>() }>()
         .map_or(0, |count| u32::from_ne_bytes(*count));
-    let count = usize::try_from(count).unwrap_or(usize::MAX);
+    let usize_count = usize::try_from(count).unwrap_or(usize::MAX);
     table
         .get(first..)
         .unwrap_or_default()
         .chunks_exact(size_of::<Row>())
-        .take(count)
+        .take(usize_count)
         .map(|bytes| endpoint(unsafe { bytes.as_ptr().cast::<Row>().read_unaligned() }))
         .collect()
-}
-
-struct Snapshot(HANDLE);
-
-impl Drop for Snapshot {
-    fn drop(&mut self) {
-        let _ignored = unsafe { CloseHandle(self.0) };
-    }
 }
 
 fn processes() -> Result<Vec<Process>, Message> {
@@ -113,10 +113,10 @@ fn processes() -> Result<Vec<Process>, Message> {
             .get(..length)
             .map(String::from_utf16_lossy)
             .and_then(|name| ProcessName::new(&name));
-        if let Some(name) = name {
+        if let Some(process_name) = name {
             processes.push(Process {
                 id: entry.th32ProcessID,
-                name,
+                name: process_name,
             });
         }
         found = unsafe { Process32NextW(snapshot.0, &raw mut entry) };

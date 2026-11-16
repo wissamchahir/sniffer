@@ -26,6 +26,22 @@ pub(super) enum Typed {
     Note(String),
 }
 
+pub(crate) struct Recorded<'recording> {
+    pub(crate) path: &'recording str,
+    pub(crate) recording: &'recording Recording,
+}
+
+#[derive(Default)]
+pub(crate) struct Frames<'save> {
+    pub(crate) format: Format,
+    pub(crate) save: Option<&'save mut Save>,
+}
+
+struct Shown {
+    revision: Revision,
+    at: Instant,
+}
+
 pub(super) fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
     let (sender, lines) = mpsc::channel();
     thread::spawn(move || {
@@ -41,17 +57,6 @@ pub(super) fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
     lines
 }
 
-pub(crate) struct Recorded<'recording> {
-    pub(crate) path: &'recording str,
-    pub(crate) recording: &'recording Recording,
-}
-
-#[derive(Default)]
-pub(crate) struct Frames<'save> {
-    pub(crate) format: Format,
-    pub(crate) save: Option<&'save mut Save>,
-}
-
 pub(super) fn show(
     sniffer: &Sniffer,
     watcher: &mut Watcher,
@@ -62,7 +67,10 @@ pub(super) fn show(
     frames: &Frames<'_>,
 ) -> Result<Revision, CommandFailure> {
     waiting::ready(sniffer, host, &[Need::Settled(None)])?;
-    let view = watcher.look(sniffer, recorded.map(|recorded| recorded.recording));
+    let view = watcher.look(
+        sniffer,
+        recorded.map(|present_recorded| present_recorded.recording),
+    );
     if let Some(failure) = view
         .recording
         .as_ref()
@@ -93,8 +101,8 @@ fn text_frame(
 ) -> String {
     let recording = recorded
         .zip(view.recording.as_ref())
-        .map_or_else(String::new, |(recorded, recording)| {
-            wording::recording_to(recorded.path, recording)
+        .map_or_else(String::new, |(present_recorded, recording)| {
+            wording::recording_to(present_recorded.path, recording)
         });
     let rendered = sightings::render(
         &view.capture,
@@ -188,7 +196,7 @@ pub(crate) fn follow(
     let mut has_ended = sniffer.capture().has_ended();
     let typed = host.typed.lock().recovered().take().map(typed_lines);
     let deadline = duration
-        .map(|duration| deadline_at(sniffer.now().instant, duration))
+        .map(|present_duration| deadline_at(sniffer.now().instant, present_duration))
         .transpose()?;
     let mut watcher = Watcher::default();
     let mut frame = |shown: Option<&Shown>| {
@@ -198,7 +206,7 @@ pub(crate) fn follow(
             output,
             host,
             recorded,
-            shown.map(|shown| shown.revision),
+            shown.map(|present_shown| present_shown.revision),
             frames,
         )
     };
@@ -215,11 +223,11 @@ pub(crate) fn follow(
         if has_ended {
             break Err(CommandFailure::Reported);
         }
-        if let Some(typed) = &typed {
-            obey(sniffer, typed, recorded);
+        if let Some(present_typed) = &typed {
+            obey(sniffer, present_typed, recorded);
         }
-        let until_deadline = deadline.map_or(Duration::MAX, |deadline| {
-            deadline.saturating_duration_since(sniffer.now().instant)
+        let until_deadline = deadline.map_or(Duration::MAX, |present_deadline| {
+            present_deadline.saturating_duration_since(sniffer.now().instant)
         });
         if until_deadline.is_zero() {
             has_ended = sniffer.capture().has_ended();
@@ -241,11 +249,6 @@ pub(crate) fn follow(
     }
 }
 
-struct Shown {
-    revision: Revision,
-    at: Instant,
-}
-
 fn obey(sniffer: &Sniffer, typed: &Receiver<Typed>, recorded: Option<&Recorded<'_>>) {
     for command in typed.try_iter() {
         match command {
@@ -256,8 +259,8 @@ fn obey(sniffer: &Sniffer, typed: &Receiver<Typed>, recorded: Option<&Recorded<'
                 drop(sniffer.resume());
             }
             Typed::Note(text) => {
-                if let Some(recorded) = recorded {
-                    let _ignored = recorded.recording.note(&text);
+                if let Some(present_recorded) = recorded {
+                    let _ignored = present_recorded.recording.note(&text);
                 }
             }
         }
@@ -265,7 +268,7 @@ fn obey(sniffer: &Sniffer, typed: &Receiver<Typed>, recorded: Option<&Recorded<'
 }
 
 fn until_frame(shown: Option<&Shown>, now: Instant) -> Duration {
-    shown.map_or(Duration::ZERO, |shown| {
-        STATISTICS_INTERVAL.saturating_sub(now.saturating_duration_since(shown.at))
+    shown.map_or(Duration::ZERO, |present_shown| {
+        STATISTICS_INTERVAL.saturating_sub(now.saturating_duration_since(present_shown.at))
     })
 }

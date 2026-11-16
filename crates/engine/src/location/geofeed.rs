@@ -19,10 +19,10 @@ impl Stated {
         let is_country = code.len() == COUNTRY_LETTERS
             && code.bytes().all(|letter| letter.is_ascii_uppercase())
             && code != NO_COUNTRY;
-        let city = city.trim();
+        let trimmed_city = city.trim();
         is_country.then(|| Self {
             country: Country { code },
-            city: (!city.is_empty()).then(|| city.to_owned()),
+            city: (!trimmed_city.is_empty()).then(|| trimmed_city.to_owned()),
         })
     }
 }
@@ -56,7 +56,7 @@ impl Geofeed {
         for (block, stated) in rows {
             let place = *known.entry(stated.clone()).or_insert_with(|| {
                 places.push(stated);
-                places.len() - 1
+                places.len().saturating_sub(1)
             });
             keyed.push(Keyed {
                 is_ipv4: block.is_ipv4(),

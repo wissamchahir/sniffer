@@ -1,3 +1,6 @@
+#[cfg(test)]
+pub(crate) mod tests;
+
 use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::time::Duration;
@@ -13,6 +16,13 @@ const NIBBLE_MASK: u8 = (1 << BITS_PER_HEXADECIMAL_DIGIT) - 1;
     reason = "a const cannot call From, and this widening never truncates"
 )]
 pub(super) const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
+
+#[cfg(feature = "fuzzing")]
+const FUZZ_ITEM_LIMIT: usize = 32;
+#[cfg(feature = "fuzzing")]
+const FUZZ_PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 137, 23));
+#[cfg(feature = "fuzzing")]
+const FUZZ_WORD_BYTES: usize = size_of::<u32>();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResolvedHostname {
@@ -171,8 +181,8 @@ impl Resolution {
                         lifetime: shortest,
                     };
                 }
-                let fallback = answer_fallback(fallback, name, shortest);
-                continue_names(peer, lifetime, remaining, fallback)
+                let answered_fallback = answer_fallback(fallback, name, shortest);
+                continue_names(peer, lifetime, remaining, answered_fallback)
             }
             (
                 Self::Address {
@@ -185,8 +195,8 @@ impl Resolution {
                 DnsReply::Missing { lifetime: forward },
             ) => {
                 let shortest = lifetime.min(forward);
-                let fallback = answer_fallback(fallback, name, shortest);
-                continue_names(peer, lifetime, remaining, fallback)
+                let answered_fallback = answer_fallback(fallback, name, shortest);
+                continue_names(peer, lifetime, remaining, answered_fallback)
             }
             (
                 Self::Address {
@@ -198,8 +208,8 @@ impl Resolution {
                 },
                 DnsReply::Failed(reason),
             ) => {
-                let fallback = failed_fallback(fallback, reason);
-                continue_names(peer, lifetime, remaining, fallback)
+                let reasoned_fallback = failed_fallback(fallback, reason);
+                continue_names(peer, lifetime, remaining, reasoned_fallback)
             }
             (Self::Pointer { peer }, DnsReply::Addresses { .. })
             | (Self::Address { peer, .. }, DnsReply::Names { .. }) => LookupProgress::Failed {
@@ -208,86 +218,6 @@ impl Resolution {
             },
         }
     }
-}
-
-fn start_names(peer: IpAddr, lifetime: Duration, names: &[String]) -> LookupProgress {
-    let mut remaining = valid_names(names);
-    if let Some(name) = remaining.pop_front() {
-        LookupProgress::Ask {
-            question: Question::Address {
-                name: name.clone(),
-                family: Family::of(peer),
-            },
-            resolution: Resolution::Address {
-                peer,
-                name,
-                lifetime,
-                remaining,
-                fallback: None,
-            },
-        }
-    } else {
-        LookupProgress::Done {
-            peer,
-            hostname: None,
-            lifetime,
-        }
-    }
-}
-
-fn answer_fallback(fallback: Option<Fallback>, name: String, lifetime: Duration) -> Fallback {
-    match fallback {
-        Some(fallback @ Fallback::Unverified { .. }) => fallback,
-        Some(Fallback::Failed(_)) | None => Fallback::Unverified { name, lifetime },
-    }
-}
-
-fn failed_fallback(fallback: Option<Fallback>, reason: HostnameFailure) -> Fallback {
-    fallback.unwrap_or(Fallback::Failed(reason))
-}
-
-fn continue_names(
-    peer: IpAddr,
-    lifetime: Duration,
-    mut remaining: VecDeque<String>,
-    fallback: Fallback,
-) -> LookupProgress {
-    if let Some(name) = remaining.pop_front() {
-        return LookupProgress::Ask {
-            question: Question::Address {
-                name: name.clone(),
-                family: Family::of(peer),
-            },
-            resolution: Resolution::Address {
-                peer,
-                name,
-                lifetime,
-                remaining,
-                fallback: Some(fallback),
-            },
-        };
-    }
-    match fallback {
-        Fallback::Unverified {
-            name,
-            lifetime: fallback_lifetime,
-        } => LookupProgress::Done {
-            peer,
-            hostname: Some(ResolvedHostname::Unverified(name)),
-            lifetime: fallback_lifetime,
-        },
-        Fallback::Failed(reason) => LookupProgress::Failed { peer, reason },
-    }
-}
-
-fn valid_names(names: &[String]) -> VecDeque<String> {
-    let mut names: Vec<String> = names
-        .iter()
-        .filter_map(|name| hostname_text(name))
-        .collect();
-    names.sort();
-    names.dedup();
-    names.into()
 }
 
 #[cfg(any(windows, test))]
@@ -358,6 +288,86 @@ pub(crate) enum Status {
     Failed(i32),
 }
 
+fn start_names(peer: IpAddr, lifetime: Duration, names: &[String]) -> LookupProgress {
+    let mut remaining = valid_names(names);
+    if let Some(name) = remaining.pop_front() {
+        LookupProgress::Ask {
+            question: Question::Address {
+                name: name.clone(),
+                family: Family::of(peer),
+            },
+            resolution: Resolution::Address {
+                peer,
+                name,
+                lifetime,
+                remaining,
+                fallback: None,
+            },
+        }
+    } else {
+        LookupProgress::Done {
+            peer,
+            hostname: None,
+            lifetime,
+        }
+    }
+}
+
+fn answer_fallback(fallback: Option<Fallback>, name: String, lifetime: Duration) -> Fallback {
+    match fallback {
+        Some(unverified_fallback @ Fallback::Unverified { .. }) => unverified_fallback,
+        Some(Fallback::Failed(_)) | None => Fallback::Unverified { name, lifetime },
+    }
+}
+
+fn failed_fallback(fallback: Option<Fallback>, reason: HostnameFailure) -> Fallback {
+    fallback.unwrap_or(Fallback::Failed(reason))
+}
+
+fn continue_names(
+    peer: IpAddr,
+    lifetime: Duration,
+    mut remaining: VecDeque<String>,
+    fallback: Fallback,
+) -> LookupProgress {
+    if let Some(name) = remaining.pop_front() {
+        return LookupProgress::Ask {
+            question: Question::Address {
+                name: name.clone(),
+                family: Family::of(peer),
+            },
+            resolution: Resolution::Address {
+                peer,
+                name,
+                lifetime,
+                remaining,
+                fallback: Some(fallback),
+            },
+        };
+    }
+    match fallback {
+        Fallback::Unverified {
+            name,
+            lifetime: fallback_lifetime,
+        } => LookupProgress::Done {
+            peer,
+            hostname: Some(ResolvedHostname::Unverified(name)),
+            lifetime: fallback_lifetime,
+        },
+        Fallback::Failed(reason) => LookupProgress::Failed { peer, reason },
+    }
+}
+
+fn valid_names(names: &[String]) -> VecDeque<String> {
+    let mut hostname_texts: Vec<String> = names
+        .iter()
+        .filter_map(|name| hostname_text(name))
+        .collect();
+    hostname_texts.sort();
+    hostname_texts.dedup();
+    hostname_texts.into()
+}
+
 #[cfg(any(windows, test))]
 pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) -> DnsReply {
     match status {
@@ -412,13 +422,6 @@ fn kept_lifetime(found: Option<Duration>) -> Duration {
 }
 
 #[cfg(feature = "fuzzing")]
-const FUZZ_ITEM_LIMIT: usize = 32;
-#[cfg(feature = "fuzzing")]
-const FUZZ_PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 137, 23));
-#[cfg(feature = "fuzzing")]
-const FUZZ_WORD_BYTES: usize = size_of::<u32>();
-
-#[cfg(feature = "fuzzing")]
 #[must_use]
 pub(crate) fn reads_answer(bytes: &[u8]) -> usize {
     let lifetime = bytes
@@ -461,9 +464,9 @@ pub(crate) fn reads_answer(bytes: &[u8]) -> usize {
 }
 
 fn hostname_text(name: &str) -> Option<String> {
-    let name = name.strip_suffix('.').unwrap_or(name);
-    let is_hostname = name.len() <= LONGEST_NAME && name.split('.').all(is_label);
-    is_hostname.then(|| name.to_ascii_lowercase())
+    let unrooted_name = name.strip_suffix('.').unwrap_or(name);
+    let is_hostname = unrooted_name.len() <= LONGEST_NAME && unrooted_name.split('.').all(is_label);
+    is_hostname.then(|| unrooted_name.to_ascii_lowercase())
 }
 
 fn is_label(label: &str) -> bool {
@@ -480,6 +483,3 @@ fn is_label(label: &str) -> bool {
             .next_back()
             .is_some_and(|byte| byte.is_ascii_alphanumeric())
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

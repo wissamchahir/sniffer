@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
@@ -16,21 +19,6 @@ use crate::source::Source;
 use crate::storage::StoredJoin;
 use crate::text;
 use crate::{StaticText, time};
-
-struct Column {
-    name: StaticText<'static>,
-    cell: fn(&Sighting, SystemTime) -> Cell,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Cell {
-    Unknown,
-    Number(u64),
-    Seconds(Duration),
-    Text(String),
-    Time(SystemTime),
-    Flag(bool),
-}
 
 const SESSION_FIRST_SEEN: &str = "session_first_seen";
 const SESSION_LAST_SEEN: &str = "session_last_seen";
@@ -269,23 +257,6 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
 ];
 
-type Named = (StaticText<'static>, Cell);
-
-struct DirectionNames {
-    bytes: StaticText<'static>,
-    packets: StaticText<'static>,
-    smallest_packet: StaticText<'static>,
-    largest_packet: StaticText<'static>,
-    rate_packets: StaticText<'static>,
-    rate_bytes: StaticText<'static>,
-    packets_peak: StaticText<'static>,
-    packets_peak_bytes: StaticText<'static>,
-    packets_peak_at: StaticText<'static>,
-    bytes_peak_packets: StaticText<'static>,
-    bytes_peak: StaticText<'static>,
-    bytes_peak_at: StaticText<'static>,
-}
-
 const SENT: DirectionNames = DirectionNames {
     bytes: "sent_bytes",
     packets: "sent_packets",
@@ -316,14 +287,6 @@ const RECEIVED: DirectionNames = DirectionNames {
     bytes_peak_at: "received_bytes_peak_at",
 };
 
-struct PortNames {
-    first: StaticText<'static>,
-    last: StaticText<'static>,
-    between: StaticText<'static>,
-    has_more: StaticText<'static>,
-    changes: StaticText<'static>,
-}
-
 const REMOTE_PORTS: PortNames = PortNames {
     first: "remote_ports_first",
     last: "remote_ports_last",
@@ -339,6 +302,46 @@ const LOCAL_PORTS: PortNames = PortNames {
     has_more: "local_ports_has_more",
     changes: "local_ports_changes",
 };
+
+struct Column {
+    name: StaticText<'static>,
+    cell: fn(&Sighting, SystemTime) -> Cell,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Cell {
+    Unknown,
+    Number(u64),
+    Seconds(Duration),
+    Text(String),
+    Time(SystemTime),
+    Flag(bool),
+}
+
+type Named = (StaticText<'static>, Cell);
+
+struct DirectionNames {
+    bytes: StaticText<'static>,
+    packets: StaticText<'static>,
+    smallest_packet: StaticText<'static>,
+    largest_packet: StaticText<'static>,
+    rate_packets: StaticText<'static>,
+    rate_bytes: StaticText<'static>,
+    packets_peak: StaticText<'static>,
+    packets_peak_bytes: StaticText<'static>,
+    packets_peak_at: StaticText<'static>,
+    bytes_peak_packets: StaticText<'static>,
+    bytes_peak: StaticText<'static>,
+    bytes_peak_at: StaticText<'static>,
+}
+
+struct PortNames {
+    first: StaticText<'static>,
+    last: StaticText<'static>,
+    between: StaticText<'static>,
+    has_more: StaticText<'static>,
+    changes: StaticText<'static>,
+}
 
 fn row(sighting: &Sighting, now: SystemTime) -> impl Iterator<Item = Named> {
     let cell = move |column: &Column| (column.name, (column.cell)(sighting, now));
@@ -361,15 +364,15 @@ fn traffic_cells(
     traffic: Option<&TrafficSighting>,
     now: SystemTime,
 ) -> impl Iterator<Item = Named> {
-    let sent_rates = traffic.map(|traffic| &traffic.sent_rates);
-    let received_rates = traffic.map(|traffic| &traffic.received_rates);
-    amount_cells(&SENT, traffic.map(|traffic| traffic.sent))
+    let sent_rates = traffic.map(|traffic_sighting| &traffic_sighting.sent_rates);
+    let received_rates = traffic.map(|traffic_sighting| &traffic_sighting.received_rates);
+    amount_cells(&SENT, traffic.map(|traffic_sighting| traffic_sighting.sent))
         .into_iter()
         .chain(rate_cells(&SENT, sent_rates.map(|rates| rates.at(now))))
         .chain(peak_cells(&SENT, sent_rates.map(|rates| rates.peaks(now))))
         .chain(amount_cells(
             &RECEIVED,
-            traffic.map(|traffic| traffic.received),
+            traffic.map(|traffic_sighting| traffic_sighting.received),
         ))
         .chain(rate_cells(
             &RECEIVED,
@@ -381,13 +384,15 @@ fn traffic_cells(
         ))
         .chain(port_cells(
             &REMOTE_PORTS,
-            traffic.map(|traffic| traffic.remote_ports),
+            traffic.map(|traffic_sighting| traffic_sighting.remote_ports),
         ))
         .chain(port_cells(
             &LOCAL_PORTS,
-            traffic.map(|traffic| traffic.local_ports),
+            traffic.map(|traffic_sighting| traffic_sighting.local_ports),
         ))
-        .chain(gap_cells(traffic.and_then(|traffic| traffic.received_gaps)))
+        .chain(gap_cells(
+            traffic.and_then(|traffic_sighting| traffic_sighting.received_gaps),
+        ))
 }
 
 fn join_cells(join: &StoredJoin) -> impl Iterator<Item = Named> {
@@ -406,20 +411,23 @@ fn join_cells(join: &StoredJoin) -> impl Iterator<Item = Named> {
 }
 
 fn amount_cells(names: &DirectionNames, traffic: Option<Traffic>) -> [Named; 4] {
-    let sizes = traffic.and_then(|traffic| traffic.sizes);
+    let sizes = traffic.and_then(|present_traffic| present_traffic.sizes);
     [
-        (names.bytes, number(traffic.map(|traffic| traffic.bytes))),
+        (
+            names.bytes,
+            number(traffic.map(|present_traffic| present_traffic.bytes)),
+        ),
         (
             names.packets,
-            number(traffic.map(|traffic| traffic.packets)),
+            number(traffic.map(|present_traffic| present_traffic.packets)),
         ),
         (
             names.smallest_packet,
-            number(sizes.map(|sizes| u64::from(sizes.smallest))),
+            number(sizes.map(|present_sizes| u64::from(present_sizes.smallest))),
         ),
         (
             names.largest_packet,
-            number(sizes.map(|sizes| u64::from(sizes.largest))),
+            number(sizes.map(|present_sizes| u64::from(present_sizes.largest))),
         ),
     ]
 }
@@ -428,15 +436,18 @@ fn rate_cells(names: &DirectionNames, rate: Option<Rate>) -> [Named; 2] {
     [
         (
             names.rate_packets,
-            number(rate.map(|rate| u64::from(rate.packets))),
+            number(rate.map(|present_rate| u64::from(present_rate.packets))),
         ),
-        (names.rate_bytes, number(rate.map(|rate| rate.bytes))),
+        (
+            names.rate_bytes,
+            number(rate.map(|present_rate| present_rate.bytes)),
+        ),
     ]
 }
 
 fn peak_cells(names: &DirectionNames, peaks: Option<Peaks>) -> [Named; 6] {
-    let packets = peaks.and_then(|peaks| peaks.packets);
-    let bytes = peaks.and_then(|peaks| peaks.bytes);
+    let packets = peaks.and_then(|present_peaks| present_peaks.packets);
+    let bytes = peaks.and_then(|present_peaks| present_peaks.bytes);
     [
         (
             names.packets_peak,
@@ -460,14 +471,17 @@ fn port_cells(names: &PortNames, trail: Option<PortTrail>) -> [Named; 5] {
     [
         (
             names.first,
-            number(trail.map(|trail| u64::from(trail.first))),
+            number(trail.map(|present_trail| u64::from(present_trail.first))),
         ),
-        (names.last, number(trail.map(|trail| u64::from(trail.last)))),
+        (
+            names.last,
+            number(trail.map(|present_trail| u64::from(present_trail.last))),
+        ),
         (
             names.between,
-            trail.map_or(Cell::Unknown, |trail| {
+            trail.map_or(Cell::Unknown, |present_trail| {
                 Cell::Text(
-                    trail
+                    present_trail
                         .between
                         .ports()
                         .map(|port| port.to_string())
@@ -478,11 +492,13 @@ fn port_cells(names: &PortNames, trail: Option<PortTrail>) -> [Named; 5] {
         ),
         (
             names.has_more,
-            trail.map_or(Cell::Unknown, |trail| Cell::Flag(trail.has_more)),
+            trail.map_or(Cell::Unknown, |present_trail| {
+                Cell::Flag(present_trail.has_more)
+            }),
         ),
         (
             names.changes,
-            number(trail.map(|trail| u64::from(trail.changes))),
+            number(trail.map(|present_trail| u64::from(present_trail.changes))),
         ),
     ]
 }
@@ -491,24 +507,27 @@ fn gap_cells(gaps: Option<Spread>) -> [Named; 6] {
     [
         (
             "received_gap_count",
-            number(gaps.map(|gaps| u64::try_from(gaps.count).unwrap_or(u64::MAX))),
+            number(gaps.map(|present_gaps| u64::try_from(present_gaps.count).unwrap_or(u64::MAX))),
         ),
         (
             "received_gap_smallest",
-            number(gaps.map(|gaps| gaps.minimum)),
+            number(gaps.map(|present_gaps| present_gaps.minimum)),
         ),
         (
             "received_gap_lower_quartile",
-            number(gaps.map(|gaps| gaps.lower_quartile)),
+            number(gaps.map(|present_gaps| present_gaps.lower_quartile)),
         ),
-        ("received_gap_median", number(gaps.map(|gaps| gaps.median))),
+        (
+            "received_gap_median",
+            number(gaps.map(|present_gaps| present_gaps.median)),
+        ),
         (
             "received_gap_upper_quartile",
-            number(gaps.map(|gaps| gaps.upper_quartile)),
+            number(gaps.map(|present_gaps| present_gaps.upper_quartile)),
         ),
         (
             "received_gap_largest",
-            number(gaps.map(|gaps| gaps.maximum)),
+            number(gaps.map(|present_gaps| present_gaps.maximum)),
         ),
     ]
 }
@@ -518,7 +537,7 @@ fn number(value: Option<u64>) -> Cell {
 }
 
 fn time(peak: Option<Peak>) -> Cell {
-    peak.map_or(Cell::Unknown, |peak| Cell::Time(peak.start))
+    peak.map_or(Cell::Unknown, |present_peak| Cell::Time(present_peak.start))
 }
 
 #[must_use]
@@ -645,23 +664,27 @@ pub fn seconds_text(duration: Duration) -> String {
 }
 
 fn optional_text(content: Option<&str>) -> Cell {
-    content.map_or(Cell::Unknown, |content| Cell::Text(content.to_owned()))
+    content.map_or(Cell::Unknown, |present_content| {
+        Cell::Text(present_content.to_owned())
+    })
 }
 
 fn network_number(network: Option<&NetworkName>) -> Cell {
-    network.map_or(Cell::Unknown, |network| {
-        Cell::Number(u64::from(network.number.number()))
+    network.map_or(Cell::Unknown, |present_network| {
+        Cell::Number(u64::from(present_network.number.number()))
     })
 }
 
 fn source_origin(source: Option<Source>) -> Cell {
-    source.map_or(Cell::Unknown, |source| {
-        Cell::Text(source.origin.to_string())
+    source.map_or(Cell::Unknown, |present_source| {
+        Cell::Text(present_source.origin.to_string())
     })
 }
 
 fn source_date(source: Option<Source>) -> Cell {
-    source.map_or(Cell::Unknown, |source| Cell::Time(source.as_of))
+    source.map_or(Cell::Unknown, |present_source| {
+        Cell::Time(present_source.as_of)
+    })
 }
 
 fn place_text(sighting: &Sighting, read: impl FnOnce(&Place) -> Option<&str>) -> Cell {
@@ -738,6 +761,3 @@ fn relay(state: State) -> Option<IpAddr> {
         State::Active | State::Quiet | State::Left | State::Paused => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

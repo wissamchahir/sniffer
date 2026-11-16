@@ -28,11 +28,13 @@ impl ZoneClock for ScriptedZoneClock {
             .find(|(name, _)| *name == zone.as_str())?;
         let seconds = i64::try_from(at.duration_since(UNIX_EPOCH).ok()?.as_secs())
             .ok()?
-            .checked_add(i64::from(*utc_offset_minutes) * SECONDS_PER_MINUTE)?;
+            .checked_add(i64::from(*utc_offset_minutes).checked_mul(SECONDS_PER_MINUTE)?)?;
         let seconds_of_day = seconds.rem_euclid(SECONDS_PER_DAY);
         Some(LocalTime {
             weekday: Weekday::after_sunday(
-                (seconds.div_euclid(SECONDS_PER_DAY) + THURSDAY_AFTER_SUNDAY)
+                seconds
+                    .div_euclid(SECONDS_PER_DAY)
+                    .saturating_add(THURSDAY_AFTER_SUNDAY)
                     .rem_euclid(DAYS_PER_WEEK),
             )?,
             hour: u8::try_from(seconds_of_day / SECONDS_PER_HOUR).ok()?,

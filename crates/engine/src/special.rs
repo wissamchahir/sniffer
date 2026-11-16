@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, LazyLock, RwLock};
 
@@ -32,24 +35,19 @@ enum Reachability {
     ByCarriedAddress,
 }
 
-#[must_use]
-pub fn is_public(address: impl Into<IpAddr>) -> bool {
-    BUILT_IN.is_public(address)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PublicAddress(IpAddr);
 
 impl PublicAddress {
     #[must_use]
     pub fn parse(registry: &Registry, address: impl Into<IpAddr>) -> Option<Self> {
-        let address = address.into();
-        registry.is_public(address).then_some(Self(address))
+        let ip_address = address.into();
+        registry.is_public(ip_address).then_some(Self(ip_address))
     }
 
     pub(crate) fn parse_in(blocks: &SpecialBlocks, address: impl Into<IpAddr>) -> Option<Self> {
-        let address = address.into();
-        blocks.is_public(address).then_some(Self(address))
+        let ip_address = address.into();
+        blocks.is_public(ip_address).then_some(Self(ip_address))
     }
 
     #[must_use]
@@ -101,10 +99,10 @@ impl SpecialBlocks {
     }
 
     pub(crate) fn is_tunnel(&self, address: impl Into<IpAddr>) -> bool {
-        let address = address.into();
-        match (address, self.ipv6.as_ref()) {
+        let ip_address = address.into();
+        match (ip_address, self.ipv6.as_ref()) {
             (IpAddr::V6(_), Some(blocks)) => {
-                reachability(blocks, address) == Reachability::ByCarriedAddress
+                reachability(blocks, ip_address) == Reachability::ByCarriedAddress
             }
             _ => false,
         }
@@ -112,29 +110,62 @@ impl SpecialBlocks {
 
     pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
         match address.into() {
-            IpAddr::V4(address) => {
-                !Subnet::MULTICAST.has_address(address)
+            IpAddr::V4(ipv4_address) => {
+                !Subnet::MULTICAST.has_address(ipv4_address)
                     && self.ipv4.as_ref().is_some_and(|ipv4| {
-                        reachability(ipv4, IpAddr::V4(address)) == Reachability::Reachable
+                        reachability(ipv4, IpAddr::V4(ipv4_address)) == Reachability::Reachable
                     })
             }
-            IpAddr::V6(address) => {
-                !address.is_multicast()
+            IpAddr::V6(ipv6_address) => {
+                !ipv6_address.is_multicast()
                     && self.ipv6.as_ref().is_some_and(|ipv6| {
-                        match reachability(ipv6, IpAddr::V6(address)) {
-                            Reachability::Reachable => match translated(address) {
+                        match reachability(ipv6, IpAddr::V6(ipv6_address)) {
+                            Reachability::Reachable => match translated(ipv6_address) {
                                 Some(embedded) => self.is_public(embedded),
-                                None => Subnet::GLOBAL_UNICAST_IPV6.has_address(address),
+                                None => Subnet::GLOBAL_UNICAST_IPV6.has_address(ipv6_address),
                             },
                             Reachability::Unreachable => false,
                             Reachability::ByCarriedAddress => {
-                                carried(address).is_some_and(|carried| self.is_public(carried))
+                                carried(ipv6_address).is_some_and(|carried| self.is_public(carried))
                             }
                         }
                     })
             }
         }
     }
+}
+
+#[derive(Debug)]
+pub struct Registry(RwLock<Option<SpecialBlocks>>);
+
+impl Registry {
+    #[must_use]
+    pub fn built_in() -> Self {
+        Self(RwLock::new(Some(SpecialBlocks::built_in())))
+    }
+
+    #[cfg(test)]
+    fn from_text(text: &str) -> Self {
+        Self(RwLock::new(SpecialBlocks::parse(text, Family::Ipv4)))
+    }
+
+    pub(crate) fn install(&self, blocks: &SpecialBlocks) {
+        let mut held = self.0.write().recovered();
+        match held.as_mut() {
+            Some(installed) => installed.replace(blocks),
+            None => *held = Some(blocks.clone()),
+        }
+    }
+
+    pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
+        let specials = self.0.read().recovered().clone();
+        specials.is_some_and(|present_specials| present_specials.is_public(address))
+    }
+}
+
+#[must_use]
+pub fn is_public(address: impl Into<IpAddr>) -> bool {
+    BUILT_IN.is_public(address)
 }
 
 fn reachability(blocks: &[SpecialBlock], address: IpAddr) -> Reachability {
@@ -174,34 +205,6 @@ fn carried(address: Ipv6Addr) -> Option<Ipv4Addr> {
     teredo::mapped(address).map(|(mapped, _)| mapped)
 }
 
-#[derive(Debug)]
-pub struct Registry(RwLock<Option<SpecialBlocks>>);
-
-impl Registry {
-    #[must_use]
-    pub fn built_in() -> Self {
-        Self(RwLock::new(Some(SpecialBlocks::built_in())))
-    }
-
-    #[cfg(test)]
-    fn from_text(text: &str) -> Self {
-        Self(RwLock::new(SpecialBlocks::parse(text, Family::Ipv4)))
-    }
-
-    pub(crate) fn install(&self, blocks: &SpecialBlocks) {
-        let mut held = self.0.write().recovered();
-        match held.as_mut() {
-            Some(installed) => installed.replace(blocks),
-            None => *held = Some(blocks.clone()),
-        }
-    }
-
-    pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
-        let specials = self.0.read().recovered().clone();
-        specials.is_some_and(|specials| specials.is_public(address))
-    }
-}
-
 fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
     let mut rows = rows(registry);
     let header = rows.next()?.fields;
@@ -224,6 +227,3 @@ fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
     }
     (!specials.is_empty()).then_some(specials)
 }
-
-#[cfg(test)]
-mod tests;

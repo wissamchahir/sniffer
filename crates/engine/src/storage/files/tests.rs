@@ -499,10 +499,10 @@ fn does_not_apply_the_old_log_and_keeps_it_beside_the_corrupt_file_when_its_move
         .expect_err("the blocked log move stops the set-aside");
     fs::remove_dir(folder.join("Sniffer.sqlite.corrupt-wal")).expect("the log again");
     let (database, _) = open_file(File::Notebook, &folder);
-    let database = database.expect("a fresh notebook");
+    let opened_database = database.expect("a fresh notebook");
     assert_eq!(
         text(
-            &database,
+            &opened_database,
             "SELECT label FROM peers WHERE address = '203.0.113.7'"
         ),
         None

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::io::Write;
 use std::net::IpAddr;
 use std::num::NonZeroU32;
@@ -24,31 +27,6 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     text: wording::PING_COMMAND,
     run: ping,
 }];
-
-pub(crate) fn echo_address(given: &str) -> Result<IpAddr, CommandFailure> {
-    given
-        .parse()
-        .ok()
-        .ok_or_else(|| CommandFailure::Usage(wording::not_an_echo_address(given)))
-}
-
-fn count(options: &Options<'_>) -> Result<u32, CommandFailure> {
-    Ok(options
-        .parsed(COUNT_FLAG, wording::not_a_count)?
-        .map_or(DEFAULT_COUNT, NonZeroU32::get))
-}
-
-pub(crate) fn timeout(options: &Options<'_>) -> Result<Duration, CommandFailure> {
-    Ok(options
-        .parsed(TIMEOUT_FLAG, wording::not_a_timeout)?
-        .map_or(DEFAULT_TIMEOUT, |milliseconds: NonZeroU32| {
-            Duration::from_millis(u64::from(milliseconds.get()))
-        }))
-}
-
-pub(crate) fn not_one_host(refused: NotOneHost) -> CommandFailure {
-    CommandFailure::Usage(wording::not_one_host(refused.0))
-}
 
 struct Listed {
     found: PeerSummary,
@@ -87,6 +65,31 @@ impl Pinged<'_> {
     }
 }
 
+pub(crate) fn echo_address(given: &str) -> Result<IpAddr, CommandFailure> {
+    given
+        .parse()
+        .ok()
+        .ok_or_else(|| CommandFailure::Usage(wording::not_an_echo_address(given)))
+}
+
+fn count(options: &Options<'_>) -> Result<u32, CommandFailure> {
+    Ok(options
+        .parsed(COUNT_FLAG, wording::not_a_count)?
+        .map_or(DEFAULT_COUNT, NonZeroU32::get))
+}
+
+pub(crate) fn timeout(options: &Options<'_>) -> Result<Duration, CommandFailure> {
+    Ok(options
+        .parsed(TIMEOUT_FLAG, wording::not_a_timeout)?
+        .map_or(DEFAULT_TIMEOUT, |milliseconds: NonZeroU32| {
+            Duration::from_millis(u64::from(milliseconds.get()))
+        }))
+}
+
+pub(crate) fn not_one_host(refused: NotOneHost) -> CommandFailure {
+    CommandFailure::Usage(wording::not_one_host(refused.0))
+}
+
 fn listed(peer: IpAddr, host: &Host<'_>) -> Result<Listed, CommandFailure> {
     with_storage(host, |storage| {
         let notes = storage.notes(peer)?;
@@ -123,9 +126,9 @@ fn ping(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let Some((given, rest)) = positional(&arguments) else {
-        return ping_peer(&arguments, output, format, host);
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let Some((given, rest)) = positional(&remaining_arguments) else {
+        return ping_peer(&remaining_arguments, output, format, host);
     };
     let target = echo_address(given)?;
     let options = options(rest, wording::PING_ADDRESS_OPTIONS)?;
@@ -271,6 +274,3 @@ fn send(
         }
     })
 }
-
-#[cfg(test)]
-mod tests;

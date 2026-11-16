@@ -9,13 +9,23 @@ use crate::command::{
 use crate::json::Json;
 use crate::wording;
 
+pub(super) struct Approval {
+    named: String,
+    target: Target,
+}
+
+pub(super) struct Confirmation<'given> {
+    given: &'given str,
+    target: Target,
+}
+
 pub(super) fn rules(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, wording::JSON_ONLY)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    options(&remaining_arguments, wording::JSON_ONLY)?;
     let kept = with_engine(host, |sniffer| Ok(sniffer.rules()?))?;
     print(
         output,
@@ -39,16 +49,16 @@ pub(super) fn unhide(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let [kind, given] = arguments.as_slice() else {
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let [kind, given] = remaining_arguments.as_slice() else {
         return Err(CommandFailure::Usage(wording::UNHIDE_ARGUMENTS.to_owned()));
     };
-    let kind = RuleKind::named(kind)
+    let rule_kind = RuleKind::named(kind)
         .ok_or_else(|| CommandFailure::Usage(wording::not_a_rule_kind(kind)))?;
-    let target = parsed_target(kind, given).ok_or_else(|| {
+    let target = parsed_target(rule_kind, given).ok_or_else(|| {
         CommandFailure::Usage(wording::not_an_unhide_rule(
-            kind.name(),
-            &wording::rule_expects(kind),
+            rule_kind.name(),
+            &wording::rule_expects(rule_kind),
             given,
         ))
     })?;
@@ -82,16 +92,6 @@ pub(super) fn parsed_target(kind: RuleKind, given: &str) -> Option<Target> {
         return None;
     }
     wording::ip_type_named(given.trim()).map(Target::Type)
-}
-
-pub(super) struct Approval {
-    named: String,
-    target: Target,
-}
-
-pub(super) struct Confirmation<'given> {
-    given: &'given str,
-    target: Target,
 }
 
 pub(super) fn approvals(options: &Options<'_>) -> Result<Vec<Approval>, CommandFailure> {
@@ -139,10 +139,10 @@ pub(super) fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
     let mut confirmations = Vec::new();
     let mut start = 0;
     for (comma, _) in given.match_indices(',') {
-        let rest = given.get(comma + 1..).unwrap_or_default();
+        let rest = given.get(comma.saturating_add(1)..).unwrap_or_default();
         if begins_rule(rest) {
             confirmations.push(given.get(start..comma).unwrap_or_default());
-            start = comma + 1;
+            start = comma.saturating_add(1);
         }
     }
     confirmations.push(given.get(start..).unwrap_or_default());

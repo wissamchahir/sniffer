@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod pwsh;
+
 use super::{powershell, quoted};
 use crate::command::commands;
 use crate::test_support::run_without_engine;
@@ -138,6 +141,3 @@ fn completion_with_another_shell_or_none_is_refused_with_its_usage() {
         );
     }
 }
-
-#[cfg(windows)]
-mod pwsh;

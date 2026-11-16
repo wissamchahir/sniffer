@@ -67,8 +67,9 @@ fn parts(mut payload: &[u8]) -> Option<&[u8]> {
             .get(..AUTHENTICATION_HEADER_LENGTH)?
             .try_into()
             .ok()?;
-        let length =
-            AUTHENTICATION_FIXED_LENGTH + usize::from(identifier) + usize::from(authentication);
+        let length = AUTHENTICATION_FIXED_LENGTH
+            .saturating_add(usize::from(identifier))
+            .saturating_add(usize::from(authentication));
         payload = payload.get(length..)?;
     }
     if payload.starts_with(&ORIGIN_INDICATION) {

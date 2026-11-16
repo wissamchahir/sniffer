@@ -160,10 +160,10 @@ pub struct Factor {
 
 impl Factor {
     fn of(own: u64, total: u128, active: u128) -> Option<Self> {
-        if total == 0 {
-            return None;
-        }
-        let tenths = u128::from(own) * active * TENTHS_PER_WHOLE / total;
+        let tenths = u128::from(own)
+            .saturating_mul(active)
+            .saturating_mul(TENTHS_PER_WHOLE)
+            .checked_div(total)?;
         Some(Self {
             whole: u64::try_from(tenths / TENTHS_PER_WHOLE).unwrap_or(u64::MAX),
             tenths: u8::try_from(tenths % TENTHS_PER_WHOLE).unwrap_or_default(),
@@ -200,12 +200,13 @@ fn whole_second(time: SystemTime) -> Option<SystemTime> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::after_epoch;
     use std::time::{Duration, SystemTime};
 
     use super::{Factor, Factors, Peak, Peaks, Rate, Rates, factors};
 
     fn at(seconds: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+        after_epoch(Duration::from_secs(seconds))
     }
 
     fn with(seconds: u64, bytes: u16) -> Rates {
@@ -433,12 +434,12 @@ mod tests {
     }
 
     fn written(found: Option<Factors>) -> Option<(Option<String>, Option<String>)> {
-        found.map(|found| {
+        found.map(|present_found| {
             (
-                found
+                present_found
                     .packets
                     .map(|factor| format!("{}.{}", factor.whole, factor.tenths)),
-                found
+                present_found
                     .bytes
                     .map(|factor| format!("{}.{}", factor.whole, factor.tenths)),
             )
@@ -499,7 +500,11 @@ mod tests {
     fn gives_no_byte_factor_when_every_packet_was_empty() {
         let found = factors(&[rate(3, 0), rate(1, 0)]);
         assert_eq!(
-            found.first().copied().flatten().map(|found| found.bytes),
+            found
+                .first()
+                .copied()
+                .flatten()
+                .map(|present_found| present_found.bytes),
             Some(None)
         );
     }

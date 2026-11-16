@@ -1,6 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
 
+use crate::test_support::after_epoch;
 use crate::test_support::fixed;
 use etherparse::{
     IpDscp, IpEcn, IpHeaders, Ipv4Extensions, Ipv4Header, Ipv6Extensions, Ipv6Header,
@@ -18,6 +19,33 @@ use crate::block::Subnet;
 use crate::libpcap;
 use crate::location::Locations;
 use crate::special::{self, Registry};
+
+const NOT_GLOBALLY_REACHABLE: [(u32, u32); 8] = [
+    (0x0a00_0000, 8),
+    (0x6440_0000, 10),
+    (0x7f00_0000, 8),
+    (0xa9fe_0000, 16),
+    (0xac10_0000, 12),
+    (0xc0a8_0000, 16),
+    (0xe000_0000, 4),
+    (0xf000_0000, 4),
+];
+
+const CONSOLE: [u8; 4] = [192, 168, 137, 23];
+const PLAYER: [u8; 4] = [81, 12, 40, 7];
+
+pub(crate) const CONSOLE_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
+const THIS_COMPUTER_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01];
+pub(crate) const PLAYER_V6: [u8; 16] = [
+    0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
+];
+
+const SERVER: [u8; 4] = [65, 54, 227, 120];
+
+const EXPEDITED_FORWARDING: u8 = 46;
+
+const ETHERNET_BYTES: usize = 14;
+const IP_HEADER_BYTES: usize = 20;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Piece {
@@ -116,14 +144,19 @@ pub(crate) fn frame_of(datagram_specification: &DatagramSpecification) -> Vec<u8
     match (datagram_specification.piece, datagram_specification.has_tag) {
         (_, true) => frame,
         (Piece::Whole, false) => with_trailing_bytes(frame, datagram_specification.trailing),
-        (Piece::First, false) => fragment(&frame, 0, true, 8 + datagram_specification.payload / 2),
+        (Piece::First, false) => fragment(
+            &frame,
+            0,
+            true,
+            (datagram_specification.payload / 2).saturating_add(8),
+        ),
         (Piece::Later, false) => fragment(&frame, 1, false, datagram_specification.payload / 2),
     }
 }
 
 fn with_trailing_bytes(mut frame: Vec<u8>, trailing: usize) -> Vec<u8> {
-    frame.resize(frame.len() + trailing, 0);
-    let ip_bytes = u16::try_from(frame.len() - ETHERNET_BYTES).expect("a length");
+    frame.resize(frame.len().saturating_add(trailing), 0);
+    let ip_bytes = u16::try_from(frame.len().saturating_sub(ETHERNET_BYTES)).expect("a length");
     frame[16..18].copy_from_slice(&ip_bytes.to_be_bytes());
     frame[24..26].fill(0);
     let header_checksum = etherparse::Ipv4HeaderSlice::from_slice(&frame[ETHERNET_BYTES..])
@@ -140,10 +173,11 @@ pub(crate) fn expected(
 ) -> Option<(IpAddr, Direction, u16)> {
     let bytes = match (datagram_specification.piece, datagram_specification.has_tag) {
         (_, true) | (Piece::Later, false) => return None,
-        (Piece::Whole, false) => {
-            28 + datagram_specification.payload + datagram_specification.trailing
-        }
-        (Piece::First, false) => 28 + datagram_specification.payload / 2,
+        (Piece::Whole, false) => datagram_specification
+            .payload
+            .saturating_add(datagram_specification.trailing)
+            .saturating_add(28),
+        (Piece::First, false) => (datagram_specification.payload / 2).saturating_add(28),
     };
     if [
         datagram_specification.ports.0,
@@ -170,17 +204,6 @@ pub(crate) fn expected(
         )
     })
 }
-
-const NOT_GLOBALLY_REACHABLE: [(u32, u32); 8] = [
-    (0x0a00_0000, 8),
-    (0x6440_0000, 10),
-    (0x7f00_0000, 8),
-    (0xa9fe_0000, 16),
-    (0xac10_0000, 12),
-    (0xc0a8_0000, 16),
-    (0xe000_0000, 4),
-    (0xf000_0000, 4),
-];
 
 proptest! {
     #![proptest_config(fixed(256))]
@@ -226,11 +249,11 @@ proptest! {
     ) {
         let mut frame = frame_of(&datagram_specification);
         for (place, byte) in changes {
-            let place = place.index(frame.len());
-            frame[place] = byte;
+            let frame_index = place.index(frame.len());
+            frame[frame_index] = byte;
         }
-        if let Some(kept) = kept {
-            frame.truncate(kept.index(frame.len() + 1));
+        if let Some(present_kept) = kept {
+            frame.truncate(present_kept.index(frame.len().saturating_add(1)));
         }
         let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
         let network = Subnet::new(Ipv4Addr::from(first), prefix_length).expect("a block");
@@ -286,11 +309,11 @@ proptest! {
     ) {
         let mut frame = hostile_frame_seeds().swap_remove(seed);
         for (place, byte) in changes {
-            let place = place.index(frame.len());
-            frame[place] = byte;
+            let place_index = place.index(frame.len());
+            frame[place_index] = byte;
         }
-        if let Some(kept) = kept {
-            frame.truncate(kept.index(frame.len() + 1));
+        if let Some(kept_index) = kept {
+            frame.truncate(kept_index.index(frame.len().saturating_add(1)));
         }
         let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
         let special = Registry::built_in();
@@ -299,15 +322,12 @@ proptest! {
     }
 }
 
-const CONSOLE: [u8; 4] = [192, 168, 137, 23];
-const PLAYER: [u8; 4] = [81, 12, 40, 7];
-
 fn network() -> Subnet {
     Subnet::try_from("192.168.137.0/24").expect("a block")
 }
 
 fn time() -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534)
+    after_epoch(Duration::from_secs(1_793_999_534))
 }
 
 pub(crate) fn udp(
@@ -358,12 +378,6 @@ fn read(frame: &[u8]) -> Option<Datagram> {
     let special = Registry::built_in();
     read_datagram(frame, LinkLayer::Ethernet, network(), time(), &special)
 }
-
-pub(crate) const CONSOLE_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
-const THIS_COMPUTER_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01];
-pub(crate) const PLAYER_V6: [u8; 16] = [
-    0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
-];
 
 pub(crate) fn ipv6_udp(
     source: [u8; 16],
@@ -560,8 +574,6 @@ fn drops_the_ipv6_domain_name_time_and_multicast_traffic_it_should_not_count() {
         .expect("the frame is built");
     assert_eq!(read_unread(&tcp4, LinkLayer::Ethernet, network()), None);
 }
-
-const SERVER: [u8; 4] = [65, 54, 227, 120];
 
 fn teredo_address(server: [u8; 4], client: [u8; 4], port: u16) -> [u8; 16] {
     let mut address = [0; 16];
@@ -822,8 +834,6 @@ fn reads_a_datagram_the_console_sends() {
         })
     );
 }
-
-const EXPEDITED_FORWARDING: u8 = 46;
 
 #[test]
 fn reads_the_hop_limit_service_bits_and_fragmentation_of_an_ipv4_packet() {
@@ -1193,9 +1203,6 @@ fn drops_frames_it_cannot_read() {
     assert_eq!(read(&[]), None);
 }
 
-const ETHERNET_BYTES: usize = 14;
-const IP_HEADER_BYTES: usize = 20;
-
 pub(crate) fn first_piece(whole: &[u8], kept: usize) -> Vec<u8> {
     fragment(whole, 0, true, kept)
 }
@@ -1209,8 +1216,8 @@ fn last_piece(whole: &[u8], offset_in_eight_bytes: u16, kept: usize) -> Vec<u8> 
 }
 
 fn fragment(whole: &[u8], offset_in_eight_bytes: u16, has_more: bool, kept: usize) -> Vec<u8> {
-    let ip_bytes = IP_HEADER_BYTES + kept;
-    let mut frame = whole[..ETHERNET_BYTES + ip_bytes].to_vec();
+    let ip_bytes = IP_HEADER_BYTES.saturating_add(kept);
+    let mut frame = whole[..ETHERNET_BYTES.saturating_add(ip_bytes)].to_vec();
     let flags = if has_more { 0x2000 } else { 0 };
     frame[16..18].copy_from_slice(&u16::try_from(ip_bytes).expect("a length").to_be_bytes());
     frame[20..22].copy_from_slice(&(flags | offset_in_eight_bytes).to_be_bytes());

@@ -12,29 +12,31 @@ pub(crate) struct FileName(String);
 impl FileName {
     #[must_use]
     pub(crate) fn new(name: &str) -> Option<Self> {
-        let name = name.to_ascii_lowercase();
-        let is_plain = name
+        let lowercase_name = name.to_ascii_lowercase();
+        let is_plain = lowercase_name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
-        let has_a_plain_start = name
+        let has_a_plain_start = lowercase_name
             .bytes()
             .next()
             .is_some_and(|byte| byte.is_ascii_alphanumeric());
-        let has_a_plain_end = !name.ends_with('.');
-        let stem = name.split_once('.').map_or(name.as_str(), |(stem, _)| stem);
+        let has_a_plain_end = !lowercase_name.ends_with('.');
+        let stem = lowercase_name
+            .split_once('.')
+            .map_or(lowercase_name.as_str(), |(stem, _)| stem);
         let is_device = DEVICE_NAMES
             .iter()
             .any(|device| device.eq_ignore_ascii_case(stem));
-        let is_partial = name.ends_with(PARTIAL);
+        let is_partial = lowercase_name.ends_with(PARTIAL);
         let has_room_for_a_partial_file =
-            partial_file_name(&name, u32::MAX, u64::MAX).len() <= LONGEST_FILE_NAME;
+            partial_file_name(&lowercase_name, u32::MAX, u64::MAX).len() <= LONGEST_FILE_NAME;
         (is_plain
             && has_a_plain_start
             && has_a_plain_end
             && !is_device
             && !is_partial
             && has_room_for_a_partial_file)
-            .then_some(Self(name))
+            .then_some(Self(lowercase_name))
     }
 
     #[must_use]

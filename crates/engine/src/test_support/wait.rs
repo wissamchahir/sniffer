@@ -21,7 +21,8 @@ impl<R: Rings + ?Sized> Rings for &R {
 }
 
 pub fn until(rings: &impl Rings, is_done: impl Fn() -> bool) -> bool {
-    until_deadline(rings, Instant::now() + PATIENCE, is_done)
+    let now = Instant::now();
+    until_deadline(rings, now.checked_add(PATIENCE).unwrap_or(now), is_done)
 }
 
 pub fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {

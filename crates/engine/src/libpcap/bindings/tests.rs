@@ -12,6 +12,32 @@ use super::{
 #[cfg(windows)]
 use crate::npcap;
 
+static FREED: AtomicUsize = AtomicUsize::new(0);
+
+static FOUR_BYTES: PacketHeader = PacketHeader {
+    ts: Timeval {
+        tv_sec: 1_793_999_534,
+        tv_usec: 137_643,
+    },
+    caplen: 4,
+    len: 1_000,
+};
+
+static EMPTY: PacketHeader = PacketHeader {
+    ts: Timeval {
+        tv_sec: 0,
+        tv_usec: 0,
+    },
+    caplen: 0,
+    len: 1_000,
+};
+
+static DATA: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+
+static READ_ERROR: [u8; 11] = *b"read error\0";
+
+static CLOSED: AtomicUsize = AtomicUsize::new(0);
+
 fn exported_functions() -> &'static Functions {
     #[cfg(windows)]
     {
@@ -25,10 +51,10 @@ fn exported_functions() -> &'static Functions {
 }
 
 fn capture_with(functions: Functions) -> Capture<Offline> {
-    let functions = Box::leak(Box::new(functions));
+    let leaked_functions = Box::leak(Box::new(functions));
     Capture {
         handle: ptr::null_mut(),
-        functions,
+        functions: leaked_functions,
         _marker: PhantomData,
     }
 }
@@ -157,8 +183,6 @@ fn refuses_an_adapter_without_a_name() {
     );
 }
 
-static FREED: AtomicUsize = AtomicUsize::new(0);
-
 unsafe extern "C" fn find_no_devices(head: *mut *mut PcapInterface, _error: *mut c_char) -> i32 {
     unsafe { *head = ptr::null_mut() };
     0
@@ -196,26 +220,6 @@ fn reports_an_error_from_listing_adapters() {
         Err(Error::PcapError("no adapters".to_owned()))
     );
 }
-
-static FOUR_BYTES: PacketHeader = PacketHeader {
-    ts: Timeval {
-        tv_sec: 1_793_999_534,
-        tv_usec: 137_643,
-    },
-    caplen: 4,
-    len: 1_000,
-};
-
-static EMPTY: PacketHeader = PacketHeader {
-    ts: Timeval {
-        tv_sec: 0,
-        tv_usec: 0,
-    },
-    caplen: 0,
-    len: 1_000,
-};
-
-static DATA: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 unsafe extern "C" fn next_with_four_bytes(
     _handle: *mut c_void,
@@ -269,8 +273,6 @@ unsafe extern "C" fn next_at_the_end(
 ) -> i32 {
     -2
 }
-
-static READ_ERROR: [u8; 11] = *b"read error\0";
 
 unsafe extern "C" fn read_error(_handle: *mut c_void) -> *mut c_char {
     READ_ERROR.as_ptr().cast_mut().cast()
@@ -437,8 +439,6 @@ fn reads_the_link_type() {
     functions.datalink = datalink_raw_ip;
     assert_eq!(capture_with(functions).get_datalink(), Linktype(12));
 }
-
-static CLOSED: AtomicUsize = AtomicUsize::new(0);
 
 unsafe extern "C" fn close_counted(handle: *mut c_void) {
     CLOSED.fetch_add(handle.addr(), Ordering::Relaxed);

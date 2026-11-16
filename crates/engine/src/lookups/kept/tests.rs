@@ -26,9 +26,9 @@ fn folder(scratch: &Scratch) -> PathBuf {
 }
 
 fn write(scratch: &Scratch, name: &str, text: &str) {
-    let name = FileName::new(name).expect("a plain name");
+    let file_name = FileName::new(name).expect("a plain name");
     shelf(scratch)
-        .put(&name, text.as_bytes(), Durability::Synced)
+        .put(&file_name, text.as_bytes(), Durability::Synced)
         .expect("the record is written");
 }
 
@@ -37,7 +37,7 @@ fn ipv4(address: [u8; 4]) -> IpAddr {
 }
 
 fn at(seconds: Duration) -> SystemTime {
-    UNIX_EPOCH + seconds
+    UNIX_EPOCH.checked_add(seconds).unwrap_or(UNIX_EPOCH)
 }
 
 fn google() -> Registration {
@@ -63,7 +63,7 @@ fn a_text() -> impl Strategy<Value = String> {
 fn a_registration() -> impl Strategy<Value = Registration> {
     (any::<bool>(), any::<u128>(), any::<u128>())
         .prop_flat_map(|(is_ipv6, first, last)| {
-            let (first, last) = if is_ipv6 {
+            let (first_address, last_address) = if is_ipv6 {
                 (
                     IpAddr::V6(Ipv6Addr::from_bits(first)),
                     IpAddr::V6(Ipv6Addr::from_bits(last)),
@@ -82,14 +82,14 @@ fn a_registration() -> impl Strategy<Value = Registration> {
                     ),
                 )
             };
-            let (first, last) = if first <= last {
-                (first, last)
+            let (lower_address, upper_address) = if first_address <= last_address {
+                (first_address, last_address)
             } else {
-                (last, first)
+                (last_address, first_address)
             };
             (
-                Just(first),
-                Just(last),
+                Just(lower_address),
+                Just(upper_address),
                 prop::option::of(a_text()),
                 prop::option::of(a_text()),
                 prop::option::of(a_text()),
@@ -801,7 +801,7 @@ proptest! {
             at(NOW),
         );
         prop_assert_eq!(
-            kept.hostname_answer(GOOGLE, at(NOW + Duration::from_mins(1))),
+            kept.hostname_answer(GOOGLE, at(NOW.saturating_add(Duration::from_mins(1)))),
             Some(Settled::Found(answer))
         );
     }

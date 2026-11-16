@@ -22,6 +22,12 @@ pub(crate) enum After {
     Nothing,
     Signature,
 }
+struct Line<'text> {
+    range: IpRange,
+    block: Subnet,
+    rest: &'text str,
+}
+
 pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Blocks, ParseError> {
     let ranges = match format {
         AddressFormat::Json { paths, after } => {
@@ -68,24 +74,20 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
     Ok(Blocks::new(ranges))
 }
 
-struct Line<'text> {
-    range: IpRange,
-    block: Subnet,
-    rest: &'text str,
-}
-
 fn lines<'text>(
     text: &'text str,
     split: impl Fn(&'text str) -> Option<(&'text str, &'text str)>,
 ) -> Result<Vec<Line<'text>>, ParseError> {
     let mut found = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
+        let trimmed_line = line.trim();
+        if trimmed_line.is_empty() || trimmed_line.starts_with('#') {
             continue;
         }
-        let refusal = || ParseError::NoAddressBlock { line: index + 1 };
-        let (block, rest) = split(line).ok_or_else(refusal)?;
+        let refusal = || ParseError::NoAddressBlock {
+            line: index.saturating_add(1),
+        };
+        let (block, rest) = split(trimmed_line).ok_or_else(refusal)?;
         let parsed = Subnet::try_from(block).ok().ok_or_else(refusal)?;
         found.push(Line {
             range: range(parsed, block)?,

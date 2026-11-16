@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::io;
 use std::iter;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -55,6 +58,16 @@ struct Interface {
     name: Option<String>,
     luid: InterfaceLuid,
     hardware: Option<[u8; 6]>,
+}
+
+struct Table(*mut MIB_IPNET_TABLE2);
+
+impl Drop for Table {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { FreeMibTable(self.0.cast_const().cast()) };
+        }
+    }
 }
 
 fn interfaces(adapter: &CaptureAdapter) -> Result<(Option<InterfaceLuid>, Vec<[u8; 6]>), Message> {
@@ -135,16 +148,6 @@ fn six(bytes: &[u8]) -> Option<[u8; 6]> {
     bytes.first_chunk::<6>().copied()
 }
 
-struct Table(*mut MIB_IPNET_TABLE2);
-
-impl Drop for Table {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { FreeMibTable(self.0.cast_const().cast()) };
-        }
-    }
-}
-
 fn table(luid: InterfaceLuid) -> Result<Vec<NeighbourRow>, Message> {
     let mut found: *mut MIB_IPNET_TABLE2 = ptr::null_mut();
     neighbour_status(
@@ -158,10 +161,10 @@ fn table(luid: InterfaceLuid) -> Result<Vec<NeighbourRow>, Message> {
     let first = unsafe { head.as_ref().Table.as_ptr() };
     let mut rows = Vec::new();
     for index in 0..count {
-        let Ok(index) = usize::try_from(index) else {
+        let Ok(usize_index) = usize::try_from(index) else {
             continue;
         };
-        let row_pointer = unsafe { first.add(index) };
+        let row_pointer = unsafe { first.add(usize_index) };
         let row: &MIB_IPNET_ROW2 = unsafe { &*row_pointer };
         if InterfaceLuid(unsafe { row.InterfaceLuid.Value }) != luid {
             continue;
@@ -268,7 +271,7 @@ fn named_client(client: &NetworkOperatorTetheringClient) -> Option<NeighbourRow>
         for name in names {
             for text in [name.DisplayName().ok(), name.CanonicalName().ok()] {
                 let Some(found) =
-                    text.and_then(|text| text.to_string_lossy().parse::<IpAddr>().ok())
+                    text.and_then(|name_text| name_text.to_string_lossy().parse::<IpAddr>().ok())
                 else {
                     continue;
                 };
@@ -283,115 +286,4 @@ fn named_client(client: &NetworkOperatorTetheringClient) -> Option<NeighbourRow>
         addresses,
         state: NeighbourState::Usable,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
-
-    use sniffer_bindings::{E_POINTER, ERROR_INVALID_PARAMETER, ERROR_NOT_FOUND, NO_ERROR};
-    use sniffer_bindings::{
-        NlnsDelay, NlnsIncomplete, NlnsMaximum, NlnsPermanent, NlnsProbe, NlnsReachable, NlnsStale,
-        NlnsUnreachable, SOCKADDR_INET,
-    };
-
-    use super::{
-        adapter_list, hotspot_of_profile_error, ip_address, listed, neighbour_status, state_of,
-    };
-    use crate::adapter::{choose, internet_address, list};
-    use crate::devices::Hotspot;
-    use crate::devices::NeighbourState;
-    use crate::devices::Neighbours as _;
-    use crate::devices::windows::WindowsNeighbours;
-    use crate::npcap::detect;
-
-    #[test]
-    fn reads_the_real_neighbour_table_once_with_npcap() {
-        let loaded = detect().expect("Npcap loads");
-        let adapters = list(&loaded).expect("the system lists its adapters");
-        let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
-        let reading = WindowsNeighbours.read(&adapter);
-        let rows = match reading.neighbour_table {
-            Ok(rows) => rows,
-            Err(problem) => panic!("the neighbour table reads: {}", problem.text()),
-        };
-        assert_ne!(rows, [], "the adapter has no neighbour");
-        assert!(
-            rows.iter().any(|row| row
-                .addresses
-                .first()
-                .is_some_and(|address| adapter.network.has_address(*address))),
-            "no neighbour is on the adapter's network"
-        );
-        assert!(
-            reading
-                .own_hardware
-                .iter()
-                .all(|hardware| *hardware != [0; 6])
-        );
-    }
-
-    #[test]
-    fn reads_each_neighbour_state_as_windows_defines_it() {
-        assert_eq!(state_of(NlnsUnreachable), NeighbourState::Unreachable);
-        assert_eq!(state_of(NlnsIncomplete), NeighbourState::Incomplete);
-        for state in [
-            NlnsProbe,
-            NlnsDelay,
-            NlnsStale,
-            NlnsReachable,
-            NlnsPermanent,
-            NlnsMaximum,
-        ] {
-            assert_eq!(state_of(state), NeighbourState::Usable, "{state:?}");
-        }
-    }
-
-    #[test]
-    fn reads_an_ipv4_and_an_ipv6_neighbour_address() {
-        let four = Ipv4Addr::new(192, 168, 137, 23);
-        let six = "fd00::23".parse::<Ipv6Addr>().expect("an address");
-        assert_eq!(
-            ip_address(SOCKADDR_INET::from(SocketAddrV4::new(four, 0))),
-            Some(IpAddr::V4(four))
-        );
-        assert_eq!(
-            ip_address(SOCKADDR_INET::from(SocketAddrV6::new(six, 0, 0, 0))),
-            Some(IpAddr::V6(six))
-        );
-    }
-
-    #[test]
-    fn reads_a_missing_internet_profile_as_a_hotspot_that_is_not_running() {
-        assert_eq!(
-            hotspot_of_profile_error(&sniffer_bindings::Error::empty()),
-            Hotspot::NotRunning
-        );
-        assert!(
-            matches!(
-                hotspot_of_profile_error(&sniffer_bindings::Error::from_hresult(E_POINTER)),
-                Hotspot::Unreadable(_)
-            ),
-            "a real error stays unreadable"
-        );
-    }
-
-    #[test]
-    fn lists_adapters_without_the_address_lists_it_never_reads() {
-        let buffer = adapter_list().expect("the system lists its adapters");
-        let adapters = listed(&buffer).collect::<Vec<_>>();
-        assert_ne!(adapters.len(), 0, "the system has no adapter");
-        for adapter in adapters {
-            assert!(adapter.FirstAnycastAddress.is_null());
-            assert!(adapter.FirstMulticastAddress.is_null());
-            assert!(adapter.FirstDnsServerAddress.is_null());
-        }
-    }
-
-    #[test]
-    fn reads_an_empty_neighbour_table_as_success_and_any_other_status_as_a_problem() {
-        assert_eq!(neighbour_status(NO_ERROR), Ok(()));
-        assert_eq!(neighbour_status(ERROR_NOT_FOUND), Ok(()));
-        neighbour_status(ERROR_INVALID_PARAMETER).expect_err("a refused status is a problem");
-    }
 }

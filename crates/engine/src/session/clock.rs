@@ -52,10 +52,10 @@ impl Clock {
                 reference,
                 origin,
             } => {
-                let origin = origin.or_else(|| (at < started).then_some(at));
-                let heard = match origin {
-                    Some(origin) => started
-                        .checked_add(at.duration_since(origin).unwrap_or_default())
+                let earliest_origin = origin.or_else(|| (at < started).then_some(at));
+                let heard = match earliest_origin {
+                    Some(present_origin) => started
+                        .checked_add(at.duration_since(present_origin).unwrap_or_default())
                         .unwrap_or(started),
                     None => at,
                 };
@@ -74,7 +74,7 @@ impl Clock {
                         } else {
                             reference
                         },
-                        origin,
+                        origin: earliest_origin,
                     },
                     reading,
                 )
@@ -156,9 +156,10 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::Clock;
+    use crate::test_support::after_epoch;
 
     fn at(seconds: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+        after_epoch(Duration::from_secs(seconds))
     }
 
     #[test]

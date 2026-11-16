@@ -238,12 +238,12 @@ impl Discovery {
             return None;
         };
         match listing {
-            Ok(listing) => {
+            Ok(adapter_listing) => {
                 self.environment = Environment::Listed {
                     npcap,
-                    listing: listing.clone(),
+                    listing: adapter_listing.clone(),
                 };
-                Some(listing)
+                Some(adapter_listing)
             }
             Err(reason) => {
                 self.environment = Environment::Unlisted { npcap, reason };

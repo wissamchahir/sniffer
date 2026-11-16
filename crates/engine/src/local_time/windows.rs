@@ -130,7 +130,7 @@ impl Icu {
         let saving_offset = self.field(&calendar, DAYLIGHT_SAVING_OFFSET, &mut status);
         (status <= NO_ERROR).then_some(())?;
         Some(LocalTime {
-            weekday: Weekday::after_sunday(i64::from(weekday) - SUNDAY)?,
+            weekday: Weekday::after_sunday(i64::from(weekday).saturating_sub(SUNDAY))?,
             hour: u8::try_from(hour).ok()?,
             minute: u8::try_from(minute).ok()?,
             utc_offset_minutes: zone_offset.checked_add(saving_offset)? / MILLISECONDS_PER_MINUTE,
@@ -162,6 +162,8 @@ mod tests {
     use crate::local_time::tests::{local, utc};
     use crate::local_time::{LocalTime, Weekday, ZoneClock as _};
     use crate::location::{Zone, ZoneCities};
+
+    const NEWER_THAN_WINDOWS_ICU: [&str; 2] = ["America/Coyhaique", "Asia/Urumqi"];
 
     fn read(zone: &'static str, at: SystemTime) -> Option<LocalTime> {
         WindowsZoneClock::default().read(Zone::named(zone), at)
@@ -229,8 +231,6 @@ mod tests {
             None
         );
     }
-
-    const NEWER_THAN_WINDOWS_ICU: [&str; 2] = ["America/Coyhaique", "Asia/Urumqi"];
 
     #[test]
     fn knows_every_zone_of_the_built_in_cities_but_two_newer_than_windows_icu() {

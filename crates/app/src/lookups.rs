@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::io::Write;
 use std::net::IpAddr;
 
@@ -23,21 +26,28 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     run: details,
 }];
 
+struct Found<'found> {
+    answers: &'found Answers,
+    place: Option<&'found Place>,
+    peer_time: Option<&'found PeerTime>,
+    owner: Owner,
+}
+
 fn details(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let [address] = arguments.as_slice() else {
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let [address] = remaining_arguments.as_slice() else {
         return Err(CommandFailure::Usage(wording::DETAILS_ARGUMENTS.to_owned()));
     };
-    let address: IpAddr = address
+    let parsed_address: IpAddr = address
         .parse()
         .ok()
         .ok_or_else(|| CommandFailure::Usage(wording::not_public(address)))?;
     with_engine(host, |sniffer| {
-        look_up(sniffer, address, output, format, host)
+        look_up(sniffer, parsed_address, output, format, host)
     })
 }
 
@@ -63,7 +73,7 @@ fn look_up(
         owner,
     } = answered;
     let peer_time = sniffer.local_time(address);
-    let problem = problem.map(|problem| wording::lookup_problem(&problem));
+    let problem_text = problem.map(|present_problem| wording::lookup_problem(&present_problem));
     let found = Found {
         answers: &answers,
         place: place.as_ref(),
@@ -74,26 +84,19 @@ fn look_up(
         output,
         format,
         || {
-            let problem = problem
+            let shown_problem = problem_text
                 .as_deref()
-                .map_or_default(|problem| format!("{problem}\n"));
+                .map_or_default(|present_problem| format!("{present_problem}\n"));
             format!(
-                "{problem}{}",
+                "{shown_problem}{}",
                 render(address, &answers, found.place, found.peer_time, owner)
             )
         },
-        || details_json(address, &found, problem.as_deref()),
+        || details_json(address, &found, problem_text.as_deref()),
     )?;
     (is_answered(&answers.registration) && is_answered(&answers.hostname))
         .then_some(())
         .ok_or(CommandFailure::Reported)
-}
-
-struct Found<'found> {
-    answers: &'found Answers,
-    place: Option<&'found Place>,
-    peer_time: Option<&'found PeerTime>,
-    owner: Owner,
 }
 
 fn lookup_state<T>(lookup: &Lookup<T>) -> &'static str {
@@ -107,8 +110,8 @@ fn lookup_state<T>(lookup: &Lookup<T>) -> &'static str {
 }
 
 fn unanswered<T>(lookup: &Lookup<T>) -> Json {
-    Json::optional((!is_answered(lookup)).then_some(lookup), |lookup| {
-        Json::text(wording::lookup(lookup, |_| String::new(), ""))
+    Json::optional((!is_answered(lookup)).then_some(lookup), |present_lookup| {
+        Json::text(wording::lookup(present_lookup, |_| String::new(), ""))
     })
 }
 
@@ -157,15 +160,17 @@ fn details_json(address: IpAddr, found: &Found<'_>, problem: Option<&str>) -> Js
         ),
         (
             "time_zone",
-            Json::optional(zone, |zone| Json::text(zone.value.as_str())),
+            Json::optional(zone, |present_zone| Json::text(present_zone.value.as_str())),
         ),
         (
             "time_zone_source",
-            Json::optional(zone, |zone| Json::text(zone.source.origin.to_string())),
+            Json::optional(zone, |present_zone| {
+                Json::text(present_zone.source.origin.to_string())
+            }),
         ),
         (
             "time_zone_source_date",
-            Json::optional(zone, |zone| Json::Time(zone.source.as_of)),
+            Json::optional(zone, |present_zone| Json::Time(present_zone.source.as_of)),
         ),
         (
             "hostname_lookup",
@@ -174,7 +179,7 @@ fn details_json(address: IpAddr, found: &Found<'_>, problem: Option<&str>) -> Js
         ("hostname_problem", unanswered(&found.answers.hostname)),
         (
             "hostname",
-            Json::optional(hostname, |hostname| match hostname {
+            Json::optional(hostname, |present_hostname| match present_hostname {
                 ResolvedHostname::Verified(name) | ResolvedHostname::Unverified(name) => {
                     Json::text(name)
                 }
@@ -182,8 +187,8 @@ fn details_json(address: IpAddr, found: &Found<'_>, problem: Option<&str>) -> Js
         ),
         (
             "is_hostname_verified",
-            Json::optional(hostname, |hostname| {
-                Json::Flag(matches!(hostname, ResolvedHostname::Verified(_)))
+            Json::optional(hostname, |present_hostname| {
+                Json::Flag(matches!(present_hostname, ResolvedHostname::Verified(_)))
             }),
         ),
         ("owner", Json::text(owner_key(found.owner))),
@@ -229,6 +234,3 @@ fn render(
         .collect();
     format!("{address}\n{}\n", body.join("\n"))
 }
-
-#[cfg(test)]
-mod tests;

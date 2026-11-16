@@ -1,3 +1,12 @@
+pub mod recording_text;
+mod source;
+mod wait;
+
+pub mod fixtures;
+
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt::{Debug, Formatter};
 use std::io::{self, Cursor, Read};
@@ -59,16 +68,13 @@ use crate::storage::File;
 use crate::storage::{Command as StorageCommand, PeerSummary, Problem, StorageReply};
 use crate::time;
 
-pub mod recording_text;
-mod source;
-mod wait;
-
 pub use crate::connectivity::Reach;
 pub use crate::service::waiting_outside;
 pub use crate::sizes::Sizes;
 pub use crate::sniffer::waiting_for;
 pub use source::{SourceFile, source_files};
 pub use wait::{PATIENCE, Rings, has_rung, has_rung_already, settle, until};
+
 pub const SECONDS_PER_DAY: i64 = time::SECONDS_PER_DAY;
 
 const PREFIX_LENGTH: u8 = 24;
@@ -78,6 +84,28 @@ const NOT_MODIFIED: u16 = 304;
 const NOT_FOUND: u16 = 404;
 
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+pub const STEADY_DELAY: Duration = Duration::from_millis(14);
+
+pub const THIS_COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);
+pub const HOTSPOT: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
+pub const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 23);
+pub const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+pub const INTERNET_PEER: Ipv4Addr = Ipv4Addr::new(74, 125, 250, 129);
+pub const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
+pub const WI_FI_ID: &str = "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}";
+pub const HOTSPOT_ID: &str = "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}";
+pub const WI_FI_DESCRIPTION: &str = "Intel(R) Wi-Fi 6 AX201 160MHz";
+pub const NOW: u64 = 1_794_052_800;
+
+#[cfg(test)]
+pub(crate) const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
+#[cfg(test)]
+pub(crate) const IANA_V6: &[u8] = b"Address Block,Globally Reachable\n2001:db8::/32,False\n";
+#[cfg(test)]
+pub(crate) const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
+#[cfg(test)]
+pub(crate) const TAG: &str = "\"seven\"";
 
 #[derive(Clone)]
 pub struct ManualClock {
@@ -223,16 +251,6 @@ impl Drop for ScratchFolder {
     }
 }
 
-pub const STEADY_DELAY: Duration = Duration::from_millis(14);
-
-#[must_use]
-pub fn reply_after(target: IpAddr, delay: Option<Duration>) -> Reply {
-    delay.map_or(Reply::TimedOut, |delay| Reply::Answered {
-        from: target,
-        delay,
-    })
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct SteadyPinger;
 
@@ -246,14 +264,6 @@ impl Pinger for SteadyPinger {
 pub struct ScriptedNeighbours {
     readings: Arc<Mutex<VecDeque<NeighbourReading>>>,
     reads: Arc<AtomicU32>,
-}
-
-fn table_of(rows: Vec<NeighbourRow>) -> NeighbourReading {
-    NeighbourReading {
-        neighbour_table: Ok(rows),
-        hotspot: Hotspot::NotRunning,
-        own_hardware: Vec::new(),
-    }
 }
 
 impl ScriptedNeighbours {
@@ -485,38 +495,10 @@ impl TestEngine {
     }
 }
 
-#[must_use]
-pub fn has_started(sniffer: &Sniffer) -> bool {
-    sniffer.ready(&[Need::Started(None)], None, &|| false) == Readiness::Ready
-}
-
 #[derive(Debug)]
 pub struct HeldStorage {
     pub started: Receiver<()>,
     pub finished: Receiver<()>,
-}
-
-#[must_use]
-pub fn hold_storage_until_asked_to_stop(sniffer: &Sniffer) -> HeldStorage {
-    let storage = sniffer.storage_handle().commands();
-    let (started, has_started) = mpsc::channel();
-    let (finished, has_finished) = mpsc::channel();
-    let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerSummary>, Problem>| {
-        started.send(()).unwrap_or_default();
-        let deadline = Instant::now() + PATIENCE;
-        while storage.is_accepting() && Instant::now() < deadline {
-            thread::yield_now();
-        }
-        finished.send(()).unwrap_or_default();
-        true
-    }));
-    let _ignored = sniffer
-        .storage_handle()
-        .has_sent(StorageCommand::Everyone(busy));
-    HeldStorage {
-        started: has_started,
-        finished: has_finished,
-    }
 }
 
 #[derive(Debug)]
@@ -524,111 +506,6 @@ pub struct HeldCapture {
     pub entered: Receiver<()>,
     pub release: Sender<()>,
 }
-
-#[must_use]
-pub fn hold_capture_at_its_next_feed(sniffer: &Sniffer) -> Option<HeldCapture> {
-    let (entered, has_entered) = mpsc::channel();
-    let (release, gate) = mpsc::channel();
-    let gate = Mutex::new(gate);
-    let is_first = AtomicBool::new(true);
-    let sink = Sink::new(move |_: Feed| {
-        if is_first.swap(false, Ordering::AcqRel) {
-            entered.send(()).unwrap_or_default();
-            gate.lock().recovered().recv().unwrap_or_default();
-        }
-        true
-    });
-    sniffer
-        .capture_handle()
-        .has_subscribed(Subscription::Feed(sink))
-        .then_some(HeldCapture {
-            entered: has_entered,
-            release,
-        })
-}
-
-pub(crate) fn gives_up_when(is_asked: bool, message: &str) {
-    assert!(!is_asked, "{message}");
-}
-
-#[must_use]
-pub fn clock() -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(NOW)
-}
-
-#[must_use]
-pub fn moment() -> Moment {
-    moment_at(clock())
-}
-
-#[must_use]
-pub fn moment_at(wall: SystemTime) -> Moment {
-    Moment {
-        instant: Instant::now(),
-        wall,
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn measurement(title: &str) -> Option<u64> {
-    let value = include_str!("../../../docs/reference/measurements.md")
-        .lines()
-        .filter_map(|line| line.strip_prefix('|'))
-        .find_map(|row| {
-            let mut cells = row.split('|').map(str::trim);
-            let name = cells.next()?;
-            let value = cells.next()?;
-            (name == title).then_some(value)
-        })?;
-    value
-        .chars()
-        .skip_while(|character| !character.is_ascii_digit())
-        .take_while(|character| character.is_ascii_digit() || *character == ',')
-        .filter(char::is_ascii_digit)
-        .collect::<String>()
-        .parse()
-        .ok()
-}
-
-#[must_use]
-pub fn recorded_computer() -> Option<Vec<Datagram>> {
-    let network = Subnet::try_from("192.168.1.0/24").ok()?;
-    let special = Registry::built_in();
-    let mut datagrams = Vec::new();
-    for row in include_str!("../tests/recordings/this-pc.txt").lines() {
-        let (stamp, frame) = row.split_once(' ')?;
-        let (seconds, microseconds) = stamp.split_once('.')?;
-        let time = SystemTime::UNIX_EPOCH
-            + Duration::new(
-                seconds.parse().ok()?,
-                microseconds.parse::<u32>().ok()?.checked_mul(1_000)?,
-            );
-        let bytes = frame
-            .as_bytes()
-            .chunks(2)
-            .map(|pair| u8::from_str_radix(str::from_utf8(pair).ok()?, 16).ok())
-            .collect::<Option<Vec<u8>>>()?;
-        if let Some(FrameReading::Datagram(datagram)) =
-            FrameReading::of(&bytes, LinkLayer::Ethernet, network, time, &special)
-        {
-            datagrams.push(datagram);
-        }
-    }
-    Some(datagrams)
-}
-
-pub const THIS_COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);
-pub const HOTSPOT: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
-pub const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 23);
-pub const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
-pub const INTERNET_PEER: Ipv4Addr = Ipv4Addr::new(74, 125, 250, 129);
-pub const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
-pub const WI_FI_ID: &str = "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}";
-pub const HOTSPOT_ID: &str = "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}";
-pub const WI_FI_DESCRIPTION: &str = "Intel(R) Wi-Fi 6 AX201 160MHz";
-pub const NOW: u64 = 1_794_052_800;
-
-pub mod fixtures;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Matched {
@@ -896,7 +773,7 @@ impl ServedPages {
             Matched::Whole => address == page.text,
             Matched::Part => address.contains(&page.text),
         });
-        let answer = served.map(|served| &served.answer);
+        let answer = served.map(|present_served| &present_served.answer);
         gives_up_when(matches!(answer, Some(Answer::Panic)), "the fetch gave up");
         match answer {
             Some(Answer::Page(page)) => Ok(page.clone()),
@@ -963,26 +840,6 @@ impl Exchange for ServedPages {
     }
 }
 
-fn answers_not_modified(page: &Page, headers: &[Header], received: SystemTime) -> bool {
-    if let Some(tag) = page.headers.entity_tag.as_ref()
-        && headers
-            .iter()
-            .any(|header| matches!(header, Header::IfNoneMatch(asked) if asked == tag))
-    {
-        return true;
-    }
-    let Some(page_date) = page.headers.last_modified.as_ref() else {
-        return false;
-    };
-    let Some(asked_date) = headers.iter().find_map(|header| match header {
-        Header::IfModifiedSince(asked) => Some(asked),
-        Header::AcceptRdapJson | Header::IfNoneMatch(_) => None,
-    }) else {
-        return false;
-    };
-    page_date.is_no_later_than(asked_date, received)
-}
-
 struct Trickle;
 
 impl Read for Trickle {
@@ -1025,62 +882,6 @@ impl Read for Broken {
     fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
         Err(io::Error::from(io::ErrorKind::ConnectionReset))
     }
-}
-
-#[must_use]
-pub const fn standard() -> Npcap {
-    Npcap {
-        version: Version::MINIMUM,
-        access: CaptureAccess::StandardUser,
-    }
-}
-
-pub fn outdated_npcap(major: u16, minor: u16) -> Result<Npcap, Defect> {
-    NpcapInstall {
-        is_service_registered: true,
-        is_admin_only: false,
-        library_version: Some(format!(
-            "Npcap version {major}.{minor}, based on libpcap version 1.10.6"
-        )),
-    }
-    .check()
-}
-
-#[must_use]
-pub fn approved(target: Target) -> Vec<Approved> {
-    let locations = Locations::built_in();
-    let confirmations = [target.clone()];
-    hiding::approve(vec![target.clone()], &[], &locations)
-        .or_else(|_| hiding::approve(vec![target], &confirmations, &locations))
-        .unwrap_or_default()
-}
-
-#[must_use]
-pub fn adapter(name: &str, description: &str, address: Ipv4Addr) -> Adapter {
-    let network = Subnet::new(address, PREFIX_LENGTH).unwrap_or(Subnet::MULTICAST);
-    Adapter {
-        name: name.to_owned(),
-        description: description.to_owned(),
-        addresses: vec![InterfaceAddress { address, network }],
-    }
-}
-
-#[must_use]
-pub fn wi_fi() -> Adapter {
-    adapter(
-        &format!("\\Device\\NPF_{WI_FI_ID}"),
-        WI_FI_DESCRIPTION,
-        THIS_COMPUTER,
-    )
-}
-
-#[must_use]
-pub fn hotspot() -> Adapter {
-    adapter(
-        &format!("\\Device\\NPF_{HOTSPOT_ID}"),
-        "Microsoft Wi-Fi Direct Virtual Adapter #2",
-        HOTSPOT,
-    )
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1351,13 +1152,6 @@ impl TestCapture {
     }
 }
 
-fn change_adapters(shared: &Shared, adapters: Vec<Adapter>) {
-    *shared.adapters.lock().recovered() = Ok(adapters);
-    if let Some(watch) = shared.watch.lock().recovered().as_ref() {
-        watch.has_delivered(());
-    }
-}
-
 impl CaptureSystem for TestCapture {
     fn read_processes(&self) -> Result<Reading, Message> {
         self.shared.process_reads.fetch_add(1, Ordering::AcqRel);
@@ -1384,8 +1178,8 @@ impl CaptureSystem for TestCapture {
             "the adapter list can't be read",
         );
         let probe = self.shared.probe.lock().recovered().clone();
-        if let Some(probe) = probe {
-            probe();
+        if let Some(present_probe) = probe {
+            present_probe();
         }
         let adapters = self.shared.adapters.lock().recovered().clone();
         if let Some(doorbell) = &self.doorbell {
@@ -1409,8 +1203,8 @@ impl CaptureSystem for TestCapture {
         Some(Box::new(DropGuard::new(
             Arc::downgrade(&self.shared),
             |shared: Weak<Shared>| {
-                if let Some(shared) = shared.upgrade() {
-                    *shared.watch.lock().recovered() = None;
+                if let Some(upgraded_shared) = shared.upgrade() {
+                    *upgraded_shared.watch.lock().recovered() = None;
                 }
             },
         )))
@@ -1481,59 +1275,6 @@ impl CaptureSystem for TestCapture {
         Ok(())
     }
 }
-
-fn deliver(events: &Sink<Observation>, delivered: Vec<Observation>) {
-    for event in delivered {
-        events.has_delivered(event);
-    }
-}
-
-fn later(work: impl FnOnce() + Send + 'static) -> Result<(), Unopened> {
-    thread::Builder::new()
-        .name("test-capture".to_owned())
-        .spawn(work)
-        .map(drop)
-        .map_err(|error| Unopened::Thread(Message::new(error.to_string())))
-}
-
-#[must_use]
-pub fn json_paths(text: &str) -> Option<BTreeSet<String>> {
-    let json = json::parse(text.as_bytes())?;
-    let mut paths = BTreeSet::new();
-    gather_paths(&json, "", &mut paths);
-    Some(paths)
-}
-
-fn gather_paths(json: &Json, prefix: &str, paths: &mut BTreeSet<String>) {
-    match json {
-        Json::Object(members) => {
-            for (key, member) in members {
-                let path = if prefix.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{prefix}.{key}")
-                };
-                gather_paths(member, &path, paths);
-                paths.insert(path);
-            }
-        }
-        Json::List(items) => {
-            for item in items {
-                gather_paths(item, prefix, paths);
-            }
-        }
-        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) => {}
-    }
-}
-
-#[cfg(test)]
-pub(crate) const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
-#[cfg(test)]
-pub(crate) const IANA_V6: &[u8] = b"Address Block,Globally Reachable\n2001:db8::/32,False\n";
-#[cfg(test)]
-pub(crate) const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
-#[cfg(test)]
-pub(crate) const TAG: &str = "\"seven\"";
 
 #[cfg(test)]
 #[derive(Clone)]
@@ -1621,15 +1362,15 @@ impl Computer {
 
     pub(crate) fn network(&self) -> ScriptedNetwork {
         let network = ScriptedNetwork::serving(self.served_pages()).reporting(self.reports);
-        let network = if self.can_exchange {
+        let exchange_network = if self.can_exchange {
             network
         } else {
             network.refusing_exchange("WinHTTP didn't open")
         };
         if self.has_no_watch {
-            network.without_watch()
+            exchange_network.without_watch()
         } else {
-            network
+            exchange_network
         }
     }
 
@@ -1651,11 +1392,290 @@ impl Computer {
     }
 }
 
+#[must_use]
+pub fn reply_after(target: IpAddr, delay: Option<Duration>) -> Reply {
+    delay.map_or(Reply::TimedOut, |present_delay| Reply::Answered {
+        from: target,
+        delay: present_delay,
+    })
+}
+
+fn table_of(rows: Vec<NeighbourRow>) -> NeighbourReading {
+    NeighbourReading {
+        neighbour_table: Ok(rows),
+        hotspot: Hotspot::NotRunning,
+        own_hardware: Vec::new(),
+    }
+}
+
+#[must_use]
+pub fn has_started(sniffer: &Sniffer) -> bool {
+    sniffer.ready(&[Need::Started(None)], None, &|| false) == Readiness::Ready
+}
+
+#[must_use]
+pub fn hold_storage_until_asked_to_stop(sniffer: &Sniffer) -> HeldStorage {
+    let storage = sniffer.storage_handle().commands();
+    let (started, has_started) = mpsc::channel();
+    let (finished, has_finished) = mpsc::channel();
+    let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerSummary>, Problem>| {
+        started.send(()).unwrap_or_default();
+        let now = Instant::now();
+        let deadline = now.checked_add(PATIENCE).unwrap_or(now);
+        while storage.is_accepting() && Instant::now() < deadline {
+            thread::yield_now();
+        }
+        finished.send(()).unwrap_or_default();
+        true
+    }));
+    let _ignored = sniffer
+        .storage_handle()
+        .has_sent(StorageCommand::Everyone(busy));
+    HeldStorage {
+        started: has_started,
+        finished: has_finished,
+    }
+}
+
+#[must_use]
+pub fn hold_capture_at_its_next_feed(sniffer: &Sniffer) -> Option<HeldCapture> {
+    let (entered, has_entered) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate_slot = Mutex::new(gate);
+    let is_first = AtomicBool::new(true);
+    let sink = Sink::new(move |_: Feed| {
+        if is_first.swap(false, Ordering::AcqRel) {
+            entered.send(()).unwrap_or_default();
+            gate_slot.lock().recovered().recv().unwrap_or_default();
+        }
+        true
+    });
+    sniffer
+        .capture_handle()
+        .has_subscribed(Subscription::Feed(sink))
+        .then_some(HeldCapture {
+            entered: has_entered,
+            release,
+        })
+}
+
+pub(crate) fn gives_up_when(is_asked: bool, message: &str) {
+    assert!(!is_asked, "{message}");
+}
+
+#[must_use]
+pub fn after(time: SystemTime, duration: Duration) -> SystemTime {
+    time.checked_add(duration).unwrap_or(time)
+}
+
+#[must_use]
+pub fn before(time: SystemTime, duration: Duration) -> SystemTime {
+    time.checked_sub(duration).unwrap_or(time)
+}
+
+#[must_use]
+pub fn after_epoch(duration: Duration) -> SystemTime {
+    after(SystemTime::UNIX_EPOCH, duration)
+}
+
+#[must_use]
+pub fn clock() -> SystemTime {
+    after_epoch(Duration::from_secs(NOW))
+}
+
+#[must_use]
+pub fn moment() -> Moment {
+    moment_at(clock())
+}
+
+#[must_use]
+pub fn moment_at(wall: SystemTime) -> Moment {
+    Moment {
+        instant: Instant::now(),
+        wall,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn measurement(title: &str) -> Option<u64> {
+    let value = include_str!("../../../docs/reference/measurements.md")
+        .lines()
+        .filter_map(|line| line.strip_prefix('|'))
+        .find_map(|row| {
+            let mut cells = row.split('|').map(str::trim);
+            let name = cells.next()?;
+            let value = cells.next()?;
+            (name == title).then_some(value)
+        })?;
+    value
+        .chars()
+        .skip_while(|character| !character.is_ascii_digit())
+        .take_while(|character| character.is_ascii_digit() || *character == ',')
+        .filter(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
+#[must_use]
+pub fn recorded_computer() -> Option<Vec<Datagram>> {
+    let network = Subnet::try_from("192.168.1.0/24").ok()?;
+    let special = Registry::built_in();
+    let mut datagrams = Vec::new();
+    for row in include_str!("../tests/recordings/this-pc.txt").lines() {
+        let (stamp, frame) = row.split_once(' ')?;
+        let (seconds, microseconds) = stamp.split_once('.')?;
+        let time = after_epoch(Duration::new(
+            seconds.parse().ok()?,
+            microseconds.parse::<u32>().ok()?.checked_mul(1_000)?,
+        ));
+        let bytes = frame
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(str::from_utf8(pair).ok()?, 16).ok())
+            .collect::<Option<Vec<u8>>>()?;
+        if let Some(FrameReading::Datagram(datagram)) =
+            FrameReading::of(&bytes, LinkLayer::Ethernet, network, time, &special)
+        {
+            datagrams.push(datagram);
+        }
+    }
+    Some(datagrams)
+}
+
+fn answers_not_modified(page: &Page, headers: &[Header], received: SystemTime) -> bool {
+    if let Some(tag) = page.headers.entity_tag.as_ref()
+        && headers
+            .iter()
+            .any(|header| matches!(header, Header::IfNoneMatch(asked) if asked == tag))
+    {
+        return true;
+    }
+    let Some(page_date) = page.headers.last_modified.as_ref() else {
+        return false;
+    };
+    let Some(asked_date) = headers.iter().find_map(|header| match header {
+        Header::IfModifiedSince(asked) => Some(asked),
+        Header::AcceptRdapJson | Header::IfNoneMatch(_) => None,
+    }) else {
+        return false;
+    };
+    page_date.is_no_later_than(asked_date, received)
+}
+
+#[must_use]
+pub const fn standard() -> Npcap {
+    Npcap {
+        version: Version::MINIMUM,
+        access: CaptureAccess::StandardUser,
+    }
+}
+
+pub fn outdated_npcap(major: u16, minor: u16) -> Result<Npcap, Defect> {
+    NpcapInstall {
+        is_service_registered: true,
+        is_admin_only: false,
+        library_version: Some(format!(
+            "Npcap version {major}.{minor}, based on libpcap version 1.10.6"
+        )),
+    }
+    .check()
+}
+
+#[must_use]
+pub fn approved(target: Target) -> Vec<Approved> {
+    let locations = Locations::built_in();
+    let confirmations = [target.clone()];
+    hiding::approve(vec![target.clone()], &[], &locations)
+        .or_else(|_| hiding::approve(vec![target], &confirmations, &locations))
+        .unwrap_or_default()
+}
+
+#[must_use]
+pub fn adapter(name: &str, description: &str, address: Ipv4Addr) -> Adapter {
+    let network = Subnet::new(address, PREFIX_LENGTH).unwrap_or(Subnet::MULTICAST);
+    Adapter {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        addresses: vec![InterfaceAddress { address, network }],
+    }
+}
+
+#[must_use]
+pub fn wi_fi() -> Adapter {
+    adapter(
+        &format!("\\Device\\NPF_{WI_FI_ID}"),
+        WI_FI_DESCRIPTION,
+        THIS_COMPUTER,
+    )
+}
+
+#[must_use]
+pub fn hotspot() -> Adapter {
+    adapter(
+        &format!("\\Device\\NPF_{HOTSPOT_ID}"),
+        "Microsoft Wi-Fi Direct Virtual Adapter #2",
+        HOTSPOT,
+    )
+}
+
+fn change_adapters(shared: &Shared, adapters: Vec<Adapter>) {
+    *shared.adapters.lock().recovered() = Ok(adapters);
+    if let Some(watch) = shared.watch.lock().recovered().as_ref() {
+        watch.has_delivered(());
+    }
+}
+
+fn deliver(events: &Sink<Observation>, delivered: Vec<Observation>) {
+    for event in delivered {
+        events.has_delivered(event);
+    }
+}
+
+fn later(work: impl FnOnce() + Send + 'static) -> Result<(), Unopened> {
+    thread::Builder::new()
+        .name("test-capture".to_owned())
+        .spawn(work)
+        .map(drop)
+        .map_err(|error| Unopened::Thread(Message::new(error.to_string())))
+}
+
+#[must_use]
+pub fn json_paths(text: &str) -> Option<BTreeSet<String>> {
+    let json = json::parse(text.as_bytes())?;
+    let mut paths = BTreeSet::new();
+    gather_paths(&json, "", &mut paths);
+    Some(paths)
+}
+
+fn gather_paths(json: &Json, prefix: &str, paths: &mut BTreeSet<String>) {
+    match json {
+        Json::Object(members) => {
+            for (key, member) in members {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                gather_paths(member, &path, paths);
+                paths.insert(path);
+            }
+        }
+        Json::List(items) => {
+            for item in items {
+                gather_paths(item, prefix, paths);
+            }
+        }
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) => {}
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn at(milliseconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH
-        + Duration::from_secs(1_793_999_534)
-        + Duration::from_millis(milliseconds)
+    after(
+        after_epoch(Duration::from_secs(1_793_999_534)),
+        Duration::from_millis(milliseconds),
+    )
 }
 
 #[cfg(test)]
@@ -1685,6 +1705,3 @@ pub(crate) fn refuse_joins(folders: &Folders) {
         )
         .expect("a trigger that refuses");
 }
-
-#[cfg(test)]
-mod tests;

@@ -31,7 +31,7 @@ impl PeerLists {
         for (list, peer) in members.rows {
             lists.members.entry(peer).or_default().insert(list);
         }
-        Ok((lists, names.skipped + members.skipped))
+        Ok((lists, names.skipped.saturating_add(members.skipped)))
     }
 
     pub(crate) fn apply(&mut self, change: Change) {

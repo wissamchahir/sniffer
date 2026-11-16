@@ -11,6 +11,14 @@ use crate::json::Json;
 use crate::table;
 use crate::wording;
 
+pub(super) struct Found<'found> {
+    pub(super) notes: &'found PeerNotes,
+    pub(super) history: Option<&'found PeerHistory>,
+    pub(super) sighting: Option<&'found Sighting>,
+    pub(super) peer_time: Option<&'found PeerTime>,
+    pub(super) now: SystemTime,
+}
+
 pub(super) fn peer(
     peer: IpAddr,
     notes: &PeerNotes,
@@ -27,15 +35,15 @@ pub(super) fn peer(
 fn history_of(found: Option<&PeerHistory>) -> Vec<String> {
     match found {
         None => vec![wording::NEVER_SEEN.to_owned()],
-        Some(found) => {
+        Some(present_found) => {
             let mut lines = vec![
-                wording::peer_summary(&found.summary),
-                wording::seen(found.summary.seen),
+                wording::peer_summary(&present_found.summary),
+                wording::seen(present_found.summary.seen),
             ];
             lines.extend(table::lines(
-                wording::times_rows(Overview::of_history(found)).into_iter(),
+                wording::times_rows(Overview::of_history(present_found)).into_iter(),
             ));
-            lines.extend(found.joins.iter().flat_map(wording::join_lines));
+            lines.extend(present_found.joins.iter().flat_map(wording::join_lines));
             lines
         }
     }
@@ -48,25 +56,17 @@ pub(super) fn history(found: &[PeerSummary]) -> String {
         found
             .iter()
             .enumerate()
-            .map(|(index, found)| {
+            .map(|(index, found_summary)| {
                 format!(
                     "{}. {} {}",
                     index.saturating_add(1),
-                    found.address,
-                    wording::peer_summary(found)
+                    found_summary.address,
+                    wording::peer_summary(found_summary)
                 )
             })
             .collect()
     };
     table::text(&lines)
-}
-
-pub(super) struct Found<'found> {
-    pub(super) notes: &'found PeerNotes,
-    pub(super) history: Option<&'found PeerHistory>,
-    pub(super) sighting: Option<&'found Sighting>,
-    pub(super) peer_time: Option<&'found PeerTime>,
-    pub(super) now: SystemTime,
 }
 
 pub(super) fn peer_json(peer: IpAddr, found: &Found<'_>) -> Json {
@@ -84,15 +84,17 @@ pub(super) fn peer_json(peer: IpAddr, found: &Found<'_>) -> Json {
         ("lists", Json::list(&found.notes.lists, Json::text)),
         (
             "time_zone",
-            Json::optional(zone, |zone| Json::text(zone.value.as_str())),
+            Json::optional(zone, |present_zone| Json::text(present_zone.value.as_str())),
         ),
         (
             "time_zone_source",
-            Json::optional(zone, |zone| Json::text(zone.source.origin.to_string())),
+            Json::optional(zone, |present_zone| {
+                Json::text(present_zone.source.origin.to_string())
+            }),
         ),
         (
             "time_zone_source_date",
-            Json::optional(zone, |zone| Json::Time(zone.source.as_of)),
+            Json::optional(zone, |present_zone| Json::Time(present_zone.source.as_of)),
         ),
         (
             "sighting",
@@ -107,12 +109,12 @@ pub(super) fn peer_json(peer: IpAddr, found: &Found<'_>) -> Json {
 pub(super) fn history_list_json(found: &[PeerSummary]) -> Json {
     Json::Object(vec![(
         "peers",
-        Json::list(found.iter().enumerate(), |(index, found)| {
+        Json::list(found.iter().enumerate(), |(index, found_summary)| {
             let mut members = vec![
                 ("row", Json::count(index.saturating_add(1))),
-                ("address", Json::address(found.address)),
+                ("address", Json::address(found_summary.address)),
             ];
-            members.extend(summary(found));
+            members.extend(summary(found_summary));
             Json::Object(members)
         }),
     )])

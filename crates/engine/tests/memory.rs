@@ -9,17 +9,31 @@ use sniffer_engine::devices::Devices;
 use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
 
-struct Counting;
-
 static HELD: AtomicUsize = AtomicUsize::new(0);
 static MOST_HELD: AtomicUsize = AtomicUsize::new(0);
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 static MEASURING: Mutex<()> = Mutex::new(());
 
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+#[cfg(windows)]
+const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 14_632_048;
+#[cfg(windows)]
+const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 742;
+#[cfg(windows)]
+const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
+#[cfg(windows)]
+const CEILING_DIVISOR: usize = 20;
+
+struct Counting;
+
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-        let held = HELD.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+        let held = HELD
+            .fetch_add(layout.size(), Ordering::Relaxed)
+            .saturating_add(layout.size());
         MOST_HELD.fetch_max(held, Ordering::Relaxed);
         unsafe { System.alloc(layout) }
     }
@@ -30,9 +44,6 @@ unsafe impl GlobalAlloc for Counting {
     }
 }
 
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-
 fn datagram(host: u32, direction: Direction, millis: u64) -> Datagram {
     let [_, second, third, fourth] = host.to_be_bytes();
     Datagram {
@@ -40,7 +51,7 @@ fn datagram(host: u32, direction: Direction, millis: u64) -> Datagram {
             local: 3074,
             remote: 3074,
         },
-        remote: Ipv4Addr::from(0x5100_0000 + host).into(),
+        remote: Ipv4Addr::from(0x5100_0000_u32.saturating_add(host)).into(),
         reading: AddressReading::Ipv4Header,
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
         sender_hardware: Some([0x02, 0x00, 0x00, second, third, fourth]),
@@ -48,7 +59,9 @@ fn datagram(host: u32, direction: Direction, millis: u64) -> Datagram {
         direction,
         bytes: 48,
         header: None,
-        time: SystemTime::UNIX_EPOCH + Duration::from_millis(millis),
+        time: SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_millis(millis))
+            .unwrap_or(SystemTime::UNIX_EPOCH),
     }
 }
 
@@ -113,19 +126,10 @@ fn measures_the_memory_each_peer_holds() {
 }
 
 #[cfg(windows)]
-const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 14_632_048;
-#[cfg(windows)]
-const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 742;
-#[cfg(windows)]
-const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
-#[cfg(windows)]
-const CEILING_DIVISOR: usize = 20;
-
-#[cfg(windows)]
 fn filled_and_held(count: u32) -> (Peers, usize) {
     let before = HELD.load(Ordering::Relaxed);
     let peers = filled(count);
-    let held = HELD.load(Ordering::Relaxed) - before;
+    let held = HELD.load(Ordering::Relaxed).saturating_sub(before);
     (peers, held)
 }
 

@@ -21,8 +21,8 @@ impl Times {
     pub(crate) fn of_joins(
         joins: impl IntoIterator<Item = (SystemTime, SystemTime)>,
     ) -> Option<Self> {
-        let mut joins = joins.into_iter();
-        let (first, last) = joins.next()?;
+        let mut join_iterator = joins.into_iter();
+        let (first, last) = join_iterator.next()?;
         let mut times = Self {
             rejoins: 0,
             first_seen: first,
@@ -31,7 +31,7 @@ impl Times {
             stayed: last.duration_since(first).unwrap_or_default(),
         };
         let mut latest_first = first;
-        for (join_first, join_last) in joins {
+        for (join_first, join_last) in join_iterator {
             times.rejoins = times.rejoins.saturating_add(1);
             times.first_seen = times.first_seen.min(join_first);
             times.last_seen = times.last_seen.max(join_last);

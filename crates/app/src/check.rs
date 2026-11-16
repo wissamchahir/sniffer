@@ -24,22 +24,22 @@ fn check(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, wording::CHECK_COMMAND.options)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, wording::CHECK_COMMAND.options)?;
     let longest = seconds(&options)?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {
         let choice = chosen_adapter(sniffer, asked);
-        let snapshot = if let Some(longest) = longest {
+        let snapshot = if let Some(present_longest) = longest {
             waiting::ready(sniffer, host, &[Need::Notebook, Need::Lists])?;
-            collect(sniffer, &choice, longest, host)?
+            collect(sniffer, &choice, present_longest, host)?
         } else {
             waiting::ready(sniffer, host, &[Need::Settled(Some(choice))])?;
             sniffer.capture()
         };
         let check = sniffer.check();
-        let captured = longest.map(|longest| Captured {
-            longest,
+        let captured = longest.map(|present_longest| Captured {
+            longest: present_longest,
             snapshot: &snapshot,
         });
         print(
@@ -78,7 +78,9 @@ fn check_json(check: &Check, longest: Option<Duration>) -> Json {
     Json::Object(vec![
         (
             "capture_seconds",
-            Json::optional(longest, |longest| Json::Number(longest.as_secs())),
+            Json::optional(longest, |present_longest| {
+                Json::Number(present_longest.as_secs())
+            }),
         ),
         ("peers_shown", Json::optional(peers_shown, Json::count)),
         ("problems", Json::List(problems)),

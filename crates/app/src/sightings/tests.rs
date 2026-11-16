@@ -21,7 +21,7 @@ use sniffer_engine::sightings::{
 };
 use sniffer_engine::source::{Origin, Source as ValueSource, Sourced};
 use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
-use sniffer_engine::test_support::{Sizes, clock as now};
+use sniffer_engine::test_support::{Sizes, before, clock as now};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
@@ -42,7 +42,7 @@ fn value_source() -> ValueSource {
 }
 
 fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
-    let organization = organization.map(str::to_owned);
+    let owned_organization = organization.map(str::to_owned);
     let source = value_source();
     Sighting {
         address: IpAddr::V4(Ipv4Addr::from(address)),
@@ -65,7 +65,7 @@ fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
             remote_ports: PortTrail::of(6672),
             local_ports: PortTrail::of(6672),
             received_gaps: None,
-            last_packet: now() - Duration::from_secs(120),
+            last_packet: before(now(), Duration::from_secs(120)),
         }),
         country: None,
         country_source: None,
@@ -81,8 +81,8 @@ fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
         classification_source: Some(source),
         owner: Owner::Unlisted,
         is_tunnel: false,
-        organization_source: organization.as_ref().map(|_| source),
-        organization,
+        organization_source: owned_organization.as_ref().map(|_| source),
+        organization: owned_organization,
         hostname: Some(ResolvedHostname::Verified("dns.google".to_owned())),
         hostname_source: Some(source),
         label: None,

@@ -16,6 +16,19 @@ use crate::rates::{Peak, Peaks};
 use crate::storage::columns::milliseconds;
 use crate::storage::files::read_integer;
 
+macro_rules! gap_columns {
+    () => {
+        "
+    ALTER TABLE joins ADD COLUMN gap_count INTEGER;
+    ALTER TABLE joins ADD COLUMN gap_smallest INTEGER;
+    ALTER TABLE joins ADD COLUMN gap_lower_quartile INTEGER;
+    ALTER TABLE joins ADD COLUMN gap_median INTEGER;
+    ALTER TABLE joins ADD COLUMN gap_upper_quartile INTEGER;
+    ALTER TABLE joins ADD COLUMN gap_largest INTEGER;
+"
+    };
+}
+
 pub(crate) const LAYOUT_1: &str = "
     CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
     CREATE TABLE joins(
@@ -105,19 +118,6 @@ pub(crate) const LAYOUT_5: &str = "
     ALTER TABLE joins ADD COLUMN most_bytes_received_at INTEGER;
 ";
 
-macro_rules! gap_columns {
-    () => {
-        "
-    ALTER TABLE joins ADD COLUMN gap_count INTEGER;
-    ALTER TABLE joins ADD COLUMN gap_smallest INTEGER;
-    ALTER TABLE joins ADD COLUMN gap_lower_quartile INTEGER;
-    ALTER TABLE joins ADD COLUMN gap_median INTEGER;
-    ALTER TABLE joins ADD COLUMN gap_upper_quartile INTEGER;
-    ALTER TABLE joins ADD COLUMN gap_largest INTEGER;
-"
-    };
-}
-
 pub(crate) const LAYOUT_6: &str = concat!(
     "
     ALTER TABLE joins ADD COLUMN smallest_bytes_sent INTEGER;
@@ -149,12 +149,7 @@ pub(crate) const LAYOUTS: &[&str] = &[
     LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7,
 ];
 
-pub(crate) fn add_missing_gap_columns(history: &Database) -> Result<(), DatabaseError> {
-    if read_integer(history, HAS_GAP_COLUMNS)? == 0 {
-        history.transaction(|history| history.execute(GAP_COLUMNS))?;
-    }
-    Ok(())
-}
+const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen), sniffs = sniffs + excluded.sniffs, joins = joins + excluded.joins";
 
 pub(super) struct WrittenRun {
     pub(super) number: SniffNumber,
@@ -245,6 +240,13 @@ impl JoinRow {
     }
 }
 
+pub(crate) fn add_missing_gap_columns(history: &Database) -> Result<(), DatabaseError> {
+    if read_integer(history, HAS_GAP_COLUMNS)? == 0 {
+        history.transaction(|transaction_history| transaction_history.execute(GAP_COLUMNS))?;
+    }
+    Ok(())
+}
+
 fn traffic_values(
     columns: &TrafficColumns,
     traffic: Traffic,
@@ -305,13 +307,19 @@ fn peaks_values(columns: &PeaksColumns, peaks: Peaks) -> [(&'static str, Value<'
 
 fn peak_values(columns: &PeakColumns, peak: Option<Peak>) -> [(&'static str, Value<'static>); 3] {
     match peak {
-        Some(peak) => [
+        Some(present_peak) => [
             (
                 columns.packets,
-                Value::Integer(i64::from(peak.rate.packets)),
+                Value::Integer(i64::from(present_peak.rate.packets)),
             ),
-            (columns.bytes, Value::Integer(stored(peak.rate.bytes))),
-            (columns.start, Value::Integer(milliseconds(peak.start))),
+            (
+                columns.bytes,
+                Value::Integer(stored(present_peak.rate.bytes)),
+            ),
+            (
+                columns.start,
+                Value::Integer(milliseconds(present_peak.start)),
+            ),
         ],
         None => [
             (columns.packets, Value::Null),
@@ -483,8 +491,6 @@ pub(super) fn write_run(
         joins: written,
     })
 }
-
-const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen), sniffs = sniffs + excluded.sniffs, joins = joins + excluded.joins";
 
 fn stored(count: u64) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)

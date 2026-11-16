@@ -95,7 +95,7 @@ fn state(session: &Session, remote: [u8; 4]) -> Option<(Kind, State, u64, usize)
             peer.kind,
             peer.state,
             peer.times.rejoins,
-            peer.earlier.len() + 1,
+            peer.earlier.len().saturating_add(1),
         )
     })
 }

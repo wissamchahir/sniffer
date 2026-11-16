@@ -1,3 +1,5 @@
+mod alone;
+
 use crate::database::{Database, DatabaseFailure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -37,6 +39,8 @@ use crate::storage::service::open_file;
 use crate::test_support::{self, FRIEND, ManualClock, TestCapture, TestEngine, approved};
 use crate::test_support::{PATIENCE, has_started, settle, until};
 use crate::test_support::{Scratch, ScriptedPinger};
+
+const KILLED_FOLDER: &str = "SNIFFER_KILLED_FOLDER";
 
 pub(crate) fn refuse_joins(folders: &Folders) {
     let database = File::History.open(folders.local()).expect("history opens");
@@ -398,7 +402,7 @@ fn saved_country_and_port_rules_hide_their_peers_after_a_restart() {
                 ])
                 .hidden
                 .iter()
-                .map(|(peer, rule)| (peer.address, rule.id))
+                .map(|(listed_peer, rule)| (listed_peer.address, rule.id))
                 .collect::<Vec<_>>()
         })
     };
@@ -1635,7 +1639,7 @@ fn records_the_capture_feed_saves_it_after_five_seconds_and_again_at_the_end() {
     })
     .expect("history answers");
     assert_eq!(
-        found.map(|found| (found.summary.address, found.summary.sniffs)),
+        found.map(|present_found| (present_found.summary.address, present_found.summary.sniffs)),
         Some((IpAddr::from(FRIEND), 1))
     );
     assert!(watching.stop_capture());
@@ -1790,9 +1794,11 @@ fn stop_saves_every_packet_the_capture_already_fed() {
         .collect();
     let watching = sniffer(Ok(scratch.folders()), TestCapture::delivering(datagrams));
     let (release, gate) = mpsc::channel::<()>();
-    let gate = Mutex::new(gate);
+    let gate_slot = Mutex::new(gate);
     let busy = StorageReply::to(Sink::new(move |_| {
-        gate.lock().is_ok_and(|gate| gate.recv().is_ok())
+        gate_slot
+            .lock()
+            .is_ok_and(|locked_gate| locked_gate.recv().is_ok())
     }));
     assert!(watching.storage_handle().has_sent(Command::Everyone(busy)));
     assert!(has_started(&watching));
@@ -1810,8 +1816,6 @@ fn stop_saves_every_packet_the_capture_already_fed() {
     let everyone = ask(again.storage_handle(), Command::Everyone).expect("history answers");
     assert_eq!(everyone.len(), PEER_LIMIT);
 }
-
-const KILLED_FOLDER: &str = "SNIFFER_KILLED_FOLDER";
 
 #[test]
 fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
@@ -1867,8 +1871,6 @@ fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
     );
     assert_eq!(found.first().map(|peer| peer.join_count), Some(1));
 }
-
-mod alone;
 
 #[test]
 fn stop_says_when_the_last_save_failed() {

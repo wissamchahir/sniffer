@@ -56,9 +56,9 @@ impl Wiring {
     }
 
     fn checked<T>(&self, started: Result<T, StartError>) -> Result<T, StartError> {
-        let started = started?;
+        let started_service = started?;
         self.check()?;
-        Ok(started)
+        Ok(started_service)
     }
 }
 
@@ -138,6 +138,14 @@ impl Pinger for NoPinger {
     }
 }
 
+pub(super) struct LookupInputs {
+    pub(super) system: Box<dyn LookupSystem>,
+    pub(super) network: Arc<dyn Network>,
+    pub(super) folders: Result<Folders, FolderError>,
+    pub(super) special: Arc<Registry>,
+    pub(super) is_enabled: bool,
+}
+
 pub(super) fn history_sink<S>(
     mailbox: &Mailbox<S>,
     wrap: impl Fn(Vec<Feed>) -> S::Event + Send + Sync + 'static,
@@ -163,7 +171,9 @@ pub(super) fn start_session(
     let wire = Arc::clone(wiring);
     let started = start(Session::new(numbers), changes, move |publisher, mailbox| {
         let fallback = Sink::new(|_: Event| false);
-        let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
+        let history = events.map_or(fallback, |present_events| {
+            present_events.sink(|event: Event| event)
+        });
         wire.join(
             capture.has_subscribed(Subscription::History(history_sink(&mailbox, |feeds| feeds))),
             Step::SessionFeed,
@@ -171,14 +181,6 @@ pub(super) fn start_session(
         SessionService::new(publisher, owners, history)
     });
     wiring.checked(started)
-}
-
-pub(super) struct LookupInputs {
-    pub(super) system: Box<dyn LookupSystem>,
-    pub(super) network: Arc<dyn Network>,
-    pub(super) folders: Result<Folders, FolderError>,
-    pub(super) special: Arc<Registry>,
-    pub(super) is_enabled: bool,
 }
 
 pub(super) fn start_lookups(
@@ -237,23 +239,27 @@ pub(super) fn start_storage(
         *slot = Some(mailbox);
         service
     });
-    let storage = storage?;
+    let started_storage = storage?;
     wiring.join(
         capture.has_sent(Command::Choose(
-            storage.read(|stored| stored.choice().clone()),
+            started_storage.read(|stored| stored.choice().clone()),
         )),
         Step::SavedAdapterChoice,
     );
     wiring.join(
-        capture.has_sent(Command::ChooseDevice(storage.read(Stored::device_choice))),
+        capture.has_sent(Command::ChooseDevice(
+            started_storage.read(Stored::device_choice),
+        )),
         Step::SavedDeviceChoice,
     );
     wiring.join(
-        capture.has_sent(Command::ChooseMirroring(storage.read(Stored::mirroring))),
+        capture.has_sent(Command::ChooseMirroring(
+            started_storage.read(Stored::mirroring),
+        )),
         Step::SavedMirroring,
     );
     wiring.check()?;
-    Ok((storage, events))
+    Ok((started_storage, events))
 }
 
 pub(super) fn start_lists(

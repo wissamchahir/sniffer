@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::io::{self, Write};
 use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +26,8 @@ use crate::http::{
 use crate::message::Message;
 
 const BUDGET: Duration = Duration::from_hours(1);
+
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 
 pub(crate) struct Order<'order> {
     pub(crate) entry: &'order CatalogueEntry,
@@ -57,78 +62,6 @@ struct Install<'install> {
     published: [u8; SHA_256_BYTES],
     validators: Validators,
     stamp: Stamp,
-}
-
-fn admit(index: &Index, held: &Existing<'_>) -> Result<(), Failure> {
-    let records = index.records();
-    if records == 0 {
-        return Err(Failure::Empty);
-    }
-    if records.saturating_mul(2) < held.records {
-        return Err(Failure::TooFew {
-            records,
-            held: held.records,
-        });
-    }
-    let built = index.built().unwrap_or(UNIX_EPOCH);
-    let held_built = held.built.unwrap_or(UNIX_EPOCH);
-    if built < held_built {
-        return Err(Failure::Older {
-            built: Some(built),
-            held: Some(held_built),
-        });
-    }
-    Ok(())
-}
-
-fn request<'request>(
-    address: &'request HttpsAddress,
-    validators: &'request Validators,
-    expected: Expected,
-    stop: Option<&'request AtomicBool>,
-) -> Request<'request> {
-    let conditional = match expected.conditional {
-        Freshness::Unconditional => Conditional::Unconditional,
-        Freshness::IfChanged => Conditional::IfChanged(validators),
-    };
-    Request {
-        address,
-        conditional,
-        ceiling: Ceiling(expected.ceiling()),
-        accept: Accept::Anything,
-        budget: BUDGET,
-        stop,
-    }
-}
-
-pub(crate) fn trial(
-    entry: &CatalogueEntry,
-    address: &HttpsAddress,
-    held: &Existing<'_>,
-    stop: &AtomicBool,
-    http: &mut Http,
-) -> Result<usize, Failure> {
-    let expected = match entry.source {
-        Provider::Feed(download) => download.expected,
-        Provider::Page { file, .. } => file,
-        Provider::Checksummed { .. } | Provider::Monthly { .. } => {
-            return Err(Failure::NoTrial(entry.key.to_owned()));
-        }
-    };
-    let validators = Validators::default();
-    let mut download = Vec::new();
-    http.fetch(
-        &request(address, &validators, expected, Some(stop)),
-        &mut download,
-    )
-    .map_err(Failure::Fetch)?;
-    let index = entry
-        .kind
-        .parse(download)
-        .and_then(Index::walked)
-        .map_err(Failure::Unparsed)?;
-    admit(&index, held)?;
-    Ok(index.records())
 }
 
 pub(crate) struct Refresh<'refresh, 'order> {
@@ -410,30 +343,14 @@ impl<W: Write> Write for Capped<W> {
             return Err(io::Error::from(io::ErrorKind::FileTooLarge));
         }
         let written = self.inner.write(bytes)?;
-        self.left -= u64::try_from(written).unwrap_or(u64::MAX).min(self.left);
+        self.left = self
+            .left
+            .saturating_sub(u64::try_from(written).unwrap_or(u64::MAX));
         Ok(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
-    }
-}
-
-const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
-
-#[cfg(feature = "fuzzing")]
-pub(crate) fn unpack(download: &[u8], ceiling: Bytes) -> Option<Vec<u8>> {
-    if !download.starts_with(&GZIP_MAGIC) {
-        return None;
-    }
-    let mut unpacked = Vec::new();
-    let mut unpacking = Unpacking::new(&mut unpacked, ceiling.value());
-    let unpacked_whole = unpacking
-        .write_all(download)
-        .and_then(|()| unpacking.finish());
-    match unpacked_whole {
-        Ok(()) => Some(unpacked),
-        Err(_) => Some(Vec::new()),
     }
 }
 
@@ -478,13 +395,13 @@ impl<W: Write> Write for Unpacking<'_, W> {
         if head.len() < GZIP_MAGIC.len() {
             return Ok(take);
         }
-        let head = mem::take(head);
-        if head == GZIP_MAGIC {
+        let taken_head = mem::take(head);
+        if taken_head == GZIP_MAGIC {
             self.form = Form::Gzip;
-            self.decoder.write_all(&head)?;
+            self.decoder.write_all(&taken_head)?;
         } else {
             self.form = Form::Plain;
-            self.decoder.get_mut().write_all(&head)?;
+            self.decoder.get_mut().write_all(&taken_head)?;
         }
         Ok(take)
     }
@@ -497,5 +414,90 @@ impl<W: Write> Write for Unpacking<'_, W> {
     }
 }
 
-#[cfg(test)]
-mod tests;
+fn admit(index: &Index, held: &Existing<'_>) -> Result<(), Failure> {
+    let records = index.records();
+    if records == 0 {
+        return Err(Failure::Empty);
+    }
+    if records.saturating_mul(2) < held.records {
+        return Err(Failure::TooFew {
+            records,
+            held: held.records,
+        });
+    }
+    let built = index.built().unwrap_or(UNIX_EPOCH);
+    let held_built = held.built.unwrap_or(UNIX_EPOCH);
+    if built < held_built {
+        return Err(Failure::Older {
+            built: Some(built),
+            held: Some(held_built),
+        });
+    }
+    Ok(())
+}
+
+fn request<'request>(
+    address: &'request HttpsAddress,
+    validators: &'request Validators,
+    expected: Expected,
+    stop: Option<&'request AtomicBool>,
+) -> Request<'request> {
+    let conditional = match expected.conditional {
+        Freshness::Unconditional => Conditional::Unconditional,
+        Freshness::IfChanged => Conditional::IfChanged(validators),
+    };
+    Request {
+        address,
+        conditional,
+        ceiling: Ceiling(expected.ceiling()),
+        accept: Accept::Anything,
+        budget: BUDGET,
+        stop,
+    }
+}
+
+pub(crate) fn trial(
+    entry: &CatalogueEntry,
+    address: &HttpsAddress,
+    held: &Existing<'_>,
+    stop: &AtomicBool,
+    http: &mut Http,
+) -> Result<usize, Failure> {
+    let expected = match entry.source {
+        Provider::Feed(download) => download.expected,
+        Provider::Page { file, .. } => file,
+        Provider::Checksummed { .. } | Provider::Monthly { .. } => {
+            return Err(Failure::NoTrial(entry.key.to_owned()));
+        }
+    };
+    let validators = Validators::default();
+    let mut download = Vec::new();
+    http.fetch(
+        &request(address, &validators, expected, Some(stop)),
+        &mut download,
+    )
+    .map_err(Failure::Fetch)?;
+    let index = entry
+        .kind
+        .parse(download)
+        .and_then(Index::walked)
+        .map_err(Failure::Unparsed)?;
+    admit(&index, held)?;
+    Ok(index.records())
+}
+
+#[cfg(feature = "fuzzing")]
+pub(crate) fn unpack(download: &[u8], ceiling: Bytes) -> Option<Vec<u8>> {
+    if !download.starts_with(&GZIP_MAGIC) {
+        return None;
+    }
+    let mut unpacked = Vec::new();
+    let mut unpacking = Unpacking::new(&mut unpacked, ceiling.value());
+    let unpacked_whole = unpacking
+        .write_all(download)
+        .and_then(|()| unpacking.finish());
+    match unpacked_whole {
+        Ok(()) => Some(unpacked),
+        Err(_) => Some(Vec::new()),
+    }
+}

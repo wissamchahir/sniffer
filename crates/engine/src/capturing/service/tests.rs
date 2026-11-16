@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod snapshot_benchmark;
+
 use crate::capture::NpcapError;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -44,11 +47,11 @@ struct Bench {
 impl Bench {
     fn start(capture: TestCapture) -> Self {
         let changes = Changes::default();
-        let capture = TestCapture {
+        let doorbell_capture = TestCapture {
             doorbell: Some(changes.doorbell()),
             ..capture
         };
-        let system = capture.clone();
+        let system = doorbell_capture.clone();
         let handle = start(Capturing::default(), &changes, move |publisher, mailbox| {
             CaptureService::new(
                 publisher,
@@ -59,7 +62,7 @@ impl Bench {
         })
         .expect("the capture service starts");
         let bench = Self {
-            capture,
+            capture: doorbell_capture,
             changes,
             handle,
         };
@@ -88,6 +91,30 @@ impl Bench {
 
     fn change_addresses(&self, adapters: Vec<Adapter>) {
         self.capture.change_adapters(adapters);
+    }
+}
+
+struct Held {
+    heard: Sender<Feed>,
+    gate: Receiver<()>,
+    is_blocked: bool,
+}
+
+impl Service for Held {
+    type Command = ();
+    type Event = Feed;
+    type State = ();
+
+    const THREAD: &str = "held";
+
+    fn command(&mut self, (): (), _now: Moment) {}
+
+    fn event(&mut self, feed: Feed, _now: Moment) {
+        if self.is_blocked {
+            self.is_blocked = false;
+            self.gate.recv_timeout(PATIENCE).unwrap_or_default();
+        }
+        drop(self.heard.send(feed));
     }
 }
 
@@ -624,10 +651,10 @@ fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
     assert!(
         bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
     );
-    let read = read.lock().recovered().clone();
+    let read_states = read.lock().recovered().clone();
     assert!(
-        matches!(read.as_slice(), [CaptureState::Capturing { .. }]),
-        "{read:?}"
+        matches!(read_states.as_slice(), [CaptureState::Capturing { .. }]),
+        "{read_states:?}"
     );
 }
 
@@ -883,7 +910,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
     ))));
     let (entered, entering) = mpsc::channel();
     let (release, gate) = mpsc::channel::<()>();
-    let gate = Mutex::new(gate);
+    let gate_slot = Mutex::new(gate);
     let is_holding = AtomicBool::new(true);
     assert!(
         bench
@@ -891,7 +918,8 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
             .has_subscribed(Subscription::Feed(Sink::new(move |feed| {
                 if matches!(feed, Feed::Datagram(_)) && is_holding.swap(false, Ordering::AcqRel) {
                     entered.send(()).unwrap_or_default();
-                    gate.lock()
+                    gate_slot
+                        .lock()
                         .recovered()
                         .recv_timeout(PATIENCE)
                         .unwrap_or_default();
@@ -947,30 +975,6 @@ fn a_run_sink_hears_each_run_but_no_datagram() {
     assert!(bench.handle.has_sent(Command::Stop));
     assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Closed(_))));
     assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
-}
-
-struct Held {
-    heard: Sender<Feed>,
-    gate: Receiver<()>,
-    is_blocked: bool,
-}
-
-impl Service for Held {
-    type Command = ();
-    type Event = Feed;
-    type State = ();
-
-    const THREAD: &str = "held";
-
-    fn command(&mut self, (): (), _now: Moment) {}
-
-    fn event(&mut self, feed: Feed, _now: Moment) {
-        if self.is_blocked {
-            self.is_blocked = false;
-            self.gate.recv_timeout(PATIENCE).unwrap_or_default();
-        }
-        drop(self.heard.send(feed));
-    }
 }
 
 fn feed_datagram() -> Feed {
@@ -1082,9 +1086,6 @@ fn a_dead_feed_sink_stops_hearing_the_feed() {
     ));
     assert_eq!(visits.load(Ordering::Acquire), 1);
 }
-
-#[cfg(windows)]
-mod snapshot_benchmark;
 
 #[test]
 fn prints_the_service_and_its_system_without_what_they_hold() {

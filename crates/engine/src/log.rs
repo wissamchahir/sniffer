@@ -59,9 +59,9 @@ impl Log {
     pub(crate) fn beside(folders: &Result<Folders, FolderError>, clock: Clock) -> Self {
         folders.as_ref().map_or_else(
             |_| Self::default(),
-            |folders| {
+            |present_folders| {
                 Self(Some(Arc::new(Mutex::new(Written {
-                    path: path_in(folders),
+                    path: path_in(present_folders),
                     clock,
                 }))))
             },
@@ -70,68 +70,11 @@ impl Log {
 
     pub(crate) fn write(&self, entry: LogEntry<'_>) {
         if let Some(written) = &self.0 {
-            let written = written.lock().recovered();
-            let line = format!("{} {entry}\n", rfc3339(written.clock.now().wall));
-            drop(append(&written.path, line.as_bytes()));
+            let locked_written = written.lock().recovered();
+            let line = format!("{} {entry}\n", rfc3339(locked_written.clock.now().wall));
+            drop(append(&locked_written.path, line.as_bytes()));
         }
     }
-}
-
-fn path_in(folders: &Folders) -> PathBuf {
-    folders.local().join(LOG_FILE)
-}
-
-fn append(path: &Path, line: &[u8]) -> io::Result<()> {
-    let held = fs::metadata(path).map_or(0, |metadata| metadata.len());
-    let length = u64::try_from(line.len()).unwrap_or(u64::MAX);
-    if held.saturating_add(length) > LOG_CEILING {
-        let kept = newest(path, LOG_CEILING / 2)?;
-        let partial = path.with_file_name(PARTIAL);
-        fs::write(&partial, kept)?;
-        fs::rename(&partial, path)?;
-    }
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?
-        .write_all(line)
-}
-
-fn newest(path: &Path, most: u64) -> io::Result<Vec<u8>> {
-    let mut file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    let start = file.metadata()?.len().saturating_sub(most);
-    file.seek(SeekFrom::Start(start))?;
-    let mut held = Vec::new();
-    file.take(most).read_to_end(&mut held)?;
-    if start == 0 {
-        return Ok(held);
-    }
-    let first_end = memchr::memchr(b'\n', &held).map_or(held.len(), |end| end + 1);
-    Ok(held.split_off(first_end))
-}
-
-fn unseen<'held>(held: &'held [u8], last: &[u8]) -> &'held [u8] {
-    let complete = memchr::memrchr(b'\n', held)
-        .and_then(|end| held.get(..=end))
-        .unwrap_or(&[]);
-    if last.is_empty() {
-        return complete;
-    }
-    let mut end = complete.len();
-    for line in complete.split_inclusive(|byte| *byte == b'\n').rev() {
-        if line == last {
-            return complete.get(end..).unwrap_or(&[]);
-        }
-        end = end.saturating_sub(line.len());
-    }
-    complete
 }
 
 #[derive(Debug)]
@@ -145,7 +88,7 @@ impl Reader {
     pub fn open(folders: Result<Folders, FolderError>, clock: Clock) -> Self {
         Self {
             changes: Changes::with_clock(clock),
-            path: folders.map(|folders| path_in(&folders)),
+            path: folders.map(|opened_folders| path_in(&opened_folders)),
         }
     }
 
@@ -190,6 +133,63 @@ pub enum Trouble {
     Folder(FolderError),
     Unreadable(Message),
     Unwritable(io::Error),
+}
+
+fn path_in(folders: &Folders) -> PathBuf {
+    folders.local().join(LOG_FILE)
+}
+
+fn append(path: &Path, line: &[u8]) -> io::Result<()> {
+    let held = fs::metadata(path).map_or(0, |metadata| metadata.len());
+    let length = u64::try_from(line.len()).unwrap_or(u64::MAX);
+    if held.saturating_add(length) > LOG_CEILING {
+        let kept = newest(path, LOG_CEILING / 2)?;
+        let partial = path.with_file_name(PARTIAL);
+        fs::write(&partial, kept)?;
+        fs::rename(&partial, path)?;
+    }
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(line)
+}
+
+fn newest(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let start = file.metadata()?.len().saturating_sub(most);
+    file.seek(SeekFrom::Start(start))?;
+    let mut held = Vec::new();
+    file.take(most).read_to_end(&mut held)?;
+    if start == 0 {
+        return Ok(held);
+    }
+    let first_end = memchr::memchr(b'\n', &held).map_or(held.len(), |end| end.saturating_add(1));
+    Ok(held.split_off(first_end))
+}
+
+fn unseen<'held>(held: &'held [u8], last: &[u8]) -> &'held [u8] {
+    let complete = memchr::memrchr(b'\n', held)
+        .and_then(|end| held.get(..=end))
+        .unwrap_or(&[]);
+    if last.is_empty() {
+        return complete;
+    }
+    let mut end = complete.len();
+    for line in complete.split_inclusive(|byte| *byte == b'\n').rev() {
+        if line == last {
+            return complete.get(end..).unwrap_or(&[]);
+        }
+        end = end.saturating_sub(line.len());
+    }
+    complete
 }
 
 #[cfg(test)]

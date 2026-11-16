@@ -16,40 +16,6 @@ impl<Field: AsRef<str>> Record<Field> {
     }
 }
 
-pub(crate) fn is_blank(fields: &[Cow<'_, [u8]>]) -> bool {
-    fields.len() == 1
-        && fields
-            .first()
-            .is_some_and(|field| String::from_utf8_lossy(field).trim().is_empty())
-}
-
-pub(crate) fn rows(text: &str) -> impl Iterator<Item = Record<Cow<'_, str>>> {
-    let mut rows = Rows::new(text.as_bytes());
-    let mut fields = Vec::new();
-    iter::from_fn(move || {
-        let line = rows.next_into(&mut fields)?;
-        Some(Record {
-            line,
-            fields: fields.drain(..).map(text_of).collect(),
-        })
-    })
-}
-
-fn text_of(field: Cow<'_, [u8]>) -> Cow<'_, str> {
-    match field {
-        Cow::Borrowed(bytes) => String::from_utf8_lossy(bytes),
-        Cow::Owned(bytes) => Cow::Owned(String::from_utf8_lossy(&bytes).into_owned()),
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn records(text: &str) -> impl Iterator<Item = Record<String>> + '_ {
-    rows(text).map(|row| Record {
-        line: row.line,
-        fields: row.fields.into_iter().map(Cow::into_owned).collect(),
-    })
-}
-
 pub(crate) struct Rows<'input> {
     bytes: &'input [u8],
     position: usize,
@@ -111,39 +77,73 @@ impl<'input> Rows<'input> {
                 self.position = bytes.len();
                 return (field, Ending::Input);
             };
-            index += found;
+            index = index.saturating_add(found);
             match bytes.get(index).copied() {
                 Some(b'"') => {
                     append(&mut field, bytes.get(run..index).unwrap_or_default());
-                    if is_quoted && bytes.get(index + 1) == Some(&b'"') {
+                    if is_quoted && bytes.get(index.saturating_add(1)) == Some(&b'"') {
                         append(&mut field, bytes.get(index..=index).unwrap_or_default());
-                        index += 2;
+                        index = index.saturating_add(2);
                     } else {
                         is_quoted = !is_quoted;
-                        index += 1;
+                        index = index.saturating_add(1);
                     }
                     run = index;
                 }
                 Some(b',') if !is_quoted => {
                     append(&mut field, bytes.get(run..index).unwrap_or_default());
-                    self.position = index + 1;
+                    self.position = index.saturating_add(1);
                     return (field, Ending::Field);
                 }
                 Some(b'\n') if !is_quoted => {
-                    self.line += 1;
+                    self.line = self.line.saturating_add(1);
                     let piece = bytes.get(run..index).unwrap_or_default();
                     append(&mut field, without_carriage_return(piece));
-                    self.position = index + 1;
+                    self.position = index.saturating_add(1);
                     return (field, Ending::Record);
                 }
                 Some(b'\n') => {
-                    self.line += 1;
-                    index += 1;
+                    self.line = self.line.saturating_add(1);
+                    index = index.saturating_add(1);
                 }
-                _ => index += 1,
+                _ => index = index.saturating_add(1),
             }
         }
     }
+}
+
+pub(crate) fn is_blank(fields: &[Cow<'_, [u8]>]) -> bool {
+    fields.len() == 1
+        && fields
+            .first()
+            .is_some_and(|field| String::from_utf8_lossy(field).trim().is_empty())
+}
+
+pub(crate) fn rows(text: &str) -> impl Iterator<Item = Record<Cow<'_, str>>> {
+    let mut rows = Rows::new(text.as_bytes());
+    let mut fields = Vec::new();
+    iter::from_fn(move || {
+        let line = rows.next_into(&mut fields)?;
+        Some(Record {
+            line,
+            fields: fields.drain(..).map(text_of).collect(),
+        })
+    })
+}
+
+fn text_of(field: Cow<'_, [u8]>) -> Cow<'_, str> {
+    match field {
+        Cow::Borrowed(bytes) => String::from_utf8_lossy(bytes),
+        Cow::Owned(bytes) => Cow::Owned(String::from_utf8_lossy(&bytes).into_owned()),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn records(text: &str) -> impl Iterator<Item = Record<String>> + '_ {
+    rows(text).map(|row| Record {
+        line: row.line,
+        fields: row.fields.into_iter().map(Cow::into_owned).collect(),
+    })
 }
 
 fn without_carriage_return(piece: &[u8]) -> &[u8] {
@@ -241,9 +241,9 @@ mod tests {
     #[test]
     fn tells_a_blank_row_of_bytes_from_one_that_carries_a_field() {
         let blank = |fields: &[&'static [u8]]| {
-            let fields: Vec<Cow<'_, [u8]>> =
+            let cow_fields: Vec<Cow<'_, [u8]>> =
                 fields.iter().map(|field| Cow::Borrowed(*field)).collect();
-            is_blank(&fields)
+            is_blank(&cow_fields)
         };
         assert!(blank(&[b" \t"]));
         assert!(blank(&[b""]));
@@ -271,7 +271,7 @@ mod tests {
 
     fn reference(text: &str) -> Vec<(usize, Vec<String>)> {
         let mut characters = text.chars().peekable();
-        let (mut rows, mut line, mut is_quoted) = (Vec::new(), 1, false);
+        let (mut rows, mut line, mut is_quoted) = (Vec::new(), 1_usize, false);
         loop {
             let (start, mut fields, mut field) = (line, Vec::new(), String::new());
             let mut has_characters = false;
@@ -287,7 +287,7 @@ mod tests {
                     ',' if !is_quoted => fields.push(mem::take(&mut field)),
                     '\r' if !is_quoted && matches!(characters.peek(), None | Some('\n')) => {}
                     '\n' => {
-                        line += 1;
+                        line = line.saturating_add(1);
                         if is_quoted {
                             field.push('\n');
                         } else {

@@ -87,6 +87,30 @@ pub struct Sightings {
     pub problems: Vec<Problem>,
 }
 
+pub(crate) struct Placings(HashMap<IpAddr, (usize, Located)>);
+
+impl Placings {
+    pub(crate) fn country_code(&self, address: IpAddr) -> Option<String> {
+        let (_, located) = self.0.get(&address)?;
+        located
+            .country
+            .as_ref()
+            .map(|country| country.value.code.clone())
+    }
+
+    pub(crate) fn take(&mut self, address: IpAddr) -> Located {
+        let Entry::Occupied(mut entry) = self.0.entry(address) else {
+            return Located::default();
+        };
+        let (left, located) = entry.get_mut();
+        if *left > 1 {
+            *left = left.saturating_sub(1);
+            return located.clone();
+        }
+        entry.remove().1
+    }
+}
+
 pub(crate) fn give_rate_factors(rows: &mut [Sighting], now: SystemTime) {
     let mut counted: Vec<&mut Sighting> = rows
         .iter_mut()
@@ -132,33 +156,11 @@ pub(crate) fn organization_of(
     registration: Option<&Sourced<Registration>>,
 ) -> (Option<String>, Option<Source>) {
     (
-        registration.and_then(|registration| registration.value.organization().map(str::to_owned)),
-        registration.map(|registration| registration.source),
+        registration.and_then(|present_registration| {
+            present_registration.value.organization().map(str::to_owned)
+        }),
+        registration.map(|present_registration| present_registration.source),
     )
-}
-
-pub(crate) struct Placings(HashMap<IpAddr, (usize, Located)>);
-
-impl Placings {
-    pub(crate) fn country_code(&self, address: IpAddr) -> Option<String> {
-        let (_, located) = self.0.get(&address)?;
-        located
-            .country
-            .as_ref()
-            .map(|country| country.value.code.clone())
-    }
-
-    pub(crate) fn take(&mut self, address: IpAddr) -> Located {
-        let Entry::Occupied(mut entry) = self.0.entry(address) else {
-            return Located::default();
-        };
-        let (left, located) = entry.get_mut();
-        if *left > 1 {
-            *left -= 1;
-            return located.clone();
-        }
-        entry.remove().1
-    }
 }
 
 pub(crate) fn listings(
@@ -173,23 +175,23 @@ pub(crate) fn listings(
         .map(|address| lists.observe_in(&locations, *address, answered))
         .collect();
     let located = located(lists, &locations, addresses);
-    let devices: Vec<DeviceSighting> = devices
+    let device_sightings: Vec<DeviceSighting> = devices
         .iter()
         .map(|device| DeviceSighting {
             device: *device,
             maker: lists.sourced_maker(device.hardware),
         })
         .collect();
-    (observed, located, devices)
+    (observed, located, device_sightings)
 }
 
 pub(crate) fn located(lists: &Lists, locations: &Locations, addresses: &[IpAddr]) -> Placings {
     let mut placings = HashMap::with_capacity(addresses.len());
     for address in addresses {
-        placings
+        let placing = placings
             .entry(*address)
-            .or_insert_with(|| (0, lists.located_in(locations, *address)))
-            .0 += 1;
+            .or_insert_with(|| (0, lists.located_in(locations, *address)));
+        placing.0 = usize::saturating_add(placing.0, 1);
     }
     Placings(placings)
 }
@@ -262,7 +264,7 @@ mod tests {
         assert_eq!(
             observed
                 .iter()
-                .map(|observed| observed.address)
+                .map(|observed_peer| observed_peer.address)
                 .collect::<Vec<_>>(),
             addresses
         );
@@ -378,7 +380,7 @@ mod tests {
                 source: registration_source,
             },
         )]);
-        let observed = Observed {
+        let registered_observed = Observed {
             classification: Classification::Known(Typing {
                 ip_type: IpType::Mobile,
                 matched: Matched::Registration,
@@ -387,7 +389,7 @@ mod tests {
             ..observed
         };
         assert_eq!(
-            classification_source(&observed, &HashMap::new(), &registrations),
+            classification_source(&registered_observed, &HashMap::new(), &registrations),
             Some(registration_source)
         );
     }

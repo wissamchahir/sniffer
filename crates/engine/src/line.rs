@@ -1,3 +1,9 @@
+#[cfg(windows)]
+mod windows;
+
+#[cfg(test)]
+mod tests;
+
 use std::fmt::Debug;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant, SystemTime};
@@ -5,9 +11,6 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::Feed;
 use crate::service::{Moment, Publisher, Service};
-
-#[cfg(windows)]
-mod windows;
 
 #[cfg(windows)]
 pub use windows::WindowsPinger;
@@ -21,14 +24,6 @@ const HALF_A_TENTH_OF_A_MILLISECOND_IN_NANOSECONDS: u128 =
     NANOSECONDS_PER_TENTH_OF_A_MILLISECOND / 2;
 const RFC_3550_JITTER_GAIN_SHIFT: u32 = 4;
 const RFC_3550_JITTER_ROUNDING_HALF: u64 = 1 << (RFC_3550_JITTER_GAIN_SHIFT - 1);
-
-#[must_use]
-pub fn tenths_of_a_millisecond(duration: Duration) -> u128 {
-    duration
-        .as_nanos()
-        .saturating_add(HALF_A_TENTH_OF_A_MILLISECOND_IN_NANOSECONDS)
-        / NANOSECONDS_PER_TENTH_OF_A_MILLISECOND
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unreachable {
@@ -261,5 +256,10 @@ impl Service for Monitor {
     }
 }
 
-#[cfg(test)]
-mod tests;
+#[must_use]
+pub fn tenths_of_a_millisecond(duration: Duration) -> u128 {
+    duration
+        .as_nanos()
+        .saturating_add(HALF_A_TENTH_OF_A_MILLISECOND_IN_NANOSECONDS)
+        / NANOSECONDS_PER_TENTH_OF_A_MILLISECOND
+}

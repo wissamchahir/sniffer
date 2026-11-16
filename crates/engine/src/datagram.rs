@@ -1,3 +1,6 @@
+#[cfg(test)]
+pub(crate) mod tests;
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::SystemTime;
 
@@ -119,12 +122,6 @@ impl FrameReading {
             _ => None,
         }
     }
-}
-
-fn is_kept_port(source: u16, destination: u16) -> bool {
-    ![source, destination]
-        .iter()
-        .any(|port| LEFT_OUT_PORTS.contains(port))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,7 +247,7 @@ impl<'frame> Parsed<'frame> {
 }
 
 impl Datagram {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn sample(remote: IpAddr) -> Self {
         Self {
@@ -285,7 +282,7 @@ pub struct Syn {
 }
 
 impl Syn {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn sample(remote: IpAddr) -> Self {
         Self {
@@ -443,6 +440,12 @@ impl Read<'_> {
     }
 }
 
+fn is_kept_port(source: u16, destination: u16) -> bool {
+    ![source, destination]
+        .iter()
+        .any(|port| LEFT_OUT_PORTS.contains(port))
+}
+
 fn unread_ipv6(packet: &SlicedPacket<'_>) -> Option<FrameReading> {
     match &packet.transport {
         Some(TransportSlice::Udp(udp))
@@ -476,6 +479,3 @@ fn first_fragment(header: &Ipv4HeaderSlice<'_>, payload: &[u8]) -> Option<[u16; 
     (usize::from(udp.length()) >= payload.len())
         .then(|| [udp.source_port(), udp.destination_port()])
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

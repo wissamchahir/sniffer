@@ -29,8 +29,8 @@ fn traceroute(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let Some((given, rest)) = positional(&arguments) else {
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let Some((given, rest)) = positional(&remaining_arguments) else {
         return Err(CommandFailure::Usage(
             wording::TRACEROUTE_ARGUMENTS.to_owned(),
         ));
@@ -175,11 +175,15 @@ mod tests {
         pinger: &ScriptedPinger,
         is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Outcome {
-        let pinger = pinger.clone();
-        let arguments: Vec<&str> = ["traceroute"].iter().chain(arguments).copied().collect();
+        let cloned_pinger = pinger.clone();
+        let full_arguments: Vec<&str> = ["traceroute"].iter().chain(arguments).copied().collect();
         run_creating_with(
-            &arguments,
-            move || test_support::stepped().pinging(pinger.clone()).parts(),
+            &full_arguments,
+            move || {
+                test_support::stepped()
+                    .pinging(cloned_pinger.clone())
+                    .parts()
+            },
             "",
             recording::create,
             is_interrupted,

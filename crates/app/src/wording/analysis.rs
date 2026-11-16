@@ -55,7 +55,12 @@ pub(crate) fn report(facts: &Facts) -> String {
     }
     writeln!(text, "\n## Peers").unwrap_or_default();
     for (number, series) in facts.series.iter().enumerate() {
-        text.push_str(&peer(series, number + 1, start, facts.can_hold_syns));
+        text.push_str(&peer(
+            series,
+            number.saturating_add(1),
+            start,
+            facts.can_hold_syns,
+        ));
     }
     text
 }

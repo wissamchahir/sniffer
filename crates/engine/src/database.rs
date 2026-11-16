@@ -1,38 +1,3 @@
-use std::cell::Cell;
-use std::ffi::{CStr, CString, c_char, c_int};
-use std::marker::PhantomData;
-use std::path::Path;
-use std::ptr::{self, NonNull};
-use std::slice;
-
-use crate::message::Message;
-
-#[repr(C)]
-struct Connection([u8; 0]);
-
-#[repr(C)]
-struct Prepared([u8; 0]);
-
-const OK: c_int = 0;
-const GENERIC_ERROR: c_int = 1;
-const BUSY: c_int = 5;
-const CORRUPT: c_int = 11;
-const CONSTRAINT: c_int = 19;
-const NOT_A_DATABASE: c_int = 26;
-const PRIMARY_RESULT_CODE_MASK: c_int = 0xff;
-const ROW: c_int = 100;
-const DONE: c_int = 101;
-const INTEGER_TYPE: c_int = 1;
-const TEXT_TYPE: c_int = 3;
-const NULL_TYPE: c_int = 5;
-const UTF8: u8 = 1;
-const TRANSIENT: isize = -1;
-const READ_TO_NUL_TERMINATOR: c_int = -1;
-const READ_ONLY: c_int = 0x1;
-const READ_WRITE: c_int = 0x2;
-const CREATE: c_int = 0x4;
-const OPEN_FLAGS: c_int = READ_WRITE | CREATE;
-
 #[cfg_attr(windows, link(name = "winsqlite3", kind = "raw-dylib"))]
 #[cfg_attr(not(windows), link(name = "sqlite3"))]
 unsafe extern "system" {
@@ -83,6 +48,44 @@ unsafe extern "system" {
     #[cfg(all(test, windows))]
     fn sqlite3_libversion() -> *const c_char;
 }
+
+#[cfg(test)]
+pub(crate) mod tests;
+
+use std::cell::Cell;
+use std::ffi::{CStr, CString, c_char, c_int};
+use std::marker::PhantomData;
+use std::path::Path;
+use std::ptr::{self, NonNull};
+use std::slice;
+
+use crate::message::Message;
+
+const OK: c_int = 0;
+const GENERIC_ERROR: c_int = 1;
+const BUSY: c_int = 5;
+const CORRUPT: c_int = 11;
+const CONSTRAINT: c_int = 19;
+const NOT_A_DATABASE: c_int = 26;
+const PRIMARY_RESULT_CODE_MASK: c_int = 0xff;
+const ROW: c_int = 100;
+const DONE: c_int = 101;
+const INTEGER_TYPE: c_int = 1;
+const TEXT_TYPE: c_int = 3;
+const NULL_TYPE: c_int = 5;
+const UTF8: u8 = 1;
+const TRANSIENT: isize = -1;
+const READ_TO_NUL_TERMINATOR: c_int = -1;
+const READ_ONLY: c_int = 0x1;
+const READ_WRITE: c_int = 0x2;
+const CREATE: c_int = 0x4;
+const OPEN_FLAGS: c_int = READ_WRITE | CREATE;
+
+#[repr(C)]
+struct Connection([u8; 0]);
+
+#[repr(C)]
+struct Prepared([u8; 0]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DatabaseRefusal {
@@ -212,8 +215,8 @@ impl Database {
         let code =
             unsafe { sqlite3_open_v2(file.as_ptr(), &raw mut connection, flags, ptr::null()) };
         let database = NonNull::new(connection)
-            .map(|connection| Self {
-                connection,
+            .map(|non_null_connection| Self {
+                connection: non_null_connection,
                 state: Cell::new(TransactionState::Idle),
             })
             .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoConnection))?;
@@ -279,8 +282,8 @@ impl Database {
             )
         };
         if code == OK {
-            Ok(NonNull::new(prepared).map(|prepared| Statement {
-                prepared,
+            Ok(NonNull::new(prepared).map(|non_null_prepared| Statement {
+                prepared: non_null_prepared,
                 database: self,
             }))
         } else {
@@ -416,10 +419,11 @@ impl Statement<'_> {
         }
         let mut positions = Vec::with_capacity(values.len());
         for (name, bound) in values {
-            let name = CString::new(format!(":{name}"))
+            let parameter_name = CString::new(format!(":{name}"))
                 .ok()
                 .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
-            let position = unsafe { sqlite3_bind_parameter_index(prepared, name.as_ptr()) };
+            let position =
+                unsafe { sqlite3_bind_parameter_index(prepared, parameter_name.as_ptr()) };
             if position == 0_i32 {
                 return Err(DatabaseError::refused(DatabaseRefusal::UnknownValueName));
             }
@@ -432,23 +436,6 @@ impl Statement<'_> {
             }
         }
         Ok(())
-    }
-}
-
-fn bind_value(prepared: *mut Prepared, position: c_int, bound: Value<'_>) -> c_int {
-    match bound {
-        Value::Null => unsafe { sqlite3_bind_null(prepared, position) },
-        Value::Integer(number) => unsafe { sqlite3_bind_int64(prepared, position, number) },
-        Value::Text(text) => unsafe {
-            sqlite3_bind_text64(
-                prepared,
-                position,
-                text.as_ptr().cast(),
-                u64::try_from(text.len()).unwrap_or(u64::MAX),
-                TRANSIENT,
-                UTF8,
-            )
-        },
     }
 }
 
@@ -466,16 +453,17 @@ pub(crate) struct Row<'statement> {
 impl Row<'_> {
     pub(crate) fn integer(&self, column: usize) -> Result<Option<i64>, DatabaseError> {
         let (prepared, index) = self.column(column, INTEGER_TYPE)?;
-        Ok(index.map(|index| unsafe { sqlite3_column_int64(prepared, index) }))
+        Ok(index.map(|column_index| unsafe { sqlite3_column_int64(prepared, column_index) }))
     }
 
     pub(crate) fn text(&self, column: usize) -> Result<Option<String>, DatabaseError> {
         let (prepared, index) = self.column(column, TEXT_TYPE)?;
         index
-            .map(|index| {
-                let pointer = unsafe { sqlite3_column_text(prepared, index) };
-                let bytes = usize::try_from(unsafe { sqlite3_column_bytes(prepared, index) })
-                    .unwrap_or_default();
+            .map(|column_index| {
+                let pointer = unsafe { sqlite3_column_text(prepared, column_index) };
+                let bytes =
+                    usize::try_from(unsafe { sqlite3_column_bytes(prepared, column_index) })
+                        .unwrap_or_default();
                 let text =
                     (!pointer.is_null()).then(|| unsafe { slice::from_raw_parts(pointer, bytes) });
                 text_from(text)
@@ -512,12 +500,26 @@ impl Row<'_> {
     }
 }
 
+fn bind_value(prepared: *mut Prepared, position: c_int, bound: Value<'_>) -> c_int {
+    match bound {
+        Value::Null => unsafe { sqlite3_bind_null(prepared, position) },
+        Value::Integer(number) => unsafe { sqlite3_bind_int64(prepared, position, number) },
+        Value::Text(text) => unsafe {
+            sqlite3_bind_text64(
+                prepared,
+                position,
+                text.as_ptr().cast(),
+                u64::try_from(text.len()).unwrap_or(u64::MAX),
+                TRANSIENT,
+                UTF8,
+            )
+        },
+    }
+}
+
 fn text_from(text: Option<&[u8]>) -> Result<String, DatabaseError> {
-    let text = text.ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoText))?;
-    String::from_utf8(text.to_vec())
+    let present_text = text.ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoText))?;
+    String::from_utf8(present_text.to_vec())
         .ok()
         .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NotUtf8))
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

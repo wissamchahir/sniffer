@@ -1,6 +1,9 @@
 pub mod numbers;
 mod owners;
 
+#[cfg(test)]
+pub(crate) mod tests;
+
 pub use owners::{NetworkOwners, owner};
 
 use std::collections::{BTreeMap, HashMap};
@@ -51,7 +54,9 @@ impl Spread {
     pub(crate) fn of(mut values: Vec<u64>) -> Option<Self> {
         values.sort_unstable();
         let rank = |numerator: usize| {
-            let index = (values.len() * numerator)
+            let index = values
+                .len()
+                .saturating_mul(numerator)
                 .div_ceil(QUARTERS)
                 .saturating_sub(1);
             values.get(index).copied()
@@ -120,14 +125,6 @@ pub struct Counts {
     pub fragmentation: FragmentationCounts,
     pub with_header: u64,
     pub without_header: u64,
-}
-
-fn count<Value>(counted: &mut Counted<Value>, value: Value)
-where
-    Value: Ord,
-{
-    let times = counted.entry(value).or_insert(0);
-    *times = times.saturating_add(1);
 }
 
 impl Series {
@@ -321,8 +318,8 @@ impl Tally<'_> {
     }
 
     fn close(&mut self, closed: Option<u64>) {
-        if let Some(closed) = closed {
-            self.facts.observed = self.facts.observed.saturating_add(closed);
+        if let Some(closed_total) = closed {
+            self.facts.observed = self.facts.observed.saturating_add(closed_total);
         }
     }
 
@@ -338,13 +335,13 @@ impl Tally<'_> {
                 packets: Vec::new(),
                 syns: Vec::new(),
             });
-            series.len() - 1
+            series.len().saturating_sub(1)
         });
         series.get_mut(index)
     }
 
     fn datagram(&mut self, datagram: &Datagram) {
-        self.facts.packets += 1;
+        self.facts.packets = self.facts.packets.saturating_add(1);
         let run = self.run_counter.number();
         if let Some(series) = self.series_of(datagram.remote) {
             series.packets.push(Packet {
@@ -363,6 +360,14 @@ impl Tally<'_> {
             series.syns.push(microseconds_since_epoch(syn.time));
         }
     }
+}
+
+fn count<Value>(counted: &mut Counted<Value>, value: Value)
+where
+    Value: Ord,
+{
+    let times = counted.entry(value).or_insert(0);
+    *times = times.saturating_add(1);
 }
 
 pub fn gather(
@@ -392,13 +397,13 @@ pub fn gather(
     let mut entries = entries(input);
     for entry in entries.by_ref() {
         match entry {
-            Ok(entry) => {
-                tally.facts.ending = if matches!(entry, Entry::Ended { .. }) {
+            Ok(read_entry) => {
+                tally.facts.ending = if matches!(read_entry, Entry::Ended { .. }) {
                     Ending::Ended
                 } else {
                     Ending::Unended
                 };
-                tally.add(entry)?;
+                tally.add(read_entry)?;
             }
             Err(ReadError::Cut { .. }) => tally.facts.ending = Ending::Cut,
             Err(error) => return Err(error),
@@ -432,6 +437,3 @@ fn gaps(packets: &[Packet], is_counted: impl Fn(&Packet) -> bool) -> Vec<(u64, u
     }
     gaps
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

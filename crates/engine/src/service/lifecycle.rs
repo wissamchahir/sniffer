@@ -159,15 +159,6 @@ impl Drop for Running {
     }
 }
 
-pub(crate) fn cause_of(payload: &(dyn Any + Send)) -> Cause {
-    payload
-        .downcast_ref::<&str>()
-        .map(|cause| (*cause).to_owned())
-        .or_else(|| payload.downcast_ref::<String>().cloned())
-        .filter(|cause| !cause.is_empty())
-        .map_or(Cause::Unsaid, |text| Cause::Said(Message::new(text)))
-}
-
 pub struct Handle<S: Service> {
     pub(super) commands: Commands<S>,
     pub(super) view: View<S::State>,
@@ -287,4 +278,13 @@ impl<S: Service> Drop for Handle<S> {
     fn drop(&mut self) {
         self.commands.stop();
     }
+}
+
+pub(crate) fn cause_of(payload: &(dyn Any + Send)) -> Cause {
+    payload
+        .downcast_ref::<&str>()
+        .map(|cause| (*cause).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .filter(|cause| !cause.is_empty())
+        .map_or(Cause::Unsaid, |text| Cause::Said(Message::new(text)))
 }

@@ -4,6 +4,11 @@ use super::{JsonError, Part, Scalar, Step, texts_at, visit, visit_along};
 
 const DEEPEST: usize = 8;
 
+const NOTHING: &[&[Part<'_>]] = &[];
+const ROOT_ONLY: &[&[Part<'_>]] = &[&[]];
+const ONE_KEY: &[&[Part<'_>]] = &[&[Part::Key("data")]];
+const EACH_ITEM: &[&[Part<'_>]] = &[&[Part::Each], &[Part::Any, Part::Each, Part::Key("ip")]];
+
 fn scalars(text: &str) -> Result<Vec<(String, Scalar<'_>)>, JsonError> {
     scalars_to(text, DEEPEST)
 }
@@ -11,14 +16,14 @@ fn scalars(text: &str) -> Result<Vec<(String, Scalar<'_>)>, JsonError> {
 fn scalars_to(text: &str, deepest: usize) -> Result<Vec<(String, Scalar<'_>)>, JsonError> {
     let mut found = Vec::new();
     visit(text, deepest, &mut |path, scalar| {
-        let path: Vec<String> = path
+        let path_names: Vec<String> = path
             .iter()
             .map(|step| match step {
                 Step::Key(key) => key.to_string(),
                 Step::Index(index) => index.to_string(),
             })
             .collect();
-        found.push((path.join("."), scalar));
+        found.push((path_names.join("."), scalar));
     })?;
     Ok(found)
 }
@@ -281,22 +286,17 @@ fn scalars_along<'text>(
 ) -> Result<Vec<(String, Scalar<'text>)>, JsonError> {
     let mut found = Vec::new();
     visit_along(text, DEEPEST, patterns, &mut |path, scalar| {
-        let path: Vec<String> = path
+        let path_names: Vec<String> = path
             .iter()
             .map(|step| match step {
                 Step::Key(key) => key.to_string(),
                 Step::Index(index) => index.to_string(),
             })
             .collect();
-        found.push((path.join("."), scalar));
+        found.push((path_names.join("."), scalar));
     })?;
     Ok(found)
 }
-
-const NOTHING: &[&[Part<'_>]] = &[];
-const ROOT_ONLY: &[&[Part<'_>]] = &[&[]];
-const ONE_KEY: &[&[Part<'_>]] = &[&[Part::Key("data")]];
-const EACH_ITEM: &[&[Part<'_>]] = &[&[Part::Each], &[Part::Any, Part::Each, Part::Key("ip")]];
 
 #[test]
 fn visits_only_the_scalars_its_patterns_lead_to() {

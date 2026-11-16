@@ -12,11 +12,6 @@ use crate::lists::csv;
 use crate::lists::index::{AssignmentSize, Category, Share};
 use crate::location::AsNumber;
 
-fn cuts(text: &str) -> impl Iterator<Item = &str> {
-    text.char_indices()
-        .map(move |(end, _)| text.get(..end).expect("a character boundary"))
-}
-
 const PIA: AddressFormat = AddressFormat::Json {
     paths: &[&[Key("regions"), Each, Key("servers"), Any, Each, Key("ip")]],
     after: After::Signature,
@@ -32,6 +27,11 @@ const AZURE: AddressFormat = AddressFormat::Json {
     after: After::Nothing,
 };
 
+fn cuts(text: &str) -> impl Iterator<Item = &str> {
+    text.char_indices()
+        .map(move |(end, _)| text.get(..end).expect("a character boundary"))
+}
+
 fn holds(format: &AddressFormat, download: &str, inside: [u8; 4], outside: [u8; 4]) -> usize {
     let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
     assert!(blocks.has_address(Ipv4Addr::from(inside)), "{inside:?}");
@@ -41,10 +41,10 @@ fn holds(format: &AddressFormat, download: &str, inside: [u8; 4], outside: [u8; 
 
 fn holds_ipv6(format: &AddressFormat, download: &str, inside: &str, outside: &str) -> usize {
     let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
-    let inside: Ipv6Addr = inside.parse().expect("an IPv6 address");
-    let outside: Ipv6Addr = outside.parse().expect("an IPv6 address");
-    assert!(blocks.has_address(inside), "{inside}");
-    assert!(!blocks.has_address(outside), "{outside}");
+    let inside_address: Ipv6Addr = inside.parse().expect("an IPv6 address");
+    let outside_address: Ipv6Addr = outside.parse().expect("an IPv6 address");
+    assert!(blocks.has_address(inside_address), "{inside_address}");
+    assert!(!blocks.has_address(outside_address), "{outside_address}");
     blocks.records()
 }
 

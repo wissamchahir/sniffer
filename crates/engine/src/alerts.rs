@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashSet;
 use std::net::IpAddr;
 use std::time::SystemTime;
@@ -9,23 +12,6 @@ use crate::sightings::Sighting;
 
 pub const ON_WORD: &str = "on";
 pub const OFF_WORD: &str = "off";
-
-#[must_use]
-pub fn switch_of(text: &str) -> Option<bool> {
-    let text = text.trim();
-    if text.eq_ignore_ascii_case(ON_WORD) {
-        Some(true)
-    } else if text.eq_ignore_ascii_case(OFF_WORD) {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-#[must_use]
-pub const fn switch_word(is_on: bool) -> &'static str {
-    if is_on { ON_WORD } else { OFF_WORD }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, VariantArray)]
 pub enum AlertKind {
@@ -181,5 +167,19 @@ impl Tracker {
     }
 }
 
-#[cfg(test)]
-mod tests;
+#[must_use]
+pub fn switch_of(text: &str) -> Option<bool> {
+    let trimmed_text = text.trim();
+    if trimmed_text.eq_ignore_ascii_case(ON_WORD) {
+        Some(true)
+    } else if trimmed_text.eq_ignore_ascii_case(OFF_WORD) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub const fn switch_word(is_on: bool) -> &'static str {
+    if is_on { ON_WORD } else { OFF_WORD }
+}

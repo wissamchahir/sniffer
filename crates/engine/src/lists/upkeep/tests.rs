@@ -1,6 +1,7 @@
 use crate::http::Unreached;
+use crate::test_support::after_epoch;
 use crate::test_support::catalogue_entry;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use crate::test_support::fixed;
 use proptest::prelude::*;
@@ -24,7 +25,7 @@ const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
 
 fn at(seconds: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(seconds)
+    after_epoch(Duration::from_secs(seconds))
 }
 
 fn confirmed(seconds: u64) -> Memory {
@@ -351,7 +352,8 @@ fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
     let now = at(NOW);
     let due = Memory::default();
     let start = |entry: &'static CatalogueEntry, memory: &Memory, state| {
-        next_to_start([(entry, memory)].into_iter(), state, now).map(|entry| entry.key)
+        next_to_start([(entry, memory)].into_iter(), state, now)
+            .map(|started_entry| started_entry.key)
     };
     assert_eq!(
         start(catalogue_entry("cloudflare"), &due, DownloadState::Ready),
@@ -411,16 +413,19 @@ fn wakes_for_the_soonest_retry_it_could_start() {
     lists[position("ipverse")].1 = Memory::default().failed_until(waiting(NOW + 60));
     lists[position("nordvpn")].1 = Memory::default().failed_until(waiting(NOW + 120));
     lists[position("mullvad")].1 = Memory::default().failed_until(waiting(NOW - 1));
-    let lists = || lists.iter().map(|(entry, memory)| (*entry, memory));
+    let list_pairs = || lists.iter().map(|(entry, memory)| (*entry, memory));
     assert_eq!(
-        next_wake(lists(), DownloadState::Ready, now),
+        next_wake(list_pairs(), DownloadState::Ready, now),
         Some(at(NOW + 60))
     );
     assert_eq!(
-        next_wake(lists(), DownloadState::Capturing, now),
+        next_wake(list_pairs(), DownloadState::Capturing, now),
         Some(at(NOW + 120))
     );
-    assert_eq!(next_wake(lists(), DownloadState::Unavailable, now), None);
+    assert_eq!(
+        next_wake(list_pairs(), DownloadState::Unavailable, now),
+        None
+    );
 }
 
 proptest! {

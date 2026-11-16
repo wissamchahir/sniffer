@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::time::{Duration, SystemTime};
 
 use super::catalogue::{CatalogueEntry, Every, Provider};
@@ -92,24 +95,6 @@ impl Stamp {
             Self::Day(_) => None,
         }
     }
-}
-
-fn is_day(text: &str) -> bool {
-    text.len() == DAY_NAME_DIGITS && text.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-pub(crate) fn file_name(entry: &CatalogueEntry, stamp: Option<&Stamp>) -> Option<FileName> {
-    let name = match (&entry.source, stamp) {
-        (Provider::Checksummed { .. }, Some(Stamp::Day(day))) => {
-            format!("{}-{day}{DATABASE}", entry.key)
-        }
-        (Provider::Monthly { .. }, Some(Stamp::Month(month))) => {
-            format!("{}-{}{DATABASE}", entry.key, month.name())
-        }
-        (Provider::Checksummed { .. } | Provider::Monthly { .. }, _) => return None,
-        _ => entry.key.to_owned(),
-    };
-    FileName::new(&name)
 }
 
 impl Memory {
@@ -268,7 +253,7 @@ impl Every {
                     .is_ok_and(|age| age >= self.interval().saturating_mul(MISSED_FOR_STALE))
             }),
             Self::Month => memory.month().is_some_and(|held| {
-                Month::of(now).count() - held.count() >= i64::from(MISSED_FOR_STALE)
+                Month::of(now).count().saturating_sub(held.count()) >= i64::from(MISSED_FOR_STALE)
             }),
         }
     }
@@ -297,6 +282,24 @@ impl DownloadState {
             Self::Capturing => !entry.is_large(),
         }
     }
+}
+
+fn is_day(text: &str) -> bool {
+    text.len() == DAY_NAME_DIGITS && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+pub(crate) fn file_name(entry: &CatalogueEntry, stamp: Option<&Stamp>) -> Option<FileName> {
+    let name = match (&entry.source, stamp) {
+        (Provider::Checksummed { .. }, Some(Stamp::Day(day))) => {
+            format!("{}-{day}{DATABASE}", entry.key)
+        }
+        (Provider::Monthly { .. }, Some(Stamp::Month(month))) => {
+            format!("{}-{}{DATABASE}", entry.key, month.name())
+        }
+        (Provider::Checksummed { .. } | Provider::Monthly { .. }, _) => return None,
+        _ => entry.key.to_owned(),
+    };
+    FileName::new(&name)
 }
 
 pub(crate) fn next_to_start<'list, 'memory>(
@@ -343,6 +346,3 @@ pub(crate) fn retry(
 fn later(now: SystemTime, delay: Duration) -> SystemTime {
     now.checked_add(delay).unwrap_or(now)
 }
-
-#[cfg(test)]
-mod tests;

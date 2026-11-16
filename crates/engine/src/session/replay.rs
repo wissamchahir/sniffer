@@ -27,6 +27,15 @@ mod tests {
     const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.recording");
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
 
+    #[derive(Debug)]
+    struct Listed;
+
+    impl Owners for Listed {
+        fn owner(&self, address: IpAddr) -> Owner {
+            analysis::owner(&recording_text::locate(address))
+        }
+    }
+
     fn opening(run: RunNumber) -> Opening {
         Opening {
             run,
@@ -125,15 +134,6 @@ mod tests {
                 (Kind::Player, State::Active)
             ]
         );
-    }
-
-    #[derive(Debug)]
-    struct Listed;
-
-    impl Owners for Listed {
-        fn owner(&self, address: IpAddr) -> Owner {
-            analysis::owner(&recording_text::locate(address))
-        }
     }
 
     #[test]

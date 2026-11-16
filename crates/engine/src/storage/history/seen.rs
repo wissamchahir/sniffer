@@ -28,15 +28,15 @@ pub(super) fn counts(
     now: SystemTime,
 ) -> Result<SeenCounts, DatabaseError> {
     let address = peer.to_string();
-    let now = milliseconds(now);
+    let now_milliseconds = milliseconds(now);
     let mut counts = SeenCounts::default();
     history.prepare(COUNT_SESSIONS)?.rows(
         &[
             Value::Text(&address),
-            Value::Integer(cutoff(now, DAY)),
-            Value::Integer(cutoff(now, WEEK)),
-            Value::Integer(cutoff(now, MONTH)),
-            Value::Integer(cutoff(now, YEAR)),
+            Value::Integer(cutoff(now_milliseconds, DAY)),
+            Value::Integer(cutoff(now_milliseconds, WEEK)),
+            Value::Integer(cutoff(now_milliseconds, MONTH)),
+            Value::Integer(cutoff(now_milliseconds, YEAR)),
         ],
         |row| {
             counts = SeenCounts {
@@ -69,13 +69,13 @@ mod tests {
     fn refuses_to_count_after_sqlite_rolled_the_transaction_back() {
         let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
-        let outcome = history.transaction(|history| {
-            history.execute("INSERT INTO sniffs(number) VALUES (1);")?;
-            let refused = history
+        let outcome = history.transaction(|transaction_history| {
+            transaction_history.execute("INSERT INTO sniffs(number) VALUES (1);")?;
+            let refused = transaction_history
                 .execute("INSERT OR ROLLBACK INTO sniffs(number) VALUES (1);")
                 .expect_err("SQLite refuses the duplicate");
             assert!(refused.is_constraint(), "{refused:?}");
-            super::counts(history, FRIEND.into(), SystemTime::UNIX_EPOCH)
+            super::counts(transaction_history, FRIEND.into(), SystemTime::UNIX_EPOCH)
         });
         assert_eq!(
             outcome.err().map(|error| error.failure().clone()),

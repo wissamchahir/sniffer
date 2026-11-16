@@ -99,18 +99,18 @@ impl ScriptedSystem {
                 let Some(addresses) = script.addresses.get(name) else {
                     return unknown;
                 };
-                let addresses: Vec<IpAddr> = addresses
+                let parsed_addresses: Vec<IpAddr> = addresses
                     .iter()
                     .copied()
                     .filter(|address| Family::of(*address) == *family)
                     .collect();
-                if addresses.is_empty() {
+                if parsed_addresses.is_empty() {
                     DnsReply::Missing {
                         lifetime: Duration::ZERO,
                     }
                 } else {
                     DnsReply::Addresses {
-                        addresses,
+                        addresses: parsed_addresses,
                         lifetime: ADDRESS_LIFETIME,
                     }
                 }

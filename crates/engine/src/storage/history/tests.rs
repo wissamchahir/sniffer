@@ -1,6 +1,7 @@
 use crate::database::DatabaseFailure;
 use crate::database::DatabaseRefusal;
 use crate::ports::tests::trail_parts;
+use crate::test_support::after_epoch;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -26,6 +27,32 @@ use crate::text;
 use crate::times::{Overview, Times};
 
 const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
+
+pub(crate) struct Clock(Instant);
+
+impl Clock {
+    pub(crate) fn new() -> Self {
+        Self(Instant::now())
+    }
+
+    pub(crate) fn at(&self, seconds: u64) -> Moment {
+        Moment {
+            instant: self
+                .0
+                .checked_add(Duration::from_secs(seconds))
+                .unwrap_or(self.0),
+            wall: wall(seconds),
+        }
+    }
+}
+
+struct Opened {
+    scratch: Scratch,
+    history: Database,
+    clock: Clock,
+    run: Run,
+    recorder: HistoryRecorder,
+}
 
 pub(crate) fn datagram_at(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Datagram {
     Datagram {
@@ -60,23 +87,10 @@ pub(crate) fn real_run() -> Run {
     capture.read(live).expect("a live run")
 }
 
-pub(crate) struct Clock(Instant);
-
-impl Clock {
-    pub(crate) fn new() -> Self {
-        Self(Instant::now())
-    }
-
-    pub(crate) fn at(&self, seconds: u64) -> Moment {
-        Moment {
-            instant: self.0 + Duration::from_secs(seconds),
-            wall: wall(seconds),
-        }
-    }
-}
-
 pub(crate) fn wall(seconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds)
+    after_epoch(Duration::from_secs(
+        1_800_000_000_u64.saturating_add(seconds),
+    ))
 }
 
 pub(crate) fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16, seconds: u64) -> Feed {
@@ -102,14 +116,6 @@ fn feed(recorder: &mut HistoryRecorder, history: &Database, heard: &Feed, moment
 
 fn is_failing(recorder: &HistoryRecorder) -> bool {
     matches!(recorder.health(), Health::Failing { .. })
-}
-
-struct Opened {
-    scratch: Scratch,
-    history: Database,
-    clock: Clock,
-    run: Run,
-    recorder: HistoryRecorder,
 }
 
 fn opened() -> Opened {
@@ -1371,8 +1377,8 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_history() {
         ),
         (
             "203.0.113.7".to_owned(),
-            SystemTime::UNIX_EPOCH + Duration::from_millis(2000),
-            SystemTime::UNIX_EPOCH + Duration::from_millis(3000)
+            after_epoch(Duration::from_millis(2000)),
+            after_epoch(Duration::from_millis(3000))
         )
     );
     assert_eq!(
@@ -1419,8 +1425,8 @@ fn moves_a_saved_layout_four_join_to_peaks_with_none_saved() {
     assert_eq!(
         (found.summary.first_seen, found.summary.last_seen),
         (
-            SystemTime::UNIX_EPOCH + Duration::from_millis(2000),
-            SystemTime::UNIX_EPOCH + Duration::from_millis(3000)
+            after_epoch(Duration::from_millis(2000)),
+            after_epoch(Duration::from_millis(3000))
         )
     );
     assert_eq!(
@@ -1466,8 +1472,8 @@ fn moves_a_saved_layout_six_join_to_ports_with_none_saved() {
     assert_eq!(
         (found.summary.first_seen, found.summary.last_seen),
         (
-            SystemTime::UNIX_EPOCH + Duration::from_millis(2000),
-            SystemTime::UNIX_EPOCH + Duration::from_millis(3000)
+            after_epoch(Duration::from_millis(2000)),
+            after_epoch(Duration::from_millis(3000))
         )
     );
     assert_eq!(

@@ -56,11 +56,11 @@ impl Probe {
         S: Service,
     {
         self.errands.fetch_add(1, Ordering::SeqCst);
-        let letters = letters.clone();
+        let cloned_letters = letters.clone();
         Errand {
             errands: Arc::clone(&self.errands),
             ring: Arc::new(move || {
-                drop(letters.try_send(Letter::Ring));
+                drop(cloned_letters.try_send(Letter::Ring));
             }),
         }
     }

@@ -50,6 +50,26 @@ use std::iter;
 
 const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
+const PLAYER_V6: &str = "2606:4700:4700::1111";
+
+const DALLAS: IpAddr = IpAddr::V4(Ipv4Addr::new(5, 6, 7, 8));
+const DENVER: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 10, 11, 12));
+const HELSINKI: IpAddr = IpAddr::V4(Ipv4Addr::new(13, 14, 15, 16));
+
+#[derive(Debug)]
+struct HeldPinger {
+    started: mpsc::Sender<()>,
+    gate: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Pinger for HeldPinger {
+    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
+        self.started.send(()).unwrap_or_default();
+        self.gate.lock().recovered().recv().unwrap_or_default();
+        Reply::TimedOut
+    }
+}
+
 fn datagram(remote: Ipv4Addr) -> Datagram {
     Datagram::sample(remote.into())
 }
@@ -71,8 +91,6 @@ fn one_pc() -> TestCapture {
         Opening::Delivers(vec![Observation::Datagram(datagram(GOOGLE))]),
     )
 }
-
-const PLAYER_V6: &str = "2606:4700:4700::1111";
 
 fn ipv6_datagram(remote: &str) -> Datagram {
     Datagram::sample(remote.parse::<Ipv6Addr>().expect("an address").into())
@@ -115,10 +133,6 @@ fn only_zoned_cities() -> ScriptedNetwork {
     ScriptedNetwork::serving(pages)
 }
 
-const DALLAS: IpAddr = IpAddr::V4(Ipv4Addr::new(5, 6, 7, 8));
-const DENVER: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 10, 11, 12));
-const HELSINKI: IpAddr = IpAddr::V4(Ipv4Addr::new(13, 14, 15, 16));
-
 #[test]
 fn reads_the_local_time_of_two_peers_in_two_zones_and_none_for_a_city_without_a_point() {
     let scratch = Scratch::new();
@@ -147,7 +161,8 @@ fn reads_the_local_time_of_two_peers_in_two_zones_and_none_for_a_city_without_a_
     assert_eq!(denver.zone.value, mountain);
     assert_eq!(denver.time, zones.read(mountain, now));
     assert_eq!(
-        [dallas.time, denver.time].map(|time| time.map(|time| time.utc_offset_minutes)),
+        [dallas.time, denver.time]
+            .map(|time| time.map(|present_time| present_time.utc_offset_minutes)),
         [Some(-360_i32), Some(-420_i32)]
     );
     assert_eq!(sniffer.local_time(HELSINKI), None);
@@ -938,20 +953,6 @@ fn a_storage_only_start_lists_every_label_with_its_peer() {
         ])
     );
     assert_eq!(storage.stop(), Ok(()));
-}
-
-#[derive(Debug)]
-struct HeldPinger {
-    started: mpsc::Sender<()>,
-    gate: Mutex<mpsc::Receiver<()>>,
-}
-
-impl Pinger for HeldPinger {
-    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        self.started.send(()).unwrap_or_default();
-        self.gate.lock().recovered().recv().unwrap_or_default();
-        Reply::TimedOut
-    }
 }
 
 #[test]

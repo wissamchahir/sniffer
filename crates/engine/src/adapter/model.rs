@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -13,36 +16,25 @@ const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 const HOTSPOT_DESCRIPTION: &str = "Microsoft Wi-Fi Direct Virtual Adapter";
 const DEVICE_PREFIX: &str = "\\DEVICE\\NPF_";
 
-pub(super) fn console_sharing(description: &str, address: Ipv4Addr) -> Option<Sharing> {
-    if description.starts_with(HOTSPOT_DESCRIPTION) {
-        (!address.is_link_local()).then_some(Sharing::MobileHotspot)
-    } else {
-        (address == SHARING_ADDRESS).then_some(Sharing::InternetConnectionSharing)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AdapterId(String);
 
 impl AdapterId {
     #[must_use]
     pub fn of(name: &str) -> Self {
-        let name = name.to_uppercase();
-        Self(name.strip_prefix(DEVICE_PREFIX).unwrap_or(&name).to_owned())
+        let uppercase_name = name.to_uppercase();
+        Self(
+            uppercase_name
+                .strip_prefix(DEVICE_PREFIX)
+                .unwrap_or(&uppercase_name)
+                .to_owned(),
+        )
     }
 }
 
 impl fmt::Display for AdapterId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
-    }
-}
-
-fn shown_name(name: &str, description: &str) -> String {
-    if description.is_empty() {
-        AdapterId::of(name).to_string()
-    } else {
-        description.to_owned()
     }
 }
 
@@ -131,10 +123,10 @@ impl Adapter {
         }
         let addresses = reported
             .iter()
-            .filter_map(|reported| {
+            .filter_map(|reported_address| {
                 Some(InterfaceAddress {
-                    address: reported.address,
-                    network: network(*reported)?,
+                    address: reported_address.address,
+                    network: network(*reported_address)?,
                 })
             })
             .collect();
@@ -147,27 +139,10 @@ impl Adapter {
 }
 
 #[cfg(any(windows, test))]
-fn ipv4(address: IpAddr) -> Option<Ipv4Addr> {
-    match address {
-        IpAddr::V4(address) => Some(address),
-        IpAddr::V6(_) => None,
-    }
-}
-
-#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ReportedAddress {
     pub(super) address: Ipv4Addr,
     pub(super) netmask: Option<IpAddr>,
-}
-
-#[cfg(any(windows, test))]
-fn network(reported: ReportedAddress) -> Option<Subnet> {
-    let netmask = ipv4(reported.netmask?)?;
-    if netmask.is_unspecified() {
-        return None;
-    }
-    Subnet::from_netmask(reported.address, netmask)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,29 +160,6 @@ pub enum ListFailure {
         host: Ipv4Addr,
         problem: NetmaskProblem,
     },
-}
-
-#[cfg(any(windows, test))]
-fn console_netmask_problem(
-    description: &str,
-    addresses: &[ReportedAddress],
-) -> Option<(Ipv4Addr, NetmaskProblem)> {
-    let (host, netmask) = addresses
-        .iter()
-        .find(|reported| console_sharing(description, reported.address).is_some())
-        .map(|reported| (reported.address, reported.netmask))?;
-    let problem = match netmask {
-        None => Some(NetmaskProblem::Missing),
-        Some(netmask) => {
-            let is_unreadable = ipv4(netmask).is_none_or(|netmask| {
-                netmask.is_unspecified()
-                    || netmask == Ipv4Addr::BROADCAST
-                    || Subnet::from_netmask(host, netmask).is_none()
-            });
-            is_unreadable.then_some(NetmaskProblem::Unreadable(netmask))
-        }
-    }?;
-    Some((host, problem))
 }
 
 #[cfg(any(windows, test))]
@@ -264,51 +216,65 @@ impl CaptureAdapter {
     }
 }
 
+pub(super) fn console_sharing(description: &str, address: Ipv4Addr) -> Option<Sharing> {
+    if description.starts_with(HOTSPOT_DESCRIPTION) {
+        (!address.is_link_local()).then_some(Sharing::MobileHotspot)
+    } else {
+        (address == SHARING_ADDRESS).then_some(Sharing::InternetConnectionSharing)
+    }
+}
+
+fn shown_name(name: &str, description: &str) -> String {
+    if description.is_empty() {
+        AdapterId::of(name).to_string()
+    } else {
+        description.to_owned()
+    }
+}
+
+#[cfg(any(windows, test))]
+fn ipv4(address: IpAddr) -> Option<Ipv4Addr> {
+    match address {
+        IpAddr::V4(ipv4_address) => Some(ipv4_address),
+        IpAddr::V6(_) => None,
+    }
+}
+
+#[cfg(any(windows, test))]
+fn network(reported: ReportedAddress) -> Option<Subnet> {
+    let netmask = ipv4(reported.netmask?)?;
+    if netmask.is_unspecified() {
+        return None;
+    }
+    Subnet::from_netmask(reported.address, netmask)
+}
+
+#[cfg(any(windows, test))]
+fn console_netmask_problem(
+    description: &str,
+    addresses: &[ReportedAddress],
+) -> Option<(Ipv4Addr, NetmaskProblem)> {
+    let (host, netmask) = addresses
+        .iter()
+        .find(|reported| console_sharing(description, reported.address).is_some())
+        .map(|reported| (reported.address, reported.netmask))?;
+    let problem = match netmask {
+        None => Some(NetmaskProblem::Missing),
+        Some(reported_netmask) => {
+            let is_unreadable = ipv4(reported_netmask).is_none_or(|ipv4_netmask| {
+                ipv4_netmask.is_unspecified()
+                    || ipv4_netmask == Ipv4Addr::BROADCAST
+                    || Subnet::from_netmask(host, ipv4_netmask).is_none()
+            });
+            is_unreadable.then_some(NetmaskProblem::Unreadable(reported_netmask))
+        }
+    }?;
+    Some((host, problem))
+}
+
 #[cfg(windows)]
 pub fn list(loaded: &NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
     let devices = libpcap::Device::list(loaded)
         .map_err(|error| ListFailure::Npcap(NpcapError::from(error)))?;
     devices.into_iter().map(Adapter::try_from).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use std::net::Ipv4Addr;
-
-    use super::{Adapter, CaptureAdapter, InterfaceAddress};
-    use crate::adapter::Origin;
-    use crate::block::Subnet;
-
-    const ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
-
-    fn adapter(description: &str, addresses: Vec<InterfaceAddress>) -> Adapter {
-        Adapter {
-            name: "\\DEVICE\\NPF_{ABC}".to_owned(),
-            description: description.to_owned(),
-            addresses,
-        }
-    }
-
-    #[test]
-    fn words_an_adapters_name_and_addresses() {
-        let unnamed = adapter("", Vec::new());
-        assert_eq!(unnamed.name(), "{ABC}");
-        assert_eq!(unnamed.addresses_text(), "None");
-        let named = adapter(
-            "Wi-Fi",
-            vec![InterfaceAddress {
-                address: ADDRESS,
-                network: Subnet::new(ADDRESS, 8).expect("a /8 block"),
-            }],
-        );
-        assert_eq!(named.name(), "Wi-Fi");
-        assert_eq!(named.addresses_text(), "10.0.0.2/8");
-        let capture = CaptureAdapter {
-            name: "\\DEVICE\\NPF_{ABC}".to_owned(),
-            description: String::new(),
-            network: Subnet::new(ADDRESS, 8).expect("a /8 block"),
-            origin: Origin::Chosen,
-        };
-        assert_eq!(capture.name(), "{ABC}");
-    }
 }

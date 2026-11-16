@@ -75,15 +75,17 @@ fn hundredths(share: &str) -> Option<Share> {
     if !(is_digits(whole) && is_digits(fraction)) {
         return None;
     }
-    let mut digits = fraction.bytes().map(|digit| digit - b'0');
+    let mut digits = fraction.bytes().map(|digit| digit.saturating_sub(b'0'));
     let first = digits.next()?;
     let second = digits.next().unwrap_or(0);
-    let mut kept = u32::from(first) * DECIMAL_BASE + u32::from(second);
+    let mut kept = u32::from(first)
+        .saturating_mul(DECIMAL_BASE)
+        .saturating_add(u32::from(second));
     if digits
         .next()
         .is_some_and(|third| third >= FIRST_DIGIT_THAT_ROUNDS_UP)
     {
-        kept += 1;
+        kept = kept.saturating_add(1);
     }
     whole
         .parse::<u32>()

@@ -74,34 +74,57 @@ pub(crate) fn times_rows(times: Overview) -> [Vec<String>; 6] {
         ],
         vec![
             "Rejoins".to_owned(),
-            count_text(times.last_session.map(|times| times.rejoins)),
-            count_text(times.all_time.map(|times| times.rejoins)),
+            count_text(
+                times
+                    .last_session
+                    .map(|present_times| present_times.rejoins),
+            ),
+            count_text(times.all_time.map(|present_times| present_times.rejoins)),
         ],
         vec![
             "First seen".to_owned(),
-            time_text(times.last_session.map(|times| times.first_seen)),
-            time_text(times.all_time.map(|times| times.first_seen)),
+            time_text(
+                times
+                    .last_session
+                    .map(|present_times| present_times.first_seen),
+            ),
+            time_text(times.all_time.map(|present_times| present_times.first_seen)),
         ],
         vec![
             "Last seen".to_owned(),
-            time_text(times.last_session.map(|times| times.last_seen)),
-            time_text(times.all_time.map(|times| times.last_seen)),
+            time_text(
+                times
+                    .last_session
+                    .map(|present_times| present_times.last_seen),
+            ),
+            time_text(times.all_time.map(|present_times| present_times.last_seen)),
         ],
         vec![
             "Last rejoin".to_owned(),
-            rejoin_text(times.last_session.and_then(|times| times.last_rejoin)),
-            rejoin_text(times.all_time.and_then(|times| times.last_rejoin)),
+            rejoin_text(
+                times
+                    .last_session
+                    .and_then(|present_times| present_times.last_rejoin),
+            ),
+            rejoin_text(
+                times
+                    .all_time
+                    .and_then(|present_times| present_times.last_rejoin),
+            ),
         ],
         vec![
             "Time stayed".to_owned(),
-            stay_text(times.last_session.map(|times| times.stayed)),
-            stay_text(times.all_time.map(|times| times.stayed)),
+            stay_text(times.last_session.map(|present_times| present_times.stayed)),
+            stay_text(times.all_time.map(|present_times| present_times.stayed)),
         ],
     ]
 }
 
 fn count_text(count: Option<u64>) -> String {
-    count.map_or_else(|| UNKNOWN.to_owned(), |count| count.to_string())
+    count.map_or_else(
+        || UNKNOWN.to_owned(),
+        |present_count| present_count.to_string(),
+    )
 }
 
 fn time_text(time: Option<SystemTime>) -> String {
@@ -158,7 +181,7 @@ pub(crate) fn port_trail(trail: &PortTrail) -> String {
 
 fn ports(side: &str, trail: Option<PortTrail>) -> String {
     match trail {
-        Some(trail) => format!("  {side} ports: {}", port_trail(&trail)),
+        Some(present_trail) => format!("  {side} ports: {}", port_trail(&present_trail)),
         None => format!("  {side} ports: none"),
     }
 }

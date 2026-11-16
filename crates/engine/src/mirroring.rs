@@ -15,10 +15,10 @@ impl Mirroring {
 
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim();
-        if text.eq_ignore_ascii_case(Self::ON_WORD) {
+        let trimmed_text = text.trim();
+        if trimmed_text.eq_ignore_ascii_case(Self::ON_WORD) {
             Some(Self::On)
-        } else if text.eq_ignore_ascii_case(Self::OFF_WORD) {
+        } else if trimmed_text.eq_ignore_ascii_case(Self::OFF_WORD) {
             Some(Self::Off)
         } else {
             None

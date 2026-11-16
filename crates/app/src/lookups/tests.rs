@@ -31,6 +31,8 @@ const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 
 const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
 
+const GIVES_UP: &str = "the lookups service gives up";
+
 fn names() -> ScriptedSystem {
     ScriptedSystem::default()
         .pointing(GOOGLE_V6, &["dns.google"])
@@ -56,8 +58,6 @@ fn pages() -> ServedPages {
         );
     pages
 }
-
-const GIVES_UP: &str = "the lookups service gives up";
 
 fn google() -> Registration {
     Registration {

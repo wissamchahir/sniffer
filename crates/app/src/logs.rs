@@ -20,8 +20,9 @@ fn logs(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let is_following = options(&arguments, wording::LOGS_COMMAND.options)?.is_given(FOLLOW_FLAG);
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let is_following =
+        options(&remaining_arguments, wording::LOGS_COMMAND.options)?.is_given(FOLLOW_FLAG);
     let Parts { folders, clock, .. } = (host.parts)();
     let log = Reader::open(folders, clock);
     if !is_following {

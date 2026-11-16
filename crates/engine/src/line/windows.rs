@@ -25,6 +25,14 @@ const REQUEST_SIZE: u16 = 32;
 const REQUEST_BYTES: usize = REQUEST_SIZE as usize;
 const TAIL_BYTES: usize = 32;
 
+const _: () = assert!(
+    size_of::<RequestOptions>() == 8,
+    "Windows reads eight bytes of request options on 32-bit and 64-bit"
+);
+
+const IPV4_REPLY_BYTES: u32 = bytes_of::<Ipv4Reply>();
+const IPV6_REPLY_BYTES: u32 = bytes_of::<Ipv6Reply>();
+
 #[cfg(target_pointer_width = "32")]
 type EchoReply = sniffer_bindings::ICMP_ECHO_REPLY;
 
@@ -40,11 +48,6 @@ struct RequestOptions {
     options_data: u32,
 }
 
-const _: () = assert!(
-    size_of::<RequestOptions>() == 8,
-    "Windows reads eight bytes of request options on 32-bit and 64-bit"
-);
-
 impl RequestOptions {
     fn limiting(hop_limit: u8) -> Self {
         Self {
@@ -57,7 +60,8 @@ impl RequestOptions {
     }
 
     fn pointer(options: Option<&Self>) -> Option<*const IP_OPTION_INFORMATION> {
-        options.map(|options| ptr::from_ref(options).cast::<IP_OPTION_INFORMATION>())
+        options
+            .map(|present_options| ptr::from_ref(present_options).cast::<IP_OPTION_INFORMATION>())
     }
 }
 
@@ -95,9 +99,6 @@ impl Default for Ipv6Reply {
     }
 }
 
-const IPV4_REPLY_BYTES: u32 = bytes_of::<Ipv4Reply>();
-const IPV6_REPLY_BYTES: u32 = bytes_of::<Ipv6Reply>();
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WindowsPinger;
 
@@ -108,6 +109,14 @@ impl Pinger for WindowsPinger {
             IpAddr::V6(address) => echo_ipv6(address, timeout, hop_limit),
         }
     }
+}
+
+struct Heard {
+    replies: u32,
+    error: u32,
+    status: u32,
+    from: IpAddr,
+    round_trip_milliseconds: u32,
 }
 
 fn milliseconds(timeout: Duration) -> u32 {
@@ -122,14 +131,6 @@ fn last_error() -> u32 {
     io::Error::last_os_error()
         .raw_os_error()
         .map_or(0, i32::cast_unsigned)
-}
-
-struct Heard {
-    replies: u32,
-    error: u32,
-    status: u32,
-    from: IpAddr,
-    round_trip_milliseconds: u32,
 }
 
 fn reply_from(heard: &Heard) -> Reply {

@@ -1,3 +1,5 @@
+mod alone;
+
 use std::io::{self, ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,9 +26,28 @@ impl Read for Counted<'_> {
         let (source, left) = self.left.split_at(length);
         target.copy_from_slice(source);
         self.left = left;
-        self.bytes_read += length;
+        self.bytes_read = self.bytes_read.saturating_add(length);
         Ok(length)
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum InTheWay {
+    File,
+    DanglingLink,
+    LinkOutside,
+    ReadOnlyLinkOutside,
+}
+
+#[derive(Debug, PartialEq)]
+struct Outcome {
+    read_before: Result<Option<Vec<u8>>, ErrorKind>,
+    names_before: Result<Vec<FileName>, ErrorKind>,
+    removed: Result<(), ErrorKind>,
+    saved: Result<(), ErrorKind>,
+    read_after: Result<Option<Vec<u8>>, ErrorKind>,
+    is_a_real_folder: bool,
+    outside: Vec<(PathBuf, String)>,
 }
 
 fn shelf_under(root: &Path) -> Shelf {
@@ -243,8 +264,8 @@ fn a_commit_replaces_the_old_file() {
 fn a_commit_replaces_the_old_file_on_a_network_share() {
     let scratch = Scratch::new();
     let local = scratch.path().to_string_lossy().into_owned();
-    let local = local.trim_start_matches(r"\\?\");
-    let (drive, rest) = local.split_once(':').expect("a drive path");
+    let trimmed_local = local.trim_start_matches(r"\\?\");
+    let (drive, rest) = trimmed_local.split_once(':').expect("a drive path");
     let share = PathBuf::from(format!(r"\\localhost\{drive}${rest}"));
     fs::create_dir_all(share.join("probe")).expect("the administrative share is reachable");
     let shelf = shelf_under(&share);
@@ -368,11 +389,11 @@ fn two_downloads_of_one_name_commit_their_own_bytes() {
     let mullvad = name("mullvad.json");
     let mut first = shelf.stage(&mullvad).expect("a partial file");
     first.write_all(b"first relays").expect("written");
-    let mut first = first.written().expect("synced");
-    assert_eq!(first.read().expect("a read"), b"first relays");
+    let mut synced_first = first.written().expect("synced");
+    assert_eq!(synced_first.read().expect("a read"), b"first relays");
     let mut second = shelf.stage(&mullvad).expect("a second partial file");
     second.write_all(b"second").expect("written");
-    first.commit().expect("the first download committed");
+    synced_first.commit().expect("the first download committed");
     assert_eq!(
         shelf.read(&mullvad, LONGEST).expect("a read"),
         Some(b"first relays".to_vec())
@@ -418,25 +439,6 @@ fn the_next_write_rebuilds_a_missing_cache() {
         shelf.read(&mullvad, LONGEST).expect("a read"),
         Some(b"relays again".to_vec())
     );
-}
-
-#[derive(Clone, Copy, Debug)]
-enum InTheWay {
-    File,
-    DanglingLink,
-    LinkOutside,
-    ReadOnlyLinkOutside,
-}
-
-#[derive(Debug, PartialEq)]
-struct Outcome {
-    read_before: Result<Option<Vec<u8>>, ErrorKind>,
-    names_before: Result<Vec<FileName>, ErrorKind>,
-    removed: Result<(), ErrorKind>,
-    saved: Result<(), ErrorKind>,
-    read_after: Result<Option<Vec<u8>>, ErrorKind>,
-    is_a_real_folder: bool,
-    outside: Vec<(PathBuf, String)>,
 }
 
 fn put_in_the_way(depth: usize, in_the_way: InTheWay) -> (Outcome, Outcome) {
@@ -681,8 +683,6 @@ fn another_process_sweeping_the_shelf_keeps_a_download_in_flight() {
         Some(b"relays".to_vec())
     );
 }
-
-mod alone;
 
 #[test]
 fn holds_a_file_against_a_second_holder_until_it_is_dropped() {

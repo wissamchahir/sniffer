@@ -18,6 +18,13 @@ pub(crate) enum Field {
     Other,
 }
 
+#[derive(Clone, Copy)]
+struct Entry {
+    element: usize,
+    network: Option<AsNumber>,
+    category: Option<Category>,
+}
+
 pub(crate) fn field(path: &[Step<'_>]) -> Option<(usize, Field)> {
     match path {
         [Step::Index(element), Step::Key(key)] if key == ASN => Some((*element, Field::Network)),
@@ -30,13 +37,6 @@ pub(crate) fn field(path: &[Step<'_>]) -> Option<(usize, Field)> {
         _ => None,
     }
 }
-#[derive(Clone, Copy)]
-struct Entry {
-    element: usize,
-    network: Option<AsNumber>,
-    category: Option<Category>,
-}
-
 pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
     let mut found = Vec::new();
     let mut entry: Option<Entry> = None;
@@ -75,8 +75,8 @@ pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
 }
 
 fn complete(entry: Option<Entry>) -> Option<(AsNumber, Category)> {
-    let entry = entry?;
-    entry.network.zip(entry.category)
+    let present_entry = entry?;
+    present_entry.network.zip(present_entry.category)
 }
 
 pub(crate) fn kept_categories(categories: &Categories) -> Vec<u8> {

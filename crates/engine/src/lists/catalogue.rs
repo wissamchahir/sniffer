@@ -1,7 +1,13 @@
+#[cfg(test)]
+pub(crate) mod tests;
+
 use super::formats::{AddressFormat, After};
 use super::index::AssignmentSize;
 use crate::json::Part::{Any, Each, Key};
 use crate::lookups::Family;
+
+use Freshness::{IfChanged, Unconditional};
+use Role::{GameServer, Hosting, Relay, Satellite, Vpn};
 
 const CAPTURE_LIMIT: u64 = 5_000_000;
 pub(crate) const GROWTH: u64 = 4;
@@ -19,181 +25,9 @@ const GLUETUN_SERVERS: AddressFormat = AddressFormat::Json {
     after: After::Nothing,
 };
 
-#[derive(Debug)]
-pub(crate) struct CatalogueEntry {
-    pub(crate) key: &'static str,
-    pub(crate) owner: &'static str,
-    pub(crate) kind: ListKind,
-    pub(crate) source: Provider,
-    pub(crate) is_built_in: bool,
-    pub(crate) every: Every,
-    pub(crate) credit: Option<Credit>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Credit {
-    pub(crate) owner: &'static str,
-    pub(crate) text: &'static str,
-}
-
-#[derive(Debug)]
-pub(crate) enum ListKind {
-    Addresses { role: Role, format: AddressFormat },
-    Categories,
-    HostingNetworks,
-    Shares,
-    Makers { size: AssignmentSize },
-    Special { family: Family },
-    Countries,
-    Networks,
-    Cities,
-    Tables,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Role {
-    GameServer,
-    Relay,
-    Vpn,
-    Satellite,
-    Hosting,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Remote {
-    pub(crate) address: &'static str,
-    pub(crate) expected: Expected,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Bytes(u64);
-
-impl Bytes {
-    pub(crate) const fn of(bytes: u64) -> Self {
-        Self(bytes)
-    }
-
-    pub(crate) const fn value(self) -> u64 {
-        self.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Expected {
-    pub(crate) measured: Bytes,
-    pub(crate) conditional: Freshness,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Freshness {
-    Unconditional,
-    IfChanged,
-}
-
-#[derive(Debug)]
-pub(crate) enum Provider {
-    Feed(Remote),
-    Page {
-        page: Remote,
-        link: CatalogueLink,
-        file: Expected,
-    },
-    Checksummed {
-        file: Remote,
-        checksum: Remote,
-    },
-    Monthly {
-        prefix: &'static str,
-        suffix: &'static str,
-        packed: Expected,
-        unpacked: Bytes,
-    },
-}
-
-impl Provider {
-    const fn feed(address: &'static str, measured: u64, conditional: Freshness) -> Self {
-        Self::Feed(Remote {
-            address,
-            expected: Expected::of(measured, conditional),
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CatalogueLink {
-    pub(crate) starts: &'static str,
-    pub(crate) ends: &'static str,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Every {
-    Days(u64),
-    Month,
-}
-
-impl Expected {
-    const fn of(measured: u64, conditional: Freshness) -> Self {
-        Self {
-            measured: Bytes::of(measured),
-            conditional,
-        }
-    }
-
-    pub(crate) fn ceiling(&self) -> u64 {
-        self.measured.value().saturating_mul(GROWTH)
-    }
-}
-
-impl CatalogueEntry {
-    fn largest_measured(&self) -> Bytes {
-        match self.source {
-            Provider::Feed(download) => download.expected.measured,
-            Provider::Page { page, file, .. } => page.expected.measured.max(file.measured),
-            Provider::Checksummed { file, .. } => file.expected.measured,
-            Provider::Monthly { packed, .. } => packed.measured,
-        }
-    }
-
-    pub(crate) fn is_large(&self) -> bool {
-        self.largest_measured().value().saturating_mul(GROWTH) > CAPTURE_LIMIT
-    }
-
-    pub(crate) fn ceiling(&self) -> u64 {
-        match self.source {
-            Provider::Feed(download) => download.expected.ceiling(),
-            Provider::Page { file, .. } => file.ceiling(),
-            Provider::Checksummed { file, .. } => file.expected.ceiling(),
-            Provider::Monthly { unpacked, .. } => unpacked.value().saturating_mul(GROWTH),
-        }
-    }
-}
-
 const DAILY: Every = Every::Days(1);
 const WEEKLY: Every = Every::Days(7);
 const MONTHLY: Every = Every::Days(30);
-use Freshness::{IfChanged, Unconditional};
-use Role::{GameServer, Hosting, Relay, Satellite, Vpn};
-
-const fn gluetun(
-    key: &'static str,
-    owner: &'static str,
-    address: &'static str,
-    measured: u64,
-) -> CatalogueEntry {
-    CatalogueEntry {
-        key,
-        owner,
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: Provider::feed(address, measured, IfChanged),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    }
-}
-
 pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
     CatalogueEntry {
         key: "iana",
@@ -890,5 +724,171 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
     },
 ];
 
-#[cfg(test)]
-pub(crate) mod tests;
+#[derive(Debug)]
+pub(crate) struct CatalogueEntry {
+    pub(crate) key: &'static str,
+    pub(crate) owner: &'static str,
+    pub(crate) kind: ListKind,
+    pub(crate) source: Provider,
+    pub(crate) is_built_in: bool,
+    pub(crate) every: Every,
+    pub(crate) credit: Option<Credit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Credit {
+    pub(crate) owner: &'static str,
+    pub(crate) text: &'static str,
+}
+
+#[derive(Debug)]
+pub(crate) enum ListKind {
+    Addresses { role: Role, format: AddressFormat },
+    Categories,
+    HostingNetworks,
+    Shares,
+    Makers { size: AssignmentSize },
+    Special { family: Family },
+    Countries,
+    Networks,
+    Cities,
+    Tables,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    GameServer,
+    Relay,
+    Vpn,
+    Satellite,
+    Hosting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Remote {
+    pub(crate) address: &'static str,
+    pub(crate) expected: Expected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Bytes(u64);
+
+impl Bytes {
+    pub(crate) const fn of(bytes: u64) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) const fn value(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Expected {
+    pub(crate) measured: Bytes,
+    pub(crate) conditional: Freshness,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Freshness {
+    Unconditional,
+    IfChanged,
+}
+
+#[derive(Debug)]
+pub(crate) enum Provider {
+    Feed(Remote),
+    Page {
+        page: Remote,
+        link: CatalogueLink,
+        file: Expected,
+    },
+    Checksummed {
+        file: Remote,
+        checksum: Remote,
+    },
+    Monthly {
+        prefix: &'static str,
+        suffix: &'static str,
+        packed: Expected,
+        unpacked: Bytes,
+    },
+}
+
+impl Provider {
+    const fn feed(address: &'static str, measured: u64, conditional: Freshness) -> Self {
+        Self::Feed(Remote {
+            address,
+            expected: Expected::of(measured, conditional),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CatalogueLink {
+    pub(crate) starts: &'static str,
+    pub(crate) ends: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Every {
+    Days(u64),
+    Month,
+}
+
+impl Expected {
+    const fn of(measured: u64, conditional: Freshness) -> Self {
+        Self {
+            measured: Bytes::of(measured),
+            conditional,
+        }
+    }
+
+    pub(crate) fn ceiling(&self) -> u64 {
+        self.measured.value().saturating_mul(GROWTH)
+    }
+}
+
+impl CatalogueEntry {
+    fn largest_measured(&self) -> Bytes {
+        match self.source {
+            Provider::Feed(download) => download.expected.measured,
+            Provider::Page { page, file, .. } => page.expected.measured.max(file.measured),
+            Provider::Checksummed { file, .. } => file.expected.measured,
+            Provider::Monthly { packed, .. } => packed.measured,
+        }
+    }
+
+    pub(crate) fn is_large(&self) -> bool {
+        self.largest_measured().value().saturating_mul(GROWTH) > CAPTURE_LIMIT
+    }
+
+    pub(crate) fn ceiling(&self) -> u64 {
+        match self.source {
+            Provider::Feed(download) => download.expected.ceiling(),
+            Provider::Page { file, .. } => file.ceiling(),
+            Provider::Checksummed { file, .. } => file.expected.ceiling(),
+            Provider::Monthly { unpacked, .. } => unpacked.value().saturating_mul(GROWTH),
+        }
+    }
+}
+
+const fn gluetun(
+    key: &'static str,
+    owner: &'static str,
+    address: &'static str,
+    measured: u64,
+) -> CatalogueEntry {
+    CatalogueEntry {
+        key,
+        owner,
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: Provider::feed(address, measured, IfChanged),
+        is_built_in: false,
+        every: MONTHLY,
+        credit: Some(GLUETUN),
+    }
+}

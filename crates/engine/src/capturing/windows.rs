@@ -142,8 +142,8 @@ mod tests {
         let loaded = npcap::detect().expect("Npcap loads");
         let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
         let expected = choose(&adapters, adapter::internet_address());
-        let expected = expected.expect("an adapter reaches the internet");
-        assert_eq!(sniffer.adapters().automatic, Some(expected));
+        let expected_adapter = expected.expect("an adapter reaches the internet");
+        assert_eq!(sniffer.adapters().automatic, Some(expected_adapter));
     }
 
     #[test]

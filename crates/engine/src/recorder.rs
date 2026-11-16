@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fmt;
 use std::fs;
 use std::io::{self, BufWriter, Write};
@@ -187,24 +190,6 @@ pub struct Recording {
     capture: Commands<CaptureService>,
 }
 
-pub(crate) fn start(
-    capture: &Handle<CaptureService>,
-    changes: &Changes,
-    path: &str,
-    create: impl FnOnce(&str) -> io::Result<Box<dyn Write + Send>>,
-) -> Result<Recording, RecordingError> {
-    let output = Output::create(path, create).map_err(|error| RecordingError::Create {
-        path: path.to_owned(),
-        reason: Message::new(error.to_string()),
-    })?;
-    let recorder =
-        attach(CaptureLink::of(capture), changes, output).map_err(RecordingError::Start)?;
-    Ok(Recording {
-        recorder,
-        capture: capture.commands(),
-    })
-}
-
 struct CaptureLink {
     commands: Commands<CaptureService>,
     view: View<Capturing>,
@@ -217,41 +202,6 @@ impl CaptureLink {
             view: capture.view(),
         }
     }
-}
-
-fn attach(
-    capture: CaptureLink,
-    changes: &Changes,
-    output: Output,
-) -> Result<Handle<Recorder>, StartError> {
-    attach_on(
-        thread::Builder::new().name(Recorder::THREAD.to_owned()),
-        capture,
-        changes,
-        output,
-    )
-}
-
-fn attach_on(
-    thread: thread::Builder,
-    capture: CaptureLink,
-    changes: &Changes,
-    output: Output,
-) -> Result<Handle<Recorder>, StartError> {
-    let mut has_joined = false;
-    let handle = service::start_on(thread, Progress::default(), changes, |progress, mailbox| {
-        let recorder = Recorder::new(progress, &mailbox, output, capture);
-        has_joined = recorder.has_joined;
-        recorder
-    })?;
-    if has_joined {
-        return Ok(handle);
-    }
-    drop(handle.stop());
-    Err(StartError {
-        thread: Recorder::THREAD.to_owned(),
-        failure: StartFailure::FeedRefused,
-    })
 }
 
 impl Recording {
@@ -481,5 +431,55 @@ impl Service for Recorder {
     }
 }
 
-#[cfg(test)]
-mod tests;
+pub(crate) fn start(
+    capture: &Handle<CaptureService>,
+    changes: &Changes,
+    path: &str,
+    create: impl FnOnce(&str) -> io::Result<Box<dyn Write + Send>>,
+) -> Result<Recording, RecordingError> {
+    let output = Output::create(path, create).map_err(|error| RecordingError::Create {
+        path: path.to_owned(),
+        reason: Message::new(error.to_string()),
+    })?;
+    let recorder =
+        attach(CaptureLink::of(capture), changes, output).map_err(RecordingError::Start)?;
+    Ok(Recording {
+        recorder,
+        capture: capture.commands(),
+    })
+}
+
+fn attach(
+    capture: CaptureLink,
+    changes: &Changes,
+    output: Output,
+) -> Result<Handle<Recorder>, StartError> {
+    attach_on(
+        thread::Builder::new().name(Recorder::THREAD.to_owned()),
+        capture,
+        changes,
+        output,
+    )
+}
+
+fn attach_on(
+    thread: thread::Builder,
+    capture: CaptureLink,
+    changes: &Changes,
+    output: Output,
+) -> Result<Handle<Recorder>, StartError> {
+    let mut has_joined = false;
+    let handle = service::start_on(thread, Progress::default(), changes, |progress, mailbox| {
+        let recorder = Recorder::new(progress, &mailbox, output, capture);
+        has_joined = recorder.has_joined;
+        recorder
+    })?;
+    if has_joined {
+        return Ok(handle);
+    }
+    drop(handle.stop());
+    Err(StartError {
+        thread: Recorder::THREAD.to_owned(),
+        failure: StartFailure::FeedRefused,
+    })
+}

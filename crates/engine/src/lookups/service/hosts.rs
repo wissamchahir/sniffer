@@ -46,8 +46,11 @@ impl Hosts {
             .instant
             .checked_add(spacing)
             .map_or(scheduled, |spaced| scheduled.max(spaced));
-        let until = self.until(host).map_or(until, |current| current.max(until));
-        let state = Host::Refused { count, until };
+        let latest_until = self.until(host).map_or(until, |current| current.max(until));
+        let state = Host::Refused {
+            count,
+            until: latest_until,
+        };
         self.states.insert(host.clone(), state);
         state
     }

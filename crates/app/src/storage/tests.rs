@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use crate::test_support::fixed;
 use proptest::prelude::*;
@@ -20,8 +20,8 @@ use sniffer_engine::export;
 use sniffer_engine::network::ScriptedNetwork;
 use sniffer_engine::sightings::Sightings;
 use sniffer_engine::test_support::{
-    PATIENCE, Page, Scratch, ServedPages, WI_FI_ID, clock, hold_storage_until_asked_to_stop,
-    json_paths,
+    PATIENCE, Page, Scratch, ServedPages, WI_FI_ID, after_epoch, clock,
+    hold_storage_until_asked_to_stop, json_paths,
 };
 
 use crate::command::tests::reference;
@@ -30,6 +30,51 @@ use crate::storage::address;
 use crate::test_support::{self, Opening, TestCapture, wi_fi};
 use crate::test_support::{Outcome, run_creating};
 use crate::{recording, wording};
+
+const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+
+const OLDER_PEER: &str = "74.125.250.129";
+const NEWER_PEER: &str = "74.125.250.130";
+
+const REPORT: &str = "## Session numbers\n\n\
+    - Recording: synthetic.recording, 60 s, 900 packets\n\
+    - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
+    - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
+    - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
+    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
+    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
+    - Together within: 2 s, from 3 players, of a test, relay\n\
+    - Together count: 3 peers, from 1 switch, of a test, relay\n\
+    - Voice smallest: not measured, no party chat\n\
+    - Voice largest: not measured, no party chat\n\
+    - Relaying above: not measured, no peer relay\n";
+
+struct Unwritable;
+
+impl Write for Unwritable {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::Error::from(ErrorKind::PermissionDenied))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Unflushed;
+
+impl Write for Unflushed {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::Error::from(ErrorKind::PermissionDenied))
+    }
+}
+
+type Creator = fn(&str) -> io::Result<Box<dyn Write + Send>>;
 
 fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
     run_on(scratch, arguments, Vec::new())
@@ -97,16 +142,13 @@ fn assert_peer(outcome: &Outcome, address: &str, lines: &[&str]) {
     );
 }
 
-const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
-const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
-
 fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> Observation {
     Observation::Datagram(Datagram {
         sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
         direction,
         bytes: 48,
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+        time: after_epoch(Duration::from_secs(1_762_524_985)),
         ..Datagram::sample(remote.parse().expect("an address"))
     })
 }
@@ -134,9 +176,9 @@ fn a_notebook_command_starts_only_the_storage_service() {
         r#"{"format":"sniffer-notebook","version":1,"labels":{},"notes":{},"lists":{}}"#,
     )
     .expect("a notebook file");
-    let notebook = notebook.to_str().expect("a text path").to_owned();
+    let notebook_text = notebook.to_str().expect("a text path").to_owned();
     let exported = scratch.path().join("exported.json");
-    let exported = exported.to_str().expect("a text path").to_owned();
+    let exported_text = exported.to_str().expect("a text path").to_owned();
     let touched = Arc::new(AtomicBool::new(false));
     let is_touched = Arc::clone(&touched);
     let parts = move || {
@@ -149,8 +191,8 @@ fn a_notebook_command_starts_only_the_storage_service() {
         &["note", "--peer", "203.0.113.7", "--text", "Friend"],
         &["list", "--peer", "203.0.113.7", "--add", "Friends"],
         &["history"],
-        &["export", &exported],
-        &["import", &notebook],
+        &["export", &exported_text],
+        &["import", &notebook_text],
     ] {
         let outcome = run_creating(arguments, parts.clone(), "", recording::create);
         assert_eq!(outcome.code, 0, "{}{}", outcome.output, outcome.errors);
@@ -244,23 +286,23 @@ fn exports_a_notebook_refuses_an_existing_file_and_reports_what_it_holds() {
         assert_eq!(outcome.code, 0, "{}{}", outcome.output, outcome.errors);
     }
     let path = scratch.path().join("notebook.json");
-    let path = path.to_str().expect("a text path");
+    let path_text = path.to_str().expect("a text path");
     assert_eq!(
-        said(&run(&scratch, &["export", path])),
+        said(&run(&scratch, &["export", path_text])),
         (
             0,
-            format!("Exported 1 label, 1 note and 2 list entries to {path}.\n").as_str(),
+            format!("Exported 1 label, 1 note and 2 list entries to {path_text}.\n").as_str(),
             ""
         )
     );
-    assert!(Path::new(path).is_file());
-    let existing = run(&scratch, &["export", path]);
+    assert!(Path::new(path_text).is_file());
+    let existing = run(&scratch, &["export", path_text]);
     assert_eq!(existing.code, 1);
     assert_eq!(existing.output, "");
     assert!(
         existing
             .errors
-            .starts_with(&format!("Sniffer couldn't create {path}: ")),
+            .starts_with(&format!("Sniffer couldn't create {path_text}: ")),
         "{}",
         existing.errors
     );
@@ -329,22 +371,22 @@ fn each_notebook_edit_prints_one_json_object_with_json() {
         "{\"adapter\":null,\"device\":\"A4:FC:77:01:02:03\",\"mirroring\":null}\n",
     );
     let path = scratch.path().join("notebook.json");
-    let path = path.to_str().expect("a text path");
-    let exported = run(&scratch, &["export", path, "--json"]);
+    let path_text = path.to_str().expect("a text path");
+    let exported = run(&scratch, &["export", path_text, "--json"]);
     assert_eq!(
         said(&exported),
         (
             0,
             format!(
                 "{{\"file\":{},\"labels\":1,\"notes\":0,\"list_entries\":1}}\n",
-                export::json_text(path)
+                export::json_text(path_text)
             )
             .as_str(),
             ""
         )
     );
     assert_documented("export", &exported.output);
-    let imported = run(&scratch, &["import", path, "--check", "--json"]);
+    let imported = run(&scratch, &["import", path_text, "--check", "--json"]);
     assert_eq!(
         said(&imported),
         (
@@ -356,11 +398,17 @@ fn each_notebook_edit_prints_one_json_object_with_json() {
     assert_documented("import", &imported.output);
     let addresses = scratch.path().join("addresses.txt");
     fs::write(&addresses, "198.51.100.20\nnot-an-address\n203.0.113.7\n").expect("an address list");
-    let addresses = addresses.to_str().expect("a text path");
+    let addresses_text = addresses.to_str().expect("a text path");
     let checked = run(
         &scratch,
         &[
-            "list", "--add", "Friends", "--from", addresses, "--check", "--json",
+            "list",
+            "--add",
+            "Friends",
+            "--from",
+            addresses_text,
+            "--check",
+            "--json",
         ],
     );
     assert_eq!(
@@ -371,7 +419,7 @@ fn each_notebook_edit_prints_one_json_object_with_json() {
             format!(
                 "{{\"error\":{{\"code\":\"unable\",\"message\":{}}}}}\n",
                 export::json_text(&format!(
-                    "Sniffer couldn't read {addresses}: line 2 isn't an IPv4 or IPv6 address"
+                    "Sniffer couldn't read {addresses_text}: line 2 isn't an IPv4 or IPv6 address"
                 ))
             )
             .as_str()
@@ -415,9 +463,9 @@ fn import_prints_added_kept_and_replaced_and_replace_wins() {
         r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"File","198.51.100.20":"New"},"notes":{"203.0.113.7":"File note"},"lists":{"203.0.113.7":["Friends","Watch"]}}"#,
     )
     .expect("a notebook file");
-    let path = path.to_str().expect("a text path");
+    let path_text = path.to_str().expect("a text path");
     assert_eq!(
-        said(&run(&scratch, &["import", path])),
+        said(&run(&scratch, &["import", path_text])),
         (
             0,
             "Labels: 1 added, 1 kept, 0 replaced.\nNotes: 0 added, 1 kept, 0 replaced.\nList entries: 1 added, 1 kept, 0 replaced.\n",
@@ -440,7 +488,7 @@ fn import_prints_added_kept_and_replaced_and_replace_wins() {
         &["Label: New", "Note: none", "Lists: none", "Never seen."],
     );
     assert_eq!(
-        said(&run(&scratch, &["import", path, "--replace"])),
+        said(&run(&scratch, &["import", path_text, "--replace"])),
         (
             0,
             "Labels: 0 added, 1 kept, 1 replaced.\nNotes: 0 added, 0 kept, 1 replaced.\nList entries: 0 added, 2 kept, 0 replaced.\n",
@@ -468,14 +516,14 @@ fn a_file_with_one_bad_entry_is_refused_and_changes_nothing() {
         r#"{"format":"sniffer-notebook","version":1,"labels":{"198.51.100.20":"Good","203.0.113.7.8":"Bad"},"notes":{},"lists":{}}"#,
     )
     .expect("a notebook file");
-    let path = path.to_str().expect("a text path");
+    let path_text = path.to_str().expect("a text path");
     assert_eq!(
-        said(&run(&scratch, &["import", path])),
+        said(&run(&scratch, &["import", path_text])),
         (
             1,
             "",
             format!(
-                "Sniffer couldn't read {path}: entry 203.0.113.7.8 isn't an IPv4 or IPv6 address\n"
+                "Sniffer couldn't read {path_text}: entry 203.0.113.7.8 isn't an IPv4 or IPv6 address\n"
             )
             .as_str()
         )
@@ -496,11 +544,11 @@ fn a_notebook_file_one_version_newer_is_refused_and_changes_nothing() {
         VERSION + 1
     );
     fs::write(&path, &text).expect("a notebook file");
-    let path = path.to_str().expect("a text path");
+    let path_text = path.to_str().expect("a text path");
     for arguments in [
-        &["import", path][..],
-        &["import", path, "--replace"],
-        &["import", path, "--check"],
+        &["import", path_text][..],
+        &["import", path_text, "--replace"],
+        &["import", path_text, "--check"],
     ] {
         assert_eq!(
             said(&run(&scratch, arguments)),
@@ -508,14 +556,14 @@ fn a_notebook_file_one_version_newer_is_refused_and_changes_nothing() {
                 1,
                 "",
                 format!(
-                    "Sniffer couldn't read {path}: its version {} is newer than {VERSION}\n",
+                    "Sniffer couldn't read {path_text}: its version {} is newer than {VERSION}\n",
                     VERSION + 1
                 )
                 .as_str()
             )
         );
     }
-    assert_eq!(fs::read_to_string(path).ok(), Some(text));
+    assert_eq!(fs::read_to_string(path_text).ok(), Some(text));
     assert_peer(
         &run(&scratch, &["peer", "--peer", "198.51.100.20"]),
         "198.51.100.20",
@@ -551,11 +599,11 @@ fn list_from_adds_every_address_and_names_a_bad_line() {
     let scratch = Scratch::new();
     let path = scratch.path().join("addresses.txt");
     fs::write(&path, "203.0.113.7\n\n2001:4860:4860::8888\r\n").expect("an address list");
-    let path = path.to_str().expect("a text path");
+    let path_text = path.to_str().expect("a text path");
     assert_eq!(
         said(&run(
             &scratch,
-            &["list", "--add", "Friends", "--from", path]
+            &["list", "--add", "Friends", "--from", path_text]
         )),
         (0, "Added to Friends: 2 added, 0 kept, 0 replaced.\n", "")
     );
@@ -572,13 +620,16 @@ fn list_from_adds_every_address_and_names_a_bad_line() {
             ""
         )
     );
-    fs::write(path, "198.51.100.20\nnot-an-address\n").expect("a bad list");
+    fs::write(path_text, "198.51.100.20\nnot-an-address\n").expect("a bad list");
     assert_eq!(
-        said(&run(&scratch, &["list", "--add", "Watch", "--from", path])),
+        said(&run(
+            &scratch,
+            &["list", "--add", "Watch", "--from", path_text]
+        )),
         (
             1,
             "",
-            format!("Sniffer couldn't read {path}: line 2 isn't an IPv4 or IPv6 address\n")
+            format!("Sniffer couldn't read {path_text}: line 2 isn't an IPv4 or IPv6 address\n")
                 .as_str()
         )
     );
@@ -606,9 +657,9 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"File","198.51.100.20":"New"},"notes":{"203.0.113.7":"File note"},"lists":{"203.0.113.7":["Friends","Watch"]}}"#,
     )
     .expect("a notebook file");
-    let notebook = notebook.to_str().expect("a text path");
+    let notebook_text = notebook.to_str().expect("a text path");
     assert_eq!(
-        said(&run(&scratch, &["import", notebook, "--check"])),
+        said(&run(&scratch, &["import", notebook_text, "--check"])),
         (
             0,
             "Labels: 1 added, 1 kept, 0 replaced.\nNotes: 0 added, 1 kept, 0 replaced.\nList entries: 1 added, 1 kept, 0 replaced.\n",
@@ -618,7 +669,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
     assert_eq!(
         said(&run(
             &scratch,
-            &["import", notebook, "--replace", "--check"]
+            &["import", notebook_text, "--replace", "--check"]
         )),
         (
             0,
@@ -628,30 +679,44 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
     );
     let addresses = scratch.path().join("addresses.txt");
     fs::write(&addresses, "203.0.113.7\n198.51.100.20\n").expect("an address list");
-    let addresses = addresses.to_str().expect("a text path");
+    let addresses_text = addresses.to_str().expect("a text path");
     assert_eq!(
         said(&run(
             &scratch,
-            &["list", "--add", "Friends", "--from", addresses, "--check"]
+            &[
+                "list",
+                "--add",
+                "Friends",
+                "--from",
+                addresses_text,
+                "--check"
+            ]
         )),
         (0, "Added to Friends: 1 added, 1 kept, 0 replaced.\n", "")
     );
     fs::write(
-        addresses,
+        addresses_text,
         "203.0.113.7\nnot-an-address\n198.51.100.20\nstill-bad\n",
     )
     .expect("a list with bad lines");
     assert_eq!(
         said(&run(
             &scratch,
-            &["list", "--add", "Friends", "--from", addresses, "--check"]
+            &[
+                "list",
+                "--add",
+                "Friends",
+                "--from",
+                addresses_text,
+                "--check"
+            ]
         )),
         (
             1,
             "Added to Friends: 1 added, 1 kept, 0 replaced.\n",
             format!(
-                "Sniffer couldn't read {addresses}: line 2 isn't an IPv4 or IPv6 address\n\
-                 Sniffer couldn't read {addresses}: line 4 isn't an IPv4 or IPv6 address\n"
+                "Sniffer couldn't read {addresses_text}: line 2 isn't an IPv4 or IPv6 address\n\
+                 Sniffer couldn't read {addresses_text}: line 4 isn't an IPv4 or IPv6 address\n"
             )
             .as_str()
         )
@@ -673,30 +738,6 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
     );
 }
 
-struct Unwritable;
-
-impl Write for Unwritable {
-    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
-        Err(io::Error::from(ErrorKind::PermissionDenied))
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-struct Unflushed;
-
-impl Write for Unflushed {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Err(io::Error::from(ErrorKind::PermissionDenied))
-    }
-}
-
 #[expect(
     clippy::unnecessary_wraps,
     reason = "a command creates its file through a fallible function"
@@ -712,8 +753,6 @@ fn unwritable(_path: &str) -> io::Result<Box<dyn Write + Send>> {
 fn unflushed(_path: &str) -> io::Result<Box<dyn Write + Send>> {
     Ok(Box::new(Unflushed))
 }
-
-type Creator = fn(&str) -> io::Result<Box<dyn Write + Send>>;
 
 #[test]
 fn says_why_an_export_file_cannot_be_written() {
@@ -738,33 +777,33 @@ fn says_why_an_export_file_cannot_be_written() {
 fn refuses_a_missing_file_and_each_bad_command_line() {
     let scratch = Scratch::new();
     let missing = scratch.path().join("nowhere.json");
-    let missing = missing.to_str().expect("a text path");
-    let imported = run(&scratch, &["import", missing]);
+    let missing_text = missing.to_str().expect("a text path");
+    let imported = run(&scratch, &["import", missing_text]);
     assert_eq!(imported.code, 1);
     assert!(
         imported
             .errors
-            .starts_with(&format!("Sniffer couldn't read {missing}: ")),
+            .starts_with(&format!("Sniffer couldn't read {missing_text}: ")),
         "{}",
         imported.errors
     );
-    let missing_text_file = scratch.path().join("nowhere.txt");
-    let missing_text = missing_text_file.to_str().expect("a text path");
+    let missing_list_path = scratch.path().join("nowhere.txt");
+    let missing_list_text = missing_list_path.to_str().expect("a text path");
     let listed = run(
         &scratch,
-        &["list", "--add", "Friends", "--from", missing_text],
+        &["list", "--add", "Friends", "--from", missing_list_text],
     );
     assert_eq!(listed.code, 1);
     assert!(
         listed
             .errors
-            .starts_with(&format!("Sniffer couldn't read {missing_text}: ")),
+            .starts_with(&format!("Sniffer couldn't read {missing_list_text}: ")),
         "{}",
         listed.errors
     );
     let addresses = scratch.path().join("addresses.txt");
     fs::write(&addresses, "203.0.113.7\n").expect("an address list");
-    let addresses = addresses.to_str().expect("a text path");
+    let addresses_text = addresses.to_str().expect("a text path");
     for (arguments, sentence) in [
         (&["import"][..], "Give the file to import."),
         (&["import", "a.json", "b.json"], "Give one file to import."),
@@ -778,7 +817,10 @@ fn refuses_a_missing_file_and_each_bad_command_line() {
         ),
         (&["import", "a.json", "--nope"], "Unknown option --nope."),
         (&["export"], "Give the file to export to."),
-        (&["list", "--from", addresses], "--from needs --add LIST."),
+        (
+            &["list", "--from", addresses_text],
+            "--from needs --add LIST.",
+        ),
         (
             &[
                 "list",
@@ -787,7 +829,7 @@ fn refuses_a_missing_file_and_each_bad_command_line() {
                 "--add",
                 "Friends",
                 "--from",
-                addresses,
+                addresses_text,
             ],
             "Give --from with --add, not --peer.",
         ),
@@ -808,7 +850,13 @@ fn refuses_a_missing_file_and_each_bad_command_line() {
         ),
         (
             &[
-                "list", "--add", "Friends", "--from", addresses, "--check", "--check",
+                "list",
+                "--add",
+                "Friends",
+                "--from",
+                addresses_text,
+                "--check",
+                "--check",
             ],
             "--check is given twice.",
         ),
@@ -823,9 +871,12 @@ fn refuses_a_missing_file_and_each_bad_command_line() {
     }
     let empty = scratch.path().join("empty.txt");
     fs::write(&empty, "203.0.113.7\n").expect("an address list");
-    let empty = empty.to_str().expect("a text path");
+    let empty_text = empty.to_str().expect("a text path");
     assert_eq!(
-        said(&run(&scratch, &["list", "--add", " ", "--from", empty])),
+        said(&run(
+            &scratch,
+            &["list", "--add", " ", "--from", empty_text]
+        )),
         (1, "", "A list needs a name.\n")
     );
 }
@@ -835,10 +886,17 @@ fn reads_check_where_it_stands_like_every_other_option() {
     let scratch = Scratch::new();
     let addresses = scratch.path().join("addresses.txt");
     fs::write(&addresses, "203.0.113.7\n").expect("an address list");
-    let addresses = addresses.to_str().expect("a text path");
+    let addresses_text = addresses.to_str().expect("a text path");
     for (arguments, sentence) in [
         (
-            &["list", "--add", "--check", "Friends", "--from", addresses][..],
+            &[
+                "list",
+                "--add",
+                "--check",
+                "Friends",
+                "--from",
+                addresses_text,
+            ][..],
             "--add needs a value.",
         ),
         (
@@ -860,9 +918,12 @@ fn reads_check_where_it_stands_like_every_other_option() {
 fn refuses_a_list_name_before_it_reads_the_file() {
     let scratch = Scratch::new();
     let missing = scratch.path().join("missing.txt");
-    let missing = missing.to_str().expect("a text path");
+    let missing_text = missing.to_str().expect("a text path");
     assert_eq!(
-        said(&run(&scratch, &["list", "--add", " ", "--from", missing])),
+        said(&run(
+            &scratch,
+            &["list", "--add", " ", "--from", missing_text]
+        )),
         (1, "", "A list needs a name.\n")
     );
 }
@@ -1273,7 +1334,7 @@ fn says_when_the_adapter_cannot_tell_devices_apart() {
     let event = Observation::Datagram(Datagram {
         sender_hardware: None,
         local_hardware: None,
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+        time: after_epoch(Duration::from_secs(1_762_524_985)),
         ..Datagram::sample("74.125.250.129".parse().expect("an address"))
     });
     let watched = run_on(&scratch, &["watch", "--for", "1"], vec![event]);
@@ -1291,7 +1352,7 @@ fn says_when_the_adapter_cannot_tell_devices_apart() {
 #[test]
 fn peer_json_writes_every_traffic_field_of_a_stored_session() {
     let scratch = Scratch::new();
-    let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let start = after_epoch(Duration::from_secs(1_762_524_985));
     let event = |direction, bytes, milliseconds, remote| {
         Observation::Datagram(Datagram {
             direction,
@@ -1346,7 +1407,7 @@ fn watch_records_history_and_shows_labels() {
         Observation::Datagram(Datagram {
             direction,
             bytes,
-            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            time: after_epoch(Duration::from_secs(1_762_524_985)),
             ..Datagram::sample("74.125.250.129".parse().expect("an address"))
         })
     };
@@ -1413,21 +1474,18 @@ fn watch_records_history_and_shows_labels() {
     assert_eq!(peer_json.output.lines().count(), 1);
     reference::assert_documented_with_rows("peer", &peer_json.output, &["sighting"]);
     let columns = export::csv(&Sightings::default(), clock());
-    let columns: Vec<&str> = columns.trim_end().split(',').collect();
+    let column_names: Vec<&str> = columns.trim_end().split(',').collect();
     let paths = json_paths(&peer_json.output).expect("the peer prints JSON");
     for key in paths
         .iter()
         .filter_map(|path| path.strip_prefix("history.sessions."))
     {
         assert!(
-            key == "sniff" || columns.contains(&key),
+            key == "sniff" || column_names.contains(&key),
             "{key} is no name watch --save uses"
         );
     }
 }
-
-const OLDER_PEER: &str = "74.125.250.129";
-const NEWER_PEER: &str = "74.125.250.130";
 
 fn two_peers_in_history(scratch: &Scratch) {
     let heard = |remote: &str, seconds: u64| {
@@ -1435,7 +1493,9 @@ fn two_peers_in_history(scratch: &Scratch) {
             Observation::Datagram(Datagram {
                 direction,
                 bytes: 60,
-                time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985 + seconds),
+                time: after_epoch(Duration::from_secs(
+                    1_762_524_985_u64.saturating_add(seconds),
+                )),
                 ..Datagram::sample(remote.parse().expect("an address"))
             })
         })
@@ -1457,9 +1517,9 @@ fn two_peers_in_history(scratch: &Scratch) {
 
 fn exported(scratch: &Scratch, name: &str) -> String {
     let path = scratch.path().join(name);
-    let path = path.to_str().expect("a text path");
-    assert_eq!(run(scratch, &["export", path]).code, 0);
-    fs::read_to_string(path).expect("an exported notebook")
+    let path_text = path.to_str().expect("a text path");
+    assert_eq!(run(scratch, &["export", path_text]).code, 0);
+    fs::read_to_string(path_text).expect("an exported notebook")
 }
 
 #[test]
@@ -1611,7 +1671,7 @@ fn peer_prints_packet_sizes_and_none_for_a_direction_without_packets() {
         Observation::Datagram(Datagram {
             direction: Direction::Sent,
             bytes,
-            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            time: after_epoch(Duration::from_secs(1_762_524_985)),
             ..Datagram::sample("74.125.250.129".parse().expect("an address"))
         })
     };
@@ -1658,7 +1718,7 @@ fn peer_prints_last_session_beside_all_time() {
     let report = scratch.path().join("report.md");
     fs::write(&report, REPORT).expect("the report is written");
     let address = "74.125.250.129";
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let base = after_epoch(Duration::from_secs(1_762_524_985));
     let event = |seconds: u64, direction| {
         Observation::Datagram(Datagram {
             direction,
@@ -1762,7 +1822,7 @@ fn peer_prints_last_session_beside_all_time() {
 fn watch_shows_a_returning_peers_seen_before_and_note_on_its_row() {
     let scratch = Scratch::new();
     let peer = "74.125.250.129";
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let base = after_epoch(Duration::from_secs(1_762_524_985));
     let event = |seconds: u64| {
         Observation::Datagram(Datagram {
             bytes: 48,
@@ -1799,7 +1859,7 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
     let scratch = Scratch::new();
     let address = "74.125.250.129";
     let later = "203.0.113.9";
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let base = after_epoch(Duration::from_secs(1_762_524_985));
     let event = |remote: &str, seconds: u64| {
         Observation::Datagram(Datagram {
             bytes: 48,
@@ -1872,24 +1932,11 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
     assert!(!printed.output.contains("Sniff 2,"), "{}", printed.output);
 }
 
-const REPORT: &str = "## Session numbers\n\n\
-    - Recording: synthetic.recording, 60 s, 900 packets\n\
-    - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
-    - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
-    - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
-    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
-    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
-    - Together within: 2 s, from 3 players, of a test, relay\n\
-    - Together count: 3 peers, from 1 switch, of a test, relay\n\
-    - Voice smallest: not measured, no party chat\n\
-    - Voice largest: not measured, no party chat\n\
-    - Relaying above: not measured, no peer relay\n";
-
 #[test]
 fn peer_prints_the_time_between_the_packets_it_received() {
     let scratch = Scratch::new();
     let peer = "74.125.250.129";
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let base = after_epoch(Duration::from_secs(1_762_524_985));
     let received = |millis| {
         Observation::Datagram(Datagram {
             direction: Direction::Received,
@@ -1965,7 +2012,7 @@ fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
     let event = |remote: &str| {
         Observation::Datagram(Datagram {
             bytes: 48,
-            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            time: after_epoch(Duration::from_secs(1_762_524_985)),
             ..Datagram::sample(remote.parse().expect("an address"))
         })
     };
@@ -2098,7 +2145,7 @@ fn types_switches_a_switched_off_rule_back_on_and_keeps_its_number() {
     assert_eq!(sniffer.stop(), Ok(()));
     let event = Observation::Datagram(Datagram {
         bytes: 48,
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+        time: after_epoch(Duration::from_secs(1_762_524_985)),
         ..Datagram::sample(hidden.parse().expect("an address"))
     });
     let restored = run_on(&scratch, &hiding, vec![event]);

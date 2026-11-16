@@ -136,20 +136,22 @@ pub(crate) fn echo_reply(reply: &Reply, target: IpAddr, timeout: Duration) -> St
 }
 
 fn percent(part: u32, whole: u32) -> u64 {
-    let part = u64::from(part);
-    let whole = u64::from(whole);
-    part.saturating_mul(HUNDRED)
-        .saturating_add(whole / 2)
-        .checked_div(whole)
+    let wide_part = u64::from(part);
+    let wide_whole = u64::from(whole);
+    wide_part
+        .saturating_mul(HUNDRED)
+        .saturating_add(wide_whole / 2)
+        .checked_div(wide_whole)
         .unwrap_or(0)
 }
 
 fn rounded(duration: Duration) -> Duration {
-    Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
-        + Duration::from_millis(u64::from(
+    Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)).saturating_add(
+        Duration::from_millis(u64::from(
             u64::from(duration.subsec_micros()) % MICROSECONDS_PER_MILLISECOND
                 >= MICROSECONDS_PER_MILLISECOND / 2,
-        ))
+        )),
+    )
 }
 
 pub(crate) fn ping_tally(target: IpAddr, count: u32, tally: &Tally) -> String {

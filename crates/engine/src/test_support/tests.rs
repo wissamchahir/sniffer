@@ -311,7 +311,7 @@ fn fetch(
 ) -> (Result<Fetched, FetchError>, Vec<u8>) {
     let address = HttpsAddress::parse(text).expect("the test address is HTTPS");
     let conditional = match validators {
-        Some(validators) => Conditional::IfChanged(validators),
+        Some(present_validators) => Conditional::IfChanged(present_validators),
         None => Conditional::Unconditional,
     };
     let mut saved = Vec::new();
