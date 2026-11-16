@@ -1,15 +1,12 @@
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
-use crate::adapter::Choice;
-use crate::alerts::AlertKind;
 use crate::database::{Database, DatabaseError, DatabaseFailure, Row, Value};
 use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
-use crate::mirroring::Mirroring;
 use crate::recording::LONGEST_LINE;
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
-use crate::watching::DeviceChoice;
 
+mod merge;
 mod notes;
 mod peer_lists;
 mod rules;
@@ -17,6 +14,7 @@ mod settings;
 
 pub(crate) use notes::Notes;
 pub(crate) use peer_lists::PeerLists;
+pub use settings::SettingValue;
 pub(crate) use settings::Settings;
 
 const LAYOUT_1: &str = "
@@ -175,15 +173,13 @@ pub enum Edit {
         list: String,
         peer: IpAddr,
     },
-    Choose(Choice),
-    ChooseDevice(DeviceChoice),
-    ChooseMirroring(Mirroring),
-    LineTarget(IpAddr),
-    LookupsEnabled(bool),
-    SetAlert {
-        kind: AlertKind,
-        is_enabled: bool,
-    },
+    Set(Vec<SettingValue>),
+}
+
+impl From<SettingValue> for Edit {
+    fn from(value: SettingValue) -> Self {
+        Self::Set(vec![value])
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,12 +206,7 @@ pub(crate) enum Change {
     AddedRule(Rule),
     ChangedRule(Rule),
     RemovedRule(RuleId),
-    Chose(Choice),
-    ChoseDevice(DeviceChoice),
-    ChoseMirroring(Mirroring),
-    ChoseTarget(IpAddr),
-    SetLookups(bool),
-    SetAlert { kind: AlertKind, is_enabled: bool },
+    Set(Vec<SettingValue>),
 }
 
 pub(crate) struct Loaded {
@@ -259,156 +250,54 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         Edit::RemoveFromList { list, peer } => {
             peer_lists::remove(database, list, *peer).map(Change::List)
         }
-        Edit::Choose(choice) => settings::choose(database, choice).map(Change::Chose),
-        Edit::ChooseDevice(choice) => {
-            settings::choose_device(database, *choice).map(Change::ChoseDevice)
-        }
-        Edit::ChooseMirroring(mirroring) => {
-            settings::choose_mirroring(database, *mirroring).map(Change::ChoseMirroring)
-        }
-        Edit::LineTarget(target) => {
-            settings::set_line_target(database, *target).map(Change::ChoseTarget)
-        }
-        Edit::LookupsEnabled(is_enabled) => {
-            settings::set_lookups_enabled(database, *is_enabled).map(Change::SetLookups)
-        }
-        Edit::SetAlert { kind, is_enabled } => settings::set_alert(database, *kind, *is_enabled)
-            .map(|(kind, is_enabled)| Change::SetAlert { kind, is_enabled }),
+        Edit::Set(values) => settings::write(database, values).map(Change::Set),
     })
 }
 
-pub(crate) struct Imported {
-    pub report: ImportReport,
-    pub changes: Vec<Change>,
+pub(crate) struct Changed<T> {
+    pub(crate) value: T,
+    pub(crate) changes: Vec<Change>,
+}
+
+impl Changed<()> {
+    pub(crate) fn one(change: Change) -> Self {
+        Self {
+            value: (),
+            changes: vec![change],
+        }
+    }
 }
 
 pub(crate) fn import(
     database: &Database,
     file: &NotebookFile,
     is_replace: bool,
-) -> Result<Imported, EditError> {
-    database.transaction(|database| {
-        let mut imported = Imported {
-            report: ImportReport::default(),
-            changes: Vec::new(),
-        };
-        for (peer, text) in &file.labels {
-            match text_of(database, *peer, "label")? {
-                None => {
-                    let change = notes::write_label(database, *peer, Some(text))?;
-                    imported.changes.push(Change::Note(change));
-                    imported.report.labels.add();
-                }
-                Some(current) if is_replace && current != *text => {
-                    let change = notes::write_label(database, *peer, Some(text))?;
-                    imported.changes.push(Change::Note(change));
-                    imported.report.labels.replace();
-                }
-                Some(_) => imported.report.labels.keep(),
-            }
-        }
-        for (peer, text) in &file.notes {
-            match text_of(database, *peer, "note")? {
-                None => {
-                    let change = notes::write_note(database, *peer, Some(text))?;
-                    imported.changes.push(Change::Note(change));
-                    imported.report.notes.add();
-                }
-                Some(current) if is_replace && current != *text => {
-                    let change = notes::write_note(database, *peer, Some(text))?;
-                    imported.changes.push(Change::Note(change));
-                    imported.report.notes.replace();
-                }
-                Some(_) => imported.report.notes.keep(),
-            }
-        }
-        for (peer, lists) in &file.lists {
-            for list in lists {
-                join(
-                    database,
-                    list,
-                    *peer,
-                    &mut imported.report.lists,
-                    &mut imported.changes,
-                )?;
-            }
-        }
-        Ok(imported)
-    })
+) -> Result<Changed<ImportReport>, EditError> {
+    database.transaction(|database| merge::import(database, file, is_replace)?.write(database))
 }
 
-pub(crate) struct Joined {
-    pub counts: Counts,
-    pub changes: Vec<Change>,
+pub(crate) fn check_import(
+    stored: &crate::storage::Stored,
+    file: &NotebookFile,
+    is_replace: bool,
+) -> Result<ImportReport, DatabaseError> {
+    Ok(merge::import(stored, file, is_replace)?.report)
+}
+
+pub(crate) fn check_add_to_list(
+    stored: &crate::storage::Stored,
+    list: &ListName,
+    addresses: &AddressList,
+) -> Result<Counts, DatabaseError> {
+    Ok(merge::add_to_list(stored, list, addresses)?.report)
 }
 
 pub(crate) fn add_to_list(
     database: &Database,
     list: &ListName,
     addresses: &AddressList,
-) -> Result<Joined, EditError> {
-    database.transaction(|database| {
-        let mut joined = Joined {
-            counts: Counts::default(),
-            changes: Vec::new(),
-        };
-        let peers: BTreeSet<IpAddr> = addresses.addresses().iter().copied().collect();
-        for peer in peers {
-            join(
-                database,
-                list.text(),
-                peer,
-                &mut joined.counts,
-                &mut joined.changes,
-            )?;
-        }
-        Ok(joined)
-    })
-}
-
-fn join(
-    database: &Database,
-    list: &str,
-    peer: IpAddr,
-    counts: &mut Counts,
-    changes: &mut Vec<Change>,
-) -> Result<(), EditError> {
-    if is_on_list(database, list, peer)? {
-        counts.keep();
-    } else {
-        changes.push(Change::List(peer_lists::add(database, list, peer)?));
-        counts.add();
-    }
-    Ok(())
-}
-
-fn text_of(
-    database: &Database,
-    peer: IpAddr,
-    column: &str,
-) -> Result<Option<String>, DatabaseError> {
-    let address = peer.to_string();
-    let sql = format!("SELECT {column} FROM peers WHERE address = ?");
-    let mut found = None;
-    database
-        .prepare(&sql)?
-        .rows(&[Value::Text(&address)], |row| {
-            found = row.text(0)?;
-            Ok(())
-        })?;
-    Ok(found.filter(|text| has_words(text)))
-}
-
-fn is_on_list(database: &Database, list: &str, peer: IpAddr) -> Result<bool, DatabaseError> {
-    let address = peer.to_string();
-    let mut found = false;
-    database
-        .prepare("SELECT 1 FROM members WHERE list = ? AND address = ?")?
-        .rows(&[Value::Text(list), Value::Text(&address)], |_row| {
-            found = true;
-            Ok(())
-        })?;
-    Ok(found)
+) -> Result<Changed<Counts>, EditError> {
+    database.transaction(|database| merge::add_to_list(database, list, addresses)?.write(database))
 }
 
 pub(crate) fn checked(
@@ -422,15 +311,13 @@ pub(crate) fn checked(
     }
 }
 
-pub(crate) struct Hidden {
-    pub(crate) outcomes: Vec<Outcome>,
-    pub(crate) changes: Vec<Change>,
-}
-
-pub(crate) fn hide(database: &Database, steps: Vec<Step>) -> Result<Hidden, EditError> {
+pub(crate) fn hide(
+    database: &Database,
+    steps: Vec<Step>,
+) -> Result<Changed<Vec<Outcome>>, EditError> {
     database.transaction(|database| {
-        let mut hidden = Hidden {
-            outcomes: Vec::with_capacity(steps.len()),
+        let mut hidden = Changed {
+            value: Vec::with_capacity(steps.len()),
             changes: Vec::with_capacity(steps.len()),
         };
         for step in steps {
@@ -445,7 +332,7 @@ pub(crate) fn hide(database: &Database, steps: Vec<Step>) -> Result<Hidden, Edit
                     (Outcome::Added(rule.id), Some(Change::AddedRule(rule)))
                 }
             };
-            hidden.outcomes.push(outcome);
+            hidden.value.push(outcome);
             hidden.changes.extend(change);
         }
         Ok(hidden)

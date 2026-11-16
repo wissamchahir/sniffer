@@ -43,7 +43,7 @@ fn datagram(host: u32, direction: Direction, millis: u64) -> Datagram {
         remote: Ipv4Addr::from(0x5100_0000 + host).into(),
         reading: AddressReading::Ipv4Header,
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
-        hardware: Some([0x02, 0x00, 0x00, second, third, fourth]),
+        sender_hardware: Some([0x02, 0x00, 0x00, second, third, fourth]),
         local_hardware: None,
         direction,
         bytes: 48,

@@ -332,7 +332,7 @@ fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
     let now = at(NOW);
     let due = Memory::default();
     let start = |entry: &'static CatalogueEntry, memory: &Memory, state| {
-        next_to_start([(entry, memory)].into_iter(), state, now).map(|(entry, _)| entry.key)
+        next_to_start([(entry, memory)].into_iter(), state, now).map(|entry| entry.key)
     };
     assert_eq!(
         start(entry("cloudflare"), &due, DownloadState::Ready),

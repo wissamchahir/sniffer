@@ -283,10 +283,7 @@ fn binds_values_by_name_whatever_their_order() {
         .prepare("INSERT INTO words(number, word) VALUES (:number, :word)")
         .expect("an insert");
     assert_eq!(
-        insert.run_named(&[
-            (":word", Value::Text("one")),
-            (":number", Value::Integer(1)),
-        ]),
+        insert.run_named(&[("word", Value::Text("one")), ("number", Value::Integer(1)),]),
         Ok(1)
     );
     let mut select = database
@@ -294,7 +291,7 @@ fn binds_values_by_name_whatever_their_order() {
         .expect("a query");
     let mut found = None;
     select
-        .rows_named(&[(":number", Value::Integer(1))], |row| {
+        .rows_named(&[("number", Value::Integer(1))], |row| {
             found = row.text(0)?;
             Ok(())
         })
@@ -304,17 +301,11 @@ fn binds_values_by_name_whatever_their_order() {
         .prepare("UPDATE words SET word = :word WHERE number = :number")
         .expect("an update");
     assert_eq!(
-        rename.run_named(&[
-            (":number", Value::Integer(1)),
-            (":word", Value::Text("uno")),
-        ]),
+        rename.run_named(&[("number", Value::Integer(1)), ("word", Value::Text("uno")),]),
         Ok(1)
     );
     assert_eq!(
-        rename.run_named(&[
-            (":number", Value::Integer(2)),
-            (":word", Value::Text("dos")),
-        ]),
+        rename.run_named(&[("number", Value::Integer(2)), ("word", Value::Text("dos")),]),
         Ok(0)
     );
     assert_eq!(words(&database), [(1, Some("uno".to_owned()))]);
@@ -328,35 +319,32 @@ fn refuses_named_values_that_do_not_fit_the_sql() {
         .prepare("INSERT INTO words(number, word) VALUES (:number, :word)")
         .expect("an insert");
     assert_eq!(
-        refusal(insert.run_named(&[(":number", Value::Integer(1))])),
+        refusal(insert.run_named(&[("number", Value::Integer(1))])),
         Some(DatabaseFailure::Refused(DatabaseRefusal::ValueCount))
     );
     assert_eq!(
-        refusal(insert.run_named(&[
-            (":number", Value::Integer(1)),
-            (":other", Value::Text("one")),
-        ])),
+        refusal(insert.run_named(&[("number", Value::Integer(1)), ("other", Value::Text("one")),])),
         Some(DatabaseFailure::Refused(DatabaseRefusal::UnknownValueName))
     );
     assert_eq!(
         refusal(insert.run_named(&[
-            (":number", Value::Integer(1)),
-            (":number", Value::Text("one")),
+            ("number", Value::Integer(1)),
+            ("number", Value::Text("one")),
         ])),
         Some(DatabaseFailure::Refused(DatabaseRefusal::ValueNamedTwice))
     );
     assert_eq!(
         refusal(insert.run_named(&[
-            (":number\0", Value::Integer(1)),
-            (":word", Value::Text("one")),
+            ("number\0", Value::Integer(1)),
+            ("word", Value::Text("one")),
         ])),
         Some(DatabaseFailure::Refused(DatabaseRefusal::NulInSql))
     );
     unsafe { super::sqlite3_limit(database.connection.as_ptr(), 0, 30) };
     assert_eq!(
         refusal(insert.run_named(&[
-            (":number", Value::Integer(1)),
-            (":word", Value::Text(&"x".repeat(40))),
+            ("number", Value::Integer(1)),
+            ("word", Value::Text(&"x".repeat(40))),
         ])),
         Some(DatabaseFailure::Said(Message::new(
             "string or blob too big"

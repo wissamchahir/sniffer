@@ -1,12 +1,7 @@
 use std::ffi::OsStr;
-use std::fs;
 use std::fs::File;
-use std::io::{self, ErrorKind, Write};
-use std::mem::DropGuard;
+use std::io::{self, Write};
 use std::path::Path;
-use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use std::time::Duration;
 
 use sniffer_engine::VariantArray;
@@ -18,16 +13,12 @@ use sniffer_engine::location::Locations;
 use crate::command::{CommandFailure, Host, SAVE_FLAG, chosen_format, flags, options, print};
 use crate::json::Json;
 use crate::wording;
-use sniffer_engine::storage::sweep_parts;
-
-static STAGES: AtomicU64 = AtomicU64::new(0);
-
-const INVALID_FUNCTION: i32 = 1;
+use sniffer_engine::storage::{Policy, SaveFailure, SavedFile};
 
 pub(super) fn analyse(
     arguments: &[String],
     output: &mut dyn Write,
-    host: &Host<'_>,
+    _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
     let (path, rest) = super::first_path(&arguments, wording::NO_RECORDING_TO_ANALYSE)?;
@@ -54,8 +45,8 @@ pub(super) fn analyse(
         || facts_json(&facts, &report, &numbers),
     )?;
     if let Some(saved) = options.get(SAVE_FLAG) {
-        save_numbers(saved, &numbers, host)
-            .map_err(|error| CommandFailure::Unable(wording::numbers_unsaved(saved, &error)))?;
+        save_numbers(saved, &numbers)
+            .map_err(|failure| CommandFailure::Unable(wording::numbers_unsaved(saved, &failure)))?;
     }
     Ok(())
 }
@@ -136,60 +127,19 @@ fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
     ])
 }
 
-fn part_path(saved: &str) -> String {
-    format!(
-        "{saved}.part.{}-{}",
-        process::id(),
-        STAGES.fetch_add(1, Ordering::Relaxed)
-    )
-}
-
-fn save_numbers(saved: &str, numbers: &str, host: &Host<'_>) -> io::Result<()> {
-    sweep_parts(Path::new(saved));
-    let part = DropGuard::new(part_path(saved), |path| {
-        let _ = fs::remove_file(path);
-    });
-    let lock = write_part(&part, numbers, host)?;
-    let linked = (host.link)(&part, saved);
-    drop(lock);
-    linked.map_err(save_failure)
-}
-
-fn save_failure(error: io::Error) -> io::Error {
-    let kind = error.kind();
-    let cannot_hold = kind == ErrorKind::Unsupported
-        || (cfg!(windows) && error.raw_os_error() == Some(INVALID_FUNCTION));
-    if cannot_hold {
-        io::Error::new(ErrorKind::Unsupported, wording::DRIVE_CANNOT_HOLD)
-    } else if kind == ErrorKind::AlreadyExists {
-        io::Error::new(ErrorKind::AlreadyExists, wording::FILE_EXISTS)
-    } else {
-        error
-    }
-}
-
-fn write_part(path: &str, numbers: &str, host: &Host<'_>) -> io::Result<File> {
-    let mut file = (host.create)(path)?;
-    file.write_all(numbers.as_bytes())?;
-    file.flush()?;
-    let lock = File::open(path)?;
-    lock.try_lock()?;
-    Ok(lock)
+fn save_numbers(saved: &str, numbers: &str) -> Result<(), SaveFailure> {
+    SavedFile::at(Path::new(saved), Policy::KeepExisting).save(numbers.as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::io::{self, Write};
     use std::path::Path;
-    use std::sync::Mutex;
 
     use sniffer_engine::recording::first_line;
 
     use super::super::Recording;
-    use crate::test_support::{
-        run_without_engine, run_without_engine_creating, run_without_engine_linking,
-    };
+    use crate::test_support::run_without_engine;
 
     fn evening() -> String {
         format!(
@@ -375,40 +325,6 @@ mod tests {
         parts
     }
 
-    fn create_the_target_first(path: &str) -> io::Result<Box<dyn Write + Send>> {
-        let saved = RIVAL_TARGET
-            .lock()
-            .expect("the rival target")
-            .take()
-            .expect("a rival target");
-        fs::write(&saved, "a rival's numbers")?;
-        Ok(Box::new(fs::File::create_new(path)?))
-    }
-
-    static RIVAL_TARGET: Mutex<Option<String>> = Mutex::new(None);
-
-    #[test]
-    fn refuses_a_target_that_another_process_creates_before_the_save() {
-        let recording = Recording::new();
-        fs::write(&recording.file, evening()).expect("the recording is written");
-        let numbers = Recording::new();
-        *RIVAL_TARGET.lock().expect("the rival target") = Some(numbers.path().to_owned());
-        let outcome = run_without_engine_creating(
-            &["analyse", recording.path(), "--save", numbers.path()],
-            create_the_target_first,
-        );
-        assert_eq!(outcome.code, 1);
-        assert!(outcome.errors.starts_with(&format!(
-            "Sniffer couldn't save the numbers to {}: ",
-            numbers.path()
-        )));
-        assert_eq!(
-            fs::read_to_string(&numbers.file).expect("the rival's numbers"),
-            "a rival's numbers"
-        );
-        assert_eq!(part_files(&numbers), Vec::<String>::new());
-    }
-
     #[test]
     fn saves_after_a_crashed_run_and_sweeps_its_parts() {
         let recording = Recording::new();
@@ -422,62 +338,6 @@ mod tests {
                 .expect("the numbers")
                 .starts_with("## Session numbers\n")
         );
-        assert_eq!(part_files(&numbers), Vec::<String>::new());
-    }
-
-    #[test]
-    fn sweeps_a_part_a_killed_run_left() {
-        let recording = Recording::new();
-        fs::write(&recording.file, evening()).expect("the recording is written");
-        let numbers = Recording::new();
-        let part = format!("{}.part.4242-0", numbers.path());
-        fs::write(&part, "half").expect("a leftover part");
-        let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
-        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
-        assert!(!Path::new(&part).exists());
-    }
-
-    #[test]
-    fn keeps_a_file_of_yours_whose_name_only_starts_like_a_part() {
-        let recording = Recording::new();
-        fs::write(&recording.file, evening()).expect("the recording is written");
-        let numbers = Recording::new();
-        let yours = format!("{}.part.two-of-my-own-notes.txt", numbers.path());
-        fs::write(&yours, "my own notes").expect("a file of the user's");
-        let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
-        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
-        let is_kept = Path::new(&yours).exists();
-        let _ = fs::remove_file(&yours);
-        assert!(is_kept, "Sniffer deleted a file it never wrote");
-    }
-
-    fn cannot_link(_part: &str, _saved: &str) -> io::Result<()> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "the drive has no hard links",
-        ))
-    }
-
-    #[test]
-    fn says_when_a_drive_cannot_hold_the_save() {
-        let recording = Recording::new();
-        fs::write(&recording.file, evening()).expect("the recording is written");
-        let numbers = Recording::new();
-        let outcome = run_without_engine_linking(
-            &["analyse", recording.path(), "--save", numbers.path()],
-            cannot_link,
-        );
-        assert_eq!(
-            (outcome.code, outcome.errors),
-            (
-                1,
-                format!(
-                    "Sniffer couldn't save the numbers to {}: this drive cannot hold the save\n",
-                    numbers.path()
-                )
-            )
-        );
-        assert!(!Path::new(numbers.path()).exists());
         assert_eq!(part_files(&numbers), Vec::<String>::new());
     }
 
@@ -518,82 +378,6 @@ mod tests {
             fs::read_to_string(&numbers.file).expect("the existing file"),
             "my own numbers"
         );
-        assert_eq!(part_files(&numbers), Vec::<String>::new());
-    }
-
-    struct Vanishing(String);
-
-    impl Write for Vanishing {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl Drop for Vanishing {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
-        }
-    }
-
-    fn vanish_after_the_write(path: &str) -> io::Result<Box<dyn Write + Send>> {
-        fs::File::create(path)?;
-        Ok(Box::new(Vanishing(path.to_owned())))
-    }
-
-    #[test]
-    fn fails_when_the_part_disappears_before_the_save_publishes_it() {
-        let recording = Recording::new();
-        fs::write(&recording.file, evening()).expect("the recording is written");
-        let numbers = Recording::new();
-        let outcome = run_without_engine_creating(
-            &["analyse", recording.path(), "--save", numbers.path()],
-            vanish_after_the_write,
-        );
-        assert_eq!(outcome.code, 1);
-        assert!(outcome.errors.starts_with(&format!(
-            "Sniffer couldn't save the numbers to {}: ",
-            numbers.path()
-        )));
-        assert!(!Path::new(numbers.path()).exists());
-        assert_eq!(part_files(&numbers), Vec::<String>::new());
-    }
-
-    struct Failing;
-
-    impl Write for Failing {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Err(io::Error::other("the disk is full"))
-        }
-    }
-
-    fn fail_to_write(path: &str) -> io::Result<Box<dyn Write + Send>> {
-        fs::File::create(path)?;
-        Ok(Box::new(Failing))
-    }
-
-    #[test]
-    fn saves_the_numbers_to_a_part_and_leaves_nothing_when_it_fails() {
-        let recording = Recording::new();
-        fs::write(&recording.file, evening()).expect("the recording is written");
-        let numbers = Recording::new();
-        let outcome = run_without_engine_creating(
-            &["analyse", recording.path(), "--save", numbers.path()],
-            fail_to_write,
-        );
-        assert_eq!(outcome.code, 1);
-        assert!(outcome.errors.starts_with(&format!(
-            "Sniffer couldn't save the numbers to {}: ",
-            numbers.path()
-        )));
-        assert!(!Path::new(numbers.path()).exists());
         assert_eq!(part_files(&numbers), Vec::<String>::new());
     }
 }

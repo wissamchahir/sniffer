@@ -1,7 +1,7 @@
 use std::fmt::Display;
 use std::net::IpAddr;
 
-use sniffer_engine::http::AddressError;
+use sniffer_engine::http::{AddressError, FetchError};
 use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
 use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
 use sniffer_engine::lookups::{
@@ -171,36 +171,42 @@ fn lookup_failure(failure: &LookupFailure) -> String {
             "Sniffer couldn't read IANA's RDAP bootstrap file".to_owned()
         }
         LookupFailure::AnswerUnreadable => "The registry's answer couldn't be read".to_owned(),
-        LookupFailure::HttpUnavailable(reason) => format!(
+        LookupFailure::Fetch(error) => fetch_failure(error),
+        LookupFailure::Hostname(reason) => hostname_failure(*reason),
+        LookupFailure::Off => {
+            "Lookups are off, and sniffer set lookups.enabled on turns them on".to_owned()
+        }
+    }
+}
+
+fn fetch_failure(failure: &FetchError) -> String {
+    match failure {
+        FetchError::Stack(reason) => format!(
             "Sniffer couldn't open Windows' HTTP stack: {}",
             reason.text()
         ),
-        LookupFailure::Hostname(reason) => hostname_failure(*reason),
-        LookupFailure::Unreachable(reason) => {
+        FetchError::Unreachable(reason) => {
             format!("Couldn't reach the registry: {}", unreached(reason))
         }
-        LookupFailure::RedirectRefused | LookupFailure::LeftHttps => {
+        FetchError::RefusedRedirect | FetchError::LeftHttps(_) => {
             "The registry sent Sniffer away from HTTPS".to_owned()
         }
-        LookupFailure::Status(code) => format!("The registry answered {code}"),
-        LookupFailure::TooLarge(ceiling) => format!(
+        FetchError::Status { code, .. } => format!("The registry answered {code}"),
+        FetchError::TooLarge(ceiling) => format!(
             "The registry's answer passed its ceiling of {} bytes",
             ceiling.0
         ),
-        LookupFailure::Interrupted(reason) => {
+        FetchError::Interrupted(reason) => {
             format!("The registry's answer didn't finish: {}", reason.text())
         }
-        LookupFailure::Short { promised, sent } => format!(
+        FetchError::Short { promised, sent } => format!(
             "The registry's answer didn't finish: the server promised {promised} bytes and sent {sent}"
         ),
-        LookupFailure::TimedOut => "The registry didn't answer in time".to_owned(),
-        LookupFailure::Stopped => "Sniffer stopped the request".to_owned(),
-        LookupFailure::Lost => "The lookup thread stopped before it answered".to_owned(),
-        LookupFailure::Unsaved(reason) => {
+        FetchError::TimedOut => "The registry didn't answer in time".to_owned(),
+        FetchError::Stopped => "Sniffer stopped the request".to_owned(),
+        FetchError::Lost => "The lookup thread stopped before it answered".to_owned(),
+        FetchError::Unsaved(reason) => {
             format!("Sniffer couldn't save the answer: {}", reason.text())
-        }
-        LookupFailure::Off => {
-            "Lookups are off, and sniffer set lookups.enabled on turns them on".to_owned()
         }
     }
 }
@@ -279,7 +285,7 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::folders::FolderError;
-    use sniffer_engine::http::{AddressError, Ceiling};
+    use sniffer_engine::http::{AddressError, Ceiling, FetchError};
     use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
     use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
     use sniffer_engine::lookups::{
@@ -382,7 +388,7 @@ mod tests {
                 "The registry's answer couldn't be read",
             ),
             (
-                LookupFailure::HttpUnavailable(Message::new("WinHTTP is missing")),
+                LookupFailure::Fetch(FetchError::Stack(Message::new("WinHTTP is missing"))),
                 "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing",
             ),
             (
@@ -390,40 +396,51 @@ mod tests {
                 "Windows gave no DNS result",
             ),
             (
-                LookupFailure::Unreachable(Unreached::Said(Message::new("timed out"))),
+                LookupFailure::Fetch(FetchError::Unreachable(Unreached::Said(Message::new(
+                    "timed out",
+                )))),
                 "Couldn't reach the registry: timed out",
             ),
             (
-                LookupFailure::RedirectRefused,
+                LookupFailure::Fetch(FetchError::RefusedRedirect),
                 "The registry sent Sniffer away from HTTPS",
             ),
             (
-                LookupFailure::LeftHttps,
+                LookupFailure::Fetch(FetchError::LeftHttps(Message::new("http://example.net/"))),
                 "The registry sent Sniffer away from HTTPS",
             ),
-            (LookupFailure::Status(429), "The registry answered 429"),
             (
-                LookupFailure::TooLarge(Ceiling(73_904)),
+                LookupFailure::Fetch(FetchError::Status {
+                    code: 429,
+                    wait: Some(Duration::from_secs(60)),
+                }),
+                "The registry answered 429",
+            ),
+            (
+                LookupFailure::Fetch(FetchError::TooLarge(Ceiling(73_904))),
                 "The registry's answer passed its ceiling of 73904 bytes",
             ),
             (
-                LookupFailure::Short {
+                LookupFailure::Fetch(FetchError::Short {
                     promised: 10,
                     sent: 3,
-                },
+                }),
                 "The registry's answer didn't finish: the server promised 10 bytes and sent 3",
             ),
             (
-                LookupFailure::TimedOut,
+                LookupFailure::Fetch(FetchError::TimedOut),
                 "The registry didn't answer in time",
             ),
-            (LookupFailure::Stopped, "Sniffer stopped the request"),
             (
-                LookupFailure::Lost,
+                LookupFailure::Fetch(FetchError::Stopped),
+                "Sniffer stopped the request",
+            ),
+            (
+                LookupFailure::Fetch(FetchError::Lost),
                 "The lookup thread stopped before it answered",
             ),
             (
-                LookupFailure::Unsaved(Message::new("the disk is full")),
+                LookupFailure::Fetch(FetchError::Unsaved(Message::new("the disk is full"))),
                 "Sniffer couldn't save the answer: the disk is full",
             ),
             (
@@ -517,7 +534,10 @@ mod tests {
             ),
             (
                 Lookup::Pending(Pending::Retrying {
-                    reason: LookupFailure::Status(503),
+                    reason: LookupFailure::Fetch(FetchError::Status {
+                        code: 503,
+                        wait: None,
+                    }),
                     host: Host::Open,
                 }),
                 "Couldn't look up: The registry answered 503, trying again",

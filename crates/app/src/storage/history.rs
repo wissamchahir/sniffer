@@ -20,13 +20,8 @@ pub(super) fn peer(
     let options = options(&arguments, &flags(wording::PEER_OPTIONS))?;
     let peer = resolve(&options, host)?;
     let text = with_engine(host, |sniffer| {
-        let notes = sniffer
-            .notes(peer)
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        let found = sniffer
-            .history(Query::Peer(peer))
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?
-            .pop();
+        let notes = sniffer.notes(peer)?;
+        let found = sniffer.history(Query::Peer(peer))?.pop();
         crate::waiting::ready(sniffer, host, &[Need::Lists, Need::Addresses(vec![peer])])?;
         let sightings = sniffer.sightings_of(&[peer]);
         let peer_time = sniffer.local_time(peer);

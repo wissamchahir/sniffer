@@ -2,6 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use sniffer_engine::folders::FolderError;
+use sniffer_engine::http::FetchError;
 use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
 use sniffer_engine::location::{Place, Zone};
 use sniffer_engine::lookups::{
@@ -290,7 +291,10 @@ fn says_why_a_detail_is_missing() {
     );
     let waiting = Answers {
         registration: Lookup::Pending(Pending::Retrying {
-            reason: LookupFailure::Status(503),
+            reason: LookupFailure::Fetch(FetchError::Status {
+                code: 503,
+                wait: None,
+            }),
             host: LookupHost::Open,
         }),
         hostname: Lookup::Pending(Pending::Queued {
@@ -326,7 +330,10 @@ fn names_the_block_when_the_registration_lists_no_organization() {
 fn says_when_a_lookup_will_try_again_and_when_it_will_not() {
     let retrying = Answers {
         registration: Lookup::Pending(Pending::Retrying {
-            reason: LookupFailure::Status(429),
+            reason: LookupFailure::Fetch(FetchError::Status {
+                code: 429,
+                wait: None,
+            }),
             host: LookupHost::Open,
         }),
         hostname: Lookup::Pending(Pending::InFlight {
@@ -499,7 +506,6 @@ fn details_stops_with_no_reason_when_interrupted_before_its_answer() {
         || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
         "",
         crate::recording::create,
-        crate::recording::link,
         is_always_interrupted,
     );
     assert_eq!(outcome.code, 1);

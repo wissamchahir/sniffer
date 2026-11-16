@@ -2,7 +2,7 @@ use std::net::IpAddr;
 
 use super::Lists;
 use super::ip_types::{Answer, Classification, LookupAnswers};
-use crate::location::AsNumber;
+use crate::location::{AsNumber, Locations};
 use crate::source::Source;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,10 +19,20 @@ pub struct Observed {
 impl Lists {
     #[must_use]
     pub fn observe(&self, address: impl Into<IpAddr>, lookups: &dyn LookupAnswers) -> Observed {
+        self.observe_in(&self.locations(), address, lookups)
+    }
+
+    #[must_use]
+    pub fn observe_in(
+        &self,
+        locations: &Locations,
+        address: impl Into<IpAddr>,
+        lookups: &dyn LookupAnswers,
+    ) -> Observed {
         let address = address.into();
-        let network = self.network(address);
+        let network = locations.network_number(address);
         let (classification, classification_source) =
-            self.classify_with_source(address, network, lookups);
+            self.classify_with_source(locations, address, network, lookups);
         Observed {
             address,
             network,

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 use crate::connectivity::{Link, Reach};
 use crate::folders::{FolderError, Folders};
+use crate::http::FetchError;
 use crate::lock::Recovered;
 use crate::lookups::{
     Answers, Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, LookupSystem, Lookups,
@@ -362,9 +363,9 @@ fn says_why_when_windows_http_stack_cannot_open() {
     fake.set_reach(Reach::Internet);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(running.has_settled(GOOGLE, |answers| answers.registration
-        == Lookup::Failed(LookupFailure::HttpUnavailable(Message::new(
+        == Lookup::Failed(LookupFailure::Fetch(FetchError::Stack(Message::new(
             "WinHTTP is missing"
-        )))));
+        ))))));
     let unplugged = run_with(
         Box::new(ScriptedLookups::default()),
         Arc::new(crate::network::UnpluggedNetwork),

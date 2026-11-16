@@ -142,52 +142,68 @@ fn history_json(found: &PeerHistory) -> Json {
     Json::Object(members)
 }
 
-const SENT_KEYS: [&str; 10] = [
-    "sent_bytes",
-    "sent_packets",
-    "sent_smallest_packet",
-    "sent_largest_packet",
-    "sent_packets_peak",
-    "sent_packets_peak_bytes",
-    "sent_packets_peak_at",
-    "sent_bytes_peak_packets",
-    "sent_bytes_peak",
-    "sent_bytes_peak_at",
-];
-const RECEIVED_KEYS: [&str; 10] = [
-    "received_bytes",
-    "received_packets",
-    "received_smallest_packet",
-    "received_largest_packet",
-    "received_packets_peak",
-    "received_packets_peak_bytes",
-    "received_packets_peak_at",
-    "received_bytes_peak_packets",
-    "received_bytes_peak",
-    "received_bytes_peak_at",
-];
-const REMOTE_PORT_KEYS: [&str; 5] = [
-    "remote_ports_first",
-    "remote_ports_last",
-    "remote_ports_between",
-    "remote_ports_has_more",
-    "remote_ports_changes",
-];
-const LOCAL_PORT_KEYS: [&str; 5] = [
-    "local_ports_first",
-    "local_ports_last",
-    "local_ports_between",
-    "local_ports_has_more",
-    "local_ports_changes",
-];
-const GAP_KEYS: [&str; 6] = [
-    "received_gap_count",
-    "received_gap_smallest",
-    "received_gap_lower_quartile",
-    "received_gap_median",
-    "received_gap_upper_quartile",
-    "received_gap_largest",
-];
+struct TrafficKeys {
+    bytes: &'static str,
+    packets: &'static str,
+    smallest_packet: &'static str,
+    largest_packet: &'static str,
+    packets_peak: &'static str,
+    packets_peak_bytes: &'static str,
+    packets_peak_at: &'static str,
+    bytes_peak_packets: &'static str,
+    bytes_peak: &'static str,
+    bytes_peak_at: &'static str,
+}
+
+const SENT_KEYS: TrafficKeys = TrafficKeys {
+    bytes: "sent_bytes",
+    packets: "sent_packets",
+    smallest_packet: "sent_smallest_packet",
+    largest_packet: "sent_largest_packet",
+    packets_peak: "sent_packets_peak",
+    packets_peak_bytes: "sent_packets_peak_bytes",
+    packets_peak_at: "sent_packets_peak_at",
+    bytes_peak_packets: "sent_bytes_peak_packets",
+    bytes_peak: "sent_bytes_peak",
+    bytes_peak_at: "sent_bytes_peak_at",
+};
+
+const RECEIVED_KEYS: TrafficKeys = TrafficKeys {
+    bytes: "received_bytes",
+    packets: "received_packets",
+    smallest_packet: "received_smallest_packet",
+    largest_packet: "received_largest_packet",
+    packets_peak: "received_packets_peak",
+    packets_peak_bytes: "received_packets_peak_bytes",
+    packets_peak_at: "received_packets_peak_at",
+    bytes_peak_packets: "received_bytes_peak_packets",
+    bytes_peak: "received_bytes_peak",
+    bytes_peak_at: "received_bytes_peak_at",
+};
+
+struct PortKeys {
+    first: &'static str,
+    last: &'static str,
+    between: &'static str,
+    has_more: &'static str,
+    changes: &'static str,
+}
+
+const REMOTE_PORT_KEYS: PortKeys = PortKeys {
+    first: "remote_ports_first",
+    last: "remote_ports_last",
+    between: "remote_ports_between",
+    has_more: "remote_ports_has_more",
+    changes: "remote_ports_changes",
+};
+
+const LOCAL_PORT_KEYS: PortKeys = PortKeys {
+    first: "local_ports_first",
+    last: "local_ports_last",
+    between: "local_ports_between",
+    has_more: "local_ports_has_more",
+    changes: "local_ports_changes",
+};
 
 fn join_json(join: &StoredJoin) -> Json {
     let mut members = vec![
@@ -195,80 +211,107 @@ fn join_json(join: &StoredJoin) -> Json {
         ("session_first_seen", Json::Time(join.first)),
         ("session_last_seen", Json::Time(join.last)),
     ];
-    members.extend(
-        SENT_KEYS
-            .into_iter()
-            .zip(traffic_json(join.sent, join.sent_peaks)),
-    );
-    members.extend(
-        RECEIVED_KEYS
-            .into_iter()
-            .zip(traffic_json(join.received, join.received_peaks)),
-    );
-    members.extend(
-        REMOTE_PORT_KEYS
-            .into_iter()
-            .zip(ports_json(join.remote_ports)),
-    );
-    members.extend(
-        LOCAL_PORT_KEYS
-            .into_iter()
-            .zip(ports_json(join.local_ports)),
-    );
-    members.extend(GAP_KEYS.into_iter().zip(gaps_json(join.gaps)));
+    members.extend(traffic_json(&SENT_KEYS, join.sent, join.sent_peaks));
+    members.extend(traffic_json(
+        &RECEIVED_KEYS,
+        join.received,
+        join.received_peaks,
+    ));
+    members.extend(ports_json(&REMOTE_PORT_KEYS, join.remote_ports));
+    members.extend(ports_json(&LOCAL_PORT_KEYS, join.local_ports));
+    members.extend(gaps_json(join.gaps));
     Json::Object(members)
 }
 
-fn traffic_json(traffic: Traffic, peaks: Peaks) -> [Json; 10] {
+fn traffic_json(keys: &TrafficKeys, traffic: Traffic, peaks: Peaks) -> [(&'static str, Json); 10] {
     let rate = |peak: Option<Peak>, read: fn(Peak) -> u64| {
         Json::optional(peak, |peak| Json::Number(read(peak)))
     };
     let start = |peak: Option<Peak>| Json::optional(peak, |peak| Json::Time(peak.start));
     [
-        Json::count(traffic.bytes),
-        Json::count(traffic.packets),
-        Json::optional(traffic.sizes, |sizes| Json::count(sizes.smallest)),
-        Json::optional(traffic.sizes, |sizes| Json::count(sizes.largest)),
-        rate(peaks.packets, |peak| u64::from(peak.rate.packets)),
-        rate(peaks.packets, |peak| peak.rate.bytes),
-        start(peaks.packets),
-        rate(peaks.bytes, |peak| u64::from(peak.rate.packets)),
-        rate(peaks.bytes, |peak| peak.rate.bytes),
-        start(peaks.bytes),
+        (keys.bytes, Json::count(traffic.bytes)),
+        (keys.packets, Json::count(traffic.packets)),
+        (
+            keys.smallest_packet,
+            Json::optional(traffic.sizes, |sizes| Json::count(sizes.smallest)),
+        ),
+        (
+            keys.largest_packet,
+            Json::optional(traffic.sizes, |sizes| Json::count(sizes.largest)),
+        ),
+        (
+            keys.packets_peak,
+            rate(peaks.packets, |peak| u64::from(peak.rate.packets)),
+        ),
+        (
+            keys.packets_peak_bytes,
+            rate(peaks.packets, |peak| peak.rate.bytes),
+        ),
+        (keys.packets_peak_at, start(peaks.packets)),
+        (
+            keys.bytes_peak_packets,
+            rate(peaks.bytes, |peak| u64::from(peak.rate.packets)),
+        ),
+        (keys.bytes_peak, rate(peaks.bytes, |peak| peak.rate.bytes)),
+        (keys.bytes_peak_at, start(peaks.bytes)),
     ]
 }
 
-fn ports_json(trail: Option<PortTrail>) -> [Json; 5] {
-    let Some(trail) = trail else {
-        return [Json::Null, Json::Null, Json::Null, Json::Null, Json::Null];
-    };
-    let between: Vec<String> = trail.between.ports().map(|port| port.to_string()).collect();
+fn ports_json(keys: &PortKeys, trail: Option<PortTrail>) -> [(&'static str, Json); 5] {
+    let between = trail.map(|trail| {
+        trail
+            .between
+            .ports()
+            .map(|port| port.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
     [
-        Json::count(trail.first),
-        Json::count(trail.last),
-        Json::text(between.join(" ")),
-        Json::Flag(trail.has_more),
-        Json::count(trail.changes),
+        (
+            keys.first,
+            Json::optional(trail, |trail| Json::count(trail.first)),
+        ),
+        (
+            keys.last,
+            Json::optional(trail, |trail| Json::count(trail.last)),
+        ),
+        (keys.between, Json::optional(between, Json::text)),
+        (
+            keys.has_more,
+            Json::optional(trail, |trail| Json::Flag(trail.has_more)),
+        ),
+        (
+            keys.changes,
+            Json::optional(trail, |trail| Json::count(trail.changes)),
+        ),
     ]
 }
 
-fn gaps_json(gaps: Option<Spread>) -> [Json; 6] {
-    let Some(gaps) = gaps else {
-        return [
-            Json::Null,
-            Json::Null,
-            Json::Null,
-            Json::Null,
-            Json::Null,
-            Json::Null,
-        ];
-    };
+fn gaps_json(gaps: Option<Spread>) -> [(&'static str, Json); 6] {
     [
-        Json::count(gaps.count),
-        Json::Number(gaps.minimum),
-        Json::Number(gaps.lower_quartile),
-        Json::Number(gaps.median),
-        Json::Number(gaps.upper_quartile),
-        Json::Number(gaps.maximum),
+        (
+            "received_gap_count",
+            Json::optional(gaps, |gaps| Json::count(gaps.count)),
+        ),
+        (
+            "received_gap_smallest",
+            Json::optional(gaps, |gaps| Json::Number(gaps.minimum)),
+        ),
+        (
+            "received_gap_lower_quartile",
+            Json::optional(gaps, |gaps| Json::Number(gaps.lower_quartile)),
+        ),
+        (
+            "received_gap_median",
+            Json::optional(gaps, |gaps| Json::Number(gaps.median)),
+        ),
+        (
+            "received_gap_upper_quartile",
+            Json::optional(gaps, |gaps| Json::Number(gaps.upper_quartile)),
+        ),
+        (
+            "received_gap_largest",
+            Json::optional(gaps, |gaps| Json::Number(gaps.maximum)),
+        ),
     ]
 }

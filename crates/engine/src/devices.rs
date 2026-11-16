@@ -31,7 +31,7 @@ impl Devices {
         if datagram.direction.is_received() {
             return;
         }
-        let Some(hardware) = datagram.hardware else {
+        let Some(hardware) = datagram.sender_hardware else {
             return;
         };
         if self.known.hardware.contains(&hardware) {

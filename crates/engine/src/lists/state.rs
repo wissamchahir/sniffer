@@ -9,7 +9,7 @@ use super::catalogue::{CATALOGUE, CatalogueEntry, GEONAMES, ListKind};
 use super::failure::Failure;
 use super::ledger::{Ledger, LedgerProblem};
 use super::refresh;
-use super::refresh::{Index, Refreshed};
+use super::refresh::{Existing, Index, Refreshed};
 use super::schedule::{ListsService, Trial};
 use super::upkeep::{Memory, Stamp, file_name};
 use crate::StaticText;
@@ -135,6 +135,15 @@ impl Shelved {
         self.upkeep().is_stale
     }
 
+    pub(super) fn existing(&self) -> Existing<'_> {
+        Existing {
+            validators: self.memory().validators(),
+            records: self.records().unwrap_or(0),
+            built: self.built(),
+            stamp: self.memory().stamp(),
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn holding(
         entry: &'static CatalogueEntry,
@@ -241,21 +250,23 @@ impl Lists {
     pub(super) fn found<'lists, T>(
         &'lists self,
         pick: impl Fn(&'lists Index) -> Option<T>,
-    ) -> Option<(T, &'lists CatalogueEntry, &'lists Shelved)> {
+    ) -> Option<(T, &'lists Shelved)> {
         self.shelved.iter().find_map(|shelved| {
-            shelved.index().and_then(&pick).map(|found| {
-                let entry = shelved.entry();
-                (found, entry, shelved)
-            })
+            shelved
+                .index()
+                .and_then(&pick)
+                .map(|found| (found, shelved))
         })
     }
 
-    pub(crate) fn source_of(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<Source> {
-        if let Some(shelved) = self
-            .shelved
+    pub(super) fn held(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<&Shelved> {
+        self.shelved
             .iter()
             .find(|shelved| is_wanted(&shelved.entry().kind))
-        {
+    }
+
+    pub(crate) fn source_of(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<Source> {
+        if let Some(shelved) = self.held(&is_wanted) {
             return list_source(shelved);
         }
         CATALOGUE

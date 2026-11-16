@@ -1,18 +1,21 @@
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use super::Sniffer;
 use crate::analysis::NetworkOwners;
 use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed, Subscription};
-use crate::devices::Neighbours;
+use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
-use crate::line::{LineService, LineState, Pinger};
-use crate::lists::{Lists, ListsService, ListsSystem, Sources};
-use crate::local_time::ZoneClock;
-use crate::lookups::{self, LookupService, LookupSystem, Lookups};
-use crate::network::Network;
+use crate::line::{LineService, LineState, Pinger, Reply};
+use crate::lists::{Lists, ListsService, ListsSystem, SHA_256_BYTES, Sources};
+use crate::local_time::{NoZoneClock, ZoneClock};
+use crate::lookups::{
+    self, DnsReply, HostnameFailure, LookupService, LookupSystem, Lookups, Question,
+};
 #[cfg(windows)]
 use crate::network::WindowsNetwork;
+use crate::network::{Network, UnpluggedNetwork};
 use crate::service::Sink;
 use crate::service::{
     Changes, Clock, Commands, Handle, Mailbox, Service, StartError, StartFailure, Step, start,
@@ -59,6 +62,47 @@ pub struct Parts {
 pub struct SessionParts {
     pub numbers: Numbers,
     pub owners: Box<dyn Owners>,
+}
+
+impl Parts {
+    #[must_use]
+    pub fn offline(capture: Box<dyn CaptureSystem>) -> Self {
+        Self {
+            capture,
+            folders: Err(FolderError::Unnamed),
+            network: Arc::new(UnpluggedNetwork),
+            lookups: Box::new(NoLookups),
+            lists: Arc::new(NoLists),
+            line: Box::new(NoPinger),
+            neighbours: Box::new(NoNeighbours),
+            zones: Box::new(NoZoneClock),
+            clock: Clock::system(),
+        }
+    }
+}
+
+struct NoLookups;
+
+impl LookupSystem for NoLookups {
+    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
+        let _ = reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
+    }
+}
+
+struct NoLists;
+
+impl ListsSystem for NoLists {
+    fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
+        None
+    }
+}
+
+struct NoPinger;
+
+impl Pinger for NoPinger {
+    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
+        Reply::TimedOut
+    }
 }
 
 #[cfg(windows)]

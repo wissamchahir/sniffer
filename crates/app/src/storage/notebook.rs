@@ -89,7 +89,7 @@ pub(super) fn import(
         } else {
             storage.import(notebook, is_replace)
         }
-        .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
+        .map_err(CommandFailure::from)
     })?;
     print(
         output,

@@ -1,6 +1,5 @@
 use std::net::IpAddr;
 
-use crate::VariantArray;
 use crate::adapter::Choice;
 use crate::alerts::{AlertKind, AlertSettings, switch_of, switch_word};
 use crate::database::{Database, DatabaseError, Value};
@@ -40,114 +39,91 @@ impl Default for Settings {
     }
 }
 
-fn alert_name(kind: AlertKind) -> String {
-    format!("{ALERT_PREFIX}{}", kind.word())
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingValue {
+    Adapter(Choice),
+    Device(DeviceChoice),
+    Mirroring(Mirroring),
+    LineTarget(IpAddr),
+    Lookups(bool),
+    Alert { kind: AlertKind, is_enabled: bool },
+}
+
+impl SettingValue {
+    fn name(&self) -> String {
+        match self {
+            Self::Adapter(_) => ADAPTER.to_owned(),
+            Self::Device(_) => DEVICE.to_owned(),
+            Self::Mirroring(_) => MIRRORING.to_owned(),
+            Self::LineTarget(_) => LINE_TARGET.to_owned(),
+            Self::Lookups(_) => LOOKUPS.to_owned(),
+            Self::Alert { kind, .. } => format!("{ALERT_PREFIX}{}", kind.word()),
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Self::Adapter(choice) => choice.to_string(),
+            Self::Device(choice) => choice.to_string(),
+            Self::Mirroring(mirroring) => mirroring.to_string(),
+            Self::LineTarget(target) => target.to_string(),
+            Self::Lookups(is_enabled) | Self::Alert { is_enabled, .. } => {
+                switch_word(*is_enabled).to_owned()
+            }
+        }
+    }
+
+    fn stored(name: &str, text: &str) -> Option<Self> {
+        match name {
+            ADAPTER => Some(Self::Adapter(Choice::parse(text))),
+            DEVICE => DeviceChoice::parse(text).map(Self::Device),
+            MIRRORING => Mirroring::parse(text).map(Self::Mirroring),
+            LINE_TARGET => text.parse().ok().map(Self::LineTarget),
+            LOOKUPS => switch_of(text).map(Self::Lookups),
+            _ => {
+                let kind = AlertKind::parse(name.strip_prefix(ALERT_PREFIX)?)?;
+                switch_of(text).map(|is_enabled| Self::Alert { kind, is_enabled })
+            }
+        }
+    }
 }
 
 impl Settings {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
+        let alerts = format!("{ALERT_PREFIX}%");
         let found = read(
             database,
-            "SELECT name, value FROM settings WHERE name = ? OR name = ? OR name = ? OR name = ? OR name = ?",
+            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?, ?) OR name LIKE ?",
             &[
                 Value::Text(ADAPTER),
-                Value::Text(LINE_TARGET),
                 Value::Text(DEVICE),
                 Value::Text(MIRRORING),
+                Value::Text(LINE_TARGET),
                 Value::Text(LOOKUPS),
+                Value::Text(&alerts),
             ],
             |row| Ok((row.required_text(0)?, row.required_text(1)?)),
         )?;
-        let choice = found
-            .rows
-            .iter()
-            .rev()
-            .find(|(name, _)| name.as_str() == ADAPTER)
-            .map_or_else(Choice::default, |(_, id)| Choice::parse(id));
-        let device = found
-            .rows
-            .iter()
-            .rev()
-            .find(|(name, _)| name.as_str() == DEVICE)
-            .and_then(|(_, text)| DeviceChoice::parse(text))
-            .unwrap_or_default();
-        let mirroring = found
-            .rows
-            .iter()
-            .rev()
-            .find(|(name, _)| name.as_str() == MIRRORING)
-            .and_then(|(_, text)| Mirroring::parse(text))
-            .unwrap_or_default();
-        let line_target = found
-            .rows
-            .iter()
-            .rev()
-            .find(|(name, _)| name.as_str() == LINE_TARGET)
-            .and_then(|(_, text)| text.parse().ok())
-            .unwrap_or(DEFAULT_TARGET);
-        let is_lookups_enabled = found
-            .rows
-            .iter()
-            .rev()
-            .find(|(name, _)| name.as_str() == LOOKUPS)
-            .and_then(|(_, text)| switch_of(text))
-            .unwrap_or(true);
-        let alert_rows = read(
-            database,
-            "SELECT name, value FROM settings WHERE name LIKE 'alert-%'",
-            &[],
-            |row| Ok((row.required_text(0)?, row.required_text(1)?)),
-        )?;
-        let alerts =
-            AlertKind::VARIANTS
-                .iter()
-                .copied()
-                .fold(AlertSettings::default(), |alerts, kind| {
-                    let name = alert_name(kind);
-                    let is_enabled = alert_rows
-                        .rows
-                        .iter()
-                        .rev()
-                        .find(|(found, _)| *found == name)
-                        .and_then(|(_, text)| switch_of(text))
-                        .unwrap_or(false);
-                    alerts.with(kind, is_enabled)
-                });
-        Ok((
-            Self {
-                choice,
-                device,
-                mirroring,
-                line_target,
-                is_lookups_enabled,
-                alerts,
-            },
-            found.skipped + alert_rows.skipped,
-        ))
+        let mut settings = Self::default();
+        for (name, text) in &found.rows {
+            if let Some(value) = SettingValue::stored(name, text) {
+                settings.apply(value);
+            }
+        }
+        Ok((settings, found.skipped))
     }
 
-    pub(crate) fn apply_choice(&mut self, choice: Choice) {
-        self.choice = choice;
-    }
-
-    pub(crate) fn apply_device(&mut self, device: DeviceChoice) {
-        self.device = device;
-    }
-
-    pub(crate) fn apply_mirroring(&mut self, mirroring: Mirroring) {
-        self.mirroring = mirroring;
-    }
-
-    pub(crate) fn apply_line_target(&mut self, target: IpAddr) {
-        self.line_target = target;
-    }
-
-    pub(crate) fn apply_lookups_enabled(&mut self, is_enabled: bool) {
-        self.is_lookups_enabled = is_enabled;
-    }
-
-    pub(crate) fn apply_alert(&mut self, kind: AlertKind, is_enabled: bool) {
-        self.alerts = self.alerts.with(kind, is_enabled);
+    pub(crate) fn apply(&mut self, value: SettingValue) {
+        match value {
+            SettingValue::Adapter(choice) => self.choice = choice,
+            SettingValue::Device(device) => self.device = device,
+            SettingValue::Mirroring(mirroring) => self.mirroring = mirroring,
+            SettingValue::LineTarget(target) => self.line_target = target,
+            SettingValue::Lookups(is_enabled) => self.is_lookups_enabled = is_enabled,
+            SettingValue::Alert { kind, is_enabled } => {
+                self.alerts = self.alerts.with(kind, is_enabled);
+            }
+        }
     }
 
     pub(crate) fn choice(&self) -> &Choice {
@@ -175,52 +151,15 @@ impl Settings {
     }
 }
 
-pub(crate) fn choose(database: &Database, choice: &Choice) -> Result<Choice, EditError> {
-    write(database, ADAPTER, &choice.to_string())?;
-    Ok(choice.clone())
-}
-
-pub(crate) fn choose_device(
+pub(crate) fn write(
     database: &Database,
-    choice: DeviceChoice,
-) -> Result<DeviceChoice, EditError> {
-    write(database, DEVICE, &choice.to_string())?;
-    Ok(choice)
-}
-
-pub(crate) fn choose_mirroring(
-    database: &Database,
-    mirroring: Mirroring,
-) -> Result<Mirroring, EditError> {
-    write(database, MIRRORING, &mirroring.to_string())?;
-    Ok(mirroring)
-}
-
-pub(crate) fn set_line_target(database: &Database, target: IpAddr) -> Result<IpAddr, EditError> {
-    write(database, LINE_TARGET, &target.to_string())?;
-    Ok(target)
-}
-
-pub(crate) fn set_lookups_enabled(
-    database: &Database,
-    is_enabled: bool,
-) -> Result<bool, EditError> {
-    write(database, LOOKUPS, switch_word(is_enabled))?;
-    Ok(is_enabled)
-}
-
-pub(crate) fn set_alert(
-    database: &Database,
-    kind: AlertKind,
-    is_enabled: bool,
-) -> Result<(AlertKind, bool), EditError> {
-    write(database, &alert_name(kind), switch_word(is_enabled))?;
-    Ok((kind, is_enabled))
-}
-
-fn write(database: &Database, name: &str, text: &str) -> Result<(), EditError> {
-    database
-        .prepare("INSERT INTO settings(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")?
-        .run(&[Value::Text(name), Value::Text(text)])?;
-    Ok(())
+    values: &[SettingValue],
+) -> Result<Vec<SettingValue>, EditError> {
+    let mut statement = database.prepare(
+        "INSERT INTO settings(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+    )?;
+    for value in values {
+        statement.run(&[Value::Text(&value.name()), Value::Text(&value.text())])?;
+    }
+    Ok(values.to_vec())
 }

@@ -1,5 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 use crate::block::AddressBlock;
 use crate::lists::csv::rows;
@@ -13,6 +13,11 @@ const ADDRESS_BLOCK: &str = "Address Block";
 const GLOBALLY_REACHABLE: &str = "Globally Reachable";
 const SIX_TO_FOUR_PREFIX: u16 = 0x2002;
 const NAT64_PREFIX_SEGMENTS: [u16; 6] = [0x64, 0xff9b, 0, 0, 0, 0];
+
+static BUILT_IN: LazyLock<SpecialBlocks> = LazyLock::new(|| SpecialBlocks {
+    ipv4: family_blocks(BUILT_IN_REGISTRY, Family::Ipv4),
+    ipv6: family_blocks(BUILT_IN_REGISTRY_V6, Family::Ipv6),
+});
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SpecialBlock {
@@ -29,7 +34,7 @@ enum Reachability {
 
 #[must_use]
 pub fn is_public(address: impl Into<IpAddr>) -> bool {
-    SpecialBlocks::built_in().is_public(address)
+    BUILT_IN.is_public(address)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -61,10 +66,7 @@ pub(crate) struct SpecialBlocks {
 
 impl SpecialBlocks {
     pub(crate) fn built_in() -> Self {
-        Self {
-            ipv4: family_blocks(BUILT_IN_REGISTRY, Family::Ipv4),
-            ipv6: family_blocks(BUILT_IN_REGISTRY_V6, Family::Ipv6),
-        }
+        BUILT_IN.clone()
     }
 
     pub(crate) fn parse(registry: &str, family: Family) -> Option<Self> {

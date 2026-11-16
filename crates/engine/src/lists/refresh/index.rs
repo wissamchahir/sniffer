@@ -102,114 +102,62 @@ impl Index {
     }
 
     pub(crate) fn blocks(&self) -> Option<&Blocks> {
-        match self {
-            Self::Blocks(blocks) => Some(blocks),
-            Self::Categories(_)
-            | Self::Networks(_)
-            | Self::Shares(_)
-            | Self::Makers(_)
-            | Self::Special(_)
-            | Self::Database(_)
-            | Self::Cities(_)
-            | Self::Tables(_) => None,
+        if let Self::Blocks(blocks) = self {
+            Some(blocks)
+        } else {
+            None
         }
     }
 
     pub(crate) fn categories(&self) -> Option<&Categories> {
-        match self {
-            Self::Categories(categories) => Some(categories),
-            Self::Blocks(_)
-            | Self::Networks(_)
-            | Self::Shares(_)
-            | Self::Makers(_)
-            | Self::Special(_)
-            | Self::Database(_)
-            | Self::Cities(_)
-            | Self::Tables(_) => None,
+        if let Self::Categories(categories) = self {
+            Some(categories)
+        } else {
+            None
         }
     }
 
     pub(crate) fn category(&self, network: AsNumber) -> Option<&Category> {
-        match self {
-            Self::Categories(categories) => categories.of(&network),
-            Self::Blocks(_)
-            | Self::Networks(_)
-            | Self::Shares(_)
-            | Self::Makers(_)
-            | Self::Special(_)
-            | Self::Database(_)
-            | Self::Cities(_)
-            | Self::Tables(_) => None,
-        }
+        self.categories()?.of(&network)
     }
 
     pub(crate) fn shares(&self) -> Option<&Shares> {
-        match self {
-            Self::Shares(shares) => Some(shares),
-            Self::Blocks(_)
-            | Self::Categories(_)
-            | Self::Networks(_)
-            | Self::Makers(_)
-            | Self::Special(_)
-            | Self::Database(_)
-            | Self::Cities(_)
-            | Self::Tables(_) => None,
+        if let Self::Shares(shares) = self {
+            Some(shares)
+        } else {
+            None
         }
     }
 
     pub(crate) fn has_network(&self, network: AsNumber) -> bool {
-        match self {
-            Self::Networks(networks) => networks.of(&network).is_some(),
-            Self::Blocks(_)
-            | Self::Categories(_)
-            | Self::Shares(_)
-            | Self::Makers(_)
-            | Self::Special(_)
-            | Self::Database(_)
-            | Self::Cities(_)
-            | Self::Tables(_) => false,
+        if let Self::Networks(networks) = self {
+            networks.of(&network).is_some()
+        } else {
+            false
         }
     }
 
     pub(crate) fn maker(&self, hardware: [u8; 6]) -> Option<&str> {
-        match self {
-            Self::Makers(makers) => makers.of(hardware),
-            Self::Blocks(_)
-            | Self::Categories(_)
-            | Self::Networks(_)
-            | Self::Shares(_)
-            | Self::Special(_)
-            | Self::Database(_)
-            | Self::Cities(_)
-            | Self::Tables(_) => None,
+        if let Self::Makers(makers) = self {
+            makers.of(hardware)
+        } else {
+            None
         }
     }
 
     pub(crate) fn special(&self) -> Option<&SpecialBlocks> {
-        match self {
-            Self::Special(blocks) => Some(blocks),
-            Self::Blocks(_)
-            | Self::Categories(_)
-            | Self::Networks(_)
-            | Self::Shares(_)
-            | Self::Makers(_)
-            | Self::Database(_)
-            | Self::Cities(_)
-            | Self::Tables(_) => None,
+        if let Self::Special(blocks) = self {
+            Some(blocks)
+        } else {
+            None
         }
     }
 
     pub(crate) fn tables(&self) -> Option<&NetworkTables> {
-        match self {
-            Self::Tables(tables) => Some(tables),
-            Self::Blocks(_)
-            | Self::Categories(_)
-            | Self::Networks(_)
-            | Self::Shares(_)
-            | Self::Makers(_)
-            | Self::Special(_)
-            | Self::Database(_)
-            | Self::Cities(_) => None,
+        if let Self::Tables(tables) = self {
+            Some(tables)
+        } else {
+            None
         }
     }
 

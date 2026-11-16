@@ -77,10 +77,10 @@ pub(crate) use ping::{
 #[cfg(not(windows))]
 pub(crate) use platform::WINDOWS_ONLY;
 pub(crate) use recording::{
-    ANALYSE_EXAMPLES, ANALYSE_OPTIONS, ANALYSE_SUMMARY, ANALYSE_USAGE, DRIVE_CANNOT_HOLD,
-    FILE_EXISTS, NO_RECORDING_FILE, NO_RECORDING_TO_ANALYSE, RECORD_EXAMPLES, RECORD_OPTIONS,
-    RECORD_SUMMARY, RECORD_USAGE, numbers_unsaved, read_error, recording_error, recording_failure,
-    recording_to, saved, unanalysable,
+    ANALYSE_EXAMPLES, ANALYSE_OPTIONS, ANALYSE_SUMMARY, ANALYSE_USAGE, NO_RECORDING_FILE,
+    NO_RECORDING_TO_ANALYSE, RECORD_EXAMPLES, RECORD_OPTIONS, RECORD_SUMMARY, RECORD_USAGE,
+    numbers_unsaved, read_error, recording_error, recording_failure, recording_to, save_failure,
+    saved, unanalysable,
 };
 pub(crate) use session::{peer_kind, peer_state, refused_report, unreadable_report};
 #[cfg(test)]

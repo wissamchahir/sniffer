@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use sniffer_engine::export;
 use sniffer_engine::sightings::Sightings;
-use sniffer_engine::storage::{sweep_parts, write_atomically};
+use sniffer_engine::storage::{Policy, SavedFile};
 
 use crate::command::CommandFailure;
 use crate::wording;
@@ -17,6 +17,7 @@ enum Format {
 
 pub(crate) struct Save {
     path: PathBuf,
+    file: SavedFile,
     format: Format,
 }
 
@@ -30,8 +31,8 @@ impl Save {
             }
         };
         let path = PathBuf::from(path);
-        sweep_parts(&path);
-        Ok(Self { path, format })
+        let file = SavedFile::at(&path, Policy::Replace);
+        Ok(Self { path, file, format })
     }
 
     pub(crate) fn save(
@@ -43,8 +44,11 @@ impl Save {
             Format::Csv => export::csv(sightings, now),
             Format::Json => export::json(sightings, now),
         };
-        write_atomically(&self.path, text.as_bytes()).map_err(|error| {
-            CommandFailure::Unable(wording::table_unsaved(self.path.display(), error))
+        self.file.save(text.as_bytes()).map_err(|failure| {
+            CommandFailure::Unable(wording::table_unsaved(
+                self.path.display(),
+                wording::save_failure(&failure),
+            ))
         })
     }
 }
@@ -130,55 +134,5 @@ mod tests {
         fs::write(&part, "half").expect("a leftover part");
         let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
         assert!(!part.exists());
-    }
-
-    #[test]
-    fn keeps_a_file_of_yours_whose_name_only_starts_like_a_part() {
-        let scratch = Scratch::new();
-        let path = scratch.path().join("yours.csv");
-        let yours = path.with_file_name(format!(
-            "{}.part.two-of-my-own-notes.txt",
-            path.file_name().expect("a name").to_string_lossy()
-        ));
-        fs::write(&yours, "my own notes").expect("a file of the user's");
-        let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
-        let is_kept = yours.exists();
-        assert!(is_kept, "Sniffer deleted a file it never wrote");
-    }
-
-    #[test]
-    fn keeps_a_file_of_yours_that_is_not_a_part_number() {
-        let scratch = Scratch::new();
-        let path = scratch.path().join("numbered.csv");
-        let name = path
-            .file_name()
-            .expect("a name")
-            .to_string_lossy()
-            .into_owned();
-        let without_stage = path.with_file_name(format!("{name}.part"));
-        let without_process = path.with_file_name(format!("{name}.part.4242"));
-        fs::write(&without_stage, "my own notes").expect("a file of the user's");
-        fs::write(&without_process, "my own notes").expect("a file of the user's");
-        let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
-        let is_kept = without_stage.exists() && without_process.exists();
-        assert!(is_kept, "Sniffer deleted a file it never wrote");
-    }
-
-    #[test]
-    fn keeps_a_file_of_yours_that_only_ends_in_a_number() {
-        let scratch = Scratch::new();
-        let path = scratch.path().join("ending.csv");
-        let name = path
-            .file_name()
-            .expect("a name")
-            .to_string_lossy()
-            .into_owned();
-        let worded = path.with_file_name(format!("{name}.part.notes-2"));
-        let without_process = path.with_file_name(format!("{name}.part.-5"));
-        fs::write(&worded, "my own notes").expect("a file of the user's");
-        fs::write(&without_process, "my own notes").expect("a file of the user's");
-        let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
-        let is_kept = worded.exists() && without_process.exists();
-        assert!(is_kept, "Sniffer deleted a file it never wrote");
     }
 }

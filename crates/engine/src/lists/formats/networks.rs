@@ -55,8 +55,12 @@ pub(crate) fn shares(download: &[u8]) -> Result<Shares, ParseError> {
         .map(Shares::keeping_the_highest)
 }
 
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 fn network_number(digits: &str) -> Option<AsNumber> {
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+    if !is_digits(digits) {
         return None;
     }
     digits.parse().ok().map(AsNumber)
@@ -64,8 +68,6 @@ fn network_number(digits: &str) -> Option<AsNumber> {
 
 fn hundredths(share: &str) -> Option<Share> {
     let (whole, fraction) = share.split_once('.').unwrap_or((share, "0"));
-    let is_digits =
-        |digits: &str| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
     if !(is_digits(whole) && is_digits(fraction)) {
         return None;
     }

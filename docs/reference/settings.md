@@ -15,6 +15,7 @@ A setting's name never changes, and a new version adds settings and never rename
 
 All four live in `Sniffer.sqlite`, which [storage.md](storage.md) names.
 `sniffer choose --adapter` and `--device` set the first two, as `sniffer set` does.
+`sniffer choose` and `sniffer alerts` save everything one command names in one go, so a command that can't save one value saves none of them.
 A setting's source is `you` once its value differs from the default, and `default` while it equals it.
 
 ## What a change reaches

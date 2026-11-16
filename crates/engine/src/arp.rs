@@ -35,7 +35,7 @@ impl Claim {
 
     #[must_use]
     pub fn sent_by(datagram: &Datagram) -> Option<Self> {
-        match (datagram.direction, datagram.local, datagram.hardware) {
+        match (datagram.direction, datagram.local, datagram.sender_hardware) {
             (Direction::Sent, IpAddr::V4(address), Some(hardware)) => Self::new(address, hardware),
             _ => None,
         }
@@ -230,7 +230,7 @@ pub(crate) mod tests {
     fn reads_the_console_as_the_sender_of_a_datagram_it_sent_and_nobody_from_one_it_received() {
         let sent = Datagram {
             local: IpAddr::V4(CONSOLE),
-            hardware: Some(CONSOLE_HARDWARE),
+            sender_hardware: Some(CONSOLE_HARDWARE),
             direction: Direction::Sent,
             ..Datagram::sample(Ipv4Addr::new(74, 125, 250, 129).into())
         };
@@ -244,7 +244,7 @@ pub(crate) mod tests {
                 ..sent
             },
             Datagram {
-                hardware: None,
+                sender_hardware: None,
                 ..sent
             },
             Datagram {

@@ -93,7 +93,7 @@ const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
 fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> CaptureEvent {
     CaptureEvent::Datagram(Datagram {
-        hardware: Some(hardware),
+        sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
         direction,
         bytes: 48,
@@ -1230,7 +1230,7 @@ fn says_when_the_adapter_cannot_tell_devices_apart() {
         0
     );
     let event = CaptureEvent::Datagram(Datagram {
-        hardware: None,
+        sender_hardware: None,
         local_hardware: None,
         time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
         ..Datagram::sample("74.125.250.129".parse().expect("an address"))

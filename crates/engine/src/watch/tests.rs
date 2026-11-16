@@ -370,7 +370,7 @@ fn hands_over_each_alert_once_and_moves_when_one_comes_with_nothing_else_changed
     use crate::alerts::{Alert, AlertKind};
     use crate::devices::{NeighbourRow, NeighbourState};
     use crate::sniffer::StorageOnly;
-    use crate::storage::Edit;
+    use crate::storage::{Edit, SettingValue};
     use crate::test_support::{CONSOLE, ScriptedNeighbours, hotspot};
 
     const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
@@ -384,10 +384,10 @@ fn hands_over_each_alert_once_and_moves_when_one_comes_with_nothing_else_changed
     let scratch = Scratch::new();
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
     assert_eq!(
-        storage.edit(Edit::SetAlert {
+        storage.edit(Edit::from(SettingValue::Alert {
             kind: AlertKind::NewDevice,
             is_enabled: true
-        }),
+        })),
         Ok(())
     );
     assert_eq!(storage.stop(), Ok(()));

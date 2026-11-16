@@ -16,7 +16,7 @@ use std::time::{Instant, SystemTime};
 
 use crate::connectivity::Link;
 use crate::folders::FolderError;
-use crate::http::{AddressError, Ceiling, FetchError, Unreached};
+use crate::http::{AddressError, FetchError};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::message::Message;
 use crate::service::Sink;
@@ -49,39 +49,9 @@ pub enum LookupFailure {
     BootstrapRefused(AddressError),
     BootstrapUnreadable,
     AnswerUnreadable,
-    HttpUnavailable(Message),
+    Fetch(FetchError),
     Hostname(HostnameFailure),
-    Unreachable(Unreached),
-    RedirectRefused,
-    LeftHttps,
-    Status(u16),
-    TooLarge(Ceiling),
-    Interrupted(Message),
-    Short { promised: u64, sent: u64 },
-    TimedOut,
-    Stopped,
-    Lost,
-    Unsaved(Message),
     Off,
-}
-
-impl From<FetchError> for LookupFailure {
-    fn from(error: FetchError) -> Self {
-        match error {
-            FetchError::Stack(reason) => Self::HttpUnavailable(reason),
-            FetchError::Unreachable(reason) => Self::Unreachable(reason),
-            FetchError::RefusedRedirect => Self::RedirectRefused,
-            FetchError::LeftHttps(_) => Self::LeftHttps,
-            FetchError::Status { code, .. } => Self::Status(code),
-            FetchError::TooLarge(ceiling) => Self::TooLarge(ceiling),
-            FetchError::Interrupted(reason) => Self::Interrupted(reason),
-            FetchError::Short { promised, sent } => Self::Short { promised, sent },
-            FetchError::TimedOut => Self::TimedOut,
-            FetchError::Stopped => Self::Stopped,
-            FetchError::Lost => Self::Lost,
-            FetchError::Unsaved(reason) => Self::Unsaved(reason),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,12 +161,6 @@ pub(crate) struct KeptAnswers {
     pub(crate) hostname: Option<SettledAnswer<ResolvedHostname>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LookupAdmission {
-    Open,
-    AlreadyKnown,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LookupProblem {
     KeptFolder(FolderError),
@@ -219,8 +183,8 @@ impl Lookups {
     pub fn answers(&self, address: impl Into<IpAddr>) -> Option<Answers> {
         let found = self.found.get(&address.into())?;
         Some(Answers {
-            registration: self.shown(&found.registration),
-            hostname: self.shown(&found.hostname),
+            registration: self.shown(&found.registration, |found, _| found.clone()),
+            hostname: self.shown(&found.hostname, |found, _| found.clone()),
         })
     }
 
@@ -228,8 +192,14 @@ impl Lookups {
     pub fn sourced_answers(&self, address: impl Into<IpAddr>) -> Option<SourcedAnswers> {
         let found = self.found.get(&address.into())?;
         Some(SourcedAnswers {
-            registration: self.shown_sourced(&found.registration, Source::rdap),
-            hostname: self.shown_sourced(&found.hostname, Source::reverse_dns),
+            registration: self.shown(&found.registration, |found, at| Sourced {
+                value: found.clone(),
+                source: Source::rdap(at),
+            }),
+            hostname: self.shown(&found.hostname, |found, at| Sourced {
+                value: found.clone(),
+                source: Source::reverse_dns(at),
+            }),
         })
     }
 
@@ -238,43 +208,19 @@ impl Lookups {
         self.problem.as_ref()
     }
 
-    fn shown<T: Clone>(&self, stored: &StoredAnswer<T>) -> Lookup<T> {
-        match stored {
-            StoredAnswer::Pending(_) if self.link == Link::Down => Lookup::Offline,
-            StoredAnswer::Pending(pending) => Lookup::Pending(pending.clone()),
-            StoredAnswer::Failed(reason) => Lookup::Failed(reason.clone()),
-            StoredAnswer::Settled(settled) => match &settled.answer {
-                Settled::Nothing => Lookup::Nothing,
-                Settled::Found(found) => Lookup::Found(found.clone()),
-            },
-        }
-    }
-
-    fn shown_sourced<T: Clone>(
+    fn shown<T, Shown>(
         &self,
         stored: &StoredAnswer<T>,
-        make_source: fn(SystemTime) -> Source,
-    ) -> Lookup<Sourced<T>> {
+        show: impl FnOnce(&T, SystemTime) -> Shown,
+    ) -> Lookup<Shown> {
         match stored {
             StoredAnswer::Pending(_) if self.link == Link::Down => Lookup::Offline,
             StoredAnswer::Pending(pending) => Lookup::Pending(pending.clone()),
             StoredAnswer::Failed(reason) => Lookup::Failed(reason.clone()),
             StoredAnswer::Settled(settled) => match &settled.answer {
                 Settled::Nothing => Lookup::Nothing,
-                Settled::Found(found) => Lookup::Found(Sourced {
-                    value: found.clone(),
-                    source: make_source(settled.at),
-                }),
+                Settled::Found(found) => Lookup::Found(show(found, settled.at)),
             },
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn admission(&self, address: PublicAddress) -> LookupAdmission {
-        if self.is_known(address.address()) {
-            LookupAdmission::AlreadyKnown
-        } else {
-            LookupAdmission::Open
         }
     }
 
@@ -283,13 +229,8 @@ impl Lookups {
         self.found.contains_key(&address.into())
     }
 
-    #[must_use]
-    pub(crate) fn can_admit(&self, address: PublicAddress) -> bool {
-        self.admission(address) == LookupAdmission::Open
-    }
-
     pub(crate) fn admit(&mut self, address: PublicAddress, kept: KeptAnswers) {
-        if !self.can_admit(address) {
+        if self.is_known(address.address()) {
             return;
         }
         let address = address.address();

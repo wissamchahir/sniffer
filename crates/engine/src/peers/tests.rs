@@ -29,7 +29,7 @@ fn datagram(remote: [u8; 4], direction: Direction, bytes: u16, seconds: u64) -> 
 
 fn from_device(remote: [u8; 4], hardware: [u8; 6], direction: Direction, seconds: u64) -> Datagram {
     Datagram {
-        hardware: Some(hardware),
+        sender_hardware: Some(hardware),
         ..datagram(remote, direction, 48, seconds)
     }
 }
@@ -234,7 +234,7 @@ fn keeps_each_directions_smallest_and_largest_packets() {
         })
     );
     assert_eq!(
-        peer.sent.average_size().map(|average| average.to_string()),
+        peer.sent.average_size().map(crate::text::average_size),
         Some("84.0 B".to_owned())
     );
 }

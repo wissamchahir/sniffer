@@ -30,7 +30,7 @@ fn datagram(
 ) -> Datagram {
     Datagram {
         local: Ipv4Addr::from(local).into(),
-        hardware,
+        sender_hardware: hardware,
         ports: Ports {
             local: 6672,
             remote: 6672,

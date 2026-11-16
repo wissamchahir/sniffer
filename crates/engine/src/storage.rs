@@ -4,9 +4,9 @@ mod history;
 mod notebook;
 mod notebook_file;
 mod reply;
+mod saved_file;
 mod service;
 
-use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -20,20 +20,21 @@ pub use crate::database::{DatabaseFailure, DatabaseRefusal};
 use crate::hiding::{Rule, RuleBook};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use files::File;
+pub use files::FileFailure;
 #[cfg(test)]
 use files::Unopened;
-pub use files::{FileFailure, sweep_parts, write_atomically};
 pub use history::{PeerHistory, SeenCounts, StoredJoin};
 use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
     Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListName, NonEmptyText,
-    PeerNotes, Stamped, TextKind, has_words,
+    PeerNotes, SettingValue, Stamped, TextKind, has_words,
 };
 pub use notebook_file::{
     AddressList, AddressListFailure, Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT,
     ImportFailure, ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, Section, VERSION,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
+pub use saved_file::{Policy, SaveFailure, SavedFile};
 pub use service::{Command, Event, Query, StorageService};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -178,33 +179,7 @@ impl Stored {
         is_replace: bool,
     ) -> Result<ImportReport, Problem> {
         self.readable()?;
-        let mut report = ImportReport::default();
-        for (peer, text) in &file.labels {
-            count_text(
-                self.notes.label(*peer).map(|stamped| stamped.text.as_str()),
-                text,
-                is_replace,
-                &mut report.labels,
-            );
-        }
-        for (peer, text) in &file.notes {
-            count_text(
-                self.notes.note(*peer).map(|stamped| stamped.text.as_str()),
-                text,
-                is_replace,
-                &mut report.notes,
-            );
-        }
-        for (peer, lists) in &file.lists {
-            for list in lists {
-                if self.lists.has(*peer, list) {
-                    report.lists.keep();
-                } else {
-                    report.lists.add();
-                }
-            }
-        }
-        Ok(report)
+        Ok(notebook::check_import(self, file, is_replace)?)
     }
 
     pub fn check_add_to_list(
@@ -213,16 +188,7 @@ impl Stored {
         addresses: &AddressList,
     ) -> Result<Counts, Problem> {
         self.readable()?;
-        let mut counts = Counts::default();
-        let peers: BTreeSet<IpAddr> = addresses.addresses().iter().copied().collect();
-        for peer in peers {
-            if self.lists.has(peer, list.text()) {
-                counts.keep();
-            } else {
-                counts.add();
-            }
-        }
-        Ok(counts)
+        Ok(notebook::check_add_to_list(self, list, addresses)?)
     }
 
     pub(crate) fn apply(&mut self, change: Change) {
@@ -232,21 +198,12 @@ impl Stored {
             Change::AddedRule(rule) => self.rules.insert(rule),
             Change::ChangedRule(rule) => self.rules.update(&rule),
             Change::RemovedRule(id) => self.rules.remove(id),
-            Change::Chose(choice) => self.settings.apply_choice(choice),
-            Change::ChoseDevice(device) => self.settings.apply_device(device),
-            Change::ChoseMirroring(mirroring) => self.settings.apply_mirroring(mirroring),
-            Change::ChoseTarget(target) => self.settings.apply_line_target(target),
-            Change::SetLookups(is_enabled) => self.settings.apply_lookups_enabled(is_enabled),
-            Change::SetAlert { kind, is_enabled } => self.settings.apply_alert(kind, is_enabled),
+            Change::Set(values) => {
+                for value in values {
+                    self.settings.apply(value);
+                }
+            }
         }
-    }
-}
-
-fn count_text(current: Option<&str>, given: &str, is_replace: bool, counts: &mut Counts) {
-    match current.filter(|text| has_words(text)) {
-        None => counts.add(),
-        Some(current) if is_replace && current != given => counts.replace(),
-        Some(_) => counts.keep(),
     }
 }
 
@@ -255,6 +212,15 @@ pub fn refuse_rule(folders: &crate::folders::Folders, pattern: &str) -> Result<(
     let pattern = pattern.replace('\'', "''");
     File::Notebook.open(folders.local())?.execute(&format!(
         "CREATE TRIGGER refuse BEFORE INSERT ON rules WHEN new.value = '{pattern}' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;"
+    ))?;
+    Ok(())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn refuse_setting(folders: &crate::folders::Folders, name: &str) -> Result<(), Problem> {
+    let name = name.replace('\'', "''");
+    File::Notebook.open(folders.local())?.execute(&format!(
+        "CREATE TRIGGER refuse_setting BEFORE INSERT ON settings WHEN new.name = '{name}' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;"
     ))?;
     Ok(())
 }

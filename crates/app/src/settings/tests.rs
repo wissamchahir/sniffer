@@ -8,6 +8,7 @@ use sniffer_engine::datagram::Datagram;
 use sniffer_engine::lookups::ScriptedLookups;
 use sniffer_engine::network::ScriptedNetwork;
 use sniffer_engine::setting::Setting;
+use sniffer_engine::storage::refuse_setting;
 use sniffer_engine::test_support::{GOOGLE, Page, ServedPages};
 
 use crate::test_support::{Opening, Outcome, Scratch, TestCapture, run_creating, wi_fi};
@@ -184,6 +185,35 @@ fn choose_remembers_the_first_two_settings_as_yours() {
          line.target      1.1.1.1            1.1.1.1    default  The address your line pings once a second while a capture runs\n\
          lookups.enabled  on                 on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n"
     );
+}
+
+#[test]
+fn a_choice_set_that_cannot_save_every_choice_saves_none() {
+    let scratch = Scratch::new();
+    assert_eq!(refuse_setting(&scratch.folders(), "device"), Ok(()));
+    let refused = run(
+        &scratch,
+        &[
+            "choose",
+            "--adapter",
+            "{ABC}",
+            "--device",
+            "A4:FC:77:01:02:03",
+        ],
+    );
+    assert_eq!(
+        (
+            refused.code,
+            refused.output.as_str(),
+            refused.errors.as_str()
+        ),
+        (
+            1,
+            "",
+            "Sniffer couldn't use its storage: the disk said no\n"
+        )
+    );
+    assert_eq!(run(&scratch, &["settings"]).output, ALL_DEFAULT);
 }
 
 const GOOGLE_ADDRESS: IpAddr = IpAddr::V4(GOOGLE);

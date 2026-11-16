@@ -107,51 +107,12 @@ pub(crate) enum ListSource {
     },
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Downloadable {
-    Feed(Remote),
-    Page {
-        page: Remote,
-        link: CatalogueLink,
-        file: Expected,
-    },
-    Checksummed {
-        file: Remote,
-        checksum: Remote,
-    },
-    Monthly {
-        prefix: &'static str,
-        suffix: &'static str,
-        packed: Expected,
-        unpacked: Bytes,
-    },
-}
-
 impl ListSource {
-    pub(crate) fn downloadable(&self) -> Downloadable {
-        match self {
-            Self::Feed(download) => Downloadable::Feed(*download),
-            Self::Page { page, link, file } => Downloadable::Page {
-                page: *page,
-                link: *link,
-                file: *file,
-            },
-            Self::Checksummed { file, checksum } => Downloadable::Checksummed {
-                file: *file,
-                checksum: *checksum,
-            },
-            Self::Monthly {
-                prefix,
-                suffix,
-                packed,
-                unpacked,
-            } => Downloadable::Monthly {
-                prefix,
-                suffix,
-                packed: *packed,
-                unpacked: *unpacked,
-            },
-        }
+    const fn feed(address: &'static str, measured: u64, conditional: Freshness) -> Self {
+        Self::Feed(Remote {
+            address,
+            expected: Expected::of(measured, conditional),
+        })
     }
 }
 
@@ -168,6 +129,13 @@ pub(crate) enum Every {
 }
 
 impl Expected {
+    const fn of(measured: u64, conditional: Freshness) -> Self {
+        Self {
+            measured: Bytes::of(measured),
+            conditional,
+        }
+    }
+
     pub(crate) fn ceiling(&self) -> u64 {
         self.measured.value().saturating_mul(GROWTH)
     }
@@ -195,10 +163,6 @@ impl CatalogueEntry {
             ListSource::Monthly { unpacked, .. } => unpacked.value().saturating_mul(GROWTH),
         }
     }
-
-    pub(crate) fn downloadable(&self) -> Downloadable {
-        self.source.downloadable()
-    }
 }
 
 const DAILY: Every = Every::Days(1);
@@ -207,6 +171,26 @@ const MONTHLY: Every = Every::Days(30);
 use Freshness::{IfChanged, Unconditional};
 use Role::{GameServer, Hosting, Relay, Satellite, Vpn};
 
+const fn gluetun(
+    key: &'static str,
+    owner: &'static str,
+    address: &'static str,
+    measured: u64,
+) -> CatalogueEntry {
+    CatalogueEntry {
+        key,
+        owner,
+        kind: ListKind::Addresses {
+            role: Vpn,
+            format: GLUETUN_SERVERS,
+        },
+        source: ListSource::feed(address, measured, IfChanged),
+        is_built_in: false,
+        every: MONTHLY,
+        credit: Some(GLUETUN),
+    }
+}
+
 pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
     CatalogueEntry {
         key: "iana",
@@ -214,13 +198,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Special {
             family: Family::Ipv4,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv",
-            expected: Expected {
-                measured: Bytes::of(2_445),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv",
+            2_445,
+            Unconditional,
+        ),
         is_built_in: true,
         every: MONTHLY,
         credit: None,
@@ -231,13 +213,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Special {
             family: Family::Ipv6,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv",
-            expected: Expected {
-                measured: Bytes::of(2_300),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv",
+            2_300,
+            Unconditional,
+        ),
         is_built_in: true,
         every: MONTHLY,
         credit: None,
@@ -252,13 +232,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730",
-            expected: Expected {
-                measured: Bytes::of(28_790),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730",
+            28_790,
+            Unconditional,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -270,13 +248,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Relay,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://mask-api.icloud.com/egress-ip-ranges.csv",
-            expected: Expected {
-                measured: Bytes::of(12_050_243),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://mask-api.icloud.com/egress-ip-ranges.csv",
+            12_050_243,
+            IfChanged,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -288,13 +264,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Relay,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://api.cloudflare.com/local-ip-ranges.csv",
-            expected: Expected {
-                measured: Bytes::of(5_864_535),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://api.cloudflare.com/local-ip-ranges.csv",
+            5_864_535,
+            IfChanged,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -306,13 +280,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Relay,
             format: AddressFormat::Lines,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://check.torproject.org/torbulkexitlist",
-            expected: Expected {
-                measured: Bytes::of(17_775),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://check.torproject.org/torbulkexitlist",
+            17_775,
+            IfChanged,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -327,13 +299,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
-            expected: Expected {
-                measured: Bytes::of(320_568),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
+            320_568,
+            Unconditional,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -352,13 +322,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://api.mullvad.net/www/relays/all/",
-            expected: Expected {
-                measured: Bytes::of(296_085),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://api.mullvad.net/www/relays/all/",
+            296_085,
+            IfChanged,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -373,35 +341,21 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Signature,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://serverlist.piaservers.net/vpninfo/servers/v6",
-            expected: Expected {
-                measured: Bytes::of(171_258),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://serverlist.piaservers.net/vpninfo/servers/v6",
+            171_258,
+            Unconditional,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
     },
-    CatalogueEntry {
-        key: "pia-gluetun",
-        owner: "Private Internet Access",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json",
-            expected: Expected {
-                measured: Bytes::of(226_810),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
+    gluetun(
+        "pia-gluetun",
+        "Private Internet Access",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/private%20internet%20access.json",
+        226_810,
+    ),
     CatalogueEntry {
         key: "ivpn",
         owner: "IVPN",
@@ -416,13 +370,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://api.ivpn.net/v5/servers.json",
-            expected: Expected {
-                measured: Bytes::of(74_348),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://api.ivpn.net/v5/servers.json",
+            74_348,
+            Unconditional,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -441,13 +393,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://assets.windscribe.com/serverlist/desktop/1/1",
-            expected: Expected {
-                measured: Bytes::of(233_861),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://assets.windscribe.com/serverlist/desktop/1/1",
+            233_861,
+            IfChanged,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -471,13 +421,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://airvpn.org/api/status/",
-            expected: Expected {
-                measured: Bytes::of(215_061),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed("https://airvpn.org/api/status/", 215_061, Unconditional),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -492,179 +436,69 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://www.ovpn.com/v2/api/client/entry",
-            expected: Expected {
-                measured: Bytes::of(36_210),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://www.ovpn.com/v2/api/client/entry",
+            36_210,
+            Unconditional,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
     },
-    CatalogueEntry {
-        key: "expressvpn",
-        owner: "ExpressVPN",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/expressvpn.json",
-            expected: Expected {
-                measured: Bytes::of(40_179),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
-    CatalogueEntry {
-        key: "cyberghost",
-        owner: "CyberGhost",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/cyberghost.json",
-            expected: Expected {
-                measured: Bytes::of(109_876),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
-    CatalogueEntry {
-        key: "protonvpn",
-        owner: "Proton",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/protonvpn.json",
-            expected: Expected {
-                measured: Bytes::of(653_643),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
-    CatalogueEntry {
-        key: "surfshark",
-        owner: "Surfshark",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/surfshark.json",
-            expected: Expected {
-                measured: Bytes::of(137_788),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
-    CatalogueEntry {
-        key: "purevpn",
-        owner: "PureVPN",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/purevpn.json",
-            expected: Expected {
-                measured: Bytes::of(86_022),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
-    CatalogueEntry {
-        key: "privatevpn",
-        owner: "PrivateVPN",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privatevpn.json",
-            expected: Expected {
-                measured: Bytes::of(18_916),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
-    CatalogueEntry {
-        key: "privado",
-        owner: "PrivadoVPN",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privado.json",
-            expected: Expected {
-                measured: Bytes::of(32_937),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
-    CatalogueEntry {
-        key: "vpnsecure",
-        owner: "VPNSecure",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/vpnsecure.json",
-            expected: Expected {
-                measured: Bytes::of(13_074),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
-    CatalogueEntry {
-        key: "fastestvpn",
-        owner: "FastestVPN",
-        kind: ListKind::Addresses {
-            role: Vpn,
-            format: GLUETUN_SERVERS,
-        },
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/fastestvpn.json",
-            expected: Expected {
-                measured: Bytes::of(30_927),
-                conditional: IfChanged,
-            },
-        }),
-        is_built_in: false,
-        every: MONTHLY,
-        credit: Some(GLUETUN),
-    },
+    gluetun(
+        "expressvpn",
+        "ExpressVPN",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/expressvpn.json",
+        40_179,
+    ),
+    gluetun(
+        "cyberghost",
+        "CyberGhost",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/cyberghost.json",
+        109_876,
+    ),
+    gluetun(
+        "protonvpn",
+        "Proton",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/protonvpn.json",
+        653_643,
+    ),
+    gluetun(
+        "surfshark",
+        "Surfshark",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/surfshark.json",
+        137_788,
+    ),
+    gluetun(
+        "purevpn",
+        "PureVPN",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/purevpn.json",
+        86_022,
+    ),
+    gluetun(
+        "privatevpn",
+        "PrivateVPN",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privatevpn.json",
+        18_916,
+    ),
+    gluetun(
+        "privado",
+        "PrivadoVPN",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/privado.json",
+        32_937,
+    ),
+    gluetun(
+        "vpnsecure",
+        "VPNSecure",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/vpnsecure.json",
+        13_074,
+    ),
+    gluetun(
+        "fastestvpn",
+        "FastestVPN",
+        "https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/fastestvpn.json",
+        30_927,
+    ),
     CatalogueEntry {
         key: "google-vpn",
         owner: "Google",
@@ -672,13 +506,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Vpn,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://www.gstatic.com/vpn/geofeed",
-            expected: Expected {
-                measured: Bytes::of(1_186_032),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed("https://www.gstatic.com/vpn/geofeed", 1_186_032, IfChanged),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -690,13 +518,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Vpn,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://www.gstatic.com/fi/bridge/ipgeofeed.txt",
-            expected: Expected {
-                measured: Bytes::of(981),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://www.gstatic.com/fi/bridge/ipgeofeed.txt",
+            981,
+            IfChanged,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -714,13 +540,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://ip-ranges.amazonaws.com/ip-ranges.json",
-            expected: Expected {
-                measured: Bytes::of(2_754_476),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://ip-ranges.amazonaws.com/ip-ranges.json",
+            2_754_476,
+            IfChanged,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -738,13 +562,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://www.gstatic.com/ipranges/cloud.json",
-            expected: Expected {
-                measured: Bytes::of(117_975),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://www.gstatic.com/ipranges/cloud.json",
+            117_975,
+            IfChanged,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -768,19 +590,13 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Page {
             page: Remote {
                 address: "https://www.microsoft.com/en-us/download/details.aspx?id=56519",
-                expected: Expected {
-                    measured: Bytes::of(128_298),
-                    conditional: Unconditional,
-                },
+                expected: Expected::of(128_298, Unconditional),
             },
             link: CatalogueLink {
                 starts: "https://download.microsoft.com/",
                 ends: ".json",
             },
-            file: Expected {
-                measured: Bytes::of(4_655_501),
-                conditional: IfChanged,
-            },
+            file: Expected::of(4_655_501, IfChanged),
         },
         is_built_in: false,
         every: WEEKLY,
@@ -799,13 +615,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json",
-            expected: Expected {
-                measured: Bytes::of(236_787),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json",
+            236_787,
+            IfChanged,
+        ),
         is_built_in: false,
         every: WEEKLY,
         credit: None,
@@ -817,13 +631,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://www.digitalocean.com/geo/google.csv",
-            expected: Expected {
-                measured: Bytes::of(53_437),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://www.digitalocean.com/geo/google.csv",
+            53_437,
+            Unconditional,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -835,13 +647,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://ipgeo.akamai.com/linode-geofeed.csv",
-            expected: Expected {
-                measured: Bytes::of(192_744),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://ipgeo.akamai.com/linode-geofeed.csv",
+            192_744,
+            IfChanged,
+        ),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -853,13 +663,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://geofeed.constant.com/",
-            expected: Expected {
-                measured: Bytes::of(20_991),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed("https://geofeed.constant.com/", 20_991, Unconditional),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -877,13 +681,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://api.cloudflare.com/client/v4/ips",
-            expected: Expected {
-                measured: Bytes::of(505),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://api.cloudflare.com/client/v4/ips",
+            505,
+            Unconditional,
+        ),
         is_built_in: false,
         every: MONTHLY,
         credit: None,
@@ -898,13 +700,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Remote {
-            address: "https://api.fastly.com/public-ip-list",
-            expected: Expected {
-                measured: Bytes::of(451),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed("https://api.fastly.com/public-ip-list", 451, Unconditional),
         is_built_in: false,
         every: MONTHLY,
         credit: None,
@@ -916,13 +712,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Satellite,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://geoip.starlinkisp.net/feed.csv",
-            expected: Expected {
-                measured: Bytes::of(521_300),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed("https://geoip.starlinkisp.net/feed.csv", 521_300, IfChanged),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -931,13 +721,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "ipverse",
         owner: "ipverse",
         kind: ListKind::Categories,
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json",
-            expected: Expected {
-                measured: Bytes::of(70_172_159),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json",
+            70_172_159,
+            IfChanged,
+        ),
         is_built_in: false,
         every: WEEKLY,
         credit: None,
@@ -946,13 +734,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "brianhama",
         owner: "brianhama",
         kind: ListKind::HostingNetworks,
-        source: ListSource::Feed(Remote {
-            address: "https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv",
-            expected: Expected {
-                measured: Bytes::of(24_159),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv",
+            24_159,
+            IfChanged,
+        ),
         is_built_in: false,
         every: WEEKLY,
         credit: Some(Credit {
@@ -964,13 +750,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "apnic",
         owner: "APNIC",
         kind: ListKind::Shares,
-        source: ListSource::Feed(Remote {
-            address: "https://stats.labs.apnic.net/aspop/?f=c",
-            expected: Expected {
-                measured: Bytes::of(3_907_689),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://stats.labs.apnic.net/aspop/?f=c",
+            3_907_689,
+            Unconditional,
+        ),
         is_built_in: false,
         every: WEEKLY,
         credit: None,
@@ -982,17 +766,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Checksummed {
             file: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
-                expected: Expected {
-                    measured: Bytes::of(7_919_072),
-                    conditional: Unconditional,
-                },
+                expected: Expected::of(7_919_072, Unconditional),
             },
             checksum: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/checksum/user-country.mmdb.sha256",
-                expected: Expected {
-                    measured: Bytes::of(84),
-                    conditional: IfChanged,
-                },
+                expected: Expected::of(84, IfChanged),
             },
         },
         is_built_in: true,
@@ -1006,17 +784,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Checksummed {
             file: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb",
-                expected: Expected {
-                    measured: Bytes::of(10_606_287),
-                    conditional: Unconditional,
-                },
+                expected: Expected::of(10_606_287, Unconditional),
             },
             checksum: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn.mmdb.sha256",
-                expected: Expected {
-                    measured: Bytes::of(82),
-                    conditional: IfChanged,
-                },
+                expected: Expected::of(82, IfChanged),
             },
         },
         is_built_in: true,
@@ -1027,13 +799,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "network-tables",
         owner: "Sniffer",
         kind: ListKind::Tables,
-        source: ListSource::Feed(Remote {
-            address: "https://sniffer.rs/data/network-tables.json",
-            expected: Expected {
-                measured: Bytes::of(17_011),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://sniffer.rs/data/network-tables.json",
+            17_011,
+            Unconditional,
+        ),
         is_built_in: true,
         every: DAILY,
         credit: None,
@@ -1045,10 +815,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Monthly {
             prefix: "https://download.db-ip.com/free/dbip-city-lite-",
             suffix: ".mmdb.gz",
-            packed: Expected {
-                measured: Bytes::of(60_125_343),
-                conditional: Unconditional,
-            },
+            packed: Expected::of(60_125_343, Unconditional),
             unpacked: Bytes::of(126_873_350),
         },
         is_built_in: false,
@@ -1064,13 +831,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Makers {
             size: AssignmentSize::Small,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://standards-oui.ieee.org/oui36/oui36.csv",
-            expected: Expected {
-                measured: Bytes::of(676_450),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://standards-oui.ieee.org/oui36/oui36.csv",
+            676_450,
+            Unconditional,
+        ),
         is_built_in: false,
         every: MONTHLY,
         credit: None,
@@ -1081,13 +846,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Makers {
             size: AssignmentSize::Small,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://standards-oui.ieee.org/iab/iab.csv",
-            expected: Expected {
-                measured: Bytes::of(381_117),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://standards-oui.ieee.org/iab/iab.csv",
+            381_117,
+            Unconditional,
+        ),
         is_built_in: false,
         every: MONTHLY,
         credit: None,
@@ -1098,13 +861,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Makers {
             size: AssignmentSize::Medium,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://standards-oui.ieee.org/oui28/mam.csv",
-            expected: Expected {
-                measured: Bytes::of(764_159),
-                conditional: Unconditional,
-            },
-        }),
+        source: ListSource::feed(
+            "https://standards-oui.ieee.org/oui28/mam.csv",
+            764_159,
+            Unconditional,
+        ),
         is_built_in: false,
         every: MONTHLY,
         credit: None,
@@ -1115,13 +876,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Makers {
             size: AssignmentSize::Large,
         },
-        source: ListSource::Feed(Remote {
-            address: "https://standards-oui.ieee.org/oui/oui.csv",
-            expected: Expected {
-                measured: Bytes::of(3_875_121),
-                conditional: IfChanged,
-            },
-        }),
+        source: ListSource::feed(
+            "https://standards-oui.ieee.org/oui/oui.csv",
+            3_875_121,
+            IfChanged,
+        ),
         is_built_in: false,
         every: MONTHLY,
         credit: None,

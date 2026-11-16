@@ -61,6 +61,7 @@ When more than one applies, `stop` reports `Save` first, then `StillRunning`, th
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `StorageOnly::edit(Edit)` saves one edit, `StorageOnly::history(Query)` reads history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
 `Parts::windows()` exists only on Windows, and its nine fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line`, `neighbours`, `zones` and `clock`, are public, so tests and previews can build fake ones.
+`Parts::offline(capture)` runs the engine on the capture it is given and nothing else: no folder, no network, no lookups, no list downloads, no echoes, no neighbours and no zones, on the system clock, as the benchmark replays a recording.
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
@@ -306,8 +307,8 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | `analysis::Spread`         | `count`, `minimum`, `lower_quartile`, `median`, `upper_quartile` and `maximum`, at the nearest rank                                                                                                                                                                                                            |
 | `analysis::Counts`         | `lengths`, `source_ports`, `destination_ports`, `hop_limits`, `differentiated_services` and `congestion`, each an `analysis::Counted`, a map from a value to the packets that had it, then `fragmentation: FragmentationCounts`, and `with_header` and `without_header`, the packets that carry the IP header fields or lack them; one direction of a peer's packets, from `Series::counts(direction)` |
 | `analysis::FragmentationCounts` | `forbidden`, `allowed`, `zero_identification` and `nonzero_identification`, the IPv4 packets that set Don't Fragment, clear it, or had an identification of zero or not |
-| `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `local_hardware: Option<[u8; 6]>`, the local device's address, the source for `Sent` and the destination for `Received`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `header: Option<Header>`, `None` for a packet read from a recording older than version 4, `time` |
-| `datagram::Syn`            | `remote: IpAddr`, `local: IpAddr`, `hardware` and `local_hardware: Option<[u8; 6]>`, `ports: Ports { local, remote }`, the console's port the peer tried and the peer's own, and `time`, a TCP SYN with no ACK that a peer sent to the console, from `Syn::read` |
+| `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `sender_hardware: Option<[u8; 6]>`, the frame's sender, `local_hardware: Option<[u8; 6]>`, the local device's address, the source for `Sent` and the destination for `Received`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `header: Option<Header>`, `None` for a packet read from a recording older than version 4, `time` |
+| `datagram::Syn`            | `remote: IpAddr`, `local: IpAddr`, `sender_hardware` and `local_hardware: Option<[u8; 6]>`, `ports: Ports { local, remote }`, the console's port the peer tried and the peer's own, and `time`, a TCP SYN with no ACK that a peer sent to the console, from `Syn::read` |
 | `datagram::Header`         | `hop_limit: u8`, `differentiated_services: u8`, `congestion: u8` and `fragmentation: Option<Fragmentation>`, the fields of the IP header a recording keeps, read from an IPv4 or IPv6 packet |
 | `datagram::Fragmentation`  | `is_forbidden: bool`, the Don't Fragment flag, and `has_zero_identification: bool`, in an IPv4 packet only |
 | `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                                                                                                                                             |
@@ -332,6 +333,7 @@ Gaps are between packets received from the peer, by each packet's own time, and 
 
 `Traffic::sizes` holds the smallest and largest `Datagram.bytes` of that direction, and `Traffic::average_size()` answers `sizes::Average { whole, tenths }`, the stored bytes divided by the stored packets with no floating point, or `None` for no packets.
 `text::size(bytes)` writes a size in 1,000-byte units, the ones `wording::traffic` writes a `Traffic` in.
+`text::average_size(average)` writes an `Average` on the same ladder, with one decimal below 1,000 bytes too.
 
 ## Saving the peer table
 
@@ -399,8 +401,11 @@ A value the row does not hold is an empty field in CSV and `null` in JSON, and a
 CSV follows RFC 4180 with CRLF line ends and a header row, and a field with a comma, quote or line break is quoted with its quotes doubled.
 A CSV field that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a hostile hostname or label cannot run as a spreadsheet formula.
 JSON is one array of objects with the same names as keys, and every number is written with all its digits, never rounded.
-`storage::write_atomically(path, bytes)` writes a sibling `<name>.part.<process>-<stage>` file, flushes and syncs it, then replaces the path through the shared replace the cache uses, so a reader sees the old file or the new one, never half of either.
-It holds a lock on its part from creating it until the replace, and `storage::sweep_parts(path)` deletes only a part named that way whose lock it can take, holding that lock while it deletes, so a second `watch --save` on the same file never sweeps the first one's part in flight.
+`storage::SavedFile::at(path, policy)` is a file you name for Sniffer to save, and it first deletes the parts a killed run left beside it: only a file named `<name>.part.<process>-<stage>` whose lock it can take, holding that lock while it deletes, so a second save to the same file never sweeps the first one's part in flight.
+`SavedFile::save(bytes)` writes a new sibling part, locks, flushes and syncs it, then publishes it by its `storage::Policy`, and removes the part whether or not that worked.
+`Policy::Replace`, which `watch --save` uses, replaces the path through the shared replace the cache uses, so a reader sees the old file or the new one, never half of either.
+`Policy::KeepExisting`, which `analyse --save` uses, publishes with a hard link, so the file system refuses a file or folder already at the path in one step.
+A failed save is a `storage::SaveFailure`: `AlreadyExists` and `DriveCannotHold`, a drive with no hard links, come only from `KeepExisting`, and `Other` holds the system's error.
 A device's line is not a peer row.
 
 ## Local devices
@@ -454,6 +459,7 @@ A hardware address whose multicast bit is set, the broadcast address, the all-ze
 `location::Locations` owns the countries, networks and cities databases and the IANA special blocks.
 `Locations::built_in()` reads the ip-location-db and IANA data built into the .exe, no network involved.
 `Sniffer::locations()` answers the `Locations` built from the lists the lists service holds, so one snapshot gives one answer.
+A frame of the watch view builds that snapshot once, and `Lists::observe_in` and `Lists::located_in` read every peer's type, network and place from it.
 `location::Locations::locate(impl Into<IpAddr>) -> Location` reads that snapshot, `Locations::place` reads its city database and answers only when the city's country is the one its countries database gives, and `Locations::is_public` reads its special blocks, for either family.
 
 | Type                    | Fields                                                            |
@@ -547,7 +553,7 @@ A `hop_limit` of `Some(n)` sets the IPv4 Time to Live, or the IPv6 Hop Limit, of
 The line sets none and counts only an `Answered` echo as answered, so a router's time exceeded or a refusal counts as lost.
 `jitter` is the RFC 3550 section 6.4.1 estimate over consecutive answered round-trip times, and it is 0 from the first answer.
 The line handles every run letter the capture sends, and a start or a resume records its first echo before the line counts the letter as handled, so `Need::Settled` waits for that echo.
-`Sniffer::line_target()` reads the target saved in `Sniffer.sqlite`, and `StorageOnly::edit(Edit::LineTarget(target))` saves a new one for the next `assemble`.
+`Sniffer::line_target()` reads the target saved in `Sniffer.sqlite`, and `StorageOnly::edit(Edit::from(SettingValue::LineTarget(target)))` saves a new one for the next `assemble`.
 A front end that changes the target while a capture runs keeps the old one until it starts Sniffer again, as the saved adapter choice does.
 
 ## Settings
@@ -665,7 +671,8 @@ Every edit is saved the moment it is made.
 | `Sniffer::turn_rule_off(RuleId)`                          | `Ok(())`, or the `Problem`                         |
 | `Sniffer::remove_rule(RuleId)`                            | `Ok(())`, or the `Problem`                         |
 
-`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`, `ChooseDevice(DeviceChoice)`, `ChooseMirroring(Mirroring)`; `LineTarget(IpAddr)`; `LookupsEnabled(bool)`; and `SetAlert { kind, is_enabled }`.
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; and `Set(Vec<SettingValue>)`, which saves every value it holds in one transaction, or none of them.
+`storage::SettingValue` is one of `Adapter(Choice)`, `Device(DeviceChoice)`, `Mirroring(Mirroring)`, `LineTarget(IpAddr)`, `Lookups(bool)` and `Alert { kind, is_enabled }`, and `Edit::from(value)` is the `Set` of that one value.
 A rule is added or turned on only through `Sniffer::hide`, and turned off or removed only through `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
 
 ```rust
@@ -686,21 +693,21 @@ A request dropped unanswered reads as `Problem::Stopped`.
 | `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`, `gaps: Option<Spread>`, `remote_ports: Option<PortTrail>`, `local_ports: Option<PortTrail>`                                          |
 | `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period; the app words them in `wording::seen`                                                                                                               |
 
-Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
-Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::choose_device(choice)`.
+Choosing an adapter in a window calls both `StorageOnly::edit(Edit::from(SettingValue::Adapter(choice)))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
+Choosing a device does the same with `SettingValue::Device(choice)` and `Sniffer::choose_device(choice)`.
 
 ### Alert switches
 
 `alerts::AlertKind` names the four alerts, `NewPeer`, `ListedPeer`, `NewDevice` and `LineLoss`, and `AlertKind::VARIANTS` lists them in that order, each with a `word()` such as `new-peer`, which `AlertKind::parse` reads back.
 `alerts::AlertSettings` says which are on: `is_enabled(kind)`, `has_any()` and `with(kind, is_enabled)`, and every alert is off in a notebook that has never saved one.
-`Edit::SetAlert { kind, is_enabled }` saves one switch the moment it is made, as a `settings` row named `alert-` and the kind's word, with the value `on` or `off`, and a row Sniffer can't read as `on` or `off` reads as off.
+`SettingValue::Alert { kind, is_enabled }` saves one switch the moment it is made, as a `settings` row named `alert-` and the kind's word, with the value `on` or `off`, and a row Sniffer can't read as `on` or `off` reads as off.
 `StorageOnly::alert_settings()` reads the saved `AlertSettings`, and `alerts::switch_of` and `alerts::switch_word` turn an `on` or `off` word into a `bool` and back.
 
 ```rust
 use sniffer_engine::alerts::AlertKind;
-use sniffer_engine::storage::Edit;
+use sniffer_engine::storage::{Edit, SettingValue};
 
-storage.edit(Edit::SetAlert { kind: AlertKind::LineLoss, is_enabled: true })
+storage.edit(Edit::from(SettingValue::Alert { kind: AlertKind::LineLoss, is_enabled: true }))
     .map_err(|problem| problem.to_string())?;
 let is_on = storage.alert_settings().is_enabled(AlertKind::LineLoss);
 ```
@@ -856,7 +863,7 @@ The lookups service looks up each public address the capture feeds it, by RDAP t
 A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
 `Sniffer::assemble` reads the saved `lookups.enabled` switch once, and while it is off the service sends no RDAP request and no DNS query, and answers every address with `Lookup::Failed(LookupFailure::Off)`.
-`StorageOnly::edit(Edit::LookupsEnabled(false))` saves the switch for the next `assemble`, and it is on by default.
+`StorageOnly::edit(Edit::from(SettingValue::Lookups(false)))` saves the switch for the next `assemble`, and it is on by default.
 
 ```rust
 use sniffer_engine::lookups::{Lookup, ResolvedHostname};
@@ -883,7 +890,7 @@ if let Some(answered) = answered {
 | `lookups::Lookup<T>`        | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)`                             |
 | `lookups::Pending`          | `Queued { host }`; `InFlight { host }`; `Retrying { reason: LookupFailure, host }`, shown with ", trying again"                                                          |
 | `lookups::Host`             | `Open`; `Spaced { until }`, waiting to ask that host again; `Refused { count, until }`, waiting out that host's refusals                                                 |
-| `lookups::LookupFailure`    | The kind of a failed lookup, such as `Status(429)`, `NoRegistry` or `Hostname(HostnameFailure)`; the app words each kind in `wording::lookup_failure`                    |
+| `lookups::LookupFailure`    | The kind of a failed lookup, such as `Fetch(FetchError)` for an RDAP download that failed, `NoRegistry` or `Hostname(HostnameFailure)`; the app words each kind in `wording::lookup_failure` |
 | `lookups::HostnameFailure`  | The kind of a DNS failure: `DifferentQuestion`, `NoResult`, `Refused(STATUS)`, `Record(STATUS)` or `TimedOut(DURATION)`; the app words it in `wording::lookups::hostname_failure` |
 | `lookups::Registration`     | `first_address`, `last_address`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`                 |
 | `lookups::ResolvedHostname` | `Verified(String)`, `Unverified(String)`                                                                                                                                 |
@@ -930,7 +937,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `Failure::Saved { list, reason }` is a kept list that can't be read back, and its `SavedFailure` is `File(Message)`, `Unparsed(ParseError)` or `Empty`.
 `Failure::Fetch(FetchError)` is a download that failed: `Stack`, `LeftHttps`, `Interrupted` and `Unsaved` carry Windows' or the server's own words as a `Message`, `Unreachable` carries an `http::Unreached`, Windows' words or `NoStatusCode` or `NoNetwork`, and `Short { promised, sent }` is a body whose length isn't the one its `Content-Length` promised.
 A `Sighting`'s place is a city from an operator geofeed or a region and city from DB-IP City Lite, `Answered::place` gives the same for one address, a `Sighting`'s owner is the class `analysis::owner` gives its network and `Answered::owner` gives the same for one address, and a device's maker comes from the IEEE list.
-`Datagram::hardware` carries the Ethernet source, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, which `sniffer.sightings().devices` lists, keeps the devices that send.
+`Datagram::sender_hardware` carries the frame's sender, the console for `Sent` and the router for `Received`, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, which `sniffer.sightings().devices` lists, keeps the devices that send.
 `Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.
 
 `lookups::AnswerSet` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
@@ -1031,6 +1038,7 @@ for alert in sniffer.alerts(&sightings) {
 ## The watch view
 
 `watch::Watcher::look(&sniffer, recording)` reads one `watch::WatchView`, everything `sniffer watch` shows: `now`, the capture's `Snapshot`, the `Sightings`, the `Locations`, the `line` once an echo was sent, the watched device's `maker`, and, given a `Recording`, its `RecordingProgress`, the recording's `Progress` and the datagrams left behind.
+`RecordingProgress::of(&recording, &sniffer)` counts those datagrams once, the recorder's and the capture's together, for the watch view and for `sniffer record`'s last line.
 `arp_warnings` holds the ARP warnings this `Watcher` has not handed over yet, so each one reaches a view once, and the revision moves when one arrives.
 `alerts` holds the `alerts::Alert`s that `Sniffer::alerts` answered for this look, which are the ones that happened since the last look, so each reaches a view once, and the revision moves when one arrives even when nothing else on the screen changed.
 Each view carries a `watch::Revision`, which moves exactly when what the view shows changes, so a front end renders a view only when its revision moved since the one it last showed.

@@ -6,8 +6,8 @@ use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::{
-    Edit, EditError, Loaded, NonEmptyText, PeerNotes, Stamped, apply, change_rule, hide, load,
-    remove_rule,
+    Edit, EditError, Loaded, NonEmptyText, PeerNotes, SettingValue, Stamped, apply, change_rule,
+    hide, load, remove_rule,
 };
 use crate::adapter::{AdapterId, Choice};
 use crate::block::AddressBlock;
@@ -35,7 +35,7 @@ fn opened(database: &Database) -> Loaded {
 
 fn add_rule(database: &Database, target: &Target) -> Result<RuleId, EditError> {
     match hide(database, vec![Step::Add(target.clone())])?
-        .outcomes
+        .value
         .as_slice()
     {
         [Outcome::Added(id)] => Ok(*id),
@@ -91,23 +91,25 @@ fn keeps_every_kind_of_change_across_a_reopen() {
             list: "Watch".to_owned(),
             peer: STRANGER,
         },
-        Edit::Choose(Choice::Chosen(AdapterId::of(
+        Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
             "\\Device\\NPF_{D2C4A6E8-1B3D}",
-        ))),
-        Edit::ChooseDevice(DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03])),
-        Edit::ChooseMirroring(Mirroring::On),
-        Edit::SetAlert {
+        )))),
+        Edit::from(SettingValue::Device(DeviceChoice::Device([
+            0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03,
+        ]))),
+        Edit::from(SettingValue::Mirroring(Mirroring::On)),
+        Edit::from(SettingValue::Alert {
             kind: AlertKind::ListedPeer,
             is_enabled: true,
-        },
-        Edit::SetAlert {
+        }),
+        Edit::from(SettingValue::Alert {
             kind: AlertKind::LineLoss,
             is_enabled: true,
-        },
-        Edit::SetAlert {
+        }),
+        Edit::from(SettingValue::Alert {
             kind: AlertKind::LineLoss,
             is_enabled: false,
-        },
+        }),
     ];
     for (seconds, change) in (1..).zip(changes) {
         assert_eq!(edit(&database, &change, seconds), Ok(()));
@@ -185,7 +187,9 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
             peer: STRANGER,
             text: NonEmptyText::parse(" \t\n"),
         },
-        Edit::Choose(Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D}"))),
+        Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
+            "{D2C4A6E8-1B3D}",
+        )))),
     ] {
         assert_eq!(edit(&database, &change, 1), Ok(()));
     }
@@ -203,12 +207,29 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
         &Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D}"))
     );
     assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
-    assert_eq!(edit(&database, &Edit::Choose(Choice::Automatic), 2), Ok(()));
+    assert_eq!(
+        edit(
+            &database,
+            &Edit::from(SettingValue::Adapter(Choice::Automatic)),
+            2
+        ),
+        Ok(())
+    );
     assert_eq!(opened(&database).settings.choice(), &Choice::Automatic);
     let target = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
-    assert_eq!(edit(&database, &Edit::LineTarget(target), 2), Ok(()));
+    assert_eq!(
+        edit(&database, &Edit::from(SettingValue::LineTarget(target)), 2),
+        Ok(())
+    );
     assert_eq!(opened(&database).settings.line_target(), target);
-    assert_eq!(edit(&database, &Edit::LineTarget(FRIEND.into()), 3), Ok(()));
+    assert_eq!(
+        edit(
+            &database,
+            &Edit::from(SettingValue::LineTarget(FRIEND.into())),
+            3
+        ),
+        Ok(())
+    );
     assert_eq!(opened(&database).settings.line_target(), IpAddr::V4(FRIEND));
     assert_eq!(
         edit(
@@ -556,7 +577,10 @@ fn reads_whether_lookups_are_enabled_or_the_default_of_on() {
     let scratch = Scratch::new();
     let database = File::Notebook.open(scratch.path()).expect("it opens");
     assert!(opened(&database).settings.is_lookups_enabled());
-    assert_eq!(edit(&database, &Edit::LookupsEnabled(false), 1), Ok(()));
+    assert_eq!(
+        edit(&database, &Edit::from(SettingValue::Lookups(false)), 1),
+        Ok(())
+    );
     assert!(!opened(&database).settings.is_lookups_enabled());
     database
         .prepare("UPDATE settings SET value = ? WHERE name = ?")
@@ -564,7 +588,10 @@ fn reads_whether_lookups_are_enabled_or_the_default_of_on() {
         .run(&[Value::Text("maybe"), Value::Text("lookups-enabled")])
         .expect("SQLite stores the row");
     assert!(opened(&database).settings.is_lookups_enabled());
-    assert_eq!(edit(&database, &Edit::LookupsEnabled(true), 2), Ok(()));
+    assert_eq!(
+        edit(&database, &Edit::from(SettingValue::Lookups(true)), 2),
+        Ok(())
+    );
     assert!(opened(&database).settings.is_lookups_enabled());
 }
 
@@ -580,7 +607,10 @@ fn reads_the_line_target_or_the_default() {
         .expect("SQLite stores the row");
     assert_eq!(opened(&database).settings.line_target(), DEFAULT_TARGET);
     let ipv6 = "2606:4700:4700::1111".parse().expect("an address");
-    assert_eq!(edit(&database, &Edit::LineTarget(ipv6), 1), Ok(()));
+    assert_eq!(
+        edit(&database, &Edit::from(SettingValue::LineTarget(ipv6)), 1),
+        Ok(())
+    );
     assert_eq!(opened(&database).settings.line_target(), ipv6);
 }
 

@@ -15,15 +15,10 @@ impl LookupService {
         if !self.link.can_download() || self.fetching != Fetching::Idle {
             return;
         }
-        let missing = self.registrations.each().find_map(|waiting| {
-            let family = Family::of(waiting.address);
-            let is_due = self.bootstrap_retries.get(&family).is_none_or(|retry| {
-                retry
-                    .not_before
-                    .is_none_or(|not_before| not_before <= now.instant)
-            });
-            (self.bootstrap_missing.contains(&family) && is_due).then_some(family)
-        });
+        let missing = self
+            .registrations
+            .each()
+            .find_map(|waiting| self.missing_bootstraps.due(waiting.address, now.instant));
         let job = match missing {
             Some(family) => Job::bootstrap(family),
             None if self.registrations.is_empty() => None,
@@ -53,9 +48,7 @@ impl LookupService {
     fn next_registration(&mut self, now: Moment) -> Option<Job> {
         loop {
             let waiting = self.registrations.take_where(|waiting| {
-                !self
-                    .bootstrap_missing
-                    .contains(&Family::of(waiting.address))
+                !self.missing_bootstraps.is_missing(waiting.address)
                     && waiting.due(&self.bootstrap, &self.hosts) <= now.instant
             })?;
             let address = waiting.address;
@@ -75,14 +68,15 @@ impl LookupService {
     }
 
     pub(super) fn fetched(&mut self, fetch: Fetch, now: Moment) {
-        let has_link_changed = self.fetching
-            == Fetching::Sent {
-                has_link_changed: true,
-            };
+        let is_interrupted = !self.link.can_download()
+            || self.fetching
+                == Fetching::Sent {
+                    has_link_changed: true,
+                };
         self.fetching = Fetching::Idle;
         match &fetch.job {
             Job::Bootstrap { family, .. } => {
-                self.bootstrap_fetched(*family, fetch.outcome, now, has_link_changed);
+                self.bootstrap_fetched(*family, fetch.outcome, now, is_interrupted);
             }
             Job::Registration { peer, .. } => {
                 let address = *peer;
@@ -95,7 +89,7 @@ impl LookupService {
                     &fetch.final_host,
                     fetch.outcome,
                     now,
-                    has_link_changed,
+                    is_interrupted,
                 );
             }
         }
@@ -107,7 +101,7 @@ impl LookupService {
         family: Family,
         outcome: Result<Vec<u8>, FetchError>,
         now: Moment,
-        has_link_changed: bool,
+        is_interrupted: bool,
     ) {
         let read = outcome
             .as_ref()
@@ -116,22 +110,20 @@ impl LookupService {
             .and_then(|file| Bootstrap::read(&file));
         if let Some(bootstrap) = read {
             self.bootstrap.merge(bootstrap);
-            self.bootstrap_missing.retain(|missing| *missing != family);
-            self.bootstrap_retries.remove(&family);
+            self.missing_bootstraps.found(family);
             return;
         }
-        if !self.link.can_download() || has_link_changed {
+        if is_interrupted {
             return;
         }
         let wait = match &outcome {
             Err(FetchError::Status { wait, .. }) => *wait,
             _ => None,
         };
-        let attempt = self.bootstrap_retries.entry(family).or_default();
-        attempt.missed(now, wait);
+        self.missing_bootstraps.missed(family, now, wait);
         let reason = match outcome {
             Ok(_) => LookupFailure::BootstrapUnreadable,
-            Err(error) => LookupFailure::from(error),
+            Err(error) => LookupFailure::Fetch(error),
         };
         let waiting: Vec<IpAddr> = self
             .registrations
@@ -150,7 +142,7 @@ impl LookupService {
         host: &HostName,
         outcome: Result<Vec<u8>, FetchError>,
         now: Moment,
-        has_link_changed: bool,
+        is_interrupted: bool,
     ) {
         match outcome {
             Ok(bytes) => {
@@ -168,11 +160,11 @@ impl LookupService {
             {
                 self.registration_refused(address, host, code, wait, now);
             }
-            Err(_) if !self.link.can_download() || has_link_changed => {
+            Err(_) if is_interrupted => {
                 self.waiting_again(address, now);
             }
             Err(error) => {
-                self.registration_failed(address, host, LookupFailure::from(error), now);
+                self.registration_failed(address, host, LookupFailure::Fetch(error), now);
             }
         }
     }
@@ -206,7 +198,11 @@ impl LookupService {
         self.registrations
             .add_first(address, now.instant, Some(host.clone()));
         self.show_host(host);
-        self.retry_registration(address, Some(host), LookupFailure::Status(code));
+        self.retry_registration(
+            address,
+            Some(host),
+            LookupFailure::Fetch(FetchError::Status { code, wait }),
+        );
     }
 
     fn keep_registration(

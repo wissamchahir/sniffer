@@ -475,7 +475,7 @@ fn keeps_the_capture_time_of_each_packet() {
     assert_eq!(
         events.first(),
         Some(&CaptureEvent::Datagram(Datagram {
-            hardware: Some([2, 0, 0, 0, 0, 1]),
+            sender_hardware: Some([2, 0, 0, 0, 0, 1]),
             local_hardware: Some([2, 0, 0, 0, 0, 1]),
             ports: Ports {
                 local: 57_365,
@@ -621,7 +621,7 @@ fn the_kernel_filter_keeps_a_tcp_syn_to_the_console_as_the_reader_does() {
         Some(&CaptureEvent::Syn(Syn {
             remote: Ipv4Addr::from(PEER).into(),
             local: Ipv4Addr::from(CONSOLE).into(),
-            hardware: Some([2, 0, 0, 0, 0, 1]),
+            sender_hardware: Some([2, 0, 0, 0, 0, 1]),
             local_hardware: Some([2, 0, 0, 0, 0, 2]),
             ports: Ports {
                 local: 6672,

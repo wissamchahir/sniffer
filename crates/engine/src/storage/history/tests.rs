@@ -1773,7 +1773,7 @@ fn keeps_a_saved_layout_five_join_without_packet_sizes() {
         (4, 400, None, 5, 500, None)
     );
     assert_eq!(
-        join.sent.average_size().map(|average| average.to_string()),
+        join.sent.average_size().map(crate::text::average_size),
         Some("100.0 B".to_owned())
     );
 }

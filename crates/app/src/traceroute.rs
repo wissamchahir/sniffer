@@ -193,7 +193,6 @@ mod tests {
             },
             "",
             crate::recording::create,
-            crate::recording::link,
             is_interrupted,
         )
     }

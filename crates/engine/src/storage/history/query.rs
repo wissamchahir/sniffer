@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
-use crate::database::{Database, DatabaseError, DatabaseRefusal, Row, Value};
+use crate::database::{Database, DatabaseError, DatabaseRefusal, Value};
 use crate::gaps::CAPACITY;
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
@@ -14,6 +14,10 @@ use crate::storage::columns::{address, time};
 use crate::times::Times;
 
 use super::counted;
+use super::join_columns::{
+    FIRST, GAPS, GapColumns, LAST, LOCAL_PORTS, PeakColumns, PeaksColumns, PortColumns, RECEIVED,
+    RECEIVED_PEAKS, REMOTE_PORTS, SELECT, SENT, SENT_PEAKS, SNIFF, Selected, TrafficColumns,
+};
 use super::seen::{self, SeenCounts};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -102,26 +106,12 @@ impl PeerHistory {
     #[must_use]
     pub fn latest_session(&self) -> Option<Times> {
         let newest = self.joins.iter().map(|join| join.sniff).max()?;
-        let mut first_seen = None;
-        let mut last_seen = None;
-        let mut stayed = Duration::ZERO;
-        let mut join_count = 0_u64;
-        let mut last_first = None;
-        for join in self.joins.iter().filter(|join| join.sniff == newest) {
-            join_count = join_count.saturating_add(1);
-            first_seen = Some(first_seen.map_or(join.first, |at: SystemTime| at.min(join.first)));
-            last_seen = Some(last_seen.map_or(join.last, |at: SystemTime| at.max(join.last)));
-            stayed =
-                stayed.saturating_add(join.last.duration_since(join.first).unwrap_or_default());
-            last_first = Some(last_first.map_or(join.first, |at: SystemTime| at.max(join.first)));
-        }
-        Some(Times {
-            rejoins: join_count.saturating_sub(1),
-            first_seen: first_seen?,
-            last_seen: last_seen?,
-            last_rejoin: (join_count > 1).then_some(last_first?),
-            stayed,
-        })
+        Times::of_joins(
+            self.joins
+                .iter()
+                .filter(|join| join.sniff == newest)
+                .map(|join| (join.first, join.last)),
+        )
     }
 }
 
@@ -211,35 +201,20 @@ pub(crate) fn peer(
     .pop();
     if let Some(found) = &mut found {
         history
-            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at, smallest_bytes_sent, largest_bytes_sent, smallest_bytes_received, largest_bytes_received, gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest, remote_first, remote_last, remote_between, remote_more, remote_changes, local_first, local_last, local_between, local_more, local_changes FROM joins WHERE address = ? ORDER BY first, number")?
+            .prepare(&SELECT)?
             .rows(&[Value::Text(&text)], |row| {
-                let sent_packets = counted(row.required_integer(3)?)?;
-                let received_packets = counted(row.required_integer(5)?)?;
+                let row = Selected::of(row);
                 found.joins.push(StoredJoin {
-                    sniff: SniffNumber::of(row.required_integer(0)?),
-                    first: time(row.required_integer(1)?)?,
-                    last: time(row.required_integer(2)?)?,
-                    sent: Traffic {
-                        packets: sent_packets,
-                        bytes: counted(row.required_integer(4)?)?,
-                        sizes: stored_sizes(sent_packets, row.integer(19)?, row.integer(20)?)?,
-                    },
-                    received: Traffic {
-                        packets: received_packets,
-                        bytes: counted(row.required_integer(6)?)?,
-                        sizes: stored_sizes(received_packets, row.integer(21)?, row.integer(22)?)?,
-                    },
-                    sent_peaks: Peaks {
-                        packets: peak(row, 7, 8, 9)?,
-                        bytes: peak(row, 10, 11, 12)?,
-                    },
-                    received_peaks: Peaks {
-                        packets: peak(row, 13, 14, 15)?,
-                        bytes: peak(row, 16, 17, 18)?,
-                    },
-                    gaps: stored_gaps(row)?,
-                    remote_ports: ports(row, 29, 30, 31, 32, 33)?,
-                    local_ports: ports(row, 34, 35, 36, 37, 38)?,
+                    sniff: SniffNumber::of(row.required_integer(SNIFF)?),
+                    first: time(row.required_integer(FIRST)?)?,
+                    last: time(row.required_integer(LAST)?)?,
+                    sent: traffic(&row, &SENT)?,
+                    received: traffic(&row, &RECEIVED)?,
+                    sent_peaks: peaks(&row, &SENT_PEAKS)?,
+                    received_peaks: peaks(&row, &RECEIVED_PEAKS)?,
+                    gaps: stored_gaps(&row, &GAPS)?,
+                    remote_ports: ports(&row, &REMOTE_PORTS)?,
+                    local_ports: ports(&row, &LOCAL_PORTS)?,
                 });
                 Ok(())
             })?;
@@ -247,16 +222,31 @@ pub(crate) fn peer(
     Ok(found)
 }
 
-fn peak(
-    row: &Row<'_>,
-    packets: usize,
-    bytes: usize,
-    start: usize,
-) -> Result<Option<Peak>, DatabaseError> {
+fn traffic(row: &Selected<'_, '_>, columns: &TrafficColumns) -> Result<Traffic, DatabaseError> {
+    let packets = counted(row.required_integer(columns.packets)?)?;
+    Ok(Traffic {
+        packets,
+        bytes: counted(row.required_integer(columns.bytes)?)?,
+        sizes: stored_sizes(
+            packets,
+            row.integer(columns.smallest)?,
+            row.integer(columns.largest)?,
+        )?,
+    })
+}
+
+fn peaks(row: &Selected<'_, '_>, columns: &PeaksColumns) -> Result<Peaks, DatabaseError> {
+    Ok(Peaks {
+        packets: peak(row, &columns.packets)?,
+        bytes: peak(row, &columns.bytes)?,
+    })
+}
+
+fn peak(row: &Selected<'_, '_>, columns: &PeakColumns) -> Result<Option<Peak>, DatabaseError> {
     match (
-        row.integer(packets)?,
-        row.integer(bytes)?,
-        row.integer(start)?,
+        row.integer(columns.packets)?,
+        row.integer(columns.bytes)?,
+        row.integer(columns.start)?,
     ) {
         (None, None, None) => Ok(None),
         (Some(packets), Some(bytes), Some(start)) => Ok(Some(Peak {
@@ -303,18 +293,14 @@ fn stored_sizes(
 }
 
 fn ports(
-    row: &Row<'_>,
-    first: usize,
-    last: usize,
-    between: usize,
-    more: usize,
-    changes: usize,
+    row: &Selected<'_, '_>,
+    columns: &PortColumns,
 ) -> Result<Option<PortTrail>, DatabaseError> {
-    let first = row.integer(first)?;
-    let last = row.integer(last)?;
-    let between = row.text(between)?;
-    let more = row.integer(more)?;
-    let changes = row.integer(changes)?;
+    let first = row.integer(columns.first)?;
+    let last = row.integer(columns.last)?;
+    let between = row.text(columns.between)?;
+    let more = row.integer(columns.more)?;
+    let changes = row.integer(columns.changes)?;
     match (first, last, between, more, changes) {
         (None, None, None, None, None) => Ok(None),
         (Some(first), Some(last), Some(between), Some(more), Some(changes)) => {
@@ -339,7 +325,10 @@ fn ports(
     }
 }
 
-fn stored_gaps(row: &Row<'_>) -> Result<Option<Spread>, DatabaseError> {
+fn stored_gaps(
+    row: &Selected<'_, '_>,
+    columns: &GapColumns,
+) -> Result<Option<Spread>, DatabaseError> {
     let [
         count,
         smallest,
@@ -348,12 +337,12 @@ fn stored_gaps(row: &Row<'_>) -> Result<Option<Spread>, DatabaseError> {
         upper_quartile,
         largest,
     ] = [
-        row.integer(23)?,
-        row.integer(24)?,
-        row.integer(25)?,
-        row.integer(26)?,
-        row.integer(27)?,
-        row.integer(28)?,
+        row.integer(columns.count)?,
+        row.integer(columns.smallest)?,
+        row.integer(columns.lower_quartile)?,
+        row.integer(columns.median)?,
+        row.integer(columns.upper_quartile)?,
+        row.integer(columns.largest)?,
     ];
     match (
         count,

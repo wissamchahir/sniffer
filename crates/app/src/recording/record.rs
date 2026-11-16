@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::sniffer::Sniffer;
+use sniffer_engine::watch::RecordingProgress;
 
 use crate::capture::follow::{Frames, Recorded, follow};
 use crate::command::{
@@ -52,9 +53,7 @@ fn record_to(
             recording: &recording,
         }),
     );
-    let left_behind = recording
-        .left_behind()
-        .saturating_add(sniffer.left_behind());
+    let left_behind = RecordingProgress::of(&recording, sniffer).left_behind;
     let finished = recording.finish();
     followed?;
     let progress =

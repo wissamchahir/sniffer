@@ -189,9 +189,7 @@ impl ListsService {
             } else {
                 self.place = Some(place);
                 self.publish_problem(Some(ListsProblem::Ledger(LedgerProblem::Held)));
-                let _ = self
-                    .lists
-                    .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
+                self.rest();
                 return;
             }
         }
@@ -204,9 +202,7 @@ impl ListsService {
             .filter(|_| self.can_download())
             .map(|place| place.shelf.clone())
         else {
-            let _ = self
-                .lists
-                .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
+            self.rest();
             return;
         };
         let state = self.download_state();
@@ -221,13 +217,15 @@ impl ListsService {
             )
         });
         match due {
-            Some((entry, download)) => self.start(entry, download, cache, now),
-            None => {
-                let _ = self
-                    .lists
-                    .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
-            }
+            Some(entry) => self.start(entry, cache, now),
+            None => self.rest(),
         }
+    }
+
+    fn rest(&mut self) {
+        let _ = self
+            .lists
+            .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
     }
 
     fn restale(&mut self, now: Moment) {

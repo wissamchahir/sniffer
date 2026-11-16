@@ -1,6 +1,11 @@
 use std::net::IpAddr;
 use std::time::SystemTime;
 
+use super::join_columns::{
+    ADDRESS, FIRST, GAPS, GapColumns, INSERT, LAST, LOCAL_PORTS, NUMBER, PeakColumns, PeaksColumns,
+    PortColumns, RECEIVED, RECEIVED_PEAKS, REMOTE_PORTS, SENT, SENT_PEAKS, SNIFF, TrafficColumns,
+    UPDATE,
+};
 use super::query::{JoinNumber, SniffNumber};
 use super::{JoinKind, StoredRun};
 use crate::analysis::Spread;
@@ -188,8 +193,8 @@ struct Statements<'database> {
 impl<'database> Statements<'database> {
     fn prepare(history: &'database Database) -> Result<Self, DatabaseError> {
         Ok(Self {
-            insert: history.prepare(INSERT_JOIN)?,
-            update: history.prepare(UPDATE_JOIN)?,
+            insert: history.prepare(&INSERT)?,
+            update: history.prepare(&UPDATE)?,
             count: history.prepare(COUNT_PEER)?,
         })
     }
@@ -201,196 +206,77 @@ enum SavedJoin {
 }
 
 impl JoinRow {
-    fn inserting(&self) -> Vec<(&str, Value<'_>)> {
+    fn measures(&self) -> Vec<(&'static str, Value<'_>)> {
         let mut values = vec![
-            (":sniff", Value::Integer(self.sniff.value())),
-            (":address", Value::Text(&self.address)),
-            (":first", Value::Integer(milliseconds(self.first))),
-            (":last", Value::Integer(milliseconds(self.last))),
-            (":packets_sent", Value::Integer(stored(self.sent.packets))),
-            (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
-            (
-                ":smallest_bytes_sent",
-                stored_size(self.sent.sizes.map(|sizes| sizes.smallest)),
-            ),
-            (
-                ":largest_bytes_sent",
-                stored_size(self.sent.sizes.map(|sizes| sizes.largest)),
-            ),
-            (
-                ":packets_received",
-                Value::Integer(stored(self.received.packets)),
-            ),
-            (
-                ":bytes_received",
-                Value::Integer(stored(self.received.bytes)),
-            ),
-            (
-                ":smallest_bytes_received",
-                stored_size(self.received.sizes.map(|sizes| sizes.smallest)),
-            ),
-            (
-                ":largest_bytes_received",
-                stored_size(self.received.sizes.map(|sizes| sizes.largest)),
-            ),
+            (FIRST, Value::Integer(milliseconds(self.first))),
+            (LAST, Value::Integer(milliseconds(self.last))),
         ];
-        values.extend(peak_values(
-            (
-                ":most_packets_sent",
-                ":most_packets_sent_bytes",
-                ":most_packets_sent_at",
-            ),
-            (
-                ":most_bytes_sent_packets",
-                ":most_bytes_sent",
-                ":most_bytes_sent_at",
-            ),
-            self.sent_peaks,
-        ));
-        values.extend(peak_values(
-            (
-                ":most_packets_received",
-                ":most_packets_received_bytes",
-                ":most_packets_received_at",
-            ),
-            (
-                ":most_bytes_received_packets",
-                ":most_bytes_received",
-                ":most_bytes_received_at",
-            ),
-            self.received_peaks,
-        ));
-        values.extend(gap_values(self.gaps, GAP_NAMES));
+        values.extend(traffic_values(&SENT, self.sent));
+        values.extend(traffic_values(&RECEIVED, self.received));
+        values.extend(peaks_values(&SENT_PEAKS, self.sent_peaks));
+        values.extend(peaks_values(&RECEIVED_PEAKS, self.received_peaks));
+        values.extend(gap_values(&GAPS, self.gaps));
         values.extend(port_values(
-            (
-                ":remote_first",
-                ":remote_last",
-                ":remote_between",
-                ":remote_more",
-                ":remote_changes",
-            ),
+            &REMOTE_PORTS,
             self.remote_ports,
             &self.remote_between,
         ));
         values.extend(port_values(
-            (
-                ":local_first",
-                ":local_last",
-                ":local_between",
-                ":local_more",
-                ":local_changes",
-            ),
+            &LOCAL_PORTS,
             self.local_ports,
             &self.local_between,
         ));
         values
     }
 
-    fn updating(&self, number: JoinNumber) -> Vec<(&str, Value<'_>)> {
+    fn inserting(&self) -> Vec<(&'static str, Value<'_>)> {
         let mut values = vec![
-            (":first", Value::Integer(milliseconds(self.first))),
-            (":last", Value::Integer(milliseconds(self.last))),
-            (":packets_sent", Value::Integer(stored(self.sent.packets))),
-            (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
-            (
-                ":smallest_bytes_sent",
-                stored_size(self.sent.sizes.map(|sizes| sizes.smallest)),
-            ),
-            (
-                ":largest_bytes_sent",
-                stored_size(self.sent.sizes.map(|sizes| sizes.largest)),
-            ),
-            (
-                ":packets_received",
-                Value::Integer(stored(self.received.packets)),
-            ),
-            (
-                ":bytes_received",
-                Value::Integer(stored(self.received.bytes)),
-            ),
-            (
-                ":smallest_bytes_received",
-                stored_size(self.received.sizes.map(|sizes| sizes.smallest)),
-            ),
-            (
-                ":largest_bytes_received",
-                stored_size(self.received.sizes.map(|sizes| sizes.largest)),
-            ),
+            (SNIFF, Value::Integer(self.sniff.value())),
+            (ADDRESS, Value::Text(&self.address)),
         ];
-        values.extend(peak_values(
-            (
-                ":most_packets_sent",
-                ":most_packets_sent_bytes",
-                ":most_packets_sent_at",
-            ),
-            (
-                ":most_bytes_sent_packets",
-                ":most_bytes_sent",
-                ":most_bytes_sent_at",
-            ),
-            self.sent_peaks,
-        ));
-        values.extend(peak_values(
-            (
-                ":most_packets_received",
-                ":most_packets_received_bytes",
-                ":most_packets_received_at",
-            ),
-            (
-                ":most_bytes_received_packets",
-                ":most_bytes_received",
-                ":most_bytes_received_at",
-            ),
-            self.received_peaks,
-        ));
-        values.extend(gap_values(self.gaps, GAP_NAMES));
-        values.extend(port_values(
-            (
-                ":remote_first",
-                ":remote_last",
-                ":remote_between",
-                ":remote_more",
-                ":remote_changes",
-            ),
-            self.remote_ports,
-            &self.remote_between,
-        ));
-        values.extend(port_values(
-            (
-                ":local_first",
-                ":local_last",
-                ":local_between",
-                ":local_more",
-                ":local_changes",
-            ),
-            self.local_ports,
-            &self.local_between,
-        ));
-        values.push((":number", Value::Integer(number.value())));
+        values.extend(self.measures());
+        values
+    }
+
+    fn updating(&self, number: JoinNumber) -> Vec<(&'static str, Value<'_>)> {
+        let mut values = self.measures();
+        values.push((NUMBER, Value::Integer(number.value())));
         values
     }
 }
 
-fn port_values<'names>(
-    (first_name, last_name, between_name, more_name, changes_name): (
-        &'names str,
-        &'names str,
-        &'names str,
-        &'names str,
-        &'names str,
-    ),
-    trail: PortTrail,
-    between: &'names str,
-) -> [(&'names str, Value<'names>); 5] {
+fn traffic_values(
+    columns: &TrafficColumns,
+    traffic: Traffic,
+) -> [(&'static str, Value<'static>); 4] {
     [
-        (first_name, Value::Integer(i64::from(trail.first))),
-        (last_name, Value::Integer(i64::from(trail.last))),
-        (between_name, Value::Text(between)),
+        (columns.packets, Value::Integer(stored(traffic.packets))),
+        (columns.bytes, Value::Integer(stored(traffic.bytes))),
         (
-            more_name,
+            columns.smallest,
+            stored_size(traffic.sizes.map(|sizes| sizes.smallest)),
+        ),
+        (
+            columns.largest,
+            stored_size(traffic.sizes.map(|sizes| sizes.largest)),
+        ),
+    ]
+}
+
+fn port_values<'between>(
+    columns: &PortColumns,
+    trail: PortTrail,
+    between: &'between str,
+) -> [(&'static str, Value<'between>); 5] {
+    [
+        (columns.first, Value::Integer(i64::from(trail.first))),
+        (columns.last, Value::Integer(i64::from(trail.last))),
+        (columns.between, Value::Text(between)),
+        (
+            columns.more,
             Value::Integer(i64::from(u8::from(trail.has_more))),
         ),
-        (changes_name, Value::Integer(i64::from(trail.changes))),
+        (columns.changes, Value::Integer(i64::from(trail.changes))),
     ]
 }
 
@@ -403,63 +289,86 @@ fn between_text(trail: PortTrail) -> String {
         .join(" ")
 }
 
-fn peak_values<'names>(
-    (packets_name, packets_bytes_name, packets_at_name): (&'names str, &'names str, &'names str),
-    (bytes_packets_name, bytes_name, bytes_at_name): (&'names str, &'names str, &'names str),
-    peaks: Peaks,
-) -> Vec<(&'names str, Value<'static>)> {
-    vec![
-        (packets_name, peak_packets(peaks.packets)),
-        (packets_bytes_name, peak_bytes(peaks.packets)),
-        (packets_at_name, peak_start(peaks.packets)),
-        (bytes_packets_name, peak_packets(peaks.bytes)),
-        (bytes_name, peak_bytes(peaks.bytes)),
-        (bytes_at_name, peak_start(peaks.bytes)),
+fn peaks_values(columns: &PeaksColumns, peaks: Peaks) -> [(&'static str, Value<'static>); 6] {
+    let [packets_packets, packets_bytes, packets_start] =
+        peak_values(&columns.packets, peaks.packets);
+    let [bytes_packets, bytes_bytes, bytes_start] = peak_values(&columns.bytes, peaks.bytes);
+    [
+        packets_packets,
+        packets_bytes,
+        packets_start,
+        bytes_packets,
+        bytes_bytes,
+        bytes_start,
     ]
 }
 
-fn peak_packets(peak: Option<Peak>) -> Value<'static> {
-    peak.map_or(Value::Null, |peak| {
-        Value::Integer(i64::from(peak.rate.packets))
-    })
-}
-
-fn peak_bytes(peak: Option<Peak>) -> Value<'static> {
-    peak.map_or(Value::Null, |peak| Value::Integer(stored(peak.rate.bytes)))
-}
-
-fn peak_start(peak: Option<Peak>) -> Value<'static> {
-    peak.map_or(Value::Null, |peak| Value::Integer(milliseconds(peak.start)))
+fn peak_values(columns: &PeakColumns, peak: Option<Peak>) -> [(&'static str, Value<'static>); 3] {
+    match peak {
+        Some(peak) => [
+            (
+                columns.packets,
+                Value::Integer(i64::from(peak.rate.packets)),
+            ),
+            (columns.bytes, Value::Integer(stored(peak.rate.bytes))),
+            (columns.start, Value::Integer(milliseconds(peak.start))),
+        ],
+        None => [
+            (columns.packets, Value::Null),
+            (columns.bytes, Value::Null),
+            (columns.start, Value::Null),
+        ],
+    }
 }
 
 fn stored_size(size: Option<u16>) -> Value<'static> {
     size.map_or(Value::Null, |bytes| Value::Integer(i64::from(bytes)))
 }
 
-const GAP_NAMES: [&str; 6] = [
-    ":gap_count",
-    ":gap_smallest",
-    ":gap_lower_quartile",
-    ":gap_median",
-    ":gap_upper_quartile",
-    ":gap_largest",
-];
-
-fn gap_values(gaps: Option<Spread>, names: [&str; 6]) -> Vec<(&str, Value<'static>)> {
-    match gaps {
-        Some(spread) => vec![
-            (
-                names[0],
-                Value::Integer(i64::try_from(spread.count).unwrap_or(i64::MAX)),
-            ),
-            (names[1], Value::Integer(stored(spread.minimum))),
-            (names[2], Value::Integer(stored(spread.lower_quartile))),
-            (names[3], Value::Integer(stored(spread.median))),
-            (names[4], Value::Integer(stored(spread.upper_quartile))),
-            (names[5], Value::Integer(stored(spread.maximum))),
+fn gap_values(columns: &GapColumns, gaps: Option<Spread>) -> [(&'static str, Value<'static>); 6] {
+    let names = [
+        columns.count,
+        columns.smallest,
+        columns.lower_quartile,
+        columns.median,
+        columns.upper_quartile,
+        columns.largest,
+    ];
+    let values = match gaps {
+        Some(spread) => [
+            Value::Integer(i64::try_from(spread.count).unwrap_or(i64::MAX)),
+            Value::Integer(stored(spread.minimum)),
+            Value::Integer(stored(spread.lower_quartile)),
+            Value::Integer(stored(spread.median)),
+            Value::Integer(stored(spread.upper_quartile)),
+            Value::Integer(stored(spread.maximum)),
         ],
-        None => names.map(|name| (name, Value::Null)).to_vec(),
-    }
+        None => [Value::Null; 6],
+    };
+    let [
+        count,
+        smallest,
+        lower_quartile,
+        median,
+        upper_quartile,
+        largest,
+    ] = names;
+    let [
+        count_value,
+        smallest_value,
+        lower_value,
+        median_value,
+        upper_value,
+        largest_value,
+    ] = values;
+    [
+        (count, count_value),
+        (smallest, smallest_value),
+        (lower_quartile, lower_value),
+        (median, median_value),
+        (upper_quartile, upper_value),
+        (largest, largest_value),
+    ]
 }
 
 fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<JoinNumber, DatabaseError> {
@@ -573,8 +482,6 @@ pub(super) fn write_run(
     })
 }
 
-const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at, smallest_bytes_sent, largest_bytes_sent, smallest_bytes_received, largest_bytes_received, gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest, remote_first, remote_last, remote_between, remote_more, remote_changes, local_first, local_last, local_between, local_more, local_changes) VALUES (:sniff, :address, :first, :last, :packets_sent, :bytes_sent, :packets_received, :bytes_received, :most_packets_sent, :most_packets_sent_bytes, :most_packets_sent_at, :most_bytes_sent_packets, :most_bytes_sent, :most_bytes_sent_at, :most_packets_received, :most_packets_received_bytes, :most_packets_received_at, :most_bytes_received_packets, :most_bytes_received, :most_bytes_received_at, :smallest_bytes_sent, :largest_bytes_sent, :smallest_bytes_received, :largest_bytes_received, :gap_count, :gap_smallest, :gap_lower_quartile, :gap_median, :gap_upper_quartile, :gap_largest, :remote_first, :remote_last, :remote_between, :remote_more, :remote_changes, :local_first, :local_last, :local_between, :local_more, :local_changes) RETURNING number";
-const UPDATE_JOIN: &str = "UPDATE joins SET first = :first, last = :last, packets_sent = :packets_sent, bytes_sent = :bytes_sent, packets_received = :packets_received, bytes_received = :bytes_received, most_packets_sent = :most_packets_sent, most_packets_sent_bytes = :most_packets_sent_bytes, most_packets_sent_at = :most_packets_sent_at, most_bytes_sent_packets = :most_bytes_sent_packets, most_bytes_sent = :most_bytes_sent, most_bytes_sent_at = :most_bytes_sent_at, most_packets_received = :most_packets_received, most_packets_received_bytes = :most_packets_received_bytes, most_packets_received_at = :most_packets_received_at, most_bytes_received_packets = :most_bytes_received_packets, most_bytes_received = :most_bytes_received, most_bytes_received_at = :most_bytes_received_at, smallest_bytes_sent = :smallest_bytes_sent, largest_bytes_sent = :largest_bytes_sent, smallest_bytes_received = :smallest_bytes_received, largest_bytes_received = :largest_bytes_received, gap_count = :gap_count, gap_smallest = :gap_smallest, gap_lower_quartile = :gap_lower_quartile, gap_median = :gap_median, gap_upper_quartile = :gap_upper_quartile, gap_largest = :gap_largest, remote_first = :remote_first, remote_last = :remote_last, remote_between = :remote_between, remote_more = :remote_more, remote_changes = :remote_changes, local_first = :local_first, local_last = :local_last, local_between = :local_between, local_more = :local_more, local_changes = :local_changes WHERE number = :number";
 const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen), sniffs = sniffs + excluded.sniffs, joins = joins + excluded.joins";
 
 fn stored(count: u64) -> i64 {
