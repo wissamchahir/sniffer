@@ -129,7 +129,6 @@ fn ending_json(ending: Ending, last_hop: u8) -> Json {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
     use sniffer_engine::line::{Reply, Unreachable};
@@ -370,9 +369,9 @@ mod tests {
             expired(ROUTER, 1),
             expired(MIDDLE, 5),
         ]);
-        let calls = AtomicU32::new(0);
+        let watched = pinger.clone();
         let outcome = traced_until(&["203.0.113.7"], &pinger, move || {
-            calls.fetch_add(1, Ordering::SeqCst) >= 4
+            watched.asked().len() >= 4
         });
         assert_eq!(outcome.code, 1);
         assert_eq!(

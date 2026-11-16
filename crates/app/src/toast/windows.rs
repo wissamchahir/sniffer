@@ -134,10 +134,11 @@ fn failed(step: Step, error: &Error) -> Refusal {
 #[cfg(test)]
 mod tests {
     use sniffer_bindings::{
-        HKEY_CURRENT_USER, NotificationMirroring, NotificationSetting, RRF_RT_REG_SZ, RegGetValueW,
+        HKEY_CURRENT_USER, HSTRING, NotificationMirroring, NotificationSetting,
+        RO_INIT_MULTITHREADED, RRF_RT_REG_SZ, RegGetValueW, RoInitialize, ToastNotificationManager,
     };
 
-    use super::{APP_KEY, APP_NAME, DISPLAY_NAME, blocker_of, deliver, register, toast_of};
+    use super::{APP_ID, APP_KEY, APP_NAME, DISPLAY_NAME, blocker_of, deliver, register, toast_of};
     use crate::toast::{Blocker, Notice, Refusal};
 
     #[test]
@@ -220,11 +221,18 @@ mod tests {
             );
             Ok(())
         });
-        match outcome {
-            Ok(()) => assert_eq!(handed, 1),
-            Err(Refusal::Off(_)) => assert_eq!(handed, 0),
-            Err(Refusal::Failed { step, why }) => {
-                panic!("Windows failed at {step:?}: {}", why.text())
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        let setting = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
+            .and_then(|notifier| notifier.Setting())
+            .expect("Windows reports the setting");
+        match blocker_of(setting) {
+            None => {
+                assert_eq!(outcome, Ok(()));
+                assert_eq!(handed, 1);
+            }
+            Some(blocker) => {
+                assert_eq!(outcome, Err(Refusal::Off(blocker)));
+                assert_eq!(handed, 0);
             }
         }
     }

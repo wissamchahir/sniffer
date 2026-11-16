@@ -1666,32 +1666,38 @@ proptest! {
     }
 
     #[test]
-    fn splits_only_at_a_comma_before_a_rule_kind(given in any::<String>()) {
-        prop_assume!(!given.starts_with("--"));
+    fn splits_only_at_a_comma_before_a_rule_kind(
+        entries in prop::collection::vec(a_confirmation_entry(), 2..5),
+    ) {
+        let given = entries.join(",");
         let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
         let options =
             crate::command::options(&arguments, crate::wording::TYPES_COMMAND.options).expect("a confirmation");
-        let parts = confirmed(&options);
-        prop_assert_eq!(parts.join(","), given.as_str(), "{}", given);
-        for part in parts.iter().skip(1) {
-            let (kind, _) = part.split_once(':').expect("a later rule's kind");
-            prop_assert!(
-                RuleKind::named(kind).is_some_and(|named| named.name().eq_ignore_ascii_case(kind)),
-                "{}",
-                given
-            );
-        }
-        for part in &parts {
-            for (comma, _) in part.match_indices(',') {
-                let rest = part.get(comma + 1..).unwrap_or_default();
-                let is_rule = rest
-                    .split_once(':')
-                    .is_some_and(|(kind, _)| RuleKind::named(kind).is_some());
-                prop_assert!(!is_rule, "{}", given);
-            }
-        }
-        let _ = Target::from_entry(&given);
+        let expected: Vec<&str> = entries.iter().map(String::as_str).collect();
+        prop_assert_eq!(confirmed(&options), expected, "{}", given);
     }
+}
+
+fn a_confirmation_entry() -> impl Strategy<Value = String> {
+    let kind = (prop::sample::select(RuleKind::VARIANTS), any::<bool>()).prop_map(
+        |(kind, is_uppercase)| {
+            if is_uppercase {
+                kind.name().to_ascii_uppercase()
+            } else {
+                kind.name().to_owned()
+            }
+        },
+    );
+    let unknown_kind =
+        "[a-z]{1,8}".prop_filter("not a rule kind", |word| RuleKind::named(word).is_none());
+    let value = prop_oneof![
+        "[A-Za-z0-9 .]{0,8}",
+        ("[A-Za-z0-9 .]{0,8}", "[A-Za-z]{1,6}")
+            .prop_map(|(before, after)| format!("{before}, {after}")),
+        ("[A-Za-z0-9 .]{0,8}", unknown_kind, "[a-z0-9]{0,4}")
+            .prop_map(|(before, word, after)| format!("{before},{word}:{after}")),
+    ];
+    (kind, value).prop_map(|(kind, value)| format!("{kind}:{value}"))
 }
 
 #[test]

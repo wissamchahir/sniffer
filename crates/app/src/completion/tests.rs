@@ -35,22 +35,53 @@ fn the_script_holds_the_values_each_option_knows_and_marks_the_rest() {
 }
 
 #[test]
-fn every_option_that_takes_on_or_off_or_automatic_lists_it() {
+fn every_option_that_takes_on_or_off_lists_it() {
+    let mut on_or_off = Vec::new();
     for command in commands() {
         for option in command.text.options {
             if option.takes == Some("on or off") {
                 assert_eq!(option.values, ["on", "off"], "{}", option.flag);
-            }
-            if option.does.ends_with("or automatic") {
-                assert!(
-                    option.values.contains(&"automatic"),
-                    "{} {}",
-                    command.name,
-                    option.flag
-                );
+                on_or_off.push(format!("{} {}", command.name, option.flag));
             }
         }
     }
+    on_or_off.sort();
+    assert_eq!(
+        on_or_off,
+        [
+            "alerts --line-loss",
+            "alerts --listed-peer",
+            "alerts --new-device",
+            "alerts --new-peer",
+            "choose --mirror",
+        ]
+    );
+}
+
+#[test]
+fn every_option_that_ends_with_or_automatic_lists_it() {
+    let mut automatic = Vec::new();
+    for command in commands() {
+        for option in command.text.options {
+            if option.does.ends_with("or automatic") {
+                assert_eq!(option.values, ["automatic"], "{}", option.flag);
+                automatic.push(format!("{} {}", command.name, option.flag));
+            }
+        }
+    }
+    automatic.sort();
+    assert_eq!(
+        automatic,
+        [
+            "check --adapter",
+            "choose --adapter",
+            "devices --adapter",
+            "record --adapter",
+            "status --adapter",
+            "types --adapter",
+            "watch --adapter",
+        ]
+    );
 }
 
 #[test]
