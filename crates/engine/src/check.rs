@@ -1,11 +1,11 @@
 use crate::VariantArray as _;
 use crate::adapter::{self, Absence, AdapterId, CaptureAdapter, ListFailure, Origin};
-use crate::capture::CaptureFailure;
+use crate::capture::Fault;
 use crate::capturing::{Adapters, CaptureState, PauseReason, Snapshot, Source};
 use crate::devices::{Neighbour, NeighbourProblem, Neighbourhood};
 use crate::hiding::Rule;
 use crate::lists::ip_types::{Classification, IpType};
-use crate::npcap::NpcapProblem;
+use crate::npcap::Defect;
 use crate::sightings::{Sighting, Sightings};
 use crate::sniffer::Sniffer;
 use crate::watching::DeviceChoice;
@@ -56,12 +56,12 @@ pub struct Servers {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
-    Npcap(NpcapProblem),
+    Npcap(Defect),
     AdaptersUnlisted(ListFailure),
     SharingOff { has_internet: bool },
     WrongAdapter(WrongAdapter),
     AdapterWentAway(CaptureAdapter),
-    CaptureFailed(CaptureFailure),
+    CaptureFailed(Fault),
     NoConsoleSeen(NoConsole),
     UnreadTraffic(UnreadTraffic),
     DeviceFilter(DeviceFilter),

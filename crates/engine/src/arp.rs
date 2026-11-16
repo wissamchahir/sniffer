@@ -119,7 +119,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
 
     use super::{Claim, PEER_LIMIT, Warning, Watch};
-    use crate::block::AddressBlock;
+    use crate::block::Subnet;
     use crate::datagram::{Datagram, Direction, FrameReading, LinkLayer};
     use crate::special::Registry;
     use crate::test_support;
@@ -154,8 +154,8 @@ pub(crate) mod tests {
         frame
     }
 
-    fn hotspot_block() -> AddressBlock {
-        AddressBlock::new(Ipv4Addr::new(192, 168, 137, 0), 24).expect("a block")
+    fn hotspot_block() -> Subnet {
+        Subnet::new(Ipv4Addr::new(192, 168, 137, 0), 24).expect("a block")
     }
 
     fn read_claim(frame: &[u8], link: LinkLayer) -> Option<Claim> {

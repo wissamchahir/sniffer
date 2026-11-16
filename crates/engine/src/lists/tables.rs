@@ -272,7 +272,7 @@ fn whole_number(value: &Json) -> Option<u32> {
     let Json::Number(number) = value else {
         return None;
     };
-    let is_whole = number.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(number);
+    let is_whole = number.fract() == 0.0_f64 && (0.0_f64..=f64::from(u32::MAX)).contains(number);
     is_whole.then(|| format!("{number}").parse().ok()).flatten()
 }
 

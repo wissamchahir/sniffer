@@ -12,7 +12,7 @@ use crate::capturing::{
 use crate::devices::{self, Device, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, HideError, Outcome, Rule, RuleId, Target};
-use crate::line::{LineService, LineState};
+use crate::line::{Monitor, Quality};
 use crate::lists::{Lists, ListsService, Report};
 use crate::local_time::{PeerTime, ZoneClock};
 use crate::location::{Locations, Place};
@@ -62,7 +62,7 @@ pub struct Sniffer {
     storage: Handle<StorageService>,
     lookups: Handle<LookupService>,
     lists: Handle<ListsService>,
-    line: Handle<LineService>,
+    line: Handle<Monitor>,
     session: Option<Handle<SessionService>>,
     neighbours: Box<dyn Neighbours>,
     owners: Arc<dyn Owners>,
@@ -216,8 +216,8 @@ impl Sniffer {
     }
 
     #[must_use]
-    pub fn line(&self) -> LineState {
-        self.line.read(LineState::clone)
+    pub fn line(&self) -> Quality {
+        self.line.read(Quality::clone)
     }
 
     #[must_use]
@@ -314,7 +314,7 @@ impl Sniffer {
         &self.lists
     }
 
-    pub(crate) fn line_handle(&self) -> &Handle<LineService> {
+    pub(crate) fn line_handle(&self) -> &Handle<Monitor> {
         &self.line
     }
 

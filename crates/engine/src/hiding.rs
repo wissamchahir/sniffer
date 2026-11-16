@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use crate::VariantArray;
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, CompanyNetwork, IpType};
 use crate::location::{AsNumber, Country, Locations};
@@ -17,7 +17,7 @@ pub(crate) use proposal::approve;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Address(IpAddr),
-    Block(AddressBlock),
+    Block(Subnet),
     Network(AsNumber),
     Organization(String),
     Type(IpType),

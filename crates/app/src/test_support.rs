@@ -1,7 +1,7 @@
 use sniffer_engine::adapter::Adapter;
-use sniffer_engine::capture::CaptureEvent;
+use sniffer_engine::capture::Observation;
 use sniffer_engine::lock::Recovered as _;
-use sniffer_engine::lookups::ScriptedLookups;
+use sniffer_engine::lookups::ScriptedSystem;
 use sniffer_engine::network::ScriptedNetwork;
 use sniffer_engine::sniffer::Parts;
 use sniffer_engine::test_support::fixtures::{CLOUDFLARE, COUNTRIES};
@@ -100,7 +100,7 @@ pub(crate) fn engine(capture: TestCapture) -> sniffer_engine::test_support::Test
     stepped()
         .capturing(capture)
         .with_folders(Ok(Scratch::new().folders()))
-        .watching(sniffer_engine::network::UnpluggedNetwork)
+        .watching(sniffer_engine::network::Unplugged)
 }
 
 pub(crate) fn stepped() -> sniffer_engine::test_support::TestEngine {
@@ -426,16 +426,16 @@ pub(crate) fn fresh() -> Scratch {
 pub(crate) fn kept(
     root: Scratch,
     adapters: Vec<Adapter>,
-    events: Vec<CaptureEvent>,
+    events: Vec<Observation>,
 ) -> impl Fn() -> Parts + Send + 'static {
-    kept_with(root, adapters, events, ScriptedLookups::default())
+    kept_with(root, adapters, events, ScriptedSystem::default())
 }
 
 pub(crate) fn kept_with(
     root: Scratch,
     adapters: Vec<Adapter>,
-    events: Vec<CaptureEvent>,
-    lookups: ScriptedLookups,
+    events: Vec<Observation>,
+    lookups: ScriptedSystem,
 ) -> impl Fn() -> Parts + Send + 'static {
     move || {
         stepped()

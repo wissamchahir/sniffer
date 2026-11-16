@@ -17,7 +17,7 @@ pub(crate) use client::{NOT_FOUND, PLATFORM_PATIENCE, TOO_MANY_REQUESTS};
 pub use headers::{Header, Headers};
 pub use validators::{EntityTag, LastModified, RetryAfter, Validators};
 #[cfg(windows)]
-pub use windows::WinHttp;
+pub use windows::WindowsExchange;
 
 #[cfg(test)]
 mod tests;

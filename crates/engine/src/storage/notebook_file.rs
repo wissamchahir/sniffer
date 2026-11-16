@@ -173,8 +173,8 @@ impl NotebookFile {
             Some(Json::Number(number)) => *number,
             _ => return Err(ImportFailure::WrongVersion),
         };
-        let is_whole = version.fract() == 0.0;
-        if !is_whole || version < 1.0 {
+        let is_whole = version.fract() == 0.0_f64;
+        if !is_whole || version < 1.0_f64 {
             return Err(ImportFailure::WrongVersion);
         }
         if version > f64::from(VERSION) {

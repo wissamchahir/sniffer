@@ -7,7 +7,7 @@ use super::{
     Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, ListFailure,
     NetmaskProblem, Origin, Sharing, choose, chosen, find,
 };
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 #[cfg(not(windows))]
 use crate::libpcap;
 #[cfg(windows)]
@@ -20,7 +20,7 @@ fn adapter(name: &str, description: &str, address: [u8; 4], prefix_length: u8) -
         description: description.to_owned(),
         addresses: vec![InterfaceAddress {
             address,
-            network: AddressBlock::new(address, prefix_length).expect("a block"),
+            network: Subnet::new(address, prefix_length).expect("a block"),
         }],
     }
 }
@@ -70,7 +70,7 @@ fn following(origin: Origin) -> CaptureAdapter {
     CaptureAdapter {
         name: "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
         description: "An adapter that went away".to_owned(),
-        network: AddressBlock::try_from("10.0.0.0/24").expect("a block"),
+        network: Subnet::try_from("10.0.0.0/24").expect("a block"),
         origin,
     }
 }
@@ -112,7 +112,7 @@ fn reads_what_pcap_reports_as_an_adapter() {
         .expect("a loopback address");
     assert_eq!(
         loopback.network,
-        AddressBlock::try_from("127.0.0.0/8").expect("a block")
+        Subnet::try_from("127.0.0.0/8").expect("a block")
     );
 }
 
@@ -150,7 +150,7 @@ fn reads_no_network_from_a_missing_or_unreadable_netmask() {
         ethernet_adapter.addresses,
         vec![InterfaceAddress {
             address: Ipv4Addr::new(192, 168, 137, 1),
-            network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+            network: Subnet::try_from("192.168.137.0/24").expect("a block"),
         }]
     );
     let wifi_adapter = listed(
@@ -162,7 +162,7 @@ fn reads_no_network_from_a_missing_or_unreadable_netmask() {
         wifi_adapter.addresses,
         vec![InterfaceAddress {
             address: Ipv4Addr::new(192, 168, 1, 17),
-            network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
+            network: Subnet::try_from("192.168.1.0/24").expect("a block"),
         }]
     );
 }
@@ -178,7 +178,7 @@ fn keeps_a_point_to_point_netmask_on_an_adapter_that_is_not_the_consoles() {
         adapter.addresses,
         vec![InterfaceAddress {
             address: Ipv4Addr::new(10, 9, 9, 1),
-            network: AddressBlock::try_from("10.9.9.1/32").expect("a block"),
+            network: Subnet::try_from("10.9.9.1/32").expect("a block"),
         }]
     );
 }
@@ -320,7 +320,7 @@ fn captures_on_a_named_adapter_whatever_its_address_or_kind() {
     assert_eq!(named.origin, Origin::Chosen);
     assert_eq!(
         named.network,
-        AddressBlock::try_from("169.254.105.0/24").expect("a block")
+        Subnet::try_from("169.254.105.0/24").expect("a block")
     );
     assert_eq!(named.id(), idle_hotspot);
     assert_eq!(
@@ -350,7 +350,7 @@ fn finds_a_hotspot_that_comes_back_on_another_adapter() {
         .expect("the second Wi-Fi Direct adapter");
     first.addresses = vec![InterfaceAddress {
         address: Ipv4Addr::new(192, 168, 137, 1),
-        network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+        network: Subnet::try_from("192.168.137.0/24").expect("a block"),
     }];
     assert_eq!(
         find(
@@ -371,7 +371,7 @@ fn captures_this_computer_when_sharing_is_off() {
         Some(CaptureAdapter {
             name: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
             description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-            network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
+            network: Subnet::try_from("192.168.1.0/24").expect("a block"),
             origin: Origin::ThisComputer,
         })
     );
@@ -398,7 +398,7 @@ fn prefers_the_hotspot_once_it_has_an_address() {
     );
     assert_eq!(
         chosen.network,
-        AddressBlock::try_from("192.168.137.0/24").expect("a block")
+        Subnet::try_from("192.168.137.0/24").expect("a block")
     );
 }
 
@@ -437,6 +437,6 @@ fn lists_the_loopback_adapter_npcap_reports_with_its_network_with_npcap() {
         .expect("a loopback address");
     assert_eq!(
         loopback.network,
-        AddressBlock::try_from("127.0.0.0/8").expect("a block")
+        Subnet::try_from("127.0.0.0/8").expect("a block")
     );
 }

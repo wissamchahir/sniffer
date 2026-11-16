@@ -106,13 +106,13 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 `Sniffer` in `crates/engine/src/sniffer.rs` holds every service's handle and hands none out: a front end reads through methods that answer what it shows, such as `Sniffer::capture`, `Sniffer::lists` and `Sniffer::sightings`, and acts through intents, such as `Sniffer::ready`, `Sniffer::choose` and `Sniffer::pause`, never through a closure over a service's state.
 `Sniffer::assemble`, in `crates/engine/src/sniffer/assemble.rs`, starts the services from a `Parts` in one order and subscribes each to the capture's feeds, and `crates/engine/src/sniffer/waiting.rs` waits for a service's answer, up to a deadline on the engine's clock when it has one, for `Sniffer::pause`, `Sniffer::resume` and `Sniffer::ready`.
 Only the engine's own joins reach the handles: `sightings.rs` reads each service once for a row, `Sniffer::record` hands the recorder the capture's handle, and a service's own tests may reach that service's handle.
-A command that needs one part of the engine opens that part alone, as `StorageOnly` opens the notebook and `ping::PingOnly` sends echoes, so it starts no capture, lookups or list download.
+A command that needs one part of the engine opens that part alone, as `StorageOnly` opens the notebook and `ping::Prober` sends echoes, so it starts no capture, lookups or list download.
 The engine's tests need a few states no intent reaches, and `Sniffer` keeps them in test-only methods: `stop_capture`, `has_flushed_capture` and `queues`, each service's backlog and the letters it left behind.
 
 ### Watching for changes
 
 The engine, not the program, decides when the watch screen changed, so the console and a window front end ask the same question the same way.
-`watch::Watcher::look` in `crates/engine/src/watch.rs` reads one `WatchView` and stamps it with a `Revision`, which moves exactly when what the view shows changes, by comparing a private copy of only the shown values with the last look's.
+`watch::Watcher::look` in `crates/engine/src/watch.rs` reads one `View` and stamps it with a `Revision`, which moves exactly when what the view shows changes, by comparing a private copy of only the shown values with the last look's.
 The program renders a view only when its revision moved, so a frame is rendered once, and pausing, resuming and notes are the intents `Sniffer::pause`, `Sniffer::resume` and `Recording::note`.
 Whether a capture has ended for good is the engine's rule too, `Snapshot::has_ended`, so the program holds no copy of the capture's states.
 

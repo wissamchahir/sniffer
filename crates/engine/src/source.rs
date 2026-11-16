@@ -8,12 +8,12 @@ use crate::lists::catalogue::CatalogueEntry;
 const BUILD_AT: &str = env!("SNIFFER_BUILD_AT");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ListSource {
+pub struct Provider {
     key: StaticText<'static>,
     owner: StaticText<'static>,
 }
 
-impl ListSource {
+impl Provider {
     pub(crate) fn of(entry: &'static CatalogueEntry) -> Self {
         Self {
             key: entry.key,
@@ -36,7 +36,7 @@ impl ListSource {
     }
 }
 
-impl fmt::Display for ListSource {
+impl fmt::Display for Provider {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{} {}", self.owner, self.key)
     }
@@ -44,7 +44,7 @@ impl fmt::Display for ListSource {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Origin {
-    List(ListSource),
+    List(Provider),
     Rdap,
     ReverseDns,
 }
@@ -68,12 +68,12 @@ pub struct Source {
 impl Source {
     pub(crate) fn list(entry: &'static CatalogueEntry, as_of: SystemTime) -> Self {
         Self {
-            origin: Origin::List(ListSource::of(entry)),
+            origin: Origin::List(Provider::of(entry)),
             as_of,
         }
     }
 
-    pub(crate) fn built_in(list: ListSource, as_of: SystemTime) -> Self {
+    pub(crate) fn built_in(list: Provider, as_of: SystemTime) -> Self {
         Self {
             origin: Origin::List(list),
             as_of,
@@ -124,12 +124,12 @@ pub fn built_at() -> SystemTime {
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use super::{BUILD_AT, ListSource, Origin, Source, Sourced, built_at};
+    use super::{BUILD_AT, Origin, Provider, Source, Sourced, built_at};
     use crate::test_support::catalogue_entry;
 
     #[test]
     fn names_a_list_from_the_catalogue_entry_it_was_built_from() {
-        let list = ListSource::of(catalogue_entry("user-country"));
+        let list = Provider::of(catalogue_entry("user-country"));
         assert_eq!(list.key(), "user-country");
         assert_eq!(list.owner(), "ip-location-db");
         assert_eq!(list.to_string(), "ip-location-db user-country");

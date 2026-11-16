@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use super::catalogue::{CatalogueEntry, Every, ListSource};
+use super::catalogue::{CatalogueEntry, Every, Provider};
 use super::failure::Failure;
 use super::month::{DAY_NAME_DIGITS, Month, date_name};
 use crate::cache::FileName;
@@ -100,13 +100,13 @@ fn is_day(text: &str) -> bool {
 
 pub(crate) fn file_name(entry: &CatalogueEntry, stamp: Option<&Stamp>) -> Option<FileName> {
     let name = match (&entry.source, stamp) {
-        (ListSource::Checksummed { .. }, Some(Stamp::Day(day))) => {
+        (Provider::Checksummed { .. }, Some(Stamp::Day(day))) => {
             format!("{}-{day}{DATABASE}", entry.key)
         }
-        (ListSource::Monthly { .. }, Some(Stamp::Month(month))) => {
+        (Provider::Monthly { .. }, Some(Stamp::Month(month))) => {
             format!("{}-{}{DATABASE}", entry.key, month.name())
         }
-        (ListSource::Checksummed { .. } | ListSource::Monthly { .. }, _) => return None,
+        (Provider::Checksummed { .. } | Provider::Monthly { .. }, _) => return None,
         _ => entry.key.to_owned(),
     };
     FileName::new(&name)

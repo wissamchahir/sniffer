@@ -7,21 +7,21 @@ use crate::test_support::fixed;
 use proptest::prelude::*;
 
 use sniffer_engine::VariantArray as _;
-use sniffer_engine::block::AddressBlock;
+use sniffer_engine::block::Subnet;
 use sniffer_engine::hiding::{Protocol, RuleKind, Target};
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::KnownDigests;
 use sniffer_engine::lists::ip_types::IpType;
 use sniffer_engine::local_time::ScriptedZoneClock;
 use sniffer_engine::location::{AsNumber, Country};
-use sniffer_engine::lookups::ScriptedLookups;
+use sniffer_engine::lookups::ScriptedSystem;
 use sniffer_engine::message::Message;
 use sniffer_engine::network::{Hold, NO_SERVER, ScriptedNetwork};
 use sniffer_engine::service::Cause;
 use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer, Why};
 use sniffer_engine::storage::refuse_rule;
 
-use sniffer_engine::capture::CaptureEvent;
+use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::Datagram;
 
 use super::hiding::{confirmed, parsed_target};
@@ -118,8 +118,8 @@ fn types_waits_for_the_lists_before_it_starts_capturing() {
     );
 }
 
-fn peer_datagram() -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn peer_datagram() -> Observation {
+    Observation::Datagram(Datagram {
         ports: sniffer_engine::datagram::Ports {
             local: 6672,
             remote: 6672,
@@ -426,7 +426,7 @@ fn types_a_mobile_address_from_the_lookups_it_asks() {
             root,
             Vec::new(),
             Vec::new(),
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(IpAddr::V4(MOBILE_ADDRESS), &[MOBILE_NAME])
                 .addressing(MOBILE_NAME, &[IpAddr::V4(MOBILE_ADDRESS)]),
         ),
@@ -454,7 +454,7 @@ fn shows_each_peers_city_and_each_local_devices_maker() {
         0
     );
     let from = |local: [u8; 4], hardware: [u8; 6], remote: [u8; 4]| {
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             ports: sniffer_engine::datagram::Ports {
                 local: 6672,
                 remote: 6672,
@@ -510,7 +510,7 @@ fn types_every_peer_of_a_capture() {
         .code,
         0
     );
-    let peer = CaptureEvent::Datagram(Datagram {
+    let peer = Observation::Datagram(Datagram {
         time: now(),
         ..Datagram::sample(Ipv4Addr::new(173, 245, 48, 1).into())
     });
@@ -611,8 +611,8 @@ fn says_when_the_capture_stops_after_it_starts() {
     );
 }
 
-fn datagram(remote: [u8; 4]) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn datagram(remote: [u8; 4]) -> Observation {
+    Observation::Datagram(Datagram {
         time: now(),
         ..Datagram::sample(Ipv4Addr::from(remote).into())
     })
@@ -1651,7 +1651,7 @@ fn a_target() -> impl Strategy<Value = Target> {
     prop_oneof![
         any::<u32>().prop_map(|bits| Target::Address(Ipv4Addr::from_bits(bits).into())),
         (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| Target::Block(
-            AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
+            Subnet::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
         )),
         any::<u32>().prop_map(|number| Target::Network(AsNumber(number))),
         "[a-z][a-z ]{0,10}[a-z]".prop_map(Target::Organization),

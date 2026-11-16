@@ -177,7 +177,7 @@ mod tests {
                 Some(&raw mut size),
             )
         };
-        assert_eq!(status.0, 0);
+        assert_eq!(status.0, 0_i32);
         let units = usize::try_from(size).expect("a size") / size_of::<u16>();
         let name = String::from_utf16_lossy(buffer.get(..units.saturating_sub(1)).expect("a name"));
         assert_eq!(name, APP_NAME);

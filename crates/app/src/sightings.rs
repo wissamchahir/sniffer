@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use sniffer_engine::capturing::Snapshot;
 use sniffer_engine::hiding::Rule;
-use sniffer_engine::line::LineState;
+use sniffer_engine::line::Quality;
 use sniffer_engine::local_time::PeerTime;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::processes::ProcessName;
@@ -29,7 +29,7 @@ pub(crate) fn render(
     sightings: &Sightings,
     now: SystemTime,
     layout: SightingsLayout,
-    line: Option<&LineState>,
+    line: Option<&Quality>,
     watching: Option<&str>,
 ) -> String {
     let mut lines = display::capture_lines(capture, sightings.rows.len());

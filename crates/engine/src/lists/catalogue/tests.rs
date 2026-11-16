@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 
-use super::{CATALOGUE, GLUETUN, ListKind, ListSource, MONTHLY};
+use super::{CATALOGUE, GLUETUN, ListKind, MONTHLY, Provider};
 use crate::cache::FileName;
 use crate::http::HttpsAddress;
 use crate::lists::formats::addresses;
@@ -294,12 +294,12 @@ fn names_every_list_by_a_file_name_and_fetches_it_over_https() {
         FileName::new(entry.key).expect("the list's key is a file name");
         assert!(keys.insert(entry.key), "{} twice", entry.key);
         let addresses = match &entry.source {
-            ListSource::Feed(download) => vec![download.address.to_owned()],
-            ListSource::Page { page, .. } => vec![page.address.to_owned()],
-            ListSource::Checksummed { file, checksum } => {
+            Provider::Feed(download) => vec![download.address.to_owned()],
+            Provider::Page { page, .. } => vec![page.address.to_owned()],
+            Provider::Checksummed { file, checksum } => {
                 vec![file.address.to_owned(), checksum.address.to_owned()]
             }
-            ListSource::Monthly { prefix, suffix, .. } => {
+            Provider::Monthly { prefix, suffix, .. } => {
                 vec![format!("{prefix}2026-11{suffix}")]
             }
         };
@@ -382,7 +382,7 @@ fn credits_gluetun_and_asks_each_month_for_every_list_from_its_repository() {
     for entry in CATALOGUE {
         let is_from_gluetun = matches!(
             entry.source,
-            ListSource::Feed(remote)
+            Provider::Feed(remote)
                 if remote.address.starts_with("https://raw.githubusercontent.com/qdm12/gluetun-servers/")
         );
         assert_eq!(
@@ -493,8 +493,8 @@ fn measurements_names_the_unpacked_city_list() {
         .iter()
         .find(|entry| entry.key == "dbip-city-lite")
         .and_then(|entry| match &entry.source {
-            ListSource::Monthly { unpacked, .. } => Some(unpacked.value()),
-            ListSource::Feed(_) | ListSource::Page { .. } | ListSource::Checksummed { .. } => None,
+            Provider::Monthly { unpacked, .. } => Some(unpacked.value()),
+            Provider::Feed(_) | Provider::Page { .. } | Provider::Checksummed { .. } => None,
         })
         .expect("the city list is a monthly download");
     assert_eq!(
@@ -529,17 +529,17 @@ fn ip_data_names_every_list_a_capture_holds_back() {
 fn measurements_names_the_size_of_each_downloaded_list() {
     for entry in CATALOGUE {
         let sizes = match &entry.source {
-            ListSource::Feed(download) => {
+            Provider::Feed(download) => {
                 vec![(entry.key.to_owned(), download.expected.measured)]
             }
-            ListSource::Page { page, file, .. } => vec![
+            Provider::Page { page, file, .. } => vec![
                 (format!("{} page", entry.key), page.expected.measured),
                 (format!("{} file", entry.key), file.measured),
             ],
-            ListSource::Monthly { packed, .. } => {
+            Provider::Monthly { packed, .. } => {
                 vec![(entry.key.to_owned(), packed.measured)]
             }
-            ListSource::Checksummed { .. } => vec![],
+            Provider::Checksummed { .. } => vec![],
         };
         for (title, measured) in sizes {
             assert_eq!(
@@ -554,7 +554,7 @@ fn measurements_names_the_size_of_each_downloaded_list() {
 #[test]
 fn measurements_names_the_file_and_checksum_of_each_checksummed_list() {
     for entry in CATALOGUE {
-        let ListSource::Checksummed { file, checksum } = &entry.source else {
+        let Provider::Checksummed { file, checksum } = &entry.source else {
             continue;
         };
         assert_eq!(

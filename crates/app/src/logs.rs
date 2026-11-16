@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use sniffer_engine::log::LogOnly;
+use sniffer_engine::log::Reader;
 use sniffer_engine::sniffer::Parts;
 
 use crate::command::{
@@ -23,7 +23,7 @@ fn logs(
     let (format, arguments) = chosen_format(arguments)?;
     let is_following = options(&arguments, wording::LOGS_COMMAND.options)?.is_given(FOLLOW_FLAG);
     let Parts { folders, clock, .. } = (host.parts)();
-    let log = LogOnly::open(folders, clock);
+    let log = Reader::open(folders, clock);
     if !is_following {
         let held = log
             .read()
@@ -67,7 +67,7 @@ mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use sniffer_engine::capture::CaptureEvent;
+    use sniffer_engine::capture::Observation;
     use sniffer_engine::datagram::Datagram;
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::log::{LOG_CEILING, LOG_FILE};
@@ -84,7 +84,7 @@ mod tests {
 
     fn parts_of(
         scratch: &Scratch,
-        events: Vec<CaptureEvent>,
+        events: Vec<Observation>,
     ) -> impl Fn() -> Parts + Send + 'static {
         let folders = scratch.folders();
         move || {
@@ -99,7 +99,7 @@ mod tests {
         }
     }
 
-    fn run(scratch: &Scratch, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
+    fn run(scratch: &Scratch, arguments: &[&str], events: Vec<Observation>) -> Outcome {
         run_creating(arguments, parts_of(scratch, events), "", recording::create)
     }
 
@@ -113,7 +113,7 @@ mod tests {
     fn logs_a_captures_start_and_stop_without_an_address_and_keeps_under_its_ceiling() {
         let scratch = Scratch::new();
         let peer = CLASSED_PEERS[4];
-        let heard = vec![CaptureEvent::Datagram(Datagram::sample(peer.into()))];
+        let heard = vec![Observation::Datagram(Datagram::sample(peer.into()))];
         let watched = run(&scratch, &["watch", "--for", "1"], heard.clone());
         assert_eq!(watched.code, 0, "{}", watched.errors);
         assert!(

@@ -31,7 +31,7 @@ use super::super::{
     Accept, Ceiling, Conditional, Exchange as _, FetchError, Fetched, Header, Http, HttpsAddress,
     Outgoing, Request, Validators,
 };
-use super::{Body, WinHttp, milliseconds, text, wide};
+use super::{Body, WindowsExchange, milliseconds, text, wide};
 use crate::test_support;
 
 const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
@@ -114,7 +114,10 @@ fn queried(handle: HINTERNET, option: i32) -> u32 {
     value
 }
 
-fn request_headers_size_and_cookie(http: &WinHttp, page: &HttpsAddress) -> (u64, Option<String>) {
+fn request_headers_size_and_cookie(
+    http: &WindowsExchange,
+    page: &HttpsAddress,
+) -> (u64, Option<String>) {
     let exchanged = http
         .send(&Outgoing {
             address: page,
@@ -204,10 +207,10 @@ fn reports_a_missing_header_as_an_error() {
 
 #[test]
 fn times_each_http_stage_within_the_request_budget_over_the_internet() {
-    assert_eq!(milliseconds(Duration::from_millis(250)), 250);
-    assert_eq!(milliseconds(Duration::from_hours(1)), 30_000);
-    assert_eq!(milliseconds(Duration::ZERO), 1);
-    let http = WinHttp::open().expect("WinHTTP opens");
+    assert_eq!(milliseconds(Duration::from_millis(250)), 250_i32);
+    assert_eq!(milliseconds(Duration::from_hours(1)), 30_000_i32);
+    assert_eq!(milliseconds(Duration::ZERO), 1_i32);
+    let http = WindowsExchange::open().expect("WinHTTP opens");
     let exchanged = http
         .send(&Outgoing {
             address: &address(BOOTSTRAP),
@@ -223,7 +226,7 @@ fn times_each_http_stage_within_the_request_budget_over_the_internet() {
 
 #[test]
 fn bounds_the_wait_for_headers_and_reads_the_redirect_limit_over_the_internet() {
-    let http = WinHttp::open().expect("WinHTTP opens");
+    let http = WindowsExchange::open().expect("WinHTTP opens");
     http.send(&Outgoing {
         address: &address(BOOTSTRAP),
         headers: vec![],
@@ -248,7 +251,7 @@ fn bounds_the_wait_for_headers_and_reads_the_redirect_limit_over_the_internet() 
 
 #[test]
 fn settles_a_registration_after_two_redirects_over_the_internet() {
-    let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
+    let mut http = Http::new(Box::new(WindowsExchange::open().expect("WinHTTP opens")));
     let mut registration = Vec::new();
     let (fetched, final_host) = http.fetch_and_host(
         &Request {
@@ -275,8 +278,8 @@ fn settles_a_registration_after_two_redirects_over_the_internet() {
 
 #[test]
 fn refuses_to_follow_a_redirect_away_from_https() {
-    let http = WinHttp::open().expect("WinHTTP opens");
-    let mut policy = 0;
+    let http = WindowsExchange::open().expect("WinHTTP opens");
+    let mut policy = 0_i32;
     let mut length = u32::try_from(size_of::<u32>()).expect("a small size");
     unsafe {
         WinHttpQueryOption(
@@ -296,7 +299,7 @@ fn refuses_to_follow_a_redirect_away_from_https() {
 
 #[test]
 fn answers_unchanged_when_the_rdap_bootstrap_has_not_changed_over_the_internet() {
-    let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
+    let mut http = Http::new(Box::new(WindowsExchange::open().expect("WinHTTP opens")));
     let mut list = Vec::new();
     let Ok(Fetched::Changed { validators }) = fetch(
         &mut http,
@@ -338,7 +341,7 @@ fn answers_unchanged_when_the_rdap_bootstrap_has_not_changed_over_the_internet()
 
 #[test]
 fn stops_a_real_download_at_its_ceiling_over_the_internet() {
-    let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
+    let mut http = Http::new(Box::new(WindowsExchange::open().expect("WinHTTP opens")));
     let mut list = Vec::new();
     assert_eq!(
         fetch(
@@ -360,7 +363,7 @@ fn stops_a_real_download_at_its_ceiling_over_the_internet() {
 
 #[test]
 fn sends_the_query_of_an_address_over_the_internet() {
-    let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
+    let mut http = Http::new(Box::new(WindowsExchange::open().expect("WinHTTP opens")));
     let mut relays = Vec::new();
     let fetched = http.fetch(
         &Request {
@@ -382,7 +385,7 @@ fn sends_the_query_of_an_address_over_the_internet() {
 
 #[test]
 fn downloads_compressed_and_hands_back_decoded_bytes_over_the_internet() {
-    let http = WinHttp::open().expect("WinHTTP opens");
+    let http = WindowsExchange::open().expect("WinHTTP opens");
     let mut body = Body(
         http.send(&Outgoing {
             address: &address(BOOTSTRAP),
@@ -411,7 +414,7 @@ fn downloads_compressed_and_hands_back_decoded_bytes_over_the_internet() {
 
 #[test]
 fn names_sniffer_and_its_version_as_the_user_agent_over_the_internet() {
-    let http = WinHttp::open().expect("WinHTTP opens");
+    let http = WindowsExchange::open().expect("WinHTTP opens");
     let exchanged = http
         .send(&Outgoing {
             address: &address(BOOTSTRAP),
@@ -429,7 +432,7 @@ fn names_sniffer_and_its_version_as_the_user_agent_over_the_internet() {
 
 #[test]
 fn asks_for_rdap_json_when_told_to_over_the_internet() {
-    let http = WinHttp::open().expect("WinHTTP opens");
+    let http = WindowsExchange::open().expect("WinHTTP opens");
     let exchanged = http
         .send(&Outgoing {
             address: &address(BOOTSTRAP),
@@ -447,7 +450,7 @@ fn asks_for_rdap_json_when_told_to_over_the_internet() {
 
 #[test]
 fn follows_a_page_to_its_final_https_address_over_the_internet() {
-    let mut http = WinHttp::open().expect("WinHTTP opens");
+    let mut http = WindowsExchange::open().expect("WinHTTP opens");
     let incoming = http
         .exchange(&Outgoing {
             address: &address(REDIRECTING_PAGE),
@@ -461,7 +464,7 @@ fn follows_a_page_to_its_final_https_address_over_the_internet() {
 
 #[test]
 fn downloads_from_a_server_that_asks_for_a_certificate_it_does_not_need_over_the_internet() {
-    let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
+    let mut http = Http::new(Box::new(WindowsExchange::open().expect("WinHTTP opens")));
     let mut relays = Vec::new();
     let fetched = http.fetch(
         &Request {
@@ -483,7 +486,7 @@ fn downloads_from_a_server_that_asks_for_a_certificate_it_does_not_need_over_the
 
 #[test]
 fn reads_the_content_length_of_a_download_it_does_not_decode_over_the_internet() {
-    let mut http = WinHttp::open().expect("WinHTTP opens");
+    let mut http = WindowsExchange::open().expect("WinHTTP opens");
     let mut incoming = http
         .exchange(&Outgoing {
             address: &address(BYTES),
@@ -506,8 +509,8 @@ fn reads_the_content_length_of_a_download_it_does_not_decode_over_the_internet()
 fn sends_no_cookie_a_server_set_over_the_internet() {
     let page = address(GITHUB_PAGE);
     let (without_cookies, _) =
-        request_headers_size_and_cookie(&WinHttp::open().expect("WinHTTP opens"), &page);
-    let http = WinHttp::open().expect("WinHTTP opens");
+        request_headers_size_and_cookie(&WindowsExchange::open().expect("WinHTTP opens"), &page);
+    let http = WindowsExchange::open().expect("WinHTTP opens");
     let (_, cookie) = request_headers_size_and_cookie(&http, &page);
     cookie.as_ref().expect(
         "GitHub stopped sending a cookie, so this test no longer proves Sniffer sends none back",
@@ -521,11 +524,11 @@ fn sends_no_cookie_a_server_set_over_the_internet() {
 
 #[test]
 fn keeps_the_windows_logon_off_each_request() {
-    let http = WinHttp::open().expect("WinHTTP opens");
+    let http = WindowsExchange::open().expect("WinHTTP opens");
     let page = address(BOOTSTRAP);
     let connection = http.session.connect(&page).expect("WinHTTP connects");
     let request = connection.get(&page).expect("WinHTTP opens a request");
-    let mut policy = 0;
+    let mut policy = 0_i32;
     let mut length = u32::try_from(size_of::<u32>()).expect("a small size");
     unsafe {
         WinHttpQueryOption(
@@ -572,7 +575,7 @@ fn refuses_an_ntlm_challenge_without_the_windows_logon() {
     let machine = env::var("COMPUTERNAME")
         .expect("Windows names the PC")
         .to_ascii_lowercase();
-    let http = WinHttp {
+    let http = WindowsExchange {
         session: super::HttpSession::open_with(WINHTTP_ACCESS_TYPE_NO_PROXY)
             .expect("WinHTTP opens"),
     };
@@ -632,7 +635,7 @@ fn closes_every_handle_it_opens_over_the_internet() {
             .copied()
             .collect::<BTreeSet<_>>()
     };
-    let http = WinHttp::open().expect("WinHTTP opens");
+    let http = WindowsExchange::open().expect("WinHTTP opens");
     let mut context = (&raw const CLOSED).addr().to_ne_bytes();
     unsafe {
         WinHttpSetOption(

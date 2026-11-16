@@ -20,18 +20,18 @@ mod tests {
 
     #[test]
     fn takes_a_lock_that_no_one_poisoned() {
-        let lock = Mutex::new(4);
-        *lock.lock().recovered() += 1;
-        assert_eq!(*lock.lock().recovered(), 5);
+        let lock = Mutex::new(4_i32);
+        *lock.lock().recovered() += 1_i32;
+        assert_eq!(*lock.lock().recovered(), 5_i32);
     }
 
     #[test]
     fn takes_a_lock_whose_holder_panicked() {
-        let lock = Mutex::new(4);
+        let lock = Mutex::new(4_i32);
         let panic = thread::scope(|scope| {
             let holder = scope.spawn(|| {
                 let mut guard = lock.lock().recovered();
-                *guard += 1;
+                *guard += 1_i32;
                 panic!("the holder panicked");
             });
             holder.join().expect_err("the holder panicked")
@@ -44,7 +44,7 @@ mod tests {
         assert!(lock.is_poisoned(), "the lock is poisoned");
         assert_eq!(
             *lock.lock().recovered(),
-            5,
+            5_i32,
             "the guard keeps what the holder wrote"
         );
     }

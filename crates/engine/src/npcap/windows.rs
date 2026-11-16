@@ -12,7 +12,7 @@ use sniffer_bindings::{
 };
 use sniffer_bindings::{HSTRING, PCWSTR, s, w};
 
-use super::{Npcap, NpcapInstall, NpcapProblem};
+use super::{Defect, Npcap, NpcapInstall};
 use crate::folders::known_folder;
 use crate::sizes::bytes_of;
 
@@ -40,7 +40,7 @@ impl NpcapLibrary {
     }
 }
 
-pub fn detect() -> Result<NpcapLibrary, NpcapProblem> {
+pub fn detect() -> Result<NpcapLibrary, Defect> {
     let library = Library::load();
     let install = NpcapInstall {
         is_service_registered: has_registry_key(NPCAP_SERVICE),
@@ -48,7 +48,7 @@ pub fn detect() -> Result<NpcapLibrary, NpcapProblem> {
         library_version: library.as_ref().and_then(Library::version),
     };
     let npcap = install.check()?;
-    let library = library.ok_or(NpcapProblem::Broken)?;
+    let library = library.ok_or(Defect::Broken)?;
     let module = library.0;
     library.keep_loaded();
     Ok(NpcapLibrary { module, npcap })

@@ -55,7 +55,7 @@ pub(crate) fn reads_list(download: &[u8]) -> usize {
 }
 
 #[cfg(windows)]
-pub use windows::WindowsLists;
+pub use windows::WindowsHasher;
 
 pub use self::failure::{Failure, FailureKind, SavedFailure};
 pub use self::formats::ParseError;
@@ -69,6 +69,6 @@ pub use self::schedule::{Command, Event, ListsService, Sources, Trial, TrialAnsw
 pub(crate) use self::state::Shelved;
 pub use self::state::{Age, ListStatus, Lists, ListsProblem, Report, credits};
 
-pub trait ListsSystem: Send + Sync + 'static {
+pub trait Hasher: Send + Sync + 'static {
     fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]>;
 }

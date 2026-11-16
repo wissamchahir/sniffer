@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use crate::VariantArray;
 use crate::adapter::Origin;
 use crate::devices::{Neighbour, Neighbourhood};
-use crate::line::LineState;
+use crate::line::Quality;
 use crate::lock::Recovered as _;
 use crate::sightings::{Sighting, Sightings};
 use crate::sniffer::Sniffer;
@@ -162,7 +162,7 @@ impl Tracker {
             .collect()
     }
 
-    fn line_losses(&mut self, line: &LineState) -> Vec<SystemTime> {
+    fn line_losses(&mut self, line: &Quality) -> Vec<SystemTime> {
         let fresh = usize::try_from(line.sent.saturating_sub(self.echoes)).unwrap_or(usize::MAX);
         self.echoes = line.sent;
         let skipped = line.log.len().saturating_sub(fresh);

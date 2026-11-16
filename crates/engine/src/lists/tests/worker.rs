@@ -68,7 +68,7 @@ fn says_when_sniffers_own_http_stack_will_not_open() {
 #[test]
 fn says_when_a_download_thread_will_not_start() {
     let computer = Computer::new();
-    let refresher = Refresher::start(&computer, unsubscribed(), Some(1 << 50));
+    let refresher = Refresher::start(&computer, unsubscribed(), Some(1 << 50_i32));
     assert!(settle(&refresher.changes, &refresher.handle, |lists| {
         lists.is_idle()
             && lists
@@ -370,7 +370,7 @@ fn tries_a_list_from_another_address_without_keeping_it() {
         ))))
     );
     assert_eq!(unreachable.handle.stop(), Ok(()));
-    let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50));
+    let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50_i32));
     assert!(settle(
         &stackless.changes,
         &stackless.handle,

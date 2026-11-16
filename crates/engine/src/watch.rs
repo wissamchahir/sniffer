@@ -9,11 +9,11 @@ use crate::arp;
 use crate::capture::Statistics;
 use crate::capturing::{CaptureState, Snapshot, Source};
 use crate::hiding::{RuleId, Target};
-use crate::line::{self, LineState};
+use crate::line::{self, Quality};
 use crate::lists::ip_types::Classification;
 use crate::location::{Country, NetworkName, Place};
 use crate::lookups::ResolvedHostname;
-use crate::npcap::{Npcap, NpcapProblem};
+use crate::npcap::{Defect, Npcap};
 use crate::peers::Traffic;
 use crate::processes::ProcessName;
 use crate::rates::{Factors, Rate};
@@ -36,12 +36,12 @@ impl Revision {
 }
 
 #[derive(Clone)]
-pub struct WatchView {
+pub struct View {
     pub revision: Revision,
     pub now: SystemTime,
     pub capture: Snapshot,
     pub sightings: Sightings,
-    pub line: Option<LineState>,
+    pub line: Option<Quality>,
     pub maker: Option<String>,
     pub recording: Option<RecordingProgress>,
     pub arp_warnings: Vec<arp::Warning>,
@@ -76,7 +76,7 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    pub fn look(&mut self, sniffer: &Sniffer, recording: Option<&Recording>) -> WatchView {
+    pub fn look(&mut self, sniffer: &Sniffer, recording: Option<&Recording>) -> View {
         let capture = sniffer.capture();
         let mut sightings = sniffer.sightings();
         self.remember_seen(&mut sightings, |address| sniffer.sessions_before(address));
@@ -96,7 +96,7 @@ impl Watcher {
         self.alerts_told = self
             .alerts_told
             .saturating_add(u64::try_from(alerts.len()).unwrap_or(u64::MAX));
-        self.revise(WatchView {
+        self.revise(View {
             revision: self.revision,
             now: sniffer.now().wall,
             capture,
@@ -129,7 +129,7 @@ impl Watcher {
         }
     }
 
-    fn revise(&mut self, mut view: WatchView) -> WatchView {
+    fn revise(&mut self, mut view: View) -> View {
         let shown = Shown::of(&view, self.told.len(), self.alerts_told);
         if self.shown.as_ref() != Some(&shown) {
             self.revision = Revision(self.revision.0.wrapping_add(1));
@@ -158,7 +158,7 @@ struct Watched {
 
 #[derive(PartialEq)]
 enum ShownCapture {
-    Checking(Option<Result<Npcap, NpcapProblem>>),
+    Checking(Option<Result<Npcap, Defect>>),
     Ready(Box<Snapshot>, Table),
 }
 
@@ -237,7 +237,7 @@ struct ShownRecording {
 }
 
 impl Shown {
-    fn of(view: &WatchView, arp_told: usize, alerts_told: u64) -> Self {
+    fn of(view: &View, arp_told: usize, alerts_told: u64) -> Self {
         let capture = &view.capture;
         let watched = match capture.device_choice {
             DeviceChoice::Device(hardware) => Some(Watched {
@@ -298,7 +298,7 @@ fn shown_capture(capture: &Snapshot) -> Snapshot {
 }
 
 impl Table {
-    fn of(view: &WatchView) -> Self {
+    fn of(view: &View) -> Self {
         let sightings = &view.sightings;
         Self {
             line: view.line.as_ref().map(ShownLine::of),
@@ -319,7 +319,7 @@ impl Table {
 }
 
 impl ShownLine {
-    fn of(line: &LineState) -> Self {
+    fn of(line: &Quality) -> Self {
         match line.delay {
             None => Self::Unanswered {
                 target: line.target,
@@ -337,7 +337,7 @@ impl ShownLine {
 }
 
 impl Row {
-    fn of(sighting: &Sighting, view: &WatchView) -> Self {
+    fn of(sighting: &Sighting, view: &View) -> Self {
         let Sighting {
             address,
             traffic,

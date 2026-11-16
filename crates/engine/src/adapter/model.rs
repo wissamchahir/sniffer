@@ -2,7 +2,7 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::origin::{Origin, Sharing};
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::capture::NpcapError;
 #[cfg(any(windows, test))]
 use crate::libpcap;
@@ -49,7 +49,7 @@ fn shown_name(name: &str, description: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InterfaceAddress {
     pub address: Ipv4Addr,
-    pub network: AddressBlock,
+    pub network: Subnet,
 }
 
 impl fmt::Display for InterfaceAddress {
@@ -133,12 +133,12 @@ pub(super) struct ReportedAddress {
 }
 
 #[cfg(any(windows, test))]
-fn network(reported: ReportedAddress) -> Option<AddressBlock> {
+fn network(reported: ReportedAddress) -> Option<Subnet> {
     let netmask = ipv4(reported.netmask?)?;
     if netmask.is_unspecified() {
         return None;
     }
-    AddressBlock::from_netmask(reported.address, netmask)
+    Subnet::from_netmask(reported.address, netmask)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +173,7 @@ fn console_netmask_problem(
             let is_unreadable = ipv4(netmask).is_none_or(|netmask| {
                 netmask.is_unspecified()
                     || netmask == Ipv4Addr::BROADCAST
-                    || AddressBlock::from_netmask(host, netmask).is_none()
+                    || Subnet::from_netmask(host, netmask).is_none()
             });
             is_unreadable.then_some(NetmaskProblem::Unreadable(netmask))
         }
@@ -239,7 +239,7 @@ impl TryFrom<libpcap::Device> for Adapter {
 pub struct CaptureAdapter {
     pub name: String,
     pub description: String,
-    pub network: AddressBlock,
+    pub network: Subnet,
     pub origin: Origin,
 }
 
@@ -279,7 +279,7 @@ mod tests {
 
     use super::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::adapter::Origin;
-    use crate::block::AddressBlock;
+    use crate::block::Subnet;
 
     const ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
 
@@ -300,7 +300,7 @@ mod tests {
             "Wi-Fi",
             vec![InterfaceAddress {
                 address: ADDRESS,
-                network: AddressBlock::new(ADDRESS, 8).expect("a /8 block"),
+                network: Subnet::new(ADDRESS, 8).expect("a /8 block"),
             }],
         );
         assert_eq!(named.name(), "Wi-Fi");
@@ -308,7 +308,7 @@ mod tests {
         let capture = CaptureAdapter {
             name: "\\DEVICE\\NPF_{ABC}".to_owned(),
             description: String::new(),
-            network: AddressBlock::new(ADDRESS, 8).expect("a /8 block"),
+            network: Subnet::new(ADDRESS, 8).expect("a /8 block"),
             origin: Origin::Chosen,
         };
         assert_eq!(capture.name(), "{ABC}");

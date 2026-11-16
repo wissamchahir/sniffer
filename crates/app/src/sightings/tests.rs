@@ -10,7 +10,7 @@ use sniffer_engine::location::{AsNumber, Country, NetworkName, Place};
 use sniffer_engine::lookups::ResolvedHostname;
 use sniffer_engine::message::Message;
 use sniffer_engine::mirroring::Mirroring;
-use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
+use sniffer_engine::npcap::{CaptureAccess, Npcap, Version};
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::ports::PortTrail;
 use sniffer_engine::processes::ProcessName;
@@ -98,7 +98,7 @@ fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
 fn capture() -> Snapshot {
     Snapshot {
         npcap: Some(Ok(Npcap {
-            version: NpcapVersion::MINIMUM,
+            version: Version::MINIMUM,
             access: CaptureAccess::StandardUser,
         })),
         source: Source::Unchecked,

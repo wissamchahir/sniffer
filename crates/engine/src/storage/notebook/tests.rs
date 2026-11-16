@@ -10,7 +10,7 @@ use super::{
     remove_rule,
 };
 use crate::adapter::{AdapterId, Choice};
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::database::{Database, Value};
 use crate::hiding::{Outcome, RuleId, RuleKind, Step, Target};
 use crate::line::DEFAULT_TARGET;
@@ -369,7 +369,7 @@ fn saves_a_block_rule_and_an_organization_rule_with_their_targets() {
     assert_eq!(
         targets,
         [
-            Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
+            Target::Block(Subnet::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
             Target::Organization("x".to_owned()),
         ]
     );

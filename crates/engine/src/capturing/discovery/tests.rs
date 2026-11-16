@@ -1,7 +1,7 @@
 use crate::adapter::{Absence, Adapter, AdapterId, Choice, ListFailure};
 use crate::capture::NpcapError;
 use crate::message::Message;
-use crate::npcap::NpcapProblem;
+use crate::npcap::Defect;
 
 use super::{Source, StartRefusal};
 use crate::capturing::fixture::{
@@ -30,7 +30,7 @@ fn starts_on_the_console_adapter_before_this_computer() {
 #[test]
 fn answers_whether_it_can_start_and_why_not() {
     let mut missing = ready(computer_adapters(HOME, SHARED, IDLE));
-    missing.detected(Err(NpcapProblem::Missing));
+    missing.detected(Err(Defect::Missing));
     cannot_start(&mut missing, &Source::Unchecked);
 
     let mut unchecked = Capturing::default();
@@ -87,7 +87,7 @@ fn settles_once_npcap_and_the_adapters_are_known() {
     detected.detected(Ok(npcap()));
     assert!(!detected.is_settled());
     let mut broken = Capturing::default();
-    broken.detected(Err(NpcapProblem::Missing));
+    broken.detected(Err(Defect::Missing));
     assert!(broken.is_settled());
     let mut unlisted = ready(Vec::new());
     unlisted.listed(Err(ListFailure::Npcap(NpcapError::Said(Message::new(
@@ -100,14 +100,14 @@ fn settles_once_npcap_and_the_adapters_are_known() {
 #[test]
 fn answers_why_a_start_was_refused_and_which_run_it_started() {
     let mut missing = ready(computer_adapters(HOME, SHARED, IDLE));
-    missing.detected(Err(NpcapProblem::Missing));
+    missing.detected(Err(Defect::Missing));
     assert_eq!(
         missing.start_refusal(),
-        Some(StartRefusal::Npcap(NpcapProblem::Missing))
+        Some(StartRefusal::Npcap(Defect::Missing))
     );
     assert_eq!(
         missing.start_run().0,
-        StartAnswer::Refused(StartRefusal::Npcap(NpcapProblem::Missing))
+        StartAnswer::Refused(StartRefusal::Npcap(Defect::Missing))
     );
 
     let mut unchecked = Capturing::default();
@@ -171,12 +171,12 @@ fn says_when_it_is_settled_and_can_start() {
         checking.snapshot().start_refusal,
         Some(StartRefusal::Unchecked)
     );
-    checking.detected(Err(NpcapProblem::Missing));
+    checking.detected(Err(Defect::Missing));
     assert!(checking.is_settled());
     assert!(!checking.can_start());
     assert_eq!(
         checking.snapshot().start_refusal,
-        Some(StartRefusal::Npcap(NpcapProblem::Missing))
+        Some(StartRefusal::Npcap(Defect::Missing))
     );
     let listed = ready(computer_adapters(HOME, SHARED, IDLE));
     assert!(listed.is_settled());

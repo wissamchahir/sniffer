@@ -1,6 +1,6 @@
 use super::super::index::Blocks;
 use super::{ParseError, text};
-use crate::block::{AddressBlock, IpRange};
+use crate::block::{IpRange, Subnet};
 use crate::json::{DEEPEST_NESTING, Part, texts_at};
 use crate::location::{Geofeed, Stated};
 
@@ -35,7 +35,7 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
                 .map_err(ParseError::from)?
                 .iter()
                 .map(|address| {
-                    let block = AddressBlock::try_from(address.as_ref())
+                    let block = Subnet::try_from(address.as_ref())
                         .map_err(|_| ParseError::NotAnAddress(address.to_string()))?;
                     range(block, address.as_ref())
                 })
@@ -68,7 +68,7 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
 
 struct Line<'text> {
     range: IpRange,
-    block: AddressBlock,
+    block: Subnet,
     rest: &'text str,
 }
 
@@ -84,7 +84,7 @@ fn lines<'text>(
         }
         let refusal = || ParseError::NoAddressBlock { line: index + 1 };
         let (block, rest) = split(line).ok_or_else(refusal)?;
-        let parsed = AddressBlock::try_from(block).map_err(|_| refusal())?;
+        let parsed = Subnet::try_from(block).map_err(|_| refusal())?;
         found.push(Line {
             range: range(parsed, block)?,
             block: parsed,
@@ -94,7 +94,7 @@ fn lines<'text>(
     Ok(found)
 }
 
-fn range(block: AddressBlock, printed: &str) -> Result<IpRange, ParseError> {
+fn range(block: Subnet, printed: &str) -> Result<IpRange, ParseError> {
     let widest = if block.is_ipv4() {
         WIDEST_IPV4_PREFIX_LENGTH
     } else {

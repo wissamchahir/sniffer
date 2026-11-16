@@ -23,7 +23,7 @@ pub(crate) struct CatalogueEntry {
     pub(crate) key: &'static str,
     pub(crate) owner: &'static str,
     pub(crate) kind: ListKind,
-    pub(crate) source: ListSource,
+    pub(crate) source: Provider,
     pub(crate) is_built_in: bool,
     pub(crate) every: Every,
     pub(crate) credit: Option<Credit>,
@@ -88,7 +88,7 @@ pub(crate) enum Freshness {
     IfChanged,
 }
 
-pub(crate) enum ListSource {
+pub(crate) enum Provider {
     Feed(Remote),
     Page {
         page: Remote,
@@ -107,7 +107,7 @@ pub(crate) enum ListSource {
     },
 }
 
-impl ListSource {
+impl Provider {
     const fn feed(address: &'static str, measured: u64, conditional: Freshness) -> Self {
         Self::Feed(Remote {
             address,
@@ -144,10 +144,10 @@ impl Expected {
 impl CatalogueEntry {
     fn largest_measured(&self) -> Bytes {
         match self.source {
-            ListSource::Feed(download) => download.expected.measured,
-            ListSource::Page { page, file, .. } => page.expected.measured.max(file.measured),
-            ListSource::Checksummed { file, .. } => file.expected.measured,
-            ListSource::Monthly { packed, .. } => packed.measured,
+            Provider::Feed(download) => download.expected.measured,
+            Provider::Page { page, file, .. } => page.expected.measured.max(file.measured),
+            Provider::Checksummed { file, .. } => file.expected.measured,
+            Provider::Monthly { packed, .. } => packed.measured,
         }
     }
 
@@ -157,10 +157,10 @@ impl CatalogueEntry {
 
     pub(crate) fn ceiling(&self) -> u64 {
         match self.source {
-            ListSource::Feed(download) => download.expected.ceiling(),
-            ListSource::Page { file, .. } => file.ceiling(),
-            ListSource::Checksummed { file, .. } => file.expected.ceiling(),
-            ListSource::Monthly { unpacked, .. } => unpacked.value().saturating_mul(GROWTH),
+            Provider::Feed(download) => download.expected.ceiling(),
+            Provider::Page { file, .. } => file.ceiling(),
+            Provider::Checksummed { file, .. } => file.expected.ceiling(),
+            Provider::Monthly { unpacked, .. } => unpacked.value().saturating_mul(GROWTH),
         }
     }
 }
@@ -184,7 +184,7 @@ const fn gluetun(
             role: Vpn,
             format: GLUETUN_SERVERS,
         },
-        source: ListSource::feed(address, measured, IfChanged),
+        source: Provider::feed(address, measured, IfChanged),
         is_built_in: false,
         every: MONTHLY,
         credit: Some(GLUETUN),
@@ -198,7 +198,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Special {
             family: Family::Ipv4,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv",
             2_445,
             Unconditional,
@@ -213,7 +213,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Special {
             family: Family::Ipv6,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv",
             2_300,
             Unconditional,
@@ -232,7 +232,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730",
             28_790,
             Unconditional,
@@ -248,7 +248,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Relay,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://mask-api.icloud.com/egress-ip-ranges.csv",
             12_050_243,
             IfChanged,
@@ -264,7 +264,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Relay,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://api.cloudflare.com/local-ip-ranges.csv",
             5_864_535,
             IfChanged,
@@ -280,7 +280,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Relay,
             format: AddressFormat::Lines,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://check.torproject.org/torbulkexitlist",
             17_775,
             IfChanged,
@@ -299,7 +299,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
             320_568,
             Unconditional,
@@ -322,7 +322,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://api.mullvad.net/www/relays/all/",
             296_085,
             IfChanged,
@@ -341,7 +341,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Signature,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://serverlist.piaservers.net/vpninfo/servers/v6",
             171_258,
             Unconditional,
@@ -370,7 +370,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://api.ivpn.net/v5/servers.json",
             74_348,
             Unconditional,
@@ -393,7 +393,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://assets.windscribe.com/serverlist/desktop/1/1",
             233_861,
             IfChanged,
@@ -421,7 +421,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed("https://airvpn.org/api/status/", 215_061, Unconditional),
+        source: Provider::feed("https://airvpn.org/api/status/", 215_061, Unconditional),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -436,7 +436,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://www.ovpn.com/v2/api/client/entry",
             36_210,
             Unconditional,
@@ -506,7 +506,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Vpn,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::feed("https://www.gstatic.com/vpn/geofeed", 1_186_032, IfChanged),
+        source: Provider::feed("https://www.gstatic.com/vpn/geofeed", 1_186_032, IfChanged),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -518,7 +518,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Vpn,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://www.gstatic.com/fi/bridge/ipgeofeed.txt",
             981,
             IfChanged,
@@ -540,7 +540,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://ip-ranges.amazonaws.com/ip-ranges.json",
             2_754_476,
             IfChanged,
@@ -562,7 +562,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://www.gstatic.com/ipranges/cloud.json",
             117_975,
             IfChanged,
@@ -587,7 +587,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Page {
+        source: Provider::Page {
             page: Remote {
                 address: "https://www.microsoft.com/en-us/download/details.aspx?id=56519",
                 expected: Expected::of(128_298, Unconditional),
@@ -615,7 +615,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json",
             236_787,
             IfChanged,
@@ -631,7 +631,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://www.digitalocean.com/geo/google.csv",
             53_437,
             Unconditional,
@@ -647,7 +647,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://ipgeo.akamai.com/linode-geofeed.csv",
             192_744,
             IfChanged,
@@ -663,7 +663,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::feed("https://geofeed.constant.com/", 20_991, Unconditional),
+        source: Provider::feed("https://geofeed.constant.com/", 20_991, Unconditional),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -681,7 +681,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://api.cloudflare.com/client/v4/ips",
             505,
             Unconditional,
@@ -700,7 +700,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::feed("https://api.fastly.com/public-ip-list", 451, Unconditional),
+        source: Provider::feed("https://api.fastly.com/public-ip-list", 451, Unconditional),
         is_built_in: false,
         every: MONTHLY,
         credit: None,
@@ -712,7 +712,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             role: Satellite,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::feed("https://geoip.starlinkisp.net/feed.csv", 521_300, IfChanged),
+        source: Provider::feed("https://geoip.starlinkisp.net/feed.csv", 521_300, IfChanged),
         is_built_in: false,
         every: DAILY,
         credit: None,
@@ -721,7 +721,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "ipverse",
         owner: "ipverse",
         kind: ListKind::Categories,
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json",
             70_172_159,
             IfChanged,
@@ -734,7 +734,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "brianhama",
         owner: "brianhama",
         kind: ListKind::HostingNetworks,
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv",
             24_159,
             IfChanged,
@@ -750,7 +750,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "apnic",
         owner: "APNIC",
         kind: ListKind::Shares,
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://stats.labs.apnic.net/aspop/?f=c",
             3_907_689,
             Unconditional,
@@ -763,7 +763,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "user-country",
         owner: "ip-location-db",
         kind: ListKind::Countries,
-        source: ListSource::Checksummed {
+        source: Provider::Checksummed {
             file: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
                 expected: Expected::of(7_919_072, Unconditional),
@@ -781,7 +781,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "origin-asn",
         owner: "ip-location-db",
         kind: ListKind::Networks,
-        source: ListSource::Checksummed {
+        source: Provider::Checksummed {
             file: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb",
                 expected: Expected::of(10_606_287, Unconditional),
@@ -799,7 +799,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "network-tables",
         owner: "Sniffer",
         kind: ListKind::Tables,
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://sniffer.rs/data/network-tables.json",
             17_011,
             Unconditional,
@@ -812,7 +812,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         key: "dbip-city-lite",
         owner: "DB-IP",
         kind: ListKind::Cities,
-        source: ListSource::Monthly {
+        source: Provider::Monthly {
             prefix: "https://download.db-ip.com/free/dbip-city-lite-",
             suffix: ".mmdb.gz",
             packed: Expected::of(60_125_343, Unconditional),
@@ -831,7 +831,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Makers {
             size: AssignmentSize::Small,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://standards-oui.ieee.org/oui36/oui36.csv",
             676_450,
             Unconditional,
@@ -846,7 +846,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Makers {
             size: AssignmentSize::Small,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://standards-oui.ieee.org/iab/iab.csv",
             381_117,
             Unconditional,
@@ -861,7 +861,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Makers {
             size: AssignmentSize::Medium,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://standards-oui.ieee.org/oui28/mam.csv",
             764_159,
             Unconditional,
@@ -876,7 +876,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Makers {
             size: AssignmentSize::Large,
         },
-        source: ListSource::feed(
+        source: Provider::feed(
             "https://standards-oui.ieee.org/oui/oui.csv",
             3_875_121,
             IfChanged,

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::ListsSystem;
+use super::Hasher;
 use super::catalogue::CATALOGUE;
 use super::failure::Failure;
 use super::ledger::LedgerProblem;
@@ -63,7 +63,7 @@ pub(super) enum Watching {
 
 pub struct ListsService {
     pub(super) lists: Publisher<Lists>,
-    pub(super) system: Arc<dyn ListsSystem>,
+    pub(super) system: Arc<dyn Hasher>,
     pub(super) network: Arc<dyn Network>,
     pub(super) folders: Result<Folders, FolderError>,
     pub(super) mailbox: Mailbox<Self>,
@@ -82,7 +82,7 @@ pub struct ListsService {
 }
 
 pub struct Sources {
-    pub system: Arc<dyn ListsSystem>,
+    pub system: Arc<dyn Hasher>,
     pub network: Arc<dyn Network>,
     pub folders: Result<Folders, FolderError>,
 }

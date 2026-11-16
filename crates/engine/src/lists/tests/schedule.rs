@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::fixtures::{Computer, Refresher, unsubscribed};
-use crate::capture::CaptureEvent;
+use crate::capture::Observation;
 use crate::capturing::{
     CaptureService, CaptureState, Capturing, Command, PauseReason, Subscription,
 };
@@ -250,7 +250,7 @@ fn says_what_keeps_it_from_refreshing() {
             ..computer.clone()
         },
         unsubscribed(),
-        Some(1 << 50),
+        Some(1 << 50_i32),
     );
     assert!(settle(&stackless.changes, &stackless.handle, |lists| {
         lists.is_idle()
@@ -302,7 +302,7 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
     let changes = Changes::default();
     let capture_computer = TestCapture::with(
         vec![test_support::wi_fi()],
-        Opening::Delivers(vec![CaptureEvent::Datagram(Datagram {
+        Opening::Delivers(vec![Observation::Datagram(Datagram {
             direction: Direction::Received,
             bytes: 120,
             time: SystemTime::now(),
@@ -371,7 +371,7 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     let changes = Changes::default();
     let capture_computer = TestCapture::with(
         vec![test_support::wi_fi()],
-        Opening::Delivers(vec![CaptureEvent::Datagram(Datagram {
+        Opening::Delivers(vec![Observation::Datagram(Datagram {
             direction: Direction::Received,
             bytes: 120,
             time: SystemTime::now(),

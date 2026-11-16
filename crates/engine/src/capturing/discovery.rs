@@ -4,7 +4,7 @@ use crate::adapter::{
     self, Absence, Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, choose, chosen,
     find,
 };
-use crate::npcap::{Npcap, NpcapProblem};
+use crate::npcap::{Defect, Npcap};
 use crate::service::Cause;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ impl Source {
 pub enum StartRefusal {
     Stopped,
     Unchecked,
-    Npcap(NpcapProblem),
+    Npcap(Defect),
     NoAutomaticAdapter,
     UnknownAdapter(AdapterId),
     AdapterWithoutAddress(AdapterId),
@@ -87,14 +87,14 @@ impl Listing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Environment {
     Unchecked,
-    Broken(NpcapProblem),
+    Broken(Defect),
     Detected(Npcap),
     Listed { npcap: Npcap, listing: Listing },
     Unlisted { npcap: Npcap, reason: ListFailure },
 }
 
 impl Environment {
-    fn npcap(&self) -> Option<Result<Npcap, NpcapProblem>> {
+    fn npcap(&self) -> Option<Result<Npcap, Defect>> {
         match self {
             Self::Unchecked => None,
             Self::Broken(problem) => Some(Err(*problem)),
@@ -136,7 +136,7 @@ impl Default for Discovery {
 }
 
 impl Discovery {
-    pub(super) fn npcap(&self) -> Option<Result<Npcap, NpcapProblem>> {
+    pub(super) fn npcap(&self) -> Option<Result<Npcap, Defect>> {
         self.environment.npcap()
     }
 
@@ -226,7 +226,7 @@ impl Discovery {
         }
     }
 
-    pub(super) fn detected(&mut self, detection: Result<Npcap, NpcapProblem>) {
+    pub(super) fn detected(&mut self, detection: Result<Npcap, Defect>) {
         self.environment = match detection {
             Ok(npcap) => Environment::Detected(npcap),
             Err(problem) => Environment::Broken(problem),

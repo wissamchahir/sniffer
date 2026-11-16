@@ -6,7 +6,7 @@ use sniffer_engine::ports::PortTrail;
 use sniffer_engine::rates::{Peak, Peaks};
 use sniffer_engine::storage::{PeerNotes, PeerSummary, SeenCounts, StoredJoin};
 use sniffer_engine::text;
-use sniffer_engine::times::PeerTimes;
+use sniffer_engine::times::Overview;
 
 use super::general::{MICROSECONDS_PER_MILLISECOND, NONE, counted};
 use super::sightings::NEVER;
@@ -65,7 +65,7 @@ pub(crate) fn peer_notes(notes: &PeerNotes) -> [String; 3] {
     ]
 }
 
-pub(crate) fn times_rows(times: PeerTimes) -> [Vec<String>; 6] {
+pub(crate) fn times_rows(times: Overview) -> [Vec<String>; 6] {
     [
         vec![
             String::new(),

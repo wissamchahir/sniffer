@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn reads_each_level_windows_reports_and_any_newer_one_as_unknown() {
-        let reaches = [0, 1, 2, 3, 4, 5, 6].map(Reach::from_level);
+        let reaches = [0_i32, 1_i32, 2_i32, 3_i32, 4_i32, 5_i32, 6_i32].map(Reach::from_level);
         assert_eq!(
             reaches,
             [

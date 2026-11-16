@@ -2,12 +2,12 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct AddressBlock {
+pub struct Subnet {
     first: IpAddr,
     prefix_length: u8,
 }
 
-impl AddressBlock {
+impl Subnet {
     pub const MULTICAST: Self = Self {
         first: IpAddr::V4(Ipv4Addr::new(224, 0, 0, 0)),
         prefix_length: 4,
@@ -102,7 +102,7 @@ fn mask(family: IpAddr, prefix_length: u8) -> u128 {
     every_bit & every_bit.checked_shl(u32::from(host_bits)).unwrap_or(0)
 }
 
-impl fmt::Display for AddressBlock {
+impl fmt::Display for Subnet {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}/{}", self.first, self.prefix_length)
     }
@@ -124,7 +124,7 @@ impl IpRange {
     }
 
     #[must_use]
-    pub fn of(block: AddressBlock) -> Self {
+    pub fn of(block: Subnet) -> Self {
         let first = block.first;
         let host = !mask(first, block.prefix_length) & every_bit(first);
         Self {
@@ -177,37 +177,37 @@ fn next(address: IpAddr) -> Option<IpAddr> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NotABlock;
+pub struct NotASubnet;
 
-impl TryFrom<&str> for AddressBlock {
-    type Error = NotABlock;
+impl TryFrom<&str> for Subnet {
+    type Error = NotASubnet;
 
     fn try_from(text: &str) -> Result<Self, Self::Error> {
         let (address, prefix_length) = match text.split_once('/') {
             Some((address, prefix_length)) => (address, Some(prefix_length)),
             None => (text, None),
         };
-        let address = address.parse::<IpAddr>().map_err(|_| NotABlock)?;
+        let address = address.parse::<IpAddr>().map_err(|_| NotASubnet)?;
         let prefix_length = match prefix_length {
             Some(prefix_length) => {
                 if prefix_length.is_empty()
                     || !prefix_length.bytes().all(|byte| byte.is_ascii_digit())
                 {
-                    return Err(NotABlock);
+                    return Err(NotASubnet);
                 }
-                prefix_length.parse::<u8>().map_err(|_| NotABlock)?
+                prefix_length.parse::<u8>().map_err(|_| NotASubnet)?
             }
             None => width(address),
         };
-        Self::new(address, prefix_length).ok_or(NotABlock)
+        Self::new(address, prefix_length).ok_or(NotASubnet)
     }
 }
 
 impl TryFrom<&str> for IpRange {
-    type Error = NotABlock;
+    type Error = NotASubnet;
 
     fn try_from(text: &str) -> Result<Self, Self::Error> {
-        AddressBlock::try_from(text).map(Self::of)
+        Subnet::try_from(text).map(Self::of)
     }
 }
 
@@ -215,7 +215,7 @@ impl TryFrom<&str> for IpRange {
 #[must_use]
 pub(crate) fn reads_text(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes);
-    let block = AddressBlock::try_from(text.as_ref());
+    let block = Subnet::try_from(text.as_ref());
     let range = IpRange::try_from(text.as_ref());
     block.is_ok() || range.is_ok()
 }
@@ -229,7 +229,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::TestRunner;
 
-    use super::{AddressBlock, IpRange, NotABlock, next};
+    use super::{IpRange, NotASubnet, Subnet, next};
 
     fn an_address_and_its_longest_prefix() -> impl Strategy<Value = (IpAddr, u8)> {
         prop_oneof![
@@ -244,7 +244,7 @@ mod tests {
         ]
     }
 
-    fn is_in_prefix(block: AddressBlock, address: IpAddr) -> bool {
+    fn is_in_prefix(block: Subnet, address: IpAddr) -> bool {
         let prefix_length = block.prefix_length();
         match (block.first_address(), address) {
             (IpAddr::V4(first), IpAddr::V4(address)) => {
@@ -267,8 +267,8 @@ mod tests {
         }
     }
 
-    fn block(text: &str) -> AddressBlock {
-        AddressBlock::try_from(text).expect("a valid block")
+    fn block(text: &str) -> Subnet {
+        Subnet::try_from(text).expect("a valid block")
     }
 
     fn v4(bits: u32) -> IpAddr {
@@ -322,26 +322,26 @@ mod tests {
             "",
             "10.0.0.0/8/8",
         ] {
-            assert_eq!(IpRange::try_from(text), Err(NotABlock), "{text}");
+            assert_eq!(IpRange::try_from(text), Err(NotASubnet), "{text}");
         }
     }
 
     #[test]
     fn reads_a_bare_address_as_one_address() {
         assert_eq!(
-            AddressBlock::try_from("155.133.248.36").map(AddressBlock::prefix_length),
+            Subnet::try_from("155.133.248.36").map(Subnet::prefix_length),
             Ok(32)
         );
         assert_eq!(
-            AddressBlock::try_from("155.133.248.36").map(|block| block.to_string()),
+            Subnet::try_from("155.133.248.36").map(|block| block.to_string()),
             Ok("155.133.248.36/32".to_owned())
         );
         assert_eq!(
-            AddressBlock::try_from("2600:3c00::1").map(AddressBlock::prefix_length),
+            Subnet::try_from("2600:3c00::1").map(Subnet::prefix_length),
             Ok(128)
         );
         assert_eq!(
-            AddressBlock::try_from("2600:3c00::1").map(|block| block.to_string()),
+            Subnet::try_from("2600:3c00::1").map(|block| block.to_string()),
             Ok("2600:3c00::1/128".to_owned())
         );
     }
@@ -355,12 +355,12 @@ mod tests {
     #[test]
     fn keeps_only_the_network_part_of_the_address() {
         assert_eq!(
-            AddressBlock::new(Ipv4Addr::new(192, 168, 137, 1), 24),
+            Subnet::new(Ipv4Addr::new(192, 168, 137, 1), 24),
             Some(block("192.168.137.0/24"))
         );
         assert_eq!(block("192.168.137.77/24").to_string(), "192.168.137.0/24");
         assert_eq!(
-            AddressBlock::new("fd00::1".parse::<Ipv6Addr>().expect("an address"), 64),
+            Subnet::new("fd00::1".parse::<Ipv6Addr>().expect("an address"), 64),
             Some(block("fd00::/64"))
         );
         assert_eq!(block("fd00::1/64").to_string(), "fd00::/64");
@@ -387,7 +387,7 @@ mod tests {
         let broadcast = block("255.255.255.255/32");
         assert!(broadcast.has_address(Ipv4Addr::BROADCAST));
         assert!(!broadcast.has_address(Ipv4Addr::new(255, 255, 255, 254)));
-        assert!(block("::/0").has_address(Ipv6Addr::from(0x2001_4860_u128 << 96)));
+        assert!(block("::/0").has_address(Ipv6Addr::from(0x2001_4860_u128 << 96_i32)));
         let one = block("2001:db8::1/128");
         assert!(one.has_address(block("2001:db8::1/128").first_address()));
         assert!(!one.has_address(block("2001:db8::2/128").first_address()));
@@ -405,18 +405,18 @@ mod tests {
     #[test]
     fn reads_a_netmask_as_a_prefix_length() {
         assert_eq!(
-            AddressBlock::from_netmask(
+            Subnet::from_netmask(
                 Ipv4Addr::new(192, 168, 1, 17),
                 Ipv4Addr::new(255, 255, 255, 0)
             ),
             Some(block("192.168.1.0/24"))
         );
         assert_eq!(
-            AddressBlock::from_netmask(
+            Subnet::from_netmask(
                 Ipv4Addr::new(172, 22, 160, 1),
                 Ipv4Addr::new(255, 255, 240, 0)
             )
-            .map(AddressBlock::prefix_length),
+            .map(Subnet::prefix_length),
             Some(20)
         );
     }
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn refuses_a_netmask_with_gaps() {
         assert_eq!(
-            AddressBlock::from_netmask(Ipv4Addr::new(10, 0, 0, 1), Ipv4Addr::new(255, 0, 255, 0)),
+            Subnet::from_netmask(Ipv4Addr::new(10, 0, 0, 1), Ipv4Addr::new(255, 0, 255, 0)),
             None
         );
     }
@@ -439,7 +439,7 @@ mod tests {
         );
         assert_eq!(
             block("fc00::/7").first_address(),
-            IpAddr::V6(Ipv6Addr::from(0xfc00_u128 << 112))
+            IpAddr::V6(Ipv6Addr::from(0xfc00_u128 << 112_i32))
         );
     }
 
@@ -451,9 +451,9 @@ mod tests {
             (address, prefix_length) in an_address_and_its_longest_prefix(),
             probes in prop::collection::vec(an_address_and_its_longest_prefix(), 0..8),
         ) {
-            let block = AddressBlock::new(address, prefix_length).expect("a prefix in range");
+            let block = Subnet::new(address, prefix_length).expect("a prefix in range");
             let printed = block.to_string();
-            prop_assert_eq!(AddressBlock::try_from(printed.as_str()), Ok(block));
+            prop_assert_eq!(Subnet::try_from(printed.as_str()), Ok(block));
             prop_assert_eq!(block.prefix_length(), prefix_length);
             let range = IpRange::of(block);
             prop_assert_eq!(IpRange::try_from(printed.as_str()), Ok(range));
@@ -486,12 +486,9 @@ mod tests {
         let mut runner = TestRunner::new(fixed(256));
         runner
             .run(&text_that_often_reads_as_a_block(), |text| {
-                if let Ok(block) = AddressBlock::try_from(text.as_str()) {
+                if let Ok(block) = Subnet::try_from(text.as_str()) {
                     read_count.set(read_count.get() + 1);
-                    prop_assert_eq!(
-                        AddressBlock::try_from(block.to_string().as_str()),
-                        Ok(block)
-                    );
+                    prop_assert_eq!(Subnet::try_from(block.to_string().as_str()), Ok(block));
                 }
                 if let Ok(range) = IpRange::try_from(text.as_str()) {
                     prop_assert!(range.first() <= range.last());

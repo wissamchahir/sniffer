@@ -2,15 +2,15 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use super::{Approved, Protocol, Refusal, Rule, RuleBook, RuleId, Step, Target, approve};
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched, Typing};
 use crate::location::{AsNumber, Country, Locations, MaxMindDatabase, MaxMindLayout};
 use crate::test_support::GOOGLE;
 use crate::test_support::fixtures::NETWORKS;
 
-fn block(text: &str) -> AddressBlock {
-    AddressBlock::try_from(text).expect("a valid block")
+fn block(text: &str) -> Subnet {
+    Subnet::try_from(text).expect("a valid block")
 }
 
 fn company_network(company: &str, network: AsNumber) -> CompanyNetwork {
@@ -169,7 +169,7 @@ fn asks_no_confirmation_for_a_country_or_a_port_rule() {
 
 #[test]
 fn hides_each_peer_by_the_first_rule_that_matches_and_names_it() {
-    let block = AddressBlock::new(Ipv4Addr::new(203, 0, 113, 0), 24).expect("a block");
+    let block = Subnet::new(Ipv4Addr::new(203, 0, 113, 0), 24).expect("a block");
     let book = book(vec![
         Target::Address(Ipv4Addr::new(1, 1, 1, 1).into()),
         Target::Block(block),
@@ -265,12 +265,12 @@ fn warns_before_a_rule_hides_a_game_company_network() {
 
 #[test]
 fn warns_before_a_rule_hides_a_block_of_a_game_company_network() {
-    let relay = AddressBlock::new(Ipv4Addr::new(104, 255, 104, 0), 24).expect("a block");
+    let relay = Subnet::new(Ipv4Addr::new(104, 255, 104, 0), 24).expect("a block");
     assert_eq!(
         warning(Target::Block(relay)),
         Some(vec![company_network("Rockstar", AsNumber(46_555))])
     );
-    let elsewhere = AddressBlock::new(Ipv4Addr::new(8, 8, 8, 0), 24).expect("a block");
+    let elsewhere = Subnet::new(Ipv4Addr::new(8, 8, 8, 0), 24).expect("a block");
     assert_eq!(warning(Target::Block(elsewhere)), None);
 }
 
@@ -280,7 +280,7 @@ fn decides_a_block_from_the_locations_it_is_given() {
     let networks = MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
         .expect("the fixture is an ASN database");
     locations.set_networks(Arc::new(networks));
-    let relay = AddressBlock::try_from("104.255.104.0/24").expect("a block");
+    let relay = Subnet::try_from("104.255.104.0/24").expect("a block");
     assert_eq!(warning_within(Target::Block(relay), &locations), None);
     assert_eq!(
         warning(Target::Block(relay)),

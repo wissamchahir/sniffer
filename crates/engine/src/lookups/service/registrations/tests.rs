@@ -7,7 +7,7 @@ use super::super::tests::{
 use crate::connectivity::Reach;
 use crate::http::{AddressError, FetchError};
 use crate::lookups::{
-    Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname, ScriptedLookups,
+    Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname, ScriptedSystem,
 };
 use crate::message::Message;
 use crate::test_support::ManualClock;
@@ -640,7 +640,7 @@ fn keeps_answers_so_a_restart_looks_nothing_up_again() {
     let first = Fake {
         shelf_root: Some(scratch.path().to_path_buf()),
         ..Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &["dns.google"])
                 .addressing("dns.google", &[GOOGLE]),
         )

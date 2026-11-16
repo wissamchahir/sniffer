@@ -4,13 +4,13 @@ use std::str::FromStr;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::arp::{self, Claim};
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
+use crate::capture::{Conclusion, Fault, Observation, Statistics};
 use crate::datagram::{Datagram, Syn, Unread};
 use crate::devices::Devices;
 use crate::log::LogEntry;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
-use crate::npcap::{Npcap, NpcapProblem};
+use crate::npcap::{Defect, Npcap};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::processes::ProcessName;
 use crate::recording::{Opening, RunLifecycle, RunStatistics};
@@ -108,7 +108,7 @@ pub enum CaptureState {
     },
     Failed {
         run: Run,
-        reason: CaptureFailure,
+        reason: Fault,
     },
 }
 
@@ -148,7 +148,7 @@ impl CaptureState {
     }
 
     #[must_use]
-    pub fn failure(&self) -> Option<&CaptureFailure> {
+    pub fn failure(&self) -> Option<&Fault> {
         match self {
             Self::Failed { reason, .. } => Some(reason),
             Self::Stopped | Self::Capturing { .. } | Self::Paused { .. } => None,
@@ -319,7 +319,7 @@ impl Default for Capturing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
-    pub npcap: Option<Result<Npcap, NpcapProblem>>,
+    pub npcap: Option<Result<Npcap, Defect>>,
     pub source: Source,
     pub is_following_adapters: bool,
     pub address_watch_failure: Option<Cause>,
@@ -381,15 +381,11 @@ impl Snapshot {
     }
 }
 
-fn is_npcap_ready(npcap: Option<&Result<Npcap, NpcapProblem>>) -> bool {
+fn is_npcap_ready(npcap: Option<&Result<Npcap, Defect>>) -> bool {
     matches!(npcap, Some(Ok(_)))
 }
 
-fn has_ended(
-    state: &CaptureState,
-    npcap: Option<&Result<Npcap, NpcapProblem>>,
-    source: &Source,
-) -> bool {
+fn has_ended(state: &CaptureState, npcap: Option<&Result<Npcap, Defect>>, source: &Source) -> bool {
     state.is_over() && (state.failure().is_some() || !is_npcap_ready(npcap) || !source.is_found())
 }
 
@@ -443,7 +439,7 @@ impl Capturing {
     }
 
     #[must_use]
-    pub fn npcap(&self) -> Option<Result<Npcap, NpcapProblem>> {
+    pub fn npcap(&self) -> Option<Result<Npcap, Defect>> {
         self.discovery.npcap()
     }
 
@@ -649,7 +645,7 @@ impl Capturing {
         self.tally.roster = Roster::holding(limit);
     }
 
-    pub(crate) fn detected(&mut self, detection: Result<Npcap, NpcapProblem>) {
+    pub(crate) fn detected(&mut self, detection: Result<Npcap, Defect>) {
         self.discovery.detected(detection);
     }
 
@@ -658,7 +654,7 @@ impl Capturing {
             CaptureState::Stopped => None,
             CaptureState::Failed {
                 run,
-                reason: CaptureFailure::Unopened(_),
+                reason: Fault::Unopened(_),
             } if self.runs.began_list(run.number) => None,
             CaptureState::Capturing { run, statistics } => Some(Closing {
                 run: run.number,
@@ -763,13 +759,12 @@ impl Capturing {
                 }
             }
             CaptureState::Failed { run, reason } if !listing.is_holding(&run.adapter) => {
-                let list = if matches!(reason, CaptureFailure::Unopened(_))
-                    && self.runs.began_list(run.number)
-                {
-                    RunList::New
-                } else {
-                    RunList::Same
-                };
+                let list =
+                    if matches!(reason, Fault::Unopened(_)) && self.runs.began_list(run.number) {
+                        RunList::New
+                    } else {
+                        RunList::Same
+                    };
                 match listing.find(&run.adapter) {
                     Some(adapter) => transitions.push(self.open(adapter, list)),
                     None if list == RunList::New => {}
@@ -796,18 +791,14 @@ impl Capturing {
     }
 
     #[cfg(test)]
-    pub(crate) fn captured(
-        &mut self,
-        number: RunNumber,
-        event: &CaptureEvent,
-    ) -> Option<Admission> {
+    pub(crate) fn captured(&mut self, number: RunNumber, event: &Observation) -> Option<Admission> {
         self.captured_from(number, event, None)
     }
 
     pub(crate) fn captured_from(
         &mut self,
         number: RunNumber,
-        event: &CaptureEvent,
+        event: &Observation,
         owner: Option<&ProcessName>,
     ) -> Option<Admission> {
         let CaptureState::Capturing { run, statistics } = &mut self.state else {
@@ -817,7 +808,7 @@ impl Capturing {
             return None;
         }
         match event {
-            CaptureEvent::Datagram(datagram) => {
+            Observation::Datagram(datagram) => {
                 if let Some(claim) = Claim::sent_by(datagram) {
                     self.tally.arp.record(claim);
                 }
@@ -847,11 +838,11 @@ impl Capturing {
                     }
                 }
             }
-            CaptureEvent::Arp(claim) => {
+            Observation::Arp(claim) => {
                 self.tally.arp.record(*claim);
                 None
             }
-            CaptureEvent::Unread(unread) => {
+            Observation::Unread(unread) => {
                 match unread {
                     Unread::Ipv6 => {
                         self.tally.unread_ipv6 = self.tally.unread_ipv6.saturating_add(1);
@@ -862,11 +853,11 @@ impl Capturing {
                 }
                 None
             }
-            CaptureEvent::Statistics(latest) => {
+            Observation::Statistics(latest) => {
                 *statistics = Some(*latest);
                 None
             }
-            CaptureEvent::Syn(_) | CaptureEvent::Idle | CaptureEvent::Ended(_) => None,
+            Observation::Syn(_) | Observation::Idle | Observation::Ended(_) => None,
         }
     }
 
@@ -879,7 +870,7 @@ impl Capturing {
     pub(crate) fn end(
         &mut self,
         number: RunNumber,
-        end: CaptureEnd,
+        end: Conclusion,
         listing: Option<Result<Listing, ListFailure>>,
     ) -> Vec<Transition> {
         let CaptureState::Capturing { run, statistics } = &self.state else {
@@ -889,12 +880,11 @@ impl Capturing {
             return Vec::new();
         }
         let (reason, is_closed) = match end {
-            CaptureEnd::Failed(CaptureFailure::Unopened(reason)) => (
-                CaptureFailure::Unopened(reason),
-                self.runs.began_list(number),
-            ),
-            CaptureEnd::Failed(failure) => (failure, false),
-            CaptureEnd::Finished | CaptureEnd::Stopped => (CaptureFailure::EndedOnItsOwn, false),
+            Conclusion::Failed(Fault::Unopened(reason)) => {
+                (Fault::Unopened(reason), self.runs.began_list(number))
+            }
+            Conclusion::Failed(failure) => (failure, false),
+            Conclusion::Finished | Conclusion::Stopped => (Fault::EndedOnItsOwn, false),
         };
         let closing = Closing {
             run: number,

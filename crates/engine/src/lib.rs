@@ -172,7 +172,6 @@ mod tests {
             displayed,
             [
                 "AdapterId",
-                "AddressBlock",
                 "AsNumber",
                 "Choice",
                 "DeviceChoice",
@@ -183,19 +182,20 @@ mod tests {
                 "HexProblem",
                 "HttpsAddress",
                 "InterfaceAddress",
-                "ListSource",
                 "LogEntry",
                 "MeasuredValue",
                 "Measurement",
                 "Microseconds",
                 "Mirroring",
                 "Note",
-                "NpcapVersion",
                 "Opening",
                 "Origin",
+                "Provider",
                 "RunNumber",
                 "SniffNumber",
+                "Subnet",
                 "Time",
+                "Version",
             ]
         );
     }

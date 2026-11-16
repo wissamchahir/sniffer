@@ -108,7 +108,7 @@ pub struct Echo {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LineState {
+pub struct Quality {
     pub target: IpAddr,
     pub sent: u64,
     pub lost: u64,
@@ -120,13 +120,13 @@ pub struct LineState {
     runs_seen: u64,
 }
 
-impl Default for LineState {
+impl Default for Quality {
     fn default() -> Self {
         Self::new(DEFAULT_TARGET)
     }
 }
 
-impl LineState {
+impl Quality {
     #[must_use]
     pub fn new(target: IpAddr) -> Self {
         Self {
@@ -190,15 +190,15 @@ enum Pinging {
     Due(Instant),
 }
 
-pub struct LineService {
-    state: Publisher<LineState>,
+pub struct Monitor {
+    state: Publisher<Quality>,
     pinger: Box<dyn Pinger>,
     pinging: Pinging,
 }
 
-impl LineService {
+impl Monitor {
     #[must_use]
-    pub fn new(state: Publisher<LineState>, pinger: Box<dyn Pinger>) -> Self {
+    pub fn new(state: Publisher<Quality>, pinger: Box<dyn Pinger>) -> Self {
         Self {
             state,
             pinger,
@@ -217,10 +217,10 @@ impl LineService {
     }
 }
 
-impl Service for LineService {
+impl Service for Monitor {
     type Command = !;
     type Event = Feed;
-    type State = LineState;
+    type State = Quality;
 
     const THREAD: &str = "line";
 

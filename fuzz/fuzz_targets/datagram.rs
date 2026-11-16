@@ -5,14 +5,14 @@ use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use libfuzzer_sys::fuzz_target;
-use sniffer_engine::block::AddressBlock;
+use sniffer_engine::block::Subnet;
 use sniffer_engine::datagram::{FrameReading, LinkLayer};
 use sniffer_engine::special::Registry;
 
-fn network() -> AddressBlock {
-    match AddressBlock::try_from("192.168.137.0/24") {
+fn network() -> Subnet {
+    match Subnet::try_from("192.168.137.0/24") {
         Ok(network) => network,
-        Err(_) => AddressBlock::MULTICAST,
+        Err(_) => Subnet::MULTICAST,
     }
 }
 

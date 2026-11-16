@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::source::{ListSource, Source};
+use crate::source::{Provider, Source};
 use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 
 const BUILT_IN: &str = include_str!("geonames-cities5000.tsv");
@@ -57,7 +57,7 @@ impl City {
 }
 
 pub(crate) struct ZoneCities {
-    list: ListSource,
+    list: Provider,
     taken: SystemTime,
     countries: HashMap<&'static str, Vec<City>>,
 }
@@ -125,7 +125,7 @@ impl ZoneCities {
             countries.entry(country).or_default().push(city);
         }
         Some(Self {
-            list: ListSource::named(owner, key),
+            list: Provider::named(owner, key),
             taken,
             countries,
         })
@@ -172,7 +172,7 @@ impl ZoneCities {
 #[cfg(test)]
 mod tests {
     use super::{BUILT_IN, Coordinates, Zone, ZoneCities, day_of};
-    use crate::source::{ListSource, Origin};
+    use crate::source::{Origin, Provider};
     use crate::text;
 
     fn built_in() -> &'static ZoneCities {
@@ -196,7 +196,7 @@ mod tests {
         let source = built_in().source();
         assert_eq!(
             source.origin,
-            Origin::List(ListSource::named("GeoNames", "cities5000"))
+            Origin::List(Provider::named("GeoNames", "cities5000"))
         );
         assert_eq!(text::date(source.as_of), "2026-11-15");
     }
@@ -204,12 +204,17 @@ mod tests {
     #[test]
     fn gives_each_american_city_the_zone_its_own_city_keeps() {
         for (name, latitude, longitude, zone) in [
-            ("New York", 40.7128, -74.0060, "America/New_York"),
-            ("Dallas", 32.7831, -96.8067, "America/Chicago"),
-            ("Denver", 39.7392, -104.9847, "America/Denver"),
-            ("Phoenix", 33.4484, -112.0740, "America/Phoenix"),
-            ("Los Angeles", 34.0522, -118.2437, "America/Los_Angeles"),
-            ("Honolulu", 21.3069, -157.8583, "Pacific/Honolulu"),
+            ("New York", 40.712_8_f64, -74.006_0_f64, "America/New_York"),
+            ("Dallas", 32.783_1_f64, -96.806_7_f64, "America/Chicago"),
+            ("Denver", 39.739_2_f64, -104.984_7_f64, "America/Denver"),
+            ("Phoenix", 33.448_4_f64, -112.074_0_f64, "America/Phoenix"),
+            (
+                "Los Angeles",
+                34.052_2_f64,
+                -118.243_7_f64,
+                "America/Los_Angeles",
+            ),
+            ("Honolulu", 21.306_9_f64, -157.858_3_f64, "Pacific/Honolulu"),
         ] {
             assert_eq!(zone_at("US", latitude, longitude), Some(zone), "{name}");
         }
@@ -218,12 +223,36 @@ mod tests {
     #[test]
     fn gives_each_city_outside_america_the_zone_its_own_city_keeps() {
         for (name, country, latitude, longitude, zone) in [
-            ("Helsinki", "FI", 60.1699, 24.9384, "Europe/Helsinki"),
-            ("Tokyo", "JP", 35.6762, 139.6503, "Asia/Tokyo"),
-            ("Mumbai", "IN", 19.0760, 72.8777, "Asia/Kolkata"),
-            ("Kathmandu", "NP", 27.7172, 85.3240, "Asia/Kathmandu"),
-            ("Sydney", "AU", -33.8688, 151.2093, "Australia/Sydney"),
-            ("Adelaide", "AU", -34.9285, 138.6007, "Australia/Adelaide"),
+            (
+                "Helsinki",
+                "FI",
+                60.169_9_f64,
+                24.938_4_f64,
+                "Europe/Helsinki",
+            ),
+            ("Tokyo", "JP", 35.676_2_f64, 139.650_3_f64, "Asia/Tokyo"),
+            ("Mumbai", "IN", 19.076_0_f64, 72.877_7_f64, "Asia/Kolkata"),
+            (
+                "Kathmandu",
+                "NP",
+                27.717_2_f64,
+                85.324_0_f64,
+                "Asia/Kathmandu",
+            ),
+            (
+                "Sydney",
+                "AU",
+                -33.868_8_f64,
+                151.209_3_f64,
+                "Australia/Sydney",
+            ),
+            (
+                "Adelaide",
+                "AU",
+                -34.928_5_f64,
+                138.600_7_f64,
+                "Australia/Adelaide",
+            ),
         ] {
             assert_eq!(zone_at(country, latitude, longitude), Some(zone), "{name}");
         }
@@ -240,13 +269,13 @@ mod tests {
         assert_eq!(zone_at("ZZ", 0.0, 0.0), None);
         assert_eq!(zone_at("", 40.0, 10.0), None);
         for (latitude, longitude) in [
-            (90.5, 0.0),
-            (-90.5, 0.0),
-            (0.0, 180.5),
-            (0.0, -180.5),
-            (f64::NAN, 0.0),
-            (0.0, f64::NAN),
-            (f64::INFINITY, 0.0),
+            (90.5_f64, 0.0_f64),
+            (-90.5_f64, 0.0_f64),
+            (0.0_f64, 180.5_f64),
+            (0.0_f64, -180.5_f64),
+            (f64::NAN, 0.0_f64),
+            (0.0_f64, f64::NAN),
+            (f64::INFINITY, 0.0_f64),
         ] {
             assert_eq!(zone_at("US", latitude, longitude), None, "{latitude}");
         }
@@ -292,7 +321,7 @@ mod tests {
         );
         assert_eq!(
             cities.source().origin,
-            Origin::List(ListSource::named("Owner", "key"))
+            Origin::List(Provider::named("Owner", "key"))
         );
         assert_eq!(text::date(cities.source().as_of), "2026-01-31");
     }

@@ -22,9 +22,9 @@ const DNS_CHARACTER_SET_SHIFT: u32 = 3;
 const DNS_CHARACTER_SET_MASK: u32 = 0b11;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct WindowsLookups;
+pub struct WindowsSystem;
 
-impl LookupSystem for WindowsLookups {
+impl LookupSystem for WindowsSystem {
     fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
         resolve(question, reply);
     }

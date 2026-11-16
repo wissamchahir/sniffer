@@ -8,7 +8,7 @@ use crate::adapter::Choice;
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{Capturing, Command, StartAnswer, StartRefusal};
 use crate::http::HttpsAddress;
-use crate::line::LineState;
+use crate::line::Quality;
 use crate::lists;
 use crate::lists::{Lists, TrialAnswer};
 use crate::lookups::{self, Answers, LookUpAnswer, LookUpRefusal, Lookups};
@@ -271,7 +271,7 @@ impl Sniffer {
             .session
             .as_ref()
             .is_none_or(|session| has_caught_up(session, Session::feeds_seen, feeds));
-        let has_line_drained = has_caught_up(&self.line, LineState::runs_seen, runs);
+        let has_line_drained = has_caught_up(&self.line, Quality::runs_seen, runs);
         met(is_settled && has_session_drained && has_line_drained)
     }
 
@@ -354,7 +354,7 @@ mod tests {
 
     use super::{CAPTURE_PATIENCE, Need, Readiness, Why, waiting_for};
     use crate::adapter::{AdapterId, Choice};
-    use crate::capture::CaptureEvent;
+    use crate::capture::Observation;
     use crate::capturing::{CaptureState, Capturing, Command, Source};
     use crate::datagram::Datagram;
     use crate::folders::FolderError;
@@ -380,9 +380,7 @@ mod tests {
     fn one_pc() -> TestCapture {
         TestCapture::with(
             vec![wi_fi()],
-            Opening::Delivers(vec![CaptureEvent::Datagram(Datagram::sample(
-                GOOGLE.into(),
-            ))]),
+            Opening::Delivers(vec![Observation::Datagram(Datagram::sample(GOOGLE.into()))]),
         )
     }
 

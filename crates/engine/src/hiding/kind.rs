@@ -1,7 +1,7 @@
 use super::{Protocol, Target};
 use crate::StaticText;
 use crate::VariantArray;
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::lists::ip_types::IpType;
 use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
 use crate::location::{AsNumber, Country};
@@ -52,7 +52,7 @@ impl RuleKind {
             Self::Block => RuleKindEntry {
                 name: "block",
                 option: "--hide-block",
-                parse: |text| AddressBlock::try_from(text).ok().map(Target::Block),
+                parse: |text| Subnet::try_from(text).ok().map(Target::Block),
             },
             Self::Network => RuleKindEntry {
                 name: "network",
@@ -179,7 +179,7 @@ mod tests {
 
     use super::RuleKind;
     use crate::VariantArray as _;
-    use crate::block::AddressBlock;
+    use crate::block::Subnet;
     use crate::hiding::Protocol;
     use crate::hiding::Target;
     use crate::lists::ip_types::IpType;
@@ -198,7 +198,7 @@ mod tests {
     fn reads_and_prints_every_rule_it_saves() {
         let targets = [
             Target::Address(Ipv4Addr::new(203, 0, 113, 7).into()),
-            Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
+            Target::Block(Subnet::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
             Target::Network(AsNumber(46_555)),
             Target::Organization("Example Hosting".to_owned()),
             Target::Type(IpType::GameServer),
@@ -309,10 +309,10 @@ mod tests {
             .prop_map(Target::Address),
             prop_oneof![
                 (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| {
-                    AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
+                    Subnet::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
                 }),
                 (any::<u128>(), 0_u8..=128).prop_map(|(bits, prefix_length)| {
-                    AddressBlock::new(Ipv6Addr::from_bits(bits), prefix_length).expect("a block")
+                    Subnet::new(Ipv6Addr::from_bits(bits), prefix_length).expect("a block")
                 }),
             ]
             .prop_map(Target::Block),

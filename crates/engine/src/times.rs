@@ -12,7 +12,7 @@ pub struct Times {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PeerTimes {
+pub struct Overview {
     pub last_session: Option<Times>,
     pub all_time: Option<Times>,
 }
@@ -45,7 +45,7 @@ impl Times {
     }
 }
 
-impl PeerTimes {
+impl Overview {
     #[must_use]
     pub fn of_history(history: &PeerHistory) -> Self {
         Self {
@@ -66,7 +66,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
-    use super::{PeerTimes, Times};
+    use super::{Overview, Times};
     use crate::storage::{PeerHistory, PeerSummary, SeenCounts};
 
     #[test]
@@ -85,8 +85,8 @@ mod tests {
             joins: Vec::new(),
         };
         assert_eq!(
-            PeerTimes::of_history(&history),
-            PeerTimes {
+            Overview::of_history(&history),
+            Overview {
                 last_session: None,
                 all_time: Some(Times {
                     rejoins: 1,

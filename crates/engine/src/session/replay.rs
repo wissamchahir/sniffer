@@ -39,7 +39,7 @@ mod tests {
     use crate::VariantArray as _;
     use crate::adapter::{AdapterId, Origin};
     use crate::analysis;
-    use crate::block::AddressBlock;
+    use crate::block::Subnet;
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
     use crate::datagram::{Datagram, Direction, Ports};
@@ -61,7 +61,7 @@ mod tests {
         Opening {
             run,
             origin: Origin::ThisComputer,
-            network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
+            network: Subnet::try_from("192.168.1.0/24").expect("a block"),
             adapter: AdapterId::of(WI_FI_ID),
         }
     }

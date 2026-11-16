@@ -222,16 +222,16 @@ fn stops_reading_rows_at_the_first_error_the_reader_returns() {
     let mut select = database
         .prepare("SELECT number FROM words")
         .expect("a query");
-    let mut seen = 0;
+    let mut seen = 0_i32;
     let read = select.rows(&[], |_| {
-        seen += 1;
+        seen += 1_i32;
         Err(DatabaseError::refused(DatabaseRefusal::NoStatement))
     });
     assert_eq!(
         read,
         Err(DatabaseError::refused(DatabaseRefusal::NoStatement))
     );
-    assert_eq!(seen, 1);
+    assert_eq!(seen, 1_i32);
     assert_eq!(select.run(&[]), Ok(0));
     let mut rename = database
         .prepare("UPDATE words SET word = 'same'")
@@ -462,7 +462,7 @@ fn says_why_a_database_does_not_open() {
 #[cfg(windows)]
 #[test]
 fn pins_the_thread_safety_and_version_of_windows_sqlite() {
-    assert_ne!(unsafe { super::sqlite3_threadsafe() }, 0);
+    assert_ne!(unsafe { super::sqlite3_threadsafe() }, 0_i32);
     let version = unsafe { super::sqlite3_libversion() };
     let version = NonNull::new(version.cast_mut())
         .map(|version| unsafe { CStr::from_ptr(version.as_ptr()) })

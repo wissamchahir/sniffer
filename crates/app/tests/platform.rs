@@ -22,7 +22,7 @@ fn refuses_to_run_outside_windows() {
 #[test]
 fn lists_its_commands_on_windows() {
     let output = sniffer(&["help"]).expect("the sniffer binary runs");
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(0_i32));
     let listing = String::from_utf8_lossy(&output.stdout);
     assert!(listing.starts_with("Commands:\n"));
     assert!(listing.contains("  sniffer help"));
@@ -32,7 +32,7 @@ fn lists_its_commands_on_windows() {
 #[test]
 fn refuses_an_unknown_command_on_windows() {
     let output = sniffer(&["sniff"]).expect("the sniffer binary runs");
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(2_i32));
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("Unknown command sniff.\n"));
 }
 
@@ -47,7 +47,7 @@ fn refuses_a_path_that_is_not_text_on_windows() {
         .arg(OsString::from_wide(&[0xD800]))
         .output()
         .expect("the sniffer binary runs");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(1_i32));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         "Sniffer couldn't read argument 2, since it isn't text.\n"

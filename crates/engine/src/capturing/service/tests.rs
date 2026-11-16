@@ -9,12 +9,12 @@ use crate::peers::PEER_LIMIT;
 
 use crate::VariantArray as _;
 use crate::adapter::{Absence, Adapter};
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
+use crate::capture::{Conclusion, Fault, Observation, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
 use crate::lock::Recovered as _;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
-use crate::npcap::NpcapProblem;
+use crate::npcap::Defect;
 use crate::service::{
     Cause, Changes, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, start,
 };
@@ -80,7 +80,7 @@ impl Bench {
         self.until(|capture| capture.open_count() >= count)
     }
 
-    fn has_captured(&self, index: usize, event: CaptureEvent) -> bool {
+    fn has_captured(&self, index: usize, event: Observation) -> bool {
         self.capture.has_delivered(index, event)
     }
 
@@ -98,7 +98,7 @@ fn working(adapters: Vec<Adapter>) -> TestCapture {
 }
 
 fn without_npcap() -> TestCapture {
-    TestCapture::with(Vec::new(), Opening::Holds).refusing(NpcapProblem::Missing)
+    TestCapture::with(Vec::new(), Opening::Holds).refusing(Defect::Missing)
 }
 
 #[test]
@@ -144,9 +144,9 @@ fn shows_a_failed_address_watch_with_its_cause_and_keeps_capturing() {
 #[test]
 fn lists_no_adapter_while_npcap_is_missing() {
     let bench = Bench::start(without_npcap());
-    assert!(bench.has_settled(|capturing| {
-        matches!(capturing.npcap(), Some(Err(NpcapProblem::Missing)))
-    }));
+    assert!(
+        bench.has_settled(|capturing| { matches!(capturing.npcap(), Some(Err(Defect::Missing))) })
+    );
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
     assert!(bench.handle.has_flushed());
@@ -165,9 +165,10 @@ fn lists_no_adapter_while_npcap_is_missing() {
 #[test]
 fn says_whether_the_adapters_were_listed_and_one_was_found() {
     let missing = Bench::start(without_npcap());
-    assert!(missing.has_settled(|capturing| {
-        matches!(capturing.npcap(), Some(Err(NpcapProblem::Missing)))
-    }));
+    assert!(
+        missing
+            .has_settled(|capturing| { matches!(capturing.npcap(), Some(Err(Defect::Missing))) })
+    );
     let unchecked = missing.handle.read(Capturing::source);
     assert!(!unchecked.is_listed());
     assert!(!unchecked.is_found());
@@ -206,7 +207,7 @@ fn opens_a_capture_once_however_much_it_delivers() {
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
     assert!(bench.has_captured(
         0,
-        CaptureEvent::Statistics(Statistics {
+        Observation::Statistics(Statistics {
             received: 1,
             dropped: 0,
         })
@@ -228,7 +229,7 @@ fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
-    assert!(bench.has_captured(0, CaptureEvent::Idle));
+    assert!(bench.has_captured(0, Observation::Idle));
     assert!(bench.has_settled(|capturing| capturing.peers().count() == 1));
     let opened = heard.recv_timeout(PATIENCE).expect("a run opens");
     assert!(matches!(
@@ -304,8 +305,8 @@ fn feeds_no_datagram_from_an_address_the_console_never_answered() {
     );
 }
 
-fn from_device(remote: Ipv4Addr, local_hardware: [u8; 6], direction: Direction) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn from_device(remote: Ipv4Addr, local_hardware: [u8; 6], direction: Direction) -> Observation {
+    Observation::Datagram(Datagram {
         sender_hardware: Some([2, 0, 0, 0, 0, 1]),
         local_hardware: Some(local_hardware),
         direction,
@@ -388,10 +389,10 @@ fn delivers_a_syn_to_its_subscribers_only_from_a_peer_the_console_sent_to() {
         ..Syn::sample(remote.into())
     };
     let peer = Ipv4Addr::from(PLAYER);
-    assert!(bench.has_captured(0, CaptureEvent::Syn(syn(peer))));
+    assert!(bench.has_captured(0, Observation::Syn(syn(peer))));
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
-    assert!(bench.has_captured(0, CaptureEvent::Syn(syn(peer))));
-    assert!(bench.has_captured(0, CaptureEvent::Syn(syn(Ipv4Addr::new(203, 0, 113, 9)))));
+    assert!(bench.has_captured(0, Observation::Syn(syn(peer))));
+    assert!(bench.has_captured(0, Observation::Syn(syn(Ipv4Addr::new(203, 0, 113, 9)))));
     assert!(bench.handle.has_gone_idle());
     assert_eq!(heard.try_iter().collect::<Vec<_>>(), [syn(peer)]);
     assert_eq!(bench.handle.read(Capturing::feeds_sent), 2);
@@ -410,7 +411,7 @@ fn announces_each_new_peer_once_however_many_packets_it_sends() {
     );
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
-    for _ in 0..3 {
+    for _ in 0_i32..3_i32 {
         assert!(bench.has_captured(0, datagram(Direction::Sent)));
     }
     let other = Ipv4Addr::new(203, 0, 113, 9);
@@ -539,7 +540,7 @@ fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_settled(|capturing| matches!(
         capturing.state(),
-        CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Unopened(Unopened::Thread(Message::new("no thread")))
+        CaptureState::Failed { reason, .. } if *reason == Fault::Unopened(Unopened::Thread(Message::new("no thread")))
     )));
     bench.capture.refuse_opens(None);
     assert!(bench.handle.has_sent(Command::start()));
@@ -550,7 +551,7 @@ fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
     );
     assert!(bench.handle.has_sent(Command::Stop));
     assert!(bench.has_settled(|capturing| capturing.state() == &CaptureState::Stopped));
-    let delivered: Vec<Feed> = (0..4)
+    let delivered: Vec<Feed> = (0_i32..4_i32)
         .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
         .collect();
     assert!(
@@ -590,7 +591,7 @@ fn a_failed_capture_lists_again_and_pauses_if_its_adapter_is_gone() {
     let listings = bench.capture.listing_count();
     assert!(bench.has_captured(
         0,
-        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+        Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
             Message::new("read error")
         ))))
     ));
@@ -617,7 +618,7 @@ fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
     });
     assert!(bench.has_captured(
         0,
-        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+        Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
             Message::new("read error")
         ))))
     ));
@@ -654,7 +655,7 @@ fn the_same_hotspot_loss_announces_the_same_in_either_order() {
         if is_failure_first {
             assert!(bench.has_captured(
                 0,
-                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+                Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
                     Message::new("read error")
                 ))))
             ));
@@ -672,7 +673,7 @@ fn the_same_hotspot_loss_announces_the_same_in_either_order() {
             bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
         );
         feeds.push(
-            (0..2)
+            (0_i32..2_i32)
                 .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
                 .collect::<Vec<_>>(),
         );
@@ -705,7 +706,7 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
         let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
-        assert!(bench.has_captured(0, CaptureEvent::Statistics(statistics)));
+        assert!(bench.has_captured(0, Observation::Statistics(statistics)));
         assert!(bench.has_settled(|capturing| matches!(
             capturing.state(),
             CaptureState::Capturing {
@@ -716,7 +717,7 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
         if is_failure_first {
             assert!(bench.has_captured(
                 0,
-                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+                Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
                     Message::new("read error")
                 ))))
             ));
@@ -733,7 +734,7 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
                 .set_adapters(computer_adapters(HOME, IDLE, SHARED));
             assert!(bench.has_captured(
                 0,
-                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+                Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
                     Message::new("read error")
                 ))))
             ));
@@ -743,7 +744,7 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
             matches!(capturing.state(), CaptureState::Capturing { .. })
         }));
         feeds.push(
-            (0..3)
+            (0_i32..3_i32)
                 .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
                 .collect::<Vec<_>>(),
         );
@@ -775,9 +776,9 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
 fn a_broken_npcap_hides_the_adapters_found_before() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
-    bench.capture.change_detection(Err(NpcapProblem::Broken));
+    bench.capture.change_detection(Err(Defect::Broken));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
-    assert!(bench.has_settled(|capturing| capturing.npcap() == Some(Err(NpcapProblem::Broken))));
+    assert!(bench.has_settled(|capturing| capturing.npcap() == Some(Err(Defect::Broken))));
     assert_eq!(bench.handle.read(Capturing::source), Source::Unchecked);
     assert!(
         bench
@@ -806,14 +807,14 @@ fn stops_listing_adapters_once_npcap_breaks() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
-    bench.capture.change_detection(Err(NpcapProblem::Broken));
+    bench.capture.change_detection(Err(Defect::Broken));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
-    assert!(bench.has_settled(|capturing| capturing.npcap() == Some(Err(NpcapProblem::Broken))));
+    assert!(bench.has_settled(|capturing| capturing.npcap() == Some(Err(Defect::Broken))));
     let listings = bench.capture.listing_count();
     bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
     assert!(bench.has_captured(
         0,
-        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+        Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
             Message::new("read error")
         ))))
     ));
@@ -916,7 +917,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
         assert!(bench.has_captured(0, datagram(Direction::Received)));
     }
     assert_eq!(release.send(()), Ok(()));
-    let delivered_letters: Vec<Vec<Feed>> = (0..2)
+    let delivered_letters: Vec<Vec<Feed>> = (0_i32..2_i32)
         .map_while(|_| heard.recv_timeout(PATIENCE).ok())
         .collect();
     assert_eq!(
@@ -980,13 +981,13 @@ impl Service for Held {
 
 fn feed_datagram() -> Feed {
     match datagram(Direction::Sent) {
-        CaptureEvent::Datagram(packet) => Feed::Datagram(packet),
-        CaptureEvent::Unread(_)
-        | CaptureEvent::Arp(_)
-        | CaptureEvent::Syn(_)
-        | CaptureEvent::Statistics(_)
-        | CaptureEvent::Idle
-        | CaptureEvent::Ended(_) => panic!("the fixture gives a datagram"),
+        Observation::Datagram(packet) => Feed::Datagram(packet),
+        Observation::Unread(_)
+        | Observation::Arp(_)
+        | Observation::Syn(_)
+        | Observation::Statistics(_)
+        | Observation::Idle
+        | Observation::Ended(_) => panic!("the fixture gives a datagram"),
     }
 }
 
@@ -1207,7 +1208,7 @@ mod snapshot_benchmark {
         let (reads, copied) = reader.join().expect("the reader ends");
 
         let updates = u32::try_from(UPDATES).expect("the count fits");
-        let milliseconds = |duration: Duration| duration.as_secs_f64() * 1_000.0;
+        let milliseconds = |duration: Duration| duration.as_secs_f64() * 1_000.0_f64;
         println!(
             "snapshot benchmark: {PEER_LIMIT} peers, one copy {:.4} ms, one snapshot read {:.4} ms, {UPDATES} updates alone {:.4} ms ({:.4} ms each), {UPDATES} updates with a reader taking {reads} snapshots {:.4} ms ({:.4} ms each), {copied} peers copied",
             milliseconds(copy_time),

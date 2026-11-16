@@ -3,11 +3,11 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use super::{
-    DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, LOG_LIMIT, LineService, LineState,
-    Pinger as _, Reply, Unreachable,
+    DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, LOG_LIMIT, Monitor, Pinger as _, Quality,
+    Reply, Unreachable,
 };
 use crate::adapter::{CaptureAdapter, Origin};
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::capturing::{Closing, Feed, Run, RunNumber};
 use crate::datagram::Datagram;
 use crate::service;
@@ -28,7 +28,7 @@ fn answering(answers: impl IntoIterator<Item = Option<Duration>>) -> ScriptedPin
 
 struct Started {
     changes: Changes,
-    handle: Handle<LineService>,
+    handle: Handle<Monitor>,
     feed: Sink<Feed>,
     pinger: ScriptedPinger,
     clock: ManualClock,
@@ -40,9 +40,9 @@ impl Started {
         let changes = Changes::with_clock(clock.clock());
         let (sinks, sink) = mpsc::channel();
         let given = pinger.clone();
-        let handle = start(LineState::new(target), &changes, move |state, mailbox| {
+        let handle = start(Quality::new(target), &changes, move |state, mailbox| {
             drop(sinks.send(mailbox.sink(|feed| feed)));
-            LineService::new(state, Box::new(given))
+            Monitor::new(state, Box::new(given))
         })
         .expect("the line service starts");
         let feed = sink.recv().expect("a feed sink");
@@ -80,7 +80,7 @@ impl Started {
         assert!(self.handle.has_flushed());
     }
 
-    fn until(&self, is_done: impl Fn(&LineState) -> bool) -> bool {
+    fn until(&self, is_done: impl Fn(&Quality) -> bool) -> bool {
         until(&self.changes, || self.handle.read(|state| is_done(state)))
     }
 
@@ -89,7 +89,7 @@ impl Started {
         assert!(self.handle.has_flushed());
     }
 
-    fn state(&self) -> LineState {
+    fn state(&self) -> Quality {
         self.handle.read(Clone::clone)
     }
 }
@@ -100,7 +100,7 @@ fn run(number: u64) -> Run {
         adapter: CaptureAdapter {
             name: "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
             description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-            network: AddressBlock::new(THIS_COMPUTER, 24).expect("a network"),
+            network: Subnet::new(THIS_COMPUTER, 24).expect("a network"),
             origin: Origin::ThisComputer,
         },
     }
@@ -298,7 +298,7 @@ fn the_only_address_it_pings_is_the_configured_one() {
 
 #[test]
 fn the_log_keeps_only_the_latest_3600_results() {
-    let mut state = LineState::new(DEFAULT_TARGET);
+    let mut state = Quality::new(DEFAULT_TARGET);
     for second in 0..=u64::try_from(LOG_LIMIT).expect("the bound fits a u64") {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(second);
         state.record(at, (second % 2 == 0).then_some(milliseconds(second)));
@@ -319,7 +319,7 @@ fn the_log_keeps_only_the_latest_3600_results() {
 
 #[test]
 fn the_state_before_the_first_echo_is_all_none() {
-    let state = LineState::default();
+    let state = Quality::default();
     assert_eq!(state.target, DEFAULT_TARGET);
     assert_eq!(state.delay, None);
     assert_eq!(state.jitter, None);
@@ -384,8 +384,8 @@ fn a_resumed_run_pings_at_once_after_a_pause() {
 fn a_run_that_starts_and_stops_at_once_still_records_its_first_echo() {
     let changes = Changes::default();
     let pinger = ScriptedPinger::default();
-    let publisher = service::publishing(LineState::new(CLOUDFLARE.into()), &changes);
-    let mut service = LineService::new(publisher, Box::new(pinger.clone()));
+    let publisher = service::publishing(Quality::new(CLOUDFLARE.into()), &changes);
+    let mut service = Monitor::new(publisher, Box::new(pinger.clone()));
     let now = changes.clock().now();
     service.event(Feed::Started(run(1)), now);
     service.event(

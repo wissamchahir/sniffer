@@ -224,10 +224,10 @@ impl File {
 
     fn first_free_corrupt_name(self, folder: &Path) -> String {
         let name = self.name();
-        let mut number = 1;
+        let mut number = 1_i32;
         let mut kept = format!("{name}.corrupt");
         while folder.join(&kept).is_file() || Self::has_corrupt_sidecar(folder, &kept) {
-            number += 1;
+            number += 1_i32;
             kept = format!("{name}.corrupt{number}");
         }
         kept

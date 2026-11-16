@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::lists::credits;
 use sniffer_engine::lock::Recovered as _;
-use sniffer_engine::ping::PingOnly;
+use sniffer_engine::ping::Prober;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::{Doorbell, StartError};
 use sniffer_engine::session::Numbers;
@@ -314,10 +314,10 @@ pub(crate) fn with_session<T>(
 
 pub(crate) fn with_pinging<T>(
     host: &Host<'_>,
-    work: impl FnOnce(&PingOnly) -> Result<T, CommandFailure>,
+    work: impl FnOnce(&Prober) -> Result<T, CommandFailure>,
 ) -> Result<T, CommandFailure> {
     let Parts { line, clock, .. } = (host.parts)();
-    let pinging = PingOnly::open(line, clock);
+    let pinging = Prober::open(line, clock);
     host.listener.listen(&pinging.doorbell());
     let outcome = work(&pinging);
     host.listener.stop_listening();

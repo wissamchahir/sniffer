@@ -11,7 +11,7 @@ use super::{
 use crate::cache::FileName;
 use crate::http::FetchError;
 use crate::lists::catalogue::{
-    Bytes, CATALOGUE, CatalogueEntry, Every, Expected, Freshness, ListKind, ListSource, Remote,
+    Bytes, CATALOGUE, CatalogueEntry, Every, Expected, Freshness, ListKind, Provider, Remote,
 };
 use crate::lists::failure::Failure;
 use crate::lists::month::Month;
@@ -332,7 +332,7 @@ fn names_one_file_for_a_list_and_the_stamp_its_source_uses() {
         kind: ListKind::Special {
             family: Family::Ipv4,
         },
-        source: ListSource::Feed(Remote {
+        source: Provider::Feed(Remote {
             address: "https://example.com/bad",
             expected: Expected {
                 measured: Bytes::of(1),

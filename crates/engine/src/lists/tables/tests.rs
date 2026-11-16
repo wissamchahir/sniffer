@@ -1,6 +1,6 @@
 use super::{BUILT_IN, NetworkTable, NetworkTables};
 use crate::json::{self, Json};
-use crate::lists::catalogue::{CATALOGUE, ListKind, ListSource};
+use crate::lists::catalogue::{CATALOGUE, ListKind, Provider};
 use crate::lists::formats::ParseError;
 use crate::lists::index::Share;
 
@@ -247,7 +247,7 @@ fn measures_the_downloaded_tables_by_the_built_in_copy() {
         .find(|entry| matches!(entry.kind, ListKind::Tables))
         .expect("the catalogue has the network tables");
     assert!(entry.is_built_in);
-    let ListSource::Feed(remote) = &entry.source else {
+    let Provider::Feed(remote) = &entry.source else {
         panic!("the network tables are one file");
     };
     assert_eq!(

@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use super::{ListsSystem, SHA_256_BYTES};
+use super::{Hasher, SHA_256_BYTES};
 use crate::test_support::fixtures::{COUNTRIES, NETWORKS};
 
 type Digest = [u8; SHA_256_BYTES];
@@ -90,7 +90,7 @@ fn digest_of(bytes: &[u8]) -> Digest {
     known.map_or_default(|(_, digest)| *digest)
 }
 
-impl ListsSystem for KnownDigests {
+impl Hasher for KnownDigests {
     fn sha256(&self, bytes: &[u8]) -> Option<Digest> {
         (!self.is_refusing).then(|| digest_of(bytes))
     }
@@ -99,7 +99,7 @@ impl ListsSystem for KnownDigests {
 #[cfg(test)]
 mod tests {
     use super::KnownDigests;
-    use crate::lists::ListsSystem as _;
+    use crate::lists::Hasher as _;
 
     #[test]
     #[should_panic(expected = "a test hashed bytes whose SHA-256 KnownDigests doesn't hold")]

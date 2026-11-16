@@ -10,13 +10,13 @@ use std::time::{Duration, Instant};
 use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
 use sniffer_engine::arp::Claim;
 use sniffer_engine::capture::{
-    CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL, Statistics, Unopened,
+    Conclusion, Fault, NpcapError, Observation, STATISTICS_INTERVAL, Statistics, Unopened,
 };
 use sniffer_engine::lock::Recovered as _;
 
 use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
 use sniffer_engine::message::Message;
-use sniffer_engine::npcap::NpcapProblem;
+use sniffer_engine::npcap::Defect;
 use sniffer_engine::processes::{Endpoint, Process, ProcessName, Reading};
 use sniffer_engine::service::Stopped;
 use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
@@ -104,9 +104,8 @@ fn says_when_npcap_lists_no_adapter() {
 
 #[test]
 fn fails_to_list_adapters_without_npcap() {
-    let outcome = adapters(|| {
-        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing)
-    });
+    let outcome =
+        adapters(|| TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(Defect::Missing));
     assert_eq!(outcome.code, 1);
     assert!(outcome.output.starts_with("Npcap is missing."));
 }
@@ -208,7 +207,7 @@ fn says_when_the_named_adapter_has_no_ipv4_address() {
 #[test]
 fn fails_with_what_to_do_when_npcap_is_broken() {
     let outcome = status(&[], || {
-        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Broken)
+        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(Defect::Broken)
     });
     assert_eq!(outcome.code, 1);
     assert_eq!(
@@ -302,7 +301,7 @@ fn watches_this_computers_own_traffic_when_no_console_adapter_exists() {
             vec![wi_fi()],
             Opening::Delivers(vec![
                 datagram(INTERNET_PEER, Direction::Sent, 384),
-                CaptureEvent::Statistics(Statistics {
+                Observation::Statistics(Statistics {
                     received: 120,
                     dropped: 3,
                 }),
@@ -368,8 +367,8 @@ fn names_the_process_beside_each_peer_and_watches_only_the_one_you_name() {
     );
 }
 
-fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Observation {
+    Observation::Datagram(Datagram {
         ports: Ports {
             local: 6672,
             remote: 6672,
@@ -417,9 +416,9 @@ fn says_how_many_ipv6_and_teredo_packets_it_cannot_read() {
         TestCapture::with(
             vec![wi_fi()],
             Opening::Delivers(vec![
-                CaptureEvent::Unread(Unread::Ipv6),
-                CaptureEvent::Unread(Unread::Ipv6),
-                CaptureEvent::Unread(Unread::Teredo),
+                Observation::Unread(Unread::Ipv6),
+                Observation::Unread(Unread::Ipv6),
+                Observation::Unread(Unread::Teredo),
             ]),
         )
     });
@@ -434,8 +433,8 @@ fn says_how_many_ipv6_and_teredo_packets_it_cannot_read() {
     );
 }
 
-fn arp_claim(address: [u8; 4], hardware: [u8; 6]) -> CaptureEvent {
-    CaptureEvent::Arp(Claim {
+fn arp_claim(address: [u8; 4], hardware: [u8; 6]) -> Observation {
+    Observation::Arp(Claim {
         address: Ipv4Addr::from(address),
         hardware,
     })
@@ -551,8 +550,8 @@ fn shows_each_peers_session_kind_and_state_with_a_report() {
     );
 }
 
-fn datagram_at(remote: Ipv4Addr, direction: Direction, seconds: u64) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn datagram_at(remote: Ipv4Addr, direction: Direction, seconds: u64) -> Observation {
+    Observation::Datagram(Datagram {
         ports: Ports {
             local: 6672,
             remote: 6672,
@@ -614,10 +613,10 @@ fn watch_gives_each_peer_the_class_analyse_gives_for_the_same_packets() {
     let text = recording_of(&CLASSED_PEERS);
     let by_analyse = classes_analysed(&text);
     assert_eq!(by_analyse.len(), CLASSED_PEERS.len(), "{by_analyse:?}");
-    let events: Vec<CaptureEvent> = sniffer_engine::recording::entries(std::io::Cursor::new(text))
+    let events: Vec<Observation> = sniffer_engine::recording::entries(std::io::Cursor::new(text))
         .filter_map(|entry| match entry {
             Ok(sniffer_engine::recording::Entry::Datagram(datagram)) => {
-                Some(CaptureEvent::Datagram(datagram))
+                Some(Observation::Datagram(datagram))
             }
             _ => None,
         })
@@ -795,7 +794,7 @@ fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
         move || {
             crate::test_support::engine(TestCapture::with(
                 vec![wi_fi()],
-                Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                Opening::Fails(Fault::Npcap(NpcapError::Said(Message::new(
                     "The adapter refused Npcap",
                 )))),
             ))
@@ -848,11 +847,9 @@ fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
-                vec![CaptureEvent::Ended(CaptureEnd::Failed(
-                    CaptureFailure::Npcap(NpcapError::Said(Message::new(
-                        "The adapter refused Npcap",
-                    ))),
-                ))],
+                vec![Observation::Ended(Conclusion::Failed(Fault::Npcap(
+                    NpcapError::Said(Message::new("The adapter refused Npcap")),
+                )))],
             ),
         ))
         .parts(),
@@ -1232,7 +1229,7 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
-                vec![CaptureEvent::Datagram(packet)],
+                vec![Observation::Datagram(packet)],
             ),
         ))
         .on(&clock)
@@ -1544,7 +1541,7 @@ fn refuses_a_named_adapter_that_is_not_there_without_falling_back() {
 #[test]
 fn says_how_to_get_npcap_when_it_is_missing() {
     let outcome = watch(&[], || {
-        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing)
+        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(Defect::Missing)
     });
     assert_eq!(outcome.code, 1);
     assert_eq!(
@@ -1629,7 +1626,7 @@ fn ends_saying_why_when_the_capture_fails() {
     let outcome = watch(&[], || {
         TestCapture::with(
             vec![wi_fi()],
-            Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+            Opening::Fails(Fault::Npcap(NpcapError::Said(Message::new(
                 "The adapter refused Npcap",
             )))),
         )
@@ -2053,7 +2050,7 @@ fn status_and_adapters_print_the_capture_as_one_json_object() {
     );
     crate::command::tests::reference::assert_documented("status", &ready.output);
     let missing = status(&["--json"], || {
-        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing)
+        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(Defect::Missing)
     });
     assert_eq!(missing.code, 1);
     assert_eq!(

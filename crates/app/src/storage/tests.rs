@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use crate::test_support::fixed;
 use proptest::prelude::*;
 
-use sniffer_engine::capture::CaptureEvent;
+use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::{Datagram, Direction, Ports};
 use sniffer_engine::hiding::RuleId;
 use sniffer_engine::storage::VERSION;
@@ -40,7 +40,7 @@ fn parts_of(scratch: &Scratch) -> impl Fn() -> Parts + Send + 'static {
     }
 }
 
-fn run_on(scratch: &Scratch, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
+fn run_on(scratch: &Scratch, arguments: &[&str], events: Vec<Observation>) -> Outcome {
     let folders = scratch.folders();
     run_creating(
         arguments,
@@ -91,8 +91,8 @@ fn assert_peer(outcome: &Outcome, address: &str, lines: &[&str]) {
 const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
 const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
-fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> Observation {
+    Observation::Datagram(Datagram {
         sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
         direction,
@@ -102,10 +102,7 @@ fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> Capture
     })
 }
 
-fn watch_parts(
-    scratch: &Scratch,
-    events: Vec<CaptureEvent>,
-) -> impl Fn() -> Parts + Send + 'static {
+fn watch_parts(scratch: &Scratch, events: Vec<Observation>) -> impl Fn() -> Parts + Send + 'static {
     let folders = scratch.folders();
     move || {
         crate::test_support::stepped()
@@ -1266,7 +1263,7 @@ fn says_when_the_adapter_cannot_tell_devices_apart() {
         run(&scratch, &["choose", "--device", "28:6F:B9:01:02:03"]).code,
         0
     );
-    let event = CaptureEvent::Datagram(Datagram {
+    let event = Observation::Datagram(Datagram {
         sender_hardware: None,
         local_hardware: None,
         time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
@@ -1289,7 +1286,7 @@ fn peer_json_writes_every_traffic_field_of_a_stored_session() {
     let scratch = Scratch::new();
     let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
     let event = |direction, bytes, milliseconds, remote| {
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             direction,
             bytes,
             time: start + Duration::from_millis(milliseconds),
@@ -1339,7 +1336,7 @@ fn watch_records_history_and_shows_labels() {
         0
     );
     let event = |direction, bytes| {
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             direction,
             bytes,
             time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
@@ -1436,7 +1433,7 @@ const NEWER_PEER: &str = "74.125.250.130";
 fn two_peers_in_history(scratch: &Scratch) {
     let heard = |remote: &str, seconds: u64| {
         [Direction::Sent, Direction::Received].map(|direction| {
-            CaptureEvent::Datagram(Datagram {
+            Observation::Datagram(Datagram {
                 direction,
                 bytes: 60,
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985 + seconds),
@@ -1612,7 +1609,7 @@ fn says_why_a_label_cannot_be_read_when_the_notebook_is_newer() {
 fn peer_prints_packet_sizes_and_none_for_a_direction_without_packets() {
     let scratch = Scratch::new();
     let event = |bytes| {
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             direction: Direction::Sent,
             bytes,
             time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
@@ -1638,7 +1635,7 @@ fn peer_prints_packet_sizes_and_none_for_a_direction_without_packets() {
 fn peer_prints_how_many_sessions_it_shared_in_each_period() {
     let scratch = Scratch::new();
     let peer = "74.125.250.129";
-    let event = CaptureEvent::Datagram(Datagram {
+    let event = Observation::Datagram(Datagram {
         bytes: 48,
         time: sniffer_engine::test_support::clock() - Duration::from_secs(3_600),
         ..Datagram::sample(peer.parse().expect("an address"))
@@ -1664,7 +1661,7 @@ fn peer_prints_last_session_beside_all_time() {
     let address = "74.125.250.129";
     let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
     let event = |seconds: u64, direction| {
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             direction,
             bytes: 48,
             time: base + Duration::from_secs(seconds),
@@ -1768,7 +1765,7 @@ fn watch_shows_a_returning_peers_seen_before_and_note_on_its_row() {
     let peer = "74.125.250.129";
     let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
     let event = |seconds: u64| {
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             bytes: 48,
             time: base + Duration::from_secs(seconds),
             ..Datagram::sample(peer.parse().expect("an address"))
@@ -1805,7 +1802,7 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
     let later = "203.0.113.9";
     let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
     let event = |remote: &str, seconds: u64| {
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             bytes: 48,
             time: base + Duration::from_secs(seconds),
             ..Datagram::sample(remote.parse().expect("an address"))
@@ -1895,7 +1892,7 @@ fn peer_prints_the_time_between_the_packets_it_received() {
     let peer = "74.125.250.129";
     let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
     let received = |millis| {
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             direction: Direction::Received,
             bytes: 60,
             time: base + Duration::from_millis(millis),
@@ -1903,7 +1900,7 @@ fn peer_prints_the_time_between_the_packets_it_received() {
         })
     };
     let events = vec![
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             direction: Direction::Sent,
             bytes: 48,
             time: base + Duration::from_millis(1_000),
@@ -1967,7 +1964,7 @@ fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
         0
     );
     let event = |remote: &str| {
-        CaptureEvent::Datagram(Datagram {
+        Observation::Datagram(Datagram {
             bytes: 48,
             time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
             ..Datagram::sample(remote.parse().expect("an address"))
@@ -2100,7 +2097,7 @@ fn types_switches_a_switched_off_rule_back_on_and_keeps_its_number() {
     .expect("the engine opens");
     sniffer.turn_rule_off(RuleId(1)).expect("the rule exists");
     assert_eq!(sniffer.stop(), Ok(()));
-    let event = CaptureEvent::Datagram(Datagram {
+    let event = Observation::Datagram(Datagram {
         bytes: 48,
         time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
         ..Datagram::sample(hidden.parse().expect("an address"))

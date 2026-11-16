@@ -7,12 +7,12 @@ use std::fmt;
 pub use windows::{NpcapLibrary, detect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct NpcapVersion {
+pub struct Version {
     major: u16,
     minor: u16,
 }
 
-impl NpcapVersion {
+impl Version {
     pub const MINIMUM: Self = Self {
         major: 1,
         minor: 86,
@@ -31,7 +31,7 @@ impl NpcapVersion {
     }
 }
 
-impl fmt::Display for NpcapVersion {
+impl fmt::Display for Version {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}.{:02}", self.major, self.minor)
     }
@@ -45,15 +45,15 @@ pub enum CaptureAccess {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Npcap {
-    pub version: NpcapVersion,
+    pub version: Version,
     pub access: CaptureAccess,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NpcapProblem {
+pub enum Defect {
     Missing,
     Broken,
-    Outdated(NpcapVersion),
+    Outdated(Version),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,18 +64,18 @@ pub(crate) struct NpcapInstall {
 }
 
 impl NpcapInstall {
-    pub(crate) fn check(&self) -> Result<Npcap, NpcapProblem> {
+    pub(crate) fn check(&self) -> Result<Npcap, Defect> {
         let Some(library_version) = &self.library_version else {
             return Err(if self.is_service_registered {
-                NpcapProblem::Broken
+                Defect::Broken
             } else {
-                NpcapProblem::Missing
+                Defect::Missing
             });
         };
-        match NpcapVersion::from_library_version(library_version) {
+        match Version::from_library_version(library_version) {
             Some(version) if self.is_service_registered => {
-                if version < NpcapVersion::MINIMUM {
-                    Err(NpcapProblem::Outdated(version))
+                if version < Version::MINIMUM {
+                    Err(Defect::Outdated(version))
                 } else if self.is_admin_only {
                     Ok(Npcap {
                         version,
@@ -88,7 +88,7 @@ impl NpcapInstall {
                     })
                 }
             }
-            Some(_) | None => Err(NpcapProblem::Broken),
+            Some(_) | None => Err(Defect::Broken),
         }
     }
 }
@@ -98,7 +98,7 @@ mod tests {
     use crate::test_support::fixed;
     use proptest::prelude::*;
 
-    use super::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
+    use super::{CaptureAccess, Defect, Npcap, NpcapInstall, Version};
 
     const NPCAP_1_88: &str = "Npcap version 1.88, based on libpcap version 1.10.6 (64-bit time_t)";
 
@@ -124,32 +124,29 @@ mod tests {
         }
     }
 
-    fn version(text: &str) -> NpcapVersion {
-        NpcapVersion::from_library_version(text).expect("a version Npcap reports")
+    fn version(text: &str) -> Version {
+        Version::from_library_version(text).expect("a version Npcap reports")
     }
 
     #[test]
     fn missing_when_neither_the_library_nor_the_service_exists() {
-        assert_eq!(no_service(None).check(), Err(NpcapProblem::Missing));
+        assert_eq!(no_service(None).check(), Err(Defect::Missing));
     }
 
     #[test]
     fn broken_when_the_service_exists_but_the_library_does_not_load() {
-        assert_eq!(service(None).check(), Err(NpcapProblem::Broken));
+        assert_eq!(service(None).check(), Err(Defect::Broken));
     }
 
     #[test]
     fn broken_when_the_library_loads_without_its_service() {
-        assert_eq!(
-            no_service(Some(NPCAP_1_88)).check(),
-            Err(NpcapProblem::Broken)
-        );
+        assert_eq!(no_service(Some(NPCAP_1_88)).check(), Err(Defect::Broken));
     }
 
     #[test]
     fn broken_when_the_library_is_not_npcap() {
         let winpcap = "WinPcap version 4.1.3 (packet.dll version 4.1.0.2980), based on libpcap version 1.0 branch 1_0_rel0b (20091008)";
-        assert_eq!(service(Some(winpcap)).check(), Err(NpcapProblem::Broken));
+        assert_eq!(service(Some(winpcap)).check(), Err(Defect::Broken));
     }
 
     #[test]
@@ -157,7 +154,7 @@ mod tests {
         let npcap_1_85 = "Npcap version 1.85, based on libpcap version 1.10.6";
         assert_eq!(
             administrator_service(Some(npcap_1_85)).check(),
-            Err(NpcapProblem::Outdated(version(npcap_1_85)))
+            Err(Defect::Outdated(version(npcap_1_85)))
         );
     }
 
@@ -167,7 +164,7 @@ mod tests {
         assert_eq!(
             service(Some(npcap_1_86)).check(),
             Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
+                version: Version::MINIMUM,
                 access: CaptureAccess::StandardUser,
             })
         );
@@ -203,11 +200,11 @@ mod tests {
     fn refuses_a_version_without_numbers() {
         assert_eq!(
             service(Some("Npcap version one.two, based on libpcap")).check(),
-            Err(NpcapProblem::Broken)
+            Err(Defect::Broken)
         );
         assert_eq!(
             service(Some("Npcap version 1, based on libpcap")).check(),
-            Err(NpcapProblem::Broken)
+            Err(Defect::Broken)
         );
     }
 
@@ -221,9 +218,9 @@ mod tests {
             rest in any::<String>(),
         ) {
             let reported = format!("Npcap version {major}.{minor}, based on libpcap{rest}");
-            let version = NpcapVersion { major, minor };
+            let version = Version { major, minor };
             prop_assert_eq!(
-                NpcapVersion::from_library_version(&reported),
+                Version::from_library_version(&reported),
                 Some(version),
                 "{}",
                 reported
@@ -235,9 +232,9 @@ mod tests {
         fn reads_any_text_as_a_version_or_refuses_it(
             text in prop_oneof![any::<String>(), "Npcap version [0-9]{1,4}\\.[0-9]{1,4}(, .*)?"],
         ) {
-            if let Some(version) = NpcapVersion::from_library_version(&text) {
+            if let Some(version) = Version::from_library_version(&text) {
                 prop_assert_eq!(
-                    NpcapVersion::from_library_version(&format!("Npcap version {version}")),
+                    Version::from_library_version(&format!("Npcap version {version}")),
                     Some(version)
                 );
             }

@@ -483,7 +483,7 @@ fn survives_times_at_the_end_of_the_clock() {
     use std::fmt::Write as _;
 
     let mut text = format!("{}\n", first_line());
-    for run in 1..=40 {
+    for run in 1_i32..=40_i32 {
         write!(
             text,
             "0.000000 resumed {run} this-pc 192.168.1.0/24 {{D2C4A6E8}}\n500000000000.000000 paused {run}\n"

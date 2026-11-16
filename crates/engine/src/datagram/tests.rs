@@ -14,7 +14,7 @@ use super::{
     Syn, Unread,
 };
 use crate::VariantArray as _;
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::libpcap;
 use crate::location::Locations;
 use crate::special::{self, Registry};
@@ -136,7 +136,7 @@ fn with_trailing_bytes(mut frame: Vec<u8>, trailing: usize) -> Vec<u8> {
 
 pub(crate) fn expected(
     datagram_specification: &DatagramSpecification,
-    network: AddressBlock,
+    network: Subnet,
 ) -> Option<(IpAddr, Direction, u16)> {
     let bytes = match (datagram_specification.piece, datagram_specification.has_tag) {
         (_, true) | (Piece::Later, false) => return None,
@@ -233,7 +233,7 @@ proptest! {
             frame.truncate(kept.index(frame.len() + 1));
         }
         let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
-        let network = AddressBlock::new(Ipv4Addr::from(first), prefix_length).expect("a block");
+        let network = Subnet::new(Ipv4Addr::from(first), prefix_length).expect("a block");
         let special = Registry::built_in();
         let read = read_datagram(&frame, link, network, time(), &special);
         prop_assert!(read.is_none_or(|datagram| datagram.bytes >= 28 && special::is_public(datagram.remote)));
@@ -302,8 +302,8 @@ proptest! {
 const CONSOLE: [u8; 4] = [192, 168, 137, 23];
 const PLAYER: [u8; 4] = [81, 12, 40, 7];
 
-fn network() -> AddressBlock {
-    AddressBlock::try_from("192.168.137.0/24").expect("a block")
+fn network() -> Subnet {
+    Subnet::try_from("192.168.137.0/24").expect("a block")
 }
 
 fn time() -> SystemTime {
@@ -329,7 +329,7 @@ pub(crate) fn udp(
 pub(crate) fn read_datagram(
     frame: &[u8],
     link: LinkLayer,
-    network: AddressBlock,
+    network: Subnet,
     time: SystemTime,
     special: &Registry,
 ) -> Option<Datagram> {
@@ -339,7 +339,7 @@ pub(crate) fn read_datagram(
     }
 }
 
-fn read_unread(frame: &[u8], link: LinkLayer, network: AddressBlock) -> Option<Unread> {
+fn read_unread(frame: &[u8], link: LinkLayer, network: Subnet) -> Option<Unread> {
     match FrameReading::of(frame, link, network, time(), &Registry::built_in())? {
         FrameReading::Unread(unread) => Some(unread),
         FrameReading::Datagram(_) | FrameReading::Arp(_) | FrameReading::Syn(_) => None,

@@ -3,9 +3,9 @@ use std::path::Path;
 use std::{fs, iter};
 
 use sniffer_engine::VariantArray as _;
-use sniffer_engine::capture::CaptureEvent;
+use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::Datagram;
-use sniffer_engine::lookups::ScriptedLookups;
+use sniffer_engine::lookups::ScriptedSystem;
 use sniffer_engine::network::ScriptedNetwork;
 use sniffer_engine::setting::Setting;
 use sniffer_engine::storage::refuse_setting;
@@ -242,7 +242,7 @@ fn registry_pages() -> ServedPages {
 fn run_with_a_peer(
     scratch: &Scratch,
     arguments: &[&str],
-    lookups: &ScriptedLookups,
+    lookups: &ScriptedSystem,
     pages: &ServedPages,
 ) -> Outcome {
     let folders = scratch.folders();
@@ -257,7 +257,7 @@ fn run_with_a_peer(
                 .resolving(lookups.clone())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
-                    Opening::Delivers(vec![CaptureEvent::Datagram(Datagram::sample(
+                    Opening::Delivers(vec![Observation::Datagram(Datagram::sample(
                         GOOGLE_ADDRESS,
                     ))]),
                 ))
@@ -271,7 +271,7 @@ fn run_with_a_peer(
 #[test]
 fn sends_no_lookup_request_in_a_capture_or_a_details_command_while_lookups_are_off() {
     let scratch = Scratch::new();
-    let lookups_while_on = ScriptedLookups::default()
+    let lookups_while_on = ScriptedSystem::default()
         .pointing(GOOGLE_ADDRESS, &["dns.google"])
         .addressing("dns.google", &[GOOGLE_ADDRESS]);
     let pages_while_on = registry_pages();
@@ -295,7 +295,7 @@ fn sends_no_lookup_request_in_a_capture_or_a_details_command_while_lookups_are_o
     let off = Scratch::new();
     assert_eq!(run(&off, &["set", "lookups.enabled", "off"]).code, 0);
     let (offline_lookups, offline_pages) = (
-        ScriptedLookups::default()
+        ScriptedSystem::default()
             .pointing(GOOGLE_ADDRESS, &["dns.google"])
             .addressing("dns.google", &[GOOGLE_ADDRESS]),
         registry_pages(),

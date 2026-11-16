@@ -69,7 +69,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::adapter::{AdapterId, Origin};
-    use sniffer_engine::block::AddressBlock;
+    use sniffer_engine::block::Subnet;
     use sniffer_engine::capturing::RunNumber;
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
     use sniffer_engine::recording::{Entry, Opening, first_line};
@@ -93,7 +93,7 @@ mod tests {
         let opening = Opening {
             run: RunNumber::of(1),
             origin: Origin::ThisComputer,
-            network: AddressBlock::try_from("192.168.137.0/24").expect("a network"),
+            network: Subnet::try_from("192.168.137.0/24").expect("a network"),
             adapter: AdapterId::of("{00000000-0000-0000-0000-000000000000}"),
         };
         text.push_str(

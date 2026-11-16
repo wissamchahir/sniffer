@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use super::{Sniffer, StopError, StorageOnly, Wiring, stop_error, wait_for_answer};
 use crate::adapter::{AdapterId, CaptureAdapter, Choice, Origin};
-use crate::block::AddressBlock;
-use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
+use crate::block::Subnet;
+use crate::capture::{Observation, STATISTICS_INTERVAL};
 use crate::capturing::{
     CaptureService, CaptureState, Capturing, Command, Feed, PauseAnswer, PauseReason, ResumeAnswer,
     Subscription,
@@ -22,7 +22,7 @@ use crate::local_time::{ScriptedZoneClock, ZoneClock as _};
 use crate::location::Zone;
 use crate::lock::Recovered as _;
 use crate::lookups::Command as LookupCommand;
-use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ScriptedLookups};
+use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ScriptedSystem};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::network::ScriptedNetwork;
@@ -63,7 +63,7 @@ fn has_found_hostname(sniffer: &Sniffer, hostname: &str) -> bool {
 fn one_pc() -> TestCapture {
     TestCapture::with(
         vec![crate::test_support::wi_fi()],
-        Opening::Delivers(vec![CaptureEvent::Datagram(datagram(GOOGLE))]),
+        Opening::Delivers(vec![Observation::Datagram(datagram(GOOGLE))]),
     )
 }
 
@@ -82,9 +82,9 @@ fn two_pcs() -> TestCapture {
     TestCapture::with(
         vec![crate::test_support::wi_fi()],
         Opening::Delivers(vec![
-            CaptureEvent::Datagram(datagram(GOOGLE)),
-            CaptureEvent::Datagram(datagram(CLOUDFLARE)),
-            CaptureEvent::Datagram(ipv6_datagram(PLAYER_V6)),
+            Observation::Datagram(datagram(GOOGLE)),
+            Observation::Datagram(datagram(CLOUDFLARE)),
+            Observation::Datagram(ipv6_datagram(PLAYER_V6)),
         ]),
     )
 }
@@ -151,7 +151,7 @@ fn reads_the_local_time_of_two_peers_in_two_zones_and_none_for_a_city_without_a_
     assert_eq!(denver.time, zones.read(mountain, now));
     assert_eq!(
         [dallas.time, denver.time].map(|time| time.map(|time| time.utc_offset_minutes)),
-        [Some(-360), Some(-420)]
+        [Some(-360_i32), Some(-420_i32)]
     );
     assert_eq!(sniffer.local_time(HELSINKI), None);
     assert_eq!(
@@ -273,10 +273,10 @@ fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service
 #[test]
 fn a_wait_for_an_answer_says_ready_stopped_late_or_interrupted() {
     let (sender, answers) = mpsc::channel();
-    sender.send(7).expect("an answer");
+    sender.send(7_i32).expect("an answer");
     assert_eq!(
         wait_for_answer(&answers, &Clock::system(), None, &|| false),
-        Waited::Ready(7)
+        Waited::Ready(7_i32)
     );
 
     let (closed_sender, closed_answers) = mpsc::channel::<u32>();
@@ -316,12 +316,12 @@ fn a_wait_for_an_answer_keeps_waiting_until_its_deadline() {
             clock.advance(patience.checked_sub(Duration::from_nanos(1)).unwrap());
             false
         }
-        1 => sender.send(7).is_err(),
+        1 => sender.send(7_i32).is_err(),
         _ => true,
     };
     assert_eq!(
         wait_for_answer(&answers, &clock.clock(), deadline, &step),
-        Waited::Ready(7)
+        Waited::Ready(7_i32)
     );
     assert_eq!(looks.load(Ordering::SeqCst), 2);
 }
@@ -572,7 +572,7 @@ fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
     let sniffer = TestEngine::default()
         .capturing(TestCapture::with(
             vec![crate::test_support::wi_fi()],
-            Opening::Delivers(vec![CaptureEvent::Datagram(datagram)]),
+            Opening::Delivers(vec![Observation::Datagram(datagram)]),
         ))
         .naming(ScriptedNeighbours::showing(vec![NeighbourRow {
             hardware: console,
@@ -593,7 +593,7 @@ fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
     let adapter = CaptureAdapter {
         name: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
         description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-        network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
+        network: Subnet::try_from("192.168.1.0/24").expect("a block"),
         origin: Origin::ThisComputer,
     };
     let neighbourhood = sniffer.neighbours(&adapter);
@@ -673,7 +673,7 @@ fn a_sighting_names_the_owner_of_each_peer_by_its_company_network() {
             vec![crate::test_support::wi_fi()],
             Opening::Delivers(
                 [rockstar, microsoft, GOOGLE]
-                    .map(|address| CaptureEvent::Datagram(datagram(address)))
+                    .map(|address| Observation::Datagram(datagram(address)))
                     .to_vec(),
             ),
         ))
@@ -725,12 +725,12 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
         Ipv4Addr::new(9, 9, 9, 9),
         CLOUDFLARE,
     ];
-    let events: Vec<CaptureEvent> = slow
+    let events: Vec<Observation> = slow
         .iter()
         .flat_map(|remote| std::iter::repeat_n(*remote, 10))
         .chain(std::iter::repeat_n(GOOGLE, 160))
         .map(|remote| {
-            CaptureEvent::Datagram(Datagram {
+            Observation::Datagram(Datagram {
                 time: earlier_second,
                 ..datagram(remote)
             })
@@ -1017,7 +1017,7 @@ fn both_services_watch_the_one_network_parts_built() {
     let sniffer = TestEngine::default()
         .capturing(one_pc())
         .watching(network.clone())
-        .resolving(ScriptedLookups::default())
+        .resolving(ScriptedSystem::default())
         .build()
         .expect("the services start");
     assert!(until(&sniffer.changes, || network.watch_count() == 2));
@@ -1053,7 +1053,7 @@ fn downloads_the_due_lists_as_soon_as_the_network_watch_registers() {
         .capturing(one_pc())
         .with_folders(Ok(folders))
         .watching(network)
-        .resolving(ScriptedLookups::default())
+        .resolving(ScriptedSystem::default())
         .build()
         .expect("the services start");
     assert!(until(&sniffer.changes, || sniffer.lists.read(|lists| {
@@ -1069,7 +1069,7 @@ fn downloads_the_due_lists_as_soon_as_the_network_watch_registers() {
 fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
     let scratch = Scratch::new();
     let folders = scratch.folders();
-    let lookups = ScriptedLookups::default()
+    let lookups = ScriptedSystem::default()
         .pointing(GOOGLE.into(), &["dns.google"])
         .addressing("dns.google", &[GOOGLE.into()]);
     let parts = || {

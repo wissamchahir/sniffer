@@ -6,7 +6,7 @@ use super::{
     Neighbours as _, NoNeighbours, Reading, SeenBy, merge,
 };
 use crate::adapter::{CaptureAdapter, Origin};
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::message::Message;
 use crate::peers::PEER_LIMIT;
@@ -59,7 +59,7 @@ fn adapter() -> CaptureAdapter {
     CaptureAdapter {
         name: "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
         description: "An adapter".to_owned(),
-        network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+        network: Subnet::try_from("192.168.137.0/24").expect("a block"),
         origin: Origin::ThisComputer,
     }
 }

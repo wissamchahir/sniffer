@@ -397,7 +397,7 @@ impl Statement<'_> {
         if c_int::try_from(values.len()).ok() != Some(count) {
             return Err(DatabaseError::refused(DatabaseRefusal::ValueCount));
         }
-        for (position, bound) in (1..).zip(values) {
+        for (position, bound) in (1_i32..).zip(values) {
             if bind_value(prepared, position, *bound) != OK {
                 return Err(self.database.error());
             }
@@ -416,7 +416,7 @@ impl Statement<'_> {
             let name = CString::new(format!(":{name}"))
                 .map_err(|_| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
             let position = unsafe { sqlite3_bind_parameter_index(prepared, name.as_ptr()) };
-            if position == 0 {
+            if position == 0_i32 {
                 return Err(DatabaseError::refused(DatabaseRefusal::UnknownValueName));
             }
             if positions.contains(&position) {

@@ -3,12 +3,12 @@ pub const BETWEEN_LIMIT: usize = 8;
 const NO_PORTS: [u16; BETWEEN_LIMIT] = [0; BETWEEN_LIMIT];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PortsBetween {
+pub struct Between {
     ports: [u16; BETWEEN_LIMIT],
     length: u8,
 }
 
-impl Default for PortsBetween {
+impl Default for Between {
     fn default() -> Self {
         Self {
             ports: NO_PORTS,
@@ -17,7 +17,7 @@ impl Default for PortsBetween {
     }
 }
 
-impl PortsBetween {
+impl Between {
     pub fn ports(&self) -> impl Iterator<Item = u16> + '_ {
         self.ports.iter().copied().take(usize::from(self.length))
     }
@@ -71,7 +71,7 @@ impl PortsBetween {
 pub struct PortTrail {
     pub first: u16,
     pub last: u16,
-    pub between: PortsBetween,
+    pub between: Between,
     pub has_more: bool,
     pub changes: u32,
 }
@@ -82,7 +82,7 @@ impl PortTrail {
         Self {
             first: port,
             last: port,
-            between: PortsBetween::default(),
+            between: Between::default(),
             has_more: false,
             changes: 0,
         }
@@ -120,7 +120,7 @@ impl PortTrail {
         has_more: bool,
         changes: u32,
     ) -> Option<Self> {
-        let between = PortsBetween::restored(between)?;
+        let between = Between::restored(between)?;
         if between.contains(first) || between.contains(last) {
             return None;
         }
@@ -254,7 +254,7 @@ pub(crate) mod tests {
         for port in 2..=10 {
             trail.add(port);
         }
-        for _ in 0..50 {
+        for _ in 0_i32..50_i32 {
             trail.add(11);
             trail.add(10);
         }

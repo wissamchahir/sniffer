@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use super::{opened, start, start_on};
 use crate::VariantArray;
 use crate::adapter::{choose, internet_address, list};
-use crate::block::AddressBlock;
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL};
+use crate::block::Subnet;
+use crate::capture::{Conclusion, Fault, NpcapError, Observation, STATISTICS_INTERVAL};
 use crate::libpcap;
 use crate::mirroring::Mirroring;
 use crate::npcap::{NpcapLibrary, detect};
@@ -50,7 +50,7 @@ fn reports_why_a_capture_could_not_start_with_npcap() {
     start(
         &loaded,
         "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
-        AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+        Subnet::try_from("192.168.137.0/24").expect("a block"),
         Mirroring::Off,
         Arc::new(Registry::built_in()),
         move |event| sender.send(event).is_ok(),
@@ -60,9 +60,7 @@ fn reports_why_a_capture_could_not_start_with_npcap() {
     assert!(
         matches!(
             event,
-            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
-                _
-            ))))
+            Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(_))))
         ),
         "{event:?}"
     );
@@ -103,14 +101,14 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
             .ok()
     })
     .find_map(|event| match event {
-        CaptureEvent::Statistics(statistics) if statistics.received > 0 => Some(statistics),
-        CaptureEvent::Statistics(_)
-        | CaptureEvent::Datagram(_)
-        | CaptureEvent::Unread(_)
-        | CaptureEvent::Arp(_)
-        | CaptureEvent::Syn(_)
-        | CaptureEvent::Idle
-        | CaptureEvent::Ended(_) => None,
+        Observation::Statistics(statistics) if statistics.received > 0 => Some(statistics),
+        Observation::Statistics(_)
+        | Observation::Datagram(_)
+        | Observation::Unread(_)
+        | Observation::Arp(_)
+        | Observation::Syn(_)
+        | Observation::Idle
+        | Observation::Ended(_) => None,
     });
     counted.expect("the adapter reports its kernel count");
 }
@@ -122,7 +120,7 @@ fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link_with_
     start(
         &loaded,
         "\\Device\\NPF_Loopback".to_owned(),
-        AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+        Subnet::try_from("127.0.0.0/8").expect("a block"),
         Mirroring::Off,
         Arc::new(Registry::built_in()),
         move |event| sender.send(event).is_ok(),
@@ -130,8 +128,8 @@ fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link_with_
     .expect("the capture thread starts");
     assert_eq!(
         receiver.recv_timeout(PATIENCE).ok(),
-        Some(CaptureEvent::Ended(CaptureEnd::Failed(
-            CaptureFailure::UnreadableLink(0)
+        Some(Observation::Ended(Conclusion::Failed(
+            Fault::UnreadableLink(0)
         )))
     );
 }
@@ -199,7 +197,7 @@ impl crate::capture::Frames for Rewritten {
         }
     }
 
-    fn statistics(&mut self) -> Result<Option<crate::capture::Statistics>, CaptureFailure> {
+    fn statistics(&mut self) -> Result<Option<crate::capture::Statistics>, Fault> {
         crate::capture::Frames::statistics(&mut self.live)
     }
 }
@@ -228,7 +226,7 @@ impl crate::capture::Frames for Endless {
         }
     }
 
-    fn statistics(&mut self) -> Result<Option<crate::capture::Statistics>, CaptureFailure> {
+    fn statistics(&mut self) -> Result<Option<crate::capture::Statistics>, Fault> {
         Ok(None)
     }
 }
@@ -250,7 +248,7 @@ impl crate::capturing::CaptureSystem for Flood {
         Ok(crate::processes::Reading::default())
     }
 
-    fn detect_npcap(&self) -> Result<crate::npcap::Npcap, crate::npcap::NpcapProblem> {
+    fn detect_npcap(&self) -> Result<crate::npcap::Npcap, crate::npcap::Defect> {
         detect().map(|loaded| loaded.npcap())
     }
 
@@ -261,7 +259,7 @@ impl crate::capturing::CaptureSystem for Flood {
             description: "Adapter for loopback traffic capture".to_owned(),
             addresses: vec![crate::adapter::InterfaceAddress {
                 address,
-                network: AddressBlock::new(address, 32).expect("a block"),
+                network: Subnet::new(address, 32).expect("a block"),
             }],
         }])
     }
@@ -282,13 +280,13 @@ impl crate::capturing::CaptureSystem for Flood {
         &self,
         adapter: &crate::adapter::CaptureAdapter,
         mirroring: Mirroring,
-        events: crate::service::Sink<CaptureEvent>,
+        events: crate::service::Sink<Observation>,
         special: Arc<Registry>,
     ) -> Result<(), crate::capture::Unopened> {
         let network = adapter.network;
         let delivered = Arc::clone(&self.delivered);
-        let mut send = move |event: CaptureEvent| {
-            if matches!(event, CaptureEvent::Datagram(_)) {
+        let mut send = move |event: Observation| {
+            if matches!(event, Observation::Datagram(_)) {
                 delivered.fetch_add(1, Ordering::Relaxed);
             }
             events.has_delivered(event)
@@ -845,7 +843,7 @@ fn reports_a_capture_thread_that_windows_cannot_create_with_npcap() {
         loaded,
         std::thread::Builder::new().stack_size(UNRESERVABLE_STACK_BYTES),
         "\\Device\\NPF_Loopback".to_owned(),
-        AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+        Subnet::try_from("127.0.0.0/8").expect("a block"),
         Mirroring::Off,
         Arc::new(Registry::built_in()),
         |_| true,

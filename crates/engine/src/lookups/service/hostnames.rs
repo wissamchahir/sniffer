@@ -103,7 +103,7 @@ impl LookupService {
 mod tests {
     use super::super::tests::{Fake, GOOGLE, GOOGLE_V6, IANA_V6, ipv4, ipv6, organization, run};
     use crate::connectivity::Reach;
-    use crate::lookups::{Command, Lookup, Registration, ResolvedHostname, ScriptedLookups};
+    use crate::lookups::{Command, Lookup, Registration, ResolvedHostname, ScriptedSystem};
 
     use std::net::IpAddr;
     use std::time::Duration;
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn looks_up_each_peer_once_and_verifies_its_name() {
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &["dns.google"])
                 .addressing("dns.google", &[GOOGLE]),
         );
@@ -129,7 +129,7 @@ mod tests {
     fn looks_up_an_ipv6_peer_through_ip6_arpa_and_the_ipv6_bootstrap() {
         let reverse = "8.8.8.8.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.6.8.4.0.6.8.4.1.0.0.2.ip6.arpa";
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE_V6, &["dns.google"])
                 .addressing("dns.google", &[GOOGLE_V6]),
         );
@@ -176,7 +176,7 @@ mod tests {
     fn says_nothing_or_unverified_when_the_name_is_missing_or_points_elsewhere() {
         let elsewhere = ipv4([1, 1, 1, 1]);
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &["spoofed.example"])
                 .addressing("spoofed.example", &[elsewhere])
                 .unnamed(elsewhere, Duration::from_secs(517)),
@@ -195,7 +195,7 @@ mod tests {
         let orders: [&[&str]; 2] = [&["a..example", "dns.google"], &["dns.google", "a..example"]];
         for order in orders {
             let fake = Fake::resolving(
-                ScriptedLookups::default()
+                ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("dns.google", &[GOOGLE]),
             );
@@ -219,7 +219,7 @@ mod tests {
         ];
         for order in orders {
             let fake = Fake::resolving(
-                ScriptedLookups::default()
+                ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("dns.google", &[GOOGLE])
                     .addressing("spoofed.example", &[elsewhere]),
@@ -238,12 +238,12 @@ mod tests {
     #[test]
     fn keeps_one_peers_flood_of_pointer_names_from_stalling_the_next_peer() {
         let hostile = ipv4([1, 1, 1, 1]);
-        let flood: Vec<String> = (0..500)
+        let flood: Vec<String> = (0_i32..500_i32)
             .map(|number| format!("h{number:03}.attacker.example"))
             .collect();
         let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(ipv4([1, 1, 1, 1]), &flood)
                 .pointing(GOOGLE, &["dns.google"])
                 .addressing("dns.google", &[GOOGLE]),
@@ -277,7 +277,7 @@ mod tests {
         ];
         for order in orders {
             let fake = Fake::resolving(
-                ScriptedLookups::default()
+                ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("dns.google", &[GOOGLE]),
             );
@@ -299,13 +299,13 @@ mod tests {
 
     #[test]
     fn a_peer_with_many_pointer_names_does_not_hold_every_other_lookup_behind_its_walk() {
-        let hostile: Vec<String> = (0..64)
+        let hostile: Vec<String> = (0_i32..64_i32)
             .map(|index| format!("h{index}.attacker.example"))
             .collect();
         let hostile: Vec<&str> = hostile.iter().map(String::as_str).collect();
         let other = ipv4([1, 1, 1, 1]);
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &hostile)
                 .pointing(ipv4([1, 1, 1, 1]), &["one.one.one.one"])
                 .addressing("one.one.one.one", &[other]),
@@ -330,14 +330,14 @@ mod tests {
     #[test]
     fn verifies_a_valid_name_after_a_walk_yields_between_forward_queries() {
         let other = ipv4([1, 1, 1, 1]);
-        let mut pointer: Vec<String> = (0..32)
+        let mut pointer: Vec<String> = (0_i32..32_i32)
             .map(|index| format!("a{index:02}.attacker.example"))
             .collect();
         pointer.push("dns.google".to_owned());
-        pointer.extend((0..32).map(|index| format!("z{index:02}.attacker.example")));
+        pointer.extend((0_i32..32_i32).map(|index| format!("z{index:02}.attacker.example")));
         let pointer: Vec<&str> = pointer.iter().map(String::as_str).collect();
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &pointer)
                 .pointing(ipv4([1, 1, 1, 1]), &["one.one.one.one"])
                 .addressing("one.one.one.one", &[other])
@@ -360,11 +360,11 @@ mod tests {
             (ipv4([1, 1, 1, 2]), "b"),
             (ipv4([1, 1, 1, 3]), "c"),
         ];
-        let mut lookups = ScriptedLookups::default()
+        let mut lookups = ScriptedSystem::default()
             .pointing(GOOGLE, &["dns.google"])
             .addressing("dns.google", &[GOOGLE]);
         for (address, letter) in floods {
-            let flood: Vec<String> = (0..500)
+            let flood: Vec<String> = (0_i32..500_i32)
                 .map(|number| format!("{letter}{number:03}.attacker.example"))
                 .collect();
             let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
@@ -401,7 +401,7 @@ mod tests {
         let orders: [&[&str]; 2] = [&["b.example", "a.example"], &["a.example", "b.example"]];
         for order in orders {
             let fake = Fake::resolving(
-                ScriptedLookups::default()
+                ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("a.example", &[elsewhere])
                     .addressing("b.example", &[elsewhere]),

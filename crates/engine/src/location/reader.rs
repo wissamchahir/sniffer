@@ -564,8 +564,8 @@ mod tests {
             let records = (way == "walked").then(|| database.records());
             println!(
                 "way={way} read_ms={:.4} open_ms={:.4} working_set_after_open={} records={}",
-                read.as_secs_f64() * 1_000.0,
-                opening.elapsed().as_secs_f64() * 1_000.0,
+                read.as_secs_f64() * 1_000.0_f64,
+                opening.elapsed().as_secs_f64() * 1_000.0_f64,
                 working_set(),
                 records.map_or_else(|| "not walked".to_owned(), |count| count.to_string())
             );
@@ -590,10 +590,10 @@ mod tests {
         let looked = looking.elapsed();
         println!(
             "way={way} read_ms={:.4} open_ms={:.4} working_set_after_open={after_open} working_set_after_lookups={} found={found} lookups_per_second={:.0} records={}",
-            read.as_secs_f64() * 1_000.0,
-            open.as_secs_f64() * 1_000.0,
+            read.as_secs_f64() * 1_000.0_f64,
+            open.as_secs_f64() * 1_000.0_f64,
             working_set(),
-            100_000.0 / looked.as_secs_f64(),
+            100_000.0_f64 / looked.as_secs_f64(),
             records.map_or_else(|| "not walked".to_owned(), |count| count.to_string())
         );
     }

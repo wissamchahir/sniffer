@@ -12,10 +12,10 @@ use std::time::{Duration, SystemTime};
 use proptest::collection;
 
 use super::{
-    CaptureEnd, CaptureEvent, CaptureFailure, Frames, Next, NpcapError, Reporter, Statistics,
-    filter, filtered, guarded, run,
+    Conclusion, Fault, Frames, Next, NpcapError, Observation, Reporter, Statistics, filter,
+    filtered, guarded, run,
 };
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::datagram::tests::{
     CONSOLE_V6, PLAYER_V6, datagram_specification, first_piece, frame_of, ipv6_udp, middle_piece,
     udp,
@@ -101,15 +101,15 @@ impl Drop for Recording {
     }
 }
 
-fn this_computer() -> AddressBlock {
-    AddressBlock::try_from("192.168.1.0/24").expect("a block")
+fn this_computer() -> Subnet {
+    Subnet::try_from("192.168.1.0/24").expect("a block")
 }
 
 fn special() -> Registry {
     Registry::built_in()
 }
 
-fn replay(capture: &mut impl Frames) -> (Vec<CaptureEvent>, CaptureEnd) {
+fn replay(capture: &mut impl Frames) -> (Vec<Observation>, Conclusion) {
     let mut events = Vec::new();
     let end = run(
         capture,
@@ -124,10 +124,10 @@ fn replay(capture: &mut impl Frames) -> (Vec<CaptureEvent>, CaptureEnd) {
     (events, end)
 }
 
-fn peers(events: &[CaptureEvent]) -> Peers {
+fn peers(events: &[Observation]) -> Peers {
     let mut peers = Peers::default();
     for event in events {
-        if let CaptureEvent::Datagram(datagram) = event {
+        if let Observation::Datagram(datagram) = event {
             peers.record(*datagram, PEER_LIMIT);
         }
     }
@@ -200,7 +200,7 @@ fn expected_peers() -> Vec<(String, Traffic, Traffic)> {
 fn lists_every_public_address_of_the_recorded_computer_with_traffic_each_way() {
     let recording = Recording::write(0);
     let (events, end) = replay(&mut recording.open());
-    assert_eq!(end, CaptureEnd::Finished);
+    assert_eq!(end, Conclusion::Finished);
     assert_eq!(summary(&peers(&events)), expected_peers());
 }
 
@@ -249,18 +249,18 @@ fn the_kernel_filter_counts_fragments_as_the_reader_does() {
     assert_eq!(kept, [1514]);
 }
 
-fn counted(events: &[CaptureEvent]) -> (u64, u64) {
+fn counted(events: &[Observation]) -> (u64, u64) {
     events
         .iter()
         .fold((0, 0), |(ipv6, teredo), event| match event {
-            CaptureEvent::Unread(Unread::Ipv6) => (ipv6 + 1, teredo),
-            CaptureEvent::Unread(Unread::Teredo) => (ipv6, teredo + 1),
-            CaptureEvent::Datagram(_)
-            | CaptureEvent::Arp(_)
-            | CaptureEvent::Syn(_)
-            | CaptureEvent::Statistics(_)
-            | CaptureEvent::Idle
-            | CaptureEvent::Ended(_) => (ipv6, teredo),
+            Observation::Unread(Unread::Ipv6) => (ipv6 + 1, teredo),
+            Observation::Unread(Unread::Teredo) => (ipv6, teredo + 1),
+            Observation::Datagram(_)
+            | Observation::Arp(_)
+            | Observation::Syn(_)
+            | Observation::Statistics(_)
+            | Observation::Idle
+            | Observation::Ended(_) => (ipv6, teredo),
         })
 }
 
@@ -380,7 +380,7 @@ fn counts_only_the_ipv6_and_teredo_packets_it_cannot_read() {
     let recording = Recording::of(&frames, 0);
     let expected = expected_peers_beside_unread_packets();
     let (events, end) = replay(&mut recording.open());
-    assert_eq!(end, CaptureEnd::Finished);
+    assert_eq!(end, Conclusion::Finished);
     assert_eq!(counted(&events), (2, 1));
     assert_eq!(summary(&peers(&events)), expected);
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
@@ -445,7 +445,7 @@ fn reads_the_ipv6_peers_and_counts_only_the_teredo_tunnel() {
         ),
     ];
     let (events, end) = replay(&mut recording.open());
-    assert_eq!(end, CaptureEnd::Finished);
+    assert_eq!(end, Conclusion::Finished);
     assert_eq!(counted(&events), (0, 1));
     assert_eq!(summary(&peers(&events)), expected);
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
@@ -468,10 +468,10 @@ proptest::proptest! {
             .map(|datagram_specification| (seconds, microseconds, frame_of(datagram_specification)))
             .collect();
         let recording = Recording::of(&frames, 0);
-        let datagrams = |events: Vec<CaptureEvent>| {
+        let datagrams = |events: Vec<Observation>| {
             events
                 .into_iter()
-                .filter(|event| matches!(event, CaptureEvent::Datagram(_)))
+                .filter(|event| matches!(event, Observation::Datagram(_)))
                 .collect::<Vec<_>>()
         };
         let read = datagrams(replay(&mut recording.open()).0);
@@ -486,7 +486,7 @@ fn keeps_the_capture_time_of_each_packet() {
     let (events, _) = replay(&mut recording.open());
     assert_eq!(
         events.first(),
-        Some(&CaptureEvent::Datagram(Datagram {
+        Some(&Observation::Datagram(Datagram {
             sender_hardware: Some([2, 0, 0, 0, 0, 1]),
             local_hardware: Some([2, 0, 0, 0, 0, 1]),
             ports: Ports {
@@ -509,22 +509,22 @@ fn keeps_the_capture_time_of_each_packet() {
     );
 }
 
-fn headers_of(events: &[CaptureEvent], remote: &str, direction: Direction) -> Vec<Header> {
+fn headers_of(events: &[Observation], remote: &str, direction: Direction) -> Vec<Header> {
     events
         .iter()
         .filter_map(|event| match event {
-            CaptureEvent::Datagram(datagram)
+            Observation::Datagram(datagram)
                 if datagram.remote.to_string() == remote && datagram.direction == direction =>
             {
                 datagram.header
             }
-            CaptureEvent::Datagram(_)
-            | CaptureEvent::Unread(_)
-            | CaptureEvent::Arp(_)
-            | CaptureEvent::Syn(_)
-            | CaptureEvent::Statistics(_)
-            | CaptureEvent::Idle
-            | CaptureEvent::Ended(_) => None,
+            Observation::Datagram(_)
+            | Observation::Unread(_)
+            | Observation::Arp(_)
+            | Observation::Syn(_)
+            | Observation::Statistics(_)
+            | Observation::Idle
+            | Observation::Ended(_) => None,
         })
         .collect()
 }
@@ -606,10 +606,10 @@ fn tcp_frame_v6(
     frame
 }
 
-fn syns(events: Vec<CaptureEvent>) -> Vec<CaptureEvent> {
+fn syns(events: Vec<Observation>) -> Vec<Observation> {
     events
         .into_iter()
-        .filter(|event| matches!(event, CaptureEvent::Syn(_)))
+        .filter(|event| matches!(event, Observation::Syn(_)))
         .collect()
 }
 
@@ -636,7 +636,7 @@ fn the_kernel_filter_keeps_a_tcp_syn_to_the_console_as_the_reader_does() {
     let read = syns(replay(&mut recording.open()).0);
     assert_eq!(
         read.first(),
-        Some(&CaptureEvent::Syn(Syn {
+        Some(&Observation::Syn(Syn {
             remote: Ipv4Addr::from(PEER).into(),
             local: Ipv4Addr::from(CONSOLE).into(),
             sender_hardware: Some([2, 0, 0, 0, 0, 1]),
@@ -669,7 +669,7 @@ fn writes_the_packet_lines_the_recording_format_shows() {
     let recording = Recording::write(0);
     let (events, _) = replay(&mut recording.open());
     for index in [0, 1, 9] {
-        let Some(CaptureEvent::Datagram(datagram)) = events.get(index) else {
+        let Some(Observation::Datagram(datagram)) = events.get(index) else {
             panic!("a datagram at {index}");
         };
         let line = Entry::Datagram(*datagram).to_string();
@@ -681,13 +681,13 @@ fn writes_the_packet_lines_the_recording_format_shows() {
 fn fails_on_a_recording_that_is_cut_short() {
     let recording = Recording::write(7);
     let (_, end) = replay(&mut recording.open());
-    assert!(matches!(end, CaptureEnd::Failed(_)), "{end:?}");
+    assert!(matches!(end, Conclusion::Failed(_)), "{end:?}");
 }
 
 struct Script {
     link_type: libpcap::Linktype,
     frames: Vec<Next<'static>>,
-    statistics: Result<Option<Statistics>, CaptureFailure>,
+    statistics: Result<Option<Statistics>, Fault>,
 }
 
 impl Frames for Script {
@@ -703,7 +703,7 @@ impl Frames for Script {
         }
     }
 
-    fn statistics(&mut self) -> Result<Option<Statistics>, CaptureFailure> {
+    fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
         self.statistics.clone()
     }
 }
@@ -730,14 +730,14 @@ fn reports_statistics_when_they_are_due() {
             true
         },
     );
-    assert_eq!(end, CaptureEnd::Finished);
+    assert_eq!(end, Conclusion::Finished);
     assert_eq!(
         events,
         [
-            CaptureEvent::Idle,
-            CaptureEvent::Statistics(statistics),
-            CaptureEvent::Idle,
-            CaptureEvent::Statistics(statistics)
+            Observation::Idle,
+            Observation::Statistics(statistics),
+            Observation::Idle,
+            Observation::Statistics(statistics)
         ]
     );
 }
@@ -747,7 +747,7 @@ fn says_why_it_stops_when_the_kernel_statistics_cannot_be_read() {
     let mut script = Script {
         link_type: libpcap::Linktype::ETHERNET,
         frames: vec![Next::Idle],
-        statistics: Err(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+        statistics: Err(Fault::Npcap(NpcapError::Said(Message::new(
             "no statistics",
         )))),
     };
@@ -764,11 +764,11 @@ fn says_why_it_stops_when_the_kernel_statistics_cannot_be_read() {
     );
     assert_eq!(
         end,
-        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+        Conclusion::Failed(Fault::Npcap(NpcapError::Said(Message::new(
             "no statistics"
         ))))
     );
-    assert_eq!(events, [CaptureEvent::Idle]);
+    assert_eq!(events, [Observation::Idle]);
 }
 
 #[test]
@@ -778,18 +778,18 @@ fn notices_nobody_listens_while_no_packet_or_statistics_arrive() {
         frames: vec![Next::Idle, Next::Idle, Next::Idle],
         statistics: Ok(None),
     };
-    let mut sends = 0;
+    let mut sends = 0_i32;
     let end = run(
         &mut script,
         this_computer(),
         &special(),
         Duration::ZERO,
         &mut |_| {
-            sends += 1;
+            sends += 1_i32;
             false
         },
     );
-    assert_eq!((end, sends), (CaptureEnd::Stopped, 1));
+    assert_eq!((end, sends), (Conclusion::Stopped, 1_i32));
 }
 
 #[test]
@@ -810,7 +810,7 @@ fn stops_when_nobody_listens_anymore() {
             Duration::ZERO,
             &mut |_| false
         ),
-        CaptureEnd::Stopped
+        Conclusion::Stopped
     );
     let recording = Recording::write(0);
     assert_eq!(
@@ -821,7 +821,7 @@ fn stops_when_nobody_listens_anymore() {
             Duration::MAX,
             &mut |_| false,
         ),
-        CaptureEnd::Stopped
+        Conclusion::Stopped
     );
 }
 
@@ -874,7 +874,7 @@ fn a_recording_has_no_kernel_statistics() {
     assert!(
         !events
             .iter()
-            .any(|event| matches!(event, CaptureEvent::Statistics(_)))
+            .any(|event| matches!(event, Observation::Statistics(_)))
     );
 }
 
@@ -884,9 +884,7 @@ fn reads_pcap_errors_as_idle_finished_or_failed() {
     assert_eq!(Next::from(libpcap::Error::NoMorePackets), Next::Finished);
     assert_eq!(
         Next::from(libpcap::Error::PcapError("read error".to_owned())),
-        Next::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
-            "read error"
-        ))))
+        Next::Failed(Fault::Npcap(NpcapError::Said(Message::new("read error"))))
     );
 }
 
@@ -909,7 +907,7 @@ fn keeps_the_kernel_drop_count() {
 #[test]
 fn filters_udp_and_each_tcp_syn_to_the_console_without_domain_name_or_time() {
     assert_eq!(
-        filter(AddressBlock::try_from("192.168.137.0/24").expect("a block")),
+        filter(Subnet::try_from("192.168.137.0/24").expect("a block")),
         "(ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
          ((src net 192.168.137.0/24 and not dst net 192.168.137.0/24) or \
          (dst net 192.168.137.0/24 and not src net 192.168.137.0/24))) or \
@@ -947,13 +945,13 @@ fn reports_the_sender_of_each_arp_frame_beside_the_udp_it_keeps() {
         statistics: Ok(None),
     };
     let (events, end) = replay(&mut script);
-    assert_eq!(end, CaptureEnd::Finished);
+    assert_eq!(end, Conclusion::Finished);
     assert_eq!(events.len(), 2);
     assert_eq!(
         events.first(),
-        Some(&CaptureEvent::Arp(claim(ROUTER, ROUTER_HARDWARE)))
+        Some(&Observation::Arp(claim(ROUTER, ROUTER_HARDWARE)))
     );
-    assert!(matches!(events.get(1), Some(CaptureEvent::Datagram(_))));
+    assert!(matches!(events.get(1), Some(Observation::Datagram(_))));
 }
 
 #[test]
@@ -973,10 +971,10 @@ fn reads_the_packets_of_an_adapter_without_ethernet() {
         statistics: Ok(None),
     };
     let (events, end) = replay(&mut script);
-    assert_eq!(end, CaptureEnd::Finished);
+    assert_eq!(end, Conclusion::Finished);
     assert_eq!(
         events,
-        [CaptureEvent::Datagram(Datagram {
+        [Observation::Datagram(Datagram {
             ports: Ports {
                 local: 50_000,
                 remote: 3478
@@ -1005,15 +1003,12 @@ fn says_once_how_a_capture_ended() {
         true
     })
     .report(|send| {
-        assert!(send(CaptureEvent::Idle));
-        CaptureEnd::Finished
+        assert!(send(Observation::Idle));
+        Conclusion::Finished
     });
     assert_eq!(
         events,
-        [
-            CaptureEvent::Idle,
-            CaptureEvent::Ended(CaptureEnd::Finished)
-        ]
+        [Observation::Idle, Observation::Ended(Conclusion::Finished)]
     );
 }
 
@@ -1021,18 +1016,16 @@ fn says_once_how_a_capture_ended() {
 fn says_why_a_capture_thread_panicked() {
     assert_eq!(
         guarded(|| panic!("the capture thread gave up")),
-        CaptureEnd::Failed(CaptureFailure::Panicked(Message::new(
-            "the capture thread gave up"
-        )))
+        Conclusion::Failed(Fault::Panicked(Message::new("the capture thread gave up")))
     );
-    assert_eq!(guarded(|| CaptureEnd::Finished), CaptureEnd::Finished);
+    assert_eq!(guarded(|| Conclusion::Finished), Conclusion::Finished);
 }
 
 #[test]
 fn says_a_capture_thread_panicked_without_a_reason() {
     assert_eq!(
         guarded(|| panic::panic_any(7_u8)),
-        CaptureEnd::Failed(CaptureFailure::PanickedUnsaid)
+        Conclusion::Failed(Fault::PanickedUnsaid)
     );
 }
 
@@ -1046,9 +1039,7 @@ fn says_a_capture_failed_when_its_thread_dies_without_an_end() {
     outcome.expect_err("the capture thread dies");
     assert_eq!(
         receiver.try_iter().collect::<Vec<_>>(),
-        [CaptureEvent::Ended(CaptureEnd::Failed(
-            CaptureFailure::Vanished
-        ))]
+        [Observation::Ended(Conclusion::Failed(Fault::Vanished))]
     );
 }
 
@@ -1067,7 +1058,7 @@ fn refuses_an_adapter_whose_packets_it_cannot_read() {
             Duration::ZERO,
             &mut |_| true
         ),
-        CaptureEnd::Failed(CaptureFailure::UnreadableLink(113))
+        Conclusion::Failed(Fault::UnreadableLink(113))
     );
 }
 
@@ -1076,16 +1067,16 @@ fn tagged(frame: &[u8]) -> Vec<u8> {
     [addresses, &[0x81, 0x00, 0x00, 0x05], rest].concat()
 }
 
-fn kind(event: &CaptureEvent) -> &'static str {
+fn kind(event: &Observation) -> &'static str {
     match event {
-        CaptureEvent::Datagram(_) => "datagram",
-        CaptureEvent::Unread(Unread::Ipv6) => "unread ipv6",
-        CaptureEvent::Unread(Unread::Teredo) => "unread teredo",
-        CaptureEvent::Arp(_) => "arp",
-        CaptureEvent::Syn(_) => "syn",
-        CaptureEvent::Statistics(_) => "statistics",
-        CaptureEvent::Idle => "idle",
-        CaptureEvent::Ended(_) => "ended",
+        Observation::Datagram(_) => "datagram",
+        Observation::Unread(Unread::Ipv6) => "unread ipv6",
+        Observation::Unread(Unread::Teredo) => "unread teredo",
+        Observation::Arp(_) => "arp",
+        Observation::Syn(_) => "syn",
+        Observation::Statistics(_) => "statistics",
+        Observation::Idle => "idle",
+        Observation::Ended(_) => "ended",
     }
 }
 

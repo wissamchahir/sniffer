@@ -423,7 +423,7 @@ mod tests {
                 | DNS_QUERY_TREAT_AS_FQDN)
                 .cast_unsigned(),
         );
-        for _ in 0..100 {
+        for _ in 0_i32..100_i32 {
             let (sender, receiver) = mpsc::channel();
             query("localhost", as_u16::DNS_TYPE_A, options, move |outcome| {
                 sender

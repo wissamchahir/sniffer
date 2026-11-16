@@ -8,7 +8,7 @@ use etherparse::{IpDscp, IpEcn};
 
 use crate::VariantArray;
 use crate::adapter::{AdapterId, Origin};
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
 use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
@@ -166,7 +166,7 @@ impl fmt::Display for Note {
 pub struct Opening {
     pub run: RunNumber,
     pub origin: Origin,
-    pub network: AddressBlock,
+    pub network: Subnet,
     pub adapter: AdapterId,
 }
 
@@ -544,7 +544,7 @@ fn opening(fields: &str) -> Option<Opening> {
     Some(Opening {
         run: run.parse().ok()?,
         origin: Origin::named(origin)?,
-        network: AddressBlock::try_from(network).ok()?,
+        network: Subnet::try_from(network).ok()?,
         adapter: AdapterId::of(adapter),
     })
 }

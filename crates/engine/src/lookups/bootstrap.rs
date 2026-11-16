@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::http::{AddressError, HttpsAddress};
 use crate::json::Json;
 
@@ -8,8 +8,8 @@ use super::registry;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bootstrap {
-    prefixes: Vec<(AddressBlock, HttpsAddress)>,
-    refusals: Vec<(AddressBlock, AddressError)>,
+    prefixes: Vec<(Subnet, HttpsAddress)>,
+    refusals: Vec<(Subnet, AddressError)>,
 }
 
 impl Bootstrap {
@@ -21,7 +21,7 @@ impl Bootstrap {
             let [blocks, bases] = service.items() else {
                 continue;
             };
-            let Some(blocks) = blocks.known_items(|text| AddressBlock::try_from(text).ok()) else {
+            let Some(blocks) = blocks.known_items(|text| Subnet::try_from(text).ok()) else {
                 continue;
             };
             let texts: Vec<&str> = bases.items().iter().filter_map(Json::text).collect();
@@ -88,7 +88,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
 
     use super::Bootstrap;
-    use crate::block::AddressBlock;
+    use crate::block::Subnet;
     use crate::http::{AddressError, HttpsAddress};
     use crate::json::tests::{object, text};
     use crate::json::{Json, parse};
@@ -336,7 +336,7 @@ pub(crate) mod tests {
             prefix_length in 0_u8..=32,
             extra_bases in prop::collection::vec(any::<String>(), 0..2),
         ) {
-            let first = AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length)
+            let first = Subnet::new(Ipv4Addr::from_bits(bits), prefix_length)
                 .expect("a block")
                 .to_string();
             let mut bases = vec!["https://rdap.arin.net/registry/".to_owned()];

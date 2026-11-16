@@ -8,7 +8,7 @@ use etherparse::{
 
 use crate::VariantArray;
 use crate::arp::Claim;
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::libpcap;
 use crate::special::Registry;
 use crate::teredo::{self, TunnelReading};
@@ -90,7 +90,7 @@ impl FrameReading {
     pub fn of(
         frame: &[u8],
         link: LinkLayer,
-        network: AddressBlock,
+        network: Subnet,
         time: SystemTime,
         special: &Registry,
     ) -> Option<Self> {
@@ -229,7 +229,7 @@ impl<'frame> Parsed<'frame> {
         })
     }
 
-    fn sides(&self, network: AddressBlock) -> Option<(Ipv4Addr, Direction)> {
+    fn sides(&self, network: Subnet) -> Option<(Ipv4Addr, Direction)> {
         match (
             network.has_address(self.source),
             network.has_address(self.destination),
@@ -309,7 +309,7 @@ struct Read<'special> {
 }
 
 impl Read<'_> {
-    fn syn(&self, net: &NetSlice<'_>, tcp: &TcpSlice<'_>, network: AddressBlock) -> Option<Syn> {
+    fn syn(&self, net: &NetSlice<'_>, tcp: &TcpSlice<'_>, network: Subnet) -> Option<Syn> {
         if !tcp.syn() || tcp.ack() {
             return None;
         }
@@ -352,7 +352,7 @@ impl Read<'_> {
         &self,
         packet: &SlicedPacket<'_>,
         ipv4: &Ipv4Slice<'_>,
-        network: AddressBlock,
+        network: Subnet,
     ) -> Option<FrameReading> {
         let parsed = Parsed::of(packet, ipv4)?;
         let (local, direction) = parsed.sides(network)?;

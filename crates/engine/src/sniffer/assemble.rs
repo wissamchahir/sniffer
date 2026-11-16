@@ -13,10 +13,10 @@ use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
 #[cfg(windows)]
 use crate::line::WindowsPinger;
-use crate::line::{LineService, LineState, Pinger, Reply};
+use crate::line::{Monitor, Pinger, Quality, Reply};
 #[cfg(windows)]
-use crate::lists::WindowsLists;
-use crate::lists::{Lists, ListsService, ListsSystem, SHA_256_BYTES, Sources};
+use crate::lists::WindowsHasher;
+use crate::lists::{Hasher, Lists, ListsService, SHA_256_BYTES, Sources};
 #[cfg(windows)]
 use crate::local_time::WindowsZoneClock;
 use crate::local_time::{NoZoneClock, ZoneClock};
@@ -24,8 +24,8 @@ use crate::lookups::{
     self, DnsReply, HostnameFailure, LookupService, LookupSystem, Lookups, Question,
 };
 #[cfg(windows)]
-use crate::network::WindowsNetwork;
-use crate::network::{Network, UnpluggedNetwork};
+use crate::network::WindowsConnection;
+use crate::network::{Network, Unplugged};
 use crate::service::Sink;
 use crate::service::{
     Changes, Clock, Commands, Handle, Mailbox, Service, StartError, StartFailure, Step, start,
@@ -68,7 +68,7 @@ pub struct Parts {
     pub folders: Result<Folders, FolderError>,
     pub network: Arc<dyn Network>,
     pub lookups: Box<dyn LookupSystem>,
-    pub lists: Arc<dyn ListsSystem>,
+    pub lists: Arc<dyn Hasher>,
     pub line: Box<dyn Pinger>,
     pub neighbours: Box<dyn Neighbours>,
     pub zones: Box<dyn ZoneClock>,
@@ -82,7 +82,7 @@ impl Parts {
         Self {
             capture,
             folders: Err(FolderError::Unnamed),
-            network: Arc::new(UnpluggedNetwork),
+            network: Arc::new(Unplugged),
             lookups: Box::new(NoLookups),
             lists: Arc::new(NoLists),
             line: Box::new(NoPinger),
@@ -104,7 +104,7 @@ impl LookupSystem for NoLookups {
 
 struct NoLists;
 
-impl ListsSystem for NoLists {
+impl Hasher for NoLists {
     fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
         None
     }
@@ -125,9 +125,9 @@ impl Parts {
         Self {
             capture: Box::new(WindowsCapture::default()),
             folders: Folders::locate(),
-            network: Arc::new(WindowsNetwork::open()),
-            lookups: Box::new(lookups::WindowsLookups),
-            lists: Arc::new(WindowsLists),
+            network: Arc::new(WindowsConnection::open()),
+            lookups: Box::new(lookups::WindowsSystem),
+            lists: Arc::new(WindowsHasher),
             line: Box::new(WindowsPinger),
             neighbours: Box::new(WindowsNeighbours),
             zones: Box::new(WindowsZoneClock::default()),
@@ -258,7 +258,7 @@ fn start_storage(
 fn start_lists(
     changes: &Changes,
     capture: &Handle<CaptureService>,
-    system: Arc<dyn ListsSystem>,
+    system: Arc<dyn Hasher>,
     network: Arc<dyn Network>,
     folders: Result<Folders, FolderError>,
     special: Arc<Registry>,
@@ -293,22 +293,18 @@ fn start_line(
     target: IpAddr,
     pinger: Box<dyn Pinger>,
     wiring: &Arc<Wiring>,
-) -> Result<Handle<LineService>, StartError> {
+) -> Result<Handle<Monitor>, StartError> {
     let feed = capture.commands();
     let wire = Arc::clone(wiring);
-    let started = start(
-        LineState::new(target),
-        changes,
-        move |publisher, mailbox| {
-            wire.join(
-                feed.has_subscribed(Subscription::Runs(
-                    mailbox.sink_reserving_room(|incoming| incoming, Feed::is_run_letter),
-                )),
-                Step::LineFeed,
-            );
-            LineService::new(publisher, pinger)
-        },
-    );
+    let started = start(Quality::new(target), changes, move |publisher, mailbox| {
+        wire.join(
+            feed.has_subscribed(Subscription::Runs(
+                mailbox.sink_reserving_room(|incoming| incoming, Feed::is_run_letter),
+            )),
+            Step::LineFeed,
+        );
+        Monitor::new(publisher, pinger)
+    });
     wiring.checked(started)
 }
 

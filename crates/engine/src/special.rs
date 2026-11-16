@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, LazyLock, RwLock};
 
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::lists::csv::rows;
 use crate::lock::Recovered as _;
 use crate::lookups::Family;
@@ -21,7 +21,7 @@ static BUILT_IN: LazyLock<SpecialBlocks> = LazyLock::new(|| SpecialBlocks {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SpecialBlock {
-    block: AddressBlock,
+    block: Subnet,
     reachability: Reachability,
 }
 
@@ -113,7 +113,7 @@ impl SpecialBlocks {
     pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
         match address.into() {
             IpAddr::V4(address) => {
-                !AddressBlock::MULTICAST.has_address(address)
+                !Subnet::MULTICAST.has_address(address)
                     && self.ipv4.as_ref().is_some_and(|ipv4| {
                         reachability(ipv4, IpAddr::V4(address)) == Reachability::Reachable
                     })
@@ -124,7 +124,7 @@ impl SpecialBlocks {
                         match reachability(ipv6, IpAddr::V6(address)) {
                             Reachability::Reachable => match translated(address) {
                                 Some(embedded) => self.is_public(embedded),
-                                None => AddressBlock::GLOBAL_UNICAST_IPV6.has_address(address),
+                                None => Subnet::GLOBAL_UNICAST_IPV6.has_address(address),
                             },
                             Reachability::Unreachable => false,
                             Reachability::ByCarriedAddress => {
@@ -214,7 +214,7 @@ fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
             Some(_) | None => Reachability::Unreachable,
         };
         for cell in row.fields.get(block_column)?.split(',') {
-            let block = AddressBlock::try_from(cell.split_whitespace().next()?).ok()?;
+            let block = Subnet::try_from(cell.split_whitespace().next()?).ok()?;
             specials.push(SpecialBlock {
                 block,
                 reachability,

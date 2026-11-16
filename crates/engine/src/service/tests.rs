@@ -332,7 +332,7 @@ fn asks_for_the_time_once_for_each_batch_of_letters() {
         &changes,
         move |log, mailbox: Mailbox<Counting>| {
             let sink = mailbox.sink(|word: String| word);
-            for _ in 0..3 {
+            for _ in 0_i32..3_i32 {
                 assert!(sink.has_delivered("event".to_owned()));
             }
             Counting {
@@ -396,7 +396,7 @@ fn a_command_goes_before_a_backlog_of_events() {
         assert!(sink.has_delivered(number));
     }
     assert!(handle.has_sent(()));
-    let position = (0..50)
+    let position = (0_i32..50_i32)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .position(|number| number == 0);
     assert!(
@@ -450,7 +450,7 @@ fn a_flood_wakes_each_interval_before_its_last_event() {
     let changes = Changes::default();
     let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Flood>| {
         let sink = mailbox.sink(|_event: ()| ());
-        for _ in 0..2_000 {
+        for _ in 0_i32..2_000_i32 {
             assert!(sink.has_delivered(()));
         }
         Flood {
@@ -512,7 +512,7 @@ fn a_time_that_comes_during_a_flood_wakes_before_its_last_event() {
     let changes = Changes::default();
     let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Timed>| {
         let sink = mailbox.sink(|_event: ()| ());
-        for _ in 0..1_000 {
+        for _ in 0_i32..1_000_i32 {
             assert!(sink.has_delivered(()));
         }
         Timed { log, alarm: None }
@@ -585,10 +585,10 @@ fn takes_every_waiting_command_before_the_next_event() {
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     assert!(handle.has_sent(100));
     assert!(handle.has_sent(101));
-    for _ in 1..=5 {
+    for _ in 1_i32..=5_i32 {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let order: Vec<u32> = (0..5)
+    let order: Vec<u32> = (0_i32..5_i32)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .collect();
     assert_eq!(order, [1, 100, 101, 2, 3]);
@@ -1004,7 +1004,7 @@ impl Service for Spawner {
     const THREAD: &str = "spawner";
 
     fn command(&mut self, work: Work, _now: Moment) {
-        let stack = matches!(work, Work::Unstartable).then_some(1 << 50);
+        let stack = matches!(work, Work::Unstartable).then_some(1 << 50_i32);
         let spawned = self.mailbox.spawn(
             "spawner-worker",
             stack,
@@ -1231,10 +1231,10 @@ fn counts_the_letters_waiting_before_a_service_hears_them() {
     }
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     assert_eq!(handle.backlog(), 2);
-    for _ in 1..=4 {
+    for _ in 1_i32..=4_i32 {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let heard_numbers: Vec<u32> = (0..3)
+    let heard_numbers: Vec<u32> = (0_i32..3_i32)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .collect();
     assert_eq!(heard_numbers, [1, 2, 3]);

@@ -7,7 +7,7 @@ use super::{
     AsNumber, BUILT_IN_NETWORKS, Cities, Country, GeoIpError, Geofeed, Location, Locations,
     MaxMindDatabase, MaxMindLayout, NetworkName, Place, Stated, Zone,
 };
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::lookups::Family;
 use crate::special::SpecialBlocks;
 use crate::test_support::fixtures::{
@@ -135,7 +135,7 @@ fn keeps_the_record_counts_of_the_six_fixture_databases() {
 fn lists_the_networks_inside_a_block() {
     let locations = Locations::built_in();
     let inside = |text| {
-        AddressBlock::try_from(text)
+        Subnet::try_from(text)
             .map(|block| locations.networks_within(block))
             .expect("a block")
     };
@@ -152,7 +152,7 @@ fn lists_the_networks_inside_an_ipv6_block() {
             .expect("the fixture is an ASN database"),
     ));
     let inside = |text| {
-        AddressBlock::try_from(text)
+        Subnet::try_from(text)
             .map(|block| locations.networks_within(block))
             .expect("a block")
     };
@@ -358,7 +358,7 @@ fn gives_no_zone_where_a_geofeed_row_states_the_place() {
     locations.add_geofeed(
         "cloudflare-egress",
         Arc::new(Geofeed::new(vec![(
-            AddressBlock::try_from("5.6.7.0/24").expect("a block"),
+            Subnet::try_from("5.6.7.0/24").expect("a block"),
             Stated::read("US", "Dallas").expect("a stated place"),
         )])),
     );

@@ -80,7 +80,7 @@ Ten ways a test once broke another test, or passed only by timing, and what to d
 Each seam a test replaces has one scripted test adapter, kept beside the seam, that keeps the real adapter's contract.
 
 - `sniffer_engine::test_support::TestEngine` is the one builder of the engine's `Parts`: it starts from a scripted adapter for every seam, a test replaces only the adapters it cares about, and `TestEngine::build` assembles the engine while `TestEngine::parts` hands the `Parts`, its `ManualClock` among them, to an app command, so a change to `Parts` touches only `TestEngine`.
-  The app's `crate::test_support::engine` starts it from a test capture, a scratch folder and `UnpluggedNetwork`.
+  The app's `crate::test_support::engine` starts it from a test capture, a scratch folder and `Unplugged`.
 - `sniffer_engine::test_support::adapter` builds every network adapter a test lists, and `wi_fi` and `hotspot` are the two the tests share.
 - `sniffer_engine::test_support::Scratch` is the one temporary folder: a test that writes a file writes it in a `Scratch`, which is fresh for each test and removed when the test drops it, and `Scratch::folders` gives the engine its folders inside it.
 - `crate::test_support::host` is the one builder of the app's `Host`, with no engine and nothing typed, and a test names only what it changes, such as `assembling` for its parts or `interrupted_by` for its interrupt check.
@@ -94,7 +94,7 @@ Each seam a test replaces has one scripted test adapter, kept beside the seam, t
   The Windows tests read `WindowsZoneClock` at fixed instants, with and without daylight saving time, and check that Windows' ICU knows every zone of the built-in cities.
 - `sniffer_engine::network::ScriptedNetwork` answers the network seam: it serves the pages of a `ServedPages`, or refuses with a reason, reports the reach the test names to every watcher, and can go offline when an address is fetched.
   A service that has to stop is scripted by name, with `dying_in_watch` or `dying_in_exchange`, and a start the test holds is scripted with a `Hold` it releases.
-- `sniffer_engine::lookups::ScriptedLookups` answers the lookup seam: its script is written per question, `pointing` and `unnamed` for an address's reverse name and `addressing` for a name's addresses, so a pointer question never gets addresses, an address question gets only the addresses of the family it asks for, and a name the script doesn't know answers no result, as the Windows adapter does.
+- `sniffer_engine::lookups::ScriptedSystem` answers the lookup seam: its script is written per question, `pointing` and `unnamed` for an address's reverse name and `addressing` for a name's addresses, so a pointer question never gets addresses, an address question gets only the addresses of the family it asks for, and a name the script doesn't know answers no result, as the Windows adapter does.
   It records each name it was asked, can take the network offline when a name is asked with `going_offline_on`, and a lookups service that has to stop is scripted with `dying`.
 
 ## The checks
@@ -142,6 +142,17 @@ Npcap's own send functions can't be banned that way, because Windows loads them 
 The `unreachable_pub` rule in `[workspace.lints.rust]` makes every `pub` item that no other crate can reach `pub(crate)`.
 
 Cargo itself refuses a dependency that no target uses, through the `[workspace.lints.cargo]` table in `Cargo.toml`, which every crate inherits.
+
+Every lint below is on as a warning in `Cargo.toml`, and each group says what it keeps out of the code.
+
+- Redundant code: `unused_qualifications`, `unused_trait_names`, `redundant_clone`, `return_and_then`
+- Silenced lints: `allow_attributes`
+- Ignored results: `let_underscore_drop`, `let_underscore_must_use`, `let_underscore_untyped`
+- Number literals: `default_numeric_fallback`
+- Unused code: `absolute_paths_not_starting_with_crate`, `elided_lifetimes_in_paths`, `macro_use_extern_crate`, `single_use_lifetimes`, `unused_crate_dependencies`, `unused_import_braces`, `unused_lifetimes`, `unused_macro_rules`
+- Hidden text: `non_ascii_idents`, `nonstandard_style`, `disallowed_script_idents`
+- Names and style: `derive_partial_eq_without_eq`, `empty_drop`, `empty_enum_variants_with_brackets`, `empty_structs_with_brackets`, `error_impl_error`, `redundant_test_prefix`, `same_name_method`, `single_char_lifetime_names`, `try_err`, `unnecessary_self_imports`, `min_ident_chars`
+- Package metadata: `cargo_common_metadata`, `negative_feature_names`, `wildcard_dependencies`
 
 ## Fuzzing
 

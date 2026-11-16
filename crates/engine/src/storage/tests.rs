@@ -17,7 +17,7 @@ use super::{
 };
 use crate::VariantArray as _;
 use crate::adapter::{AdapterId, Choice};
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::capturing::{CaptureState, Closing, Feed};
 use crate::datagram::{Datagram, Direction};
 use crate::folders::{FolderError, Folders};
@@ -74,7 +74,7 @@ fn label(text: &str) -> Edit {
 fn rule_targets() -> [Target; 5] {
     [
         Target::Address(FRIEND.into()),
-        Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
+        Target::Block(Subnet::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
         Target::Network(AsNumber(13_335)),
         Target::Organization("Example Mobile".to_owned()),
         Target::Type(IpType::GameServer),
@@ -534,7 +534,7 @@ fn an_ipv6_label_and_an_ipv6_block_rule_survive_a_restart_and_hide_the_peer() {
         )),
         Ok(())
     );
-    let block = AddressBlock::try_from("2001:4860::/32").expect("an IPv6 block");
+    let block = Subnet::try_from("2001:4860::/32").expect("an IPv6 block");
     assert_eq!(
         first.hide(vec![Target::Block(block)], &[]),
         Ok(vec![Outcome::Added(RuleId(1))])
@@ -1658,8 +1658,8 @@ fn a_reply_never_sent_answers_that_the_service_stopped() {
     assert_eq!(answer.recv(), Ok(Err(Problem::Stopped)));
     let (sender, heard) = mpsc::channel();
     let sunk_reply = StorageReply::to(Sink::new(move |value| sender.send(value).is_ok()));
-    sunk_reply.send(Ok(7));
-    assert_eq!(heard.try_iter().collect::<Vec<_>>(), [Ok(7)]);
+    sunk_reply.send(Ok(7_i32));
+    assert_eq!(heard.try_iter().collect::<Vec<_>>(), [Ok(7_i32)]);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use super::{
     BUILT_IN_REGISTRY, BUILT_IN_REGISTRY_V6, PublicAddress, Reachability, Registry, SpecialBlock,
     SpecialBlocks, is_public, parse_registry,
 };
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::lists::csv::rows;
 use crate::lookups::Family;
 use crate::test_support::{GOOGLE, INTERNET_PEER};
@@ -221,7 +221,7 @@ fn reads_a_registry_whose_quoted_cell_spans_lines() {
     assert_eq!(specials.len(), 2);
     assert_eq!(
         specials.first().map(|special| special.block),
-        Some(AddressBlock::try_from("192.31.196.0/24").expect("a block"))
+        Some(Subnet::try_from("192.31.196.0/24").expect("a block"))
     );
     assert!(
         specials
@@ -267,7 +267,7 @@ fn marks_reachable_blocks_from_the_registry_column() {
     assert_eq!(
         parse_registry("Address Block,Globally Reachable\n192.31.196.0/24,True\n"),
         Some(vec![SpecialBlock {
-            block: AddressBlock::try_from("192.31.196.0/24").expect("a block"),
+            block: Subnet::try_from("192.31.196.0/24").expect("a block"),
             reachability: Reachability::Reachable,
         }])
     );
@@ -352,12 +352,12 @@ fn counts_an_ipv6_address_as_public_only_inside_the_global_unicast_block() {
          e000::/4,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
          f000::/5,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
          f800::/6,Reserved by IETF,[RFC 3513]; [RFC 4291],\n";
-    let mut checked = 0;
+    let mut checked = 0_i32;
     for row in rows(address_space).skip(1) {
         let [prefix, allocation, ..] = row.fields.as_slice() else {
             panic!("a short row");
         };
-        let block = AddressBlock::try_from(&**prefix).expect("a block");
+        let block = Subnet::try_from(&**prefix).expect("a block");
         let IpAddr::V6(first) = block.first_address() else {
             panic!("{block} is not IPv6");
         };
@@ -371,9 +371,9 @@ fn counts_an_ipv6_address_as_public_only_inside_the_global_unicast_block() {
         if !is_global {
             assert!(!is_public(IpAddr::V6(last)), "{last} in {block}");
         }
-        checked += 1;
+        checked += 1_i32;
     }
-    assert_eq!(checked, 15);
+    assert_eq!(checked, 15_i32);
     assert!(is_public(ipv6("2000::1")));
 }
 

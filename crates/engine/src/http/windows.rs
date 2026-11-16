@@ -251,11 +251,11 @@ impl ExchangeRequest {
     }
 }
 
-pub struct WinHttp {
+pub struct WindowsExchange {
     session: HttpSession,
 }
 
-impl WinHttp {
+impl WindowsExchange {
     pub fn open() -> Result<Self, String> {
         Ok(Self {
             session: HttpSession::open()?,
@@ -274,7 +274,7 @@ impl WinHttp {
     }
 }
 
-impl Exchange for WinHttp {
+impl Exchange for WindowsExchange {
     fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached> {
         let exchanged = self.send(outgoing).map_err(said)?;
         let request = &exchanged.request;

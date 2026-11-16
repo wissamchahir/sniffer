@@ -4,13 +4,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
-use sniffer_engine::block::AddressBlock;
-use sniffer_engine::capture::{CaptureEvent, NpcapError, Unopened};
+use sniffer_engine::block::Subnet;
+use sniffer_engine::capture::{NpcapError, Observation, Unopened};
 use sniffer_engine::capturing::CaptureSystem;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::message::Message;
 use sniffer_engine::mirroring::Mirroring;
-use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::processes::Reading;
 use sniffer_engine::service::{Cause, Sink};
 use sniffer_engine::special::Registry;
@@ -39,7 +39,7 @@ impl Replay {
 }
 
 fn adapter(address: Ipv4Addr, prefix_length: u8) -> Result<Adapter, ListFailure> {
-    let network = AddressBlock::new(address, prefix_length).ok_or_else(|| {
+    let network = Subnet::new(address, prefix_length).ok_or_else(|| {
         ListFailure::Npcap(NpcapError::Said(Message::new(
             "the replay's adapter has no network",
         )))
@@ -60,9 +60,9 @@ impl CaptureSystem for Replay {
         Ok(Reading::default())
     }
 
-    fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+    fn detect_npcap(&self) -> Result<Npcap, Defect> {
         Ok(Npcap {
-            version: NpcapVersion::MINIMUM,
+            version: Version::MINIMUM,
             access: CaptureAccess::StandardUser,
         })
     }
@@ -83,7 +83,7 @@ impl CaptureSystem for Replay {
         &self,
         _adapter: &CaptureAdapter,
         _mirroring: Mirroring,
-        events: Sink<CaptureEvent>,
+        events: Sink<Observation>,
         _special: Arc<Registry>,
     ) -> Result<(), Unopened> {
         let datagrams = Arc::clone(&self.datagrams);
@@ -96,13 +96,13 @@ impl CaptureSystem for Replay {
     }
 }
 
-fn deliver(datagrams: &[Datagram], events: &Sink<CaptureEvent>, stopping: &AtomicBool) {
+fn deliver(datagrams: &[Datagram], events: &Sink<Observation>, stopping: &AtomicBool) {
     for datagram in datagrams {
         loop {
             if stopping.load(Ordering::Acquire) {
                 return;
             }
-            if events.has_delivered(CaptureEvent::Datagram(*datagram)) {
+            if events.has_delivered(Observation::Datagram(*datagram)) {
                 break;
             }
             thread::yield_now();

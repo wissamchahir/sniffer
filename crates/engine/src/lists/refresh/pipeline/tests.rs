@@ -17,11 +17,11 @@ use super::{Capped, Refresh, Unpacking, admit, request};
 use crate::block::IpRange;
 use crate::cache::FileName;
 use crate::http::{Conditional, EntityTag, FetchError, Header, Http, HttpsAddress, Validators};
-use crate::lists::catalogue::{CATALOGUE, Expected, ListKind, ListSource};
+use crate::lists::catalogue::{CATALOGUE, Expected, ListKind, Provider};
 use crate::lists::failure::Failure;
 use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
-use crate::lists::{KnownDigests, ListsSystem as _};
+use crate::lists::{Hasher as _, KnownDigests};
 use crate::location::GeoIpError;
 use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{
@@ -484,8 +484,8 @@ fn asks_for_each_monthly_packed_file_without_a_validator() {
     let packed: Vec<Expected> = CATALOGUE
         .iter()
         .filter_map(|entry| match entry.source {
-            ListSource::Monthly { packed, .. } => Some(packed),
-            ListSource::Feed(_) | ListSource::Page { .. } | ListSource::Checksummed { .. } => None,
+            Provider::Monthly { packed, .. } => Some(packed),
+            Provider::Feed(_) | Provider::Page { .. } | Provider::Checksummed { .. } => None,
         })
         .collect();
     assert_eq!(packed.len(), 1);

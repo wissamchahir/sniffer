@@ -293,7 +293,7 @@ struct RelayStart {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PeerSession<'session> {
+pub struct Member<'session> {
     pub address: IpAddr,
     pub kind: Kind,
     pub state: State,
@@ -478,14 +478,14 @@ impl Session {
     }
 
     #[cfg(test)]
-    fn peers(&self) -> impl Iterator<Item = PeerSession<'_>> {
+    fn peers(&self) -> impl Iterator<Item = Member<'_>> {
         self.arrival_order
             .iter()
             .filter_map(|address| self.peer(*address))
     }
 
     #[must_use]
-    pub(crate) fn peer(&self, address: IpAddr) -> Option<PeerSession<'_>> {
+    pub(crate) fn peer(&self, address: IpAddr) -> Option<Member<'_>> {
         let track = self.tracks.get(&address)?;
         let state = match (track.presence, self.phase) {
             (Presence::Left, _) => State::Left,
@@ -499,7 +499,7 @@ impl Session {
                 .chain(iter::once(&track.latest))
                 .map(|join| (join.first_packet, join.last_packet)),
         )?;
-        Some(PeerSession {
+        Some(Member {
             address,
             kind: track.kind(&self.numbers),
             state,

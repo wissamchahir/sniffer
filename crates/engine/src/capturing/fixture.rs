@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use crate::adapter::{Adapter, AdapterId, Choice};
-use crate::capture::CaptureEvent;
+use crate::capture::Observation;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::npcap::Npcap;
 pub(crate) use crate::test_support::adapter;
@@ -57,8 +57,8 @@ pub(crate) fn ready(adapters: Vec<Adapter>) -> Capturing {
     capturing
 }
 
-pub(crate) fn ipv6_datagram(direction: Direction) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+pub(crate) fn ipv6_datagram(direction: Direction) -> Observation {
+    Observation::Datagram(Datagram {
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
         ports: Ports {
             local: 6672,
@@ -75,8 +75,8 @@ pub(crate) fn ipv6_datagram(direction: Direction) -> CaptureEvent {
     })
 }
 
-pub(crate) fn datagram(direction: Direction) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+pub(crate) fn datagram(direction: Direction) -> Observation {
+    Observation::Datagram(Datagram {
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
         ports: Ports {
             local: 6672,
@@ -99,8 +99,8 @@ pub(crate) fn run_of(capturing: &Capturing) -> RunNumber {
     running(capturing).expect("a capture runs").0
 }
 
-pub(crate) fn from(remote: Ipv4Addr, direction: Direction) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+pub(crate) fn from(remote: Ipv4Addr, direction: Direction) -> Observation {
+    Observation::Datagram(Datagram {
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
         direction,
         bytes: 48,
