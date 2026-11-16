@@ -2,8 +2,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::SystemTime;
 
 use etherparse::{
-    IpNumber, Ipv4HeaderSlice, Ipv4Slice, Ipv6HeaderSlice, Ipv6Slice, LinkSlice, NetSlice,
-    SlicedPacket, TcpSlice, TransportSlice, UdpHeader, UdpHeaderSlice,
+    IpNumber, Ipv4HeaderSlice, Ipv4Slice, Ipv6Header, Ipv6HeaderSlice, Ipv6Slice, LinkSlice,
+    NetSlice, SlicedPacket, TcpSlice, TransportSlice, UdpHeader, UdpHeaderSlice,
 };
 
 use crate::VariantArray;
@@ -433,7 +433,9 @@ impl Read<'_> {
                 },
             ),
             direction,
-            bytes: header.payload_length().saturating_add(40),
+            bytes: header
+                .payload_length()
+                .saturating_add(u16::try_from(Ipv6Header::LEN).unwrap_or(u16::MAX)),
             header: Some(Header::of_ipv6(&header)),
             time: self.time,
         }))

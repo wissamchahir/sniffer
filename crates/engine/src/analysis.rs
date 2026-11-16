@@ -14,6 +14,8 @@ use crate::recording::{Entry, ReadError, RunLifecycle, RunStatistics, Runs, entr
 use crate::session::Owner;
 use crate::time::microseconds_since_epoch;
 
+const QUARTERS: usize = 4;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Packet {
     pub run: u32,
@@ -48,7 +50,9 @@ impl Spread {
     pub(crate) fn of(mut values: Vec<u64>) -> Option<Self> {
         values.sort_unstable();
         let rank = |numerator: usize| {
-            let index = (values.len() * numerator).div_ceil(4).saturating_sub(1);
+            let index = (values.len() * numerator)
+                .div_ceil(QUARTERS)
+                .saturating_sub(1);
             values.get(index).copied()
         };
         Some(Self {

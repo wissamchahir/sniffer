@@ -8,7 +8,7 @@ use sniffer_engine::storage::{PeerNotes, PeerSummary, SeenCounts, StoredJoin};
 use sniffer_engine::text;
 use sniffer_engine::times::PeerTimes;
 
-use super::general::counted;
+use super::general::{MICROSECONDS_PER_MILLISECOND, counted};
 use super::{UNKNOWN, duration, shown, traffic, utc};
 
 pub(crate) const NEVER_SEEN: &str = "Never seen.";
@@ -214,8 +214,8 @@ fn gaps_line(gaps: Option<Spread>) -> String {
 }
 
 fn milliseconds(microseconds: u64) -> String {
-    let whole = microseconds / 1_000;
-    let fraction = microseconds % 1_000;
+    let whole = microseconds / MICROSECONDS_PER_MILLISECOND;
+    let fraction = microseconds % MICROSECONDS_PER_MILLISECOND;
     if fraction == 0 {
         return whole.to_string();
     }

@@ -2,7 +2,7 @@ use std::time::{Duration, SystemTime};
 
 use super::catalogue::{CatalogueEntry, Every, ListSource};
 use super::failure::Failure;
-use super::month::{Month, date_name};
+use super::month::{DAY_NAME_DIGITS, Month, date_name};
 use crate::cache::FileName;
 use crate::http::{FetchError, Validators};
 use crate::retry;
@@ -95,7 +95,7 @@ impl Stamp {
 }
 
 fn is_day(text: &str) -> bool {
-    text.len() == 8 && text.bytes().all(|byte| byte.is_ascii_digit())
+    text.len() == DAY_NAME_DIGITS && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 pub(crate) fn file_name(entry: &CatalogueEntry, stamp: Option<&Stamp>) -> Option<FileName> {

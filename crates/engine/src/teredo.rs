@@ -7,7 +7,12 @@ use crate::datagram::{AddressReading, Direction};
 const TEREDO_PREFIX: [u16; 2] = [0x2001, 0x0000];
 const ORIGIN_INDICATION: [u8; 2] = [0x00, 0x00];
 const AUTHENTICATION: [u8; 2] = [0x00, 0x01];
-const AUTHENTICATION_FIXED_LENGTH: usize = 4 + 8 + 1;
+const AUTHENTICATION_HEADER_LENGTH: usize = 4;
+const AUTHENTICATION_NONCE_LENGTH: usize = 8;
+const AUTHENTICATION_CONFIRMATION_LENGTH: usize = 1;
+const AUTHENTICATION_FIXED_LENGTH: usize =
+    AUTHENTICATION_HEADER_LENGTH + AUTHENTICATION_NONCE_LENGTH + AUTHENTICATION_CONFIRMATION_LENGTH;
+const ORIGIN_INDICATION_LENGTH: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TeredoPeer {
@@ -59,13 +64,16 @@ pub(crate) fn read(payload: &[u8], outer: Ipv4Addr, direction: Direction) -> Tun
 fn parts(payload: &[u8]) -> Option<&[u8]> {
     let mut payload = payload;
     if payload.starts_with(&AUTHENTICATION) {
-        let [_, _, identifier, authentication] = payload.get(..4)?.try_into().ok()?;
+        let [_, _, identifier, authentication] = payload
+            .get(..AUTHENTICATION_HEADER_LENGTH)?
+            .try_into()
+            .ok()?;
         let length =
             AUTHENTICATION_FIXED_LENGTH + usize::from(identifier) + usize::from(authentication);
         payload = payload.get(length..)?;
     }
     if payload.starts_with(&ORIGIN_INDICATION) {
-        payload = payload.get(8..)?;
+        payload = payload.get(ORIGIN_INDICATION_LENGTH..)?;
     }
     Some(payload)
 }
@@ -88,7 +96,7 @@ pub(crate) fn mapped(address: Ipv6Addr) -> Option<(Ipv4Addr, u16)> {
     }
     let segments = address.segments();
     let port = !segments[5];
-    let client = (u32::from(segments[6]) << 16) | u32::from(segments[7]);
+    let client = (u32::from(segments[6]) << u16::BITS) | u32::from(segments[7]);
     Some((Ipv4Addr::from(!client), port))
 }
 

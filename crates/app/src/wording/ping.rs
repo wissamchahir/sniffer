@@ -4,7 +4,7 @@ use std::time::Duration;
 use sniffer_engine::line::{Reply, Unreachable};
 use sniffer_engine::ping::Tally;
 
-use super::general::{JSON_LINES_OPTION, counted};
+use super::general::{JSON_LINES_OPTION, MICROSECONDS_PER_MILLISECOND, counted};
 use crate::command::{COUNT_FLAG, CommandOption, CommandText, PEER_FLAG, TIMEOUT_FLAG};
 use crate::table;
 
@@ -146,7 +146,10 @@ fn percent(part: u32, whole: u32) -> u64 {
 
 fn rounded(duration: Duration) -> Duration {
     Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
-        + Duration::from_millis(u64::from(duration.subsec_micros() % 1_000 >= 500))
+        + Duration::from_millis(u64::from(
+            u64::from(duration.subsec_micros()) % MICROSECONDS_PER_MILLISECOND
+                >= MICROSECONDS_PER_MILLISECOND / 2,
+        ))
 }
 
 pub(crate) fn ping_tally(target: IpAddr, count: u32, tally: &Tally) -> String {

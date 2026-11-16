@@ -12,6 +12,7 @@ use super::memory;
 use super::replay::Replay;
 
 const WAIT_LIMIT: Duration = Duration::from_secs(60);
+const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
 const POLL: Duration = Duration::from_micros(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
@@ -56,7 +57,7 @@ impl Measurement {
         if nanoseconds == 0 {
             return 0;
         }
-        u64::try_from(u128::from(after_first).saturating_mul(1_000_000_000) / nanoseconds)
+        u64::try_from(u128::from(after_first).saturating_mul(NANOSECONDS_PER_SECOND) / nanoseconds)
             .unwrap_or(u64::MAX)
     }
 }

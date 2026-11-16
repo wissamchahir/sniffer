@@ -2,6 +2,9 @@ use std::time::SystemTime;
 
 use crate::time::utc_of;
 
+const MONTHS_PER_YEAR: u8 = 12;
+pub(crate) const DAY_NAME_DIGITS: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Month {
     year: i64,
@@ -21,7 +24,7 @@ impl Month {
         if self.month == 1 {
             Self {
                 year: self.year - 1,
-                month: 12,
+                month: MONTHS_PER_YEAR,
             }
         } else {
             Self {
@@ -44,14 +47,14 @@ impl Month {
             return None;
         }
         let month: u8 = month.parse().ok()?;
-        (1..=12).contains(&month).then_some(Self {
+        (1..=MONTHS_PER_YEAR).contains(&month).then_some(Self {
             year: year.parse().ok()?,
             month,
         })
     }
 
     pub(crate) fn count(self) -> i64 {
-        self.year * 12 + i64::from(self.month)
+        self.year * i64::from(MONTHS_PER_YEAR) + i64::from(self.month)
     }
 }
 

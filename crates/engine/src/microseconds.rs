@@ -3,6 +3,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 pub(crate) const DECIMALS: u32 = 6;
+pub(crate) const MILLIONTHS_PER_WHOLE: u64 = 10_u64.pow(DECIMALS);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Microseconds(u64);
@@ -23,8 +24,8 @@ impl fmt::Display for Microseconds {
         write!(
             formatter,
             "{}.{:06}",
-            self.0 / 10_u64.pow(DECIMALS),
-            self.0 % 10_u64.pow(DECIMALS)
+            self.0 / MILLIONTHS_PER_WHOLE,
+            self.0 % MILLIONTHS_PER_WHOLE
         )
     }
 }
@@ -58,7 +59,7 @@ pub(crate) fn millionths(text: &str) -> Option<u64> {
         whole(fraction)?
     };
     whole(whole_part)?
-        .checked_mul(10_u64.pow(DECIMALS))?
+        .checked_mul(MILLIONTHS_PER_WHOLE)?
         .checked_add(fraction.checked_mul(10_u64.pow(DECIMALS - digits))?)
 }
 

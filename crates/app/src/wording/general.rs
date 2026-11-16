@@ -17,6 +17,8 @@ use crate::table;
 use super::lists::CREDITS_HEADING;
 use super::storage::storage_problem;
 
+pub(super) const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
+
 pub(crate) fn unreached(reason: &Unreached) -> String {
     match reason {
         Unreached::Said(reason) => reason.text().to_owned(),

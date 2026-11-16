@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use crate::text::HEXADECIMAL_RADIX;
+
 const HIGH_SURROGATES: Range<u32> = 0xD800..0xDC00;
 const LOW_SURROGATES: Range<u32> = 0xDC00..0xE000;
 const SUPPLEMENTARY_CODE_POINT_BASE: u32 = 0x10000;
@@ -598,7 +600,7 @@ impl<'text> Reader<'text, '_> {
             .get(self.offset..self.offset + ESCAPE_HEX_DIGITS)
             .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
         self.offset += ESCAPE_HEX_DIGITS;
-        u32::from_str_radix(digits, 16).ok()
+        u32::from_str_radix(digits, HEXADECIMAL_RADIX).ok()
     }
 
     fn has_eaten(&mut self, byte: u8) -> bool {

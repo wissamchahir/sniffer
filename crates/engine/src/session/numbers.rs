@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::VariantArray;
 use crate::message::Message;
-use crate::microseconds::{DECIMALS, Microseconds, millionths, whole};
+use crate::microseconds::{MILLIONTHS_PER_WHOLE, Microseconds, millionths, whole};
 
 pub const HEADING: &str = "## Session numbers";
 pub(crate) const RECORDING: &str = "Recording";
@@ -374,7 +374,7 @@ impl Numbers {
                 .map(|_| Contradiction::VoiceReversed),
             self.relaying_above
                 .as_ref()
-                .filter(|ratio| ratio.amount.millionths <= 10_u64.pow(DECIMALS))
+                .filter(|ratio| ratio.amount.millionths <= MILLIONTHS_PER_WHOLE)
                 .map(|_| Contradiction::RelayingNotAboveOne),
         ]
         .into_iter()
