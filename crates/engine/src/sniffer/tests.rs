@@ -754,7 +754,7 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
             capturing
                 .peers()
                 .get(GOOGLE.into())
-                .is_some_and(|peer| peer.sent.packets == 160)
+                .is_some_and(|peer| peer.flow.sent.packets == 160)
         })
     }));
     let factor_of = |remote: Ipv4Addr| {

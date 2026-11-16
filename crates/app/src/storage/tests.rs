@@ -2282,3 +2282,27 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn history_of_an_empty_notebook_says_so_on_one_line() {
+    let scratch = Scratch::new();
+    assert_eq!(
+        said(&run(&scratch, &["history"])),
+        (0, "Your history is empty.\n", "")
+    );
+}
+
+#[test]
+fn peer_ends_its_text_in_one_newline() {
+    let scratch = Scratch::new();
+    let outcome = run(&scratch, &["peer", "--peer", "203.0.113.7"]);
+    assert_eq!(
+        outcome.output.split_once("IP type: ").map(|(head, _)| head),
+        Some("203.0.113.7\nLabel: none\nNote: none\nLists: none\n")
+    );
+    assert!(
+        outcome.output.ends_with("\nNever seen.\n"),
+        "{}",
+        outcome.output
+    );
+}

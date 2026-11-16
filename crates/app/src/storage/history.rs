@@ -6,7 +6,7 @@ use sniffer_engine::storage::Query;
 use super::render;
 use super::target::resolve;
 use crate::command::{
-    CommandFailure, Format, Host, chosen_format, options, unwritable, with_engine, with_storage,
+    CommandFailure, Host, chosen_format, options, rendered, with_engine, with_storage, write_text,
 };
 use crate::wording;
 
@@ -25,26 +25,28 @@ pub(super) fn peer(
         let sightings = sniffer.sightings_of(&[peer]);
         let peer_time = sniffer.local_time(peer);
         let sighting = sightings.rows.first();
-        Ok(match format {
-            Format::Text => {
+        Ok(rendered(
+            format,
+            || {
                 let details = sighting
                     .map_or_default(|row| crate::sightings::peer_details(row, peer_time.as_ref()));
-                render::peer(peer, &notes, found, &details)
-            }
-            Format::Json => render::peer_json(
-                peer,
-                &render::Found {
-                    notes: &notes,
-                    history: found.as_ref(),
-                    sighting,
-                    peer_time: peer_time.as_ref(),
-                    now: sniffer.now().wall,
-                },
-            )
-            .to_string(),
-        })
+                render::peer(peer, &notes, found.as_ref(), &details)
+            },
+            || {
+                render::peer_json(
+                    peer,
+                    &render::Found {
+                        notes: &notes,
+                        history: found.as_ref(),
+                        sighting,
+                        peer_time: peer_time.as_ref(),
+                        now: sniffer.now().wall,
+                    },
+                )
+            },
+        ))
     })?;
-    writeln!(output, "{text}").map_err(|error| unwritable(&error))
+    write_text(output, &text)
 }
 
 pub(super) fn history(
@@ -56,10 +58,11 @@ pub(super) fn history(
     options(&arguments, wording::JSON_ONLY)?;
     let text = with_storage(host, |storage| {
         let found = storage.history(Query::Everyone)?;
-        Ok(match format {
-            Format::Text => render::history(&found),
-            Format::Json => render::history_list_json(&found).to_string(),
-        })
+        Ok(rendered(
+            format,
+            || render::history(&found),
+            || render::history_list_json(&found),
+        ))
     })?;
-    writeln!(output, "{text}").map_err(|error| unwritable(&error))
+    write_text(output, &text)
 }

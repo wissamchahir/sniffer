@@ -235,7 +235,7 @@ fn row(
         |country| wording::shown(&country.code),
     )];
     if layout == SightingsLayout::Watch {
-        cells.push(wording::place_text(sighting.place.clone()));
+        cells.push(wording::place_text(sighting.place.as_ref()));
     }
     cells.extend([
         sighting.address.to_string(),

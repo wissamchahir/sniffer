@@ -28,23 +28,17 @@ pub(crate) fn echo_address(given: &str) -> Result<IpAddr, CommandFailure> {
 }
 
 fn count(options: &Options<'_>) -> Result<u32, CommandFailure> {
-    options.get(COUNT_FLAG).map_or(Ok(DEFAULT_COUNT), |given| {
-        given
-            .parse::<NonZeroU32>()
-            .map(NonZeroU32::get)
-            .map_err(|_| CommandFailure::Usage(wording::not_a_count(given)))
-    })
+    Ok(options
+        .parsed(COUNT_FLAG, wording::not_a_count)?
+        .map_or(DEFAULT_COUNT, NonZeroU32::get))
 }
 
 pub(crate) fn timeout(options: &Options<'_>) -> Result<Duration, CommandFailure> {
-    options
-        .get(TIMEOUT_FLAG)
-        .map_or(Ok(DEFAULT_TIMEOUT), |given| {
-            given
-                .parse::<NonZeroU32>()
-                .map(|milliseconds| Duration::from_millis(u64::from(milliseconds.get())))
-                .map_err(|_| CommandFailure::Usage(wording::not_a_timeout(given)))
-        })
+    Ok(options
+        .parsed(TIMEOUT_FLAG, wording::not_a_timeout)?
+        .map_or(DEFAULT_TIMEOUT, |milliseconds: NonZeroU32| {
+            Duration::from_millis(u64::from(milliseconds.get()))
+        }))
 }
 
 pub(crate) fn not_one_host(refused: NotOneHost) -> CommandFailure {

@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use super::numbers::Prose;
 use super::{
-    Counts, Ending, Facts, Flow, FragmentationCounts, NetworkOwners, Owner, Packet, RunCounter,
+    Counts, Ending, Facts, FragmentationCounts, NetworkOwners, OneWay, Owner, Packet, RunCounter,
     Spread, gaps, gather, owner,
 };
 use crate::capture::Statistics;
@@ -294,8 +294,8 @@ fn gathers_the_recording_its_notes_and_each_peers_flow() {
         maximum: value,
     };
     assert_eq!(
-        series.flow(Direction::Sent),
-        Flow {
+        series.one_way(Direction::Sent),
+        OneWay {
             packets: 1,
             bytes: 100,
             sizes: Some(same(100)),
@@ -303,8 +303,8 @@ fn gathers_the_recording_its_notes_and_each_peers_flow() {
         }
     );
     assert_eq!(
-        series.flow(Direction::Received),
-        Flow {
+        series.one_way(Direction::Received),
+        OneWay {
             packets: 2,
             bytes: 260,
             sizes: Some(Spread {
@@ -512,13 +512,13 @@ fn measures_no_gap_from_a_packet_before_the_capture_started() {
     ]);
     let gathered = facts(&text);
     let series = gathered.series.first().expect("one peer");
-    let received = series.flow(Direction::Received);
+    let received = series.one_way(Direction::Received);
     assert_eq!((received.packets, received.bytes), (2, 96));
     assert_eq!(received.sizes.map(|sizes| sizes.count), Some(2));
     assert_eq!(received.gaps, None);
     assert_eq!(
-        series.flow(Direction::Sent),
-        Flow {
+        series.one_way(Direction::Sent),
+        OneWay {
             packets: 0,
             bytes: 0,
             sizes: None,

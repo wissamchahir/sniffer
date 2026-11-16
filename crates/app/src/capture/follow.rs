@@ -13,7 +13,7 @@ use sniffer_engine::watch::{Revision, WatchView, Watcher};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::stopped;
-use crate::command::{CommandFailure, Format, Host, deadline_at, unwritable};
+use crate::command::{CommandFailure, Format, Host, deadline_at, write_text};
 use crate::display;
 use crate::export::Save;
 use crate::json::Json;
@@ -82,7 +82,7 @@ pub(super) fn show(
     if let Some(save) = frames.save.as_deref() {
         save.save(&view.sightings, view.now)?;
     }
-    write!(output, "{frame}").map_err(|error| unwritable(&error))?;
+    write_text(output, &frame)?;
     Ok(view.revision)
 }
 

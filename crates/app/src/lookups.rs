@@ -10,9 +10,7 @@ use sniffer_engine::sniffer::{Answered, Need, Sniffer};
 use sniffer_engine::export::owner_key;
 use sniffer_engine::lookups::ResolvedHostname;
 
-use crate::command::{
-    CommandFailure, Format, Host, Subcommand, chosen_format, print, unwritable, with_engine,
-};
+use crate::command::{CommandFailure, Format, Host, Subcommand, chosen_format, print, with_engine};
 use crate::json::Json;
 use crate::waiting;
 use crate::wording;
@@ -64,29 +62,24 @@ fn look_up(
         owner,
     } = answered;
     let peer_time = sniffer.local_time(address);
-    if format == Format::Json {
-        let problem = problem.map(|problem| wording::lookup_problem(&problem));
-        let found = Found {
-            answers: &answers,
-            place: place.as_ref(),
-            peer_time: peer_time.as_ref(),
-            owner,
-        };
-        print(output, format, String::new, || {
-            details_json(address, &found, problem)
-        })?;
-    } else {
-        if let Some(problem) = problem {
-            writeln!(output, "{}", wording::lookup_problem(&problem))
-                .map_err(|error| unwritable(&error))?;
-        }
-        write!(
-            output,
-            "{}",
-            render(address, &answers, place, peer_time.as_ref(), owner)
-        )
-        .map_err(|error| unwritable(&error))?;
-    }
+    let problem = problem.map(|problem| wording::lookup_problem(&problem));
+    let found = Found {
+        answers: &answers,
+        place: place.as_ref(),
+        peer_time: peer_time.as_ref(),
+        owner,
+    };
+    print(
+        output,
+        format,
+        || {
+            let problem = problem
+                .as_deref()
+                .map_or_default(|problem| format!("{problem}\n"));
+            problem + &render(address, &answers, found.place, found.peer_time, owner)
+        },
+        || details_json(address, &found, problem.as_deref()),
+    )?;
     (is_answered(&answers.registration) && is_answered(&answers.hostname))
         .then_some(())
         .ok_or(CommandFailure::Reported)
@@ -115,15 +108,9 @@ fn unanswered<T>(lookup: &Lookup<T>) -> Json {
     })
 }
 
-fn details_json(address: IpAddr, found: &Found<'_>, problem: Option<String>) -> Json {
-    let registration = match &found.answers.registration {
-        Lookup::Found(registration) => Some(registration),
-        Lookup::Nothing | Lookup::Pending(_) | Lookup::Offline | Lookup::Failed(_) => None,
-    };
-    let hostname = match &found.answers.hostname {
-        Lookup::Found(hostname) => Some(hostname),
-        Lookup::Nothing | Lookup::Pending(_) | Lookup::Offline | Lookup::Failed(_) => None,
-    };
+fn details_json(address: IpAddr, found: &Found<'_>, problem: Option<&str>) -> Json {
+    let registration = found.answers.registration.found();
+    let hostname = found.answers.hostname.found();
     let text = |read: fn(&Registration) -> Option<&str>| {
         Json::optional(registration.and_then(read), Json::text)
     };
@@ -196,7 +183,7 @@ fn details_json(address: IpAddr, found: &Found<'_>, problem: Option<String>) -> 
             }),
         ),
         ("owner", Json::text(owner_key(found.owner))),
-        ("lookups_problem", Json::optional(problem, Json::Text)),
+        ("lookups_problem", Json::optional(problem, Json::text)),
     ])
 }
 
@@ -207,7 +194,7 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
 fn render(
     address: IpAddr,
     answers: &Answers,
-    place: Option<Place>,
+    place: Option<&Place>,
     peer_time: Option<&PeerTime>,
     owner: Owner,
 ) -> String {

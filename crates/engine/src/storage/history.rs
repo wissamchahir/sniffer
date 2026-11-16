@@ -7,10 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::capturing::Feed;
 use crate::database::{Database, DatabaseError, DatabaseRefusal};
 use crate::datagram::Datagram;
-use crate::gaps::Gaps;
-use crate::peers::Traffic;
-use crate::ports::PortTrail;
-use crate::rates::Rates;
+use crate::peers::Flow;
 use crate::service::Moment;
 
 mod join_columns;
@@ -108,13 +105,7 @@ struct OpenJoin {
     kind: JoinKind,
     first: SystemTime,
     last: SystemTime,
-    sent: Traffic,
-    received: Traffic,
-    sent_rates: Rates,
-    received_rates: Rates,
-    gaps: Gaps,
-    remote_ports: PortTrail,
-    local_ports: PortTrail,
+    flow: Flow,
 }
 
 impl OpenJoin {
@@ -124,13 +115,7 @@ impl OpenJoin {
             kind: JoinKind::First,
             first: datagram.time,
             last: datagram.time,
-            sent: Traffic::default(),
-            received: Traffic::default(),
-            sent_rates: Rates::default(),
-            received_rates: Rates::default(),
-            gaps: Gaps::default(),
-            remote_ports: PortTrail::of(datagram.ports.remote),
-            local_ports: PortTrail::of(datagram.ports.local),
+            flow: Flow::starting(datagram),
         }
     }
 
@@ -142,8 +127,7 @@ impl OpenJoin {
     }
 
     fn finish_rates(&mut self, now: SystemTime) {
-        let is_finished = self.sent_rates.finish(now) | self.received_rates.finish(now);
-        if is_finished {
+        if self.flow.finish_rates(now) {
             self.state = self.state.changed();
         }
     }
@@ -309,17 +293,7 @@ impl HistoryRecorder {
                 .push(std::mem::replace(&mut joins.latest, started));
         }
         let open = &mut joins.latest;
-        let traffic = datagram.direction.pick(&mut open.sent, &mut open.received);
-        traffic.add(datagram.bytes);
-        let rates = datagram
-            .direction
-            .pick(&mut open.sent_rates, &mut open.received_rates);
-        rates.add(datagram.time, datagram.bytes);
-        if datagram.direction.is_received() {
-            open.gaps.add(datagram.time);
-        }
-        open.remote_ports.add(datagram.ports.remote);
-        open.local_ports.add(datagram.ports.local);
+        open.flow.add(&datagram);
         open.first = open.first.min(datagram.time);
         open.last = open.last.max(datagram.time);
         open.state = open.state.changed();

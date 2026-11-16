@@ -72,12 +72,9 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
 ];
 
 pub(crate) fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
-    let given = options
-        .get(PEER_FLAG)
-        .ok_or_else(|| CommandFailure::Usage(wording::no_peer()))?;
-    given
-        .parse()
-        .map_err(|_| CommandFailure::Usage(wording::not_an_address(given)))
+    options
+        .parsed(PEER_FLAG, wording::not_an_address)?
+        .ok_or_else(|| CommandFailure::Usage(wording::no_peer()))
 }
 
 pub(super) fn save(

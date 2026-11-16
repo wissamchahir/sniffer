@@ -6,13 +6,10 @@ use crate::capturing::Feed;
 use crate::database::Database;
 use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
-use crate::hiding::RuleBook;
 use crate::hiding::{Approved, Outcome, RuleId, Step};
 use crate::service::{Moment, Publisher, Service};
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory};
-use crate::storage::notebook::{
-    Change, Changed, Edit, EditError, ListName, Loaded, Notes, PeerLists, Settings,
-};
+use crate::storage::notebook::{Change, Changed, Edit, EditError, ListName, Loaded};
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 
 use super::{history, notebook};
@@ -182,20 +179,20 @@ impl StorageService {
             stored.history_problem = history;
             stored.warnings = warnings;
             match loaded {
-                Ok(loaded) => {
-                    stored.notes = loaded.notes;
-                    stored.lists = loaded.lists;
-                    stored.rules = loaded.rules;
-                    stored.settings = loaded.settings;
-                    stored.skipped = loaded.skipped;
+                Ok(Loaded {
+                    notes,
+                    lists,
+                    rules,
+                    settings,
+                    skipped,
+                }) => {
+                    stored.notes = notes;
+                    stored.lists = lists;
+                    stored.rules = rules;
+                    stored.settings = settings;
+                    stored.skipped = skipped;
                 }
-                Err(problem) => {
-                    stored.notebook_problem = Some(problem);
-                    stored.notes = Notes::default();
-                    stored.lists = PeerLists::default();
-                    stored.rules = RuleBook::default();
-                    stored.settings = Settings::default();
-                }
+                Err(problem) => stored.notebook_problem = Some(problem),
             }
         });
         Self { stored, storage }

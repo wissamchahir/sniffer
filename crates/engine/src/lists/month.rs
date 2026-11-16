@@ -1,6 +1,6 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
-use crate::time::{Date, SECONDS_PER_DAY, date_of_days};
+use crate::time::utc_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Month {
@@ -10,7 +10,7 @@ pub(crate) struct Month {
 
 impl Month {
     pub(crate) fn of(time: SystemTime) -> Self {
-        let date = civil(time);
+        let date = utc_of(time).date;
         Self {
             year: date.year,
             month: date.month,
@@ -56,17 +56,8 @@ impl Month {
 }
 
 pub(crate) fn date_name(time: SystemTime) -> String {
-    let date = civil(time);
+    let date = utc_of(time).date;
     format!("{:04}{:02}{:02}", date.year, date.month, date.day)
-}
-
-fn civil(time: SystemTime) -> Date {
-    let days = time
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| i64::try_from(since.as_secs() / SECONDS_PER_DAY.unsigned_abs()).ok())
-        .unwrap_or(0);
-    date_of_days(days)
 }
 
 #[cfg(test)]

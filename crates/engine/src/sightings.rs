@@ -117,7 +117,7 @@ impl Sniffer {
             peer.country = located.country_code(peer.address);
             peer.ports = peers
                 .get(peer.address)
-                .map_or_else(Vec::new, |found| found.remote_ports.all().collect());
+                .map_or_else(Vec::new, |found| found.flow.remote_ports.all().collect());
         }
         let (labels, notes, problems) = self.labels_and_notes(addresses);
         let session = self.sessions(addresses);
@@ -152,13 +152,13 @@ impl Sniffer {
                 Sighting {
                     address,
                     traffic: peers.get(address).map(|peer| TrafficSighting {
-                        sent: peer.sent,
-                        received: peer.received,
-                        sent_rates: peer.sent_rates,
-                        received_rates: peer.received_rates,
-                        remote_ports: peer.remote_ports,
-                        local_ports: peer.local_ports,
-                        received_gaps: peer.received_gaps.spread(),
+                        sent: peer.flow.sent,
+                        received: peer.flow.received,
+                        sent_rates: peer.flow.sent_rates,
+                        received_rates: peer.flow.received_rates,
+                        remote_ports: peer.flow.remote_ports,
+                        local_ports: peer.flow.local_ports,
+                        received_gaps: peer.flow.received_gaps.spread(),
                         last_packet: peer.last_packet,
                     }),
                     country_source: country.as_ref().map(|country| country.source),

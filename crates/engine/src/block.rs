@@ -2,40 +2,30 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AddressBlock {
-    Ipv4 { first: Ipv4Addr, prefix_length: u8 },
-    Ipv6 { first: Ipv6Addr, prefix_length: u8 },
+pub struct AddressBlock {
+    first: IpAddr,
+    prefix_length: u8,
 }
 
 impl AddressBlock {
-    pub const MULTICAST: Self = Self::Ipv4 {
-        first: Ipv4Addr::new(224, 0, 0, 0),
+    pub const MULTICAST: Self = Self {
+        first: IpAddr::V4(Ipv4Addr::new(224, 0, 0, 0)),
         prefix_length: 4,
     };
 
-    pub const GLOBAL_UNICAST_IPV6: Self = Self::Ipv6 {
-        first: Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0),
+    pub const GLOBAL_UNICAST_IPV6: Self = Self {
+        first: IpAddr::V6(Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0)),
         prefix_length: 3,
     };
 
     #[must_use]
     pub fn new(address: impl Into<IpAddr>, prefix_length: u8) -> Option<Self> {
-        match address.into() {
-            IpAddr::V4(address) => {
-                let mask = mask(prefix_length)?;
-                Some(Self::Ipv4 {
-                    first: Ipv4Addr::from_bits(address.to_bits() & mask),
-                    prefix_length,
-                })
-            }
-            IpAddr::V6(address) => {
-                let mask = mask6(prefix_length)?;
-                Some(Self::Ipv6 {
-                    first: Ipv6Addr::from_bits(address.to_bits() & mask),
-                    prefix_length,
-                })
-            }
-        }
+        let address = address.into();
+        let mask = mask(address, prefix_length)?;
+        Some(Self {
+            first: with_bits(address, bits(address) & mask)?,
+            prefix_length,
+        })
     }
 
     #[must_use]
@@ -50,72 +40,67 @@ impl AddressBlock {
 
     #[must_use]
     pub fn first_address(self) -> IpAddr {
-        match self {
-            Self::Ipv4 { first, .. } => IpAddr::V4(first),
-            Self::Ipv6 { first, .. } => IpAddr::V6(first),
-        }
+        self.first
     }
 
     #[must_use]
     pub fn has_address(self, address: impl Into<IpAddr>) -> bool {
-        match (self, address.into()) {
-            (
-                Self::Ipv4 {
-                    first,
-                    prefix_length,
-                },
-                IpAddr::V4(address),
-            ) => {
-                mask(prefix_length).is_some_and(|mask| address.to_bits() & mask == first.to_bits())
-            }
-            (
-                Self::Ipv6 {
-                    first,
-                    prefix_length,
-                },
-                IpAddr::V6(address),
-            ) => {
-                mask6(prefix_length).is_some_and(|mask| address.to_bits() & mask == first.to_bits())
-            }
-            (Self::Ipv4 { .. }, IpAddr::V6(_)) | (Self::Ipv6 { .. }, IpAddr::V4(_)) => false,
-        }
+        let address = address.into();
+        has_one_family(self.first, address)
+            && mask(self.first, self.prefix_length)
+                .is_some_and(|mask| bits(address) & mask == bits(self.first))
     }
 
     #[must_use]
     pub fn prefix_length(self) -> u8 {
-        match self {
-            Self::Ipv4 { prefix_length, .. } | Self::Ipv6 { prefix_length, .. } => prefix_length,
-        }
+        self.prefix_length
     }
 
     #[must_use]
     pub fn is_ipv4(self) -> bool {
-        matches!(self, Self::Ipv4 { .. })
+        self.first.is_ipv4()
     }
 }
 
-fn mask(prefix_length: u8) -> Option<u32> {
-    let host_bits = 32_u8.checked_sub(prefix_length)?;
-    Some(u32::MAX.checked_shl(u32::from(host_bits)).unwrap_or(0))
+fn width(address: IpAddr) -> u8 {
+    match address {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
+    }
 }
 
-fn mask6(prefix_length: u8) -> Option<u128> {
-    let host_bits = 128_u8.checked_sub(prefix_length)?;
-    Some(u128::MAX.checked_shl(u32::from(host_bits)).unwrap_or(0))
+fn bits(address: IpAddr) -> u128 {
+    match address {
+        IpAddr::V4(address) => u128::from(address.to_bits()),
+        IpAddr::V6(address) => address.to_bits(),
+    }
+}
+
+fn with_bits(family: IpAddr, bits: u128) -> Option<IpAddr> {
+    match family {
+        IpAddr::V4(_) => u32::try_from(bits)
+            .ok()
+            .map(|bits| IpAddr::V4(Ipv4Addr::from_bits(bits))),
+        IpAddr::V6(_) => Some(IpAddr::V6(Ipv6Addr::from_bits(bits))),
+    }
+}
+
+fn every_bit(family: IpAddr) -> u128 {
+    match family {
+        IpAddr::V4(_) => u128::from(u32::MAX),
+        IpAddr::V6(_) => u128::MAX,
+    }
+}
+
+fn mask(family: IpAddr, prefix_length: u8) -> Option<u128> {
+    let host_bits = width(family).checked_sub(prefix_length)?;
+    let every_bit = every_bit(family);
+    Some(every_bit & every_bit.checked_shl(u32::from(host_bits)).unwrap_or(0))
 }
 
 impl fmt::Display for AddressBlock {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Ipv4 {
-                first,
-                prefix_length,
-            } => write!(formatter, "{first}/{prefix_length}"),
-            Self::Ipv6 {
-                first,
-                prefix_length,
-            } => write!(formatter, "{first}/{prefix_length}"),
-        }
+        write!(formatter, "{}/{}", self.first, self.prefix_length)
     }
 }
 
@@ -136,27 +121,11 @@ impl IpRange {
 
     #[must_use]
     pub fn of(block: AddressBlock) -> Self {
-        match block {
-            AddressBlock::Ipv4 {
-                first,
-                prefix_length,
-            } => {
-                let last = first.to_bits() | !mask(prefix_length).unwrap_or(0);
-                Self {
-                    first: IpAddr::V4(first),
-                    last: IpAddr::V4(Ipv4Addr::from_bits(last)),
-                }
-            }
-            AddressBlock::Ipv6 {
-                first,
-                prefix_length,
-            } => {
-                let last = first.to_bits() | !mask6(prefix_length).unwrap_or(0);
-                Self {
-                    first: IpAddr::V6(first),
-                    last: IpAddr::V6(Ipv6Addr::from_bits(last)),
-                }
-            }
+        let first = block.first;
+        let host = mask(first, block.prefix_length).map_or(0, |mask| !mask & every_bit(first));
+        Self {
+            first,
+            last: with_bits(first, bits(first) | host).unwrap_or(first),
         }
     }
 
@@ -199,16 +168,7 @@ fn has_one_family(first: IpAddr, second: IpAddr) -> bool {
 }
 
 fn next(address: IpAddr) -> Option<IpAddr> {
-    match address {
-        IpAddr::V4(address) => address
-            .to_bits()
-            .checked_add(1)
-            .map(|next| IpAddr::V4(Ipv4Addr::from_bits(next))),
-        IpAddr::V6(address) => address
-            .to_bits()
-            .checked_add(1)
-            .map(|next| IpAddr::V6(Ipv6Addr::from_bits(next))),
-    }
+    with_bits(address, bits(address).checked_add(1)?)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,10 +192,7 @@ impl TryFrom<&str> for AddressBlock {
                 }
                 prefix_length.parse::<u8>().map_err(|_| NotABlock)?
             }
-            None => match address {
-                IpAddr::V4(_) => 32,
-                IpAddr::V6(_) => 128,
-            },
+            None => width(address),
         };
         Self::new(address, prefix_length).ok_or(NotABlock)
     }
@@ -281,14 +238,9 @@ mod tests {
     }
 
     fn is_in_prefix(block: AddressBlock, address: IpAddr) -> bool {
-        match (block, address) {
-            (
-                AddressBlock::Ipv4 {
-                    first,
-                    prefix_length,
-                },
-                IpAddr::V4(address),
-            ) => {
+        let prefix_length = block.prefix_length();
+        match (block.first_address(), address) {
+            (IpAddr::V4(first), IpAddr::V4(address)) => {
                 let mask = if prefix_length == 0 {
                     0
                 } else {
@@ -296,13 +248,7 @@ mod tests {
                 };
                 first.to_bits() & mask == address.to_bits() & mask
             }
-            (
-                AddressBlock::Ipv6 {
-                    first,
-                    prefix_length,
-                },
-                IpAddr::V6(address),
-            ) => {
+            (IpAddr::V6(first), IpAddr::V6(address)) => {
                 let mask = if prefix_length == 0 {
                     0
                 } else {
@@ -310,8 +256,7 @@ mod tests {
                 };
                 first.to_bits() & mask == address.to_bits() & mask
             }
-            (AddressBlock::Ipv4 { .. }, IpAddr::V6(_))
-            | (AddressBlock::Ipv6 { .. }, IpAddr::V4(_)) => false,
+            (IpAddr::V4(_), IpAddr::V6(_)) | (IpAddr::V6(_), IpAddr::V4(_)) => false,
         }
     }
 

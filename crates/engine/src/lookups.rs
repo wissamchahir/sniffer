@@ -94,6 +94,14 @@ pub enum Lookup<T> {
 
 impl<T> Lookup<T> {
     #[must_use]
+    pub fn found(&self) -> Option<&T> {
+        match self {
+            Self::Found(found) => Some(found),
+            Self::Pending(_) | Self::Offline | Self::Failed(_) | Self::Nothing => None,
+        }
+    }
+
+    #[must_use]
     pub fn is_in_progress(&self) -> bool {
         matches!(
             self,

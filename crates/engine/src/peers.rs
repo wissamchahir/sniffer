@@ -62,36 +62,30 @@ impl Traffic {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Peer {
-    pub address: IpAddr,
-    pub remote_ports: PortTrail,
-    pub local_ports: PortTrail,
+pub struct Flow {
     pub sent: Traffic,
     pub received: Traffic,
     pub sent_rates: Rates,
     pub received_rates: Rates,
     pub received_gaps: Gaps,
-    pub last_packet: SystemTime,
+    pub remote_ports: PortTrail,
+    pub local_ports: PortTrail,
 }
 
-impl Peer {
-    fn starting(datagram: Datagram) -> Self {
-        let mut peer = Self {
-            address: datagram.remote,
-            remote_ports: PortTrail::of(datagram.ports.remote),
-            local_ports: PortTrail::of(datagram.ports.local),
+impl Flow {
+    pub(crate) fn starting(datagram: &Datagram) -> Self {
+        Self {
             sent: Traffic::default(),
             received: Traffic::default(),
             sent_rates: Rates::default(),
             received_rates: Rates::default(),
             received_gaps: Gaps::default(),
-            last_packet: datagram.time,
-        };
-        peer.add(datagram);
-        peer
+            remote_ports: PortTrail::of(datagram.ports.remote),
+            local_ports: PortTrail::of(datagram.ports.local),
+        }
     }
 
-    fn add(&mut self, datagram: Datagram) {
+    pub(crate) fn add(&mut self, datagram: &Datagram) {
         datagram
             .direction
             .pick(&mut self.sent, &mut self.received)
@@ -105,6 +99,33 @@ impl Peer {
         }
         self.remote_ports.add(datagram.ports.remote);
         self.local_ports.add(datagram.ports.local);
+    }
+
+    pub(crate) fn finish_rates(&mut self, now: SystemTime) -> bool {
+        self.sent_rates.finish(now) | self.received_rates.finish(now)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Peer {
+    pub address: IpAddr,
+    pub flow: Flow,
+    pub last_packet: SystemTime,
+}
+
+impl Peer {
+    fn starting(datagram: Datagram) -> Self {
+        let mut peer = Self {
+            address: datagram.remote,
+            flow: Flow::starting(&datagram),
+            last_packet: datagram.time,
+        };
+        peer.add(datagram);
+        peer
+    }
+
+    fn add(&mut self, datagram: Datagram) {
+        self.flow.add(&datagram);
         self.last_packet = self.last_packet.max(datagram.time);
     }
 }

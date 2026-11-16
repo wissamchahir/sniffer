@@ -56,6 +56,10 @@ _Avoid_: Sniff (a sniff is the saved capture, not the model)
 The times and counts behind the kinds and states, each measured by the analyser from a real recording.
 _Avoid_: Thresholds, constants
 
+**Flow**:
+What a peer's datagrams add up to: the traffic and rates each way, the gaps between received packets and the ports each side used; a peer keeps one for the run, and each of its joins keeps one in history.
+_Avoid_: Stats, connection
+
 **Recording**:
 A file of a capture's packets that `sniffer record` writes and `sniffer analyse` reads.
 _Avoid_: Dump, pcap

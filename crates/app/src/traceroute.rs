@@ -19,14 +19,9 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
 }];
 
 fn hops(options: &Options<'_>) -> Result<u8, CommandFailure> {
-    options
-        .get(HOPS_FLAG)
-        .map_or(Ok(DEFAULT_MAXIMUM_HOPS), |given| {
-            given
-                .parse::<NonZeroU8>()
-                .map(NonZeroU8::get)
-                .map_err(|_| CommandFailure::Usage(wording::not_hops(given)))
-        })
+    Ok(options
+        .parsed(HOPS_FLAG, wording::not_hops)?
+        .map_or(DEFAULT_MAXIMUM_HOPS, NonZeroU8::get))
 }
 
 fn traceroute(

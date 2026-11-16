@@ -634,12 +634,11 @@ fn write_json_cell(cell: &Cell, text: &mut String) {
 
 #[must_use]
 pub fn seconds_text(duration: Duration) -> String {
-    let nanos = duration.subsec_nanos();
-    if nanos == 0 {
-        return duration.as_secs().to_string();
-    }
-    let digits = format!("{nanos:09}");
-    format!("{}.{}", duration.as_secs(), digits.trim_end_matches('0'))
+    format!(
+        "{}{}",
+        duration.as_secs(),
+        crate::time::decimals(duration.subsec_nanos())
+    )
 }
 
 fn traffic_number(sighting: &Sighting, read: impl FnOnce(TrafficSighting) -> u64) -> Cell {

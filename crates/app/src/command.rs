@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
+use std::str::FromStr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -252,11 +253,24 @@ pub(crate) fn print(
     text: impl FnOnce() -> String,
     json: impl FnOnce() -> Json,
 ) -> Result<(), CommandFailure> {
+    write_text(output, &rendered(format, text, json))
+}
+
+pub(crate) fn rendered(
+    format: Format,
+    text: impl FnOnce() -> String,
+    json: impl FnOnce() -> Json,
+) -> String {
     match format {
-        Format::Text => write!(output, "{}", text()),
-        Format::Json => writeln!(output, "{}", json()),
+        Format::Text => text(),
+        Format::Json => format!("{}\n", json()),
     }
-    .map_err(|error| unwritable(&error))
+}
+
+pub(crate) fn write_text(output: &mut dyn Write, text: &str) -> Result<(), CommandFailure> {
+    output
+        .write_all(text.as_bytes())
+        .map_err(|error| unwritable(&error))
 }
 
 pub(crate) fn unwritable(error: &io::Error) -> CommandFailure {
@@ -439,6 +453,20 @@ impl<'given> Options<'given> {
             .iter()
             .find(|(given, _)| *given == name)
             .map(|(_, argument)| *argument)
+    }
+
+    pub(crate) fn parsed<T: FromStr>(
+        &self,
+        name: &str,
+        refused: fn(&str) -> String,
+    ) -> Result<Option<T>, CommandFailure> {
+        self.get(name)
+            .map(|given| {
+                given
+                    .parse()
+                    .map_err(|_| CommandFailure::Usage(refused(given)))
+            })
+            .transpose()
     }
 
     pub(crate) fn is_given(&self, switch: &str) -> bool {
