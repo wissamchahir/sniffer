@@ -1,12 +1,26 @@
-use sniffer_engine::adapter::Adapter;
-use sniffer_engine::capture::CaptureEvent;
-use sniffer_engine::lock::Recovered as _;
-use sniffer_engine::lookups::ScriptedLookups;
-use sniffer_engine::network::ScriptedNetwork;
-use sniffer_engine::sniffer::Parts;
-use sniffer_engine::test_support::fixtures::{CLOUDFLARE, COUNTRIES};
-use sniffer_engine::test_support::{Page, ServedPages};
+use std::io::{self, BufRead, Cursor};
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::{fs, thread};
 
+use sniffer_engine::adapter::Adapter;
+use sniffer_engine::capture::Observation;
+use sniffer_engine::capturing::Snapshot;
+use sniffer_engine::lock::Recovered as _;
+use sniffer_engine::lookups::ScriptedSystem;
+use sniffer_engine::network::{ScriptedNetwork, Unplugged};
+use sniffer_engine::recording::{Entry, entries};
+use sniffer_engine::service::Doorbell;
+use sniffer_engine::sniffer::{Parts, Sniffer};
+use sniffer_engine::test_support::fixtures::{CLOUDFLARE, COUNTRIES};
+use sniffer_engine::test_support::{self, ManualClock, PATIENCE, Page, ServedPages, TestEngine};
+
+use proptest::test_runner::{self, RngSeed};
+
+use crate::command::{self, Host, Listener};
+use crate::recording;
 use crate::toast::{Notice, Refusal};
 
 pub(crate) use sniffer_engine::test_support::UnpluggedPinger;
@@ -15,22 +29,19 @@ pub(crate) use sniffer_engine::test_support::{
     Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi,
 };
 
-pub(crate) fn until(
-    sniffer: &sniffer_engine::sniffer::Sniffer,
-    is_done: impl Fn(&sniffer_engine::capturing::Snapshot) -> bool,
-) -> bool {
+pub(crate) fn until(sniffer: &Sniffer, is_done: impl Fn(&Snapshot) -> bool) -> bool {
     until_true(sniffer, || is_done(&sniffer.capture()))
 }
 
-pub(crate) const CLASSED_PEERS: [std::net::Ipv4Addr; 5] = [
-    std::net::Ipv4Addr::new(104, 255, 104, 10),
-    std::net::Ipv4Addr::new(185, 56, 64, 1),
-    std::net::Ipv4Addr::new(51, 137, 137, 111),
-    std::net::Ipv4Addr::new(74, 125, 250, 129),
-    std::net::Ipv4Addr::new(81, 2, 69, 160),
+pub(crate) const CLASSED_PEERS: [Ipv4Addr; 5] = [
+    Ipv4Addr::new(104, 255, 104, 10),
+    Ipv4Addr::new(185, 56, 64, 1),
+    Ipv4Addr::new(51, 137, 137, 111),
+    Ipv4Addr::new(74, 125, 250, 129),
+    Ipv4Addr::new(81, 2, 69, 160),
 ];
 
-pub(crate) fn recording_of(peers: &[std::net::Ipv4Addr]) -> String {
+pub(crate) fn recording_of(peers: &[Ipv4Addr]) -> String {
     use sniffer_engine::test_support::recording_text::{STARTED, line, packet, recording};
 
     let mut lines = vec![line(0, STARTED)];
@@ -49,7 +60,7 @@ pub(crate) fn recording_of(peers: &[std::net::Ipv4Addr]) -> String {
 pub(crate) fn classes_analysed(recording: &str) -> Vec<(String, String)> {
     let scratch = Scratch::new();
     let path = scratch.path().join("classes.recording");
-    std::fs::write(&path, recording).expect("the recording is written");
+    fs::write(&path, recording).expect("the recording is written");
     let analysed = run_without_engine(&["analyse", &path.to_string_lossy()]);
     assert_eq!(analysed.code, 0, "{}", analysed.errors);
     analysed
@@ -89,39 +100,35 @@ pub(crate) fn column(frame: &str, heading: &str) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn until_true(
-    sniffer: &sniffer_engine::sniffer::Sniffer,
-    is_done: impl Fn() -> bool,
-) -> bool {
-    sniffer_engine::test_support::until(sniffer, is_done)
+pub(crate) fn until_true(sniffer: &Sniffer, is_done: impl Fn() -> bool) -> bool {
+    test_support::until(sniffer, is_done)
 }
 
-pub(crate) fn engine(capture: TestCapture) -> sniffer_engine::test_support::TestEngine {
+pub(crate) fn engine(capture: TestCapture) -> TestEngine {
     stepped()
         .capturing(capture)
         .with_folders(Ok(Scratch::new().folders()))
-        .watching(sniffer_engine::network::UnpluggedNetwork)
+        .watching(Unplugged)
 }
 
-pub(crate) fn stepped() -> sniffer_engine::test_support::TestEngine {
-    sniffer_engine::test_support::TestEngine::default()
-        .on(&sniffer_engine::test_support::ManualClock::stepped_by_waits())
+pub(crate) fn stepped() -> TestEngine {
+    TestEngine::default().on(&ManualClock::stepped_by_waits())
 }
 
 pub(crate) struct TypedLines {
     pub(crate) typed: Typed,
-    has_read: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    has_read: Mutex<Option<Receiver<()>>>,
 }
 
 impl TypedLines {
     pub(crate) fn new(text: &str) -> Self {
-        let (is_read, has_read) = std::sync::mpsc::channel();
+        let (is_read, has_read) = mpsc::channel();
         Self {
-            typed: std::sync::Mutex::new(Some(Box::new(Typing {
-                text: std::io::Cursor::new(text.to_owned()),
+            typed: Mutex::new(Some(Box::new(Typing {
+                text: Cursor::new(text.to_owned()),
                 _is_read: is_read,
             }))),
-            has_read: std::sync::Mutex::new(Some(has_read)),
+            has_read: Mutex::new(Some(has_read)),
         }
     }
 
@@ -129,8 +136,8 @@ impl TypedLines {
         let is_taken = self.typed.lock().recovered().is_none();
         if is_taken && let Some(has_read) = self.has_read.lock().recovered().take() {
             assert_eq!(
-                has_read.recv_timeout(sniffer_engine::test_support::PATIENCE),
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+                has_read.recv_timeout(PATIENCE),
+                Err(RecvTimeoutError::Disconnected),
                 "the command reads every typed line"
             );
         }
@@ -138,18 +145,18 @@ impl TypedLines {
 }
 
 struct Typing {
-    text: std::io::Cursor<String>,
-    _is_read: std::sync::mpsc::Sender<()>,
+    text: Cursor<String>,
+    _is_read: Sender<()>,
 }
 
-impl std::io::Read for Typing {
-    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+impl io::Read for Typing {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         self.text.read(bytes)
     }
 }
 
-impl std::io::BufRead for Typing {
-    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+impl BufRead for Typing {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
         self.text.fill_buf()
     }
 
@@ -158,9 +165,9 @@ impl std::io::BufRead for Typing {
     }
 }
 
-type Typed = std::sync::Mutex<Option<Box<dyn std::io::BufRead + Send>>>;
+type Typed = Mutex<Option<Box<dyn BufRead + Send>>>;
 
-static NOTHING_TYPED: Typed = std::sync::Mutex::new(None);
+static NOTHING_TYPED: Typed = Mutex::new(None);
 
 pub(crate) fn no_engine() -> Parts {
     panic!("this test assembles no engine")
@@ -180,17 +187,17 @@ impl ClosesAt {
     }
 }
 
-impl std::io::Write for ClosesAt {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+impl io::Write for ClosesAt {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.written.extend_from_slice(bytes);
         if String::from_utf8_lossy(&self.written).contains(self.at) {
-            Err(std::io::Error::other("the pipe closed"))
+            Err(io::Error::other("the pipe closed"))
         } else {
             Ok(bytes.len())
         }
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
@@ -209,8 +216,8 @@ pub(crate) fn accepts_notice(_: &Notice) -> Result<(), Refusal> {
 
 struct ListensToNothing;
 
-impl crate::command::Listener for ListensToNothing {
-    fn listen(&self, _: &sniffer_engine::service::Doorbell) {}
+impl Listener for ListensToNothing {
+    fn listen(&self, _: &Doorbell) {}
 
     fn stop_listening(&self) {}
 }
@@ -222,7 +229,7 @@ pub(crate) enum Moment {
 }
 
 #[derive(Default)]
-pub(crate) struct Listens(std::sync::Mutex<Vec<Moment>>);
+pub(crate) struct Listens(Mutex<Vec<Moment>>);
 
 impl Listens {
     pub(crate) fn moments(&self) -> Vec<Moment> {
@@ -230,8 +237,8 @@ impl Listens {
     }
 }
 
-impl crate::command::Listener for Listens {
-    fn listen(&self, _: &sniffer_engine::service::Doorbell) {
+impl Listener for Listens {
+    fn listen(&self, _: &Doorbell) {
         self.0.lock().expect("the moments").push(Moment::Listening);
     }
 
@@ -240,19 +247,19 @@ impl crate::command::Listener for Listens {
     }
 }
 
-pub(crate) fn host() -> crate::command::Host<'static> {
-    crate::command::Host {
+pub(crate) fn host() -> Host<'static> {
+    Host {
         parts: &no_engine,
         typed: &NOTHING_TYPED,
-        create: &crate::recording::create,
+        create: &recording::create,
         is_interrupted: &is_never_interrupted,
         notify: &accepts_notice,
         listener: &ListensToNothing,
-        pending_stop: std::sync::Mutex::new(None),
+        pending_stop: Mutex::new(None),
     }
 }
 
-impl<'host> crate::command::Host<'host> {
+impl<'host> Host<'host> {
     pub(crate) fn assembling(mut self, parts: &'host dyn Fn() -> Parts) -> Self {
         self.parts = parts;
         self
@@ -265,7 +272,7 @@ impl<'host> crate::command::Host<'host> {
 
     pub(crate) fn creating(
         mut self,
-        create: &'host dyn Fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+        create: &'host dyn Fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
     ) -> Self {
         self.create = create;
         self
@@ -303,7 +310,7 @@ pub(crate) fn run_creating(
     arguments: &[&str],
     parts: impl Fn() -> Parts + Send + 'static,
     typed: &str,
-    create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+    create: fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
 ) -> Outcome {
     run_creating_with(arguments, parts, typed, create, is_never_interrupted)
 }
@@ -312,7 +319,7 @@ pub(crate) fn run_creating_with(
     arguments: &[&str],
     parts: impl Fn() -> Parts + Send + 'static,
     typed: &str,
-    create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+    create: fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
     is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Outcome {
     run_notifying(
@@ -329,7 +336,7 @@ pub(crate) fn run_notifying(
     arguments: &[&str],
     parts: impl Fn() -> Parts + Send + 'static,
     typed: &str,
-    create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+    create: fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
     is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
     notify: impl Fn(&Notice) -> Result<(), Refusal> + Send + Sync + 'static,
 ) -> Outcome {
@@ -337,9 +344,9 @@ pub(crate) fn run_notifying(
         .iter()
         .map(|&argument| argument.to_owned())
         .collect();
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let (sender, receiver) = mpsc::channel();
     let typed = typed.to_owned();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         let (mut output, mut errors) = (Vec::new(), Vec::new());
         let typed = TypedLines::new(&typed);
         let is_interrupted_once_read = || {
@@ -352,7 +359,7 @@ pub(crate) fn run_notifying(
             .creating(&create)
             .interrupted_by(&is_interrupted_once_read)
             .notifying(&notify);
-        let code = crate::command::run(&arguments, &mut output, &mut errors, &host);
+        let code = command::run(&arguments, &mut output, &mut errors, &host);
         drop(sender.send(Outcome {
             code,
             output: String::from_utf8(output).expect("the output is text"),
@@ -360,12 +367,12 @@ pub(crate) fn run_notifying(
         }));
     });
     receiver
-        .recv_timeout(sniffer_engine::test_support::PATIENCE)
+        .recv_timeout(PATIENCE)
         .expect("the command ends in time")
 }
 
 pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
-    run_creating(arguments, no_engine, "", crate::recording::create)
+    run_creating(arguments, no_engine, "", recording::create)
 }
 
 const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
@@ -426,16 +433,16 @@ pub(crate) fn fresh() -> Scratch {
 pub(crate) fn kept(
     root: Scratch,
     adapters: Vec<Adapter>,
-    events: Vec<CaptureEvent>,
+    events: Vec<Observation>,
 ) -> impl Fn() -> Parts + Send + 'static {
-    kept_with(root, adapters, events, ScriptedLookups::default())
+    kept_with(root, adapters, events, ScriptedSystem::default())
 }
 
 pub(crate) fn kept_with(
     root: Scratch,
     adapters: Vec<Adapter>,
-    events: Vec<CaptureEvent>,
-    lookups: ScriptedLookups,
+    events: Vec<Observation>,
+    lookups: ScriptedSystem,
 ) -> impl Fn() -> Parts + Send + 'static {
     move || {
         stepped()
@@ -450,17 +457,17 @@ pub(crate) fn kept_with(
     }
 }
 
-pub(crate) fn fixed(cases: u32) -> proptest::test_runner::Config {
-    proptest::test_runner::Config {
+pub(crate) fn fixed(cases: u32) -> test_runner::Config {
+    test_runner::Config {
         cases,
-        rng_seed: proptest::test_runner::RngSeed::Fixed(0),
+        rng_seed: RngSeed::Fixed(0),
         failure_persistence: None,
-        ..proptest::test_runner::Config::default()
+        ..test_runner::Config::default()
     }
 }
 
 pub(crate) struct Recording {
-    pub(crate) file: std::path::PathBuf,
+    pub(crate) file: PathBuf,
     _scratch: Scratch,
 }
 
@@ -477,9 +484,9 @@ impl Recording {
         self.file.to_str().expect("a path in text")
     }
 
-    pub(crate) fn entries(&self) -> Vec<sniffer_engine::recording::Entry> {
-        let text = std::fs::read(&self.file).expect("the recording");
-        sniffer_engine::recording::entries(text.as_slice())
+    pub(crate) fn entries(&self) -> Vec<Entry> {
+        let text = fs::read(&self.file).expect("the recording");
+        entries(text.as_slice())
             .collect::<Result<_, _>>()
             .expect("whole entries")
     }

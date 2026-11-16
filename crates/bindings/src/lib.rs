@@ -11,6 +11,11 @@
     trivial_casts,
     trivial_numeric_casts
 )]
+#[expect(
+    missing_copy_implementations,
+    missing_debug_implementations,
+    reason = "the generated file declares unit structs for Windows runtime classes without Copy, writes unions and vtables that cannot derive Debug, and is never edited by hand"
+)]
 #[rustfmt::skip]
 mod bindings;
 mod missing;

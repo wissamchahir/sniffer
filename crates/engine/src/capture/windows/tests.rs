@@ -1,25 +1,37 @@
 use std::fs::File;
+use std::iter;
 use std::mem::size_of;
-use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::thread::{self, Builder, JoinHandle};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::{opened, start, start_on};
-use crate::VariantArray;
-use crate::adapter::{choose, internet_address, list};
-use crate::block::AddressBlock;
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL};
+use crate::adapter::{
+    Adapter, CaptureAdapter, InterfaceAddress, ListFailure, choose, internet_address, list,
+};
+use crate::block::Subnet;
+use crate::capture::{
+    Conclusion, Fault, Frames, Next, NpcapError, Observation, STATISTICS_INTERVAL, Statistics,
+    Unopened,
+};
+use crate::capturing::{CaptureState, CaptureSystem};
 use crate::libpcap;
+use crate::message::Message;
 use crate::mirroring::Mirroring;
-use crate::npcap::{NpcapLibrary, detect};
+use crate::npcap::{Defect, Npcap, NpcapLibrary, detect};
+use crate::peers::PEER_LIMIT;
+use crate::processes::Reading;
 use crate::recorder;
+use crate::service::{Cause, Sink};
 use crate::session::numbers::tests::REPORT;
 use crate::session::{EveryAddressUnlisted, Numbers};
 use crate::sniffer::Sniffer;
 use crate::special::Registry;
 use crate::test_support::{PATIENCE, Scratch, TestEngine};
+use crate::{VariantArray, capture, test_support};
 use sniffer_bindings::GetCurrentProcess;
 use sniffer_bindings::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 
@@ -50,7 +62,7 @@ fn reports_why_a_capture_could_not_start_with_npcap() {
     start(
         &loaded,
         "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
-        AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+        Subnet::try_from("192.168.137.0/24").expect("a block"),
         Mirroring::Off,
         Arc::new(Registry::built_in()),
         move |event| sender.send(event).is_ok(),
@@ -60,9 +72,7 @@ fn reports_why_a_capture_could_not_start_with_npcap() {
     assert!(
         matches!(
             event,
-            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
-                _
-            ))))
+            Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(_))))
         ),
         "{event:?}"
     );
@@ -93,7 +103,7 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
     .expect("the capture thread starts");
     let probe = UdpSocket::bind("0.0.0.0:0").expect("a socket");
     let deadline = Instant::now() + STATISTICS_INTERVAL * 5;
-    let counted = std::iter::from_fn(|| {
+    iter::from_fn(|| {
         drop(probe.send_to(
             &[0; 8],
             (Ipv4Addr::from(DOCUMENTATION_ADDRESS), DISCARD_PORT),
@@ -103,16 +113,16 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
             .ok()
     })
     .find_map(|event| match event {
-        CaptureEvent::Statistics(statistics) if statistics.received > 0 => Some(statistics),
-        CaptureEvent::Statistics(_)
-        | CaptureEvent::Datagram(_)
-        | CaptureEvent::Unread(_)
-        | CaptureEvent::Arp(_)
-        | CaptureEvent::Syn(_)
-        | CaptureEvent::Idle
-        | CaptureEvent::Ended(_) => None,
-    });
-    counted.expect("the adapter reports its kernel count");
+        Observation::Statistics(statistics) if statistics.received > 0 => Some(statistics),
+        Observation::Statistics(_)
+        | Observation::Datagram(_)
+        | Observation::Unread(_)
+        | Observation::Arp(_)
+        | Observation::Syn(_)
+        | Observation::Idle
+        | Observation::Ended(_) => None,
+    })
+    .expect("the adapter reports its kernel count");
 }
 
 #[test]
@@ -122,7 +132,7 @@ fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link_with_
     start(
         &loaded,
         "\\Device\\NPF_Loopback".to_owned(),
-        AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+        Subnet::try_from("127.0.0.0/8").expect("a block"),
         Mirroring::Off,
         Arc::new(Registry::built_in()),
         move |event| sender.send(event).is_ok(),
@@ -130,8 +140,8 @@ fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link_with_
     .expect("the capture thread starts");
     assert_eq!(
         receiver.recv_timeout(PATIENCE).ok(),
-        Some(CaptureEvent::Ended(CaptureEnd::Failed(
-            CaptureFailure::UnreadableLink(0)
+        Some(Observation::Ended(Conclusion::Failed(
+            Fault::UnreadableLink(0)
         )))
     );
 }
@@ -150,7 +160,7 @@ enum Shape {
 
 impl Shape {
     fn rewrite(self, frame: &mut [u8], count: u32) {
-        let limit = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits");
+        let limit = u32::try_from(PEER_LIMIT).expect("the limit fits");
         let (host, is_sent) = match self {
             Self::Strangers => (count, false),
             Self::NewPeers => (count, true),
@@ -175,32 +185,32 @@ struct Rewritten {
     shape: Shape,
 }
 
-impl crate::capture::Frames for Rewritten {
+impl Frames for Rewritten {
     fn link_type(&self) -> libpcap::Linktype {
         libpcap::Linktype(12)
     }
 
-    fn next_frame(&mut self) -> crate::capture::Next<'_> {
+    fn next_frame(&mut self) -> Next<'_> {
         let packet = match self.live.next_packet() {
             Ok(packet) => packet,
-            Err(error) => return crate::capture::Next::from(error),
+            Err(error) => return Next::from(error),
         };
-        let Some(time) = crate::capture::time_of(packet.header) else {
-            return crate::capture::Next::Idle;
+        let Some(time) = capture::time_of(packet.header) else {
+            return Next::Idle;
         };
         self.frame.clear();
         self.frame
             .extend_from_slice(&packet.data[LOOPBACK_HEADER_BYTES..]);
         self.shape.rewrite(&mut self.frame, self.count);
         self.count = self.count.wrapping_add(1);
-        crate::capture::Next::Frame {
+        Next::Frame {
             time,
             bytes: &self.frame,
         }
     }
 
-    fn statistics(&mut self) -> Result<Option<crate::capture::Statistics>, CaptureFailure> {
-        crate::capture::Frames::statistics(&mut self.live)
+    fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
+        Frames::statistics(&mut self.live)
     }
 }
 
@@ -211,57 +221,58 @@ struct Endless {
     shape: Shape,
 }
 
-impl crate::capture::Frames for Endless {
+impl Frames for Endless {
     fn link_type(&self) -> libpcap::Linktype {
         libpcap::Linktype(12)
     }
 
-    fn next_frame(&mut self) -> crate::capture::Next<'_> {
+    fn next_frame(&mut self) -> Next<'_> {
         if self.count == self.total {
-            return crate::capture::Next::Finished;
+            return Next::Finished;
         }
         self.shape.rewrite(&mut self.frame, self.count);
         self.count += 1;
-        crate::capture::Next::Frame {
-            time: std::time::SystemTime::now(),
+        Next::Frame {
+            time: SystemTime::now(),
             bytes: &self.frame,
         }
     }
 
-    fn statistics(&mut self) -> Result<Option<crate::capture::Statistics>, CaptureFailure> {
+    fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
         Ok(None)
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Load {
     Loopback,
     Memory { total: u32 },
 }
 
+#[derive(Debug)]
 struct Flood {
     load: Load,
     shape: Shape,
     delivered: Arc<AtomicU64>,
 }
 
-impl crate::capturing::CaptureSystem for Flood {
-    fn read_processes(&self) -> Result<crate::processes::Reading, crate::message::Message> {
-        Ok(crate::processes::Reading::default())
+impl CaptureSystem for Flood {
+    fn read_processes(&self) -> Result<Reading, Message> {
+        Ok(Reading::default())
     }
 
-    fn detect_npcap(&self) -> Result<crate::npcap::Npcap, crate::npcap::NpcapProblem> {
+    fn detect_npcap(&self) -> Result<Npcap, Defect> {
         detect().map(|loaded| loaded.npcap())
     }
 
-    fn list_adapters(&self) -> Result<Vec<crate::adapter::Adapter>, crate::adapter::ListFailure> {
+    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
         let address = Ipv4Addr::LOCALHOST;
-        Ok(vec![crate::adapter::Adapter {
+        Ok(vec![Adapter {
             name: "\\Device\\NPF_Loopback".to_owned(),
             description: "Adapter for loopback traffic capture".to_owned(),
-            addresses: vec![crate::adapter::InterfaceAddress {
+            addresses: vec![InterfaceAddress {
                 address,
-                network: AddressBlock::new(address, 32).expect("a block"),
+                network: Subnet::new(address, 32).expect("a block"),
             }],
         }])
     }
@@ -270,25 +281,21 @@ impl crate::capturing::CaptureSystem for Flood {
         Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
     }
 
-    fn watch_addresses(
-        &self,
-        _changes: crate::service::Sink<()>,
-        _failures: crate::service::Sink<crate::service::Cause>,
-    ) -> Option<Box<dyn Send>> {
+    fn watch_addresses(&self, _changes: Sink<()>, _failures: Sink<Cause>) -> Option<Box<dyn Send>> {
         None
     }
 
     fn open(
         &self,
-        adapter: &crate::adapter::CaptureAdapter,
+        adapter: &CaptureAdapter,
         mirroring: Mirroring,
-        events: crate::service::Sink<CaptureEvent>,
+        events: Sink<Observation>,
         special: Arc<Registry>,
-    ) -> Result<(), crate::capture::Unopened> {
+    ) -> Result<(), Unopened> {
         let network = adapter.network;
         let delivered = Arc::clone(&self.delivered);
-        let mut send = move |event: CaptureEvent| {
-            if matches!(event, CaptureEvent::Datagram(_)) {
+        let mut send = move |event: Observation| {
+            if matches!(event, Observation::Datagram(_)) {
                 delivered.fetch_add(1, Ordering::Relaxed);
             }
             events.has_delivered(event)
@@ -298,20 +305,16 @@ impl crate::capturing::CaptureSystem for Flood {
             Load::Loopback => {
                 let loaded = loaded_npcap();
                 let live = opened(&loaded, &adapter.name, mirroring)
-                    .and_then(|capture| crate::capture::filtered(capture, network))
-                    .map_err(|error| {
-                        crate::capture::Unopened::Thread(crate::message::Message::new(format!(
-                            "{error:?}"
-                        )))
-                    })?;
+                    .and_then(|capture| capture::filtered(capture, network))
+                    .map_err(|error| Unopened::Thread(Message::new(format!("{error:?}"))))?;
                 let mut frames = Rewritten {
                     live,
                     frame: Vec::new(),
                     count: 0,
                     shape,
                 };
-                std::thread::spawn(move || {
-                    crate::capture::run(
+                thread::spawn(move || {
+                    capture::run(
                         &mut frames,
                         network,
                         &special,
@@ -327,8 +330,8 @@ impl crate::capturing::CaptureSystem for Flood {
                     total,
                     shape,
                 };
-                std::thread::spawn(move || {
-                    crate::capture::run(
+                thread::spawn(move || {
+                    capture::run(
                         &mut frames,
                         network,
                         &special,
@@ -353,7 +356,7 @@ fn memory_frame() -> Vec<u8> {
 
 #[test]
 fn rewrites_the_addresses_of_a_frame_by_the_shape_of_the_flood() {
-    let limit = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits");
+    let limit = u32::try_from(PEER_LIMIT).expect("the limit fits");
     let host = |offset: u32| Ipv4Addr::from(FIRST_PUBLIC_HOST + offset).octets();
     for (shape, count, source, destination) in [
         (Shape::Strangers, 5, host(5), CONSOLE),
@@ -378,10 +381,10 @@ fn flood_system(load: Load, shape: Shape, delivered: &Arc<AtomicU64>) -> Flood {
 }
 
 fn ready(sniffer: &Sniffer) {
-    assert!(crate::test_support::until(sniffer, || {
+    assert!(test_support::until(sniffer, || {
         sniffer.capture().npcap.is_some()
     }));
-    assert!(crate::test_support::has_started(sniffer));
+    assert!(test_support::has_started(sniffer));
 }
 
 fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
@@ -506,20 +509,14 @@ const DRAIN_SECONDS: u64 = 10;
     clippy::disallowed_methods,
     reason = "the test sends loopback traffic for the capture to hear"
 )]
-fn start_blasters(
-    target: std::net::SocketAddr,
-) -> (
-    Arc<AtomicU64>,
-    Arc<AtomicBool>,
-    Vec<std::thread::JoinHandle<()>>,
-) {
+fn start_blasters(target: SocketAddr) -> (Arc<AtomicU64>, Arc<AtomicBool>, Vec<JoinHandle<()>>) {
     let sent = Arc::new(AtomicU64::new(0));
     let is_blasting = Arc::new(AtomicBool::new(true));
     let blasters = (0..BLASTERS)
         .map(|_| {
             let sent = Arc::clone(&sent);
             let is_blasting = Arc::clone(&is_blasting);
-            std::thread::spawn(move || {
+            thread::spawn(move || {
                 let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a sending socket");
                 while is_blasting.load(Ordering::Relaxed) {
                     if socket.send_to(&[0; 64], target).is_ok() {
@@ -537,10 +534,10 @@ fn flood(shape: Shape) {
     let receiver = UdpSocket::bind((Ipv4Addr::from(LOOPBACK_PEER), 0)).expect("a receiving socket");
     let target = receiver.local_addr().expect("its address");
     let (sniffer, delivered, recorder, scratch) = full_engine(Load::Loopback, shape);
-    assert!(crate::test_support::until(&sniffer, || {
+    assert!(test_support::until(&sniffer, || {
         matches!(
             sniffer.capture().state,
-            crate::capturing::CaptureState::Capturing {
+            CaptureState::Capturing {
                 statistics: Some(_),
                 ..
             }
@@ -559,15 +556,15 @@ fn flood(shape: Shape) {
         if second == FLOOD_SECONDS + 1 {
             is_blasting.store(false, Ordering::Relaxed);
         }
-        std::thread::sleep(
+        thread::sleep(
             (start + Duration::from_secs(second)).saturating_duration_since(Instant::now()),
         );
         let capture = sniffer.capture();
         let statistics = match capture.state {
-            crate::capturing::CaptureState::Capturing { statistics, .. } => statistics,
-            crate::capturing::CaptureState::Stopped
-            | crate::capturing::CaptureState::Paused { .. }
-            | crate::capturing::CaptureState::Failed { .. } => None,
+            CaptureState::Capturing { statistics, .. } => statistics,
+            CaptureState::Stopped | CaptureState::Paused { .. } | CaptureState::Failed { .. } => {
+                None
+            }
         };
         let handled = sniffer.handled().total();
         let peers = capture.peer_count;
@@ -607,9 +604,7 @@ fn flood(shape: Shape) {
     }
     let read = delivered.load(Ordering::Relaxed);
     assert!(read > 0, "{shape:?} read no datagram");
-    assert!(crate::test_support::until(&sniffer, || sniffer
-        .handled()
-        .total()
+    assert!(test_support::until(&sniffer, || sniffer.handled().total()
         == read
         && recorder.progress().datagrams == sniffer.handled().kept));
     largest.write("largest backlog", shape);
@@ -643,6 +638,7 @@ struct Measurement {
 
 impl Measurement {
     #[expect(
+        clippy::as_conversions,
         clippy::cast_precision_loss,
         reason = "a packet count is far below the 2^53 an f64 holds exactly"
     )]
@@ -717,13 +713,11 @@ fn ceiling(shape: Shape) {
             is_ended_on_deadline = !is_settled;
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        thread::sleep(Duration::from_millis(10));
     }
     let elapsed = start.elapsed();
     if !is_ended_on_deadline {
-        assert!(crate::test_support::until(&sniffer, || sniffer
-            .handled()
-            .total()
+        assert!(test_support::until(&sniffer, || sniffer.handled().total()
             + sniffer.left_behind()
             >= total));
     }
@@ -780,7 +774,7 @@ fn reports_the_rate_the_service_handled_and_the_queue_counts() {
         read_in: Some(Duration::from_secs(1)),
         dropped: 4_000_000,
         waiting: 0,
-        largest_backlog: 32_760,
+        largest_backlog: 0x7FF8,
         is_ended_on_deadline: false,
     };
     let dropped_line = dropped.line();
@@ -808,7 +802,7 @@ fn reports_the_rate_the_service_handled_and_the_queue_counts() {
         read_in: Some(Duration::from_secs(1)),
         dropped: 3_000_000,
         waiting: 1_000_000,
-        largest_backlog: 32_760,
+        largest_backlog: 0x7FF8,
         is_ended_on_deadline: true,
     };
     let cut_line = cut.line();
@@ -843,9 +837,9 @@ fn reports_a_capture_thread_that_windows_cannot_create_with_npcap() {
     let loaded = detect().expect("Npcap loads");
     let started = start_on(
         loaded,
-        std::thread::Builder::new().stack_size(UNRESERVABLE_STACK_BYTES),
+        Builder::new().stack_size(UNRESERVABLE_STACK_BYTES),
         "\\Device\\NPF_Loopback".to_owned(),
-        AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+        Subnet::try_from("127.0.0.0/8").expect("a block"),
         Mirroring::Off,
         Arc::new(Registry::built_in()),
         |_| true,
@@ -853,7 +847,7 @@ fn reports_a_capture_thread_that_windows_cannot_create_with_npcap() {
     assert!(
         matches!(
             &started,
-            Err(crate::capture::Unopened::Thread(message)) if !message.text().is_empty()
+            Err(Unopened::Thread(message)) if !message.text().is_empty()
         ),
         "{started:?}"
     );

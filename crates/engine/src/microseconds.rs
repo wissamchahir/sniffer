@@ -31,13 +31,13 @@ impl fmt::Display for Microseconds {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnreadableMicroseconds;
+pub struct Unreadable;
 
 impl FromStr for Microseconds {
-    type Err = UnreadableMicroseconds;
+    type Err = Unreadable;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        millionths(text).map(Self).ok_or(UnreadableMicroseconds)
+        millionths(text).map(Self).ok_or(Unreadable)
     }
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn millionths(text: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Microseconds, UnreadableMicroseconds};
+    use super::{Microseconds, Unreadable};
 
     #[test]
     fn writes_and_reads_the_same_number_of_microseconds() {
@@ -114,11 +114,7 @@ mod tests {
             "4 ",
             "4.2x",
         ] {
-            assert_eq!(
-                text.parse::<Microseconds>(),
-                Err(UnreadableMicroseconds),
-                "{text}"
-            );
+            assert_eq!(text.parse::<Microseconds>(), Err(Unreadable), "{text}");
         }
     }
 }

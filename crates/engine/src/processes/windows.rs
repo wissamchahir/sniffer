@@ -59,7 +59,8 @@ fn udp_table(family: u32) -> Result<Vec<u8>, Message> {
             return Err(Message::of_system_error(status));
         }
         let length = usize::try_from(size)
-            .map_err(|_| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
+            .ok()
+            .ok_or_else(|| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
         buffer = vec![0; length];
     }
 }
@@ -125,6 +126,7 @@ fn processes() -> Result<Vec<Process>, Message> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::net::{IpAddr, Ipv4Addr, UdpSocket};
     use std::process;
 
@@ -148,7 +150,7 @@ mod tests {
             .find(|process| process.id == this)
             .map(|process| process.name.clone())
             .expect("the snapshot lists this process");
-        let executable = std::env::current_exe().expect("the path of this test program");
+        let executable = env::current_exe().expect("the path of this test program");
         let file_name = executable
             .file_name()
             .and_then(|name| name.to_str())

@@ -573,7 +573,7 @@ mod tests {
     fn writes_an_as_number_with_its_prefix() {
         assert_eq!(as_number(AsNumber(64_512)), "AS64512");
         assert_eq!(as_number(AsNumber(0)), "AS0");
-        assert_eq!(as_number(AsNumber(4_294_967_295)), "AS4294967295");
+        assert_eq!(as_number(AsNumber(0xFFFF_FFFF)), "AS4294967295");
     }
 
     #[test]
@@ -586,13 +586,13 @@ mod tests {
         };
         assert_eq!(
             [
-                place(Some("Île-de-France"), Some("Paris")),
+                place(Some("\u{ce}le-de-France"), Some("Paris")),
                 place(None, Some("Singapore (Bishan)")),
                 place(Some("Uusimaa"), None),
                 place(None, None),
             ],
             [
-                "Paris, Île-de-France",
+                "Paris, \u{ce}le-de-France",
                 "Singapore (Bishan)",
                 "Uusimaa",
                 "Unknown"

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::{
     DEFAULT_COUNT, DEFAULT_MAXIMUM_HOPS, DEFAULT_TIMEOUT, Ending, Hop, INTERVAL, NotOneHost,
-    PROBES_PER_HOP, PingOnly, PingRequest, Step, Tally, TraceRequest,
+    PROBES_PER_HOP, Prober, Request, Step, Tally, TraceRequest,
 };
 use crate::line::{Reply, Unreachable};
 use crate::test_support;
@@ -24,12 +24,12 @@ fn answered(milliseconds: u64) -> Reply {
     }
 }
 
-fn engine(pinger: &ScriptedPinger, clock: &ManualClock) -> PingOnly {
-    PingOnly::open(Box::new(pinger.clone()), clock.clock())
+fn engine(pinger: &ScriptedPinger, clock: &ManualClock) -> Prober {
+    Prober::open(Box::new(pinger.clone()), clock.clock())
 }
 
-fn request(count: u32) -> PingRequest {
-    PingRequest {
+fn request(count: u32) -> Request {
+    Request {
         target: TARGET,
         count,
         timeout: DEFAULT_TIMEOUT,
@@ -40,7 +40,7 @@ fn never() -> bool {
     false
 }
 
-fn all(engine: &PingOnly, request: PingRequest) -> (Vec<Reply>, Tally) {
+fn all(engine: &Prober, request: Request) -> (Vec<Reply>, Tally) {
     let mut ping = engine.ping(request).expect("one host");
     let mut replies = Vec::new();
     while let Some(reply) = ping.next(&never) {
@@ -198,7 +198,7 @@ fn sends_nothing_to_an_address_that_is_not_one_host() {
         let target: IpAddr = refused.parse().expect("an address");
         assert_eq!(
             engine
-                .ping(PingRequest {
+                .ping(Request {
                     target,
                     ..request(1)
                 })
@@ -225,7 +225,7 @@ fn pings_the_address_of_one_host_wherever_it_is() {
         let target: IpAddr = accepted.parse().expect("an address");
         assert!(
             engine
-                .ping(PingRequest {
+                .ping(Request {
                     target,
                     ..request(1)
                 })
@@ -252,7 +252,7 @@ fn trace_request(maximum_hops: u8) -> TraceRequest {
     }
 }
 
-fn walk(engine: &PingOnly, request: TraceRequest) -> (Vec<Hop>, Ending) {
+fn walk(engine: &Prober, request: TraceRequest) -> (Vec<Hop>, Ending) {
     let mut trace = engine.trace(request).expect("one host");
     let mut hops = Vec::new();
     loop {

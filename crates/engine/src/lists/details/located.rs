@@ -1,9 +1,4 @@
-use std::net::IpAddr;
-
-use super::super::Lists;
-use super::super::catalogue::ListKind;
-use super::super::state::list_source;
-use crate::location::{Country, Locations, NetworkName, Origin, Place};
+use crate::location::{Country, NetworkName, Place};
 use crate::source::Sourced;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -12,43 +7,6 @@ pub struct Located {
     pub place: Option<Sourced<Place>>,
     pub network: Option<Sourced<NetworkName>>,
     pub is_tunnel: bool,
-}
-
-impl Lists {
-    #[must_use]
-    pub fn located(&self, address: impl Into<IpAddr>) -> Located {
-        self.located_in(&self.locations(), address)
-    }
-
-    #[must_use]
-    pub fn located_in(&self, locations: &Locations, address: impl Into<IpAddr>) -> Located {
-        let address = address.into();
-        Located {
-            is_tunnel: locations.is_tunnel(address),
-            country: locations
-                .country(address)
-                .and_then(|(country, origin)| self.sourced(country, origin)),
-            place: locations
-                .placed(address)
-                .and_then(|(place, origin)| self.sourced(place, origin)),
-            network: locations.locate(address).network.and_then(|network| {
-                self.source_of(|kind| matches!(kind, ListKind::Networks))
-                    .map(|source| Sourced {
-                        value: network,
-                        source,
-                    })
-            }),
-        }
-    }
-
-    fn sourced<T>(&self, value: T, origin: Origin) -> Option<Sourced<T>> {
-        let source = match origin {
-            Origin::Geofeed(key) => self.row(key).and_then(list_source),
-            Origin::Cities => self.source_of(|kind| matches!(kind, ListKind::Cities)),
-            Origin::Countries => self.source_of(|kind| matches!(kind, ListKind::Countries)),
-        }?;
-        Some(Sourced { value, source })
-    }
 }
 
 #[cfg(test)]

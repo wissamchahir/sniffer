@@ -1,13 +1,12 @@
 use crate::VariantArray as _;
 use crate::adapter::{self, Absence, AdapterId, CaptureAdapter, ListFailure, Origin};
-use crate::capture::CaptureFailure;
+use crate::capture::Fault;
 use crate::capturing::{Adapters, CaptureState, PauseReason, Snapshot, Source};
 use crate::devices::{Neighbour, NeighbourProblem, Neighbourhood};
 use crate::hiding::Rule;
 use crate::lists::ip_types::{Classification, IpType};
-use crate::npcap::NpcapProblem;
+use crate::npcap::Defect;
 use crate::sightings::{Sighting, Sightings};
-use crate::sniffer::Sniffer;
 use crate::watching::DeviceChoice;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,12 +55,12 @@ pub struct Servers {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
-    Npcap(NpcapProblem),
+    Npcap(Defect),
     AdaptersUnlisted(ListFailure),
     SharingOff { has_internet: bool },
     WrongAdapter(WrongAdapter),
     AdapterWentAway(CaptureAdapter),
-    CaptureFailed(CaptureFailure),
+    CaptureFailed(Fault),
     NoConsoleSeen(NoConsole),
     UnreadTraffic(UnreadTraffic),
     DeviceFilter(DeviceFilter),
@@ -90,25 +89,7 @@ pub(crate) struct Evidence {
     pub(crate) sightings: Option<Sightings>,
 }
 
-impl Sniffer {
-    #[must_use]
-    pub fn check(&self) -> Check {
-        let capture = self.capture();
-        let neighbourhood = in_use(&capture)
-            .filter(|adapter| adapter.origin != Origin::ThisComputer)
-            .map(|adapter| self.neighbours(adapter));
-        let sightings = capture.state.run().map(|_| self.sightings());
-        let adapters = self.adapters();
-        assess(&Evidence {
-            capture,
-            adapters,
-            neighbourhood,
-            sightings,
-        })
-    }
-}
-
-fn in_use(capture: &Snapshot) -> Option<&CaptureAdapter> {
+pub(crate) fn in_use(capture: &Snapshot) -> Option<&CaptureAdapter> {
     match (capture.state.run(), &capture.source) {
         (Some(run), _) => Some(&run.adapter),
         (None, Source::Found(adapter)) => Some(adapter),

@@ -37,6 +37,7 @@ pub(super) enum Claim {
     Failed(Message),
 }
 
+#[derive(Debug)]
 enum Standing {
     Unclaimed,
     Held(#[expect(dead_code, reason = "held until the ledger lets go of it")] Held),
@@ -44,6 +45,7 @@ enum Standing {
     Refused(UnreadLedger),
 }
 
+#[derive(Debug)]
 pub(crate) struct Ledger {
     name: FileName,
     lock: FileName,
@@ -212,7 +214,8 @@ fn version(ledger: &str) -> Result<Option<u64>, UnreadLedger> {
     version
         .parse()
         .map(Some)
-        .map_err(|_| UnreadLedger::NoVersion)
+        .ok()
+        .ok_or(UnreadLedger::NoVersion)
 }
 
 fn unknown(_: &str) -> FailureKind {

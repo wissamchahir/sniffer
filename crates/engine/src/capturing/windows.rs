@@ -3,15 +3,15 @@ use std::sync::{Arc, OnceLock};
 
 use super::CaptureSystem;
 use crate::adapter::{self, Adapter, AddressWatch, CaptureAdapter, ListFailure};
-use crate::capture::{self, CaptureEvent, Unopened};
+use crate::capture::{self, Observation, Unopened};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
-use crate::npcap::{self, Npcap, NpcapLibrary, NpcapProblem};
+use crate::npcap::{self, Defect, Npcap, NpcapLibrary};
 use crate::processes::{self, Reading};
 use crate::service::{Cause, Sink};
 use crate::special::Registry;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct WindowsCapture {
     loaded: OnceLock<NpcapLibrary>,
 }
@@ -21,7 +21,7 @@ impl CaptureSystem for WindowsCapture {
         processes::read()
     }
 
-    fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+    fn detect_npcap(&self) -> Result<Npcap, Defect> {
         let loaded = npcap::detect()?;
         let npcap = loaded.npcap();
         self.loaded.set(loaded).unwrap_or_default();
@@ -55,7 +55,7 @@ impl CaptureSystem for WindowsCapture {
         &self,
         adapter: &CaptureAdapter,
         mirroring: Mirroring,
-        events: Sink<CaptureEvent>,
+        events: Sink<Observation>,
         special: Arc<Registry>,
     ) -> Result<(), Unopened> {
         let Some(loaded) = self.loaded.get() else {
@@ -85,7 +85,7 @@ mod tests {
     use crate::test_support::{has_started, until};
 
     use super::WindowsCapture;
-    use crate::block::AddressBlock;
+    use crate::block::Subnet;
     use crate::npcap;
     use crate::service::Sink;
 
@@ -112,7 +112,7 @@ mod tests {
         let adapter = adapter::CaptureAdapter {
             name: "\\Device\\NPF_Loopback".to_owned(),
             description: "Adapter for loopback traffic capture".to_owned(),
-            network: AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+            network: Subnet::try_from("127.0.0.0/8").expect("a block"),
             origin: adapter::Origin::ThisComputer,
         };
         let events = Sink::new(|_| true);

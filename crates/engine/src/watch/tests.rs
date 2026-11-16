@@ -1,16 +1,17 @@
+use std::cell::Cell;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use super::{RecordingProgress, Revision, WatchView, Watcher};
+use super::{RecordingProgress, Revision, View, Watcher};
 use crate::adapter::{CaptureAdapter, Origin};
-use crate::block::AddressBlock;
-use crate::capture::{CaptureEvent, Statistics};
+use crate::block::Subnet;
+use crate::capture::{Observation, Statistics};
 use crate::capturing::{CaptureState, Capturing, Run, RunNumber, Snapshot, Source};
 use crate::datagram::Datagram;
 use crate::hiding::{Rule, RuleId, Target};
-use crate::line::{DEFAULT_TARGET, LineState};
+use crate::line::{DEFAULT_TARGET, Quality};
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::message::Message;
 use crate::peers::Traffic;
@@ -36,7 +37,7 @@ fn capturing(statistics: Option<Statistics>) -> Snapshot {
             adapter: CaptureAdapter {
                 name: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
                 description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-                network: AddressBlock::new(Ipv4Addr::new(192, 168, 1, 0), 24).expect("a block"),
+                network: Subnet::new(Ipv4Addr::new(192, 168, 1, 0), 24).expect("a block"),
                 origin: Origin::ThisComputer,
             },
         },
@@ -45,8 +46,8 @@ fn capturing(statistics: Option<Statistics>) -> Snapshot {
     snapshot
 }
 
-fn view(capture: Snapshot) -> WatchView {
-    WatchView {
+fn view(capture: Snapshot) -> View {
+    View {
         revision: Revision::default(),
         now: clock(),
         capture,
@@ -108,8 +109,8 @@ fn peer(address: IpAddr, packets: u64) -> Sighting {
     }
 }
 
-fn with_peers(peers: Vec<Sighting>, now: SystemTime) -> WatchView {
-    WatchView {
+fn with_peers(peers: Vec<Sighting>, now: SystemTime) -> View {
+    View {
         sightings: Sightings {
             rows: peers,
             ..Sightings::default()
@@ -153,12 +154,12 @@ fn moves_for_kernel_drops_but_not_for_the_packets_the_kernel_received() {
 #[test]
 fn moves_for_the_line_only_when_its_delay_jitter_or_loss_as_shown_changes() {
     let mut watcher = Watcher::default();
-    let mut line = LineState::new(DEFAULT_TARGET);
+    let mut line = Quality::new(DEFAULT_TARGET);
     let mut at = clock();
-    let mut echo = |state: &mut LineState, delay: Option<Duration>| {
+    let mut echo = |state: &mut Quality, delay: Option<Duration>| {
         state.record(at, delay);
         at += Duration::from_secs(1);
-        WatchView {
+        View {
             line: Some(state.clone()),
             ..view(capturing(None))
         }
@@ -294,7 +295,7 @@ fn moves_when_a_peers_tunnel_flag_or_owner_changes_alone() {
 fn asks_again_for_a_peers_earlier_sessions_after_the_notebook_failed_to_answer() {
     let mut watcher = Watcher::default();
     let address = IpAddr::V4(GOOGLE);
-    let asked = std::cell::Cell::new(0_i32);
+    let asked = Cell::new(0_i32);
     let seen = |subject: &mut Watcher, answer: Result<u64, Problem>| {
         let mut sightings = Sightings {
             rows: vec![peer(address, 1)],
@@ -327,7 +328,7 @@ fn asks_again_for_a_peers_earlier_sessions_after_the_notebook_failed_to_answer()
 #[test]
 fn moves_for_the_recordings_counts_and_failure_but_not_its_closed_run() {
     let mut watcher = Watcher::default();
-    let recording = |datagrams, closed, failure| WatchView {
+    let recording = |datagrams, closed, failure| View {
         recording: Some(RecordingProgress {
             progress: Progress {
                 datagrams,
@@ -374,7 +375,7 @@ fn moves_for_the_watched_devices_maker_but_not_for_devices_it_does_not_watch() {
     let device = |maker: Option<&str>| {
         let mut capture = capturing(None);
         capture.device_choice = DeviceChoice::Device([2, 0, 0, 0, 0, 1]);
-        WatchView {
+        View {
             maker: maker.map(str::to_owned),
             ..view(capture)
         }
@@ -412,7 +413,7 @@ fn looks_at_the_engine_and_moves_when_a_packet_arrives() {
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
-                vec![CaptureEvent::Datagram(packet)],
+                vec![Observation::Datagram(packet)],
             ),
         ))
         .build()
@@ -523,9 +524,9 @@ fn hands_over_each_arp_warning_once_and_moves_when_it_comes() {
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
                 vec![
-                    CaptureEvent::Arp(claim(ROUTER, ROUTER_HARDWARE)),
-                    CaptureEvent::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
-                    CaptureEvent::Arp(claim(ROUTER, PHONE_HARDWARE)),
+                    Observation::Arp(claim(ROUTER, ROUTER_HARDWARE)),
+                    Observation::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
+                    Observation::Arp(claim(ROUTER, PHONE_HARDWARE)),
                 ],
             ),
         ))

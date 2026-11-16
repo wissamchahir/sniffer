@@ -29,6 +29,7 @@ type SetMilliseconds = unsafe extern "C" fn(*mut c_void, f64, *mut i32);
 type Get = unsafe extern "C" fn(*const c_void, i32, *mut i32) -> i32;
 type Canonical = unsafe extern "C" fn(*const u16, i32, *mut u16, i32, *mut i8, *mut i32) -> i32;
 
+#[derive(Debug)]
 struct Icu {
     open: Open,
     close: Close,
@@ -82,6 +83,10 @@ impl Icu {
     fn is_known(&self, name: &[u16], length: i32) -> bool {
         let mut status = NO_ERROR;
         let mut is_system = 0_i8;
+        #[expect(
+            clippy::as_conversions,
+            reason = "an array length is a const, which cannot call From, and this widening never truncates"
+        )]
         let mut canonical = [0_u16; NAME_CAPACITY.unsigned_abs() as usize];
         unsafe {
             (self.canonical)(
@@ -133,7 +138,7 @@ impl Icu {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct WindowsZoneClock {
     icu: OnceLock<Option<Icu>>,
 }

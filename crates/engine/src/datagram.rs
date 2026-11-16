@@ -8,8 +8,8 @@ use etherparse::{
 
 use crate::VariantArray;
 use crate::arp::Claim;
-use crate::block::AddressBlock;
-use crate::libpcap;
+use crate::block::Subnet;
+pub use crate::libpcap::Linktype;
 use crate::special::Registry;
 use crate::teredo::{self, TunnelReading};
 use crate::test_support::THIS_COMPUTER;
@@ -18,7 +18,7 @@ const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;
 pub(crate) const LEFT_OUT_PORTS: [u16; 2] = [DOMAIN_NAME_PORT, NETWORK_TIME_PORT];
 const TEREDO_PORT: u16 = 3544;
-const RAW_IP: libpcap::Linktype = libpcap::Linktype(12);
+const RAW_IP: Linktype = Linktype(12);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum LinkLayer {
@@ -28,9 +28,9 @@ pub enum LinkLayer {
 
 impl LinkLayer {
     #[must_use]
-    pub fn of(link_type: libpcap::Linktype) -> Option<Self> {
+    pub fn of(link_type: Linktype) -> Option<Self> {
         match link_type {
-            libpcap::Linktype::ETHERNET => Some(Self::Ethernet),
+            Linktype::ETHERNET => Some(Self::Ethernet),
             RAW_IP => Some(Self::Ip),
             _ => None,
         }
@@ -90,7 +90,7 @@ impl FrameReading {
     pub fn of(
         frame: &[u8],
         link: LinkLayer,
-        network: AddressBlock,
+        network: Subnet,
         time: SystemTime,
         special: &Registry,
     ) -> Option<Self> {
@@ -229,7 +229,7 @@ impl<'frame> Parsed<'frame> {
         })
     }
 
-    fn sides(&self, network: AddressBlock) -> Option<(Ipv4Addr, Direction)> {
+    fn sides(&self, network: Subnet) -> Option<(Ipv4Addr, Direction)> {
         match (
             network.has_address(self.source),
             network.has_address(self.destination),
@@ -309,7 +309,7 @@ struct Read<'special> {
 }
 
 impl Read<'_> {
-    fn syn(&self, net: &NetSlice<'_>, tcp: &TcpSlice<'_>, network: AddressBlock) -> Option<Syn> {
+    fn syn(&self, net: &NetSlice<'_>, tcp: &TcpSlice<'_>, network: Subnet) -> Option<Syn> {
         if !tcp.syn() || tcp.ack() {
             return None;
         }
@@ -352,7 +352,7 @@ impl Read<'_> {
         &self,
         packet: &SlicedPacket<'_>,
         ipv4: &Ipv4Slice<'_>,
-        network: AddressBlock,
+        network: Subnet,
     ) -> Option<FrameReading> {
         let parsed = Parsed::of(packet, ipv4)?;
         let (local, direction) = parsed.sides(network)?;

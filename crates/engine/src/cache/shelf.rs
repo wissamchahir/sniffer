@@ -13,7 +13,7 @@ const CACHE: &str = "Cache";
 pub(crate) const LISTS_SHELF: &str = "lists";
 pub(crate) const LOOKUPS_SHELF: &str = "lookups";
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Shelf {
     sniffer: PathBuf,
     cache: PathBuf,
@@ -192,6 +192,7 @@ fn too_long() -> io::Error {
     io::Error::from(ErrorKind::FileTooLarge)
 }
 
+#[derive(Debug)]
 pub(crate) struct Held {
     file: File,
 }

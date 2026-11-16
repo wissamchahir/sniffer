@@ -1,8 +1,7 @@
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use super::Sniffer;
 use crate::analysis::NetworkOwners;
 #[cfg(windows)]
 use crate::capturing::WindowsCapture;
@@ -13,10 +12,10 @@ use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
 #[cfg(windows)]
 use crate::line::WindowsPinger;
-use crate::line::{LineService, LineState, Pinger, Reply};
+use crate::line::{Monitor, Pinger, Quality, Reply};
 #[cfg(windows)]
-use crate::lists::WindowsLists;
-use crate::lists::{Lists, ListsService, ListsSystem, SHA_256_BYTES, Sources};
+use crate::lists::WindowsHasher;
+use crate::lists::{Hasher, Lists, ListsService, SHA_256_BYTES, Sources};
 #[cfg(windows)]
 use crate::local_time::WindowsZoneClock;
 use crate::local_time::{NoZoneClock, ZoneClock};
@@ -24,8 +23,8 @@ use crate::lookups::{
     self, DnsReply, HostnameFailure, LookupService, LookupSystem, Lookups, Question,
 };
 #[cfg(windows)]
-use crate::network::WindowsNetwork;
-use crate::network::{Network, UnpluggedNetwork};
+use crate::network::WindowsConnection;
+use crate::network::{Network, Unplugged};
 use crate::service::Sink;
 use crate::service::{
     Changes, Clock, Commands, Handle, Mailbox, Service, StartError, StartFailure, Step, start,
@@ -63,12 +62,13 @@ impl Wiring {
     }
 }
 
+#[derive(Debug)]
 pub struct Parts {
     pub capture: Box<dyn CaptureSystem>,
     pub folders: Result<Folders, FolderError>,
     pub network: Arc<dyn Network>,
     pub lookups: Box<dyn LookupSystem>,
-    pub lists: Arc<dyn ListsSystem>,
+    pub lists: Arc<dyn Hasher>,
     pub line: Box<dyn Pinger>,
     pub neighbours: Box<dyn Neighbours>,
     pub zones: Box<dyn ZoneClock>,
@@ -82,7 +82,7 @@ impl Parts {
         Self {
             capture,
             folders: Err(FolderError::Unnamed),
-            network: Arc::new(UnpluggedNetwork),
+            network: Arc::new(Unplugged),
             lookups: Box::new(NoLookups),
             lists: Arc::new(NoLists),
             line: Box::new(NoPinger),
@@ -92,42 +92,16 @@ impl Parts {
             clock: Clock::system(),
         }
     }
-}
 
-struct NoLookups;
-
-impl LookupSystem for NoLookups {
-    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-        let _ignored = reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
-    }
-}
-
-struct NoLists;
-
-impl ListsSystem for NoLists {
-    fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-        None
-    }
-}
-
-struct NoPinger;
-
-impl Pinger for NoPinger {
-    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        Reply::TimedOut
-    }
-}
-
-#[cfg(windows)]
-impl Parts {
+    #[cfg(windows)]
     #[must_use]
     pub fn windows() -> Self {
         Self {
             capture: Box::new(WindowsCapture::default()),
             folders: Folders::locate(),
-            network: Arc::new(WindowsNetwork::open()),
-            lookups: Box::new(lookups::WindowsLookups),
-            lists: Arc::new(WindowsLists),
+            network: Arc::new(WindowsConnection::open()),
+            lookups: Box::new(lookups::WindowsSystem),
+            lists: Arc::new(WindowsHasher),
             line: Box::new(WindowsPinger),
             neighbours: Box::new(WindowsNeighbours),
             zones: Box::new(WindowsZoneClock::default()),
@@ -137,7 +111,34 @@ impl Parts {
     }
 }
 
-fn history_sink<S>(
+#[derive(Debug)]
+struct NoLookups;
+
+impl LookupSystem for NoLookups {
+    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
+        let _ignored = reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
+    }
+}
+
+#[derive(Debug)]
+struct NoLists;
+
+impl Hasher for NoLists {
+    fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
+        None
+    }
+}
+
+#[derive(Debug)]
+struct NoPinger;
+
+impl Pinger for NoPinger {
+    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
+        Reply::TimedOut
+    }
+}
+
+pub(super) fn history_sink<S>(
     mailbox: &Mailbox<S>,
     wrap: impl Fn(Vec<Feed>) -> S::Event + Send + Sync + 'static,
 ) -> Sink<Vec<Feed>>
@@ -151,7 +152,7 @@ where
     )
 }
 
-fn start_session(
+pub(super) fn start_session(
     numbers: Numbers,
     owners: Arc<dyn Owners>,
     events: Option<Mailbox<StorageService>>,
@@ -172,15 +173,15 @@ fn start_session(
     wiring.checked(started)
 }
 
-struct LookupInputs {
-    system: Box<dyn LookupSystem>,
-    network: Arc<dyn Network>,
-    folders: Result<Folders, FolderError>,
-    special: Arc<Registry>,
-    is_enabled: bool,
+pub(super) struct LookupInputs {
+    pub(super) system: Box<dyn LookupSystem>,
+    pub(super) network: Arc<dyn Network>,
+    pub(super) folders: Result<Folders, FolderError>,
+    pub(super) special: Arc<Registry>,
+    pub(super) is_enabled: bool,
 }
 
-fn start_lookups(
+pub(super) fn start_lookups(
     changes: &Changes,
     capture: &Handle<CaptureService>,
     inputs: LookupInputs,
@@ -206,7 +207,7 @@ fn start_lookups(
     wiring.checked(started)
 }
 
-fn start_capturing(
+pub(super) fn start_capturing(
     changes: &Changes,
     system: Box<dyn CaptureSystem>,
     special: Arc<Registry>,
@@ -217,7 +218,7 @@ fn start_capturing(
     })
 }
 
-fn start_storage(
+pub(super) fn start_storage(
     changes: &Changes,
     capture: &Handle<CaptureService>,
     folders: Result<Folders, FolderError>,
@@ -255,10 +256,10 @@ fn start_storage(
     Ok((storage, events))
 }
 
-fn start_lists(
+pub(super) fn start_lists(
     changes: &Changes,
     capture: &Handle<CaptureService>,
-    system: Arc<dyn ListsSystem>,
+    system: Arc<dyn Hasher>,
     network: Arc<dyn Network>,
     folders: Result<Folders, FolderError>,
     special: Arc<Registry>,
@@ -287,105 +288,23 @@ fn start_lists(
     wiring.checked(lists)
 }
 
-fn start_line(
+pub(super) fn start_line(
     changes: &Changes,
     capture: &Handle<CaptureService>,
     target: IpAddr,
     pinger: Box<dyn Pinger>,
     wiring: &Arc<Wiring>,
-) -> Result<Handle<LineService>, StartError> {
+) -> Result<Handle<Monitor>, StartError> {
     let feed = capture.commands();
     let wire = Arc::clone(wiring);
-    let started = start(
-        LineState::new(target),
-        changes,
-        move |publisher, mailbox| {
-            wire.join(
-                feed.has_subscribed(Subscription::Runs(
-                    mailbox.sink_reserving_room(|incoming| incoming, Feed::is_run_letter),
-                )),
-                Step::LineFeed,
-            );
-            LineService::new(publisher, pinger)
-        },
-    );
+    let started = start(Quality::new(target), changes, move |publisher, mailbox| {
+        wire.join(
+            feed.has_subscribed(Subscription::Runs(
+                mailbox.sink_reserving_room(|incoming| incoming, Feed::is_run_letter),
+            )),
+            Step::LineFeed,
+        );
+        Monitor::new(publisher, pinger)
+    });
     wiring.checked(started)
-}
-
-impl Sniffer {
-    pub fn assemble(parts: Parts, numbers: Option<Numbers>) -> Result<Self, StartError> {
-        let Parts {
-            capture: capture_system,
-            folders,
-            network,
-            lookups: lookup_system,
-            lists: lists_system,
-            line: line_system,
-            neighbours,
-            zones,
-            owners,
-            clock,
-        } = parts;
-        let changes = Changes::with_clock(clock).logging(&folders);
-        let wiring = Arc::new(Wiring::default());
-        let special = Arc::new(Registry::built_in());
-        let capture = start_capturing(&changes, capture_system, Arc::clone(&special))?;
-        let (storage, events) = start_storage(&changes, &capture, folders.clone(), &wiring)?;
-        let started = start_line(
-            &changes,
-            &capture,
-            storage.read(Stored::line_target),
-            line_system,
-            &wiring,
-        );
-        let line = started?;
-        let lookups = start_lookups(
-            &changes,
-            &capture,
-            LookupInputs {
-                system: lookup_system,
-                network: Arc::clone(&network),
-                folders: folders.clone(),
-                special: Arc::clone(&special),
-                is_enabled: storage.read(Stored::is_lookups_enabled),
-            },
-            &wiring,
-        );
-        let lookups = lookups?;
-        let lists = start_lists(
-            &changes,
-            &capture,
-            lists_system,
-            network,
-            folders,
-            Arc::clone(&special),
-            &wiring,
-        );
-        let lists = lists?;
-        let session = numbers
-            .map(|loaded| {
-                start_session(
-                    loaded,
-                    Arc::clone(&owners),
-                    events,
-                    capture.commands(),
-                    &changes,
-                    &wiring,
-                )
-            })
-            .transpose()?;
-        Ok(Self {
-            changes,
-            capture,
-            storage,
-            lookups,
-            lists,
-            line,
-            session,
-            neighbours,
-            owners,
-            zones,
-            alerts: Mutex::default(),
-        })
-    }
 }

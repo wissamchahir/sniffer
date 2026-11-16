@@ -1,27 +1,11 @@
-use std::net::IpAddr;
-
-use super::super::Lists;
-use crate::location::{Zone, ZoneCities};
-use crate::source::Sourced;
-
-impl Lists {
-    #[must_use]
-    pub fn zone(&self, address: impl Into<IpAddr>) -> Option<Sourced<Zone>> {
-        let zone = self.locations().zone(address.into())?;
-        Some(Sourced {
-            value: zone,
-            source: ZoneCities::built_in()?.source(),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
 
-    use super::{Lists, Zone};
+    use crate::lists::Lists;
     use crate::lists::details::holding;
-    use crate::source::{ListSource, Origin};
+    use crate::location::Zone;
+    use crate::source::{Origin, Provider};
     use crate::test_support::fixtures::CITIES_ZONES;
     use crate::text;
 
@@ -34,7 +18,7 @@ mod tests {
         assert_eq!(found.value, Zone::named("America/Chicago"));
         assert_eq!(
             found.source.origin,
-            Origin::List(ListSource::named("GeoNames", "cities5000"))
+            Origin::List(Provider::named("GeoNames", "cities5000"))
         );
         assert_eq!(text::date(found.source.as_of), "2026-11-15");
         assert_eq!(

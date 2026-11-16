@@ -7,8 +7,8 @@ use super::super::clock::TICK;
 use super::{EveryAddressUnlisted, SessionService};
 use crate::VariantArray as _;
 use crate::adapter::{CaptureAdapter, Origin};
-use crate::block::AddressBlock;
-use crate::capture::CaptureEvent;
+use crate::block::Subnet;
+use crate::capture::Observation;
 use crate::capturing::{Closing, Feed, PauseAnswer, ResumeAnswer, Run, RunNumber};
 use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
 use crate::lock::Recovered as _;
@@ -31,7 +31,7 @@ fn computer() -> TestCapture {
         Direction::VARIANTS
             .iter()
             .map(|&direction| {
-                CaptureEvent::Datagram(Datagram {
+                Observation::Datagram(Datagram {
                     remote: IpAddr::V4(remote),
                     reading: AddressReading::Ipv4Header,
                     local: THIS_COMPUTER.into(),
@@ -65,8 +65,8 @@ fn on_demand() -> TestCapture {
     }
 }
 
-fn packet(remote: Ipv4Addr, direction: Direction, bytes: u16) -> CaptureEvent {
-    CaptureEvent::Datagram(heard(remote, direction, bytes))
+fn packet(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Observation {
+    Observation::Datagram(heard(remote, direction, bytes))
 }
 
 fn heard(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Datagram {
@@ -90,6 +90,7 @@ fn milliseconds(time: SystemTime) -> SystemTime {
         + Duration::from_millis(u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
 
+#[derive(Debug)]
 struct Companies;
 
 impl Owners for Companies {
@@ -429,7 +430,7 @@ fn run(number: u64) -> Run {
         adapter: CaptureAdapter {
             name: WI_FI_ID.to_owned(),
             description: WI_FI_DESCRIPTION.to_owned(),
-            network: AddressBlock::new(THIS_COMPUTER, 24).expect("a network"),
+            network: Subnet::new(THIS_COMPUTER, 24).expect("a network"),
             origin: Origin::ThisComputer,
         },
     }
@@ -624,6 +625,7 @@ fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
     assert_eq!(sniffer.stop(), Ok(()));
 }
 
+#[derive(Debug)]
 struct Gate {
     visits: AtomicUsize,
     held_at: usize,
@@ -676,7 +678,7 @@ fn a_rejoin_reaches_history_before_the_packets_after_it() {
         heard(PLAYER, Direction::Received, 60),
     ];
     for datagram in opening {
-        assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(datagram)));
+        assert!(computer.has_delivered_to_latest(Observation::Datagram(datagram)));
     }
     assert!(has_seen(&sniffer, |session| peer(session)
         == Some((Kind::Player, State::Active))));
@@ -684,9 +686,9 @@ fn a_rejoin_reaches_history_before_the_packets_after_it() {
         == Some((Kind::Player, State::Left))));
     let returning = heard(PLAYER, Direction::Received, 60);
     let later = heard(PLAYER, Direction::Received, 60);
-    assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(returning)));
-    assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(later)));
-    assert!(computer.has_delivered_to_latest(CaptureEvent::Unread(Unread::Ipv6)));
+    assert!(computer.has_delivered_to_latest(Observation::Datagram(returning)));
+    assert!(computer.has_delivered_to_latest(Observation::Datagram(later)));
+    assert!(computer.has_delivered_to_latest(Observation::Unread(Unread::Ipv6)));
     assert!(until(&sniffer, || sniffer.capture().unread_ipv6 == 1));
     assert_eq!(release.send(()), Ok(()));
     assert!(has_seen(&sniffer, |session| session

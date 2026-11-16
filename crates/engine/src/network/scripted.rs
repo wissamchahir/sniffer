@@ -6,12 +6,13 @@ use super::Network;
 use crate::connectivity::Reach;
 use crate::http::Exchange;
 use crate::lock::Recovered as _;
-use crate::service;
 use crate::service::Sink;
 use crate::test_support::ServedPages;
+use crate::{service, test_support};
 
 pub const NO_SERVER: &str = "the tests reach no server";
 
+#[derive(Debug)]
 pub struct Hold {
     entered: Sender<()>,
     release: Mutex<Receiver<()>>,
@@ -38,22 +39,26 @@ impl Hold {
     }
 }
 
+#[derive(Debug)]
 enum Http {
     Serving,
     Refusing(String),
     Dying(String),
 }
 
+#[derive(Debug)]
 enum Fault {
     Hold(Hold),
     Death(String),
 }
 
+#[derive(Debug)]
 struct Outage {
     address: String,
     is_back_after_the_first: bool,
 }
 
+#[derive(Debug)]
 struct Script {
     http: Http,
     reach: Option<Reach>,
@@ -63,7 +68,7 @@ struct Script {
     outage: Option<Outage>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ScriptedNetwork {
     script: Arc<Mutex<Script>>,
     pages: ServedPages,
@@ -249,7 +254,7 @@ impl Network for ScriptedNetwork {
             Http::Refusing(reason) => return Err(reason.clone()),
             Http::Dying(reason) => Some(reason.clone()),
         };
-        crate::test_support::gives_up_when(dying.is_some(), &dying.unwrap_or_default());
+        test_support::gives_up_when(dying.is_some(), &dying.unwrap_or_default());
         Ok(Box::new(self.observed()))
     }
 

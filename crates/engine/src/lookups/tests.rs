@@ -13,7 +13,7 @@ use crate::lists::Lists;
 use crate::lists::ip_types::{
     Answer, Classification, Hostname, IpType, LookupAnswers as _, Matched, Registered, Typing,
 };
-use crate::network::{Network, UnpluggedNetwork};
+use crate::network::{Network, Unplugged};
 use crate::service::Sink;
 use crate::source::{Source, Sourced};
 use crate::special::{PublicAddress, Registry};
@@ -570,13 +570,13 @@ fn admits_a_kept_answer_ready_and_a_lookup_it_has_not_done_as_queued() {
 fn an_unplugged_system_reports_offline_and_reaches_nothing() {
     let (sender, receiver) = mpsc::channel();
     let watch = Network::watch_reach(
-        &UnpluggedNetwork,
+        &Unplugged,
         Sink::new(move |reach| sender.send(reach).is_ok()),
     );
     assert_eq!(watch.map(drop), Some(()));
     assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
     let address = HttpsAddress::parse("https://rdap.arin.net/registry/").expect("an HTTPS base");
-    let refused = Network::exchange(&UnpluggedNetwork).map(|mut exchange| {
+    let refused = Network::exchange(&Unplugged).map(|mut exchange| {
         exchange
             .exchange(&Outgoing::new(&address, vec![], Duration::from_secs(30)))
             .err()

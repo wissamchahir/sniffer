@@ -1,13 +1,12 @@
 use std::net::IpAddr;
 
 use crate::VariantArray;
-use crate::block::AddressBlock;
-use crate::lists::Observed;
+use crate::block::Subnet;
 use crate::lists::ip_types::{Classification, CompanyNetwork, IpType};
+use crate::lists::{AS_PREFIX, Observed};
 use crate::location::{AsNumber, Country, Locations};
 use crate::storage::Problem;
 
-mod filter;
 mod kind;
 mod proposal;
 
@@ -17,7 +16,7 @@ pub(crate) use proposal::approve;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Address(IpAddr),
-    Block(AddressBlock),
+    Block(Subnet),
     Network(AsNumber),
     Organization(String),
     Type(IpType),
@@ -102,6 +101,55 @@ impl Target {
                     && peer.ports.contains(port)
             }
         }
+    }
+
+    #[must_use]
+    pub fn kind(&self) -> RuleKind {
+        match self {
+            Self::Address(_) => RuleKind::Address,
+            Self::Block(_) => RuleKind::Block,
+            Self::Network(_) => RuleKind::Network,
+            Self::Organization(_) => RuleKind::Organization,
+            Self::Type(_) => RuleKind::Type,
+            Self::Country(_) => RuleKind::Country,
+            Self::Port { .. } => RuleKind::Port,
+        }
+    }
+
+    #[must_use]
+    pub fn pattern(&self) -> String {
+        match self {
+            Self::Address(address) => address.to_string(),
+            Self::Block(block) => block.to_string(),
+            Self::Network(network) => format!("{AS_PREFIX}{}", network.number()),
+            Self::Organization(organization) => organization.clone(),
+            Self::Type(ip_type) => ip_type.key().to_owned(),
+            Self::Country(country) => country.code.clone(),
+            Self::Port { port, protocol } => match protocol {
+                Some(protocol) => format!("{port}/{}", protocol.name()),
+                None => port.to_string(),
+            },
+        }
+    }
+
+    pub(crate) fn stored(kind: RuleKind, pattern: &str) -> Option<Self> {
+        (kind.entry().parse)(pattern)
+    }
+
+    #[must_use]
+    pub fn parse(kind: RuleKind, text: &str) -> Option<Self> {
+        Self::stored(kind, text.trim())
+    }
+
+    #[must_use]
+    pub fn from_entry(entry: &str) -> Option<Self> {
+        let (kind, pattern) = entry.split_once(':')?;
+        Self::parse(RuleKind::named(kind)?, pattern)
+    }
+
+    #[must_use]
+    pub fn entry(&self) -> String {
+        format!("{}:{}", self.kind().name(), self.pattern())
     }
 }
 
@@ -197,6 +245,26 @@ impl RuleBook {
 
     pub(crate) fn remove(&mut self, id: RuleId) {
         self.rules.retain(|rule| rule.id != id);
+    }
+
+    #[must_use]
+    pub fn sort(&self, peers: impl IntoIterator<Item = Observed>) -> SortedPeers<'_> {
+        let peers = peers.into_iter();
+        let mut sorted = SortedPeers {
+            shown: Vec::with_capacity(peers.size_hint().0),
+            hidden: Vec::new(),
+        };
+        for peer in peers {
+            match self
+                .rules
+                .iter()
+                .find(|rule| rule.is_on && rule.target.is_hiding(&peer))
+            {
+                Some(rule) => sorted.hidden.push((peer, rule)),
+                None => sorted.shown.push(peer),
+            }
+        }
+        sorted
     }
 }
 

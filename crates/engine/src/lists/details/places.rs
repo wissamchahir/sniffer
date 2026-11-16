@@ -1,20 +1,8 @@
-use std::net::IpAddr;
-
-use super::super::Lists;
-use crate::location::Place;
-
-impl Lists {
-    #[must_use]
-    pub fn place(&self, address: impl Into<IpAddr>) -> Option<Place> {
-        self.locations().place(address)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
 
-    use super::Lists;
+    use crate::lists::Lists;
     use crate::lists::details::holding;
     use crate::location::Place;
     use crate::test_support::fixtures::{CITIES, CLOUDFLARE_ONE_NETWORK, COUNTRIES};

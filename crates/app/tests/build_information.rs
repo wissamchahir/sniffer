@@ -28,8 +28,9 @@ fn version_value(data: &[u8], label: &str) -> String {
         found.as_bool(),
         "{label} is missing from the version resource"
     );
+    let length = usize::try_from(length).unwrap_or_default();
     assert!(length > 0, "{label} is empty");
-    let words = unsafe { slice::from_raw_parts(value.cast::<u16>(), length as usize) };
+    let words = unsafe { slice::from_raw_parts(value.cast::<u16>(), length) };
     String::from_utf16_lossy(words)
         .trim_end_matches('\0')
         .to_owned()
@@ -45,7 +46,7 @@ fn the_executable_shows_the_package_version_in_windows_properties() {
         .collect::<Vec<_>>();
     let size = unsafe { GetFileVersionInfoSizeW(PCWSTR(path.as_ptr()), None) };
     assert!(size > 0, "{} has no version resource", executable.display());
-    let mut data = vec![0_u8; size as usize];
+    let mut data = vec![0_u8; usize::try_from(size).expect("a size fits")];
     let loaded =
         unsafe { GetFileVersionInfoW(PCWSTR(path.as_ptr()), None, size, data.as_mut_ptr().cast()) };
     assert!(loaded.as_bool(), "the version resource could not be read");
@@ -79,7 +80,12 @@ fn the_executable_carries_the_manifest_windows_reads() {
     assert!(!pointer.is_null(), "the manifest could not be locked");
     let size = unsafe { SizeofResource(Some(module), resource) };
     assert!(size > 0, "the manifest is empty");
-    let bytes = unsafe { slice::from_raw_parts(pointer.cast::<u8>(), size as usize) };
+    let bytes = unsafe {
+        slice::from_raw_parts(
+            pointer.cast::<u8>(),
+            usize::try_from(size).expect("a size fits"),
+        )
+    };
     let manifest = String::from_utf8_lossy(bytes);
     assert!(
         manifest.contains("urn:schemas-microsoft-com:asm.v1"),

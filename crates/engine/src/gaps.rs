@@ -138,7 +138,7 @@ mod tests {
     fn keeps_only_the_latest_sixty_four_gaps() {
         let mut time = 0;
         let mut times = vec![0];
-        for gap in 1..=CAPACITY as u64 + 6 {
+        for gap in 1..=u64::try_from(CAPACITY).expect("the capacity fits") + 6 {
             time += gap * 1_000;
             times.push(time);
         }

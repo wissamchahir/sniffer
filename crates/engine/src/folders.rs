@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::cache::{FileName, Shelf};
 use crate::message::Message;
+#[cfg(windows)]
+use sniffer_bindings::{FOLDERID_LocalAppData, FOLDERID_RoamingAppData};
 
 #[cfg(all(windows, test))]
 pub(crate) use windows::folder_dot_net_reports;
@@ -47,6 +49,14 @@ impl Folders {
     pub(crate) fn cache(&self, owner: &str) -> Result<Shelf, FolderError> {
         let owner = FileName::new(owner).ok_or(FolderError::Unnamed)?;
         Ok(Shelf::open(self, &owner))
+    }
+
+    #[cfg(windows)]
+    pub fn locate() -> Result<Self, FolderError> {
+        Ok(Self::under(
+            &known_folder(&FOLDERID_RoamingAppData)?,
+            &known_folder(&FOLDERID_LocalAppData)?,
+        ))
     }
 }
 

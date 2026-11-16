@@ -13,12 +13,13 @@ use crate::service::Sink;
 const NAME_LIFETIME: Duration = Duration::from_secs(72_883);
 const ADDRESS_LIFETIME: Duration = Duration::from_secs(59);
 
+#[derive(Debug)]
 enum Pointer {
     Names(Vec<String>),
     Nowhere(Duration),
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Script {
     pointers: HashMap<IpAddr, Pointer>,
     addresses: HashMap<String, Vec<IpAddr>>,
@@ -27,12 +28,12 @@ struct Script {
     asked: Vec<String>,
 }
 
-#[derive(Clone, Default)]
-pub struct ScriptedLookups {
+#[derive(Clone, Debug, Default)]
+pub struct ScriptedSystem {
     script: Arc<Mutex<Script>>,
 }
 
-impl ScriptedLookups {
+impl ScriptedSystem {
     #[must_use]
     pub fn dying(reason: &str) -> Self {
         let lookups = Self::default();
@@ -118,7 +119,7 @@ impl ScriptedLookups {
     }
 }
 
-impl LookupSystem for ScriptedLookups {
+impl LookupSystem for ScriptedSystem {
     fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
         let name = question.name();
         let (death, outage) = {
@@ -145,7 +146,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::ScriptedLookups;
+    use super::ScriptedSystem;
     use crate::lookups::hostname::{Data, DnsRecord, Section, Status, reply};
     use crate::lookups::{DnsReply, Family, HostnameFailure, LookupSystem as _, Question};
     use crate::service::Sink;
@@ -153,7 +154,7 @@ mod tests {
     const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
 
-    fn answer(lookups: &ScriptedLookups, question: &Question) -> Vec<DnsReply> {
+    fn answer(lookups: &ScriptedSystem, question: &Question) -> Vec<DnsReply> {
         let (sender, receiver) = mpsc::channel();
         lookups.resolve(question, Sink::new(move |reply| sender.send(reply).is_ok()));
         receiver.try_iter().collect()
@@ -168,7 +169,7 @@ mod tests {
 
     #[test]
     fn answers_each_question_once_with_the_kind_and_family_the_real_adapter_gives() {
-        let lookups = ScriptedLookups::default()
+        let lookups = ScriptedSystem::default()
             .pointing(GOOGLE, &["dns.google"])
             .addressing("dns.google", &[GOOGLE, GOOGLE_V6])
             .addressing("v4.example", &[GOOGLE])
@@ -233,7 +234,7 @@ mod tests {
 
     #[test]
     fn answers_the_way_the_real_adapter_does_for_the_same_records() {
-        let lookups = ScriptedLookups::default()
+        let lookups = ScriptedSystem::default()
             .pointing(GOOGLE, &["dns.google"])
             .addressing("dns.google", &[GOOGLE, GOOGLE_V6])
             .unnamed(GOOGLE_V6, Duration::from_secs(517))

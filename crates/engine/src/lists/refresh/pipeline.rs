@@ -7,7 +7,7 @@ use flate2::write::GzDecoder;
 
 use super::super::SHA_256_BYTES;
 use super::super::catalogue::{
-    Bytes, CatalogueEntry, CatalogueLink, Expected, Freshness, GROWTH, ListSource, Remote,
+    Bytes, CatalogueEntry, CatalogueLink, Expected, Freshness, GROWTH, Provider, Remote,
 };
 use super::super::failure::Failure;
 use super::super::formats;
@@ -40,6 +40,7 @@ pub(crate) struct Existing<'held> {
     pub(crate) stamp: Option<&'held Stamp>,
 }
 
+#[derive(Debug)]
 pub(crate) enum Refreshed {
     Unchanged,
     Changed {
@@ -108,9 +109,9 @@ pub(crate) fn trial(
     http: &mut Http,
 ) -> Result<usize, Failure> {
     let expected = match entry.source {
-        ListSource::Feed(download) => download.expected,
-        ListSource::Page { file, .. } => file,
-        ListSource::Checksummed { .. } | ListSource::Monthly { .. } => {
+        Provider::Feed(download) => download.expected,
+        Provider::Page { file, .. } => file,
+        Provider::Checksummed { .. } | Provider::Monthly { .. } => {
             return Err(Failure::NoTrial(entry.key.to_owned()));
         }
     };
@@ -150,14 +151,14 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             return Err(Failure::Stopped);
         }
         match self.order.entry.source {
-            ListSource::Feed(download) => {
+            Provider::Feed(download) => {
                 let address = address(download.address)?;
                 let name = named(self.order.entry.key)?;
                 self.whole(&address, download.expected, &name)
             }
-            ListSource::Page { page, link, file } => self.through_page(page, link, file),
-            ListSource::Checksummed { file, checksum } => self.checksummed(file, checksum),
-            ListSource::Monthly {
+            Provider::Page { page, link, file } => self.through_page(page, link, file),
+            Provider::Checksummed { file, checksum } => self.checksummed(file, checksum),
+            Provider::Monthly {
                 prefix,
                 suffix,
                 packed,
@@ -205,7 +206,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         Ok(Some((validators, published)))
     }
 
-    fn install(&mut self, install: Install<'_>) -> Result<Refreshed, Failure> {
+    fn install(&self, install: Install<'_>) -> Result<Refreshed, Failure> {
         let digest = (self.order.digest)(&install.download).ok_or(Failure::Unhashed)?;
         if digest != install.published {
             return Err(Failure::Checksum);

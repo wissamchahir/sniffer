@@ -2,11 +2,10 @@ use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
-use crate::StaticText;
 use crate::analysis::Spread;
 use crate::json;
 use crate::lists::ip_types::{Classification, Matched};
-use crate::location::{AsNumber, NetworkName};
+use crate::location::{AsNumber, NetworkName, Place};
 use crate::lookups::ResolvedHostname;
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
@@ -16,6 +15,7 @@ use crate::sightings::{Sighting, Sightings, TrafficSighting};
 use crate::source::Source;
 use crate::storage::StoredJoin;
 use crate::text;
+use crate::{StaticText, time};
 
 struct Column {
     name: StaticText<'static>,
@@ -640,7 +640,7 @@ pub fn seconds_text(duration: Duration) -> String {
     format!(
         "{}{}",
         duration.as_secs(),
-        crate::time::decimals(duration.subsec_nanos())
+        time::decimals(duration.subsec_nanos())
     )
 }
 
@@ -664,10 +664,7 @@ fn source_date(source: Option<Source>) -> Cell {
     source.map_or(Cell::Unknown, |source| Cell::Time(source.as_of))
 }
 
-fn place_text(
-    sighting: &Sighting,
-    read: impl FnOnce(&crate::location::Place) -> Option<&str>,
-) -> Cell {
+fn place_text(sighting: &Sighting, read: impl FnOnce(&Place) -> Option<&str>) -> Cell {
     sighting
         .place
         .as_ref()

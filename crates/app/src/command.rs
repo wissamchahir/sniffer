@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::lists::credits;
 use sniffer_engine::lock::Recovered as _;
-use sniffer_engine::ping::PingOnly;
+use sniffer_engine::ping::Prober;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::{Doorbell, StartError};
 use sniffer_engine::session::Numbers;
@@ -314,10 +314,10 @@ pub(crate) fn with_session<T>(
 
 pub(crate) fn with_pinging<T>(
     host: &Host<'_>,
-    work: impl FnOnce(&PingOnly) -> Result<T, CommandFailure>,
+    work: impl FnOnce(&Prober) -> Result<T, CommandFailure>,
 ) -> Result<T, CommandFailure> {
     let Parts { line, clock, .. } = (host.parts)();
-    let pinging = PingOnly::open(line, clock);
+    let pinging = Prober::open(line, clock);
     host.listener.listen(&pinging.doorbell());
     let outcome = work(&pinging);
     host.listener.stop_listening();
@@ -486,7 +486,8 @@ impl<'given> Options<'given> {
             .map(|given| {
                 given
                     .parse()
-                    .map_err(|_| CommandFailure::Usage(refused(given)))
+                    .ok()
+                    .ok_or_else(|| CommandFailure::Usage(refused(given)))
             })
             .transpose()
     }
@@ -578,7 +579,8 @@ pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, Command
             let duration = seconds
                 .parse()
                 .map(Duration::from_secs)
-                .map_err(|_| CommandFailure::Usage(wording::not_whole_seconds(seconds)))?;
+                .ok()
+                .ok_or_else(|| CommandFailure::Usage(wording::not_whole_seconds(seconds)))?;
             if Instant::now().checked_add(duration).is_none() {
                 return Err(CommandFailure::Usage(wording::not_waitable_seconds(
                     seconds,

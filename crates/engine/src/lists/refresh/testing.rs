@@ -9,7 +9,7 @@ use crate::lists::catalogue::CatalogueEntry;
 use crate::lists::failure::Failure;
 use crate::lists::month::Month;
 use crate::lists::upkeep::Stamp;
-use crate::lists::{KnownDigests, ListsSystem as _};
+use crate::lists::{Hasher as _, KnownDigests};
 use crate::test_support::catalogue_entry;
 use crate::test_support::{NOW, Page, Scratch, ServedPages};
 

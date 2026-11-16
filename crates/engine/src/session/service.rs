@@ -16,6 +16,7 @@ impl Owners for EveryAddressUnlisted {
     }
 }
 
+#[derive(Debug)]
 pub struct SessionService {
     session: Publisher<Session>,
     owners: Arc<dyn Owners>,
@@ -38,6 +39,33 @@ impl SessionService {
 
     fn moment(&self, now: Moment) -> Option<SystemTime> {
         self.session.read(|session| session.time_at(now.instant))
+    }
+
+    fn hear(&mut self, feed: Feed, now: Moment) {
+        let at = self.moment(now).unwrap_or(now.wall);
+        if let Some(lifecycle) = feed.run_lifecycle() {
+            self.session.update(|session| {
+                session.apply(lifecycle, at, now.instant);
+                session.saw_feed();
+            });
+        }
+        match feed {
+            run @ (Feed::Started(_) | Feed::Resumed(_) | Feed::Paused(_) | Feed::Closed(_)) => {
+                self.history.has_delivered(StorageEvent::Feed(run));
+            }
+            Feed::Datagram(datagram) => {
+                let owner = self.owners.owner(datagram.remote);
+                let is_join_start = self.session.update(|session| {
+                    let is_join_start = session.has_rejoined(datagram, owner, now.instant);
+                    session.saw_feed();
+                    is_join_start
+                });
+                self.history.has_delivered(StorageEvent::Datagram {
+                    datagram,
+                    is_join_start,
+                });
+            }
+        }
     }
 }
 
@@ -66,35 +94,6 @@ impl Service for SessionService {
         let moment = self.moment(now);
         self.session
             .update(|session| moment.into_iter().for_each(|at| session.advance(at)));
-    }
-}
-
-impl SessionService {
-    fn hear(&mut self, feed: Feed, now: Moment) {
-        let at = self.moment(now).unwrap_or(now.wall);
-        if let Some(lifecycle) = feed.run_lifecycle() {
-            self.session.update(|session| {
-                session.apply(lifecycle, at, now.instant);
-                session.saw_feed();
-            });
-        }
-        match feed {
-            run @ (Feed::Started(_) | Feed::Resumed(_) | Feed::Paused(_) | Feed::Closed(_)) => {
-                self.history.has_delivered(StorageEvent::Feed(run));
-            }
-            Feed::Datagram(datagram) => {
-                let owner = self.owners.owner(datagram.remote);
-                let is_join_start = self.session.update(|session| {
-                    let is_join_start = session.has_rejoined(datagram, owner, now.instant);
-                    session.saw_feed();
-                    is_join_start
-                });
-                self.history.has_delivered(StorageEvent::Datagram {
-                    datagram,
-                    is_join_start,
-                });
-            }
-        }
     }
 }
 

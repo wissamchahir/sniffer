@@ -2,22 +2,23 @@ use std::sync::{Arc, Mutex};
 
 use super::Network;
 use crate::connectivity::{ConnectivityWatch, Reach};
-use crate::http::{Exchange, WinHttp};
+use crate::http::{Exchange, WindowsExchange};
 use crate::lock::Recovered as _;
 use crate::service::Sink;
 
-pub struct WindowsNetwork {
+#[derive(Debug)]
+pub struct WindowsConnection {
     reach: Arc<Mutex<Heard>>,
     watch: Mutex<Option<ConnectivityWatch>>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Heard {
     reach: Option<Reach>,
     sinks: Vec<Sink<Reach>>,
 }
 
-impl WindowsNetwork {
+impl WindowsConnection {
     #[must_use]
     pub fn open() -> Self {
         let shared = Arc::new(Mutex::new(Heard::default()));
@@ -39,9 +40,9 @@ impl WindowsNetwork {
     }
 }
 
-impl Network for WindowsNetwork {
+impl Network for WindowsConnection {
     fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-        WinHttp::open().map(|http| -> Box<dyn Exchange> { Box::new(http) })
+        WindowsExchange::open().map(|http| -> Box<dyn Exchange> { Box::new(http) })
     }
 
     fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
@@ -61,7 +62,7 @@ impl Network for WindowsNetwork {
 mod tests {
     use std::sync::mpsc;
 
-    use super::WindowsNetwork;
+    use super::WindowsConnection;
     use crate::connectivity::Reach;
     use crate::network::Network as _;
     use crate::service::Sink;
@@ -69,7 +70,7 @@ mod tests {
 
     #[test]
     fn opens_windows_http_and_hands_both_of_its_hears_every_reach_over_the_internet() {
-        let network = WindowsNetwork::open();
+        let network = WindowsConnection::open();
         assert_eq!(network.exchange().map(|_| ()), Ok(()));
         let (heard, hearing) = mpsc::channel();
         let reporting = heard.clone();

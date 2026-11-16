@@ -184,7 +184,7 @@ fn words_how_often_each_length_and_port_occurs_in_each_direction() {
         packet_between(1000, "sent", (50_000, 6672), PLAYER, 100),
         packet_between(1100, "sent", (50_000, 6673), PLAYER, 100),
         packet_between(1500, "received", (50_000, 6672), PLAYER, 120),
-        packet_between(2000, "received", (50_000, 61_455), PLAYER, 140),
+        packet_between(2000, "received", (50_000, 0xF00F), PLAYER, 140),
         packet_between(2500, "received", (50_000, 6672), PLAYER, 120),
     ]));
     for expected in [

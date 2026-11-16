@@ -10,7 +10,7 @@ use super::stepping::{self, Entered, Presence};
 
 pub(crate) type OnThisThread = Entered;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct Probe {
     errands: Arc<AtomicU64>,
     drain_waits: Arc<AtomicU64>,

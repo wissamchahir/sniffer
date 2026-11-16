@@ -19,7 +19,8 @@ pub(crate) fn time(milliseconds: i64) -> Result<SystemTime, DatabaseError> {
 
 pub(crate) fn address(text: &str) -> Result<IpAddr, DatabaseError> {
     text.parse()
-        .map_err(|_| DatabaseError::refused(DatabaseRefusal::NotAnAddress))
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NotAnAddress))
 }
 
 #[cfg(test)]

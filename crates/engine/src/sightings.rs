@@ -5,24 +5,23 @@ use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
 use crate::devices::{Device, Devices};
-use crate::hiding::{Rule, RuleBook, SortedPeers};
+use crate::hiding::Rule;
 use crate::lists::Lists;
 use crate::lists::Observed;
 use crate::lists::details::Located;
 use crate::lists::ip_types::{Classification, Matched};
 use crate::location::{Country, Locations, NetworkName, Place};
 use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname};
-use crate::peers::{Peers, Traffic};
+use crate::peers::Traffic;
 use crate::ports::PortTrail;
 use crate::processes::ProcessName;
 use crate::rates::{Factors, Rate, Rates, factors};
 use crate::session::{Kind, Owner, State};
-use crate::sniffer::Sniffer;
 use crate::source::{Source, Sourced};
 use crate::storage::Problem;
 
-type SourcedHostnames = HashMap<IpAddr, Sourced<ResolvedHostname>>;
-type SourcedRegistrations = HashMap<IpAddr, Sourced<Registration>>;
+pub(crate) type SourcedHostnames = HashMap<IpAddr, Sourced<ResolvedHostname>>;
+pub(crate) type SourcedRegistrations = HashMap<IpAddr, Sourced<Registration>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionSighting {
@@ -88,194 +87,7 @@ pub struct Sightings {
     pub problems: Vec<Problem>,
 }
 
-impl Sniffer {
-    #[must_use]
-    pub fn sightings(&self) -> Sightings {
-        let book = self.storage_handle().read(|stored| stored.rules.clone());
-        let (peers, devices) = self
-            .capture_handle()
-            .read(|capturing| (capturing.peers().clone(), capturing.devices().clone()));
-        let addresses: Vec<IpAddr> = peers.iter().map(|peer| peer.address).collect();
-        self.join(&book, &addresses, &peers, &devices)
-    }
-
-    #[must_use]
-    pub fn sightings_of(&self, addresses: &[IpAddr]) -> Sightings {
-        self.join(
-            &RuleBook::default(),
-            addresses,
-            &Peers::default(),
-            &Devices::default(),
-        )
-    }
-
-    fn join(
-        &self,
-        book: &RuleBook,
-        addresses: &[IpAddr],
-        peers: &Peers,
-        devices: &Devices,
-    ) -> Sightings {
-        let (answered, hostnames, registrations) = self.answered(addresses);
-        let (mut observed_peers, mut located, devices) = self.listed(addresses, &answered, devices);
-        for peer in &mut observed_peers {
-            peer.country = located.country_code(peer.address);
-            peer.ports = peers
-                .get(peer.address)
-                .map_or_else(Vec::new, |found| found.flow.remote_ports.all().collect());
-        }
-        let (labels, notes, problems) = self.labels_and_notes(addresses);
-        let session = self.sessions(addresses);
-        let SortedPeers { shown, hidden } = book.sort(observed_peers);
-        let mut rows: Vec<Sighting> = shown
-            .into_iter()
-            .map(|observed| (observed, None))
-            .chain(
-                hidden
-                    .into_iter()
-                    .map(|(observed, rule)| (observed, Some(rule))),
-            )
-            .map(|(observed, hidden_by)| {
-                let address = observed.address;
-                let Located {
-                    country,
-                    place,
-                    network,
-                    is_tunnel,
-                } = located.take(address);
-                let registration = registrations.get(&address);
-                let hostname = hostnames.get(&address);
-                let classification_source =
-                    classification_source(&observed, &hostnames, &registrations);
-                let (organization, organization_source) = organization_of(registration);
-                Sighting {
-                    address,
-                    traffic: peers.get(address).map(|peer| TrafficSighting {
-                        sent: peer.flow.sent,
-                        received: peer.flow.received,
-                        sent_rates: peer.flow.sent_rates,
-                        received_rates: peer.flow.received_rates,
-                        remote_ports: peer.flow.remote_ports,
-                        local_ports: peer.flow.local_ports,
-                        received_gaps: peer.flow.received_gaps.spread(),
-                        last_packet: peer.last_packet,
-                    }),
-                    country_source: country.as_ref().map(|country| country.source),
-                    country: country.map(|country| country.value),
-                    place_source: place.as_ref().map(|place| place.source),
-                    place: place.map(|place| place.value),
-                    network_source: network.as_ref().map(|network| network.source),
-                    network: network.map(|network| network.value),
-                    classification: observed.classification,
-                    classification_source,
-                    is_tunnel,
-                    owner: self.owner_of(address),
-                    organization,
-                    organization_source,
-                    hostname: hostname.map(|hostname| hostname.value.clone()),
-                    hostname_source: hostname.map(|hostname| hostname.source),
-                    label: labels.get(&address).cloned(),
-                    note: notes.get(&address).cloned(),
-                    seen_before: None,
-                    hidden_by: hidden_by.cloned(),
-                    session: session
-                        .as_ref()
-                        .and_then(|session| session.get(&address))
-                        .copied(),
-                    process: peers.process(address).cloned(),
-                    rate_factors: None,
-                }
-            })
-            .collect();
-        give_rate_factors(&mut rows, self.now().wall);
-        Sightings {
-            rows,
-            devices,
-            is_measured: session.is_some(),
-            problems,
-        }
-    }
-
-    fn answered(
-        &self,
-        addresses: &[IpAddr],
-    ) -> (AnswerSet, SourcedHostnames, SourcedRegistrations) {
-        self.lookups_handle()
-            .read(|lookups| sourced_maps(addresses, lookups))
-    }
-
-    fn listed(
-        &self,
-        addresses: &[IpAddr],
-        answered: &AnswerSet,
-        devices: &Devices,
-    ) -> (Vec<Observed>, Placings, Vec<DeviceSighting>) {
-        self.lists_handle()
-            .read(|lists| listings(lists, addresses, answered, devices))
-    }
-
-    fn labels_and_notes(
-        &self,
-        addresses: &[IpAddr],
-    ) -> (
-        HashMap<IpAddr, String>,
-        HashMap<IpAddr, String>,
-        Vec<Problem>,
-    ) {
-        self.storage_handle().read(|stored| {
-            let labels: HashMap<IpAddr, String> = addresses
-                .iter()
-                .filter_map(|address| {
-                    let label = stored.label(*address)?;
-                    Some((*address, label.to_owned()))
-                })
-                .collect();
-            let notes: HashMap<IpAddr, String> = addresses
-                .iter()
-                .filter_map(|address| {
-                    let note = stored.note(*address)?;
-                    Some((*address, note.to_owned()))
-                })
-                .collect();
-            let problems: Vec<Problem> = stored
-                .notebook_problem
-                .iter()
-                .chain(&stored.history_problem)
-                .chain(&stored.warnings)
-                .cloned()
-                .collect();
-            (labels, notes, problems)
-        })
-    }
-
-    fn sessions(&self, addresses: &[IpAddr]) -> Option<HashMap<IpAddr, SessionSighting>> {
-        self.session_handle().map(|handle| {
-            handle.read(|model| {
-                addresses
-                    .iter()
-                    .filter_map(|address| {
-                        let peer = model.peer(*address)?;
-                        let times = peer.times;
-                        Some((
-                            *address,
-                            SessionSighting {
-                                kind: peer.kind,
-                                state: peer.state,
-                                rejoins: u32::try_from(times.rejoins).unwrap_or(u32::MAX),
-                                first_seen: times.first_seen,
-                                last_seen: times.last_seen,
-                                last_rejoin: times.last_rejoin,
-                                stayed: times.stayed,
-                            },
-                        ))
-                    })
-                    .collect()
-            })
-        })
-    }
-}
-
-fn give_rate_factors(rows: &mut [Sighting], now: SystemTime) {
+pub(crate) fn give_rate_factors(rows: &mut [Sighting], now: SystemTime) {
     let mut counted: Vec<&mut Sighting> = rows
         .iter_mut()
         .filter(|sighting| sighting.hidden_by.is_none() && sighting.traffic.is_some())
@@ -295,7 +107,7 @@ fn give_rate_factors(rows: &mut [Sighting], now: SystemTime) {
     }
 }
 
-fn sourced_maps(
+pub(crate) fn sourced_maps(
     addresses: &[IpAddr],
     lookups: &Lookups,
 ) -> (AnswerSet, SourcedHostnames, SourcedRegistrations) {
@@ -316,7 +128,7 @@ fn sourced_maps(
     (answered, hostnames, registrations)
 }
 
-fn organization_of(
+pub(crate) fn organization_of(
     registration: Option<&Sourced<Registration>>,
 ) -> (Option<String>, Option<Source>) {
     (
@@ -325,10 +137,10 @@ fn organization_of(
     )
 }
 
-struct Placings(HashMap<IpAddr, (usize, Located)>);
+pub(crate) struct Placings(HashMap<IpAddr, (usize, Located)>);
 
 impl Placings {
-    fn country_code(&self, address: IpAddr) -> Option<String> {
+    pub(crate) fn country_code(&self, address: IpAddr) -> Option<String> {
         let (_, located) = self.0.get(&address)?;
         located
             .country
@@ -336,7 +148,7 @@ impl Placings {
             .map(|country| country.value.code.clone())
     }
 
-    fn take(&mut self, address: IpAddr) -> Located {
+    pub(crate) fn take(&mut self, address: IpAddr) -> Located {
         let Entry::Occupied(mut entry) = self.0.entry(address) else {
             return Located::default();
         };
@@ -349,7 +161,7 @@ impl Placings {
     }
 }
 
-fn listings(
+pub(crate) fn listings(
     lists: &Lists,
     addresses: &[IpAddr],
     answered: &AnswerSet,
@@ -371,7 +183,7 @@ fn listings(
     (observed, located, devices)
 }
 
-fn located(lists: &Lists, locations: &Locations, addresses: &[IpAddr]) -> Placings {
+pub(crate) fn located(lists: &Lists, locations: &Locations, addresses: &[IpAddr]) -> Placings {
     let mut placings = HashMap::with_capacity(addresses.len());
     for address in addresses {
         placings
@@ -382,7 +194,7 @@ fn located(lists: &Lists, locations: &Locations, addresses: &[IpAddr]) -> Placin
     Placings(placings)
 }
 
-fn classification_source(
+pub(crate) fn classification_source(
     observed: &Observed,
     hostnames: &SourcedHostnames,
     registrations: &SourcedRegistrations,

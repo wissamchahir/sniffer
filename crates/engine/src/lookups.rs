@@ -11,10 +11,11 @@ mod windows;
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::fmt::Debug;
 use std::net::IpAddr;
 use std::time::{Instant, SystemTime};
 
-use crate::connectivity::Link;
+pub use crate::connectivity::Link;
 use crate::folders::FolderError;
 use crate::http::{AddressError, FetchError};
 use crate::lists::ip_types::{self, Answer, Registered};
@@ -34,12 +35,12 @@ pub(crate) fn reads_dns_answer(bytes: &[u8]) -> usize {
 pub use registration::Registration;
 pub use registry::{Fetch, Job};
 #[cfg(any(test, feature = "test-support"))]
-pub use scripted::ScriptedLookups;
+pub use scripted::ScriptedSystem;
 pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 #[cfg(windows)]
-pub use windows::WindowsLookups;
+pub use windows::WindowsSystem;
 
-pub trait LookupSystem: Send + 'static {
+pub trait LookupSystem: Debug + Send + 'static {
     fn resolve(&self, question: &Question, reply: Sink<DnsReply>);
 }
 

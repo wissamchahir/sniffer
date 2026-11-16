@@ -202,10 +202,10 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{AssignmentSize, Blocks, Categories, Category, Makers, Networks, Share, Shares};
-    use crate::block::{AddressBlock, IpRange};
+    use crate::block::{IpRange, Subnet};
     use crate::location::AsNumber;
 
-    fn a_block() -> impl Strategy<Value = AddressBlock> {
+    fn a_block() -> impl Strategy<Value = Subnet> {
         prop_oneof![
             (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| (
                 IpAddr::V4(Ipv4Addr::from_bits(bits)),
@@ -217,7 +217,7 @@ mod tests {
             )),
         ]
         .prop_map(|(address, prefix_length)| {
-            AddressBlock::new(address, prefix_length).expect("a prefix in range")
+            Subnet::new(address, prefix_length).expect("a prefix in range")
         })
     }
 

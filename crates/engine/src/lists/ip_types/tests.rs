@@ -475,7 +475,7 @@ fn reads_an_egress_row_as_a_relay_named_by_apple_before_cloudflare() {
                 "cloudflare-egress",
                 excerpt(
                     "cloudflare-egress",
-                    "104.28.8.1/32,AD,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n172.70.220.0/24,DE,,Düsseldorf,\n2a09:bac1:180::/64,AD,AD-07,Andorra la Vella,\n",
+                    "104.28.8.1/32,AD,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n172.70.220.0/24,DE,,D\u{fc}sseldorf,\n2a09:bac1:180::/64,AD,AD-07,Andorra la Vella,\n",
                 ),
             ),
             ("tor", excerpt("tor", "171.25.193.25\n80.67.167.81\n")),

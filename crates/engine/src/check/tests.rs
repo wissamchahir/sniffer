@@ -5,15 +5,15 @@ use super::{
     WrongAdapter, assess,
 };
 use crate::adapter::{Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, Sharing};
-use crate::block::AddressBlock;
-use crate::capture::{CaptureEvent, CaptureFailure};
+use crate::block::Subnet;
+use crate::capture::{Fault, Observation};
 use crate::capturing::{Adapters, CaptureState, Capturing, PauseReason, Run, RunNumber, Snapshot};
 use crate::datagram::{Datagram, Direction, Unread};
 use crate::devices::{Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState, Reading};
 use crate::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::message::Message;
-use crate::npcap::NpcapProblem;
+use crate::npcap::Defect;
 use crate::session::Owner;
 use crate::sightings::{Sighting, Sightings};
 use crate::sniffer::{Need, Readiness, Sniffer};
@@ -95,7 +95,7 @@ fn computer(adapters: Vec<Adapter>) -> TestCapture {
     TestCapture::with(adapters, Opening::Panics)
 }
 
-fn delivering(adapters: Vec<Adapter>, events: Vec<CaptureEvent>) -> TestCapture {
+fn delivering(adapters: Vec<Adapter>, events: Vec<Observation>) -> TestCapture {
     TestCapture::with(adapters, Opening::Delivers(events))
 }
 
@@ -111,8 +111,8 @@ fn chosen(id: &str) -> Choice {
     Choice::Chosen(AdapterId::of(id))
 }
 
-fn peer(remote: Ipv4Addr, local_hardware: Option<[u8; 6]>) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn peer(remote: Ipv4Addr, local_hardware: Option<[u8; 6]>) -> Observation {
+    Observation::Datagram(Datagram {
         sender_hardware: local_hardware,
         local_hardware,
         ..Datagram::sample(remote.into())
@@ -122,7 +122,7 @@ fn peer(remote: Ipv4Addr, local_hardware: Option<[u8; 6]>) -> CaptureEvent {
 #[test]
 fn says_when_npcap_is_missing_broken_or_too_old() {
     let too_old = outdated_npcap(1, 85).expect_err("1.85 is below the least Sniffer accepts");
-    for problem in [NpcapProblem::Missing, NpcapProblem::Broken, too_old] {
+    for problem in [Defect::Missing, Defect::Broken, too_old] {
         let check = checked(computer(vec![wi_fi()]).refusing(problem), None);
         assert_eq!(check.findings, [Finding::Npcap(problem)]);
         assert_eq!(check.players, Players::NotCaptured);
@@ -309,7 +309,7 @@ fn lists_the_devices_windows_names_when_none_of_them_sent() {
 #[test]
 fn counts_the_packets_that_came_for_a_device_before_it_sent() {
     let scratch = Scratch::new();
-    let received = CaptureEvent::Datagram(Datagram {
+    let received = Observation::Datagram(Datagram {
         direction: Direction::Received,
         ..Datagram::sample(GOOGLE.into())
     });
@@ -353,9 +353,9 @@ fn says_how_many_teredo_and_ipv6_packets_it_cannot_turn_into_a_peer() {
         delivering(
             vec![wi_fi(), hotspot()],
             vec![
-                CaptureEvent::Unread(Unread::Teredo),
-                CaptureEvent::Unread(Unread::Ipv6),
-                CaptureEvent::Unread(Unread::Ipv6),
+                Observation::Unread(Unread::Teredo),
+                Observation::Unread(Unread::Ipv6),
+                Observation::Unread(Unread::Ipv6),
             ],
         ),
         ScriptedNeighbours::default(),
@@ -503,7 +503,7 @@ fn counts_the_peers_one_rule_hides() {
         sniffer.ready(&[Need::Notebook, Need::Lists], None, &|| false),
         Readiness::Ready
     );
-    let block = AddressBlock::try_from("8.8.0.0/16").expect("a block");
+    let block = Subnet::try_from("8.8.0.0/16").expect("a block");
     assert!(sniffer.hide(vec![Target::Block(block)], &[]).is_ok());
     assert_eq!(
         sniffer.ready(&[Need::Started(None)], None, &|| false),
@@ -584,7 +584,7 @@ fn says_why_the_capture_failed() {
     let scratch = Scratch::new();
     let capture = TestCapture::with(
         vec![wi_fi(), hotspot()],
-        Opening::Fails(CaptureFailure::UnreadableLink(0)),
+        Opening::Fails(Fault::UnreadableLink(0)),
     );
     let sniffer = engine(capture, connected(), &scratch);
     assert_eq!(
@@ -607,7 +607,7 @@ fn says_why_the_capture_failed() {
     let check = sniffer.check();
     assert_eq!(
         check.findings,
-        [Finding::CaptureFailed(CaptureFailure::UnreadableLink(0))]
+        [Finding::CaptureFailed(Fault::UnreadableLink(0))]
     );
     assert_eq!(sniffer.stop(), Ok(()));
 }
@@ -664,7 +664,7 @@ fn hotspot_adapter() -> CaptureAdapter {
     CaptureAdapter {
         name: "\\Device\\NPF_{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}".to_owned(),
         description: "Microsoft Wi-Fi Direct Virtual Adapter #2".to_owned(),
-        network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+        network: Subnet::try_from("192.168.137.0/24").expect("a block"),
         origin: Origin::Console(Sharing::MobileHotspot),
     }
 }

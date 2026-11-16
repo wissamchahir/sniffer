@@ -471,8 +471,8 @@ fn refuses_a_string_with_a_nul_byte() {
 
 #[test]
 fn binds_no_function_that_sends_injects_or_redirects_a_packet() {
-    let production = include_str!("../../libpcap.rs")
-        .split("#[cfg(test)]")
+    let production = include_str!("../bindings.rs")
+        .split("#[cfg(test)]\nmod tests;")
         .next()
         .expect("production code starts the file");
     for forbidden in [

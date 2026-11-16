@@ -4,6 +4,7 @@ mod replay;
 mod service;
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Debug;
 use std::iter;
 use std::mem;
 use std::net::IpAddr;
@@ -13,6 +14,8 @@ use crate::VariantArray;
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
 use crate::recording::RunLifecycle;
+#[cfg(test)]
+use crate::recording::{Entry, ReadError, Runs};
 use crate::times::Times;
 use clock::{Clock, TICK};
 
@@ -26,7 +29,7 @@ pub enum Owner {
     PartyHost,
 }
 
-pub trait Owners: Send + Sync + 'static {
+pub trait Owners: Debug + Send + Sync + 'static {
     fn owner(&self, address: IpAddr) -> Owner;
 }
 
@@ -293,7 +296,7 @@ struct RelayStart {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PeerSession<'session> {
+pub struct Member<'session> {
     pub address: IpAddr,
     pub kind: Kind,
     pub state: State,
@@ -478,14 +481,14 @@ impl Session {
     }
 
     #[cfg(test)]
-    fn peers(&self) -> impl Iterator<Item = PeerSession<'_>> {
+    fn peers(&self) -> impl Iterator<Item = Member<'_>> {
         self.arrival_order
             .iter()
             .filter_map(|address| self.peer(*address))
     }
 
     #[must_use]
-    pub(crate) fn peer(&self, address: IpAddr) -> Option<PeerSession<'_>> {
+    pub(crate) fn peer(&self, address: IpAddr) -> Option<Member<'_>> {
         let track = self.tracks.get(&address)?;
         let state = match (track.presence, self.phase) {
             (Presence::Left, _) => State::Left,
@@ -499,7 +502,7 @@ impl Session {
                 .chain(iter::once(&track.latest))
                 .map(|join| (join.first_packet, join.last_packet)),
         )?;
-        Some(PeerSession {
+        Some(Member {
             address,
             kind: track.kind(&self.numbers),
             state,
@@ -536,14 +539,17 @@ impl Session {
 
     fn walk(&mut self, now: Duration) -> Vec<IpAddr> {
         let numbers = &self.numbers;
-        let mut turned_quiet = Vec::new();
-        for (address, track) in &mut self.tracks {
-            let is_active_before = matches!(track.presence, Presence::Active);
-            track.presence.settle_to(track.since, now, numbers);
-            if is_active_before && !matches!(track.presence, Presence::Active) {
-                turned_quiet.push(*address);
-            }
-        }
+        let mut turned_quiet: Vec<IpAddr> = self
+            .tracks
+            .iter_mut()
+            .filter_map(|(address, track)| {
+                let is_active_before = matches!(track.presence, Presence::Active);
+                track.presence.settle_to(track.since, now, numbers);
+                (is_active_before && !matches!(track.presence, Presence::Active))
+                    .then_some(*address)
+            })
+            .collect();
+        turned_quiet.sort_unstable();
         let left: HashMap<IpAddr, SystemTime> = self
             .tracks
             .iter()
@@ -607,6 +613,25 @@ impl Session {
                 self.move_deadline(before, None);
             }
         }
+    }
+
+    #[cfg(test)]
+    fn replay(
+        numbers: Numbers,
+        entries: impl IntoIterator<Item = Entry>,
+        owners: &dyn Owners,
+    ) -> Result<Self, ReadError> {
+        let mut session = Self::new(numbers);
+        let mut runs = Runs::new();
+        for entry in entries {
+            if let Some(lifecycle) = runs.track(&entry)? {
+                session.apply(lifecycle, entry.time(), Instant::now());
+            }
+            if let Entry::Datagram(datagram) = entry {
+                session.has_rejoined(datagram, owners.owner(datagram.remote), Instant::now());
+            }
+        }
+        Ok(session)
     }
 }
 

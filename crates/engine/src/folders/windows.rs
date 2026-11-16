@@ -6,21 +6,10 @@ use std::process::Command;
 
 use sniffer_bindings::CoTaskMemFree;
 use sniffer_bindings::GUID;
-use sniffer_bindings::{
-    FOLDERID_LocalAppData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
-};
+use sniffer_bindings::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
-use super::{FolderError, Folders};
+use super::FolderError;
 use crate::message::Message;
-
-impl Folders {
-    pub fn locate() -> Result<Self, FolderError> {
-        Ok(Self::under(
-            &known_folder(&FOLDERID_RoamingAppData)?,
-            &known_folder(&FOLDERID_LocalAppData)?,
-        ))
-    }
-}
 
 pub(crate) fn known_folder(folder: &GUID) -> Result<PathBuf, FolderError> {
     match unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None) } {
@@ -58,9 +47,9 @@ mod tests {
 
     use sniffer_bindings::GUID;
 
-    use super::{Folders, folder_dot_net_reports, known_folder};
+    use super::{folder_dot_net_reports, known_folder};
     use crate::cache::{Durability, FileName, LOOKUPS_SHELF};
-    use crate::folders::FolderError;
+    use crate::folders::{FolderError, Folders};
 
     #[test]
     fn locates_the_application_data_folders_windows_gives_this_user() {

@@ -446,7 +446,7 @@ fn sets_a_corrupt_file_aside_with_its_logs_and_a_plain_name() {
         Some(Unopened::Database(error)) if error.is_corrupt()
     ));
     for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"] {
-        fs::remove_file(folder.join(name)).ok();
+        drop(fs::remove_file(folder.join(name)));
         fs::write(folder.join(name), "not a database").expect("a broken file");
     }
     assert_eq!(

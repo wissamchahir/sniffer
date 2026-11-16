@@ -2,9 +2,9 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use crate::VariantArray as _;
 use crate::adapter::{CaptureAdapter, Choice, ListFailure, Origin};
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::capture::NpcapError;
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
+use crate::capture::{Conclusion, Fault, Observation, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction, Syn, Unread};
 use crate::message::Message;
 use crate::peers::{Admission, PEER_LIMIT};
@@ -12,19 +12,19 @@ use crate::watching::DeviceChoice;
 
 use super::{
     CaptureState, Closing, Handled, PauseAnswer, PauseReason, ResumeAnswer, Run, RunList,
-    RunNumber, Source, Transition,
+    RunNumber, Snapshot, Source, Transition,
 };
 use crate::capturing::Capturing;
 use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PLAYER, SHARED, WIFI, adapter, computer_adapters, datagram,
     from, listing, named, npcap, ready, run_of, running,
 };
-use crate::npcap::NpcapProblem;
+use crate::npcap::Defect;
 use crate::processes::ProcessName;
 
 #[test]
 fn opens_a_run_with_the_adapter_that_captured_it() {
-    let network = AddressBlock::new(Ipv4Addr::new(192, 168, 1, 0), 24).expect("a block");
+    let network = Subnet::new(Ipv4Addr::new(192, 168, 1, 0), 24).expect("a block");
     let run = Run {
         number: RunNumber::of(4),
         adapter: CaptureAdapter {
@@ -57,7 +57,7 @@ fn answers_which_run_an_open_and_a_finished_capture_hold() {
         dropped: 3,
     };
     let number = run_of(&capturing);
-    capturing.captured(number, &CaptureEvent::Statistics(statistics));
+    capturing.captured(number, &Observation::Statistics(statistics));
     let state = capturing.state();
     assert_eq!(state.live_run(), state.run());
     assert_eq!(state.statistics(), Some(statistics));
@@ -78,13 +78,13 @@ fn answers_which_run_an_open_and_a_finished_capture_hold() {
 
     let failed = CaptureState::Failed {
         run: run.clone(),
-        reason: CaptureFailure::Vanished,
+        reason: Fault::Vanished,
     };
     assert_eq!(failed.run(), Some(&run));
     assert_eq!(failed.live_run(), None);
     assert_eq!(failed.statistics(), None);
     assert_eq!(failed.pause_reason(), None);
-    assert_eq!(failed.failure(), Some(&CaptureFailure::Vanished));
+    assert_eq!(failed.failure(), Some(&Fault::Vanished));
     assert!(failed.is_over());
 }
 
@@ -107,18 +107,12 @@ fn stays_on_this_computer_and_offers_a_console_adapter_that_appears() {
     assert_eq!(capturing.offer(), None);
 }
 
-#[test]
-fn answers_one_snapshot_of_everything_a_frame_shows() {
-    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
-    capturing.follow_adapters(true);
-    capturing.start();
-    capturing.hold_peers(1);
-    let run = run_of(&capturing);
+fn feed_the_traffic_a_frame_shows(capturing: &mut Capturing, run: RunNumber) {
     for _ in 0_i32..5_i32 {
-        capturing.captured(run, &CaptureEvent::Unread(Unread::Ipv6));
+        capturing.captured(run, &Observation::Unread(Unread::Ipv6));
     }
     for _ in 0_i32..6_i32 {
-        capturing.captured(run, &CaptureEvent::Unread(Unread::Teredo));
+        capturing.captured(run, &Observation::Unread(Unread::Teredo));
     }
     capturing.captured(run, &datagram(Direction::Received));
     capturing.captured(run, &datagram(Direction::Received));
@@ -133,8 +127,9 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
             &from(Ipv4Addr::new(74, 125, 250, 130), Direction::Sent),
         );
     }
-    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
-    let snapshot = capturing.snapshot();
+}
+
+fn assert_the_snapshot_of_the_frame(snapshot: Snapshot, run: RunNumber) {
     assert_eq!(snapshot.npcap, Some(Ok(npcap())));
     assert!(matches!(
         &snapshot.source,
@@ -160,6 +155,18 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
     assert_eq!(snapshot.unread_teredo, 6);
     assert_eq!(snapshot.choice, Choice::Automatic);
     assert_eq!(snapshot.start_refusal, None);
+}
+
+#[test]
+fn answers_one_snapshot_of_everything_a_frame_shows() {
+    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
+    capturing.follow_adapters(true);
+    capturing.start();
+    capturing.hold_peers(1);
+    let run = run_of(&capturing);
+    feed_the_traffic_a_frame_shows(&mut capturing, run);
+    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
+    assert_the_snapshot_of_the_frame(capturing.snapshot(), run);
     assert_eq!(
         capturing.handled(),
         Handled {
@@ -246,15 +253,15 @@ fn counts_what_it_cannot_read_and_starts_again_with_a_new_run() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();
     assert_eq!(
-        capturing.captured(RunNumber(1), &CaptureEvent::Unread(Unread::Ipv6)),
+        capturing.captured(RunNumber(1), &Observation::Unread(Unread::Ipv6)),
         None
     );
     assert_eq!(
-        capturing.captured(RunNumber(1), &CaptureEvent::Unread(Unread::Teredo)),
+        capturing.captured(RunNumber(1), &Observation::Unread(Unread::Teredo)),
         None
     );
     assert_eq!(
-        capturing.captured(RunNumber(1), &CaptureEvent::Unread(Unread::Teredo)),
+        capturing.captured(RunNumber(1), &Observation::Unread(Unread::Teredo)),
         None
     );
     assert_eq!((capturing.unread_ipv6(), capturing.unread_teredo()), (1, 2));
@@ -358,7 +365,7 @@ fn keeps_each_device_on_this_side_that_sends() {
     assert!(capturing.devices().is_empty());
 }
 
-fn from_device(local: Ipv4Addr, hardware: [u8; 6], direction: Direction) -> CaptureEvent {
+fn from_device(local: Ipv4Addr, hardware: [u8; 6], direction: Direction) -> Observation {
     from_device_to(Ipv4Addr::from(PLAYER), local, hardware, direction)
 }
 
@@ -367,8 +374,8 @@ fn from_device_to(
     local: Ipv4Addr,
     hardware: [u8; 6],
     direction: Direction,
-) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+) -> Observation {
+    Observation::Datagram(Datagram {
         local: IpAddr::V4(local),
         sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
@@ -423,7 +430,7 @@ fn counts_only_the_chosen_devices_packets_in_both_directions() {
             .collect::<Vec<_>>(),
         [sony]
     );
-    let without_hardware = CaptureEvent::Datagram(Datagram {
+    let without_hardware = Observation::Datagram(Datagram {
         local: IpAddr::V4(phone),
         sender_hardware: None,
         local_hardware: None,
@@ -611,7 +618,7 @@ fn follows_this_computer_onto_a_new_network() {
         capturing.state(),
         CaptureState::Capturing { run, .. }
             if run.number == RunNumber(2)
-                && run.adapter.network == AddressBlock::try_from("10.0.0.0/24").expect("a block")
+                && run.adapter.network == Subnet::try_from("10.0.0.0/24").expect("a block")
     ));
 }
 
@@ -664,7 +671,7 @@ fn follows_the_chosen_adapter_onto_a_new_network() {
         CaptureState::Capturing { run, .. }
             if run.number == RunNumber(2)
                 && run.adapter.name == WIFI
-                && run.adapter.network == AddressBlock::try_from("10.0.0.0/24").expect("a block")
+                && run.adapter.network == Subnet::try_from("10.0.0.0/24").expect("a block")
     ));
 }
 
@@ -687,15 +694,13 @@ fn a_failure_on_a_listed_adapter_waits_for_start() {
     capturing.start();
     capturing.end(
         RunNumber(1),
-        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
-            "read error",
-        )))),
+        Conclusion::Failed(Fault::Npcap(NpcapError::Said(Message::new("read error")))),
         None,
     );
     capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
     assert!(matches!(
         capturing.state(),
-        CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Npcap(NpcapError::Said(Message::new("read error")))
+        CaptureState::Failed { reason, .. } if *reason == Fault::Npcap(NpcapError::Said(Message::new("read error")))
     ));
     capturing.start();
     assert_eq!(
@@ -710,9 +715,7 @@ fn a_failure_whose_adapter_then_vanishes_is_a_pause() {
     capturing.start();
     capturing.end(
         RunNumber(1),
-        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
-            "read error",
-        )))),
+        Conclusion::Failed(Fault::Npcap(NpcapError::Said(Message::new("read error")))),
         None,
     );
     capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
@@ -741,9 +744,7 @@ fn nothing_from_an_old_run_or_after_stop_changes_anything() {
     assert_eq!(
         capturing.end(
             RunNumber(1),
-            CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
-                "late"
-            )))),
+            Conclusion::Failed(Fault::Npcap(NpcapError::Said(Message::new("late")))),
             None,
         ),
         []
@@ -757,9 +758,7 @@ fn nothing_from_an_old_run_or_after_stop_changes_anything() {
     assert_eq!(
         capturing.end(
             RunNumber(2),
-            CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
-                "later"
-            )))),
+            Conclusion::Failed(Fault::Npcap(NpcapError::Said(Message::new("later")))),
             None,
         ),
         []
@@ -770,13 +769,13 @@ fn nothing_from_an_old_run_or_after_stop_changes_anything() {
 
 #[test]
 fn a_capture_that_ends_without_failing_is_a_failure() {
-    for end in [CaptureEnd::Finished, CaptureEnd::Stopped] {
+    for end in [Conclusion::Finished, Conclusion::Stopped] {
         let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
         capturing.start();
         capturing.end(RunNumber(1), end, None);
         assert!(matches!(
             capturing.state(),
-            CaptureState::Failed { reason, .. } if *reason == CaptureFailure::EndedOnItsOwn
+            CaptureState::Failed { reason, .. } if *reason == Fault::EndedOnItsOwn
         ));
     }
 }
@@ -790,10 +789,10 @@ fn each_run_starts_its_statistics_again() {
         dropped: 7,
     };
     assert_eq!(
-        capturing.captured(RunNumber(1), &CaptureEvent::Statistics(statistics)),
+        capturing.captured(RunNumber(1), &Observation::Statistics(statistics)),
         None
     );
-    assert_eq!(capturing.captured(RunNumber(1), &CaptureEvent::Idle), None);
+    assert_eq!(capturing.captured(RunNumber(1), &Observation::Idle), None);
     assert!(matches!(
         capturing.state(),
         CaptureState::Capturing { statistics: Some(latest), .. } if *latest == statistics
@@ -885,9 +884,9 @@ fn a_failed_open_that_loses_its_adapter_starts_a_new_list_when_it_returns() {
         capturing
             .end(
                 RunNumber(1),
-                CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
-                    "no thread"
-                ),))),
+                Conclusion::Failed(Fault::Unopened(
+                    Unopened::Thread(Message::new("no thread"),)
+                )),
                 Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
             )
             .as_slice(),
@@ -922,7 +921,7 @@ fn a_capture_end_is_not_a_datagram_and_changes_nothing() {
     assert_eq!(
         capturing.captured(
             RunNumber(1),
-            &CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+            &Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
                 Message::new("read error")
             ))))
         ),
@@ -937,9 +936,7 @@ fn announces_a_run_that_fails_to_open_as_started_and_closed() {
     let mut transitions = capturing.start();
     transitions.extend(capturing.end(
         RunNumber(1),
-        CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
-            "no thread",
-        )))),
+        Conclusion::Failed(Fault::Unopened(Unopened::Thread(Message::new("no thread")))),
         Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
     ));
     assert!(
@@ -989,9 +986,7 @@ fn a_refused_reopen_pauses_and_keeps_the_list() {
     assert_eq!(
         capturing.end(
             RunNumber(2),
-            CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
-                "no thread"
-            )))),
+            Conclusion::Failed(Fault::Unopened(Unopened::Thread(Message::new("no thread")))),
             Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
         ),
         [Transition::Paused(Closing {
@@ -1029,9 +1024,7 @@ fn a_stop_after_a_refused_reopen_closes_that_run() {
     ))));
     capturing.end(
         RunNumber(2),
-        CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
-            "no thread",
-        )))),
+        Conclusion::Failed(Fault::Unopened(Unopened::Thread(Message::new("no thread")))),
         Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
     );
     assert_eq!(
@@ -1049,9 +1042,7 @@ fn a_failed_open_of_a_reopened_list_closes_it() {
     capturing.start();
     capturing.end(
         RunNumber(1),
-        CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
-            "no thread",
-        )))),
+        Conclusion::Failed(Fault::Unopened(Unopened::Thread(Message::new("no thread")))),
         Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
     );
     capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
@@ -1070,9 +1061,7 @@ fn a_failed_open_of_a_reopened_list_closes_it() {
     assert_eq!(
         capturing.end(
             RunNumber(2),
-            CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
-                "no thread"
-            )))),
+            Conclusion::Failed(Fault::Unopened(Unopened::Thread(Message::new("no thread")))),
             None,
         ),
         [Transition::Closed(Closing {
@@ -1234,9 +1223,7 @@ fn answers_each_pause_and_resume_that_changes_nothing() {
     failed.start();
     failed.end(
         RunNumber(1),
-        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
-            "read error",
-        )))),
+        Conclusion::Failed(Fault::Npcap(NpcapError::Said(Message::new("read error")))),
         None,
     );
     assert_eq!(failed.pause(), (PauseAnswer::NotCapturing, Vec::new()));
@@ -1318,9 +1305,7 @@ fn a_resume_after_a_pause_carries_the_list_on() {
     ));
     let transitions = capturing.end(
         RunNumber(2),
-        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
-            "read error",
-        )))),
+        Conclusion::Failed(Fault::Npcap(NpcapError::Said(Message::new("read error")))),
         None,
     );
     assert!(matches!(
@@ -1348,11 +1333,7 @@ fn a_resume_after_a_pause_carries_the_list_on() {
 
 #[test]
 fn a_failure_announces_the_same_whether_its_listing_comes_with_it_or_after() {
-    let failure = || {
-        CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(Message::new(
-            "read error",
-        ))))
-    };
+    let failure = || Conclusion::Failed(Fault::Npcap(NpcapError::Said(Message::new("read error"))));
     let moved = || Ok(listing(computer_adapters(HOME, IDLE, SHARED), HOME));
     let statistics = Statistics {
         received: 40,
@@ -1361,7 +1342,7 @@ fn a_failure_announces_the_same_whether_its_listing_comes_with_it_or_after() {
     let started = || {
         let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
         capturing.start();
-        capturing.captured(RunNumber(1), &CaptureEvent::Statistics(statistics));
+        capturing.captured(RunNumber(1), &Observation::Statistics(statistics));
         capturing
     };
     let mut together = started();
@@ -1409,14 +1390,14 @@ fn has_ended_once_it_stopped_with_a_failure_or_with_no_adapter_left_to_capture()
     };
     let refused = || {
         let mut capturing = Capturing::default();
-        capturing.detected(Err(NpcapProblem::Missing));
+        capturing.detected(Err(Defect::Missing));
         capturing.listed(Ok(listing(Vec::new(), HOME)));
         capturing
     };
     let failed = || {
         let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
         capturing.start();
-        capturing.end(RunNumber(1), CaptureEnd::Finished, None);
+        capturing.end(RunNumber(1), Conclusion::Finished, None);
         capturing
     };
     let live = || {
@@ -1446,7 +1427,7 @@ fn has_ended_once_it_stopped_with_a_failure_or_with_no_adapter_left_to_capture()
 fn says_npcap_is_ready_only_once_it_was_found_fit() {
     let mut capturing = Capturing::default();
     assert!(!capturing.snapshot().is_npcap_ready());
-    capturing.detected(Err(NpcapProblem::Broken));
+    capturing.detected(Err(Defect::Broken));
     assert!(!capturing.snapshot().is_npcap_ready());
     capturing.detected(Ok(npcap()));
     assert!(capturing.snapshot().is_npcap_ready());
@@ -1463,16 +1444,16 @@ fn warns_of_an_arp_spoofer_and_forgets_the_warning_when_a_new_run_starts() {
     capturing.start();
     let run = run_of(&capturing);
     for event in [
-        CaptureEvent::Arp(claim(ROUTER, ROUTER_HARDWARE)),
-        CaptureEvent::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
-        CaptureEvent::Arp(claim(PHONE, PHONE_HARDWARE)),
-        CaptureEvent::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
+        Observation::Arp(claim(ROUTER, ROUTER_HARDWARE)),
+        Observation::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
+        Observation::Arp(claim(PHONE, PHONE_HARDWARE)),
+        Observation::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
     ] {
         assert_eq!(capturing.captured(run, &event), None);
     }
     assert_eq!(capturing.arp_warnings(), []);
     assert_eq!(
-        capturing.captured(run, &CaptureEvent::Arp(claim(ROUTER, PHONE_HARDWARE))),
+        capturing.captured(run, &Observation::Arp(claim(ROUTER, PHONE_HARDWARE))),
         None
     );
     assert_eq!(

@@ -10,12 +10,13 @@ pub const INTERVAL: Duration = ECHO_INTERVAL;
 pub const DEFAULT_MAXIMUM_HOPS: u8 = 30;
 pub const PROBES_PER_HOP: usize = 3;
 
-pub struct PingOnly {
+#[derive(Debug)]
+pub struct Prober {
     changes: Changes,
     pinger: Box<dyn Pinger>,
 }
 
-impl PingOnly {
+impl Prober {
     #[must_use]
     pub fn open(pinger: Box<dyn Pinger>, clock: Clock) -> Self {
         Self {
@@ -29,7 +30,7 @@ impl PingOnly {
         self.changes.doorbell()
     }
 
-    pub fn ping(&self, request: PingRequest) -> Result<Ping<'_>, NotOneHost> {
+    pub fn ping(&self, request: Request) -> Result<Ping<'_>, NotOneHost> {
         let target = OneHost::parse(request.target)?;
         Ok(Ping {
             engine: self,
@@ -77,7 +78,7 @@ enum Wait {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotOneHost(pub IpAddr);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct OneHost(IpAddr);
 
 impl OneHost {
@@ -93,7 +94,7 @@ impl OneHost {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PingRequest {
+pub struct Request {
     pub target: IpAddr,
     pub count: u32,
     pub timeout: Duration,
@@ -106,7 +107,7 @@ pub struct Tally {
     pub smallest: Option<Duration>,
     pub largest: Option<Duration>,
     pub is_interrupted: bool,
-    total: Duration,
+    pub total: Duration,
 }
 
 impl Tally {
@@ -131,9 +132,10 @@ impl Tally {
     }
 }
 
+#[derive(Debug)]
 pub struct Ping<'engine> {
-    engine: &'engine PingOnly,
-    request: PingRequest,
+    engine: &'engine Prober,
+    request: Request,
     target: OneHost,
     next_at: Option<Instant>,
     tally: Tally,
@@ -192,8 +194,9 @@ pub enum Step {
     Ended(Ending),
 }
 
+#[derive(Debug)]
 pub struct Trace<'engine> {
-    engine: &'engine PingOnly,
+    engine: &'engine Prober,
     request: TraceRequest,
     target: OneHost,
     next_hop: u8,

@@ -1,26 +1,17 @@
-use super::report::{Evidence, MeasuredValue, Outcome, Sample, Source, Unmeasured};
+use std::fmt::Write as _;
+
+use super::report::{Evidence, MeasuredValue, Outcome, Prose, Sample, Source, Unmeasured};
 use super::timeline::{Activity, Span, Timeline, is_in_play, segments};
 use crate::VariantArray as _;
 use crate::analysis::{Facts, Owner, Packet, Series};
 use crate::datagram::Direction;
+use crate::microseconds::Microseconds;
+use crate::recording::RunStatistics;
 use crate::session::Measurement;
-
-impl Series {
-    fn is_player(&self, least_each_way: u64) -> bool {
-        self.owner == Owner::Unlisted
-            && Direction::VARIANTS.iter().all(|direction| {
-                self.packets
-                    .iter()
-                    .filter(|packet| packet.direction == *direction)
-                    .count() as u64
-                    >= least_each_way
-            })
-    }
-
-    fn is_company(&self) -> bool {
-        self.owner != Owner::Unlisted
-    }
-}
+use crate::session::numbers::{
+    EVIDENCE_SEPARATOR, FROM_PREFIX, HEADING, ITEM_PREFIX, NOT_MEASURED, PACKETS_SUFFIX, RECORDING,
+    SECONDS_SUFFIX, VALUE_SEPARATOR,
+};
 
 fn pairs(packets: &[&Packet]) -> impl Iterator<Item = (u64, u64)> {
     packets
@@ -190,14 +181,15 @@ impl Facts {
             .filter(|series| series.owner == Owner::Unlisted)
             .filter_map(|series| {
                 let at_home = |direction| {
-                    series
+                    let packets = series
                         .packets
                         .iter()
                         .filter(|packet| {
                             packet.direction == direction
                                 && timeline.is_activity(packet.time, Activity::Home)
                         })
-                        .count() as u64
+                        .count();
+                    u64::try_from(packets).unwrap_or(u64::MAX)
                 };
                 let (sent, received) = (at_home(Direction::Sent), at_home(Direction::Received));
                 (sent + received > 0).then_some(sent.min(received))
@@ -316,7 +308,7 @@ impl Facts {
             let distances = self.silent_players(timeline, &window, at, least_each_way);
             if !distances.is_empty() {
                 joins += 1;
-                let count = distances.len() as u64;
+                let count = u64::try_from(distances.len()).unwrap_or(u64::MAX);
                 fewest = Some(fewest.map_or(count, |fewest| fewest.min(count)));
                 within.add_all(distances.into_iter());
             }
@@ -364,6 +356,59 @@ impl Facts {
             evidence: Evidence::PartyChat,
         };
         (outcome(smallest), outcome(largest))
+    }
+
+    #[must_use]
+    pub fn kernel_statistics(&self) -> Vec<RunStatistics> {
+        self.statistics
+            .iter()
+            .enumerate()
+            .filter(|(index, statistics)| {
+                self.statistics
+                    .get(index + 1)
+                    .is_none_or(|next| next.run != statistics.run)
+            })
+            .map(|(_, statistics)| *statistics)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn section(&self, prose: impl Fn(Prose) -> String) -> String {
+        let mut text = String::new();
+        let recording_name = self
+            .name
+            .text()
+            .map_or_else(|| prose(Prose::UnnamedRecording), str::to_owned);
+        writeln!(
+            text,
+            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{recording_name}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
+            Microseconds::of(self.observed),
+            self.packets
+        )
+        .unwrap_or_default();
+        for (measurement, outcome) in self.measure() {
+            match outcome {
+                Outcome::Measured {
+                    value: measured,
+                    count,
+                    evidence,
+                } => writeln!(
+                    text,
+                    "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {}{EVIDENCE_SEPARATOR}{}",
+                    prose(Prose::Evidence(evidence)),
+                    prose(Prose::How(measurement))
+                ),
+                Outcome::NotMeasured(why) => {
+                    writeln!(
+                        text,
+                        "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{NOT_MEASURED}{}",
+                        prose(Prose::Unmeasured(why))
+                    )
+                }
+            }
+            .unwrap_or_default();
+        }
+        text
     }
 }
 

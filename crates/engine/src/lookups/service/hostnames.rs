@@ -1,109 +1,16 @@
-use super::super::hostname::{DnsReply, LookupProgress, Question, Resolution};
-use super::super::{Host, LookupFailure, Pending, Settled};
-use super::{Event, LookupService};
-use crate::service::Moment;
+use super::super::hostname::{Question, Resolution};
 
+#[derive(Debug)]
 pub(super) struct PausedWalk {
     pub(super) resolution: Resolution,
     pub(super) question: Question,
-}
-
-impl LookupService {
-    pub(super) fn resolve_next(&mut self, now: Moment) {
-        if !self.link.can_download() || self.resolution.is_some() {
-            return;
-        }
-        if let Some(waiting) = self.hostnames.due(now) {
-            self.lookups.update(|lookups| {
-                lookups.work_hostname(waiting.address, Pending::InFlight { host: Host::Open });
-            });
-            self.walk(Resolution::pointer(waiting.address), now);
-        } else if let Some(paused) = self.paused_walks.pop_front() {
-            self.ask(paused.resolution, &paused.question);
-        }
-    }
-
-    fn ask(&mut self, resolution: Resolution, question: &Question) {
-        self.resolution = Some(resolution);
-        let reply = self.mailbox.sink(Event::Resolved);
-        self.system.resolve(question, reply);
-    }
-
-    fn walk(&mut self, progress: LookupProgress, now: Moment) {
-        match progress {
-            LookupProgress::Ask {
-                resolution,
-                question,
-            } => {
-                if matches!(
-                    resolution,
-                    Resolution::Address {
-                        fallback: Some(_),
-                        ..
-                    }
-                ) {
-                    self.paused_walks.push_back(PausedWalk {
-                        resolution,
-                        question,
-                    });
-                    self.resolve_next(now);
-                } else {
-                    self.ask(resolution, &question);
-                }
-            }
-            LookupProgress::Done {
-                peer,
-                hostname,
-                lifetime,
-            } => {
-                self.hostnames.succeed(peer);
-                let hostname = hostname.map_or(Settled::Nothing, Settled::Found);
-                if let Some(kept) = self.shelving.kept() {
-                    kept.keep_hostname(peer, &hostname, lifetime, now.wall);
-                }
-                let problem = self.kept_problem();
-                self.lookups.update(|lookups| {
-                    lookups.settle_hostname(peer, hostname, now.wall);
-                    lookups.set_problem(problem);
-                });
-                self.resolve_next(now);
-            }
-            LookupProgress::Failed { peer, .. } if !self.link.can_download() => {
-                self.hostnames.add_first(peer, now.instant, None);
-                self.lookups.update(|lookups| {
-                    lookups.work_hostname(peer, Pending::Queued { host: Host::Open });
-                });
-                self.resolve_next(now);
-            }
-            LookupProgress::Failed { peer, reason } => {
-                let delay = self.hostnames.failed(peer);
-                self.hostnames.add(peer, now.instant + delay, None);
-                self.lookups.update(|lookups| {
-                    lookups.work_hostname(
-                        peer,
-                        Pending::Retrying {
-                            reason: LookupFailure::Hostname(reason),
-                            host: Host::Open,
-                        },
-                    );
-                });
-                self.resolve_next(now);
-            }
-        }
-    }
-
-    pub(super) fn resolved(&mut self, reply: DnsReply, now: Moment) {
-        if let Some(resolution) = self.resolution.take() {
-            self.walk(resolution.advance(reply), now);
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Fake, GOOGLE, GOOGLE_V6, IANA_V6, ipv4, ipv6, organization, run};
     use crate::connectivity::Reach;
-    use crate::lookups::{Command, Lookup, Registration, ResolvedHostname, ScriptedLookups};
+    use crate::lookups::{Command, Lookup, Registration, ResolvedHostname, ScriptedSystem};
 
     use std::net::IpAddr;
     use std::time::Duration;
@@ -111,7 +18,7 @@ mod tests {
     #[test]
     fn looks_up_each_peer_once_and_verifies_its_name() {
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &["dns.google"])
                 .addressing("dns.google", &[GOOGLE]),
         );
@@ -129,7 +36,7 @@ mod tests {
     fn looks_up_an_ipv6_peer_through_ip6_arpa_and_the_ipv6_bootstrap() {
         let reverse = "8.8.8.8.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.6.8.4.0.6.8.4.1.0.0.2.ip6.arpa";
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE_V6, &["dns.google"])
                 .addressing("dns.google", &[GOOGLE_V6]),
         );
@@ -176,7 +83,7 @@ mod tests {
     fn says_nothing_or_unverified_when_the_name_is_missing_or_points_elsewhere() {
         let elsewhere = ipv4([1, 1, 1, 1]);
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &["spoofed.example"])
                 .addressing("spoofed.example", &[elsewhere])
                 .unnamed(elsewhere, Duration::from_secs(517)),
@@ -195,7 +102,7 @@ mod tests {
         let orders: [&[&str]; 2] = [&["a..example", "dns.google"], &["dns.google", "a..example"]];
         for order in orders {
             let fake = Fake::resolving(
-                ScriptedLookups::default()
+                ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("dns.google", &[GOOGLE]),
             );
@@ -219,7 +126,7 @@ mod tests {
         ];
         for order in orders {
             let fake = Fake::resolving(
-                ScriptedLookups::default()
+                ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("dns.google", &[GOOGLE])
                     .addressing("spoofed.example", &[elsewhere]),
@@ -243,7 +150,7 @@ mod tests {
             .collect();
         let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(ipv4([1, 1, 1, 1]), &flood)
                 .pointing(GOOGLE, &["dns.google"])
                 .addressing("dns.google", &[GOOGLE]),
@@ -277,7 +184,7 @@ mod tests {
         ];
         for order in orders {
             let fake = Fake::resolving(
-                ScriptedLookups::default()
+                ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("dns.google", &[GOOGLE]),
             );
@@ -305,7 +212,7 @@ mod tests {
         let hostile: Vec<&str> = hostile.iter().map(String::as_str).collect();
         let other = ipv4([1, 1, 1, 1]);
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &hostile)
                 .pointing(ipv4([1, 1, 1, 1]), &["one.one.one.one"])
                 .addressing("one.one.one.one", &[other]),
@@ -337,7 +244,7 @@ mod tests {
         pointer.extend((0_i32..32_i32).map(|index| format!("z{index:02}.attacker.example")));
         let pointer: Vec<&str> = pointer.iter().map(String::as_str).collect();
         let fake = Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &pointer)
                 .pointing(ipv4([1, 1, 1, 1]), &["one.one.one.one"])
                 .addressing("one.one.one.one", &[other])
@@ -360,7 +267,7 @@ mod tests {
             (ipv4([1, 1, 1, 2]), "b"),
             (ipv4([1, 1, 1, 3]), "c"),
         ];
-        let mut lookups = ScriptedLookups::default()
+        let mut lookups = ScriptedSystem::default()
             .pointing(GOOGLE, &["dns.google"])
             .addressing("dns.google", &[GOOGLE]);
         for (address, letter) in floods {
@@ -401,7 +308,7 @@ mod tests {
         let orders: [&[&str]; 2] = [&["b.example", "a.example"], &["a.example", "b.example"]];
         for order in orders {
             let fake = Fake::resolving(
-                ScriptedLookups::default()
+                ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("a.example", &[elsewhere])
                     .addressing("b.example", &[elsewhere]),

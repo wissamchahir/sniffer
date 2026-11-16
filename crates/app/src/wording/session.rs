@@ -52,11 +52,11 @@ fn refusal(refusal: &Refusal) -> String {
             format!("{number} was not measured: {}", shown(why.text()))
         }
         Refusal::NoSamples(number) => format!("{number} was measured from no samples"),
-        Refusal::Contradicts(contradiction) => self::contradiction(contradiction),
+        Refusal::Contradicts(contradiction) => self::contradiction(*contradiction),
     }
 }
 
-fn contradiction(contradiction: &Contradiction) -> String {
+fn contradiction(contradiction: Contradiction) -> String {
     match contradiction {
         Contradiction::Zero(number) => format!("{number} is zero, which no measurement gives"),
         Contradiction::QuietNotBeforeLeft => {

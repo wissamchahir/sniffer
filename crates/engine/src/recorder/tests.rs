@@ -1,20 +1,18 @@
-use std::fs;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
+use std::{fs, panic};
 
 use super::{
     CaptureLink, Event, Output, Progress, Recorder, Recording, RecordingError, RecordingFailure,
     Written, attach, attach_on,
 };
 use crate::adapter::{CaptureAdapter, Origin};
-use crate::block::AddressBlock;
-use crate::capture::{
-    CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL, Statistics,
-};
+use crate::block::Subnet;
+use crate::capture::{Conclusion, Fault, NpcapError, Observation, STATISTICS_INTERVAL, Statistics};
 use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Feed, Run, RunNumber};
 use crate::datagram::{Datagram, Ports, Syn};
 use crate::lock::Recovered as _;
@@ -40,7 +38,7 @@ fn scratch_file() -> PathBuf {
     Scratch::new().path().join("recording")
 }
 
-fn delivering(events: Vec<CaptureEvent>) -> TestCapture {
+fn delivering(events: Vec<Observation>) -> TestCapture {
     TestCapture::with(vec![test_support::wi_fi()], Opening::Delivers(events))
 }
 
@@ -158,7 +156,7 @@ impl Write for Panicking {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        std::panic::panic_any("the disk vanished")
+        panic::panic_any("the disk vanished")
     }
 }
 
@@ -203,7 +201,7 @@ fn run(number: u64) -> Run {
         adapter: CaptureAdapter {
             name: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
             description: "Wi-Fi".to_owned(),
-            network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+            network: Subnet::try_from("192.168.137.0/24").expect("a block"),
             origin: Origin::ThisComputer,
         },
     }
@@ -291,8 +289,8 @@ fn kinds(entries: &[Entry]) -> Vec<String> {
 #[test]
 fn records_a_packet_of_either_family() {
     let computer = delivering(vec![
-        CaptureEvent::Datagram(datagram(48)),
-        CaptureEvent::Datagram(ipv6_datagram()),
+        Observation::Datagram(datagram(48)),
+        Observation::Datagram(ipv6_datagram()),
     ]);
     let clock = ManualClock::default();
     let sniffer = engine_on(&computer, &clock);
@@ -320,10 +318,10 @@ fn records_a_packet_of_either_family() {
 fn records_a_syn_from_a_peer_the_console_sent_to_and_no_other() {
     let peer = Ipv4Addr::new(162, 159, 207, 0);
     let computer = delivering(vec![
-        CaptureEvent::Syn(syn(peer)),
-        CaptureEvent::Datagram(datagram(48)),
-        CaptureEvent::Syn(syn(peer)),
-        CaptureEvent::Syn(syn(Ipv4Addr::new(74, 125, 250, 130))),
+        Observation::Syn(syn(peer)),
+        Observation::Datagram(datagram(48)),
+        Observation::Syn(syn(peer)),
+        Observation::Syn(syn(Ipv4Addr::new(74, 125, 250, 130))),
     ]);
     let clock = ManualClock::default();
     let sniffer = engine_on(&computer, &clock);
@@ -343,8 +341,8 @@ fn records_a_syn_from_a_peer_the_console_sent_to_and_no_other() {
 #[test]
 fn records_a_run_its_datagrams_and_a_note_in_order() {
     let computer = delivering(vec![
-        CaptureEvent::Datagram(datagram(48)),
-        CaptureEvent::Datagram(datagram(60)),
+        Observation::Datagram(datagram(48)),
+        Observation::Datagram(datagram(60)),
     ]);
     let clock = ManualClock::default();
     let sniffer = engine_on(&computer, &clock);
@@ -401,8 +399,8 @@ fn writes_one_kernel_statistics_row_while_it_stays_the_same() {
         dropped: 0,
     };
     let computer = delivering(vec![
-        CaptureEvent::Statistics(statistics),
-        CaptureEvent::Datagram(datagram(48)),
+        Observation::Statistics(statistics),
+        Observation::Datagram(datagram(48)),
     ]);
     let clock = ManualClock::default();
     let sniffer = engine_on(&computer, &clock);
@@ -464,16 +462,16 @@ fn writes_the_kernel_statistics_once_each_time_they_change() {
         CaptureState::Capturing { .. }
     )));
     assert!(until(&sniffer, || computer
-        .has_delivered(0, CaptureEvent::Statistics(first))));
+        .has_delivered(0, Observation::Statistics(first))));
     assert_eq!(saved(&sniffer, &recording, &clock, 0).datagrams, 0);
     assert_eq!(statistics_rows(), 1);
-    assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram(48))));
+    assert!(computer.has_delivered(0, Observation::Datagram(datagram(48))));
     assert_eq!(saved(&sniffer, &recording, &clock, 1).datagrams, 1);
     assert_eq!(statistics_rows(), 1);
-    assert!(computer.has_delivered(0, CaptureEvent::Statistics(second)));
+    assert!(computer.has_delivered(0, Observation::Statistics(second)));
     assert_eq!(saved(&sniffer, &recording, &clock, 1).datagrams, 1);
     assert_eq!(statistics_rows(), 2);
-    assert!(computer.has_delivered(0, CaptureEvent::Statistics(second)));
+    assert!(computer.has_delivered(0, Observation::Statistics(second)));
     assert_eq!(saved(&sniffer, &recording, &clock, 1).datagrams, 1);
     assert_eq!(statistics_rows(), 2);
     let progress = recording.finish().expect("the recording finishes");
@@ -523,8 +521,8 @@ fn publishes_its_progress_and_statistics_once_a_tick_while_datagrams_arrive() {
         for _ in 0..BURST {
             statistics.received += 1;
             assert!(until(&sniffer, || computer
-                .has_delivered(0, CaptureEvent::Statistics(statistics))));
-            assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram(48))));
+                .has_delivered(0, Observation::Statistics(statistics))));
+            assert!(computer.has_delivered(0, Observation::Datagram(datagram(48))));
             fed += 1;
         }
         assert!(until(&sniffer, || sniffer.handled().kept == fed));
@@ -565,7 +563,7 @@ fn finished_after_statistics(statistics: Statistics, is_paused: bool) -> Vec<Ent
         CaptureState::Capturing { .. }
     )));
     assert!(until(&sniffer, || computer
-        .has_delivered(0, CaptureEvent::Statistics(statistics))));
+        .has_delivered(0, Observation::Statistics(statistics))));
     assert!(until(
         &sniffer,
         || matches!(sniffer.capture().state, CaptureState::Capturing {
@@ -740,7 +738,7 @@ fn pauses_a_run_that_fails_mid_capture_and_closes_it() {
     )));
     assert!(until(&sniffer, || computer.has_delivered(
         0,
-        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+        Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(
             Message::new("read error")
         ))))
     )));
@@ -771,8 +769,7 @@ fn examines_a_recording_that_cannot_start_without_leaving_its_file() {
         &changes,
         output,
     )
-    .err()
-    .expect("the thread cannot start");
+    .expect_err("the thread cannot start");
     assert_eq!(refused.thread, "recorder");
     assert!(!path.exists());
 }
@@ -787,9 +784,8 @@ fn refuses_a_recording_when_the_capture_feed_is_gone() {
     let path = scratch.path().join("recording");
     let output =
         Output::create(path.to_str().expect("a path"), create).expect("the file is created");
-    let refused = attach(capture, &Changes::default(), output)
-        .err()
-        .expect("the capture feed is gone");
+    let refused =
+        attach(capture, &Changes::default(), output).expect_err("the capture feed is gone");
     assert_eq!(refused.thread, "recorder");
     assert_eq!(refused.failure, StartFailure::FeedRefused);
     assert!(!path.exists());
@@ -923,4 +919,13 @@ fn saves_a_note_queued_just_before_it_finishes() {
     assert!(saved.iter().any(
         |entry| matches!(entry, Entry::Note { note, .. } if note.to_string() == "friend left")
     ));
+}
+
+#[test]
+fn prints_an_output_without_what_it_writes() {
+    let output = Output::new("recording", Vec::new());
+    assert_eq!(
+        format!("{output:?}"),
+        "Output { path: \"recording\", is_kept: false, state: OutputState { .. } }"
+    );
 }

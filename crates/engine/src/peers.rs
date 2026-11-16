@@ -7,11 +7,12 @@ use std::time::SystemTime;
 
 use crate::datagram::Datagram;
 use crate::devices::Devices;
-use crate::gaps::Gaps;
+pub use crate::gaps::{Gaps, Ring};
 use crate::ports::PortTrail;
 use crate::processes::ProcessName;
 use crate::rates::Rates;
-use crate::sizes::{Average, Sizes};
+pub use crate::sizes::Average;
+use crate::sizes::Sizes;
 
 pub const PEER_LIMIT: usize = 20_000;
 

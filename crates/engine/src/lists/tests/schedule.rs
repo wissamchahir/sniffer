@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::fixtures::{Computer, Refresher, unsubscribed};
-use crate::capture::CaptureEvent;
+use crate::capture::Observation;
 use crate::capturing::{
     CaptureService, CaptureState, Capturing, Command, PauseReason, Subscription,
 };
@@ -13,20 +13,12 @@ use crate::datagram::{Datagram, Direction};
 use crate::folders::FolderError;
 use crate::http::FetchError;
 use crate::lists::catalogue::CATALOGUE;
-use crate::lists::{Age, Failure, Lists, ListsProblem};
+use crate::lists::{Age, Failure, Hasher, Lists, ListsProblem, ListsService, Sources};
 use crate::service::{Changes, start};
 use crate::special::Registry;
 use crate::test_support::{self, Opening, Scratch, TestCapture, settle, until};
 
-#[test]
-fn fetches_what_is_due_at_each_launch() {
-    let computer = Computer::new();
-    let refresher = Refresher::start(&computer, unsubscribed(), None);
-    assert!(settle(
-        &refresher.changes,
-        &refresher.handle,
-        Lists::is_idle
-    ));
+fn assert_the_first_launch_fetched_what_is_due(refresher: &Refresher) {
     let cloudflare = refresher.status("cloudflare");
     assert_eq!((cloudflare.records, cloudflare.error), (Some(4), None));
     assert!(matches!(cloudflare.age, Age::Updated(_)));
@@ -53,6 +45,18 @@ fn fetches_what_is_due_at_each_launch() {
     assert!(!refresher.special.is_public(Ipv4Addr::new(10, 0, 0, 1)));
     assert_eq!(refresher.status("origin-asn").records, Some(1));
     assert_eq!(refresher.status("user-country").records, Some(1));
+}
+
+#[test]
+fn fetches_what_is_due_at_each_launch() {
+    let computer = Computer::new();
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    assert_the_first_launch_fetched_what_is_due(&refresher);
     let asked = computer.asked();
     assert_eq!(refresher.handle.stop(), Ok(()));
     let again = Refresher::start(&computer, unsubscribed(), None);
@@ -302,7 +306,7 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
     let changes = Changes::default();
     let capture_computer = TestCapture::with(
         vec![test_support::wi_fi()],
-        Opening::Delivers(vec![CaptureEvent::Datagram(Datagram {
+        Opening::Delivers(vec![Observation::Datagram(Datagram {
             direction: Direction::Received,
             bytes: 120,
             time: SystemTime::now(),
@@ -371,7 +375,7 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     let changes = Changes::default();
     let capture_computer = TestCapture::with(
         vec![test_support::wi_fi()],
-        Opening::Delivers(vec![CaptureEvent::Datagram(Datagram {
+        Opening::Delivers(vec![Observation::Datagram(Datagram {
             direction: Direction::Received,
             bytes: 120,
             time: SystemTime::now(),
@@ -451,5 +455,33 @@ fn turns_idle_when_windows_reports_an_unknown_network() {
         .iter()
         .any(|(address, _)| address.contains("client/v4/ips"))));
     assert_eq!(refresher.handle.stop(), Ok(()));
+    drop(fs::remove_dir_all(computer.root.path()));
+}
+
+#[test]
+fn prints_the_service_and_its_sources_without_what_they_hold() {
+    let computer = Computer::new();
+    let changes = Changes::default();
+    let system: Arc<dyn Hasher> = Arc::new(computer.hashing);
+    let network = Arc::new(computer.network());
+    let mut printed = String::new();
+    let handle = start(Lists::default(), &changes, |publisher, mailbox| {
+        let service = ListsService::new(
+            publisher,
+            Sources {
+                system,
+                network,
+                folders: computer.folders(),
+            },
+            mailbox,
+            unsubscribed(),
+            Arc::new(Registry::built_in()),
+        );
+        printed = format!("{service:?}");
+        service
+    })
+    .expect("the lists service starts");
+    assert!(printed.contains("watching: Watching { .. }"), "{printed}");
+    assert_eq!(handle.stop(), Ok(()));
     drop(fs::remove_dir_all(computer.root.path()));
 }

@@ -11,10 +11,10 @@ use crate::http::FetchError;
 use crate::lock::Recovered as _;
 use crate::lookups::{
     Answers, Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, LookupSystem, Lookups,
-    Pending, ResolvedHostname, ScriptedLookups,
+    Pending, ResolvedHostname, ScriptedSystem,
 };
 use crate::message::Message;
-use crate::network::{Network, ScriptedNetwork, UnpluggedNetwork};
+use crate::network::{Network, ScriptedNetwork, Unplugged};
 use crate::service::{Changes, Clock, FINISH_PATIENCE, Handle, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
 use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages};
@@ -37,7 +37,7 @@ pub(crate) fn ipv6(text: &str) -> IpAddr {
 
 #[derive(Clone)]
 pub(crate) struct Fake {
-    pub(crate) lookups: ScriptedLookups,
+    pub(crate) lookups: ScriptedSystem,
     pub(crate) network: ScriptedNetwork,
     pub(crate) shelf_root: Option<PathBuf>,
     pub(crate) shelf_problem: Option<String>,
@@ -59,7 +59,7 @@ impl Default for Fake {
 impl Fake {
     pub(crate) fn on(clock: Clock) -> Self {
         Self {
-            lookups: ScriptedLookups::default(),
+            lookups: ScriptedSystem::default(),
             network: ScriptedNetwork::serving(pages(&clock)),
             shelf_root: None,
             shelf_problem: None,
@@ -75,7 +75,7 @@ impl Fake {
         }
     }
 
-    pub(crate) fn resolving(lookups: ScriptedLookups) -> Self {
+    pub(crate) fn resolving(lookups: ScriptedSystem) -> Self {
         Self {
             lookups,
             ..Self::default()
@@ -121,9 +121,7 @@ impl Fake {
     pub(crate) fn fetched_at(&self) -> Vec<(String, Instant)> {
         self.network.pages().asked_at()
     }
-}
 
-impl Fake {
     fn folders(&self) -> Result<Folders, FolderError> {
         if let Some(problem) = &self.shelf_problem {
             return Err(FolderError::Windows(Message::new(problem.clone())));
@@ -211,7 +209,7 @@ pub(crate) fn run_enabled(
 #[test]
 fn asks_nothing_and_says_lookups_are_off_while_they_are_disabled() {
     let fake = Fake::resolving(
-        ScriptedLookups::default()
+        ScriptedSystem::default()
             .pointing(GOOGLE, &["dns.google"])
             .addressing("dns.google", &[GOOGLE]),
     );
@@ -261,7 +259,7 @@ fn answers_queued_or_refused_for_a_lookup() {
 
 #[test]
 fn waits_offline_then_looks_up_when_the_network_returns() {
-    let fake = Fake::resolving(ScriptedLookups::default().unnamed(GOOGLE, Duration::ZERO));
+    let fake = Fake::resolving(ScriptedSystem::default().unnamed(GOOGLE, Duration::ZERO));
     let running = run(&fake);
     fake.set_reach(Reach::LocalOnly);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
@@ -277,7 +275,7 @@ fn waits_offline_then_looks_up_when_the_network_returns() {
 #[test]
 fn looks_up_as_soon_as_the_watch_registers() {
     let fake = Fake::resolving(
-        ScriptedLookups::default()
+        ScriptedSystem::default()
             .pointing(GOOGLE, &["dns.google"])
             .addressing("dns.google", &[GOOGLE]),
     );
@@ -303,7 +301,7 @@ fn waits_rather_than_saying_offline_before_windows_reports_the_network() {
 fn counts_no_failure_when_the_network_went_away_mid_lookup() {
     let fake = Fake::default();
     let fake = Fake {
-        lookups: ScriptedLookups::default().going_offline_on("8.8.8.8.in-addr.arpa", &fake.network),
+        lookups: ScriptedSystem::default().going_offline_on("8.8.8.8.in-addr.arpa", &fake.network),
         ..fake
     };
     let running = run(&fake);
@@ -367,8 +365,8 @@ fn says_why_when_windows_http_stack_cannot_open() {
             "WinHTTP is missing"
         ))))));
     let unplugged = run_with(
-        Box::new(ScriptedLookups::default()),
-        Arc::new(UnpluggedNetwork),
+        Box::new(ScriptedSystem::default()),
+        Arc::new(Unplugged),
         Err(FolderError::Windows(Message::new(
             "the tests keep no cache",
         ))),
@@ -414,7 +412,7 @@ fn reports_a_kept_answer_it_cannot_write() {
     let fake = Fake {
         shelf_root: Some(scratch.path().to_path_buf()),
         ..Fake::resolving(
-            ScriptedLookups::default()
+            ScriptedSystem::default()
                 .pointing(GOOGLE, &["dns.google"])
                 .addressing("dns.google", &[GOOGLE]),
         )
@@ -464,4 +462,25 @@ fn joins_its_fetch_thread_before_it_finishes() {
     assert_eq!(running.handle.finish(), Ok(()));
     assert!(started.elapsed() < FINISH_PATIENCE);
     assert!(!fake.network.pages().is_held_elsewhere());
+}
+
+#[test]
+fn prints_the_service_without_what_it_holds() {
+    let changes = Changes::default();
+    let mut printed = String::new();
+    let handle = start(Lookups::default(), &changes, |publisher, mailbox| {
+        let service = LookupService::new(
+            publisher,
+            Box::new(ScriptedSystem::default()),
+            Arc::new(Unplugged),
+            Err(FolderError::Windows(Message::new("no folders"))),
+            mailbox,
+            Arc::new(Registry::built_in()),
+        );
+        printed = format!("{service:?}");
+        service
+    })
+    .expect("the lookups service starts");
+    assert_eq!(printed, "LookupService { .. }");
+    assert_eq!(handle.stop(), Ok(()));
 }

@@ -1,11 +1,11 @@
 use std::net::Ipv4Addr;
 
 use sniffer_engine::adapter::{Adapter, ListFailure, NetmaskProblem};
-use sniffer_engine::capture::{CaptureEvent, CaptureFailure, NpcapError};
+use sniffer_engine::capture::{Fault, NpcapError, Observation};
 use sniffer_engine::datagram::{Datagram, Unread};
 use sniffer_engine::devices::{NeighbourRow, NeighbourState};
 use sniffer_engine::message::Message;
-use sniffer_engine::npcap::NpcapProblem;
+use sniffer_engine::npcap::Defect;
 use sniffer_engine::sniffer::Parts;
 use sniffer_engine::test_support::{INTERNET_PEER, Scratch, ScriptedNeighbours, outdated_npcap};
 
@@ -72,8 +72,8 @@ fn problem(number: usize, title: &str, why: &str, remedy: &str) -> String {
     format!("\n{number}. {title}\n   {why}\n   What to do: {remedy}\n")
 }
 
-fn sent(remote: Ipv4Addr, hardware: [u8; 6]) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn sent(remote: Ipv4Addr, hardware: [u8; 6]) -> Observation {
+    Observation::Datagram(Datagram {
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
         sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
@@ -82,7 +82,7 @@ fn sent(remote: Ipv4Addr, hardware: [u8; 6]) -> CaptureEvent {
     })
 }
 
-fn on_the_hotspot(events: Vec<CaptureEvent>) -> impl Fn() -> TestCapture + Send + 'static {
+fn on_the_hotspot(events: Vec<Observation>) -> impl Fn() -> TestCapture + Send + 'static {
     move || TestCapture::with(vec![wi_fi(), hotspot()], Opening::Delivers(events.clone()))
 }
 
@@ -150,7 +150,7 @@ fn says_what_to_do_about_each_npcap_problem() {
     let too_old = outdated_npcap(1, 85).expect_err("1.85 is below the least Sniffer accepts");
     for (npcap, title, why, remedy) in [
         (
-            NpcapProblem::Missing,
+            Defect::Missing,
             "Npcap is missing".to_owned(),
             "Sniffer captures through Npcap, and Windows has none.",
             format!(
@@ -165,7 +165,7 @@ fn says_what_to_do_about_each_npcap_problem() {
             format!("install the newest Npcap from {DOWNLOAD} over this one."),
         ),
         (
-            NpcapProblem::Broken,
+            Defect::Broken,
             "Npcap is installed, but Sniffer can't load it".to_owned(),
             "Its driver service or its library is missing or broken.",
             format!("run FixInstall.bat in Npcap's folder, or reinstall Npcap from {DOWNLOAD}."),
@@ -188,7 +188,7 @@ fn says_what_to_do_about_each_npcap_problem() {
 #[test]
 fn says_no_capture_ran_when_npcap_stops_it() {
     let outcome = check(&["--for", "1"], || {
-        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing)
+        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(Defect::Missing)
     });
     assert_eq!(outcome.code, 1);
     assert_eq!(
@@ -451,9 +451,9 @@ fn says_how_many_teredo_and_ipv6_packets_it_cannot_turn_into_a_peer() {
     let outcome = check(
         &["--for", "1"],
         on_the_hotspot(vec![
-            CaptureEvent::Unread(Unread::Teredo),
-            CaptureEvent::Unread(Unread::Ipv6),
-            CaptureEvent::Unread(Unread::Ipv6),
+            Observation::Unread(Unread::Teredo),
+            Observation::Unread(Unread::Ipv6),
+            Observation::Unread(Unread::Ipv6),
         ]),
     );
     assert_eq!(outcome.code, 1);
@@ -501,7 +501,7 @@ fn says_which_rule_hides_every_peer() {
     );
 }
 
-fn check_kept_types(root: &Scratch, events: Vec<CaptureEvent>) -> Outcome {
+fn check_kept_types(root: &Scratch, events: Vec<Observation>) -> Outcome {
     run_creating(
         &["types", "--for", "1", "--hide-address", "74.125.250.129"],
         kept(root.clone(), vec![wi_fi(), hotspot()], events),
@@ -581,7 +581,7 @@ fn says_why_the_capture_stopped() {
     let outcome = check(&["--for", "1"], || {
         TestCapture::with(
             vec![wi_fi(), hotspot()],
-            Opening::Fails(CaptureFailure::UnreadableLink(0)),
+            Opening::Fails(Fault::UnreadableLink(0)),
         )
     });
     assert_eq!(outcome.code, 1);

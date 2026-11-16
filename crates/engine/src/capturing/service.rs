@@ -1,16 +1,17 @@
 use std::collections::HashSet;
-use std::mem;
+use std::fmt::{Debug, Formatter};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
+use std::{fmt, mem};
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
+use crate::capture::{Conclusion, Fault, Observation, STATISTICS_INTERVAL, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
 use crate::log::Log;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
-use crate::npcap::{Npcap, NpcapProblem};
+use crate::npcap::{Defect, Npcap};
 use crate::peers::Admission;
 use crate::processes::{PortOwners, ProcessName, Reading};
 use crate::service::Cause;
@@ -26,6 +27,7 @@ use super::state::{
 #[cfg(test)]
 use super::discovery::StartRefusal;
 
+#[derive(Debug)]
 pub enum Subscription {
     Feed(Sink<Feed>),
     Runs(Sink<Feed>),
@@ -34,6 +36,7 @@ pub enum Subscription {
     Syns(Sink<Syn>),
 }
 
+#[derive(Debug)]
 pub enum Command {
     Choose(Choice),
     ChooseDevice(DeviceChoice),
@@ -66,14 +69,15 @@ impl Command {
     }
 }
 
+#[derive(Debug)]
 pub enum Event {
     AddressesChanged,
     AddressWatchFailed(Cause),
-    Captured { run: RunNumber, event: CaptureEvent },
+    Captured { run: RunNumber, event: Observation },
 }
 
-pub trait CaptureSystem: Send + 'static {
-    fn detect_npcap(&self) -> Result<Npcap, NpcapProblem>;
+pub trait CaptureSystem: Debug + Send + 'static {
+    fn detect_npcap(&self) -> Result<Npcap, Defect>;
 
     fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure>;
 
@@ -85,7 +89,7 @@ pub trait CaptureSystem: Send + 'static {
         &self,
         adapter: &CaptureAdapter,
         mirroring: Mirroring,
-        events: Sink<CaptureEvent>,
+        events: Sink<Observation>,
         special: Arc<Registry>,
     ) -> Result<(), Unopened>;
 
@@ -112,8 +116,17 @@ pub struct CaptureService {
     log: Log,
 }
 
+impl Debug for CaptureService {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CaptureService")
+            .finish_non_exhaustive()
+    }
+}
+
 pub(crate) const HISTORY_BATCH: usize = 64;
 
+#[derive(Debug)]
 struct OpenRun {
     number: RunNumber,
     _cancel: Cancel,
@@ -261,8 +274,8 @@ impl CaptureService {
         self.owners.owner(datagram.local, port).cloned()
     }
 
-    fn captured(&mut self, run: RunNumber, event: &CaptureEvent, now: Instant) {
-        if let CaptureEvent::Syn(syn_reference) = event {
+    fn captured(&mut self, run: RunNumber, event: &Observation, now: Instant) {
+        if let Observation::Syn(syn_reference) = event {
             let syn = *syn_reference;
             if self
                 .capturing
@@ -273,7 +286,7 @@ impl CaptureService {
             }
             return;
         }
-        let datagram = if let CaptureEvent::Datagram(datagram) = event {
+        let datagram = if let Observation::Datagram(datagram) = event {
             Some(*datagram)
         } else {
             None
@@ -317,7 +330,7 @@ impl CaptureService {
             .mailbox
             .sink_reserving_room(
                 move |event| Event::Captured { run: number, event },
-                |event: &CaptureEvent| matches!(event, CaptureEvent::Ended(_)),
+                |event: &Observation| matches!(event, Observation::Ended(_)),
             )
             .cancellable();
         self.open_run = Some(OpenRun {
@@ -334,11 +347,8 @@ impl CaptureService {
         };
         let listing = self.listing();
         OpeningRun::Refused(self.capturing.update(|capturing| {
-            let transitions = capturing.end(
-                number,
-                CaptureEnd::Failed(CaptureFailure::Unopened(reason)),
-                listing,
-            );
+            let transitions =
+                capturing.end(number, Conclusion::Failed(Fault::Unopened(reason)), listing);
             capturing.sent_runs(transitions.len());
             transitions
         }))
@@ -478,7 +488,7 @@ impl Service for CaptureService {
             }
             Event::Captured {
                 run,
-                event: CaptureEvent::Ended(end),
+                event: Observation::Ended(end),
             } => {
                 let listing = self.listing();
                 self.apply(|capturing| capturing.end(run, end, listing));

@@ -1,14 +1,14 @@
-use std::fmt;
 use std::io::{BufRead, Read as _};
 use std::net::SocketAddr;
 use std::str;
 use std::time::SystemTime;
+use std::{array, fmt};
 
 use etherparse::{IpDscp, IpEcn};
 
 use crate::VariantArray;
 use crate::adapter::{AdapterId, Origin};
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
 use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
@@ -23,8 +23,12 @@ const FLAG_FORBIDDEN: &str = "D";
 const FLAG_ZERO_IDENTIFICATION: &str = "Z";
 const FLAGS_FORBIDDEN_AND_ZERO_IDENTIFICATION: &str = "DZ";
 
-pub const LONGEST_LINE: usize = 16_384;
+pub const LONGEST_LINE: usize = 0x4000;
 const LONGEST_NOTE: usize = LONGEST_LINE - 33;
+#[expect(
+    clippy::as_conversions,
+    reason = "a const cannot call From, and this widening never truncates"
+)]
 const LONGEST_LINE_WITH_ENDING: u64 = LONGEST_LINE as u64 + 2;
 
 #[must_use]
@@ -166,7 +170,7 @@ impl fmt::Display for Note {
 pub struct Opening {
     pub run: RunNumber,
     pub origin: Origin,
-    pub network: AddressBlock,
+    pub network: Subnet,
     pub adapter: AdapterId,
 }
 
@@ -528,7 +532,7 @@ fn moment(text: &str) -> Option<SystemTime> {
 fn exactly<const COUNT: usize>(fields: &str, separator: char) -> Option<[&str; COUNT]> {
     let mut pieces = fields.split(separator);
     let mut is_short = false;
-    let array = std::array::from_fn(|_| {
+    let array = array::from_fn(|_| {
         pieces.next().unwrap_or_else(|| {
             is_short = true;
             ""
@@ -544,7 +548,7 @@ fn opening(fields: &str) -> Option<Opening> {
     Some(Opening {
         run: run.parse().ok()?,
         origin: Origin::named(origin)?,
-        network: AddressBlock::try_from(network).ok()?,
+        network: Subnet::try_from(network).ok()?,
         adapter: AdapterId::of(adapter),
     })
 }
@@ -720,7 +724,7 @@ pub enum ReadError {
     Failed(Message),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Stage {
     Header,
     Body(Layout),
@@ -728,6 +732,7 @@ enum Stage {
     Finished(Layout),
 }
 
+#[derive(Debug)]
 pub struct Entries<R> {
     input: R,
     stage: Stage,
@@ -814,7 +819,7 @@ fn version(line: &str) -> Result<Layout, ReadError> {
         .strip_prefix(TITLE)
         .and_then(|rest| rest.strip_prefix(' '))
         .ok_or(ReadError::NotARecording)?;
-    let found: u64 = number.parse().map_err(|_| ReadError::NotARecording)?;
+    let found: u64 = number.parse().ok().ok_or(ReadError::NotARecording)?;
     if found.to_string() != number {
         return Err(ReadError::NotARecording);
     }

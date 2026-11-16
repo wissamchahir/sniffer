@@ -100,12 +100,14 @@ pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress>
     (!base.object().contains('?')).then(|| base.with_object(&format!("ip/{address}")))
 }
 
+#[derive(Debug)]
 pub struct Fetch {
     pub job: Job,
     pub outcome: Result<Vec<u8>, FetchError>,
-    pub(crate) final_host: HostName,
+    pub final_host: HostName,
 }
 
+#[derive(Debug)]
 pub(crate) struct Courier {
     jobs: Sender<(Job, Errand)>,
     worker: Worker,

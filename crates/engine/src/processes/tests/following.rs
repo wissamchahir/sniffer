@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::Ordering;
 
-use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
+use crate::capture::{Observation, STATISTICS_INTERVAL};
 use crate::capturing::fixture::{HOME, IDLE, SHARED, computer_adapters, datagram, ready};
 use crate::capturing::{CaptureState, PauseAnswer, PauseReason};
 use crate::datagram::{Datagram, Direction, Ports};
@@ -60,8 +60,8 @@ fn reads(capture: &TestCapture) -> u32 {
     capture.shared.process_reads.load(Ordering::Acquire)
 }
 
-fn sent(remote: Ipv4Addr, local: u16, direction: Direction) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn sent(remote: Ipv4Addr, local: u16, direction: Direction) -> Observation {
+    Observation::Datagram(Datagram {
         ports: Ports {
             local,
             remote: 27_015,

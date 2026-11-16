@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::fmt::{self, Debug, Formatter};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 #[cfg(test)]
@@ -30,7 +31,7 @@ pub enum Cause {
 pub struct Stopped {
     pub thread: String,
     pub cause: Cause,
-    pub(crate) order: u64,
+    pub order: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -48,12 +49,23 @@ pub(super) enum ServicePhase {
     Ended,
 }
 
+impl From<ServicePhase> for u8 {
+    #[expect(
+        clippy::as_conversions,
+        reason = "a fieldless repr(u8) enum casts to its number only with as"
+    )]
+    fn from(value: ServicePhase) -> Self {
+        value as Self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Death {
     pub(super) order: u64,
     pub(super) cause: Cause,
 }
 
+#[derive(Debug)]
 pub(super) struct Lifecycle {
     pub(super) phase: AtomicU8,
     deaths: Arc<AtomicU64>,
@@ -63,7 +75,7 @@ pub(super) struct Lifecycle {
 impl Lifecycle {
     pub(super) fn new(deaths: Arc<AtomicU64>) -> Self {
         Self {
-            phase: AtomicU8::new(ServicePhase::Running as u8),
+            phase: AtomicU8::new(u8::from(ServicePhase::Running)),
             deaths,
             death: RwLock::new(None),
         }
@@ -83,17 +95,20 @@ impl Lifecycle {
 
     fn phase(&self) -> ServicePhase {
         match self.phase.load(Ordering::Acquire) {
-            current if current == ServicePhase::Running as u8 => ServicePhase::Running,
-            current if current == ServicePhase::Stopping as u8 => ServicePhase::Stopping,
-            current if current == ServicePhase::Draining as u8 => ServicePhase::Draining,
+            current if current == u8::from(ServicePhase::Running) => ServicePhase::Running,
+            current if current == u8::from(ServicePhase::Stopping) => ServicePhase::Stopping,
+            current if current == u8::from(ServicePhase::Draining) => ServicePhase::Draining,
             _ => ServicePhase::Ended,
         }
     }
 
     fn moves(&self, from: ServicePhase, to: ServicePhase) {
-        let _ignored =
-            self.phase
-                .compare_exchange(from as u8, to as u8, Ordering::AcqRel, Ordering::Acquire);
+        let _ignored = self.phase.compare_exchange(
+            u8::from(from),
+            u8::from(to),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 
     pub(super) fn ask_to_stop(&self) {
@@ -107,7 +122,7 @@ impl Lifecycle {
 
     fn end(&self) {
         self.phase
-            .store(ServicePhase::Ended as u8, Ordering::Release);
+            .store(u8::from(ServicePhase::Ended), Ordering::Release);
     }
 
     pub(super) fn is_accepting_letters(&self) -> bool {
@@ -162,6 +177,12 @@ pub struct Handle<S: Service> {
     pub(super) left_behind: Arc<AtomicU64>,
     #[cfg(test)]
     pub(super) drain_waits: Arc<AtomicU64>,
+}
+
+impl<S: Service> Debug for Handle<S> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Handle").finish_non_exhaustive()
+    }
 }
 
 impl<S: Service> Deref for Handle<S> {

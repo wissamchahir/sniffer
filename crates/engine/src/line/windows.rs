@@ -18,6 +18,10 @@ use super::{Pinger, Reply, Unreachable};
 use crate::sizes::bytes_of;
 
 const REQUEST_SIZE: u16 = 32;
+#[expect(
+    clippy::as_conversions,
+    reason = "a const cannot call From, and this widening never truncates"
+)]
 const REQUEST_BYTES: usize = REQUEST_SIZE as usize;
 const TAIL_BYTES: usize = 32;
 
@@ -265,9 +269,9 @@ mod tests {
 
     #[test]
     fn pings_cloudflares_public_resolver_over_the_internet() {
-        let answered =
-            (0_i32..3_i32).find_map(|_| WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT));
-        answered.expect("1.1.1.1 answers an echo within a second, three times");
+        (0_i32..3_i32)
+            .find_map(|_| WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT))
+            .expect("1.1.1.1 answers an echo within a second, three times");
     }
 
     #[test]

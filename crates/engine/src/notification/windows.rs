@@ -1,6 +1,8 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::fmt;
+use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
@@ -94,6 +96,14 @@ pub(crate) struct AddressChanges {
     _registration: CallbackRegistration<AddressCallback>,
 }
 
+impl fmt::Debug for AddressChanges {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AddressChanges")
+            .finish_non_exhaustive()
+    }
+}
+
 impl AddressChanges {
     pub(crate) fn start(
         on_change: impl Fn() + Send + Sync + 'static,
@@ -131,6 +141,14 @@ type ConnectivityCallback = Box<dyn Fn(NL_NETWORK_CONNECTIVITY_HINT) + Send + Sy
 
 pub(crate) struct ConnectivityChanges {
     _registration: CallbackRegistration<ConnectivityCallback>,
+}
+
+impl fmt::Debug for ConnectivityChanges {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ConnectivityChanges")
+            .finish_non_exhaustive()
+    }
 }
 
 impl ConnectivityChanges {
@@ -250,7 +268,7 @@ impl Deadlines {
         loop {
             let now = Instant::now();
             let later = waiting.queries.split_off(&(now, u64::MAX));
-            let due = std::mem::replace(&mut waiting.queries, later);
+            let due = mem::replace(&mut waiting.queries, later);
             if !due.is_empty() {
                 drop(waiting);
                 for query in due.into_values().filter_map(|query| query.upgrade()) {
@@ -339,6 +357,7 @@ unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_Q
 #[cfg(test)]
 mod tests {
     use std::ffi::c_void;
+    use std::mem::ManuallyDrop;
     use std::ptr;
     use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
     use std::sync::{Arc, Mutex};
@@ -367,8 +386,8 @@ mod tests {
     use crate::test_support::PATIENCE;
 
     use super::{
-        AddressCallback, AddressChanges, CallbackRegistration, Deadlines, DnsOutcome, DnsQuery,
-        address_changed, answered, query,
+        AddressCallback, AddressChanges, CallbackRegistration, ConnectivityChanges, Deadlines,
+        DnsOutcome, DnsQuery, address_changed, answered, query,
     };
 
     fn description_of(thread_id: u32) -> Option<String> {
@@ -474,7 +493,7 @@ mod tests {
             address_changed(registration.callback.cast(), ptr::null(), 0);
         }
         assert_eq!(receiver.try_recv(), Ok(()));
-        let _ignored = std::mem::ManuallyDrop::new(registration);
+        let _ignored = ManuallyDrop::new(registration);
     }
 
     #[test]
@@ -585,5 +604,15 @@ mod tests {
         deadlines.forget(&answered);
         assert!(has_ended(deadlines), "the timer thread ends");
         assert_eq!(answered_receiver.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn prints_each_registration_without_what_it_holds() {
+        let addresses =
+            AddressChanges::start(|| {}, |_| {}).expect("Windows accepts the address watch");
+        assert_eq!(format!("{addresses:?}"), "AddressChanges { .. }");
+        let connectivity =
+            ConnectivityChanges::start(|_| {}).expect("Windows accepts the connectivity watch");
+        assert_eq!(format!("{connectivity:?}"), "ConnectivityChanges { .. }");
     }
 }

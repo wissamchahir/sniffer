@@ -23,7 +23,7 @@ use crate::test_support::Scratch;
 use crate::test_support::until;
 use crate::test_support::{FRIEND, TestCapture};
 use crate::text;
-use crate::times::{PeerTimes, Times};
+use crate::times::{Overview, Times};
 
 const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
 
@@ -792,8 +792,8 @@ fn adds_up_each_stay_across_two_sessions_without_the_time_away() {
         (Some(wall(60)), Duration::from_secs(30))
     );
     assert_eq!(
-        PeerTimes::of_history(&found),
-        PeerTimes {
+        Overview::of_history(&found),
+        Overview {
             last_session: Some(Times {
                 rejoins: 0,
                 first_seen: wall(100),

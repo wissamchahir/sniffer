@@ -1,8 +1,8 @@
 use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, ListFailure, Origin};
 use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
-use sniffer_engine::line::LineState;
+use sniffer_engine::line::Quality;
 use sniffer_engine::mirroring::Mirroring;
-use sniffer_engine::npcap::{CaptureAccess, NpcapProblem, NpcapVersion};
+use sniffer_engine::npcap::{CaptureAccess, Defect, Version};
 
 use crate::json::Json;
 use crate::{table, wording};
@@ -83,7 +83,7 @@ fn adapter(snapshot: &Snapshot) -> Result<&CaptureAdapter, MissingAdapter<'_>> {
     }
 }
 
-pub(crate) fn line_json(line: &LineState) -> Json {
+pub(crate) fn line_json(line: &Quality) -> Json {
     Json::Object(vec![
         ("target", Json::address(line.target)),
         ("sent", Json::count(line.sent)),
@@ -98,7 +98,7 @@ pub(crate) fn line_json(line: &LineState) -> Json {
 
 struct NpcapStatus {
     name: &'static str,
-    version: Option<NpcapVersion>,
+    version: Option<Version>,
     access: Option<CaptureAccess>,
 }
 
@@ -120,9 +120,9 @@ pub(crate) fn capture_json(snapshot: &Snapshot, peers: usize) -> Json {
             version: Some(npcap.version),
             access: Some(npcap.access),
         },
-        Some(Err(NpcapProblem::Missing)) => NpcapStatus::named("missing"),
-        Some(Err(NpcapProblem::Broken)) => NpcapStatus::named("broken"),
-        Some(Err(NpcapProblem::Outdated(version))) => NpcapStatus {
+        Some(Err(Defect::Missing)) => NpcapStatus::named("missing"),
+        Some(Err(Defect::Broken)) => NpcapStatus::named("broken"),
+        Some(Err(Defect::Outdated(version))) => NpcapStatus {
             name: "outdated",
             version: Some(version),
             access: None,
@@ -249,11 +249,11 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use sniffer_engine::adapter::{Absence, CaptureAdapter, Choice, Origin};
-    use sniffer_engine::block::AddressBlock;
+    use sniffer_engine::block::Subnet;
     use sniffer_engine::capturing::{CaptureState, PauseReason, Run, RunNumber, Snapshot, Source};
     use sniffer_engine::message::Message;
     use sniffer_engine::mirroring::Mirroring;
-    use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
     use sniffer_engine::peers::PEER_LIMIT;
     use sniffer_engine::processes::ProcessName;
     use sniffer_engine::service::Cause;
@@ -263,11 +263,11 @@ mod tests {
     use super::capture;
 
     const ADMINISTRATORS: Npcap = Npcap {
-        version: NpcapVersion::MINIMUM,
+        version: Version::MINIMUM,
         access: CaptureAccess::Administrators,
     };
 
-    fn stopped(npcap: Option<Result<Npcap, NpcapProblem>>, source: Source) -> Snapshot {
+    fn stopped(npcap: Option<Result<Npcap, Defect>>, source: Source) -> Snapshot {
         Snapshot {
             npcap,
             source,
@@ -297,7 +297,7 @@ mod tests {
     fn says_when_the_peer_table_is_full_and_how_many_packets_it_left_out() {
         let mut snapshot = stopped(
             Some(Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
+                version: Version::MINIMUM,
                 access: CaptureAccess::StandardUser,
             })),
             Source::Unchecked,
@@ -396,10 +396,7 @@ mod tests {
     #[test]
     fn points_to_the_repair_of_a_broken_npcap() {
         assert_eq!(
-            capture(
-                &stopped(Some(Err(NpcapProblem::Broken)), Source::Unchecked),
-                0
-            ),
+            capture(&stopped(Some(Err(Defect::Broken)), Source::Unchecked), 0),
             "Npcap is installed, but Sniffer can't load it. Repair it with FixInstall.bat in Npcap's folder, or reinstall it from https://npcap.com/#download.\n"
         );
     }
@@ -431,7 +428,7 @@ mod tests {
         let adapter = CaptureAdapter {
             name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
             description: String::new(),
-            network: AddressBlock::new(address, 8).expect("a /8 block"),
+            network: Subnet::new(address, 8).expect("a /8 block"),
             origin: Origin::Chosen,
         };
         let snapshot = stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter));
@@ -446,7 +443,7 @@ mod tests {
         let adapter = CaptureAdapter {
             name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
             description: String::new(),
-            network: AddressBlock::new(address, 8).expect("a /8 block"),
+            network: Subnet::new(address, 8).expect("a /8 block"),
             origin: Origin::Chosen,
         };
         let mut snapshot = stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter));
@@ -467,7 +464,7 @@ mod tests {
                 adapter: CaptureAdapter {
                     name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
                     description: String::new(),
-                    network: AddressBlock::new(address, 8).expect("a /8 block"),
+                    network: Subnet::new(address, 8).expect("a /8 block"),
                     origin: Origin::Chosen,
                 },
             },
@@ -483,7 +480,7 @@ mod tests {
             adapter: CaptureAdapter {
                 name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
                 description: "Wi-Fi".to_owned(),
-                network: AddressBlock::new(address, 24).expect("a /24 block"),
+                network: Subnet::new(address, 24).expect("a /24 block"),
                 origin,
             },
         }

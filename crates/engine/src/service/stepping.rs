@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::{Letter, Service};
 use crate::lock::Recovered as _;
+use crate::test_support;
 use crate::test_support::PATIENCE;
 
 thread_local! {
@@ -17,10 +18,10 @@ pub(crate) struct Stepping {
     services: Mutex<Vec<Box<dyn Follower>>>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Presence(Mutex<Whereabouts>);
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Whereabouts {
     is_outside: bool,
     has_left: bool,
@@ -152,7 +153,7 @@ impl<S: Service> Follower for Followed<S> {
         };
         let is_running = self.letters.send(Letter::Idle(answered)).is_ok() && {
             let heard = answer.recv_timeout(PATIENCE);
-            crate::test_support::gives_up_when(
+            test_support::gives_up_when(
                 heard == Err(RecvTimeoutError::Timeout),
                 "a service on a stepped clock stayed busy past the tests' patience",
             );

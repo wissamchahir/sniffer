@@ -10,8 +10,8 @@ use super::{
     Opening, PATIENCE, Page, ServedPages, TestCapture, adapter, fixtures, standard, wi_fi,
 };
 use crate::adapter::{CaptureAdapter, Origin};
-use crate::block::AddressBlock;
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Unopened};
+use crate::block::Subnet;
+use crate::capture::{Conclusion, Fault, NpcapError, Observation, Unopened};
 use crate::capturing::CaptureSystem as _;
 use crate::datagram::Datagram;
 use crate::http::{
@@ -35,16 +35,16 @@ fn capture() -> CaptureAdapter {
     CaptureAdapter {
         name: adapter.name,
         description: adapter.description,
-        network: AddressBlock::new(super::THIS_COMPUTER, 24).expect("a block"),
+        network: Subnet::new(super::THIS_COMPUTER, 24).expect("a block"),
         origin: Origin::ThisComputer,
     }
 }
 
-fn datagram(remote: Ipv4Addr) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram::sample(remote.into()))
+fn datagram(remote: Ipv4Addr) -> Observation {
+    Observation::Datagram(Datagram::sample(remote.into()))
 }
 
-fn opened(computer: &TestCapture) -> (Receiver<CaptureEvent>, Sink<CaptureEvent>) {
+fn opened(computer: &TestCapture) -> (Receiver<Observation>, Sink<Observation>) {
     let (events, heard) = mpsc::channel();
     let sink = Sink::new(move |event| events.send(event).is_ok());
     assert_eq!(
@@ -120,12 +120,12 @@ fn ends_every_capture_with_exactly_one_ended() {
     let computer = TestCapture::opened();
     let (heard, _sink) = opened(&computer);
     assert_eq!(computer.open_count(), 1);
-    assert!(computer.has_ended(0, CaptureEnd::Stopped));
+    assert!(computer.has_ended(0, Conclusion::Stopped));
     assert_eq!(
         heard.try_recv(),
-        Ok(CaptureEvent::Ended(CaptureEnd::Stopped))
+        Ok(Observation::Ended(Conclusion::Stopped))
     );
-    assert!(!computer.has_ended(0, CaptureEnd::Stopped));
+    assert!(!computer.has_ended(0, Conclusion::Stopped));
     assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
 }
 
@@ -149,7 +149,7 @@ fn ends_a_capture_when_the_service_drops_it() {
     drop(computer);
     assert_eq!(
         heard.try_recv(),
-        Ok(CaptureEvent::Ended(CaptureEnd::Stopped))
+        Ok(Observation::Ended(Conclusion::Stopped))
     );
 }
 
@@ -157,16 +157,16 @@ fn ends_a_capture_when_the_service_drops_it() {
 fn reports_a_refused_adapter_through_ended_failed() {
     let computer = TestCapture::with(
         vec![wi_fi()],
-        Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+        Opening::Fails(Fault::Npcap(NpcapError::Said(Message::new(
             "the adapter is gone",
         )))),
     );
     let (heard, _sink) = opened(&computer);
     assert_eq!(
         heard.try_recv(),
-        Ok(CaptureEvent::Ended(CaptureEnd::Failed(
-            CaptureFailure::Npcap(NpcapError::Said(Message::new("the adapter is gone")))
-        )))
+        Ok(Observation::Ended(Conclusion::Failed(Fault::Npcap(
+            NpcapError::Said(Message::new("the adapter is gone"))
+        ))))
     );
 }
 

@@ -34,7 +34,8 @@ fn details(
     };
     let address: IpAddr = address
         .parse()
-        .map_err(|_| CommandFailure::Usage(wording::not_public(address)))?;
+        .ok()
+        .ok_or_else(|| CommandFailure::Usage(wording::not_public(address)))?;
     with_engine(host, |sniffer| {
         look_up(sniffer, address, output, format, host)
     })

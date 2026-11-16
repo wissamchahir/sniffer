@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use crate::VariantArray as _;
 use crate::capturing::RunNumber;
 use crate::datagram::{Datagram, Direction, Fragmentation, Header, Ports, Syn};
 use crate::location::Location;
@@ -185,6 +186,24 @@ impl Series {
             gaps: Spread::of(gaps),
         }
     }
+
+    fn is_player(&self, least_each_way: u64) -> bool {
+        self.owner == Owner::Unlisted
+            && Direction::VARIANTS.iter().all(|direction| {
+                u64::try_from(
+                    self.packets
+                        .iter()
+                        .filter(|packet| packet.direction == *direction)
+                        .count(),
+                )
+                .unwrap_or(u64::MAX)
+                    >= least_each_way
+            })
+    }
+
+    fn is_company(&self) -> bool {
+        self.owner != Owner::Unlisted
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -225,22 +244,6 @@ pub struct Facts {
     pub can_hold_syns: bool,
     pub packets: u64,
     pub series: Vec<Series>,
-}
-
-impl Facts {
-    #[must_use]
-    pub fn kernel_statistics(&self) -> Vec<RunStatistics> {
-        self.statistics
-            .iter()
-            .enumerate()
-            .filter(|(index, statistics)| {
-                self.statistics
-                    .get(index + 1)
-                    .is_none_or(|next| next.run != statistics.run)
-            })
-            .map(|(_, statistics)| *statistics)
-            .collect()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

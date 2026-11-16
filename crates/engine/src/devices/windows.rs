@@ -99,7 +99,8 @@ fn adapter_list() -> Result<Vec<u64>, Message> {
         return Err(Message::of_system_error(first));
     }
     let length = usize::try_from(size)
-        .map_err(|_| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
+        .ok()
+        .ok_or_else(|| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
     let mut buffer = vec![0_u64; length.div_ceil(size_of::<u64>())];
     let mut written = size;
     let status = unsafe {

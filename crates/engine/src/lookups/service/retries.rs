@@ -12,6 +12,7 @@ struct BootstrapRetry {
     not_before: Option<Instant>,
 }
 
+#[derive(Debug)]
 pub(super) struct MissingBootstraps(HashMap<Family, BootstrapRetry>);
 
 impl Default for MissingBootstraps {

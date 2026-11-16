@@ -1,15 +1,16 @@
 use std::collections::{BTreeSet, VecDeque};
+use std::fmt::{Debug, Formatter};
 use std::io::{self, Cursor, Read};
 use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::str;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, process};
+use std::{fmt, str};
 
 #[cfg(test)]
 use proptest::test_runner::{Config, RngSeed};
@@ -18,10 +19,10 @@ use proptest::test_runner::{Config, RngSeed};
 use self::fixtures::{CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS};
 use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
 use crate::analysis::NetworkOwners;
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 #[cfg(test)]
 use crate::cache::Shelf;
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
+use crate::capture::{Conclusion, Fault, Observation, Unopened};
 use crate::capturing::{CaptureSystem, Feed, Subscription};
 use crate::datagram::{Datagram, FrameReading, LinkLayer};
 use crate::devices::{
@@ -36,17 +37,17 @@ use crate::json::{self, Json};
 use crate::line::{Pinger, Reply};
 #[cfg(test)]
 use crate::lists::catalogue::{CATALOGUE, CatalogueEntry};
-use crate::lists::{KnownDigests, ListsSystem};
+use crate::lists::{Hasher, KnownDigests};
 use crate::local_time::{NoZoneClock, ZoneClock};
 use crate::location::Locations;
 use crate::lock::Recovered as _;
-use crate::lookups::{LookupSystem, ScriptedLookups};
+use crate::lookups::{LookupSystem, ScriptedSystem};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 #[cfg(test)]
 use crate::network::ScriptedNetwork;
-use crate::network::{Network, UnpluggedNetwork};
-use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
+use crate::network::{Network, Unplugged};
+use crate::npcap::{CaptureAccess, Defect, Npcap, NpcapInstall, Version};
 use crate::processes::Reading;
 use crate::service::Doorbell;
 use crate::service::{Cause, Clock, Moment, Sink, StartError, Stepping};
@@ -84,6 +85,14 @@ pub struct ManualClock {
     elapsed: Arc<Mutex<Duration>>,
     reads: Arc<AtomicU64>,
     stepping: Option<Arc<Stepping>>,
+}
+
+impl Debug for ManualClock {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ManualClock")
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for ManualClock {
@@ -162,9 +171,10 @@ impl ManualClock {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Scratch(Arc<ScratchFolder>);
 
+#[derive(Debug)]
 struct ScratchFolder(PathBuf);
 
 #[expect(
@@ -223,6 +233,7 @@ pub fn reply_after(target: IpAddr, delay: Option<Duration>) -> Reply {
     })
 }
 
+#[derive(Debug, Clone, Copy)]
 pub struct SteadyPinger;
 
 impl Pinger for SteadyPinger {
@@ -231,7 +242,7 @@ impl Pinger for SteadyPinger {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScriptedNeighbours {
     readings: Arc<Mutex<VecDeque<NeighbourReading>>>,
     reads: Arc<AtomicU32>,
@@ -288,6 +299,7 @@ impl Neighbours for ScriptedNeighbours {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
 pub struct UnpluggedPinger;
 
 impl Pinger for UnpluggedPinger {
@@ -303,13 +315,13 @@ pub struct Asked {
     pub hop_limit: Option<u8>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Script {
     replies: VecDeque<Reply>,
     asked: Vec<Asked>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScriptedPinger {
     script: Arc<Mutex<Script>>,
 }
@@ -343,12 +355,13 @@ impl Pinger for ScriptedPinger {
     }
 }
 
+#[derive(Debug)]
 pub struct TestEngine {
     capture: Box<dyn CaptureSystem>,
     folders: Result<Folders, FolderError>,
     network: Arc<dyn Network>,
     lookups: Box<dyn LookupSystem>,
-    lists: Arc<dyn ListsSystem>,
+    lists: Arc<dyn Hasher>,
     line: Box<dyn Pinger>,
     neighbours: Box<dyn Neighbours>,
     zones: Box<dyn ZoneClock>,
@@ -364,8 +377,8 @@ impl Default for TestEngine {
             folders: Err(FolderError::Windows(Message::new(
                 "this test keeps no folders",
             ))),
-            network: Arc::new(UnpluggedNetwork),
-            lookups: Box::new(ScriptedLookups::default()),
+            network: Arc::new(Unplugged),
+            lookups: Box::new(ScriptedSystem::default()),
             lists: Arc::new(KnownDigests::default()),
             line: Box::new(SteadyPinger),
             neighbours: Box::new(NoNeighbours),
@@ -415,7 +428,7 @@ impl TestEngine {
     }
 
     #[must_use]
-    pub fn hashing(mut self, lists: impl ListsSystem + 'static) -> Self {
+    pub fn hashing(mut self, lists: impl Hasher + 'static) -> Self {
         self.lists = Arc::new(lists);
         self
     }
@@ -477,6 +490,7 @@ pub fn has_started(sniffer: &Sniffer) -> bool {
     sniffer.ready(&[Need::Started(None)], None, &|| false) == Readiness::Ready
 }
 
+#[derive(Debug)]
 pub struct HeldStorage {
     pub started: Receiver<()>,
     pub finished: Receiver<()>,
@@ -505,6 +519,7 @@ pub fn hold_storage_until_asked_to_stop(sniffer: &Sniffer) -> HeldStorage {
     }
 }
 
+#[derive(Debug)]
 pub struct HeldCapture {
     pub entered: Receiver<()>,
     pub release: Sender<()>,
@@ -577,7 +592,7 @@ pub(crate) fn measurement(title: &str) -> Option<u64> {
 
 #[must_use]
 pub fn recorded_computer() -> Option<Vec<Datagram>> {
-    let network = AddressBlock::try_from("192.168.1.0/24").ok()?;
+    let network = Subnet::try_from("192.168.1.0/24").ok()?;
     let special = Registry::built_in();
     let mut datagrams = Vec::new();
     for row in include_str!("../tests/recordings/this-pc.txt").lines() {
@@ -613,42 +628,7 @@ pub const HOTSPOT_ID: &str = "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}";
 pub const WI_FI_DESCRIPTION: &str = "Intel(R) Wi-Fi 6 AX201 160MHz";
 pub const NOW: u64 = 1_794_052_800;
 
-pub mod fixtures {
-    #[must_use]
-    pub fn looping(database: &[u8]) -> Vec<u8> {
-        let tree_bytes = maxminddb::Reader::from_source(database).map_or(0, |reader| {
-            let metadata = reader.metadata();
-            usize::try_from(metadata.node_count)
-                .unwrap_or(0)
-                .saturating_mul(usize::from(metadata.record_size))
-                / 4
-        });
-        database
-            .iter()
-            .enumerate()
-            .map(|(place, byte)| if place < tree_bytes { 0 } else { *byte })
-            .collect()
-    }
-
-    pub const CLOUDFLARE: &[u8] = br#"{"result":{"ipv4_cidrs":["173.245.48.0/20","103.21.244.0/22","103.22.200.0/22","103.31.4.0/22"],"ipv6_cidrs":[],"etag":"38f79d050aa027e3be3865e495dcc9bc"},"success":true,"errors":[],"messages":[]}"#;
-    pub const CLOUDFLARE_ONE_NETWORK: &[u8] =
-        br#"{"result":{"ipv4_cidrs":["173.245.48.0/20"],"ipv6_cidrs":[]},"success":true}"#;
-    pub const CLOUDFLARE_NONE: &[u8] =
-        br#"{"result":{"ipv4_cidrs":[],"ipv6_cidrs":[]},"success":true}"#;
-    pub const COUNTRIES: &[u8] = include_bytes!("location/test-countries.mmdb");
-    pub const COUNTRIES_V6: &[u8] = include_bytes!("location/test-countries-v6.mmdb");
-    pub const NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");
-    pub const NETWORKS_V6: &[u8] = include_bytes!("location/test-networks-v6.mmdb");
-    pub const NETWORKS_V6_GAME: &[u8] = include_bytes!("location/test-networks-v6-game.mmdb");
-    pub const NETWORKS_V6_SHARED_GAME: &[u8] =
-        include_bytes!("location/test-networks-v6-shared.mmdb");
-    pub const CITIES: &[u8] = include_bytes!("lists/test-cities.mmdb");
-    pub const CITIES_V6: &[u8] = include_bytes!("lists/test-cities-v6.mmdb");
-    pub const CITIES_CITY_ONLY: &[u8] = include_bytes!("lists/test-cities-city-only.mmdb");
-    pub const CITIES_NAMELESS: &[u8] = include_bytes!("lists/test-cities-nameless.mmdb");
-    pub const CITIES_ATLAS: &[u8] = include_bytes!("lists/test-cities-atlas.mmdb");
-    pub const CITIES_ZONES: &[u8] = include_bytes!("lists/test-cities-zones.mmdb");
-}
+pub mod fixtures;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Matched {
@@ -656,13 +636,13 @@ enum Matched {
     Part,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Answer {
     Page(Page),
     Panic,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Shape {
     Whole,
     Trickling,
@@ -672,7 +652,7 @@ enum Shape {
     Broken,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Page {
     status: u16,
     headers: Headers,
@@ -783,20 +763,21 @@ impl Page {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct ServedPage {
     text: String,
     matched: Matched,
     answer: Answer,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 enum Missing {
     #[default]
     NotFound,
     Failing(String),
 }
 
+#[derive(Debug)]
 struct AskedPage {
     address: String,
     headers: Vec<Header>,
@@ -805,7 +786,7 @@ struct AskedPage {
 
 type RequestObserver = Arc<dyn Fn(&str, &[Header]) + Send + Sync>;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Served {
     pages: Vec<ServedPage>,
     missing: Missing,
@@ -818,6 +799,14 @@ pub struct ServedPages {
     shared: Arc<Mutex<Served>>,
     observer: Option<RequestObserver>,
     clock: Clock,
+}
+
+impl Debug for ServedPages {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServedPages")
+            .finish_non_exhaustive()
+    }
 }
 
 impl ServedPages {
@@ -1041,12 +1030,12 @@ impl Read for Broken {
 #[must_use]
 pub const fn standard() -> Npcap {
     Npcap {
-        version: NpcapVersion::MINIMUM,
+        version: Version::MINIMUM,
         access: CaptureAccess::StandardUser,
     }
 }
 
-pub fn outdated_npcap(major: u16, minor: u16) -> Result<Npcap, NpcapProblem> {
+pub fn outdated_npcap(major: u16, minor: u16) -> Result<Npcap, Defect> {
     NpcapInstall {
         is_service_registered: true,
         is_admin_only: false,
@@ -1068,7 +1057,7 @@ pub fn approved(target: Target) -> Vec<Approved> {
 
 #[must_use]
 pub fn adapter(name: &str, description: &str, address: Ipv4Addr) -> Adapter {
-    let network = AddressBlock::new(address, PREFIX_LENGTH).unwrap_or(AddressBlock::MULTICAST);
+    let network = Subnet::new(address, PREFIX_LENGTH).unwrap_or(Subnet::MULTICAST);
     Adapter {
         name: name.to_owned(),
         description: description.to_owned(),
@@ -1094,17 +1083,17 @@ pub fn hotspot() -> Adapter {
     )
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub enum Opening {
     #[default]
     Holds,
-    Delivers(Vec<CaptureEvent>),
+    Delivers(Vec<Observation>),
     Replays {
-        first: Vec<CaptureEvent>,
-        later: Vec<CaptureEvent>,
+        first: Vec<Observation>,
+        later: Vec<Observation>,
     },
-    DeliversWhen(Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
-    Fails(CaptureFailure),
+    DeliversWhen(Arc<Mutex<Receiver<()>>>, Vec<Observation>),
+    Fails(Fault),
     Lists(Vec<Adapter>),
     Panics,
 }
@@ -1112,10 +1101,10 @@ pub enum Opening {
 pub struct Shared {
     pub adapters: Mutex<Result<Vec<Adapter>, ListFailure>>,
     pub watch: Mutex<Option<Sink<()>>>,
-    pub captures: Mutex<Vec<Sink<CaptureEvent>>>,
-    endings: Endings,
+    pub captures: Mutex<Vec<Sink<Observation>>>,
+    pub endings: Endings,
     pub refusal: Mutex<Option<Unopened>>,
-    pub detection: Mutex<Option<Result<Npcap, NpcapProblem>>>,
+    pub detection: Mutex<Option<Result<Npcap, Defect>>>,
     pub failures: Mutex<Vec<Sink<Cause>>>,
     pub opened: Mutex<Vec<CaptureAdapter>>,
     pub opened_mirroring: Mutex<Vec<Mirroring>>,
@@ -1123,6 +1112,12 @@ pub struct Shared {
     pub registrations: AtomicU32,
     pub processes: Mutex<Result<Reading, Message>>,
     pub process_reads: AtomicU32,
+}
+
+impl Debug for Shared {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Shared").finish_non_exhaustive()
+    }
 }
 
 impl Default for Shared {
@@ -1145,15 +1140,15 @@ impl Default for Shared {
     }
 }
 
-#[derive(Default)]
-struct Endings(Mutex<Vec<Option<Sink<CaptureEvent>>>>);
+#[derive(Debug, Default)]
+pub struct Endings(Mutex<Vec<Option<Sink<Observation>>>>);
 
 impl Endings {
-    fn push(&self, unended: Option<Sink<CaptureEvent>>) {
+    fn push(&self, unended: Option<Sink<Observation>>) {
         self.0.lock().recovered().push(unended);
     }
 
-    fn take(&self, index: usize) -> Option<Sink<CaptureEvent>> {
+    fn take(&self, index: usize) -> Option<Sink<Observation>> {
         self.0
             .lock()
             .recovered()
@@ -1166,14 +1161,14 @@ impl Drop for Endings {
     fn drop(&mut self) {
         let unended = self.0.get_mut().recovered();
         for events in unended.drain(..).flatten() {
-            events.has_delivered(CaptureEvent::Ended(CaptureEnd::Stopped));
+            events.has_delivered(Observation::Ended(Conclusion::Stopped));
         }
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct TestCapture {
-    pub npcap: Option<Result<Npcap, NpcapProblem>>,
+    pub npcap: Option<Result<Npcap, Defect>>,
     pub internet_address: Option<IpAddr>,
     pub is_watching: bool,
     pub opening: Opening,
@@ -1228,7 +1223,7 @@ impl TestCapture {
     }
 
     #[must_use]
-    pub fn refusing(mut self, problem: NpcapProblem) -> Self {
+    pub fn refusing(mut self, problem: Defect) -> Self {
         self.npcap = Some(Err(problem));
         self
     }
@@ -1242,7 +1237,7 @@ impl TestCapture {
     pub fn delivering(datagrams: Vec<Datagram>) -> Self {
         Self::with(
             vec![wi_fi()],
-            Opening::Delivers(datagrams.into_iter().map(CaptureEvent::Datagram).collect()),
+            Opening::Delivers(datagrams.into_iter().map(Observation::Datagram).collect()),
         )
     }
 
@@ -1272,7 +1267,7 @@ impl TestCapture {
         *self.shared.adapters.lock().recovered() = Ok(adapters);
     }
 
-    pub fn change_detection(&self, detection: Result<Npcap, NpcapProblem>) {
+    pub fn change_detection(&self, detection: Result<Npcap, Defect>) {
         *self.shared.detection.lock().recovered() = Some(detection);
     }
 
@@ -1318,7 +1313,7 @@ impl TestCapture {
     }
 
     #[must_use]
-    pub fn has_delivered_to_latest(&self, event: CaptureEvent) -> bool {
+    pub fn has_delivered_to_latest(&self, event: Observation) -> bool {
         self.shared
             .captures
             .lock()
@@ -1328,7 +1323,7 @@ impl TestCapture {
     }
 
     #[must_use]
-    pub fn has_delivered(&self, index: usize, event: CaptureEvent) -> bool {
+    pub fn has_delivered(&self, index: usize, event: Observation) -> bool {
         self.shared
             .captures
             .lock()
@@ -1338,11 +1333,11 @@ impl TestCapture {
     }
 
     #[must_use]
-    pub fn has_ended(&self, index: usize, end: CaptureEnd) -> bool {
+    pub fn has_ended(&self, index: usize, end: Conclusion) -> bool {
         self.shared
             .endings
             .take(index)
-            .is_some_and(|events| events.has_delivered(CaptureEvent::Ended(end)))
+            .is_some_and(|events| events.has_delivered(Observation::Ended(end)))
     }
 
     #[must_use]
@@ -1369,7 +1364,7 @@ impl CaptureSystem for TestCapture {
         self.shared.processes.lock().recovered().clone()
     }
 
-    fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+    fn detect_npcap(&self) -> Result<Npcap, Defect> {
         self.touched.store(true, Ordering::Release);
         if let Some(gate) = &self.gate {
             waiting_outside(|| gate.lock().recovered().recv()).unwrap_or_default();
@@ -1379,7 +1374,7 @@ impl CaptureSystem for TestCapture {
             "this PC's Npcap check fails",
         );
         let changed = *self.shared.detection.lock().recovered();
-        changed.or(self.npcap).unwrap_or(Err(NpcapProblem::Missing))
+        changed.or(self.npcap).unwrap_or(Err(Defect::Missing))
     }
 
     fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
@@ -1425,7 +1420,7 @@ impl CaptureSystem for TestCapture {
         &self,
         adapter: &CaptureAdapter,
         mirroring: Mirroring,
-        events: Sink<CaptureEvent>,
+        events: Sink<Observation>,
         _special: Arc<Registry>,
     ) -> Result<(), Unopened> {
         if let Some(reporter) = &self.opening_reporter {
@@ -1474,7 +1469,7 @@ impl CaptureSystem for TestCapture {
                 false
             }
             Opening::Fails(failure) => {
-                events.has_delivered(CaptureEvent::Ended(CaptureEnd::Failed(failure)));
+                events.has_delivered(Observation::Ended(Conclusion::Failed(failure)));
                 true
             }
             Opening::Lists(adapters) => {
@@ -1487,7 +1482,7 @@ impl CaptureSystem for TestCapture {
     }
 }
 
-fn deliver(events: &Sink<CaptureEvent>, delivered: Vec<CaptureEvent>) {
+fn deliver(events: &Sink<Observation>, delivered: Vec<Observation>) {
     for event in delivered {
         events.has_delivered(event);
     }

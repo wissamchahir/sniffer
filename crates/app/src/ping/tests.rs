@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
-use sniffer_engine::capture::CaptureEvent;
+use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::{Datagram, Direction};
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::line::{Reply, Unreachable};
@@ -11,8 +11,10 @@ use sniffer_engine::test_support::{Asked, Scratch, ScriptedPinger};
 
 use super::ping;
 use crate::command::CommandFailure;
+use crate::command::tests::reference;
+use crate::recording;
 use crate::test_support::{
-    ClosesAt, Outcome, kept, run_creating, run_creating_with, run_without_engine, wi_fi,
+    self, ClosesAt, Outcome, kept, run_creating, run_creating_with, run_without_engine, wi_fi,
 };
 
 const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
@@ -41,7 +43,7 @@ fn asked(timeout: Duration, times: usize) -> Vec<Asked> {
 }
 
 fn pinged(arguments: &[&str], pinger: &ScriptedPinger) -> Outcome {
-    pinged_until(arguments, pinger, crate::test_support::is_never_interrupted)
+    pinged_until(arguments, pinger, test_support::is_never_interrupted)
 }
 
 fn pinged_until(
@@ -53,13 +55,9 @@ fn pinged_until(
     let arguments: Vec<&str> = ["ping"].iter().chain(arguments).copied().collect();
     run_creating_with(
         &arguments,
-        move || {
-            crate::test_support::stepped()
-                .pinging(pinger.clone())
-                .parts()
-        },
+        move || test_support::stepped().pinging(pinger.clone()).parts(),
         "",
-        crate::recording::create,
+        recording::create,
         is_interrupted,
     )
 }
@@ -140,7 +138,7 @@ fn prints_one_json_object_per_line_as_it_goes() {
         outcome.output,
         "{\"kind\":\"start\",\"target\":\"203.0.113.7\",\"count\":4,\"timeout_seconds\":4,\"is_peer\":false,\"label\":null}\n{\"kind\":\"reply\",\"reply\":\"answered\",\"from\":\"203.0.113.7\",\"delay_seconds\":0.011,\"unreachable\":null,\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"timed_out\",\"from\":null,\"delay_seconds\":null,\"unreachable\":null,\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"answered\",\"from\":\"203.0.113.7\",\"delay_seconds\":0.013,\"unreachable\":null,\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"answered\",\"from\":\"203.0.113.7\",\"delay_seconds\":0,\"unreachable\":null,\"code\":null}\n{\"kind\":\"tally\",\"sent\":4,\"answered\":3,\"lost\":1,\"smallest_seconds\":0,\"average_seconds\":0.008,\"largest_seconds\":0.013,\"is_interrupted\":false}\n"
     );
-    crate::command::tests::reference::assert_documented("ping", &outcome.output);
+    reference::assert_documented("ping", &outcome.output);
     let unreachable_pinger = ScriptedPinger::replying([
         Reply::Unreachable {
             from: ROUTER,
@@ -162,7 +160,7 @@ fn prints_one_json_object_per_line_as_it_goes() {
         refused.errors,
         "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
     );
-    crate::command::tests::reference::assert_documented("ping", &refused.output);
+    reference::assert_documented("ping", &refused.output);
 }
 
 #[test]
@@ -308,7 +306,7 @@ fn refuses_an_address_that_is_not_one_host_and_sends_nothing() {
 }
 
 fn seeded(root: &Scratch, label: Option<&str>) {
-    let sent = CaptureEvent::Datagram(Datagram {
+    let sent = Observation::Datagram(Datagram {
         direction: Direction::Sent,
         time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
         ..Datagram::sample(TARGET)
@@ -317,7 +315,7 @@ fn seeded(root: &Scratch, label: Option<&str>) {
         &["watch", "--for", "1"],
         kept(root.clone(), vec![wi_fi()], vec![sent]),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
     if let Some(text) = label {
@@ -325,19 +323,14 @@ fn seeded(root: &Scratch, label: Option<&str>) {
             &["label", "--peer", "203.0.113.7", "--text", text],
             kept(root.clone(), vec![wi_fi()], Vec::new()),
             "",
-            crate::recording::create,
+            recording::create,
         );
         assert_eq!(labelled.code, 0, "{}{}", labelled.output, labelled.errors);
     }
 }
 
 fn pinged_peer(root: &Scratch, arguments: &[&str], pinger: &ScriptedPinger) -> Outcome {
-    pinged_peer_until(
-        root,
-        arguments,
-        pinger,
-        crate::test_support::is_never_interrupted,
-    )
+    pinged_peer_until(root, arguments, pinger, test_support::is_never_interrupted)
 }
 
 fn pinged_peer_until(
@@ -352,13 +345,13 @@ fn pinged_peer_until(
     run_creating_with(
         &arguments,
         move || {
-            crate::test_support::stepped()
+            test_support::stepped()
                 .keeping(&root)
                 .pinging(pinger.clone())
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
         is_interrupted,
     )
 }
@@ -463,7 +456,7 @@ fn stops_with_the_storage_problem_when_the_history_cannot_be_read() {
     let outcome = run_creating(
         &["ping", "--peer", "203.0.113.7"],
         move || {
-            crate::test_support::stepped()
+            test_support::stepped()
                 .with_folders(Err(FolderError::Windows(Message::new(
                     "Element not found.",
                 ))))
@@ -471,7 +464,7 @@ fn stops_with_the_storage_problem_when_the_history_cannot_be_read() {
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 1);
     assert_eq!(outcome.output, "");
@@ -516,12 +509,8 @@ fn refuses_a_peer_option_it_can_not_read_before_any_engine_starts() {
 fn stops_with_a_failure_when_its_output_closes_at_any_line() {
     for at in ["Pinging", "Reply from", "Sent"] {
         let pinger = ScriptedPinger::replying([answered(5)]);
-        let parts = || {
-            crate::test_support::stepped()
-                .pinging(pinger.clone())
-                .parts()
-        };
-        let host = crate::test_support::host().assembling(&parts);
+        let parts = || test_support::stepped().pinging(pinger.clone()).parts();
+        let host = test_support::host().assembling(&parts);
         let mut output = ClosesAt::new(at);
         let arguments = vec![
             "203.0.113.7".to_owned(),

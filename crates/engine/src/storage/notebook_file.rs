@@ -12,7 +12,7 @@ use super::reply::Problem;
 
 pub const FORMAT: &str = "sniffer-notebook";
 pub const VERSION: u32 = 1;
-pub const LONGEST_FILE: usize = 67_108_864;
+pub const LONGEST_FILE: usize = 0x0400_0000;
 pub const MOST_ADDRESSES: usize = PEER_LIMIT;
 
 const FORMAT_KEY: &str = "format";
@@ -301,7 +301,8 @@ fn members(root: &Json, section: Section) -> Result<&[(String, Json)], ImportFai
 fn address_of(address: &str) -> Result<IpAddr, ImportFailure> {
     address
         .parse()
-        .map_err(|_| entry(address, EntryProblem::NotAnAddress))
+        .ok()
+        .ok_or_else(|| entry(address, EntryProblem::NotAnAddress))
 }
 
 fn entry(address: &str, problem: EntryProblem) -> ImportFailure {
@@ -342,7 +343,9 @@ impl AddressList {
             },
             ReadProblem::Unreadable(error) => AddressListFailure::Unreadable(error),
         })?;
-        let text = String::from_utf8(bytes).map_err(|_| AddressListFailure::NotText)?;
+        let text = String::from_utf8(bytes)
+            .ok()
+            .ok_or(AddressListFailure::NotText)?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut addresses = Vec::new();
         let mut refused_lines = Vec::new();

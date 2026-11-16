@@ -359,11 +359,15 @@ pub(crate) mod tests {
             ("quote", text("\"quoted\"")),
             ("backslash", text("a\\b")),
             ("controls", text("tab\tnewline\nreturn\r")),
-            ("unicode", text("café")),
+            ("unicode", text("caf\u{e9}")),
         ]);
         assert_eq!(
             printed(&tree),
-            r#"{"quote":"\"quoted\"","backslash":"a\\b","controls":"tab\u0009newline\u000areturn\u000d","unicode":"café"}"#
+            concat!(
+                r#"{"quote":"\"quoted\"","backslash":"a\\b","controls":"tab\u0009newline\u000areturn\u000d","unicode":"caf"#,
+                "\u{e9}",
+                r#""}"#
+            )
         );
     }
 

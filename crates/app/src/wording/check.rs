@@ -1,14 +1,14 @@
 use std::time::Duration;
 
 use sniffer_engine::adapter::{CaptureAdapter, ListFailure, Origin, Sharing};
-use sniffer_engine::capture::CaptureFailure;
+use sniffer_engine::capture::Fault;
 use sniffer_engine::capturing::Snapshot;
 use sniffer_engine::check::{
     Check, DeviceFilter, Finding, HidingRule, NoConsole, Players, Servers, UnreadTraffic,
     WrongAdapter,
 };
 use sniffer_engine::devices::Neighbour;
-use sniffer_engine::npcap::{NpcapProblem, NpcapVersion};
+use sniffer_engine::npcap::{Defect, Version};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::capture::{
@@ -129,9 +129,9 @@ pub(crate) fn check_problem(finding: &Finding) -> Problem {
     }
 }
 
-fn npcap(problem: NpcapProblem) -> Problem {
+fn npcap(problem: Defect) -> Problem {
     match problem {
-        NpcapProblem::Missing => Problem {
+        Defect::Missing => Problem {
             title: "Npcap is missing".to_owned(),
             why: "Sniffer captures through Npcap, and Windows has none.".to_owned(),
             remedy: format!(
@@ -139,12 +139,12 @@ fn npcap(problem: NpcapProblem) -> Problem {
                  Npcap's license doesn't let Sniffer install it for you."
             ),
         },
-        NpcapProblem::Outdated(version) => Problem {
+        Defect::Outdated(version) => Problem {
             title: format!("Npcap {version} is too old"),
-            why: format!("Sniffer needs Npcap {} or newer.", NpcapVersion::MINIMUM),
+            why: format!("Sniffer needs Npcap {} or newer.", Version::MINIMUM),
             remedy: format!("install the newest Npcap from {DOWNLOAD} over this one."),
         },
-        NpcapProblem::Broken => Problem {
+        Defect::Broken => Problem {
             title: "Npcap is installed, but Sniffer can't load it".to_owned(),
             why: "Its driver service or its library is missing or broken.".to_owned(),
             remedy: format!(
@@ -257,17 +257,17 @@ fn adapter_went_away(adapter: &CaptureAdapter) -> Problem {
     }
 }
 
-fn capture_failed(failure: &CaptureFailure) -> Problem {
+fn capture_failed(failure: &Fault) -> Problem {
     let remedy = match failure {
-        CaptureFailure::UnreadableLink(_) => {
+        Fault::UnreadableLink(_) => {
             "pick another adapter: run sniffer adapters, then sniffer choose --adapter ID."
         }
-        CaptureFailure::Npcap(_)
-        | CaptureFailure::Unopened(_)
-        | CaptureFailure::Panicked(_)
-        | CaptureFailure::PanickedUnsaid
-        | CaptureFailure::Vanished
-        | CaptureFailure::EndedOnItsOwn => {
+        Fault::Npcap(_)
+        | Fault::Unopened(_)
+        | Fault::Panicked(_)
+        | Fault::PanickedUnsaid
+        | Fault::Vanished
+        | Fault::EndedOnItsOwn => {
             "run sniffer check again, or pick another adapter with sniffer adapters \
              and sniffer choose --adapter ID."
         }
@@ -488,8 +488,8 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::adapter::{CaptureAdapter, Origin, Sharing};
-    use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::capture::CaptureFailure;
+    use sniffer_engine::block::Subnet;
+    use sniffer_engine::capture::Fault;
     use sniffer_engine::capturing::Capturing;
     use sniffer_engine::check::{
         Check, DeviceFilter, Finding, HidingRule, NoConsole, Players, Servers, UnreadTraffic,
@@ -513,7 +513,7 @@ mod tests {
         CaptureAdapter {
             name: "\\Device\\NPF_{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}".to_owned(),
             description: description.to_owned(),
-            network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+            network: Subnet::try_from("192.168.137.0/24").expect("a block"),
             origin,
         }
     }
@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn says_what_to_do_when_the_capture_ends_without_an_unreadable_link() {
-        let ended = only(Finding::CaptureFailed(CaptureFailure::EndedOnItsOwn));
+        let ended = only(Finding::CaptureFailed(Fault::EndedOnItsOwn));
         assert_eq!(
             problem_block(&ended),
             "1. The capture stopped\n   Reason: The capture ended on its own\n   What to do: \
@@ -785,9 +785,7 @@ mod tests {
             HidingRule {
                 rule: Rule {
                     id: RuleId(3),
-                    target: Target::Block(
-                        AddressBlock::try_from("203.0.113.0/24").expect("a block"),
-                    ),
+                    target: Target::Block(Subnet::try_from("203.0.113.0/24").expect("a block")),
                     is_on: true,
                 },
                 peers: 1,

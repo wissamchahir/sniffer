@@ -1,7 +1,7 @@
 use super::{Protocol, Target};
 use crate::StaticText;
 use crate::VariantArray;
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::lists::ip_types::IpType;
 use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
 use crate::location::{AsNumber, Country};
@@ -18,10 +18,10 @@ pub enum RuleKind {
 }
 
 #[derive(Clone, Copy)]
-struct RuleKindEntry {
+pub(super) struct RuleKindEntry {
     name: StaticText<'static>,
     option: StaticText<'static>,
-    parse: fn(&str) -> Option<Target>,
+    pub(super) parse: fn(&str) -> Option<Target>,
 }
 
 fn country_of(text: &str) -> Option<Country> {
@@ -42,7 +42,7 @@ fn port_of(text: &str) -> Option<(u16, Option<Protocol>)> {
 const COUNTRY_CODE_LEN: usize = 2;
 
 impl RuleKind {
-    fn entry(self) -> RuleKindEntry {
+    pub(super) fn entry(self) -> RuleKindEntry {
         match self {
             Self::Address => RuleKindEntry {
                 name: "address",
@@ -52,7 +52,7 @@ impl RuleKind {
             Self::Block => RuleKindEntry {
                 name: "block",
                 option: "--hide-block",
-                parse: |text| AddressBlock::try_from(text).ok().map(Target::Block),
+                parse: |text| Subnet::try_from(text).ok().map(Target::Block),
             },
             Self::Network => RuleKindEntry {
                 name: "network",
@@ -119,57 +119,6 @@ impl RuleKind {
     }
 }
 
-impl Target {
-    #[must_use]
-    pub fn kind(&self) -> RuleKind {
-        match self {
-            Self::Address(_) => RuleKind::Address,
-            Self::Block(_) => RuleKind::Block,
-            Self::Network(_) => RuleKind::Network,
-            Self::Organization(_) => RuleKind::Organization,
-            Self::Type(_) => RuleKind::Type,
-            Self::Country(_) => RuleKind::Country,
-            Self::Port { .. } => RuleKind::Port,
-        }
-    }
-
-    #[must_use]
-    pub fn pattern(&self) -> String {
-        match self {
-            Self::Address(address) => address.to_string(),
-            Self::Block(block) => block.to_string(),
-            Self::Network(network) => format!("{AS_PREFIX}{}", network.number()),
-            Self::Organization(organization) => organization.clone(),
-            Self::Type(ip_type) => ip_type.key().to_owned(),
-            Self::Country(country) => country.code.clone(),
-            Self::Port { port, protocol } => match protocol {
-                Some(protocol) => format!("{port}/{}", protocol.name()),
-                None => port.to_string(),
-            },
-        }
-    }
-
-    pub(crate) fn stored(kind: RuleKind, pattern: &str) -> Option<Self> {
-        (kind.entry().parse)(pattern)
-    }
-
-    #[must_use]
-    pub fn parse(kind: RuleKind, text: &str) -> Option<Self> {
-        Self::stored(kind, text.trim())
-    }
-
-    #[must_use]
-    pub fn from_entry(entry: &str) -> Option<Self> {
-        let (kind, pattern) = entry.split_once(':')?;
-        Self::parse(RuleKind::named(kind)?, pattern)
-    }
-
-    #[must_use]
-    pub fn entry(&self) -> String {
-        format!("{}:{}", self.kind().name(), self.pattern())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -179,7 +128,7 @@ mod tests {
 
     use super::RuleKind;
     use crate::VariantArray as _;
-    use crate::block::AddressBlock;
+    use crate::block::Subnet;
     use crate::hiding::Protocol;
     use crate::hiding::Target;
     use crate::lists::ip_types::IpType;
@@ -198,7 +147,7 @@ mod tests {
     fn reads_and_prints_every_rule_it_saves() {
         let targets = [
             Target::Address(Ipv4Addr::new(203, 0, 113, 7).into()),
-            Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
+            Target::Block(Subnet::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
             Target::Network(AsNumber(46_555)),
             Target::Organization("Example Hosting".to_owned()),
             Target::Type(IpType::GameServer),
@@ -269,7 +218,7 @@ mod tests {
                 code: "FI".to_owned()
             }))
         );
-        for refused in ["", "F", "FIN", "F1", "Finland", "é1"] {
+        for refused in ["", "F", "FIN", "F1", "Finland", "\u{e9}1"] {
             assert_eq!(Target::parse(RuleKind::Country, refused), None, "{refused}");
         }
         assert_eq!(
@@ -282,7 +231,7 @@ mod tests {
         assert_eq!(
             Target::parse(RuleKind::Port, "65535"),
             Some(Target::Port {
-                port: 65_535,
+                port: 0xFFFF,
                 protocol: None
             })
         );
@@ -309,10 +258,10 @@ mod tests {
             .prop_map(Target::Address),
             prop_oneof![
                 (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| {
-                    AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
+                    Subnet::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
                 }),
                 (any::<u128>(), 0_u8..=128).prop_map(|(bits, prefix_length)| {
-                    AddressBlock::new(Ipv6Addr::from_bits(bits), prefix_length).expect("a block")
+                    Subnet::new(Ipv6Addr::from_bits(bits), prefix_length).expect("a block")
                 }),
             ]
             .prop_map(Target::Block),

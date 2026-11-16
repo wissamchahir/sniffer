@@ -7,9 +7,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{
-    Cause, Changes, DATAGRAM_CEILING, Doorbell, FinishError, Handle, Lifecycle, MAILBOX_CEILING,
-    Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink, StartError, StartFailure,
-    Stopped, View, Worker, cause_of, start, start_on,
+    Cause, Changes, Clock, DATAGRAM_CEILING, Doorbell, FinishError, Handle, Lifecycle,
+    MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink, StartError,
+    StartFailure, Stopped, View, Worker, cause_of, start, start_on,
 };
 use crate::lock::Recovered as _;
 use crate::message::Message;
@@ -183,6 +183,19 @@ fn runs_each_command_on_its_own_thread_and_publishes_the_result() {
     assert!(settle(&changes, &handle.view(), |tally| tally.added == 5));
     assert_eq!(handle.read(|tally| tally.added), 5);
     assert!(handle.is_running());
+}
+
+#[test]
+fn prints_each_piece_of_the_machinery_without_what_it_holds() {
+    let changes = Changes::default();
+    let handle = start(Tally::default(), &changes, counter).expect("it starts");
+    assert_eq!(format!("{handle:?}"), "Handle { .. }");
+    assert_eq!(format!("{:?}", Sink::new(|_: u8| true)), "Sink { .. }");
+    assert_eq!(format!("{:?}", Clock::system()), "Clock { .. }");
+    assert_eq!(
+        format!("{:?}", ManualClock::default()),
+        "ManualClock { .. }"
+    );
 }
 
 #[test]
@@ -1293,7 +1306,7 @@ fn a_letter_the_sink_accepts_is_seen_by_a_drain_check() {
         move |_| {
             lifecycle
                 .phase
-                .store(ServicePhase::Draining as u8, Ordering::Release);
+                .store(u8::from(ServicePhase::Draining), Ordering::Release);
             has_seen.store(
                 pending.load(Ordering::SeqCst) != 0 || backlog.load(Ordering::SeqCst) != 0,
                 Ordering::SeqCst,

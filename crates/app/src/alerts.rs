@@ -110,7 +110,7 @@ mod tests {
 
     use sniffer_engine::VariantArray as _;
     use sniffer_engine::alerts::AlertKind;
-    use sniffer_engine::capture::CaptureEvent;
+    use sniffer_engine::capture::Observation;
     use sniffer_engine::datagram::Datagram;
     use sniffer_engine::devices::{NeighbourRow, NeighbourState};
     use sniffer_engine::folders::Folders;
@@ -298,8 +298,8 @@ mod tests {
     const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
     const PHONE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 31);
 
-    fn peer(remote: Ipv4Addr) -> CaptureEvent {
-        CaptureEvent::Datagram(Datagram::sample(remote.into()))
+    fn peer(remote: Ipv4Addr) -> Observation {
+        Observation::Datagram(Datagram::sample(remote.into()))
     }
 
     fn row(hardware: [u8; 6], address: Ipv4Addr) -> NeighbourRow {

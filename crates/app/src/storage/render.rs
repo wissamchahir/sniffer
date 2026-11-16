@@ -5,7 +5,7 @@ use sniffer_engine::export::{join_json, json_row};
 use sniffer_engine::local_time::PeerTime;
 use sniffer_engine::sightings::Sighting;
 use sniffer_engine::storage::{PeerHistory, PeerNotes, PeerSummary};
-use sniffer_engine::times::PeerTimes;
+use sniffer_engine::times::Overview;
 
 use crate::json::Json;
 use crate::table;
@@ -33,7 +33,7 @@ fn history_of(found: Option<&PeerHistory>) -> Vec<String> {
                 wording::seen(found.summary.seen),
             ];
             lines.extend(table::lines(
-                wording::times_rows(PeerTimes::of_history(found)).into_iter(),
+                wording::times_rows(Overview::of_history(found)).into_iter(),
             ));
             lines.extend(found.joins.iter().flat_map(wording::join_lines));
             lines

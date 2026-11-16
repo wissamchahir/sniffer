@@ -5,12 +5,12 @@ use sniffer_engine::adapter::{
     Absence, CaptureAdapter, ListFailure, NetmaskProblem, Origin, Sharing,
 };
 use sniffer_engine::arp::Warning;
-use sniffer_engine::capture::{CaptureFailure, NpcapError, Unopened};
+use sniffer_engine::capture::{Fault, NpcapError, Unopened};
 use sniffer_engine::capturing::{CaptureState, PauseReason, Snapshot};
 use sniffer_engine::devices::{NeighbourProblem, SeenBy};
-use sniffer_engine::line::{self, LineState};
+use sniffer_engine::line::{self, Quality};
 use sniffer_engine::message::Message;
-use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::peers::PEER_LIMIT;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::Cause;
@@ -149,18 +149,18 @@ pub(crate) fn npcap(npcap: Npcap) -> String {
     }
 }
 
-pub(crate) fn npcap_problem(problem: NpcapProblem) -> String {
+pub(crate) fn npcap_problem(problem: Defect) -> String {
     match problem {
-        NpcapProblem::Missing => format!(
+        Defect::Missing => format!(
             "Npcap is missing. Its license doesn't let Sniffer install it for you, \
              so install it from {DOWNLOAD}, then run Sniffer again."
         ),
-        NpcapProblem::Outdated(version) => format!(
+        Defect::Outdated(version) => format!(
             "Npcap {version} is too old. Sniffer needs Npcap {} or newer, \
              so install the newest Npcap from {DOWNLOAD} over this one.",
-            NpcapVersion::MINIMUM
+            Version::MINIMUM
         ),
-        NpcapProblem::Broken => format!(
+        Defect::Broken => format!(
             "Npcap is installed, but Sniffer can't load it. \
              Repair it with FixInstall.bat in Npcap's folder, or reinstall it from {DOWNLOAD}."
         ),
@@ -337,7 +337,7 @@ fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
     ))
 }
 
-pub(crate) fn line(state: &LineState) -> String {
+pub(crate) fn line(state: &Quality) -> String {
     if state.sent == 0 {
         return format!("Your line: no echoes sent yet, to {}", state.target);
     }
@@ -399,20 +399,20 @@ fn npcap_error(error: &NpcapError) -> String {
     }
 }
 
-pub(crate) fn capture_failure(failure: &CaptureFailure) -> String {
+pub(crate) fn capture_failure(failure: &Fault) -> String {
     match failure {
-        CaptureFailure::Npcap(error) => npcap_error(error),
-        CaptureFailure::Panicked(message) => message.text().to_owned(),
-        CaptureFailure::PanickedUnsaid => "it didn't say why".to_owned(),
-        CaptureFailure::UnreadableLink(link_type) => {
+        Fault::Npcap(error) => npcap_error(error),
+        Fault::Panicked(message) => message.text().to_owned(),
+        Fault::PanickedUnsaid => "it didn't say why".to_owned(),
+        Fault::UnreadableLink(link_type) => {
             format!("Sniffer can't read this adapter's packets, whose link type is {link_type}")
         }
-        CaptureFailure::Unopened(Unopened::NotLoaded) => NPCAP_NOT_LOADED.to_owned(),
-        CaptureFailure::Unopened(Unopened::Thread(message)) => {
+        Fault::Unopened(Unopened::NotLoaded) => NPCAP_NOT_LOADED.to_owned(),
+        Fault::Unopened(Unopened::Thread(message)) => {
             format!("Sniffer couldn't start the capture: {}", message.text())
         }
-        CaptureFailure::Vanished => "The capture stopped without saying why".to_owned(),
-        CaptureFailure::EndedOnItsOwn => "The capture ended on its own".to_owned(),
+        Fault::Vanished => "The capture stopped without saying why".to_owned(),
+        Fault::EndedOnItsOwn => "The capture ended on its own".to_owned(),
     }
 }
 
@@ -443,8 +443,8 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::adapter::{ListFailure, NetmaskProblem, Origin, Sharing};
-    use sniffer_engine::capture::{CaptureFailure, NpcapError, Unopened};
-    use sniffer_engine::line::{Delay, LineState};
+    use sniffer_engine::capture::{Fault, NpcapError, Unopened};
+    use sniffer_engine::line::{Delay, Quality};
     use sniffer_engine::message::Message;
 
     use sniffer_engine::devices::SeenBy;
@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn words_the_line_with_the_last_delay_jitter_and_both_loss_counts() {
-        let mut state = LineState::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
+        let mut state = Quality::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
         state.sent = 600;
         state.lost = 3;
         state.delay = Some(Delay {
@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn words_an_unanswered_line_without_a_delay_or_a_jitter() {
-        let mut state = LineState::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
+        let mut state = Quality::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
         assert_eq!(line(&state), "Your line: no echoes sent yet, to 1.1.1.1");
         state.sent = 1;
         state.lost = 1;
@@ -482,7 +482,7 @@ mod tests {
 
     #[test]
     fn words_no_loss_without_a_count_that_changes_every_second() {
-        let mut state = LineState::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
+        let mut state = Quality::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
         state.sent = 2;
         state.delay = Some(Delay {
             last: Duration::from_millis(14),
@@ -530,21 +530,21 @@ mod tests {
                 "libpcap error: wpcap.dll has no pcap_create",
             ),
         ] {
-            assert_eq!(capture_failure(&CaptureFailure::Npcap(error)), text);
+            assert_eq!(capture_failure(&Fault::Npcap(error)), text);
         }
     }
 
     #[test]
     fn words_why_a_capture_failed() {
         let sentences = [
-            CaptureFailure::Npcap(NpcapError::Said(Message::new("read error"))),
-            CaptureFailure::UnreadableLink(113),
-            CaptureFailure::Unopened(Unopened::NotLoaded),
-            CaptureFailure::Unopened(Unopened::Thread(Message::new("no thread"))),
-            CaptureFailure::Panicked(Message::new("the capture thread gave up")),
-            CaptureFailure::PanickedUnsaid,
-            CaptureFailure::Vanished,
-            CaptureFailure::EndedOnItsOwn,
+            Fault::Npcap(NpcapError::Said(Message::new("read error"))),
+            Fault::UnreadableLink(113),
+            Fault::Unopened(Unopened::NotLoaded),
+            Fault::Unopened(Unopened::Thread(Message::new("no thread"))),
+            Fault::Panicked(Message::new("the capture thread gave up")),
+            Fault::PanickedUnsaid,
+            Fault::Vanished,
+            Fault::EndedOnItsOwn,
         ]
         .map(|failure| capture_failure(&failure));
         assert_eq!(

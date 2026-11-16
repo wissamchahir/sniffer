@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use sniffer_engine::line::{Reply, Unreachable};
-use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_TIMEOUT, NotOneHost, PingRequest, Tally};
+use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_TIMEOUT, NotOneHost, Request, Tally};
 use sniffer_engine::storage::{PeerNotes, PeerSummary};
 
 use crate::command::{
@@ -28,7 +28,8 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
 pub(crate) fn echo_address(given: &str) -> Result<IpAddr, CommandFailure> {
     given
         .parse()
-        .map_err(|_| CommandFailure::Usage(wording::not_an_echo_address(given)))
+        .ok()
+        .ok_or_else(|| CommandFailure::Usage(wording::not_an_echo_address(given)))
 }
 
 fn count(options: &Options<'_>) -> Result<u32, CommandFailure> {
@@ -71,7 +72,7 @@ impl Pinged<'_> {
         }
     }
 
-    fn heading(&self, request: &PingRequest) -> String {
+    fn heading(&self, request: &Request) -> String {
         match self {
             Self::Address => wording::pinging(request),
             Self::Peer(_) => wording::pinging_peer(request),
@@ -109,8 +110,8 @@ fn peer_lines(listed: &Listed) -> Vec<String> {
     lines
 }
 
-fn request(target: IpAddr, options: &Options<'_>) -> Result<PingRequest, CommandFailure> {
-    Ok(PingRequest {
+fn request(target: IpAddr, options: &Options<'_>) -> Result<Request, CommandFailure> {
+    Ok(Request {
         target,
         count: count(options)?,
         timeout: timeout(options)?,
@@ -205,13 +206,13 @@ fn tally_json(tally: &Tally) -> Json {
 }
 
 fn send(
-    request: PingRequest,
+    request: Request,
     pinged: &Pinged<'_>,
     output: &mut dyn Write,
     format: Format,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let PingRequest {
+    let Request {
         target,
         count,
         timeout,

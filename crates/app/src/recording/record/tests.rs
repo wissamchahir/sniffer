@@ -3,10 +3,10 @@ use std::net::IpAddr::V4;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
-use std::{fs, thread};
+use std::{fs, panic, thread};
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::capture::{CaptureEvent, CaptureFailure, NpcapError};
+use sniffer_engine::capture::{Fault, NpcapError, Observation};
 use sniffer_engine::capturing::RunNumber;
 use sniffer_engine::datagram::{Datagram, Fragmentation, Header, Ports, Syn};
 use sniffer_engine::message::Message;
@@ -48,14 +48,14 @@ fn datagram() -> Datagram {
 
 #[test]
 fn records_every_field_of_a_real_capture_and_the_analyser_reports_them() {
-    let mut events: Vec<CaptureEvent> = recorded_computer()
+    let mut events: Vec<Observation> = recorded_computer()
         .expect("the real capture")
         .into_iter()
-        .map(CaptureEvent::Datagram)
+        .map(Observation::Datagram)
         .collect();
     events.insert(
         2,
-        CaptureEvent::Syn(Syn {
+        Observation::Syn(Syn {
             local: THIS_COMPUTER.into(),
             ports: Ports {
                 local: 6672,
@@ -123,7 +123,7 @@ fn records_a_capture_and_a_typed_note_to_a_new_file() {
         || {
             test_support::engine(TestCapture::with(
                 vec![wi_fi()],
-                Opening::Delivers(vec![CaptureEvent::Datagram(datagram())]),
+                Opening::Delivers(vec![Observation::Datagram(datagram())]),
             ))
             .parts()
         },
@@ -157,8 +157,8 @@ fn records_a_capture_and_a_typed_note_to_a_new_file() {
     ));
 }
 
-fn from_device(remote: &str, hardware: [u8; 6]) -> CaptureEvent {
-    CaptureEvent::Datagram(Datagram {
+fn from_device(remote: &str, hardware: [u8; 6]) -> Observation {
+    Observation::Datagram(Datagram {
         sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
         time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
@@ -166,7 +166,7 @@ fn from_device(remote: &str, hardware: [u8; 6]) -> CaptureEvent {
     })
 }
 
-fn parts_with(scratch: Scratch, events: Vec<CaptureEvent>) -> impl Fn() -> Parts + Send + 'static {
+fn parts_with(scratch: Scratch, events: Vec<Observation>) -> impl Fn() -> Parts + Send + 'static {
     move || {
         test_support::engine(TestCapture::with(
             vec![wi_fi()],
@@ -308,7 +308,7 @@ fn ends_with_the_capture_when_it_fails() {
         || {
             test_support::engine(TestCapture::with(
                 vec![wi_fi()],
-                Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                Opening::Fails(Fault::Npcap(NpcapError::Said(Message::new(
                     "the adapter is gone",
                 )))),
             ))
@@ -361,7 +361,7 @@ fn saves_every_packet_the_capture_delivered() {
         || {
             test_support::engine(TestCapture::with(
                 vec![wi_fi()],
-                Opening::Delivers(vec![CaptureEvent::Datagram(datagram()); 50]),
+                Opening::Delivers(vec![Observation::Datagram(datagram()); 50]),
             ))
             .parts()
         },
@@ -398,7 +398,8 @@ impl Write for Shown {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.bytes
             .lock()
-            .map_err(|_| io::Error::other("the output is poisoned"))?
+            .ok()
+            .ok_or_else(|| io::Error::other("the output is poisoned"))?
             .extend_from_slice(bytes);
         self.doorbell.ring();
         Ok(bytes.len())
@@ -426,7 +427,8 @@ impl Write for Held {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.bytes
             .lock()
-            .map_err(|_| io::Error::other("the recording is poisoned"))?
+            .ok()
+            .ok_or_else(|| io::Error::other("the recording is poisoned"))?
             .extend_from_slice(bytes);
         Ok(bytes.len())
     }
@@ -467,7 +469,7 @@ fn says_when_the_capture_service_left_packets_behind() {
         .expect("the capture service reaches the subscriber");
     let mut sent = 0_u64;
     while sniffer.left_behind() == 0 {
-        assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram())));
+        assert!(computer.has_delivered(0, Observation::Datagram(datagram())));
         sent = sent.saturating_add(1);
     }
     let left_behind = sniffer.left_behind();
@@ -564,10 +566,10 @@ fn says_when_packets_were_left_behind() {
     assert!(until(&changes, || computer.open_count() > 0));
     assert_eq!(computer.open_count(), 1);
     for _ in 0..FLOOD {
-        assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram())));
+        assert!(computer.has_delivered(0, Observation::Datagram(datagram())));
     }
     for _ in 0..FLOOD {
-        assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram())));
+        assert!(computer.has_delivered(0, Observation::Datagram(datagram())));
     }
     assert!(until(&changes, || shown.text().contains("leaving ")));
     assert_eq!(opener.send(()), Ok(()));
@@ -607,7 +609,7 @@ impl Write for Panicking {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.writes += 1;
         if self.writes > 1 {
-            std::panic::panic_any("the disk vanished");
+            panic::panic_any("the disk vanished");
         }
         Ok(bytes.len())
     }
@@ -651,7 +653,7 @@ fn says_when_the_recording_could_not_be_saved() {
             || {
                 test_support::engine(TestCapture::with(
                     vec![wi_fi()],
-                    Opening::Delivers(vec![CaptureEvent::Datagram(datagram())]),
+                    Opening::Delivers(vec![Observation::Datagram(datagram())]),
                 ))
                 .parts()
             },

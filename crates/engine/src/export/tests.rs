@@ -159,106 +159,95 @@ fn values(text: &str) -> Vec<Json> {
 }
 
 #[test]
-fn writes_the_header_and_every_row_from_the_one_column_list() {
+fn writes_the_header_of_the_one_column_list() {
     let saved = csv(&with(vec![sighting(address(7))]), at(1_762_527_386));
     let header: Vec<&str> = column_names().collect();
     assert_eq!(
         records(&saved)
             .first()
             .map(|record| record.iter().map(String::as_str).collect::<Vec<_>>()),
-        Some(header.clone())
+        Some(header)
     );
-    assert_eq!(cell(&saved, 1, "address"), "203.0.113.7");
-    assert_eq!(cell(&saved, 1, "country"), "US");
-    assert_eq!(cell(&saved, 1, "country_source"), "RDAP");
-    assert_eq!(
-        cell(&saved, 1, "country_source_date"),
-        text::rfc3339(at(1_762_527_385))
-    );
-    assert_eq!(cell(&saved, 1, "region"), "Uusimaa");
-    assert_eq!(cell(&saved, 1, "city"), "Helsinki");
-    assert_eq!(cell(&saved, 1, "place_source"), "RDAP");
-    assert_eq!(cell(&saved, 1, "network_number"), "15169");
-    assert_eq!(cell(&saved, 1, "network_name"), "Google LLC");
-    assert_eq!(cell(&saved, 1, "network_source"), "RDAP");
-    assert_eq!(cell(&saved, 1, "sent_bytes"), "96");
-    assert_eq!(cell(&saved, 1, "sent_packets"), "2");
-    assert_eq!(cell(&saved, 1, "sent_smallest_packet"), "48");
-    assert_eq!(cell(&saved, 1, "sent_largest_packet"), "48");
-    assert_eq!(cell(&saved, 1, "received_bytes"), "300");
-    assert_eq!(cell(&saved, 1, "received_packets"), "5");
-    assert_eq!(cell(&saved, 1, "sent_packets_peak"), "2");
-    assert_eq!(cell(&saved, 1, "sent_packets_peak_bytes"), "96");
-    assert_eq!(
-        cell(&saved, 1, "sent_packets_peak_at"),
-        text::rfc3339(at(1_762_527_385))
-    );
-    assert_eq!(cell(&saved, 1, "sent_bytes_peak_packets"), "2");
-    assert_eq!(cell(&saved, 1, "sent_bytes_peak"), "96");
-    assert_eq!(
-        cell(&saved, 1, "sent_bytes_peak_at"),
-        text::rfc3339(at(1_762_527_385))
-    );
-    assert_eq!(cell(&saved, 1, "received_packets_peak"), "1");
-    assert_eq!(cell(&saved, 1, "received_packets_peak_bytes"), "60");
-    assert_eq!(
-        cell(&saved, 1, "received_packets_peak_at"),
-        text::rfc3339(at(1_762_527_385))
-    );
-    assert_eq!(cell(&saved, 1, "received_bytes_peak_packets"), "1");
-    assert_eq!(cell(&saved, 1, "received_bytes_peak"), "60");
-    assert_eq!(
-        cell(&saved, 1, "received_bytes_peak_at"),
-        text::rfc3339(at(1_762_527_385))
-    );
-    assert_eq!(cell(&saved, 1, "remote_ports_first"), "3074");
-    assert_eq!(cell(&saved, 1, "remote_ports_last"), "61234");
-    assert_eq!(cell(&saved, 1, "remote_ports_between"), "50000 50001");
-    assert_eq!(cell(&saved, 1, "remote_ports_has_more"), "false");
-    assert_eq!(cell(&saved, 1, "remote_ports_changes"), "3");
-    assert_eq!(cell(&saved, 1, "local_ports_first"), "50000");
-    assert_eq!(cell(&saved, 1, "local_ports_last"), "50000");
-    assert_eq!(cell(&saved, 1, "local_ports_between"), "");
-    assert_eq!(cell(&saved, 1, "local_ports_has_more"), "false");
-    assert_eq!(cell(&saved, 1, "local_ports_changes"), "0");
-    assert_eq!(cell(&saved, 1, "received_gap_count"), "4");
-    assert_eq!(cell(&saved, 1, "received_gap_smallest"), "0");
-    assert_eq!(cell(&saved, 1, "received_gap_lower_quartile"), "0");
-    assert_eq!(cell(&saved, 1, "received_gap_median"), "10000");
-    assert_eq!(cell(&saved, 1, "received_gap_upper_quartile"), "10000");
-    assert_eq!(cell(&saved, 1, "received_gap_largest"), "10000");
-    assert_eq!(
-        cell(&saved, 1, "last_packet"),
-        text::rfc3339(at(1_762_527_385))
-    );
-    assert_eq!(cell(&saved, 1, "type"), "hosting");
-    assert_eq!(cell(&saved, 1, "matched_kind"), "list");
-    assert_eq!(cell(&saved, 1, "matched_name"), "Cloudflare");
-    assert_eq!(cell(&saved, 1, "matched_network"), "");
-    assert_eq!(cell(&saved, 1, "classification_source"), "RDAP");
-    assert_eq!(
-        cell(&saved, 1, "classification_source_date"),
-        text::rfc3339(at(1_762_527_385))
-    );
-    assert_eq!(cell(&saved, 1, "organization"), "Cloudflare");
-    assert_eq!(cell(&saved, 1, "organization_source"), "RDAP");
-    assert_eq!(cell(&saved, 1, "hostname"), "one.one.one.one");
-    assert_eq!(cell(&saved, 1, "is_hostname_verified"), "true");
-    assert_eq!(cell(&saved, 1, "hostname_source"), "RDAP");
-    assert_eq!(cell(&saved, 1, "label"), "Friend");
-    assert_eq!(cell(&saved, 1, "session_kind"), "player");
-    assert_eq!(cell(&saved, 1, "session_state"), "active");
-    assert_eq!(cell(&saved, 1, "session_rejoins"), "2");
-    assert_eq!(cell(&saved, 1, "session_stayed_seconds"), "90");
-    assert_eq!(
-        cell(&saved, 1, "session_first_seen"),
-        text::rfc3339(at(1_762_527_200))
-    );
-    assert_eq!(
-        cell(&saved, 1, "session_last_rejoin"),
-        text::rfc3339(at(1_762_527_300))
-    );
+}
 
+#[test]
+fn writes_every_cell_of_a_row_from_the_one_column_list() {
+    let saved = csv(&with(vec![sighting(address(7))]), at(1_762_527_386));
+    let last_seen = text::rfc3339(at(1_762_527_385));
+    let first_seen = text::rfc3339(at(1_762_527_200));
+    let last_rejoin = text::rfc3339(at(1_762_527_300));
+    let expected = [
+        ("address", "203.0.113.7"),
+        ("country", "US"),
+        ("country_source", "RDAP"),
+        ("country_source_date", last_seen.as_str()),
+        ("region", "Uusimaa"),
+        ("city", "Helsinki"),
+        ("place_source", "RDAP"),
+        ("network_number", "15169"),
+        ("network_name", "Google LLC"),
+        ("network_source", "RDAP"),
+        ("sent_bytes", "96"),
+        ("sent_packets", "2"),
+        ("sent_smallest_packet", "48"),
+        ("sent_largest_packet", "48"),
+        ("received_bytes", "300"),
+        ("received_packets", "5"),
+        ("sent_packets_peak", "2"),
+        ("sent_packets_peak_bytes", "96"),
+        ("sent_packets_peak_at", last_seen.as_str()),
+        ("sent_bytes_peak_packets", "2"),
+        ("sent_bytes_peak", "96"),
+        ("sent_bytes_peak_at", last_seen.as_str()),
+        ("received_packets_peak", "1"),
+        ("received_packets_peak_bytes", "60"),
+        ("received_packets_peak_at", last_seen.as_str()),
+        ("received_bytes_peak_packets", "1"),
+        ("received_bytes_peak", "60"),
+        ("received_bytes_peak_at", last_seen.as_str()),
+        ("remote_ports_first", "3074"),
+        ("remote_ports_last", "61234"),
+        ("remote_ports_between", "50000 50001"),
+        ("remote_ports_has_more", "false"),
+        ("remote_ports_changes", "3"),
+        ("local_ports_first", "50000"),
+        ("local_ports_last", "50000"),
+        ("local_ports_between", ""),
+        ("local_ports_has_more", "false"),
+        ("local_ports_changes", "0"),
+        ("received_gap_count", "4"),
+        ("received_gap_smallest", "0"),
+        ("received_gap_lower_quartile", "0"),
+        ("received_gap_median", "10000"),
+        ("received_gap_upper_quartile", "10000"),
+        ("received_gap_largest", "10000"),
+        ("last_packet", last_seen.as_str()),
+        ("type", "hosting"),
+        ("matched_kind", "list"),
+        ("matched_name", "Cloudflare"),
+        ("matched_network", ""),
+        ("classification_source", "RDAP"),
+        ("classification_source_date", last_seen.as_str()),
+        ("organization", "Cloudflare"),
+        ("organization_source", "RDAP"),
+        ("hostname", "one.one.one.one"),
+        ("is_hostname_verified", "true"),
+        ("hostname_source", "RDAP"),
+        ("label", "Friend"),
+        ("session_kind", "player"),
+        ("session_state", "active"),
+        ("session_rejoins", "2"),
+        ("session_stayed_seconds", "90"),
+        ("session_first_seen", first_seen.as_str()),
+        ("session_last_rejoin", last_rejoin.as_str()),
+    ];
+    for (name, value) in expected {
+        assert_eq!(cell(&saved, 1, name), value, "{name}");
+    }
+}
+
+#[test]
+fn writes_the_one_column_list_as_typed_json_values() {
     let saved_json = json_text(&with(vec![sighting(address(7))]), at(1_762_527_386));
     let row = values(&saved_json).into_iter().next().expect("a saved row");
     let members: Vec<&str> = row
@@ -266,7 +255,7 @@ fn writes_the_header_and_every_row_from_the_one_column_list() {
         .iter()
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(members, header);
+    assert_eq!(members, column_names().collect::<Vec<_>>());
     assert_eq!(
         row.member("last_packet").and_then(Json::text),
         Some(text::rfc3339(at(1_762_527_385)).as_str())

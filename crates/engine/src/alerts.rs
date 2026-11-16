@@ -3,13 +3,9 @@ use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::VariantArray;
-use crate::adapter::Origin;
 use crate::devices::{Neighbour, Neighbourhood};
-use crate::line::LineState;
-use crate::lock::Recovered as _;
-use crate::sightings::{Sighting, Sightings};
-use crate::sniffer::Sniffer;
-use crate::storage::Stored;
+use crate::line::Quality;
+use crate::sightings::Sighting;
 
 pub const ON_WORD: &str = "on";
 pub const OFF_WORD: &str = "off";
@@ -58,6 +54,10 @@ impl AlertKind {
             .copied()
     }
 
+    #[expect(
+        clippy::as_conversions,
+        reason = "a const fn cannot call From, and a fieldless enum casts to its number only with as"
+    )]
     const fn bit(self) -> u8 {
         1 << self as u8
     }
@@ -124,7 +124,7 @@ impl Alert {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Tracker {
     peers: HashSet<IpAddr>,
     devices: Option<HashSet<[u8; 6]>>,
@@ -133,7 +133,7 @@ pub(crate) struct Tracker {
 }
 
 impl Tracker {
-    fn new_peers(&mut self, rows: &[Sighting]) -> Vec<IpAddr> {
+    pub(crate) fn new_peers(&mut self, rows: &[Sighting]) -> Vec<IpAddr> {
         rows.iter()
             .filter(|row| row.hidden_by.is_none())
             .filter(|row| self.peers.insert(row.address))
@@ -141,7 +141,7 @@ impl Tracker {
             .collect()
     }
 
-    fn new_devices<'found>(
+    pub(crate) fn new_devices<'found>(
         &mut self,
         neighbourhood: &'found Neighbourhood,
     ) -> Vec<&'found Neighbour> {
@@ -162,7 +162,7 @@ impl Tracker {
             .collect()
     }
 
-    fn line_losses(&mut self, line: &LineState) -> Vec<SystemTime> {
+    pub(crate) fn line_losses(&mut self, line: &Quality) -> Vec<SystemTime> {
         let fresh = usize::try_from(line.sent.saturating_sub(self.echoes)).unwrap_or(usize::MAX);
         self.echoes = line.sent;
         let skipped = line.log.len().saturating_sub(fresh);
@@ -178,81 +178,6 @@ impl Tracker {
             }
         }
         starts
-    }
-}
-
-impl Sniffer {
-    #[must_use]
-    pub fn alerts(&self, sightings: &Sightings) -> Vec<Alert> {
-        let settings = self.storage_handle().read(Stored::alerts);
-        if !settings.has_any() {
-            return Vec::new();
-        }
-        let mut tracker = self.alert_tracker().lock().recovered();
-        let mut alerts = Vec::new();
-        if settings.is_enabled(AlertKind::NewPeer) || settings.is_enabled(AlertKind::ListedPeer) {
-            for address in tracker.new_peers(&sightings.rows) {
-                if settings.is_enabled(AlertKind::NewPeer) {
-                    alerts.push(Alert::NewPeer { address });
-                }
-                if settings.is_enabled(AlertKind::ListedPeer) {
-                    let lists = self
-                        .storage_handle()
-                        .read(|stored| stored.lists.of(address));
-                    if !lists.is_empty() {
-                        alerts.push(Alert::ListedPeer {
-                            address,
-                            lists: lists.into_iter().collect(),
-                        });
-                    }
-                }
-            }
-        }
-        if settings.is_enabled(AlertKind::NewDevice) {
-            alerts.extend(self.device_alerts(&mut tracker));
-        }
-        if settings.is_enabled(AlertKind::LineLoss) {
-            alerts.extend(self.line_alerts(&mut tracker));
-        }
-        alerts
-    }
-
-    fn device_alerts(&self, tracker: &mut Tracker) -> Vec<Alert> {
-        let adapter = self.capture_handle().read(|capturing| {
-            capturing
-                .state()
-                .run()
-                .map(|run| run.adapter.clone())
-                .filter(|adapter| adapter.origin != Origin::ThisComputer)
-        });
-        let Some(adapter) = adapter else {
-            return Vec::new();
-        };
-        let neighbourhood = self.neighbours(&adapter);
-        tracker
-            .new_devices(&neighbourhood)
-            .into_iter()
-            .map(|neighbour| Alert::NewDevice {
-                hardware: neighbour.hardware,
-                addresses: neighbour.addresses.clone(),
-                maker: neighbour.maker.as_ref().map(|maker| maker.value.clone()),
-            })
-            .collect()
-    }
-
-    fn line_alerts(&self, tracker: &mut Tracker) -> Vec<Alert> {
-        self.line_handle().read(|line| {
-            tracker
-                .line_losses(line)
-                .into_iter()
-                .map(|at| Alert::LineLoss {
-                    target: line.target,
-                    at,
-                    lost: line.lost,
-                    sent: line.sent,
-                })
-                .collect()
-        })
     }
 }
 

@@ -2,9 +2,13 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::source::{ListSource, Source};
+use crate::source::{Provider, Source};
 use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 
+#[expect(
+    clippy::large_include_file,
+    reason = "the city list is shipped inside the .exe so time zone lookups need no download"
+)]
 const BUILT_IN: &str = include_str!("geonames-cities5000.tsv");
 const MAXIMUM_LATITUDE: f64 = 90.0;
 const MAXIMUM_LONGITUDE: f64 = 180.0;
@@ -57,7 +61,7 @@ impl City {
 }
 
 pub(crate) struct ZoneCities {
-    list: ListSource,
+    list: Provider,
     taken: SystemTime,
     countries: HashMap<&'static str, Vec<City>>,
 }
@@ -125,7 +129,7 @@ impl ZoneCities {
             countries.entry(country).or_default().push(city);
         }
         Some(Self {
-            list: ListSource::named(owner, key),
+            list: Provider::named(owner, key),
             taken,
             countries,
         })
@@ -171,8 +175,10 @@ impl ZoneCities {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
     use super::{BUILT_IN, Coordinates, Zone, ZoneCities, day_of};
-    use crate::source::{ListSource, Origin};
+    use crate::source::{Origin, Provider};
     use crate::text;
 
     fn built_in() -> &'static ZoneCities {
@@ -196,7 +202,7 @@ mod tests {
         let source = built_in().source();
         assert_eq!(
             source.origin,
-            Origin::List(ListSource::named("GeoNames", "cities5000"))
+            Origin::List(Provider::named("GeoNames", "cities5000"))
         );
         assert_eq!(text::date(source.as_of), "2026-11-15");
     }
@@ -321,7 +327,7 @@ mod tests {
         );
         assert_eq!(
             cities.source().origin,
-            Origin::List(ListSource::named("Owner", "key"))
+            Origin::List(Provider::named("Owner", "key"))
         );
         assert_eq!(text::date(cities.source().as_of), "2026-01-31");
     }
@@ -347,9 +353,8 @@ mod tests {
     fn reads_the_day_of_a_download_as_midnight_utc() {
         let day = day_of("1970-01-02").expect("a day");
         assert_eq!(
-            day.duration_since(std::time::UNIX_EPOCH)
-                .expect("after the epoch"),
-            std::time::Duration::from_hours(24)
+            day.duration_since(UNIX_EPOCH).expect("after the epoch"),
+            Duration::from_hours(24)
         );
         assert_eq!(day_of("1969-12-31"), None);
     }

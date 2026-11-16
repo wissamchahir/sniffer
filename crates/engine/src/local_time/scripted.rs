@@ -36,7 +36,8 @@ impl ZoneClock for ScriptedZoneClock {
                     .rem_euclid(DAYS_PER_WEEK),
             )?,
             hour: u8::try_from(seconds_of_day / SECONDS_PER_HOUR).ok()?,
-            minute: u8::try_from(seconds_of_day % SECONDS_PER_HOUR / SECONDS_PER_MINUTE).ok()?,
+            minute: u8::try_from(seconds_of_day.rem_euclid(SECONDS_PER_HOUR) / SECONDS_PER_MINUTE)
+                .ok()?,
             utc_offset_minutes: *utc_offset_minutes,
         })
     }

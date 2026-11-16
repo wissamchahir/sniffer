@@ -66,7 +66,7 @@ pub struct StoredJoin {
     pub local_ports: Option<PortTrail>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerSummary {
     pub address: IpAddr,
     pub first_seen: SystemTime,
@@ -269,7 +269,8 @@ fn peak(row: &Selected<'_, '_>, columns: &PeakColumns) -> Result<Option<Peak>, D
 
 fn rate_count(count: i64) -> Result<u32, DatabaseError> {
     u32::try_from(counted(count)?)
-        .map_err(|_| DatabaseError::refused(DatabaseRefusal::RateAboveCount))
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::RateAboveCount))
 }
 
 fn stored_sizes(
@@ -315,7 +316,8 @@ fn ports(
                 .split_whitespace()
                 .map(|port| {
                     port.parse::<u16>()
-                        .map_err(|_| DatabaseError::refused(DatabaseRefusal::NotAPort))
+                        .ok()
+                        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NotAPort))
                 })
                 .collect::<Result<Vec<u16>, DatabaseError>>()?;
             let trail = PortTrail::restored(
@@ -369,7 +371,8 @@ fn stored_gaps(
             Some(largest),
         ) => {
             let count = usize::try_from(counted(count)?)
-                .map_err(|_| DatabaseError::refused(DatabaseRefusal::TooManyGaps))?;
+                .ok()
+                .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::TooManyGaps))?;
             if count == 0 || count > CAPACITY {
                 return Err(DatabaseError::refused(DatabaseRefusal::GapCountOutsideRing));
             }
@@ -401,21 +404,28 @@ fn stored_gaps(
 }
 
 fn packet_size(size: i64) -> Result<u16, DatabaseError> {
-    u16::try_from(size).map_err(|_| DatabaseError::refused(DatabaseRefusal::NotAPacketSize))
+    u16::try_from(size)
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NotAPacketSize))
 }
 
 fn gap_microseconds(saved: i64) -> Result<u64, DatabaseError> {
     u32::try_from(saved)
         .map(u64::from)
-        .map_err(|_| DatabaseError::refused(DatabaseRefusal::GapNotACount))
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::GapNotACount))
 }
 
 fn port(saved: i64) -> Result<u16, DatabaseError> {
-    u16::try_from(saved).map_err(|_| DatabaseError::refused(DatabaseRefusal::PortAboveRange))
+    u16::try_from(saved)
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::PortAboveRange))
 }
 
 fn bounded_count(saved: i64) -> Result<u32, DatabaseError> {
-    u32::try_from(saved).map_err(|_| DatabaseError::refused(DatabaseRefusal::CountAboveRange))
+    u32::try_from(saved)
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::CountAboveRange))
 }
 
 #[cfg(test)]

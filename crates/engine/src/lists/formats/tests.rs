@@ -84,7 +84,11 @@ fn keeps_only_the_hosting_isp_and_education_networks_of_ipverse() {
 
 #[test]
 fn checks_the_members_of_ipverse_it_does_not_read() {
-    let networks = r#"[{"asn":1,"metadata":{"description":"a \"b\" é","category":"isp","tags":[{"category":"hosting"}]},"stats":{"asn":9,"metadata":{"category":"hosting"}}},{"stats":[1,[2]]},7,{"metadata":{"category":"hosting"},"asn":2}]"#;
+    let networks = concat!(
+        r#"[{"asn":1,"metadata":{"description":"a \"b\" "#,
+        "\u{e9}",
+        r#"","category":"isp","tags":[{"category":"hosting"}]},"stats":{"asn":9,"metadata":{"category":"hosting"}}},{"stats":[1,[2]]},7,{"metadata":{"category":"hosting"},"asn":2}]"#
+    );
     let categories = categories(networks.as_bytes()).expect("the sample is ipverse's list");
     assert_eq!(categories.records(), 2);
     assert_eq!(categories.of(&AsNumber(1)).copied(), Some(Category::Isp));

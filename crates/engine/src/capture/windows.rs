@@ -2,10 +2,10 @@ use std::sync::Arc;
 use std::thread::Builder;
 
 use super::{
-    CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Reporter, STATISTICS_INTERVAL, Unopened,
-    filtered, run,
+    Conclusion, Fault, NpcapError, Observation, Reporter, STATISTICS_INTERVAL, Unopened, filtered,
+    run,
 };
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::libpcap;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
@@ -28,10 +28,10 @@ fn opened(
 pub fn start(
     loaded: &NpcapLibrary,
     adapter: String,
-    network: AddressBlock,
+    network: Subnet,
     mirroring: Mirroring,
     special: Arc<Registry>,
-    send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
+    send: impl FnMut(Observation) -> bool + Send + 'static,
 ) -> Result<(), Unopened> {
     start_on(
         *loaded,
@@ -48,10 +48,10 @@ fn start_on(
     loaded: NpcapLibrary,
     thread: Builder,
     adapter: String,
-    network: AddressBlock,
+    network: Subnet,
     mirroring: Mirroring,
     special: Arc<Registry>,
-    send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
+    send: impl FnMut(Observation) -> bool + Send + 'static,
 ) -> Result<(), Unopened> {
     thread
         .spawn(move || {
@@ -59,7 +59,7 @@ fn start_on(
                 opened(&loaded, &adapter, mirroring)
                     .and_then(|capture| filtered(capture, network))
                     .map_or_else(
-                        |error| CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::from(error))),
+                        |error| Conclusion::Failed(Fault::Npcap(NpcapError::from(error))),
                         |mut live| run(&mut live, network, &special, STATISTICS_INTERVAL, send),
                     )
             });

@@ -1,12 +1,12 @@
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::{Sniffer, StopError, StorageOnly, Wiring, stop_error, wait_for_answer};
 use crate::adapter::{AdapterId, CaptureAdapter, Choice, Origin};
-use crate::block::AddressBlock;
-use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
+use crate::block::Subnet;
+use crate::capture::{Observation, STATISTICS_INTERVAL};
 use crate::capturing::{
     CaptureService, CaptureState, Capturing, Command, Feed, PauseAnswer, PauseReason, ResumeAnswer,
     Subscription,
@@ -14,7 +14,7 @@ use crate::capturing::{
 use crate::connectivity::Reach;
 use crate::datagram::Datagram;
 use crate::devices::{NeighbourRow, NeighbourState};
-use crate::hiding::{Outcome, RuleId, Target};
+use crate::hiding::{Outcome, Protocol, RuleId, Target};
 use crate::line::{Pinger, Reply};
 use crate::lists::Lists;
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
@@ -22,26 +22,31 @@ use crate::local_time::{ScriptedZoneClock, ZoneClock as _};
 use crate::location::Zone;
 use crate::lock::Recovered as _;
 use crate::lookups::Command as LookupCommand;
-use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ScriptedLookups};
+use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ResolvedHostname, ScriptedSystem};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::network::ScriptedNetwork;
 use crate::peers::Traffic;
 use crate::service::{
-    Cause, Changes, Clock, FinishError, Sink, StartError, StartFailure, Step, Stopped, Waited,
-    start,
+    self, Cause, Changes, Clock, FinishError, Sink, StartError, StartFailure, Step, Stopped,
+    Waited, start,
 };
 use crate::session::Owner;
+use crate::sizes::Sizes;
 use crate::special::Registry;
-use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, SettingValue, ask};
-use crate::test_support::fixtures::CITIES_ZONES;
-use crate::test_support::{Computer, GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
+use crate::storage::{
+    Command as StorageCommand, DatabaseFailure, Edit, NonEmptyText, Problem, ProblemFailure,
+    SettingValue, ask,
+};
+use crate::test_support::fixtures::{self, CITIES_ZONES};
+use crate::test_support::{self, Computer, GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
 use crate::test_support::{PATIENCE, has_started, refuse_joins, settle, until};
 use crate::test_support::{Page, Scratch, ScriptedNeighbours, ServedPages};
 use crate::watching::DeviceChoice;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use std::io::Write as _;
+use std::iter;
 
 const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
@@ -50,7 +55,7 @@ fn datagram(remote: Ipv4Addr) -> Datagram {
 }
 
 fn has_found_hostname(sniffer: &Sniffer, hostname: &str) -> bool {
-    let found = crate::lookups::ResolvedHostname::Verified(hostname.to_owned());
+    let found = ResolvedHostname::Verified(hostname.to_owned());
     until(&sniffer.changes, || {
         sniffer.lookups.read(|lookups| {
             lookups
@@ -62,29 +67,24 @@ fn has_found_hostname(sniffer: &Sniffer, hostname: &str) -> bool {
 
 fn one_pc() -> TestCapture {
     TestCapture::with(
-        vec![crate::test_support::wi_fi()],
-        Opening::Delivers(vec![CaptureEvent::Datagram(datagram(GOOGLE))]),
+        vec![test_support::wi_fi()],
+        Opening::Delivers(vec![Observation::Datagram(datagram(GOOGLE))]),
     )
 }
 
 const PLAYER_V6: &str = "2606:4700:4700::1111";
 
 fn ipv6_datagram(remote: &str) -> Datagram {
-    Datagram::sample(
-        remote
-            .parse::<std::net::Ipv6Addr>()
-            .expect("an address")
-            .into(),
-    )
+    Datagram::sample(remote.parse::<Ipv6Addr>().expect("an address").into())
 }
 
 fn two_pcs() -> TestCapture {
     TestCapture::with(
-        vec![crate::test_support::wi_fi()],
+        vec![test_support::wi_fi()],
         Opening::Delivers(vec![
-            CaptureEvent::Datagram(datagram(GOOGLE)),
-            CaptureEvent::Datagram(datagram(CLOUDFLARE)),
-            CaptureEvent::Datagram(ipv6_datagram(PLAYER_V6)),
+            Observation::Datagram(datagram(GOOGLE)),
+            Observation::Datagram(datagram(CLOUDFLARE)),
+            Observation::Datagram(ipv6_datagram(PLAYER_V6)),
         ]),
     )
 }
@@ -99,10 +99,7 @@ fn panicking_pc() -> TestCapture {
 fn only_cloudflare() -> ScriptedNetwork {
     let pages = ServedPages::default();
     pages.failing_missing("this test downloads only the Cloudflare list");
-    pages.serve_containing(
-        "client/v4/ips",
-        Page::answering(200, crate::test_support::fixtures::CLOUDFLARE),
-    );
+    pages.serve_containing("client/v4/ips", Page::answering(200, fixtures::CLOUDFLARE));
     ScriptedNetwork::serving(pages)
 }
 
@@ -183,9 +180,9 @@ fn names_a_zone_the_clock_cannot_read_without_a_time() {
 #[test]
 fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service() {
     fn problem() -> Problem {
-        Problem::Failed(crate::storage::ProblemFailure::Refused(
-            crate::storage::DatabaseFailure::Said(Message::new("disk I/O error")),
-        ))
+        Problem::Failed(ProblemFailure::Refused(DatabaseFailure::Said(
+            Message::new("disk I/O error"),
+        )))
     }
 
     fn save() -> StopError {
@@ -440,7 +437,7 @@ fn one_sightings_read_joins_the_peer_with_its_capture() {
         Some(Traffic {
             packets: 1,
             bytes: 100,
-            sizes: Some(crate::sizes::Sizes {
+            sizes: Some(Sizes {
                 smallest: 100,
                 largest: 100
             })
@@ -571,8 +568,8 @@ fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
     };
     let sniffer = TestEngine::default()
         .capturing(TestCapture::with(
-            vec![crate::test_support::wi_fi()],
-            Opening::Delivers(vec![CaptureEvent::Datagram(datagram)]),
+            vec![test_support::wi_fi()],
+            Opening::Delivers(vec![Observation::Datagram(datagram)]),
         ))
         .naming(ScriptedNeighbours::showing(vec![NeighbourRow {
             hardware: console,
@@ -593,7 +590,7 @@ fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
     let adapter = CaptureAdapter {
         name: "\\Device\\NPF_{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}".to_owned(),
         description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-        network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
+        network: Subnet::try_from("192.168.1.0/24").expect("a block"),
         origin: Origin::ThisComputer,
     };
     let neighbourhood = sniffer.neighbours(&adapter);
@@ -670,10 +667,10 @@ fn a_sighting_names_the_owner_of_each_peer_by_its_company_network() {
     let scratch = Scratch::new();
     let sniffer = TestEngine::default()
         .capturing(TestCapture::with(
-            vec![crate::test_support::wi_fi()],
+            vec![test_support::wi_fi()],
             Opening::Delivers(
                 [rockstar, microsoft, GOOGLE]
-                    .map(|address| CaptureEvent::Datagram(datagram(address)))
+                    .map(|address| Observation::Datagram(datagram(address)))
                     .to_vec(),
             ),
         ))
@@ -714,10 +711,9 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
     let clock = ManualClock::default();
     let started = clock.start();
     let since_epoch = started
-        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .duration_since(SystemTime::UNIX_EPOCH)
         .expect("a time after the epoch");
-    let earlier_second = std::time::SystemTime::UNIX_EPOCH
-        + Duration::from_secs(since_epoch.as_secs())
+    let earlier_second = SystemTime::UNIX_EPOCH + Duration::from_secs(since_epoch.as_secs())
         - Duration::from_millis(500);
     let slow = [
         Ipv4Addr::new(4, 4, 4, 4),
@@ -725,12 +721,12 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
         Ipv4Addr::new(9, 9, 9, 9),
         CLOUDFLARE,
     ];
-    let events: Vec<CaptureEvent> = slow
+    let events: Vec<Observation> = slow
         .iter()
-        .flat_map(|remote| std::iter::repeat_n(*remote, 10))
-        .chain(std::iter::repeat_n(GOOGLE, 160))
+        .flat_map(|remote| iter::repeat_n(*remote, 10))
+        .chain(iter::repeat_n(GOOGLE, 160))
         .map(|remote| {
-            CaptureEvent::Datagram(Datagram {
+            Observation::Datagram(Datagram {
                 time: earlier_second,
                 ..datagram(remote)
             })
@@ -739,7 +735,7 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
     let sniffer = TestEngine::default()
         .on(&clock)
         .capturing(TestCapture::with(
-            vec![crate::test_support::wi_fi()],
+            vec![test_support::wi_fi()],
             Opening::Delivers(events),
         ))
         .keeping(&scratch)
@@ -837,13 +833,7 @@ fn a_port_rule_hides_the_peer_that_used_that_port_and_a_protocol_rule_it_never_s
     }));
     let port = |port, protocol| Target::Port { port, protocol };
     assert_eq!(
-        sniffer.hide(
-            vec![
-                port(3075, None),
-                port(3074, Some(crate::hiding::Protocol::Tcp))
-            ],
-            &[]
-        ),
+        sniffer.hide(vec![port(3075, None), port(3074, Some(Protocol::Tcp))], &[]),
         Ok(vec![Outcome::Added(RuleId(1)), Outcome::Added(RuleId(2))])
     );
     let hidden = |subject: &Sniffer| {
@@ -950,6 +940,7 @@ fn a_storage_only_start_lists_every_label_with_its_peer() {
     assert_eq!(storage.stop(), Ok(()));
 }
 
+#[derive(Debug)]
 struct HeldPinger {
     started: mpsc::Sender<()>,
     gate: Mutex<mpsc::Receiver<()>>,
@@ -1017,11 +1008,11 @@ fn both_services_watch_the_one_network_parts_built() {
     let sniffer = TestEngine::default()
         .capturing(one_pc())
         .watching(network.clone())
-        .resolving(ScriptedLookups::default())
+        .resolving(ScriptedSystem::default())
         .build()
         .expect("the services start");
     assert!(until(&sniffer.changes, || network.watch_count() == 2));
-    let (reply, _) = crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
+    let (reply, _) = service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
     assert!(
         sniffer
             .lookups
@@ -1053,7 +1044,7 @@ fn downloads_the_due_lists_as_soon_as_the_network_watch_registers() {
         .capturing(one_pc())
         .with_folders(Ok(folders))
         .watching(network)
-        .resolving(ScriptedLookups::default())
+        .resolving(ScriptedSystem::default())
         .build()
         .expect("the services start");
     assert!(until(&sniffer.changes, || sniffer.lists.read(|lists| {
@@ -1069,7 +1060,7 @@ fn downloads_the_due_lists_as_soon_as_the_network_watch_registers() {
 fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
     let scratch = Scratch::new();
     let folders = scratch.folders();
-    let lookups = ScriptedLookups::default()
+    let lookups = ScriptedSystem::default()
         .pointing(GOOGLE.into(), &["dns.google"])
         .addressing("dns.google", &[GOOGLE.into()]);
     let parts = || {
@@ -1096,7 +1087,7 @@ fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
         Ok(())
     );
     assert!(sniffer.capture.has_sent(Command::start()));
-    let (reply, _) = crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
+    let (reply, _) = service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
     assert!(
         sniffer
             .lookups
@@ -1151,8 +1142,7 @@ fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
                 .any(|status| status.key == "cloudflare" && status.records.is_some())
         })
     }));
-    let (refused_reply, _) =
-        crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
+    let (refused_reply, _) = service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
     assert!(
         again
             .lookups

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 use crate::location::Country;
 
 const COUNTRY_LETTERS: usize = 2;
@@ -49,7 +49,7 @@ pub(crate) struct Geofeed {
 }
 
 impl Geofeed {
-    pub(crate) fn new(rows: Vec<(AddressBlock, Stated)>) -> Self {
+    pub(crate) fn new(rows: Vec<(Subnet, Stated)>) -> Self {
         let mut places: Vec<Stated> = Vec::new();
         let mut known: HashMap<Stated, usize> = HashMap::new();
         let mut keyed: Vec<Keyed> = Vec::with_capacity(rows.len());
@@ -111,7 +111,7 @@ impl Geofeed {
             .iter()
             .filter(|level| level.is_ipv4 == address.is_ipv4())
             .find_map(|level| {
-                let network = AddressBlock::new(address, level.length)?.first_address();
+                let network = Subnet::new(address, level.length)?.first_address();
                 let index = level.networks.binary_search(&network).ok()?;
                 level.places.get(index)
             })
@@ -124,7 +124,7 @@ mod tests {
     use std::net::IpAddr;
 
     use super::{Geofeed, Stated};
-    use crate::block::AddressBlock;
+    use crate::block::Subnet;
     use crate::location::Country;
 
     const CLOUDFLARE_LOCAL_IP_RANGES: &str = "104.22.240.0/20,US,US-OR,Portland,\n104.22.248.0/24,IN,,Dehradun,\n104.22.255.0/24,KZ,,Astana,\n104.28.67.232/32,,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n104.28.88.130/32,ES,ES-MD,Madrid,\n";
@@ -136,7 +136,7 @@ mod tests {
             text.lines()
                 .filter_map(|line| {
                     let fields: Vec<&str> = line.split(',').collect();
-                    let block = AddressBlock::try_from(*fields.first()?).ok()?;
+                    let block = Subnet::try_from(*fields.first()?).ok()?;
                     Some((block, Stated::read(fields.get(1)?, fields.get(3)?)?))
                 })
                 .collect(),

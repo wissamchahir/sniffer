@@ -1,5 +1,5 @@
-use std::fmt;
 use std::time::SystemTime;
+use std::{fmt, str};
 
 use crate::sizes::Average;
 use crate::time::{Date, decimals, utc_of};
@@ -105,7 +105,7 @@ impl HardwareAddress {
             .iter_mut()
             .zip(digits.as_chunks::<DIGITS_PER_OCTET>().0)
         {
-            let piece = std::str::from_utf8(pair).ok()?;
+            let piece = str::from_utf8(pair).ok()?;
             if !piece.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return None;
             }

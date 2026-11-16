@@ -3,7 +3,7 @@ use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::folders::FolderError;
-use sniffer_engine::log::LogProblem;
+use sniffer_engine::log::Trouble;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::storage::{
     AddressListFailure, Contents, Counts, DatabaseFailure, DatabaseRefusal, EditError,
@@ -172,14 +172,14 @@ pub(crate) const LOGS_COMMAND: CommandText = CommandText {
         "sniffer logs --follow --json",
     ],
 };
-pub(crate) fn log_problem(problem: &LogProblem) -> String {
+pub(crate) fn log_problem(problem: &Trouble) -> String {
     match problem {
-        LogProblem::Folder(error) => format!(
+        Trouble::Folder(error) => format!(
             "Sniffer couldn't find your AppData folders: {}",
             super::general::folder_error(error)
         ),
-        LogProblem::Unreadable(why) => format!("Sniffer couldn't read its log: {}", why.text()),
-        LogProblem::Unwritable(error) => super::unwritable(error),
+        Trouble::Unreadable(why) => format!("Sniffer couldn't read its log: {}", why.text()),
+        Trouble::Unwritable(error) => super::unwritable(error),
     }
 }
 

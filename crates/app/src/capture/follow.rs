@@ -10,7 +10,7 @@ use sniffer_engine::export;
 use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::recorder::Recording;
 use sniffer_engine::sniffer::{Need, Sniffer};
-use sniffer_engine::watch::{Revision, WatchView, Watcher};
+use sniffer_engine::watch::{Revision, View, Watcher};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::stopped;
@@ -59,7 +59,7 @@ pub(super) fn show(
     host: &Host<'_>,
     recorded: Option<&Recorded<'_>>,
     shown: Option<Revision>,
-    frames: &mut Frames<'_>,
+    frames: &Frames<'_>,
 ) -> Result<Revision, CommandFailure> {
     waiting::ready(sniffer, host, &[Need::Settled(None)])?;
     let view = watcher.look(sniffer, recorded.map(|recorded| recorded.recording));
@@ -87,7 +87,7 @@ pub(super) fn show(
 
 fn text_frame(
     host: &Host<'_>,
-    view: &WatchView,
+    view: &View,
     recorded: Option<&Recorded<'_>>,
     is_next: bool,
 ) -> String {
@@ -120,7 +120,7 @@ fn text_frame(
     format!("{separator}{text}")
 }
 
-fn json_frame(host: &Host<'_>, view: &WatchView) -> Json {
+fn json_frame(host: &Host<'_>, view: &View) -> Json {
     drop(notified(host, &view.alerts));
     Json::Object(vec![
         ("revision", Json::Number(view.revision.number())),
@@ -158,7 +158,7 @@ fn notified(host: &Host<'_>, alerts: &[Alert]) -> String {
     text
 }
 
-fn watching(view: &WatchView) -> Option<String> {
+fn watching(view: &View) -> Option<String> {
     let chosen = view.capture.device_choice;
     let DeviceChoice::Device(_) = chosen else {
         return None;
@@ -177,7 +177,7 @@ pub(crate) fn follow(
     duration: Option<Duration>,
     output: &mut dyn Write,
     host: &Host<'_>,
-    mut frames: Frames<'_>,
+    frames: &Frames<'_>,
     recorded: Option<&Recorded<'_>>,
 ) -> Result<(), CommandFailure> {
     waiting::ready(
@@ -199,7 +199,7 @@ pub(crate) fn follow(
             host,
             recorded,
             shown.map(|shown| shown.revision),
-            &mut frames,
+            frames,
         )
     };
     let mut shown: Option<Shown> = None;

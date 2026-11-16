@@ -8,6 +8,10 @@ const LONGEST_NAME: usize = 253;
 const LONGEST_LABEL: usize = 63;
 const NIBBLE_MASK: u8 = (1 << BITS_PER_HEXADECIMAL_DIGIT) - 1;
 #[cfg(any(windows, test))]
+#[expect(
+    clippy::as_conversions,
+    reason = "a const cannot call From, and this widening never truncates"
+)]
 pub(super) const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]

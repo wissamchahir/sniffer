@@ -3,11 +3,11 @@ use std::time::{Duration, SystemTime};
 
 use super::{Alert, AlertKind, AlertSettings, OFF_WORD, ON_WORD, Tracker, switch_of, switch_word};
 use crate::VariantArray as _;
-use crate::capture::CaptureEvent;
+use crate::capture::Observation;
 use crate::datagram::Datagram;
 use crate::devices::{Neighbour, NeighbourRow, NeighbourState, Neighbourhood, SeenBy};
 use crate::hiding::Target;
-use crate::line::{DEFAULT_TARGET, ECHO_INTERVAL, LOG_LIMIT, LineState};
+use crate::line::{DEFAULT_TARGET, ECHO_INTERVAL, LOG_LIMIT, Quality};
 use crate::sniffer::{Need, Readiness, Sniffer, StorageOnly};
 use crate::storage::{Edit, SettingValue};
 use crate::test_support::{
@@ -129,7 +129,7 @@ fn heard(
         time: clock.start(),
         ..Datagram::sample(remote.into())
     };
-    assert!(capture.has_delivered_to_latest(CaptureEvent::Datagram(datagram)));
+    assert!(capture.has_delivered_to_latest(Observation::Datagram(datagram)));
     assert!(until(sniffer, || sniffer.capture().peer_count == peers));
 }
 
@@ -462,7 +462,7 @@ fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
 }
 
-fn echoes(line: &mut LineState, from: u64, answers: &[bool]) {
+fn echoes(line: &mut Quality, from: u64, answers: &[bool]) {
     for (second, &is_answered) in (from..).zip(answers) {
         line.record(at(second), is_answered.then_some(STEADY_DELAY));
     }
@@ -471,7 +471,7 @@ fn echoes(line: &mut LineState, from: u64, answers: &[bool]) {
 #[test]
 fn starts_a_loss_only_where_an_echo_goes_unanswered_after_an_answered_one() {
     let mut tracker = Tracker::default();
-    let mut line = LineState::default();
+    let mut line = Quality::default();
     echoes(&mut line, 1, &[false, false, false]);
     assert_eq!(tracker.line_losses(&line), []);
     echoes(
@@ -486,7 +486,7 @@ fn starts_a_loss_only_where_an_echo_goes_unanswered_after_an_answered_one() {
 #[test]
 fn keeps_a_losing_line_losing_across_looks_until_it_answers() {
     let mut tracker = Tracker::default();
-    let mut line = LineState::default();
+    let mut line = Quality::default();
     echoes(&mut line, 1, &[true, false]);
     assert_eq!(tracker.line_losses(&line), [at(2)]);
     echoes(&mut line, 3, &[false, false]);
@@ -498,7 +498,7 @@ fn keeps_a_losing_line_losing_across_looks_until_it_answers() {
 #[test]
 fn reads_only_the_echoes_the_log_still_holds() {
     let mut tracker = Tracker::default();
-    let mut line = LineState::default();
+    let mut line = Quality::default();
     let answered = vec![true; 3_650];
     echoes(&mut line, 1, &answered);
     echoes(&mut line, 3_651, &[false; 50]);

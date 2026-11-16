@@ -5,8 +5,8 @@ use std::time::Duration;
 use crate::capturing::Feed;
 use crate::http::HttpsAddress;
 use crate::lists::{
-    Command as ListsCommand, Failure, ListStatus, Lists, ListsService, ListsSystem, Settings,
-    Sources, Trial, TrialAnswer,
+    Command as ListsCommand, Failure, Hasher, ListStatus, Lists, ListsService, Settings, Sources,
+    Trial, TrialAnswer,
 };
 use crate::network::{Network, ScriptedNetwork};
 use crate::service::{Changes, Handle, Reply, Sink, start};
@@ -42,7 +42,7 @@ impl Refresher {
         let changes = Changes::default();
         let special = Arc::new(Registry::built_in());
         let installed = Arc::clone(&special);
-        let system: Arc<dyn ListsSystem> = Arc::new(computer.hashing);
+        let system: Arc<dyn Hasher> = Arc::new(computer.hashing);
         let scripted = computer.network();
         let network: Arc<dyn Network> = Arc::new(scripted.clone());
         let folders = computer.folders();

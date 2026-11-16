@@ -10,7 +10,7 @@ use std::time::{Instant, SystemTime};
 use crate::StaticText;
 use crate::arp::Claim;
 #[cfg(any(windows, test))]
-use crate::block::AddressBlock;
+use crate::block::Subnet;
 #[cfg(any(windows, test))]
 use crate::datagram::LEFT_OUT_PORTS;
 #[cfg(any(windows, test))]
@@ -26,6 +26,8 @@ use crate::special::Registry;
 #[cfg(any(windows, test))]
 use etherparse::{IpNumber, Ipv6Header};
 
+#[cfg(any(windows, test))]
+pub use crate::libpcap::{Error as LibpcapError, Stat};
 #[cfg(windows)]
 pub use windows::start;
 
@@ -43,8 +45,8 @@ pub struct Statistics {
 }
 
 #[cfg(any(windows, test))]
-impl From<libpcap::Stat> for Statistics {
-    fn from(statistics: libpcap::Stat) -> Self {
+impl From<Stat> for Statistics {
+    fn from(statistics: Stat) -> Self {
         Self {
             received: statistics.received,
             dropped: statistics.dropped,
@@ -53,7 +55,7 @@ impl From<libpcap::Stat> for Statistics {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CaptureFailure {
+pub enum Fault {
     Npcap(NpcapError),
     UnreadableLink(i32),
     Unopened(Unopened),
@@ -98,24 +100,24 @@ pub enum Unopened {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CaptureEnd {
+pub enum Conclusion {
     Finished,
     Stopped,
-    Failed(CaptureFailure),
+    Failed(Fault),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CaptureEvent {
+pub enum Observation {
     Datagram(Datagram),
     Unread(Unread),
     Arp(Claim),
     Syn(Syn),
     Statistics(Statistics),
     Idle,
-    Ended(CaptureEnd),
+    Ended(Conclusion),
 }
 
-impl From<FrameReading> for CaptureEvent {
+impl From<FrameReading> for Observation {
     fn from(reading: FrameReading) -> Self {
         match reading {
             FrameReading::Datagram(datagram) => Self::Datagram(datagram),
@@ -135,7 +137,7 @@ enum Next<'frame> {
     },
     Idle,
     Finished,
-    Failed(CaptureFailure),
+    Failed(Fault),
 }
 
 #[cfg(any(windows, test))]
@@ -149,9 +151,7 @@ impl From<libpcap::Error> for Next<'_> {
             | libpcap::Error::PcapError(_)
             | libpcap::Error::NoHeader
             | libpcap::Error::NoData
-            | libpcap::Error::NoExport(_)) => {
-                Self::Failed(CaptureFailure::Npcap(NpcapError::from(other)))
-            }
+            | libpcap::Error::NoExport(_)) => Self::Failed(Fault::Npcap(NpcapError::from(other))),
         }
     }
 }
@@ -162,7 +162,7 @@ trait Frames {
 
     fn next_frame(&mut self) -> Next<'_>;
 
-    fn statistics(&mut self) -> Result<Option<Statistics>, CaptureFailure>;
+    fn statistics(&mut self) -> Result<Option<Statistics>, Fault>;
 }
 
 #[cfg(any(windows, test))]
@@ -181,10 +181,10 @@ impl<T: libpcap::Activated> Frames for libpcap::Capture<T> {
         }
     }
 
-    fn statistics(&mut self) -> Result<Option<Statistics>, CaptureFailure> {
+    fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
         self.stats()
             .map(|statistics| Some(Statistics::from(statistics)))
-            .map_err(|error| CaptureFailure::Npcap(NpcapError::from(error)))
+            .map_err(|error| Fault::Npcap(NpcapError::from(error)))
     }
 }
 
@@ -198,50 +198,50 @@ fn time_of(header: &libpcap::PacketHeader) -> Option<SystemTime> {
 }
 
 #[cfg(any(windows, test))]
-struct Reporter<S: FnMut(CaptureEvent) -> bool> {
+struct Reporter<S: FnMut(Observation) -> bool> {
     send: S,
-    end: Option<CaptureEnd>,
+    end: Option<Conclusion>,
 }
 
 #[cfg(any(windows, test))]
-impl<S: FnMut(CaptureEvent) -> bool> Reporter<S> {
+impl<S: FnMut(Observation) -> bool> Reporter<S> {
     pub(crate) fn new(send: S) -> Self {
         Self { send, end: None }
     }
 
-    pub(crate) fn report(mut self, work: impl FnOnce(&mut S) -> CaptureEnd) {
+    pub(crate) fn report(mut self, work: impl FnOnce(&mut S) -> Conclusion) {
         self.end = Some(guarded(|| work(&mut self.send)));
     }
 }
 
 #[cfg(any(windows, test))]
-impl<S: FnMut(CaptureEvent) -> bool> Drop for Reporter<S> {
+impl<S: FnMut(Observation) -> bool> Drop for Reporter<S> {
     fn drop(&mut self) {
         let end = self
             .end
             .take()
-            .unwrap_or(CaptureEnd::Failed(CaptureFailure::Vanished));
-        (self.send)(CaptureEvent::Ended(end));
+            .unwrap_or(Conclusion::Failed(Fault::Vanished));
+        (self.send)(Observation::Ended(end));
     }
 }
 
 #[cfg(any(windows, test))]
-pub(crate) fn guarded(work: impl FnOnce() -> CaptureEnd) -> CaptureEnd {
+pub(crate) fn guarded(work: impl FnOnce() -> Conclusion) -> Conclusion {
     match panic::catch_unwind(AssertUnwindSafe(work)) {
         Ok(end) => end,
         Err(cause) => {
             let failure = match service::cause_of(cause.as_ref()) {
-                Cause::Said(message) => CaptureFailure::Panicked(message),
-                Cause::Unsaid => CaptureFailure::PanickedUnsaid,
+                Cause::Said(message) => Fault::Panicked(message),
+                Cause::Unsaid => Fault::PanickedUnsaid,
             };
-            CaptureEnd::Failed(failure)
+            Conclusion::Failed(failure)
         }
     }
 }
 
 #[cfg(any(windows, test))]
 #[must_use]
-pub(crate) fn filter(network: AddressBlock) -> String {
+pub(crate) fn filter(network: Subnet) -> String {
     let left_out = LEFT_OUT_PORTS
         .map(|port| format!("not port {port}"))
         .join(" and ");
@@ -262,43 +262,43 @@ pub(crate) fn filter(network: AddressBlock) -> String {
 #[cfg(any(windows, test))]
 fn run(
     frames: &mut impl Frames,
-    network: AddressBlock,
+    network: Subnet,
     special: &Registry,
     statistics_interval: Duration,
-    send: &mut impl FnMut(CaptureEvent) -> bool,
-) -> CaptureEnd {
+    send: &mut impl FnMut(Observation) -> bool,
+) -> Conclusion {
     let link_type = frames.link_type();
     let Some(link) = LinkLayer::of(link_type) else {
-        return CaptureEnd::Failed(CaptureFailure::UnreadableLink(link_type.0));
+        return Conclusion::Failed(Fault::UnreadableLink(link_type.0));
     };
     let mut last_statistics = Instant::now();
     loop {
         match frames.next_frame() {
             Next::Frame { time, bytes } => {
                 if let Some(reading) = FrameReading::of(bytes, link, network, time, special)
-                    && !send(CaptureEvent::from(reading))
+                    && !send(Observation::from(reading))
                 {
-                    return CaptureEnd::Stopped;
+                    return Conclusion::Stopped;
                 }
             }
             Next::Idle => {
-                if !send(CaptureEvent::Idle) {
-                    return CaptureEnd::Stopped;
+                if !send(Observation::Idle) {
+                    return Conclusion::Stopped;
                 }
             }
-            Next::Finished => return CaptureEnd::Finished,
-            Next::Failed(reason) => return CaptureEnd::Failed(reason),
+            Next::Finished => return Conclusion::Finished,
+            Next::Failed(reason) => return Conclusion::Failed(reason),
         }
         if last_statistics.elapsed() >= statistics_interval {
             last_statistics = Instant::now();
             let statistics = match frames.statistics() {
                 Ok(statistics) => statistics,
-                Err(failure) => return CaptureEnd::Failed(failure),
+                Err(failure) => return Conclusion::Failed(failure),
             };
             if let Some(statistics) = statistics
-                && !send(CaptureEvent::Statistics(statistics))
+                && !send(Observation::Statistics(statistics))
             {
-                return CaptureEnd::Stopped;
+                return Conclusion::Stopped;
             }
         }
     }
@@ -307,7 +307,7 @@ fn run(
 #[cfg(any(windows, test))]
 fn filtered<T>(
     mut capture: libpcap::Capture<T>,
-    network: AddressBlock,
+    network: Subnet,
 ) -> Result<libpcap::Capture<T>, libpcap::Error>
 where
     T: libpcap::Activated,

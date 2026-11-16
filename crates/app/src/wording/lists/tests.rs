@@ -7,7 +7,7 @@ use sniffer_engine::lists::{
 use std::net::{IpAddr, Ipv4Addr};
 
 use sniffer_engine::VariantArray as _;
-use sniffer_engine::block::AddressBlock;
+use sniffer_engine::block::Subnet;
 use sniffer_engine::hiding::{Protocol, Rule, RuleId, RuleKind, Target};
 use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
 use sniffer_engine::location::{AsNumber, Country, GeoIpError};
@@ -396,7 +396,7 @@ fn words_why_a_list_is_not_the_list() {
                 starts: "a".to_owned(),
                 ends: ".zip".to_owned(),
             },
-            "the page names no a….zip file",
+            "the page names no a\u{2026}.zip file",
         ),
         (
             ParseError::TwoPageFiles {
@@ -568,7 +568,7 @@ fn words_a_kept_rule_with_its_number_and_marks_one_that_is_off() {
 
 #[test]
 fn words_each_hide_rule_and_what_each_kind_takes() {
-    let block = AddressBlock::try_from("203.0.113.0/24").expect("a block");
+    let block = Subnet::try_from("203.0.113.0/24").expect("a block");
     assert_eq!(
         [
             Target::Address(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7))),

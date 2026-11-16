@@ -1,34 +1,4 @@
 #[cfg(test)]
-use std::time::Instant;
-
-use super::Session;
-#[cfg(test)]
-use super::{Numbers, Owners};
-#[cfg(test)]
-use crate::recording::{Entry, ReadError, Runs};
-
-impl Session {
-    #[cfg(test)]
-    fn replay(
-        numbers: Numbers,
-        entries: impl IntoIterator<Item = Entry>,
-        owners: &dyn Owners,
-    ) -> Result<Self, ReadError> {
-        let mut session = Self::new(numbers);
-        let mut runs = Runs::new();
-        for entry in entries {
-            if let Some(lifecycle) = runs.track(&entry)? {
-                session.apply(lifecycle, entry.time(), Instant::now());
-            }
-            if let Entry::Datagram(datagram) = entry {
-                session.has_rejoined(datagram, owners.owner(datagram.remote), Instant::now());
-            }
-        }
-        Ok(session)
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use std::io::Cursor;
     use std::iter;
@@ -39,7 +9,7 @@ mod tests {
     use crate::VariantArray as _;
     use crate::adapter::{AdapterId, Origin};
     use crate::analysis;
-    use crate::block::AddressBlock;
+    use crate::block::Subnet;
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
     use crate::datagram::{Datagram, Direction, Ports};
@@ -61,7 +31,7 @@ mod tests {
         Opening {
             run,
             origin: Origin::ThisComputer,
-            network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
+            network: Subnet::try_from("192.168.1.0/24").expect("a block"),
             adapter: AdapterId::of(WI_FI_ID),
         }
     }
@@ -157,6 +127,7 @@ mod tests {
         );
     }
 
+    #[derive(Debug)]
     struct Listed;
 
     impl Owners for Listed {

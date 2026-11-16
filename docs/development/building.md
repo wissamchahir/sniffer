@@ -44,7 +44,7 @@ Three days is the age [Rust 1.100's release notes](https://blog.rust-lang.org/20
 
 ## What the build does
 
-- `crates/engine/src/libpcap.rs` binds the `wpcap.dll` functions Sniffer uses, resolving them from the Npcap that detection loaded, so no `wpcap` import is linked, `sniffer.exe` starts without Npcap, and the build needs no Npcap SDK.
+- `crates/engine/src/libpcap/bindings.rs` binds the `wpcap.dll` functions Sniffer uses, resolving them from the Npcap that detection loaded, so no `wpcap` import is linked, `sniffer.exe` starts without Npcap, and the build needs no Npcap SDK.
 - `crates/bindings/src/bindings.rs` is every Windows API Sniffer calls, written by windows-bindgen 0.100.0 from the names in `crates/bindings/filters.txt`, and checked in, so no build runs the generator.
   `cargo run -p sniffer-bindings --example generate` writes it again after a change to the names, and a test fails while the file differs from what the names generate.
   The generator also rewrites the three `.try_into().unwrap()` that windows-bindgen writes for a slice and its length into `.try_into().unwrap_or(u32::MAX)`, so a slice too long for its length passes a shorter one and never panics, and a test fails while the file holds an `unwrap`.

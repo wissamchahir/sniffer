@@ -174,7 +174,7 @@ mod tests {
     use crate::test_support::{self, Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
     use crate::test_support::{Outcome, run_creating};
 
-    #[derive(Clone)]
+    #[derive(Clone, Debug)]
     struct Naming {
         reading: Reading,
         seen: Arc<Mutex<Vec<String>>>,

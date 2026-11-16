@@ -21,7 +21,7 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 | The engine builds no sentence a user reads | `displays_only_the_values_a_file_or_a_format_holds` lists every type the engine gives a `Display`, each a value a file or a format holds, and `builds_no_error_or_message_from_words_of_its_own` finds a `Message` or `io::Error` the engine makes from its own words |
 
 `#![deny(unreachable_pub)]` in `crates/engine/src/lib.rs` and `Sniffer`'s private fields are rules, so no test checks that they are there.
-Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
+Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap/bindings.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
 A source check that reads a whole crate walks its `src` folder through `sniffer_engine::test_support::source_files`, so a new file is checked without being listed, and `SourceFile::is_test_code` is the one rule for which files are tests: a file or folder named `tests` or `test_support`.
 
 ## Where a test lives
@@ -80,7 +80,7 @@ Ten ways a test once broke another test, or passed only by timing, and what to d
 Each seam a test replaces has one scripted test adapter, kept beside the seam, that keeps the real adapter's contract.
 
 - `sniffer_engine::test_support::TestEngine` is the one builder of the engine's `Parts`: it starts from a scripted adapter for every seam, a test replaces only the adapters it cares about, and `TestEngine::build` assembles the engine while `TestEngine::parts` hands the `Parts`, its `ManualClock` among them, to an app command, so a change to `Parts` touches only `TestEngine`.
-  The app's `crate::test_support::engine` starts it from a test capture, a scratch folder and `UnpluggedNetwork`.
+  The app's `crate::test_support::engine` starts it from a test capture, a scratch folder and `Unplugged`.
 - `sniffer_engine::test_support::adapter` builds every network adapter a test lists, and `wi_fi` and `hotspot` are the two the tests share.
 - `sniffer_engine::test_support::Scratch` is the one temporary folder: a test that writes a file writes it in a `Scratch`, which is fresh for each test and removed when the test drops it, and `Scratch::folders` gives the engine its folders inside it.
 - `crate::test_support::host` is the one builder of the app's `Host`, with no engine and nothing typed, and a test names only what it changes, such as `assembling` for its parts or `interrupted_by` for its interrupt check.
@@ -94,7 +94,7 @@ Each seam a test replaces has one scripted test adapter, kept beside the seam, t
   The Windows tests read `WindowsZoneClock` at fixed instants, with and without daylight saving time, and check that Windows' ICU knows every zone of the built-in cities.
 - `sniffer_engine::network::ScriptedNetwork` answers the network seam: it serves the pages of a `ServedPages`, or refuses with a reason, reports the reach the test names to every watcher, and can go offline when an address is fetched.
   A service that has to stop is scripted by name, with `dying_in_watch` or `dying_in_exchange`, and a start the test holds is scripted with a `Hold` it releases.
-- `sniffer_engine::lookups::ScriptedLookups` answers the lookup seam: its script is written per question, `pointing` and `unnamed` for an address's reverse name and `addressing` for a name's addresses, so a pointer question never gets addresses, an address question gets only the addresses of the family it asks for, and a name the script doesn't know answers no result, as the Windows adapter does.
+- `sniffer_engine::lookups::ScriptedSystem` answers the lookup seam: its script is written per question, `pointing` and `unnamed` for an address's reverse name and `addressing` for a name's addresses, so a pointer question never gets addresses, an address question gets only the addresses of the family it asks for, and a name the script doesn't know answers no result, as the Windows adapter does.
   It records each name it was asked, can take the network offline when a name is asked with `going_offline_on`, and a lookups service that has to stop is scripted with `dying`.
 
 ## The checks
@@ -153,6 +153,11 @@ Every lint below is on as a warning in `Cargo.toml`, and each group says what it
 - Hidden text: `non_ascii_idents`, `nonstandard_style`, `disallowed_script_idents`
 - Names and style: `derive_partial_eq_without_eq`, `empty_drop`, `empty_enum_variants_with_brackets`, `empty_structs_with_brackets`, `error_impl_error`, `redundant_test_prefix`, `same_name_method`, `single_char_lifetime_names`, `try_err`, `unnecessary_self_imports`, `min_ident_chars`
 - Package metadata: `cargo_common_metadata`, `negative_feature_names`, `wildcard_dependencies`
+- Imports: `absolute_paths`
+- Modules and types: `module_name_repetitions`, `unnameable_types`, `inline_modules`, `definition_in_module_root`, `partial_pub_fields`, `missing_copy_implementations`, `missing_debug_implementations`, `multiple_inherent_impl`
+- Numbers and conversions: `decimal_literal_representation`, `modulo_arithmetic`, `as_conversions`
+- Ignored errors: `unused_result_ok`, `map_err_ignore`
+- Other: `needless_pass_by_ref_mut`, `large_include_file`, `cognitive_complexity`, `iter_over_hash_type`, `collection_is_never_read`, `wildcard_enum_match_arm`, `non_ascii_literal`
 
 ## Fuzzing
 

@@ -133,7 +133,7 @@ A `Sniffer` holds one wake channel, which can't be shared between threads, so a 
 
 ```rust
 let capture = sniffer.capture();
-let npcap = capture.npcap;                      // None until checked, then Ok(Npcap) or Err(NpcapProblem)
+let npcap = capture.npcap;                      // None until checked, then Ok(Npcap) or Err(Defect)
 let state = capture.state;                      // CaptureState
 let choice = capture.choice;                    // Choice, Automatic or Chosen(AdapterId)
 let source = capture.source;                    // Source: what the capture would use now, and why
@@ -161,8 +161,8 @@ let counted = handled.total();                  // every datagram the peer table
 
 | Type                      | Values                                                                                                                                                                                                                                                                                  |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                                   |
-| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                                     |
+| `npcap::Npcap`            | `version: Version`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                                   |
+| `npcap::Defect`     | `Missing`, `Broken`, `Outdated(Version)`; a window links to npcap.com for each                                                                                                                                                                                                     |
 | `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run, reason: PauseReason }`; `Failed { run, reason }`                                                                                                                      |
 | `capturing::PauseReason`  | `Adapter`, the adapter went away, `Process`, the chosen process isn't running, or `You`, you typed pause                                                                                                                                                                                                                          |
 | `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `address_watch_failure`, `offer`, `state`, `peer_count`, `device_choice`, `other_devices`, `can_tell_devices_apart`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6`, `unread_teredo`, `choice`, `start_refusal`, `process_choice`, `other_processes` and `process_failure`, the frame's values from one read |
@@ -191,7 +191,7 @@ The session model stops its clock on `Paused` and starts it again on `Resumed`, 
 | Type                        | Fields                                                                                                                                                    |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `adapter::Adapter`          | `name`, `description`, `addresses: Vec<InterfaceAddress>`; `id()` gives its `AdapterId`                                                                   |
-| `adapter::InterfaceAddress` | `address: Ipv4Addr`, `network: AddressBlock`                                                                                                              |
+| `adapter::InterfaceAddress` | `address: Ipv4Addr`, `network: Subnet`                                                                                                              |
 | `adapter::CaptureAdapter`   | `name`, `description`, `network`, `origin`; `id()`                                                                                                        |
 | `adapter::Origin`           | `Console(Sharing)`, `ThisComputer`, `Chosen`; the app names each as Windows Settings does, in `wording::origin`                                           |
 | `adapter::Sharing`          | `MobileHotspot`, `InternetConnectionSharing`                                                                                                              |
@@ -217,14 +217,14 @@ A dropdown lists `sniffer.adapters().listed` and marks `automatic`; choosing one
 | `Sniffer::record(path, create)`                            | Joins the capture feed and writes every item to a file                                                                                                                                             |
 
 `StartAnswer` is `Started(Run)` or `Refused(StartRefusal)`.
-`StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(NpcapProblem)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(ListFailure)`.
+`StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(Defect)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(ListFailure)`.
 `PauseAnswer` is `Paused(RunNumber)`, `AlreadyPaused(RunNumber)`, `NotCapturing` or `Stopped`.
 `ResumeAnswer` is `Resumed(Run)`, `NotPaused`, `NoAdapter` or `Stopped`.
 A resume while the paused adapter is still missing answers `NoAdapter` and keeps the capture paused.
 A stop while paused closes the paused run, so the feed sends `Closed`.
 `ListFailure` is `NotLoaded`, Npcap isn't loaded yet; `Npcap(NpcapError)`, libpcap's failure; or `ConsoleNetmask { adapter, host, problem }`, a console adapter whose netmask Sniffer can't read.
 `message::Message` is text from outside the engine, such as libpcap's error or a panic payload; the engine never writes it, and the app prints it.
-`capture::CaptureFailure` says why a run failed: `Npcap(NpcapError)`, libpcap's failure; `UnreadableLink(i32)`, a link type it can't read; `Unopened(Unopened)`, a capture that couldn't start; `Panicked(Message)`, a capture thread that panicked with text; `PanickedUnsaid`, a capture thread that panicked without a reason; `Vanished`, a thread that ended without saying why; or `EndedOnItsOwn`, a capture that ended by itself.
+`capture::Fault` says why a run failed: `Npcap(NpcapError)`, libpcap's failure; `UnreadableLink(i32)`, a link type it can't read; `Unopened(Unopened)`, a capture that couldn't start; `Panicked(Message)`, a capture thread that panicked with text; `PanickedUnsaid`, a capture thread that panicked without a reason; `Vanished`, a thread that ended without saying why; or `EndedOnItsOwn`, a capture that ended by itself.
 `capture::NpcapError` is `Said(Message)`, libpcap's own words, or a failure libpcap left without words: `NoText`, `NulInText`, `TimedOut`, `NoMorePackets`, `NoHeader`, `NoData` or `NoExport(name)`; the app words it in `wording::capture_failure`.
 `capture::Unopened` is `NotLoaded`, before Npcap is loaded, or `Thread(Message)`, the capture thread Windows couldn't start.
 The app writes every sentence for these, so the engine reports a kind and never the words a person reads.
@@ -296,8 +296,8 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | `peers::Peer`              | `address: IpAddr`, `flow: Flow`, `last_packet: SystemTime`                                                                                                                                                                                                                                                     |
 | `peers::Flow`              | `remote_ports: PortTrail`, `local_ports: PortTrail`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `received_gaps: Gaps`, what every datagram adds, kept once for a peer and once for each of its joins in history                                                       |
 | `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                                                                                                                                         |
-| `ports::PortTrail`         | `first: u16`, `last: u16`, `between: PortsBetween`, `has_more: bool`, `changes: u32`; the app words it in `wording::port_trail`                                                                                                                                                  |
-| `ports::PortsBetween`      | `ports()` and `count()`, the first 8 distinct ports a side used between its first and last                                                                                                                                                                                                                     |
+| `ports::PortTrail`         | `first: u16`, `last: u16`, `between: Between`, `has_more: bool`, `changes: u32`; the app words it in `wording::port_trail`                                                                                                                                                  |
+| `ports::Between`      | `ports()` and `count()`, the first 8 distinct ports a side used between its first and last                                                                                                                                                                                                                     |
 | `ports::BETWEEN_LIMIT`     | 8, the ports a trail keeps between its first and last                                                                                                                                                                                                                                                          |
 | `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; the app words it in `wording::rate`                                                                                                                                                                                                               |
 | `rates::Factors`           | `packets` and `bytes`, each an `Option<Factor>` of `whole` and `tenths`; `rates::factors(&[Rate])` answers each peer's factor over the mean of the peers with a packet, or `None` when none had one, and `Sighting::rate_factors` holds it for a shown peer with traffic |
@@ -421,7 +421,7 @@ A device's line is not a peer row.
 `Devices::count()` is how many it keeps, and a snapshot shares the devices, so a packet from a known device copies nothing.
 `sniffer.neighbours(&adapter)` adds what Windows already knows without capturing: the neighbour table rows of that adapter's interface, and the Mobile Hotspot clients while a hotspot runs.
 It merges the three sources by hardware address, keeps every address a source named without duplicates, and says which sources named each device.
-`datagram::FrameReading::of(frame, link, network, time, special)` reads each frame once, and an ARP request or reply as `FrameReading::Arp`, a `Claim` of its sender, which the capture reports as `capture::CaptureEvent::Arp`; `Claim::sent_by(&datagram)` reads the sender of a datagram the PC's side sent.
+`datagram::FrameReading::of(frame, link, network, time, special)` reads each frame once, and an ARP request or reply as `FrameReading::Arp`, a `Claim` of its sender, which the capture reports as `capture::Observation::Arp`; `Claim::sent_by(&datagram)` reads the sender of a datagram the PC's side sent.
 `arp::Watch`, which `capturing::Capturing` resets with each run, remembers each address's hardware address and each hardware address's address, and `sniffer.arp_warnings()` lists its `arp::Warning`s in the order they came: `AddressMoved { address, was, now }`, an address that changed hardware address, and `HardwareHoldsTwo { hardware, was, now }`, a hardware address that changed address.
 It reads the neighbour table and the client list, and never sends an ARP request, ping or scan.
 It works while no capture runs, since the capture service lists the adapters and keeps an empty device list.
@@ -489,14 +489,14 @@ It never changes with a list refresh; a `Locations` snapshot's `is_public` reads
 
 ## Where a value came from
 
-`source::Source` says which list or lookup gave a value: `origin` is `Origin::List(ListSource)`, `Origin::Rdap` or `Origin::ReverseDns`, and `as_of` is when that list was downloaded or built into the .exe, or when that lookup answered.
-`source::ListSource` holds the catalogue entry's `key()` and `owner()`, so a source name can't drift from the list's own entry.
+`source::Source` says which list or lookup gave a value: `origin` is `Origin::List(Provider)`, `Origin::Rdap` or `Origin::ReverseDns`, and `as_of` is when that list was downloaded or built into the .exe, or when that lookup answered.
+`source::Provider` holds the catalogue entry's `key()` and `owner()`, so a source name can't drift from the list's own entry.
 The app words a source in `wording::source`, and `source::Sourced<T>` pairs a `value` with its `source`.
 `source::built_at()` is the date written into the .exe by `crates/engine/build.rs`, and it dates every built-in list.
 
 | Type               | Values                                                                                                        |
 | ------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `source::Origin`   | `List(ListSource)`, `Rdap`, `ReverseDns`                                                                      |
+| `source::Origin`   | `List(Provider)`, `Rdap`, `ReverseDns`                                                                      |
 | `source::Source`   | `origin: Origin`, `as_of: SystemTime`                                                                         |
 | `source::Sourced`  | `value: T`, `source: Source`                                                                                  |
 | `details::Located` | `country: Option<Sourced<Country>>`, `place: Option<Sourced<Place>>`, `network: Option<Sourced<NetworkName>>` |
@@ -508,7 +508,7 @@ A value no list or lookup matched is `None`, so it has no source.
 `Sniffer::local_time(address)` gives a `local_time::PeerTime`: `zone: Sourced<Zone>`, the zone `Lists::zone` gives, and `time: Option<LocalTime>`, what that zone's clock reads now, which is `None` when the clock can't read the zone, and the method itself is `None` for an address with no zone.
 `LocalTime` is `weekday: Weekday`, `hour`, `minute` and `utc_offset_minutes`, the offset with daylight saving time in it, and the seam is `local_time::ZoneClock`, whose `read(zone, at)` answers for one instant.
 `Parts.zones` is the `ZoneClock`: `WindowsZoneClock` asks Windows' own ICU and loads `icu.dll` the first time it is asked, `NoZoneClock` reads nothing, and `ScriptedZoneClock::keeping(zone, utc_offset_minutes)` is the test's, which `TestEngine::zoning` takes.
-`Lists::zone(address)` gives an address's IANA time zone as a `Sourced<Zone>`, the zone of the GeoNames place nearest to the point DB-IP City Lite gives for it, with GeoNames' `cities5000` as its `ListSource` and the day that file was taken as its date, and `None` for an address whose row names no city, whose place a geofeed states, or that City Lite doesn't hold.
+`Lists::zone(address)` gives an address's IANA time zone as a `Sourced<Zone>`, the zone of the GeoNames place nearest to the point DB-IP City Lite gives for it, with GeoNames' `cities5000` as its `Provider` and the day that file was taken as its date, and `None` for an address whose row names no city, whose place a geofeed states, or that City Lite doesn't hold.
 
 ```rust
 use sniffer_engine::source::Source;
@@ -530,12 +530,12 @@ Only `Down` shows a waiting lookup as `Offline`; `Unsure` shows it as pending.
 
 ## Your line
 
-`Sniffer::line()` answers `line::LineState`, one read of the line service's state.
+`Sniffer::line()` answers `line::Quality`, one read of the line service's state.
 The service sends one ICMP echo a second to the saved target while a capture runs, and never to a peer, a player or any address from the peer table.
 It starts with the other services, and sends nothing until the capture feed says a run started or resumed.
 
 ```rust
-use sniffer_engine::line::LineState;
+use sniffer_engine::line::Quality;
 
 let line = sniffer.line();
 let delay = line.delay.map(|delay| delay.last);   // None until the first answer
@@ -544,13 +544,13 @@ let target = sniffer.line_target();               // IpAddr, 1.1.1.1 by default
 
 | Type                                         | Fields                                                                                                                                               |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `line::LineState`                            | `target: IpAddr`; `sent` and `lost`, this session's echoes and unanswered ones; `delay: Option<Delay>`; `jitter: Option<Duration>`; `log: Vec<Echo>` |
+| `line::Quality`                            | `target: IpAddr`; `sent` and `lost`, this session's echoes and unanswered ones; `delay: Option<Delay>`; `jitter: Option<Duration>`; `log: Vec<Echo>`; `bookkeeping: Bookkeeping`, the counters `record` keeps and the app never reads |
 | `line::Delay`                                | `last`, `smallest` and `largest`, the session's round-trip times                                                                                     |
 | `line::Echo`                                 | `at: SystemTime`, `delay: Option<Duration>`; `None` is an unanswered echo                                                                            |
 | `line::Pinger`                               | `echo(target, timeout, hop_limit) -> Reply`, the trait a test replaces, and `ping(target, timeout) -> Option<Duration>` over it                      |
 | `line::Reply`                                | `Answered`, `HopLimitExceeded` or `Unreachable { kind }`, each with `from` and `delay`; `TimedOut`; `Failed { code }`, Windows' own code             |
 | `line::Unreachable`                          | `Network`, `Host`, `Protocol` or `Port`, the part of the destination a router says it can't reach                                                    |
-| `line::LineState::new(target)`               | a fresh state whose `delay` and `jitter` are `None`                                                                                                  |
+| `line::Quality::new(target)`               | a fresh state whose `delay` and `jitter` are `None`                                                                                                  |
 | `line::DEFAULT_TARGET`                       | `1.1.1.1`, the target a notebook without one uses                                                                                                    |
 | `line::ECHO_INTERVAL` / `line::ECHO_TIMEOUT` | 1 second each, so one echo runs at a time                                                                                                            |
 | `line::LOG_LIMIT`                            | 3,600, the latest results the log keeps, one hour at one a second                                                                                    |
@@ -573,14 +573,14 @@ A new version adds settings and never renames or removes one.
 
 ## Pinging
 
-`ping::PingOnly` sends the echoes `sniffer ping` asks for, and starts no service, thread or capture, so a ping waits for no list download and no Npcap check, as `StorageOnly` opens the notebook alone.
-`PingOnly::open(pinger, clock)` takes the `line` and `clock` of the `Parts` a command builds, and `PingOnly::doorbell()` is the bell a Ctrl+C rings to wake a wait.
+`ping::Prober` sends the echoes `sniffer ping` asks for, and starts no service, thread or capture, so a ping waits for no list download and no Npcap check, as `StorageOnly` opens the notebook alone.
+`Prober::open(pinger, clock)` takes the `line` and `clock` of the `Parts` a command builds, and `Prober::doorbell()` is the bell a Ctrl+C rings to wake a wait.
 
 ```rust
-use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_TIMEOUT, PingOnly, PingRequest};
+use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_TIMEOUT, Prober, Request};
 
-let pinging = PingOnly::open(parts.line, parts.clock);
-let request = PingRequest { target, count: DEFAULT_COUNT, timeout: DEFAULT_TIMEOUT };
+let pinging = Prober::open(parts.line, parts.clock);
+let request = Request { target, count: DEFAULT_COUNT, timeout: DEFAULT_TIMEOUT };
 let mut run = pinging.ping(request)?;                 // Err(NotOneHost(address)) sends nothing
 while let Some(reply) = run.next(&is_interrupted) {   // blocks for one echo, and waits the interval first
     show(&reply);                                     // a line::Reply
@@ -590,9 +590,9 @@ let tally = run.tally();                              // sent, answered, lost(),
 
 | Type                      | Fields                                                                                                                                             |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ping::PingRequest`       | `target: IpAddr`, `count: u32`, `timeout: Duration`                                                                                                |
+| `ping::Request`       | `target: IpAddr`, `count: u32`, `timeout: Duration`                                                                                                |
 | `ping::Ping`              | `next(is_interrupted) -> Option<line::Reply>`, which sends one echo and answers `None` once `count` echoes went or the check says to stop          |
-| `ping::Tally`             | `sent`, `answered`, `smallest` and `largest` of the answers, `is_interrupted`; `lost()` and `average()`                                            |
+| `ping::Tally`             | `sent`, `answered`, `smallest` and `largest` of the answers, `total`, the sum of their delays, `is_interrupted`; `lost()` and `average()`                                            |
 | `ping::NotOneHost`        | the address `ping` refused: `0.0.0.0`, `::`, a multicast address or `255.255.255.255`                                                              |
 | `ping::DEFAULT_COUNT`     | 4, Microsoft's `ping` default                                                                                                                      |
 | `ping::DEFAULT_TIMEOUT`   | 4,000 milliseconds, Microsoft's `ping` default                                                                                                     |
@@ -602,7 +602,7 @@ let tally = run.tally();                              // sent, answered, lost(),
 Only a `line::Reply::Answered` counts as answered.
 The waits go through the clock of the `Parts`, so a test steps them.
 
-`PingOnly::trace(TraceRequest)` walks the route to an address the same way, and sends nothing to an address `ping` refuses:
+`Prober::trace(TraceRequest)` walks the route to an address the same way, and sends nothing to an address `ping` refuses:
 
 ```rust
 use sniffer_engine::ping::{DEFAULT_MAXIMUM_HOPS, Step, TraceRequest};
@@ -630,9 +630,9 @@ A hop is sent as three probes whatever the first one gets, and an interrupt cuts
 
 ## The log
 
-`log::LogOnly` reads `Sniffer.log`, which the engine writes, and starts no service, so it reads while another Sniffer holds the storage.
-`LogOnly::open(folders, clock)` takes the `folders` and `clock` of the `Parts` a command builds, `LogOnly::read()` gives every whole line, at most `log::LOG_CEILING` bytes, and `LogOnly::follow(show, is_interrupted)` hands `show` each new run of lines, reading again every `log::FOLLOW_INTERVAL` until `is_interrupted` answers true or `LogOnly::doorbell()` rings.
-Both answer a `log::LogProblem`: `Folder` when there are no folders, `Unreadable` with Windows' words, or `Unwritable` when `show` failed.
+`log::Reader` reads `Sniffer.log`, which the engine writes, and starts no service, so it reads while another Sniffer holds the storage.
+`Reader::open(folders, clock)` takes the `folders` and `clock` of the `Parts` a command builds, `Reader::read()` gives every whole line, at most `log::LOG_CEILING` bytes, and `Reader::follow(show, is_interrupted)` hands `show` each new run of lines, reading again every `log::FOLLOW_INTERVAL` until `is_interrupted` answers true or `Reader::doorbell()` rings.
+Both answer a `log::Trouble`: `Folder` when there are no folders, `Unreadable` with Windows' words, or `Unwritable` when `show` failed.
 
 ## Storage
 
@@ -763,7 +763,7 @@ let counts = storage.add_to_list(friends, addresses).map_err(|problem| problem.t
 `PeerSummary::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
 `PeerSummary::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
 `last_rejoin()` gives the first packet of the latest stay after a leave, `stayed()` adds each stay's last packet minus its first, and `latest_session()` gives the peer's newest sniff's `Times`.
-`PeerTimes::of_history(&PeerHistory)` puts the peer's newest sniff's times in `last_session` and every join's times in `all_time`, so a front end reads both sides from one value.
+`Overview::of_history(&PeerHistory)` puts the peer's newest sniff's times in `last_session` and every join's times in `all_time`, so a front end reads both sides from one value.
 A `StoredJoin`'s `sent` and `received` carry the packet sizes saved for that join, and `sizes` is `None` for a join saved before Sniffer kept them.
 A saved join keeps the spread of its latest 64 received gaps in `gaps`, and that is `None` for a join with fewer than two received packets or one saved before this layout.
 A `History.sqlite` that a development build left at layout 6 or 7 without the gap columns gets them when it opens, and its earlier joins read `gaps` as `None`.
@@ -846,11 +846,11 @@ for row in &sightings.rows {
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session::Kind`              | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                                                                                                                                                                     |
 | `session::State`             | `Active`, `Quiet`, `BehindRelay(IpAddr)`, `Left`, `Paused`                                                                                                                                                                                                                                      |
-| `session::PeerSession`       | `address`, `kind`, `state`, `times: Times` with its `rejoins`, `latest: Join`, `earlier: &[Join]`                                                                                                                                                                                               |
+| `session::Member`       | `address`, `kind`, `state`, `times: Times` with its `rejoins`, `latest: Join`, `earlier: &[Join]`                                                                                                                                                                                               |
 | `session::Join`              | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                                                                                                                                                                             |
 | `sightings::SessionSighting` | `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                    |
 | `times::Times`               | `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                                     |
-| `times::PeerTimes`           | `last_session: Option<Times>`, `all_time: Option<Times>`                                                                                                                                                                                                                                        |
+| `times::Overview`           | `last_session: Option<Times>`, `all_time: Option<Times>`                                                                                                                                                                                                                                        |
 | `session::Phase`             | `Idle`, `Live`, `Paused`, `Closed`                                                                                                                                                                                                                                                              |
 | `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, `analysis::NetworkOwners` reads the company networks from the AS list built into the .exe, as `analysis::owner` does for `sniffer analyse`, and `EveryAddressUnlisted` says `Unlisted` for all         |
 | `session::Numbers`           | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                                                                                                                                                                          |
@@ -971,7 +971,7 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 
 | Type                | Values                                                                                                                 |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `hiding::Target`    | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)` |
+| `hiding::Target`    | `Address(IpAddr)`, `Block(Subnet)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)` |
 | `hiding::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                  |
 | `hiding::Rule`      | `id: RuleId`, `target`, `is_on`                                                                                        |
 | `hiding::RuleBook`  | the storage service owns the one instance that sorts a sightings read                                                  |
@@ -1036,7 +1036,7 @@ for alert in sniffer.alerts(&sightings) {
 
 ## The watch view
 
-`watch::Watcher::look(&sniffer, recording)` reads one `watch::WatchView`, everything `sniffer watch` shows: `now`, the capture's `Snapshot`, the `Sightings`, whose rows carry each peer's country and network, the `line` once an echo was sent, the watched device's `maker`, and, given a `Recording`, its `RecordingProgress`, the recording's `Progress` and the datagrams left behind.
+`watch::Watcher::look(&sniffer, recording)` reads one `watch::View`, everything `sniffer watch` shows: `now`, the capture's `Snapshot`, the `Sightings`, whose rows carry each peer's country and network, the `line` once an echo was sent, the watched device's `maker`, and, given a `Recording`, its `RecordingProgress`, the recording's `Progress` and the datagrams left behind.
 `RecordingProgress::of(&recording, &sniffer)` counts those datagrams once, the recorder's and the capture's together, for the watch view and for `sniffer record`'s last line.
 `arp_warnings` holds the ARP warnings this `Watcher` has not handed over yet, so each one reaches a view once, and the revision moves when one arrives.
 `alerts` holds the `alerts::Alert`s that `Sniffer::alerts` answered for this look, which are the ones that happened since the last look, so each reaches a view once, and the revision moves when one arrives even when nothing else on the screen changed.
@@ -1082,7 +1082,7 @@ let players = check.players;               // NotCaptured, Shown(count) or NoneS
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `check::Check`         | `findings: Vec<Finding>`, `players: Players`                                                                                                                                                                                                         |
 | `check::Players`       | `NotCaptured`, no capture ran; `Shown(count)`, the shown peers that aren't settled servers; `NoneShown`, the list is empty, hidden or only servers                                                                                                   |
-| `check::Finding`       | `Npcap(NpcapProblem)`; `AdaptersUnlisted(ListFailure)`; `SharingOff { has_internet }`; `WrongAdapter(WrongAdapter)`; `AdapterWentAway(CaptureAdapter)`; `CaptureFailed(CaptureFailure)`; `NoConsoleSeen(NoConsole)`; `UnreadTraffic`; `DeviceFilter`; `EveryPeerHidden(Vec<HidingRule>)`; `OnlyServers(Servers)` |
+| `check::Finding`       | `Npcap(Defect)`; `AdaptersUnlisted(ListFailure)`; `SharingOff { has_internet }`; `WrongAdapter(WrongAdapter)`; `AdapterWentAway(CaptureAdapter)`; `CaptureFailed(Fault)`; `NoConsoleSeen(NoConsole)`; `UnreadTraffic`; `DeviceFilter`; `EveryPeerHidden(Vec<HidingRule>)`; `OnlyServers(Servers)` |
 | `check::WrongAdapter`  | `Unknown(AdapterId)`, `NoAddress(AdapterId)`, or `NotConsole { chosen, console }`, when you chose an adapter and another is the one the console joins                                                                                                  |
 | `check::NoConsole`     | `adapter`, `has_captured`, `connected: Vec<Neighbour>` Windows names on its network, the `problems` reading them, and `packets_before_console_sent`                                                                                                   |
 | `check::UnreadTraffic` | `teredo` and `ipv6`, the packets Sniffer counts but can't name a peer for                                                                                                                                                                            |

@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::ffi::OsString;
-use std::fmt;
+use std::{fmt, io};
 
 use sniffer_engine::capturing::StartRefusal;
 use sniffer_engine::recording::ReadError;
@@ -14,24 +14,16 @@ pub(crate) const USAGE: &str = "usage: sniffer-benchmark RECORDING";
 #[derive(Debug)]
 pub(crate) enum BenchmarkFailure {
     Usage,
-    Unreadable {
-        path: OsString,
-        source: std::io::Error,
-    },
+    Unreadable { path: OsString, source: io::Error },
     Recording(ReadError),
     TooManyDatagrams,
     EngineStart(StartError),
     EngineStop(StopError),
     DeadlineTooFar,
     StoppedBeforeReplay(Why),
-    NotReady {
-        step: &'static str,
-    },
+    NotReady { step: &'static str },
     ReplayRefused(Option<StartRefusal>),
-    ReplayIncomplete {
-        handled: u64,
-        total: u64,
-    },
+    ReplayIncomplete { handled: u64, total: u64 },
     StoppedDuringReplay(Stopped),
 }
 

@@ -14,14 +14,15 @@ use crate::service::{Changes, Clock, Doorbell};
 use crate::text::rfc3339;
 
 pub const LOG_FILE: &str = "Sniffer.log";
-pub const LOG_CEILING: u64 = 1_048_576;
+pub const LOG_CEILING: u64 = 0x0010_0000;
 pub const FOLLOW_INTERVAL: Duration = Duration::from_secs(1);
 
 const PARTIAL: &str = "Sniffer.log.partial";
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Log(Option<Arc<Mutex<Written>>>);
 
+#[derive(Debug)]
 struct Written {
     path: PathBuf,
     clock: Clock,
@@ -133,12 +134,13 @@ fn unseen<'held>(held: &'held [u8], last: &[u8]) -> &'held [u8] {
     complete
 }
 
-pub struct LogOnly {
+#[derive(Debug)]
+pub struct Reader {
     changes: Changes,
     path: Result<PathBuf, FolderError>,
 }
 
-impl LogOnly {
+impl Reader {
     #[must_use]
     pub fn open(folders: Result<Folders, FolderError>, clock: Clock) -> Self {
         Self {
@@ -152,13 +154,13 @@ impl LogOnly {
         self.changes.doorbell()
     }
 
-    pub fn read(&self) -> Result<Vec<u8>, LogProblem> {
+    pub fn read(&self) -> Result<Vec<u8>, Trouble> {
         let path = self
             .path
             .as_ref()
-            .map_err(|error| LogProblem::Folder(error.clone()))?;
+            .map_err(|error| Trouble::Folder(error.clone()))?;
         let held = newest(path, LOG_CEILING)
-            .map_err(|error| LogProblem::Unreadable(Message::new(error.to_string())))?;
+            .map_err(|error| Trouble::Unreadable(Message::new(error.to_string())))?;
         Ok(unseen(&held, &[]).to_vec())
     }
 
@@ -166,13 +168,13 @@ impl LogOnly {
         &self,
         show: &mut dyn FnMut(&[u8]) -> io::Result<()>,
         is_interrupted: &dyn Fn() -> bool,
-    ) -> Result<(), LogProblem> {
+    ) -> Result<(), Trouble> {
         let mut last = Vec::new();
         loop {
             let held = self.read()?;
             let fresh = unseen(&held, &last);
             if let Some(line) = fresh.split_inclusive(|byte| *byte == b'\n').next_back() {
-                show(fresh).map_err(LogProblem::Unwritable)?;
+                show(fresh).map_err(Trouble::Unwritable)?;
                 last = line.to_vec();
             }
             if is_interrupted() {
@@ -184,7 +186,7 @@ impl LogOnly {
 }
 
 #[derive(Debug)]
-pub enum LogProblem {
+pub enum Trouble {
     Folder(FolderError),
     Unreadable(Message),
     Unwritable(io::Error),
@@ -197,7 +199,7 @@ mod tests {
     use std::io;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{LOG_CEILING, LOG_FILE, Log, LogEntry, LogOnly, LogProblem, append};
+    use super::{LOG_CEILING, LOG_FILE, Log, LogEntry, Reader, Trouble, append};
     use crate::capturing::RunNumber;
     use crate::folders::FolderError;
     use crate::message::Message;
@@ -272,10 +274,10 @@ mod tests {
     fn neither_writes_nor_reads_a_log_without_folders() {
         let log = Log::beside(&Err(FolderError::Unnamed), ManualClock::default().clock());
         log.write(LogEntry::Started("nowhere"));
-        let reader = LogOnly::open(Err(FolderError::Unnamed), ManualClock::default().clock());
+        let reader = Reader::open(Err(FolderError::Unnamed), ManualClock::default().clock());
         assert!(matches!(
             reader.read(),
-            Err(LogProblem::Folder(FolderError::Unnamed))
+            Err(Trouble::Folder(FolderError::Unnamed))
         ));
     }
 
@@ -306,7 +308,7 @@ mod tests {
     #[test]
     fn reads_only_whole_lines_and_nothing_from_a_missing_log() {
         let scratch = Scratch::new();
-        let reader = LogOnly::open(Ok(scratch.folders()), ManualClock::default().clock());
+        let reader = Reader::open(Ok(scratch.folders()), ManualClock::default().clock());
         assert_eq!(reader.read().expect("a missing log reads"), b"");
         fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
         let path = scratch.folders().local().join(LOG_FILE);
@@ -316,7 +318,7 @@ mod tests {
         fs::create_dir_all(&path).expect("a folder takes the log's name");
         assert!(matches!(
             reader.read(),
-            Err(LogProblem::Unreadable(Message { .. }))
+            Err(Trouble::Unreadable(Message { .. }))
         ));
     }
 
@@ -327,7 +329,7 @@ mod tests {
         let path = scratch.folders().local().join(LOG_FILE);
         fs::write(&path, "one\ntwo\n").expect("the log is written");
         let clock = ManualClock::stepped_by_waits();
-        let reader = LogOnly::open(Ok(scratch.folders()), clock.clock());
+        let reader = Reader::open(Ok(scratch.folders()), clock.clock());
         let looks = AtomicUsize::new(0);
         let mut shown = Vec::new();
         let followed = reader.follow(
@@ -360,8 +362,8 @@ mod tests {
         let scratch = Scratch::new();
         fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
         fs::write(scratch.folders().local().join(LOG_FILE), "one\n").expect("written");
-        let reader = LogOnly::open(Ok(scratch.folders()), ManualClock::default().clock());
+        let reader = Reader::open(Ok(scratch.folders()), ManualClock::default().clock());
         let followed = reader.follow(&mut |_| Err(io::Error::other("closed")), &|| false);
-        assert!(matches!(followed, Err(LogProblem::Unwritable(_))));
+        assert!(matches!(followed, Err(Trouble::Unwritable(_))));
     }
 }

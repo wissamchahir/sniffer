@@ -43,18 +43,17 @@ impl Average {
 }
 
 #[cfg(windows)]
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "the assertion checks the range when compiling, and a const fn cannot call From"
+)]
 pub(crate) const fn bytes_of<Type>() -> u32 {
     assert!(
         size_of::<Type>() <= u32::MAX as usize,
         "the type is smaller than four gibibytes"
     );
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the assertion above checks the range when compiling"
-    )]
-    {
-        size_of::<Type>() as u32
-    }
+    size_of::<Type>() as u32
 }
 
 #[cfg(test)]

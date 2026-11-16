@@ -328,7 +328,7 @@ fn counts_each_directions_lengths_and_ports() {
         packet_between(1000, "sent", (50_000, 6672), PLAYER, 100),
         packet_between(1100, "sent", (50_000, 6673), PLAYER, 100),
         packet_between(1500, "received", (50_000, 6672), PLAYER, 120),
-        packet_between(2000, "received", (50_000, 61_455), PLAYER, 140),
+        packet_between(2000, "received", (50_000, 0xF00F), PLAYER, 140),
         packet_between(2500, "received", (50_000, 6672), PLAYER, 120),
     ]);
     let gathered = facts(&text);
@@ -347,7 +347,7 @@ fn counts_each_directions_lengths_and_ports() {
         series.counts(Direction::Received),
         Counts {
             lengths: BTreeMap::from([(120, 2), (140, 1)]),
-            source_ports: BTreeMap::from([(6672, 2), (61_455, 1)]),
+            source_ports: BTreeMap::from([(6672, 2), (0xF00F, 1)]),
             destination_ports: BTreeMap::from([(50_000, 3)]),
             without_header: 3,
             ..Counts::default()

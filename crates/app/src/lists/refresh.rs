@@ -23,7 +23,8 @@ pub(super) fn lists(
         (Some(key), Some(from)) => Some((
             (*key).to_owned(),
             HttpsAddress::parse_list(from)
-                .map_err(|_| CommandFailure::Usage(wording::not_an_https_source(from)))?,
+                .ok()
+                .ok_or_else(|| CommandFailure::Usage(wording::not_an_https_source(from)))?,
         )),
         (None, None) => None,
         _ => {

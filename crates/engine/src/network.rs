@@ -7,22 +7,24 @@ mod windows;
 pub use scripted::{Hold, NO_SERVER, ScriptedNetwork};
 
 #[cfg(windows)]
-pub use windows::WindowsNetwork;
+pub use windows::WindowsConnection;
+
+use std::fmt::Debug;
 
 use crate::connectivity::Reach;
 use crate::http::{Exchange, Incoming, Outgoing, Unreached};
 use crate::service::Sink;
 
-pub trait Network: Send + Sync + 'static {
+pub trait Network: Debug + Send + Sync + 'static {
     fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
 
     fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>>;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct UnpluggedNetwork;
+pub struct Unplugged;
 
-impl Network for UnpluggedNetwork {
+impl Network for Unplugged {
     fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
         Ok(Box::new(Self))
     }
@@ -33,7 +35,7 @@ impl Network for UnpluggedNetwork {
     }
 }
 
-impl Exchange for UnpluggedNetwork {
+impl Exchange for Unplugged {
     fn exchange(&mut self, _outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached> {
         Err(Unreached::NoNetwork)
     }
@@ -44,7 +46,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use super::{Network as _, UnpluggedNetwork};
+    use super::{Network as _, Unplugged};
     use crate::connectivity::Reach;
     use crate::http::{HttpsAddress, Outgoing, Unreached};
     use crate::lock::Recovered as _;
@@ -54,15 +56,13 @@ mod tests {
     fn says_offline_and_answers_no_request() {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&heard);
-        let delivered = UnpluggedNetwork.watch_reach(Sink::new(move |reach| {
+        let delivered = Unplugged.watch_reach(Sink::new(move |reach| {
             log.lock().recovered().push(reach);
             true
         }));
         assert_eq!(delivered.map(drop), Some(()));
         assert_eq!(heard.lock().recovered().as_slice(), [Reach::Offline]);
-        let mut exchange = UnpluggedNetwork
-            .exchange()
-            .expect("an unplugged exchange exists");
+        let mut exchange = Unplugged.exchange().expect("an unplugged exchange exists");
         let address =
             HttpsAddress::parse("https://example.com/").expect("the example address is HTTPS");
         let failed = exchange

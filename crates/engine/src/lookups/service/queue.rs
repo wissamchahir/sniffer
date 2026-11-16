@@ -8,6 +8,7 @@ use crate::lookups::Bootstrap;
 use crate::retry;
 use crate::service::Moment;
 
+#[derive(Debug)]
 pub(super) struct Waiting {
     pub(super) address: IpAddr,
     not_before: Instant,
@@ -27,7 +28,7 @@ impl Waiting {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Queue {
     waiting: VecDeque<Waiting>,
     failures: HashMap<IpAddr, u32>,

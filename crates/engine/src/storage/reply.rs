@@ -65,6 +65,7 @@ impl From<EditError> for Problem {
     }
 }
 
+#[derive(Debug)]
 pub struct StorageReply<T: Send + 'static>(Reply<Result<T, Problem>>);
 
 impl<T: Send + 'static> StorageReply<T> {

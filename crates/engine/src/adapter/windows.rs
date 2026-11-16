@@ -31,6 +31,7 @@ pub fn internet_address() -> Option<IpAddr> {
     })
 }
 
+#[derive(Debug)]
 pub struct AddressWatch {
     _changes: AddressChanges,
 }

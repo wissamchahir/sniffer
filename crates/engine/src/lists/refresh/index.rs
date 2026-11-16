@@ -14,6 +14,7 @@ use crate::location::{AsNumber, Cities, Locations, MaxMindDatabase, MaxMindLayou
 use crate::message::Message;
 use crate::special::SpecialBlocks;
 
+#[derive(Debug)]
 pub(crate) enum Index {
     Blocks(Blocks),
     Categories(Categories),

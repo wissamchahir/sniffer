@@ -8,7 +8,7 @@ use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
 use sniffer_engine::location::{Place, Zone};
 use sniffer_engine::lookups::{
     Answers, Host as LookupHost, HostnameFailure, Lookup, LookupFailure, Pending, Registration,
-    ResolvedHostname, ScriptedLookups,
+    ResolvedHostname, ScriptedSystem,
 };
 use sniffer_engine::message::Message;
 use sniffer_engine::network::{Hold, NO_SERVER, ScriptedNetwork};
@@ -31,8 +31,8 @@ const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 
 const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
 
-fn names() -> ScriptedLookups {
-    ScriptedLookups::default()
+fn names() -> ScriptedSystem {
+    ScriptedSystem::default()
         .pointing(GOOGLE_V6, &["dns.google"])
         .addressing("dns.google", &[GOOGLE_V6])
 }
@@ -77,12 +77,12 @@ fn shows_every_detail_of_a_peer_once_both_lookups_answer() {
         hostname: Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
     };
     let place = Place {
-        region: Some("Île-de-France".to_owned()),
+        region: Some("\u{ce}le-de-France".to_owned()),
         city: Some("Paris".to_owned()),
     };
     assert_eq!(
         render(GOOGLE, &answers, Some(&place), None, Owner::Unlisted),
-        "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Time zone           Unknown\n  Local time          Unknown\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n  Owner               Unlisted\n"
+        "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, \u{ce}le-de-France\n  Time zone           Unknown\n  Local time          Unknown\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n  Owner               Unlisted\n"
     );
 }
 
@@ -436,7 +436,7 @@ fn details_stops_with_the_reason_its_lookups_service_stopped() {
         &["details", "8.8.8.8"],
         move || {
             test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                .resolving(ScriptedLookups::dying(GIVES_UP))
+                .resolving(ScriptedSystem::dying(GIVES_UP))
                 .watching(ScriptedNetwork::refusing(GIVES_UP).dying_in_watch("lookups", GIVES_UP))
                 .parts()
         },
@@ -457,7 +457,7 @@ fn details_stops_when_a_resolution_gives_up() {
         &["details", "8.8.8.8"],
         move || {
             test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                .resolving(ScriptedLookups::dying(GIVES_UP))
+                .resolving(ScriptedSystem::dying(GIVES_UP))
                 .watching(ScriptedNetwork::refusing(GIVES_UP))
                 .parts()
         },
@@ -477,7 +477,7 @@ fn a_lookup_that_never_answers_ends_at_its_deadline() {
     let (hold, _entered, release) = Hold::new();
     let sniffer = Sniffer::assemble(
         test_support::engine(TestCapture::with(vec![], Opening::Panics))
-            .resolving(ScriptedLookups::dying(GIVES_UP))
+            .resolving(ScriptedSystem::dying(GIVES_UP))
             .watching(ScriptedNetwork::refusing(GIVES_UP).holding("lookups", hold))
             .parts(),
         None,
@@ -524,7 +524,7 @@ fn details_says_when_lookup_answers_cannot_be_kept() {
         &["details", "8.8.8.8"],
         || {
             test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                .resolving(ScriptedLookups::default())
+                .resolving(ScriptedSystem::default())
                 .watching(ScriptedNetwork::refusing("the fake has no HTTP"))
                 .with_folders(Err(FolderError::Windows(Message::new(
                     "Windows named no folder",
@@ -673,7 +673,7 @@ fn details_says_a_lookups_problem_on_the_line_before_the_address() {
         &["details", "8.8.8.8"],
         || {
             test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                .resolving(ScriptedLookups::default())
+                .resolving(ScriptedSystem::default())
                 .watching(ScriptedNetwork::refusing("the fake has no HTTP"))
                 .with_folders(Err(FolderError::Windows(Message::new(
                     "Windows named no folder",
