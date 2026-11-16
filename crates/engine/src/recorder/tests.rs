@@ -3,7 +3,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 use std::{fs, panic};
 
 use super::{
@@ -25,6 +25,7 @@ use crate::service::{
 use crate::sniffer::Sniffer;
 use crate::special::Registry;
 use crate::test_support;
+use crate::test_support::after_epoch;
 use crate::test_support::{ManualClock, Opening, Scratch, TestCapture, TestEngine};
 use crate::test_support::{has_started, until};
 
@@ -167,7 +168,7 @@ fn datagram(bytes: u16) -> Datagram {
             remote: 3478,
         },
         bytes,
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+        time: after_epoch(Duration::from_secs(1_793_999_534)),
         ..Datagram::sample(Ipv4Addr::new(162, 159, 207, 0).into())
     }
 }
@@ -178,7 +179,7 @@ fn syn(remote: Ipv4Addr) -> Syn {
             local: 6672,
             remote: 50_000,
         },
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_535),
+        time: after_epoch(Duration::from_secs(1_793_999_535)),
         ..Syn::sample(remote.into())
     }
 }
@@ -641,7 +642,7 @@ fn writes_no_statistics_of_a_run_its_file_has_not_opened_yet() {
     };
     let now = Moment {
         instant: Instant::now(),
-        wall: SystemTime::UNIX_EPOCH + Duration::from_secs(1_794_000_000),
+        wall: after_epoch(Duration::from_secs(1_794_000_000)),
     };
     let changes = Changes::default();
     let file = File::default();

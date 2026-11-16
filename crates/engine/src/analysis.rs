@@ -51,7 +51,9 @@ impl Spread {
     pub(crate) fn of(mut values: Vec<u64>) -> Option<Self> {
         values.sort_unstable();
         let rank = |numerator: usize| {
-            let index = (values.len() * numerator)
+            let index = values
+                .len()
+                .saturating_mul(numerator)
                 .div_ceil(QUARTERS)
                 .saturating_sub(1);
             values.get(index).copied()
@@ -338,13 +340,13 @@ impl Tally<'_> {
                 packets: Vec::new(),
                 syns: Vec::new(),
             });
-            series.len() - 1
+            series.len().saturating_sub(1)
         });
         series.get_mut(index)
     }
 
     fn datagram(&mut self, datagram: &Datagram) {
-        self.facts.packets += 1;
+        self.facts.packets = self.facts.packets.saturating_add(1);
         let run = self.run_counter.number();
         if let Some(series) = self.series_of(datagram.remote) {
             series.packets.push(Packet {

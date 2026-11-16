@@ -21,10 +21,11 @@ use crate::session::{Kind, Owner, State};
 use crate::sightings::{SessionSighting, Sighting, Sightings, TrafficSighting};
 use crate::sizes::Sizes;
 use crate::source::Source;
+use crate::test_support::after_epoch;
 use crate::text;
 
 fn at(seconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    after_epoch(Duration::from_secs(seconds))
 }
 
 fn address(last: u8) -> IpAddr {

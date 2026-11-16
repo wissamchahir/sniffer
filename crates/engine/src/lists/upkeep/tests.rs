@@ -1,6 +1,7 @@
 use crate::http::Unreached;
+use crate::test_support::after_epoch;
 use crate::test_support::catalogue_entry;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use crate::test_support::fixed;
 use proptest::prelude::*;
@@ -24,7 +25,7 @@ const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
 
 fn at(seconds: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(seconds)
+    after_epoch(Duration::from_secs(seconds))
 }
 
 fn confirmed(seconds: u64) -> Memory {

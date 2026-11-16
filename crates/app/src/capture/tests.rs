@@ -35,7 +35,7 @@ use crate::test_support::{
 use sniffer_engine::line::{self, Pinger};
 use sniffer_engine::recording::{Entry, entries, first_line};
 use sniffer_engine::test_support::{
-    INTERNET_PEER, ManualClock, PATIENCE, reply_after, waiting_for, waiting_outside,
+    INTERNET_PEER, ManualClock, PATIENCE, after, before, reply_after, waiting_for, waiting_outside,
 };
 
 pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
@@ -381,7 +381,7 @@ fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Observation {
         },
         direction,
         bytes,
-        time: now() - Duration::from_secs(120),
+        time: before(now(), Duration::from_secs(120)),
         ..Datagram::sample(remote.into())
     })
 }
@@ -564,7 +564,10 @@ fn datagram_at(remote: Ipv4Addr, direction: Direction, seconds: u64) -> Observat
         },
         direction,
         bytes: 100,
-        time: now() - Duration::from_secs(120) + Duration::from_secs(seconds),
+        time: after(
+            before(now(), Duration::from_secs(120)),
+            Duration::from_secs(seconds),
+        ),
         ..Datagram::sample(remote.into())
     })
 }

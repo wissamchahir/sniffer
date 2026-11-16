@@ -48,7 +48,7 @@ pub(crate) fn recording_of(peers: &[Ipv4Addr]) -> String {
     let mut milliseconds: u64 = 1_000;
     for peer in peers {
         for direction in ["sent", "received", "sent", "received"] {
-            milliseconds += 100;
+            milliseconds = milliseconds.saturating_add(100);
             lines.push(packet(milliseconds, direction, peer, 60));
         }
     }

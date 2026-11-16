@@ -85,7 +85,9 @@ mod tests {
     const NAMES: [&str; 4] = ["floor", "parse", "parse and table", "whole engine"];
 
     fn at(microseconds: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_micros(microseconds)
+        SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_micros(microseconds))
+            .expect("a time in range")
     }
 
     fn recording() -> (String, u64, u64) {
@@ -104,7 +106,7 @@ mod tests {
             .to_string(),
         );
         text.push('\n');
-        let mut datagrams = 0;
+        let mut datagrams = 0_u64;
         for (index, friend) in FRIENDS.iter().enumerate() {
             for step in 0..8_u16 {
                 let direction = if index == 2 || !step.is_multiple_of(2) {
@@ -112,6 +114,9 @@ mod tests {
                 } else {
                     Direction::Sent
                 };
+                let offset = u64::from(step)
+                    .saturating_mul(1_000)
+                    .saturating_add(u64::try_from(index).expect("a small index"));
                 let datagram = Datagram {
                     remote: (*friend).into(),
                     reading: AddressReading::Ipv4Header,
@@ -119,19 +124,18 @@ mod tests {
                     sender_hardware: None,
                     local_hardware: None,
                     ports: Ports {
-                        local: 3074 + u16::try_from(index).expect("a small index"),
+                        local: 3074_u16
+                            .saturating_add(u16::try_from(index).expect("a small index")),
                         remote: 3478,
                     },
                     direction,
-                    bytes: 48 + step,
+                    bytes: 48_u16.saturating_add(step),
                     header: None,
-                    time: at(1_793_999_534_100_000
-                        + u64::from(step) * 1_000
-                        + u64::try_from(index).expect("a small index")),
+                    time: at(1_793_999_534_100_000_u64.saturating_add(offset)),
                 };
                 text.push_str(&Entry::Datagram(datagram).to_string());
                 text.push('\n');
-                datagrams += 1;
+                datagrams = datagrams.saturating_add(1);
             }
         }
         text.push_str(
@@ -141,7 +145,7 @@ mod tests {
             .to_string(),
         );
         text.push('\n');
-        let lines = 1 + 1 + datagrams + 1;
+        let lines = datagrams.saturating_add(1 + 1 + 1);
         (text, lines, datagrams)
     }
 

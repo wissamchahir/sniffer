@@ -70,7 +70,7 @@ fn peer(address: IpAddr, packets: u64) -> Sighting {
         traffic: Some(TrafficSighting {
             sent: Traffic {
                 packets,
-                bytes: packets * 100,
+                bytes: packets.saturating_mul(100),
                 sizes: None,
             },
             received: Traffic::default(),

@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use crate::test_support::fixed;
 use proptest::prelude::*;
@@ -20,8 +20,8 @@ use sniffer_engine::export;
 use sniffer_engine::network::ScriptedNetwork;
 use sniffer_engine::sightings::Sightings;
 use sniffer_engine::test_support::{
-    PATIENCE, Page, Scratch, ServedPages, WI_FI_ID, clock, hold_storage_until_asked_to_stop,
-    json_paths,
+    PATIENCE, Page, Scratch, ServedPages, WI_FI_ID, after_epoch, clock,
+    hold_storage_until_asked_to_stop, json_paths,
 };
 
 use crate::command::tests::reference;
@@ -106,7 +106,7 @@ fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> Observa
         local_hardware: Some(hardware),
         direction,
         bytes: 48,
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+        time: after_epoch(Duration::from_secs(1_762_524_985)),
         ..Datagram::sample(remote.parse().expect("an address"))
     })
 }
@@ -1318,7 +1318,7 @@ fn says_when_the_adapter_cannot_tell_devices_apart() {
     let event = Observation::Datagram(Datagram {
         sender_hardware: None,
         local_hardware: None,
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+        time: after_epoch(Duration::from_secs(1_762_524_985)),
         ..Datagram::sample("74.125.250.129".parse().expect("an address"))
     });
     let watched = run_on(&scratch, &["watch", "--for", "1"], vec![event]);
@@ -1336,7 +1336,7 @@ fn says_when_the_adapter_cannot_tell_devices_apart() {
 #[test]
 fn peer_json_writes_every_traffic_field_of_a_stored_session() {
     let scratch = Scratch::new();
-    let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let start = after_epoch(Duration::from_secs(1_762_524_985));
     let event = |direction, bytes, milliseconds, remote| {
         Observation::Datagram(Datagram {
             direction,
@@ -1391,7 +1391,7 @@ fn watch_records_history_and_shows_labels() {
         Observation::Datagram(Datagram {
             direction,
             bytes,
-            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            time: after_epoch(Duration::from_secs(1_762_524_985)),
             ..Datagram::sample("74.125.250.129".parse().expect("an address"))
         })
     };
@@ -1480,7 +1480,9 @@ fn two_peers_in_history(scratch: &Scratch) {
             Observation::Datagram(Datagram {
                 direction,
                 bytes: 60,
-                time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985 + seconds),
+                time: after_epoch(Duration::from_secs(
+                    1_762_524_985_u64.saturating_add(seconds),
+                )),
                 ..Datagram::sample(remote.parse().expect("an address"))
             })
         })
@@ -1656,7 +1658,7 @@ fn peer_prints_packet_sizes_and_none_for_a_direction_without_packets() {
         Observation::Datagram(Datagram {
             direction: Direction::Sent,
             bytes,
-            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            time: after_epoch(Duration::from_secs(1_762_524_985)),
             ..Datagram::sample("74.125.250.129".parse().expect("an address"))
         })
     };
@@ -1703,7 +1705,7 @@ fn peer_prints_last_session_beside_all_time() {
     let report = scratch.path().join("report.md");
     fs::write(&report, REPORT).expect("the report is written");
     let address = "74.125.250.129";
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let base = after_epoch(Duration::from_secs(1_762_524_985));
     let event = |seconds: u64, direction| {
         Observation::Datagram(Datagram {
             direction,
@@ -1807,7 +1809,7 @@ fn peer_prints_last_session_beside_all_time() {
 fn watch_shows_a_returning_peers_seen_before_and_note_on_its_row() {
     let scratch = Scratch::new();
     let peer = "74.125.250.129";
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let base = after_epoch(Duration::from_secs(1_762_524_985));
     let event = |seconds: u64| {
         Observation::Datagram(Datagram {
             bytes: 48,
@@ -1844,7 +1846,7 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
     let scratch = Scratch::new();
     let address = "74.125.250.129";
     let later = "203.0.113.9";
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let base = after_epoch(Duration::from_secs(1_762_524_985));
     let event = |remote: &str, seconds: u64| {
         Observation::Datagram(Datagram {
             bytes: 48,
@@ -1934,7 +1936,7 @@ const REPORT: &str = "## Session numbers\n\n\
 fn peer_prints_the_time_between_the_packets_it_received() {
     let scratch = Scratch::new();
     let peer = "74.125.250.129";
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let base = after_epoch(Duration::from_secs(1_762_524_985));
     let received = |millis| {
         Observation::Datagram(Datagram {
             direction: Direction::Received,
@@ -2010,7 +2012,7 @@ fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
     let event = |remote: &str| {
         Observation::Datagram(Datagram {
             bytes: 48,
-            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            time: after_epoch(Duration::from_secs(1_762_524_985)),
             ..Datagram::sample(remote.parse().expect("an address"))
         })
     };
@@ -2143,7 +2145,7 @@ fn types_switches_a_switched_off_rule_back_on_and_keeps_its_number() {
     assert_eq!(sniffer.stop(), Ok(()));
     let event = Observation::Datagram(Datagram {
         bytes: 48,
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+        time: after_epoch(Duration::from_secs(1_762_524_985)),
         ..Datagram::sample(hidden.parse().expect("an address"))
     });
     let restored = run_on(&scratch, &hiding, vec![event]);

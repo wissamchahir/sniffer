@@ -1,6 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
 
+use crate::test_support::after_epoch;
 use crate::test_support::fixed;
 use etherparse::{
     IpDscp, IpEcn, IpHeaders, Ipv4Extensions, Ipv4Header, Ipv6Extensions, Ipv6Header,
@@ -116,14 +117,19 @@ pub(crate) fn frame_of(datagram_specification: &DatagramSpecification) -> Vec<u8
     match (datagram_specification.piece, datagram_specification.has_tag) {
         (_, true) => frame,
         (Piece::Whole, false) => with_trailing_bytes(frame, datagram_specification.trailing),
-        (Piece::First, false) => fragment(&frame, 0, true, 8 + datagram_specification.payload / 2),
+        (Piece::First, false) => fragment(
+            &frame,
+            0,
+            true,
+            (datagram_specification.payload / 2).saturating_add(8),
+        ),
         (Piece::Later, false) => fragment(&frame, 1, false, datagram_specification.payload / 2),
     }
 }
 
 fn with_trailing_bytes(mut frame: Vec<u8>, trailing: usize) -> Vec<u8> {
-    frame.resize(frame.len() + trailing, 0);
-    let ip_bytes = u16::try_from(frame.len() - ETHERNET_BYTES).expect("a length");
+    frame.resize(frame.len().saturating_add(trailing), 0);
+    let ip_bytes = u16::try_from(frame.len().saturating_sub(ETHERNET_BYTES)).expect("a length");
     frame[16..18].copy_from_slice(&ip_bytes.to_be_bytes());
     frame[24..26].fill(0);
     let header_checksum = etherparse::Ipv4HeaderSlice::from_slice(&frame[ETHERNET_BYTES..])
@@ -140,10 +146,11 @@ pub(crate) fn expected(
 ) -> Option<(IpAddr, Direction, u16)> {
     let bytes = match (datagram_specification.piece, datagram_specification.has_tag) {
         (_, true) | (Piece::Later, false) => return None,
-        (Piece::Whole, false) => {
-            28 + datagram_specification.payload + datagram_specification.trailing
-        }
-        (Piece::First, false) => 28 + datagram_specification.payload / 2,
+        (Piece::Whole, false) => datagram_specification
+            .payload
+            .saturating_add(datagram_specification.trailing)
+            .saturating_add(28),
+        (Piece::First, false) => (datagram_specification.payload / 2).saturating_add(28),
     };
     if [
         datagram_specification.ports.0,
@@ -230,7 +237,7 @@ proptest! {
             frame[frame_index] = byte;
         }
         if let Some(present_kept) = kept {
-            frame.truncate(present_kept.index(frame.len() + 1));
+            frame.truncate(present_kept.index(frame.len().saturating_add(1)));
         }
         let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
         let network = Subnet::new(Ipv4Addr::from(first), prefix_length).expect("a block");
@@ -290,7 +297,7 @@ proptest! {
             frame[place_index] = byte;
         }
         if let Some(kept_index) = kept {
-            frame.truncate(kept_index.index(frame.len() + 1));
+            frame.truncate(kept_index.index(frame.len().saturating_add(1)));
         }
         let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
         let special = Registry::built_in();
@@ -307,7 +314,7 @@ fn network() -> Subnet {
 }
 
 fn time() -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534)
+    after_epoch(Duration::from_secs(1_793_999_534))
 }
 
 pub(crate) fn udp(
@@ -1209,8 +1216,8 @@ fn last_piece(whole: &[u8], offset_in_eight_bytes: u16, kept: usize) -> Vec<u8> 
 }
 
 fn fragment(whole: &[u8], offset_in_eight_bytes: u16, has_more: bool, kept: usize) -> Vec<u8> {
-    let ip_bytes = IP_HEADER_BYTES + kept;
-    let mut frame = whole[..ETHERNET_BYTES + ip_bytes].to_vec();
+    let ip_bytes = IP_HEADER_BYTES.saturating_add(kept);
+    let mut frame = whole[..ETHERNET_BYTES.saturating_add(ip_bytes)].to_vec();
     let flags = if has_more { 0x2000 } else { 0 };
     frame[16..18].copy_from_slice(&u16::try_from(ip_bytes).expect("a length").to_be_bytes());
     frame[20..22].copy_from_slice(&(flags | offset_in_eight_bytes).to_be_bytes());

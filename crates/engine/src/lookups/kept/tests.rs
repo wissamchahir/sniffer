@@ -37,7 +37,7 @@ fn ipv4(address: [u8; 4]) -> IpAddr {
 }
 
 fn at(seconds: Duration) -> SystemTime {
-    UNIX_EPOCH + seconds
+    UNIX_EPOCH.checked_add(seconds).unwrap_or(UNIX_EPOCH)
 }
 
 fn google() -> Registration {
@@ -801,7 +801,7 @@ proptest! {
             at(NOW),
         );
         prop_assert_eq!(
-            kept.hostname_answer(GOOGLE, at(NOW + Duration::from_mins(1))),
+            kept.hostname_answer(GOOGLE, at(NOW.saturating_add(Duration::from_mins(1)))),
             Some(Settled::Found(answer))
         );
     }

@@ -84,7 +84,9 @@ fn lines<'text>(
         if trimmed_line.is_empty() || trimmed_line.starts_with('#') {
             continue;
         }
-        let refusal = || ParseError::NoAddressBlock { line: index + 1 };
+        let refusal = || ParseError::NoAddressBlock {
+            line: index.saturating_add(1),
+        };
         let (block, rest) = split(trimmed_line).ok_or_else(refusal)?;
         let parsed = Subnet::try_from(block).ok().ok_or_else(refusal)?;
         found.push(Line {

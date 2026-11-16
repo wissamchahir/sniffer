@@ -95,10 +95,10 @@ pub(crate) fn duration(duration: Duration) -> String {
         if parts.len() == 2 {
             break;
         }
-        let count = seconds / size;
+        let count = seconds.checked_div(size).unwrap_or(0);
         if count > 0 || (size == 1 && parts.is_empty()) {
             parts.push(counted(count, unit, &format!("{unit}s")));
-            seconds %= size;
+            seconds = seconds.checked_rem(size).unwrap_or(0);
         }
     }
     parts.join(" ")
@@ -111,7 +111,11 @@ fn span(duration: Duration) -> String {
         .find(|(size, _)| seconds >= *size)
         .copied()
         .unwrap_or((1, "second"));
-    counted(seconds / size, unit, &format!("{unit}s"))
+    counted(
+        seconds.checked_div(size).unwrap_or(0),
+        unit,
+        &format!("{unit}s"),
+    )
 }
 
 pub(crate) fn traffic(traffic: Traffic) -> String {

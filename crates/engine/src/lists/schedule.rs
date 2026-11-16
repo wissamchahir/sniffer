@@ -513,7 +513,10 @@ impl Service for ListsService {
     const THREAD: &str = "lists";
 
     fn begin(&mut self, now: Moment) {
-        self.next_check = now.instant + self.check_every;
+        self.next_check = now
+            .instant
+            .checked_add(self.check_every)
+            .unwrap_or(now.instant);
         let watch = self.network.watch_reach(
             self.mailbox
                 .sink(|reach| Event(Happening::Link(Link::from_reach(reach)))),
@@ -599,13 +602,18 @@ impl Service for ListsService {
         });
         Some(wake.map_or(self.next_check, |next_wake| {
             let wait = next_wake.duration_since(now.wall).unwrap_or_default();
-            (now.instant + wait).min(self.next_check)
+            now.instant
+                .checked_add(wait)
+                .map_or(self.next_check, |at| at.min(self.next_check))
         }))
     }
 
     fn wake(&mut self, now: Moment) {
         if now.instant >= self.next_check {
-            self.next_check = now.instant + self.check_every;
+            self.next_check = now
+                .instant
+                .checked_add(self.check_every)
+                .unwrap_or(now.instant);
             self.restale(now);
         }
         self.pump(now);

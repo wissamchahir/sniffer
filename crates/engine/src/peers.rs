@@ -205,7 +205,10 @@ impl Peers {
 
     #[must_use]
     pub fn count(&self) -> usize {
-        self.chunks.len() * CHUNK + self.newest.len()
+        self.chunks
+            .len()
+            .saturating_mul(CHUNK)
+            .saturating_add(self.newest.len())
     }
 
     #[must_use]
@@ -246,7 +249,11 @@ impl<'peers> Iterator for Iter<'peers> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.current.len() + self.chunks.len() * CHUNK + self.newest.len();
+        let left = self
+            .current
+            .len()
+            .saturating_add(self.chunks.len().saturating_mul(CHUNK))
+            .saturating_add(self.newest.len());
         (left, Some(left))
     }
 }

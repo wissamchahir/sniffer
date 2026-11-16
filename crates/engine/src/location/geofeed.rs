@@ -56,7 +56,7 @@ impl Geofeed {
         for (block, stated) in rows {
             let place = *known.entry(stated.clone()).or_insert_with(|| {
                 places.push(stated);
-                places.len() - 1
+                places.len().saturating_sub(1)
             });
             keyed.push(Keyed {
                 is_ipv4: block.is_ipv4(),

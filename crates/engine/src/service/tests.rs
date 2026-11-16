@@ -49,7 +49,7 @@ impl Service for Counter {
     fn command(&mut self, order: Order, now: Moment) {
         match order {
             Order::Add(amount) => {
-                let total = self.tally.read(|tally| tally.added) + amount;
+                let total = self.tally.read(|tally| tally.added).saturating_add(amount);
                 self.tally.update(|tally| {
                     tally.added = total;
                     tally.handled.push("add".to_owned());
@@ -59,7 +59,7 @@ impl Service for Counter {
                 let sink = self.mailbox.sink(|relayed| relayed);
                 thread::spawn(move || sink.has_delivered(word));
             }
-            Order::WakeIn(delay) => self.alarm = Some(now.instant + delay),
+            Order::WakeIn(delay) => self.alarm = now.instant.checked_add(delay),
             Order::Fail => panic!("the counter gives up"),
         }
     }
@@ -75,7 +75,7 @@ impl Service for Counter {
     fn wake(&mut self, _now: Moment) {
         self.alarm = None;
         self.tally.update(|tally| {
-            tally.wakes += 1;
+            tally.wakes = tally.wakes.saturating_add(1);
             tally.handled.push("wake".to_owned());
         });
     }
@@ -266,7 +266,7 @@ impl Service for Alarmed {
     fn wake(&mut self, _now: Moment) {
         if self.units > 0 {
             thread::sleep(Duration::from_millis(10));
-            self.units -= 1;
+            self.units = self.units.saturating_sub(1);
             self.log.update(|log| log.push("unit".to_owned()));
         } else {
             self.should_wake_now = false;

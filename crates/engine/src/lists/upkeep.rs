@@ -268,7 +268,7 @@ impl Every {
                     .is_ok_and(|age| age >= self.interval().saturating_mul(MISSED_FOR_STALE))
             }),
             Self::Month => memory.month().is_some_and(|held| {
-                Month::of(now).count() - held.count() >= i64::from(MISSED_FOR_STALE)
+                Month::of(now).count().saturating_sub(held.count()) >= i64::from(MISSED_FOR_STALE)
             }),
         }
     }

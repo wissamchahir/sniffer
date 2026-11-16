@@ -139,10 +139,10 @@ pub(super) fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
     let mut confirmations = Vec::new();
     let mut start = 0;
     for (comma, _) in given.match_indices(',') {
-        let rest = given.get(comma + 1..).unwrap_or_default();
+        let rest = given.get(comma.saturating_add(1)..).unwrap_or_default();
         if begins_rule(rest) {
             confirmations.push(given.get(start..comma).unwrap_or_default());
-            start = comma + 1;
+            start = comma.saturating_add(1);
         }
     }
     confirmations.push(given.get(start..).unwrap_or_default());

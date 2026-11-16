@@ -358,7 +358,7 @@ pub(crate) fn main(
             Ok(text) => texts.push(text),
             Err(_) => {
                 return write_failure(
-                    &CommandFailure::Unable(wording::not_text(position + 1)),
+                    &CommandFailure::Unable(wording::not_text(position.saturating_add(1))),
                     errors,
                     format,
                 );

@@ -10,7 +10,9 @@ static MEASURING: Mutex<()> = Mutex::new(());
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let held = HELD.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+        let held = HELD
+            .fetch_add(layout.size(), Ordering::Relaxed)
+            .saturating_add(layout.size());
         MOST_HELD.fetch_max(held, Ordering::Relaxed);
         unsafe { System.alloc(layout) }
     }

@@ -503,7 +503,8 @@ pub fn hold_storage_until_asked_to_stop(sniffer: &Sniffer) -> HeldStorage {
     let (finished, has_finished) = mpsc::channel();
     let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerSummary>, Problem>| {
         started.send(()).unwrap_or_default();
-        let deadline = Instant::now() + PATIENCE;
+        let now = Instant::now();
+        let deadline = now.checked_add(PATIENCE).unwrap_or(now);
         while storage.is_accepting() && Instant::now() < deadline {
             thread::yield_now();
         }
@@ -552,8 +553,23 @@ pub(crate) fn gives_up_when(is_asked: bool, message: &str) {
 }
 
 #[must_use]
+pub fn after(time: SystemTime, duration: Duration) -> SystemTime {
+    time.checked_add(duration).unwrap_or(time)
+}
+
+#[must_use]
+pub fn before(time: SystemTime, duration: Duration) -> SystemTime {
+    time.checked_sub(duration).unwrap_or(time)
+}
+
+#[must_use]
+pub fn after_epoch(duration: Duration) -> SystemTime {
+    after(SystemTime::UNIX_EPOCH, duration)
+}
+
+#[must_use]
 pub fn clock() -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(NOW)
+    after_epoch(Duration::from_secs(NOW))
 }
 
 #[must_use]
@@ -598,11 +614,10 @@ pub fn recorded_computer() -> Option<Vec<Datagram>> {
     for row in include_str!("../tests/recordings/this-pc.txt").lines() {
         let (stamp, frame) = row.split_once(' ')?;
         let (seconds, microseconds) = stamp.split_once('.')?;
-        let time = SystemTime::UNIX_EPOCH
-            + Duration::new(
-                seconds.parse().ok()?,
-                microseconds.parse::<u32>().ok()?.checked_mul(1_000)?,
-            );
+        let time = after_epoch(Duration::new(
+            seconds.parse().ok()?,
+            microseconds.parse::<u32>().ok()?.checked_mul(1_000)?,
+        ));
         let bytes = frame
             .as_bytes()
             .chunks(2)
@@ -1653,9 +1668,10 @@ impl Computer {
 
 #[cfg(test)]
 pub(crate) fn at(milliseconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH
-        + Duration::from_secs(1_793_999_534)
-        + Duration::from_millis(milliseconds)
+    after(
+        after_epoch(Duration::from_secs(1_793_999_534)),
+        Duration::from_millis(milliseconds),
+    )
 }
 
 #[cfg(test)]

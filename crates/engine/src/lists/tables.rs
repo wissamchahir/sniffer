@@ -155,7 +155,7 @@ impl NetworkTables {
     }
 
     pub(crate) fn records(&self) -> usize {
-        self.networks.len() + self.words.len()
+        self.networks.len().saturating_add(self.words.len())
     }
 
     pub(crate) fn company(&self, table: NetworkTable, network: u32) -> Option<&Arc<str>> {

@@ -156,7 +156,7 @@ impl Placings {
         };
         let (left, located) = entry.get_mut();
         if *left > 1 {
-            *left -= 1;
+            *left = left.saturating_sub(1);
             return located.clone();
         }
         entry.remove().1
@@ -188,10 +188,10 @@ pub(crate) fn listings(
 pub(crate) fn located(lists: &Lists, locations: &Locations, addresses: &[IpAddr]) -> Placings {
     let mut placings = HashMap::with_capacity(addresses.len());
     for address in addresses {
-        placings
+        let placing = placings
             .entry(*address)
-            .or_insert_with(|| (0, lists.located_in(locations, *address)))
-            .0 += 1;
+            .or_insert_with(|| (0, lists.located_in(locations, *address)));
+        placing.0 = usize::saturating_add(placing.0, 1);
     }
     Placings(placings)
 }

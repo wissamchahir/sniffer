@@ -20,6 +20,7 @@ use crate::sniffer::Sniffer;
 use crate::storage::Event as StorageEvent;
 use crate::test_support::{ManualClock, Opening, TestCapture, wi_fi};
 use crate::test_support::{Scratch, THIS_COMPUTER, TestEngine, WI_FI_DESCRIPTION, WI_FI_ID};
+use crate::test_support::{after, after_epoch};
 use crate::test_support::{has_started, until};
 
 const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
@@ -86,8 +87,9 @@ fn milliseconds(time: SystemTime) -> SystemTime {
     let since = time
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();
-    SystemTime::UNIX_EPOCH
-        + Duration::from_millis(u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+    after_epoch(Duration::from_millis(
+        u64::try_from(since.as_millis()).unwrap_or(u64::MAX),
+    ))
 }
 
 #[derive(Debug)]
@@ -648,7 +650,7 @@ impl Gate {
 
 impl Owners for Gate {
     fn owner(&self, _address: IpAddr) -> Owner {
-        let visit = self.visits.fetch_add(1, Ordering::AcqRel) + 1;
+        let visit = self.visits.fetch_add(1, Ordering::AcqRel).saturating_add(1);
         if visit == self.held_at
             && let Some(release) = self.release.lock().recovered().take()
         {
@@ -764,7 +766,7 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
                 },
                 direction: Direction::Sent,
                 bytes: 60,
-                time: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
+                time: after_epoch(Duration::from_secs(1)),
                 ..Datagram::sample(Ipv4Addr::from(FIRST_HOST.wrapping_add(host)).into())
             },
             Owner::Unlisted,
@@ -793,9 +795,10 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
             },
             direction: Direction::Received,
             bytes: 60,
-            time: SystemTime::UNIX_EPOCH
-                + Duration::from_secs(1)
-                + Duration::from_millis(u64::from(count / 1_000)),
+            time: after(
+                after_epoch(Duration::from_secs(1)),
+                Duration::from_millis(u64::from(count / 1_000)),
+            ),
             ..Datagram::sample(Ipv4Addr::from(FIRST_HOST.wrapping_add(count % PEERS)).into())
         };
         assert!(received_sink.has_delivered(datagram));

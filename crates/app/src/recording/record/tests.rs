@@ -14,8 +14,8 @@ use sniffer_engine::recording::Entry;
 use sniffer_engine::service::{Changes, Doorbell};
 use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
 use sniffer_engine::test_support::{
-    INTERNET_PEER, PATIENCE, THIS_COMPUTER, hold_capture_at_its_next_feed, recorded_computer,
-    until, waiting_outside,
+    INTERNET_PEER, PATIENCE, THIS_COMPUTER, after_epoch, hold_capture_at_its_next_feed,
+    recorded_computer, until, waiting_outside,
 };
 
 use super::record_to;
@@ -41,7 +41,7 @@ fn datagram() -> Datagram {
                 has_zero_identification: false,
             }),
         }),
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+        time: after_epoch(Duration::from_secs(1_793_999_534)),
         ..Datagram::sample(INTERNET_PEER.into())
     }
 }
@@ -161,7 +161,7 @@ fn from_device(remote: &str, hardware: [u8; 6]) -> Observation {
     Observation::Datagram(Datagram {
         sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+        time: after_epoch(Duration::from_secs(1_793_999_534)),
         ..Datagram::sample(remote.parse().expect("an address"))
     })
 }
@@ -611,7 +611,7 @@ struct Panicking {
 
 impl Write for Panicking {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.writes += 1;
+        self.writes = self.writes.saturating_add(1);
         if self.writes > 1 {
             panic::panic_any("the disk vanished");
         }

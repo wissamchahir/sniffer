@@ -197,20 +197,20 @@ where
     S: AsRef<[u8]>,
 {
     #[cfg(test)]
-    WALKS.with(|walks| walks.set(walks.get() + 1));
+    WALKS.with(|walks| walks.set(walks.get().saturating_add(1)));
     let limit = most_items(reader)?;
     let networks = reader
         .networks(WithinOptions::default())
         .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
-    let mut items = 0;
-    let mut records = 0;
+    let mut items = 0_usize;
+    let mut records = 0_usize;
     for network in networks {
-        items += 1;
+        items = items.saturating_add(1);
         if items > limit {
             return Err(GeoIpError::Loops);
         }
         if network.is_ok() {
-            records += 1;
+            records = records.saturating_add(1);
         }
     }
     Ok(records)

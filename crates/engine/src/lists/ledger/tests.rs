@@ -1,6 +1,7 @@
 use std::fs;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::test_support::after_epoch;
 use crate::test_support::fixed;
 use proptest::prelude::*;
 
@@ -65,7 +66,7 @@ fn a_memory() -> impl Strategy<Value = Memory> {
                 stamp,
             )| {
                 Memory::new(
-                    Some(UNIX_EPOCH + Duration::from_secs(confirmed)),
+                    Some(after_epoch(Duration::from_secs(confirmed))),
                     Validators {
                         entity_tag: has_entity_tag
                             .then(|| EntityTag::parse(entity_tag))
@@ -78,7 +79,7 @@ fn a_memory() -> impl Strategy<Value = Memory> {
                         Failure::Recorded(error),
                         has_retry.then(|| {
                             Retry::new(
-                                UNIX_EPOCH + Duration::from_secs(not_before),
+                                after_epoch(Duration::from_secs(not_before)),
                                 streak,
                                 is_told,
                             )
@@ -91,7 +92,7 @@ fn a_memory() -> impl Strategy<Value = Memory> {
 }
 
 fn at(seconds: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(seconds)
+    after_epoch(Duration::from_secs(seconds))
 }
 
 fn remembered() -> Memory {

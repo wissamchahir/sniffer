@@ -212,7 +212,7 @@ mod tests {
         for maker in ["Message::new(", "io::Error::other(", "io::Error::new("] {
             for (start, _) in production.match_indices(maker) {
                 let argument = production
-                    .get(start + maker.len()..)
+                    .get(start.saturating_add(maker.len())..)
                     .unwrap_or_default()
                     .split([')', ';'])
                     .next()
@@ -225,7 +225,7 @@ mod tests {
                 let mut depth = 0_u32;
                 for character in literal.chars() {
                     match character {
-                        '{' => depth += 1,
+                        '{' => depth = depth.saturating_add(1),
                         '}' => depth = depth.saturating_sub(1),
                         _ if depth == 0 => outside.push(character),
                         _ => {}

@@ -434,7 +434,7 @@ mod tests {
             if entry.th32OwnerProcessID == process
                 && description_of(entry.th32ThreadID).is_some_and(|description| description == name)
             {
-                count += 1;
+                count = usize::saturating_add(count, 1);
             }
             found = unsafe { Thread32Next(snapshot, &raw mut entry) };
         }

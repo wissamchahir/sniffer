@@ -60,7 +60,7 @@ pub(crate) fn millionths(text: &str) -> Option<u64> {
     };
     whole(whole_part)?
         .checked_mul(MILLIONTHS_PER_WHOLE)?
-        .checked_add(fraction_number.checked_mul(10_u64.pow(DECIMALS - digits))?)
+        .checked_add(fraction_number.checked_mul(10_u64.pow(DECIMALS.saturating_sub(digits)))?)
 }
 
 #[cfg(test)]

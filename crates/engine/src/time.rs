@@ -19,6 +19,9 @@ pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
 const MINUTES_PER_HOUR: i64 = 60;
 pub(crate) const SECONDS_PER_HOUR: i64 = SECONDS_PER_MINUTE * MINUTES_PER_HOUR;
 pub(crate) const SECONDS_PER_DAY: i64 = 86_400;
+const UNSIGNED_SECONDS_PER_MINUTE: u64 = SECONDS_PER_MINUTE.unsigned_abs();
+const UNSIGNED_SECONDS_PER_HOUR: u64 = SECONDS_PER_HOUR.unsigned_abs();
+const UNSIGNED_SECONDS_PER_DAY: u64 = SECONDS_PER_DAY.unsigned_abs();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Date {
@@ -38,17 +41,12 @@ pub(crate) struct Utc {
 pub(crate) fn utc_of(time: SystemTime) -> Utc {
     let since = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
     let seconds = since.as_secs();
-    let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
-    let rest = seconds % seconds_per_day;
-    let (hour, minute) = (
-        SECONDS_PER_HOUR.unsigned_abs(),
-        SECONDS_PER_MINUTE.unsigned_abs(),
-    );
+    let rest = seconds % UNSIGNED_SECONDS_PER_DAY;
     Utc {
-        date: date_of_days(i64::try_from(seconds / seconds_per_day).unwrap_or(i64::MAX)),
-        hour: rest / hour,
-        minute: rest % hour / minute,
-        second: rest % minute,
+        date: date_of_days(i64::try_from(seconds / UNSIGNED_SECONDS_PER_DAY).unwrap_or(i64::MAX)),
+        hour: rest / UNSIGNED_SECONDS_PER_HOUR,
+        minute: rest % UNSIGNED_SECONDS_PER_HOUR / UNSIGNED_SECONDS_PER_MINUTE,
+        second: rest % UNSIGNED_SECONDS_PER_MINUTE,
         nanosecond: since.subsec_nanos(),
     }
 }
@@ -72,21 +70,38 @@ pub(crate) fn date_of_days(days_since_epoch: i64) -> Date {
     let days = days_since_epoch.saturating_add(DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH);
     let era = days.div_euclid(DAYS_PER_ERA);
     let day_of_era = days.rem_euclid(DAYS_PER_ERA);
-    let year_of_era = (day_of_era - day_of_era / DAYS_IN_FOUR_COMMON_YEARS
-        + day_of_era / DAYS_IN_A_COMMON_CENTURY
-        - day_of_era / LAST_DAY_OF_ERA)
+    let year_of_era = day_of_era
+        .saturating_sub(day_of_era / DAYS_IN_FOUR_COMMON_YEARS)
+        .saturating_add(day_of_era / DAYS_IN_A_COMMON_CENTURY)
+        .saturating_sub(day_of_era / LAST_DAY_OF_ERA)
         / DAYS_PER_YEAR;
-    let day_of_year = day_of_era
-        - (DAYS_PER_YEAR * year_of_era + year_of_era / YEARS_PER_LEAP_DAY
-            - year_of_era / YEARS_PER_CENTURY);
-    let month_from_march =
-        (MONTHS_PER_MARCH_GROUP * day_of_year + MARCH_GROUP_OFFSET) / DAYS_PER_MARCH_GROUP;
+    let day_of_year = day_of_era.saturating_sub(
+        DAYS_PER_YEAR
+            .saturating_mul(year_of_era)
+            .saturating_add(year_of_era / YEARS_PER_LEAP_DAY)
+            .saturating_sub(year_of_era / YEARS_PER_CENTURY),
+    );
+    let month_from_march = MONTHS_PER_MARCH_GROUP
+        .saturating_mul(day_of_year)
+        .saturating_add(MARCH_GROUP_OFFSET)
+        / DAYS_PER_MARCH_GROUP;
     let day = day_of_year
-        - (DAYS_PER_MARCH_GROUP * month_from_march + MARCH_GROUP_OFFSET) / MONTHS_PER_MARCH_GROUP
-        + 1;
-    let month = (month_from_march + MARCH - 1).rem_euclid(MONTHS_PER_YEAR) + 1;
+        .saturating_sub(
+            DAYS_PER_MARCH_GROUP
+                .saturating_mul(month_from_march)
+                .saturating_add(MARCH_GROUP_OFFSET)
+                / MONTHS_PER_MARCH_GROUP,
+        )
+        .saturating_add(1);
+    let month = month_from_march
+        .saturating_add(MARCH)
+        .saturating_sub(1)
+        .rem_euclid(MONTHS_PER_YEAR)
+        .saturating_add(1);
     Date {
-        year: year_of_era + era * YEARS_PER_ERA + i64::from(month <= 2),
+        year: year_of_era
+            .saturating_add(era.saturating_mul(YEARS_PER_ERA))
+            .saturating_add(i64::from(month <= 2)),
         month: month as u8,
         day: day as u8,
     }
@@ -97,18 +112,27 @@ pub(crate) fn days_of_date(date: Date) -> i64 {
     let Date { year, month, day } = date;
     let month_number = i64::from(month);
     let day_number = i64::from(day);
-    let shifted_year = year - i64::from(month_number <= 2);
+    let shifted_year = year.saturating_sub(i64::from(month_number <= 2));
     let era = shifted_year.div_euclid(YEARS_PER_ERA);
-    let year_of_era = shifted_year - era * YEARS_PER_ERA;
-    let month_from_march = (month_number + MONTHS_PER_YEAR - MARCH).rem_euclid(MONTHS_PER_YEAR);
-    let day_of_year = (DAYS_PER_MARCH_GROUP * month_from_march + MARCH_GROUP_OFFSET)
-        / MONTHS_PER_MARCH_GROUP
-        + day_number
-        - 1;
-    let day_of_era = year_of_era * DAYS_PER_YEAR + year_of_era / YEARS_PER_LEAP_DAY
-        - year_of_era / YEARS_PER_CENTURY
-        + day_of_year;
-    era * DAYS_PER_ERA + day_of_era - DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH
+    let year_of_era = shifted_year.saturating_sub(era.saturating_mul(YEARS_PER_ERA));
+    let month_from_march = month_number
+        .saturating_add(MONTHS_PER_YEAR)
+        .saturating_sub(MARCH)
+        .rem_euclid(MONTHS_PER_YEAR);
+    let day_of_year = (DAYS_PER_MARCH_GROUP
+        .saturating_mul(month_from_march)
+        .saturating_add(MARCH_GROUP_OFFSET)
+        / MONTHS_PER_MARCH_GROUP)
+        .saturating_add(day_number)
+        .saturating_sub(1);
+    let day_of_era = year_of_era
+        .saturating_mul(DAYS_PER_YEAR)
+        .saturating_add(year_of_era / YEARS_PER_LEAP_DAY)
+        .saturating_sub(year_of_era / YEARS_PER_CENTURY)
+        .saturating_add(day_of_year);
+    era.saturating_mul(DAYS_PER_ERA)
+        .saturating_add(day_of_era)
+        .saturating_sub(DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH)
 }
 
 pub(crate) fn seconds_since_epoch(time: SystemTime) -> Option<u64> {
@@ -153,18 +177,18 @@ mod tests {
     fn next_day(date: Date) -> Date {
         if date.day < days_in_month(date.year, date.month) {
             Date {
-                day: date.day + 1,
+                day: date.day.saturating_add(1),
                 ..date
             }
         } else if date.month < 12 {
             Date {
-                month: date.month + 1,
+                month: date.month.saturating_add(1),
                 day: 1,
                 ..date
             }
         } else {
             Date {
-                year: date.year + 1,
+                year: date.year.saturating_add(1),
                 month: 1,
                 day: 1,
             }

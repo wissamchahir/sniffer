@@ -21,7 +21,7 @@ use sniffer_engine::sightings::{
 };
 use sniffer_engine::source::{Origin, Source as ValueSource, Sourced};
 use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
-use sniffer_engine::test_support::{Sizes, clock as now};
+use sniffer_engine::test_support::{Sizes, before, clock as now};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
@@ -65,7 +65,7 @@ fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
             remote_ports: PortTrail::of(6672),
             local_ports: PortTrail::of(6672),
             received_gaps: None,
-            last_packet: now() - Duration::from_secs(120),
+            last_packet: before(now(), Duration::from_secs(120)),
         }),
         country: None,
         country_source: None,

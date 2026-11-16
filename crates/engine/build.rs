@@ -21,7 +21,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             .duration_since(UNIX_EPOCH)
             .ok()
             .map_or(0, |since| {
-                since.as_secs() / SECONDS_PER_DAY * SECONDS_PER_DAY
+                since
+                    .as_secs()
+                    .saturating_sub(since.as_secs() % SECONDS_PER_DAY)
             }),
     };
     println!("cargo::rustc-env=SNIFFER_BUILD_AT={build_at}");

@@ -130,7 +130,7 @@ impl Icu {
         let saving_offset = self.field(&calendar, DAYLIGHT_SAVING_OFFSET, &mut status);
         (status <= NO_ERROR).then_some(())?;
         Some(LocalTime {
-            weekday: Weekday::after_sunday(i64::from(weekday) - SUNDAY)?,
+            weekday: Weekday::after_sunday(i64::from(weekday).saturating_sub(SUNDAY))?,
             hour: u8::try_from(hour).ok()?,
             minute: u8::try_from(minute).ok()?,
             utc_offset_minutes: zone_offset.checked_add(saving_offset)? / MILLISECONDS_PER_MINUTE,

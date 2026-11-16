@@ -97,7 +97,7 @@ pub(crate) fn check(check: &Check, captured: Option<&Captured<'_>>) -> String {
         .findings
         .iter()
         .enumerate()
-        .map(|(position, finding)| numbered(position + 1, &check_problem(finding)))
+        .map(|(position, finding)| numbered(position.saturating_add(1), &check_problem(finding)))
         .collect();
     format!("{scope}\n{verdict}\n{players}\n{idle}{problems}")
 }

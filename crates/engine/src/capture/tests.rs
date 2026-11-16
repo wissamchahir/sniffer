@@ -74,7 +74,7 @@ impl Recording {
             }
             file.extend_from_slice(bytes);
         }
-        file.truncate(file.len() - cut_bytes);
+        file.truncate(file.len().saturating_sub(cut_bytes));
         let scratch = Scratch::new();
         let path = scratch.path().join("recording.pcap");
         fs::write(&path, file).expect("the recording writes");
@@ -252,9 +252,9 @@ fn the_kernel_filter_counts_fragments_as_the_reader_does() {
 fn counted(events: &[Observation]) -> (u64, u64) {
     events
         .iter()
-        .fold((0, 0), |(ipv6, teredo), event| match event {
-            Observation::Unread(Unread::Ipv6) => (ipv6 + 1, teredo),
-            Observation::Unread(Unread::Teredo) => (ipv6, teredo + 1),
+        .fold((0_u64, 0_u64), |(ipv6, teredo), event| match event {
+            Observation::Unread(Unread::Ipv6) => (ipv6.saturating_add(1), teredo),
+            Observation::Unread(Unread::Teredo) => (ipv6, teredo.saturating_add(1)),
             Observation::Datagram(_)
             | Observation::Arp(_)
             | Observation::Syn(_)

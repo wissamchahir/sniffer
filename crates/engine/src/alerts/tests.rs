@@ -10,6 +10,7 @@ use crate::hiding::Target;
 use crate::line::{DEFAULT_TARGET, ECHO_INTERVAL, LOG_LIMIT, Quality};
 use crate::sniffer::{Need, Readiness, Sniffer, StorageOnly};
 use crate::storage::{Edit, SettingValue};
+use crate::test_support::after_epoch;
 use crate::test_support::{
     CONSOLE, FRIEND, GOOGLE, INTERNET_PEER, ManualClock, Opening, STEADY_DELAY, Scratch,
     ScriptedNeighbours, ScriptedPinger, TestCapture, TestEngine, UnpluggedPinger, hotspot,
@@ -459,7 +460,7 @@ fn tells_nothing_while_every_alert_is_off() {
 }
 
 fn at(seconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    after_epoch(Duration::from_secs(seconds))
 }
 
 fn echoes(line: &mut Quality, from: u64, answers: &[bool]) {

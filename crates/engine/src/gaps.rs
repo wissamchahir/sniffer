@@ -86,20 +86,21 @@ impl Ring {
         if let Some(slot) = self.values.get_mut(self.next) {
             *slot = gap;
         }
-        self.next = (self.next + 1) % CAPACITY;
+        self.next = self.next.saturating_add(1) % CAPACITY;
         self.length = self.length.saturating_add(1).min(CAPACITY);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::after_epoch;
     use std::time::{Duration, SystemTime};
 
     use super::{CAPACITY, Gaps};
     use crate::analysis::Spread;
 
     fn at(microseconds: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_micros(microseconds)
+        after_epoch(Duration::from_micros(microseconds))
     }
 
     fn gaps_of(times: &[u64]) -> Gaps {

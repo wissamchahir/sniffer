@@ -230,10 +230,10 @@ mod tests {
     fn link(chain: &mut [DNS_RECORDA]) {
         let base = chain.as_mut_ptr();
         for index in 0..chain.len() {
-            let next = if index + 1 == chain.len() {
+            let next = if index.saturating_add(1) == chain.len() {
                 ptr::null_mut()
             } else {
-                unsafe { base.add(index + 1) }
+                unsafe { base.add(index.saturating_add(1)) }
             };
             let record = unsafe { base.add(index) };
             unsafe { (*record).pNext = next };

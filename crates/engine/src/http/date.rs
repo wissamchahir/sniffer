@@ -107,7 +107,7 @@ pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> 
                     days_in_month(*year, fields.month)
                         .is_some_and(|days| i64::from(fields.day) <= days)
                         && seconds_since_epoch(
-                            year - TWO_DIGIT_YEAR_REACH,
+                            year.saturating_sub(TWO_DIGIT_YEAR_REACH),
                             fields.month,
                             fields.day,
                             fields.clock,
@@ -127,7 +127,7 @@ pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> 
     {
         return None;
     }
-    let seconds = midnight + fields.clock;
+    let seconds = midnight.saturating_add(fields.clock);
     match u64::try_from(seconds) {
         Ok(after) => UNIX_EPOCH.checked_add(Duration::from_secs(after)),
         Err(_) => UNIX_EPOCH.checked_sub(Duration::from_secs(seconds.unsigned_abs())),
@@ -169,9 +169,10 @@ fn seconds_of_day(clock: &str) -> Option<i64> {
             let (hour_number, minute_number, second_number): (i64, i64, i64) =
                 (digits(hour, 2)?, digits(minute, 2)?, digits(second, 2)?);
             (hour_number <= 23 && minute_number <= 59 && second_number <= 60).then_some(
-                hour_number * time::SECONDS_PER_HOUR
-                    + minute_number * time::SECONDS_PER_MINUTE
-                    + second_number,
+                hour_number
+                    .saturating_mul(time::SECONDS_PER_HOUR)
+                    .saturating_add(minute_number.saturating_mul(time::SECONDS_PER_MINUTE))
+                    .saturating_add(second_number),
             )
         }
         _ => None,
@@ -185,7 +186,7 @@ fn is_leap(year: i64) -> bool {
 fn days_in_month(year: i64, month: u8) -> Option<i64> {
     MONTHS
         .get(usize::from(month))
-        .map(|(_, days)| days + i64::from(month == FEBRUARY && is_leap(year)))
+        .map(|(_, days)| days.saturating_add(i64::from(month == FEBRUARY && is_leap(year))))
 }
 
 fn seconds_since_epoch(year: i64, month: u8, day: u8, clock: i64) -> i64 {
@@ -194,6 +195,7 @@ fn seconds_since_epoch(year: i64, month: u8, day: u8, clock: i64) -> i64 {
         year,
         month: one_based_month,
         day,
-    }) * time::SECONDS_PER_DAY
-        + clock
+    })
+    .saturating_mul(time::SECONDS_PER_DAY)
+    .saturating_add(clock)
 }

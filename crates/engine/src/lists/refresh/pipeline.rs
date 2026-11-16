@@ -410,7 +410,9 @@ impl<W: Write> Write for Capped<W> {
             return Err(io::Error::from(io::ErrorKind::FileTooLarge));
         }
         let written = self.inner.write(bytes)?;
-        self.left -= u64::try_from(written).unwrap_or(u64::MAX).min(self.left);
+        self.left = self
+            .left
+            .saturating_sub(u64::try_from(written).unwrap_or(u64::MAX));
         Ok(written)
     }
 

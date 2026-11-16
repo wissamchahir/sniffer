@@ -24,7 +24,7 @@ impl Read for Counted<'_> {
         let (source, left) = self.left.split_at(length);
         target.copy_from_slice(source);
         self.left = left;
-        self.bytes_read += length;
+        self.bytes_read = self.bytes_read.saturating_add(length);
         Ok(length)
     }
 }

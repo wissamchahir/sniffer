@@ -41,10 +41,10 @@ pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
         }
         current.start = *time;
         if !(is_in_play(previous.activity) && is_in_play(current.activity)) {
-            current.region += 1;
+            current.region = current.region.saturating_add(1);
         }
         if previous.activity != current.activity {
-            current.run += 1;
+            current.run = current.run.saturating_add(1);
         }
         segments.push(current);
     }

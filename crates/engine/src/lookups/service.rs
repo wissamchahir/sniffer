@@ -356,7 +356,11 @@ impl LookupService {
             }
             LookupProgress::Failed { peer, reason } => {
                 let delay = self.hostnames.failed(peer);
-                self.hostnames.add(peer, now.instant + delay, None);
+                self.hostnames.add(
+                    peer,
+                    now.instant.checked_add(delay).unwrap_or(now.instant),
+                    None,
+                );
                 self.lookups.update(|lookups| {
                     lookups.work_hostname(
                         peer,
@@ -605,8 +609,11 @@ impl LookupService {
         now: Moment,
     ) {
         let delay = self.registrations.failed(address);
-        self.registrations
-            .add(address, now.instant + delay, Some(host.clone()));
+        self.registrations.add(
+            address,
+            now.instant.checked_add(delay).unwrap_or(now.instant),
+            Some(host.clone()),
+        );
         let state = self.hosts.of(host);
         self.retry_registration(address, state, reason);
     }

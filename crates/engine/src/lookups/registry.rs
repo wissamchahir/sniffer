@@ -200,13 +200,20 @@ fn until_midnight(wall: SystemTime) -> Duration {
         .unwrap_or(Duration::ZERO)
         .as_secs();
     let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
-    Duration::from_secs((seconds_per_day - seconds % seconds_per_day) % seconds_per_day)
+    let into_day = seconds.checked_rem(seconds_per_day).unwrap_or_default();
+    Duration::from_secs(
+        seconds_per_day
+            .saturating_sub(into_day)
+            .checked_rem(seconds_per_day)
+            .unwrap_or_default(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::after_epoch;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::Duration;
 
     use crate::test_support::fixed;
     use proptest::prelude::*;
@@ -223,7 +230,7 @@ mod tests {
     }
 
     fn at(seconds: u64) -> Moment {
-        test_support::moment_at(UNIX_EPOCH + Duration::from_secs(seconds))
+        test_support::moment_at(after_epoch(Duration::from_secs(seconds)))
     }
 
     #[test]

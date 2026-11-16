@@ -227,7 +227,7 @@ impl File {
         let mut number = 1_i32;
         let mut kept = format!("{name}.corrupt");
         while folder.join(&kept).is_file() || Self::has_corrupt_sidecar(folder, &kept) {
-            number += 1_i32;
+            number = number.saturating_add(1_i32);
             kept = format!("{name}.corrupt{number}");
         }
         kept

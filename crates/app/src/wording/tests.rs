@@ -15,7 +15,7 @@ fn tokens(source: &str) -> Vec<Token> {
     let characters: Vec<char> = source.chars().collect();
     let test_only: Vec<char> = TEST_ONLY.chars().collect();
     let mut tokens = Vec::new();
-    let mut line = 1;
+    let mut line = 1_usize;
     let mut index = 0;
     while let Some(&character) = characters.get(index) {
         let previous = index
@@ -25,59 +25,61 @@ fn tokens(source: &str) -> Vec<Token> {
             previous.is_some_and(|before| before.is_alphanumeric() || *before == '_');
         match character {
             '\n' => {
-                line += 1;
-                index += 1;
+                line = line.saturating_add(1);
+                index = index.saturating_add(1);
             }
             '#' if characters
                 .get(index..)
                 .is_some_and(|rest| rest.starts_with(&test_only)) =>
             {
                 tokens.push(Token::TestOnly);
-                index += test_only.len();
+                index = index.saturating_add(test_only.len());
             }
-            '/' if characters.get(index + 1) == Some(&'/') => {
+            '/' if characters.get(index.saturating_add(1)) == Some(&'/') => {
                 while characters.get(index).is_some_and(|next| *next != '\n') {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
-            '/' if characters.get(index + 1) == Some(&'*') => {
-                index += 2;
+            '/' if characters.get(index.saturating_add(1)) == Some(&'*') => {
+                index = index.saturating_add(2);
                 while characters
                     .get(index..)
                     .is_some_and(|rest| !rest.is_empty() && !rest.starts_with(&['*', '/']))
                 {
                     if characters.get(index) == Some(&'\n') {
-                        line += 1;
+                        line = line.saturating_add(1);
                     }
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
-                index += 2;
+                index = index.saturating_add(2);
             }
             'r' if !is_after_identifier || previous == Some(&'b') || previous == Some(&'c') => {
-                let mut end = index + 1;
+                let mut end = index.saturating_add(1);
                 while characters.get(end) == Some(&'#') {
-                    end += 1;
+                    end = end.saturating_add(1);
                 }
                 if characters.get(end) != Some(&'"') {
-                    index += 1;
+                    index = index.saturating_add(1);
                     continue;
                 }
-                let hashes = end - index - 1;
+                let hashes = end.saturating_sub(index).saturating_sub(1);
                 let start_line = line;
                 let mut text = String::new();
-                index = end + 1;
+                index = end.saturating_add(1);
                 while let Some(&next) = characters.get(index) {
                     let closes = next == '"'
-                        && (1..=hashes).all(|offset| characters.get(index + offset) == Some(&'#'));
+                        && (1..=hashes).all(|offset| {
+                            characters.get(index.saturating_add(offset)) == Some(&'#')
+                        });
                     if closes {
-                        index += 1 + hashes;
+                        index = index.saturating_add(hashes).saturating_add(1);
                         break;
                     }
                     if next == '\n' {
-                        line += 1;
+                        line = line.saturating_add(1);
                     }
                     text.push(next);
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
                 tokens.push(Token::Literal {
                     line: start_line,
@@ -87,40 +89,40 @@ fn tokens(source: &str) -> Vec<Token> {
             '"' => {
                 let start_line = line;
                 let mut text = String::new();
-                index += 1;
+                index = index.saturating_add(1);
                 while let Some(&next) = characters.get(index) {
                     match next {
                         '"' => {
-                            index += 1;
+                            index = index.saturating_add(1);
                             break;
                         }
                         '\\' => {
-                            if let Some(&escaped) = characters.get(index + 1) {
+                            if let Some(&escaped) = characters.get(index.saturating_add(1)) {
                                 if escaped == '\n' {
-                                    line += 1;
-                                    index += 2;
+                                    line = line.saturating_add(1);
+                                    index = index.saturating_add(2);
                                     while characters
                                         .get(index)
                                         .is_some_and(|space| space.is_whitespace())
                                     {
                                         if characters.get(index) == Some(&'\n') {
-                                            line += 1;
+                                            line = line.saturating_add(1);
                                         }
-                                        index += 1;
+                                        index = index.saturating_add(1);
                                     }
                                     continue;
                                 }
                                 text.push('\\');
                                 text.push(escaped);
                             }
-                            index += 2;
+                            index = index.saturating_add(2);
                         }
                         _ => {
                             if next == '\n' {
-                                line += 1;
+                                line = line.saturating_add(1);
                             }
                             text.push(next);
-                            index += 1;
+                            index = index.saturating_add(1);
                         }
                     }
                 }
@@ -130,31 +132,31 @@ fn tokens(source: &str) -> Vec<Token> {
                 });
             }
             '\'' => {
-                if characters.get(index + 1) == Some(&'\\') {
-                    index += 2;
+                if characters.get(index.saturating_add(1)) == Some(&'\\') {
+                    index = index.saturating_add(2);
                     while characters.get(index).is_some_and(|next| *next != '\'') {
-                        index += 1;
+                        index = index.saturating_add(1);
                     }
-                    index += 1;
-                } else if characters.get(index + 2) == Some(&'\'') {
-                    index += 3;
+                    index = index.saturating_add(1);
+                } else if characters.get(index.saturating_add(2)) == Some(&'\'') {
+                    index = index.saturating_add(3);
                 } else {
-                    index += 1;
+                    index = index.saturating_add(1);
                 }
             }
             '{' | '(' | '[' => {
                 tokens.push(Token::Open(character));
-                index += 1;
+                index = index.saturating_add(1);
             }
             '}' | ')' | ']' => {
                 tokens.push(Token::Close(character));
-                index += 1;
+                index = index.saturating_add(1);
             }
             ';' => {
                 tokens.push(Token::Semicolon);
-                index += 1;
+                index = index.saturating_add(1);
             }
-            _ => index += 1,
+            _ => index = index.saturating_add(1),
         }
     }
     tokens
@@ -170,7 +172,7 @@ fn production_literals(source: &str) -> Vec<(usize, String)> {
                 let mut depth = 0_usize;
                 for skipped in tokens.by_ref() {
                     match skipped {
-                        Token::Open(_) => depth += 1,
+                        Token::Open(_) => depth = depth.saturating_add(1),
                         Token::Close(closer) => {
                             depth = depth.saturating_sub(1);
                             if depth == 0 && closer == '}' {

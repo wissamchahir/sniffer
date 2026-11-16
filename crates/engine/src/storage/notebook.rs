@@ -228,7 +228,14 @@ pub(crate) fn load(database: &Database) -> Result<Loaded, DatabaseError> {
         lists,
         rules,
         settings,
-        skipped: notes_skipped + lists_skipped + rules_skipped + settings_skipped,
+        skipped: [
+            notes_skipped,
+            lists_skipped,
+            rules_skipped,
+            settings_skipped,
+        ]
+        .into_iter()
+        .sum(),
     })
 }
 
@@ -379,7 +386,7 @@ fn read<T>(
     database.prepare(sql)?.rows(values, |row| {
         match parse(row) {
             Ok(read_row) => found.rows.push(read_row),
-            Err(_) => found.skipped += 1,
+            Err(_) => found.skipped = found.skipped.saturating_add(1),
         }
         Ok(())
     })?;

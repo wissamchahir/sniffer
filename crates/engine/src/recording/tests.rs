@@ -6,6 +6,7 @@ use std::str;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::test_support::after_epoch;
 use crate::test_support::fixed;
 use etherparse::{IpDscp, IpEcn};
 use proptest::option;
@@ -23,7 +24,7 @@ use crate::capturing::RunNumber;
 use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
 
 fn at(microseconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_micros(microseconds)
+    after_epoch(Duration::from_micros(microseconds))
 }
 
 fn opening(run: RunNumber, origin: Origin) -> Opening {
@@ -935,7 +936,7 @@ struct Long {
 impl Read for Long {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         let count = bytes.len().min(self.remaining);
-        self.remaining -= count;
+        self.remaining = self.remaining.saturating_sub(count);
         self.read.fetch_add(count, Ordering::Relaxed);
         bytes[..count].fill(b'a');
         Ok(count)

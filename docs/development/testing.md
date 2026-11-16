@@ -155,7 +155,7 @@ Every lint below is on as a warning in `Cargo.toml`, and each group says what it
 - Package metadata: `cargo_common_metadata`, `multiple_crate_versions`, `negative_feature_names`, `redundant_feature_names`, `wildcard_dependencies`
 - Imports: `absolute_paths`
 - Modules and types: `module_name_repetitions`, `unnameable_types`, `inline_modules`, `definition_in_module_root`, `partial_pub_fields`, `missing_copy_implementations`, `missing_debug_implementations`, `multiple_inherent_impl`
-- Numbers and conversions: `decimal_literal_representation`, `modulo_arithmetic`, `as_conversions`
+- Numbers and conversions: `decimal_literal_representation`, `modulo_arithmetic`, `as_conversions`, `arithmetic_side_effects`
 - Ignored errors: `unused_result_ok`, `map_err_ignore`
 - Other: `needless_pass_by_ref_mut`, `large_include_file`, `cognitive_complexity`, `iter_over_hash_type`, `collection_is_never_read`, `wildcard_enum_match_arm`, `non_ascii_literal`
 - Shadowing: `shadow_reuse`

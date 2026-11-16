@@ -1,13 +1,13 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::{Datagram, Direction};
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::line::{Reply, Unreachable};
 use sniffer_engine::message::Message;
-use sniffer_engine::test_support::{Asked, Scratch, ScriptedPinger};
+use sniffer_engine::test_support::{Asked, Scratch, ScriptedPinger, after_epoch};
 
 use super::ping;
 use crate::command::CommandFailure;
@@ -312,7 +312,7 @@ fn refuses_an_address_that_is_not_one_host_and_sends_nothing() {
 fn seeded(root: &Scratch, label: Option<&str>) {
     let sent = Observation::Datagram(Datagram {
         direction: Direction::Sent,
-        time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+        time: after_epoch(Duration::from_secs(1_762_524_985)),
         ..Datagram::sample(TARGET)
     });
     let watched = run_creating(

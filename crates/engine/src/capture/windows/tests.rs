@@ -164,7 +164,10 @@ impl Shape {
         let (host, is_sent) = match self {
             Self::Strangers => (count, false),
             Self::NewPeers => (count, true),
-            Self::KnownPeers => (count % limit, count < limit || count.is_multiple_of(2)),
+            Self::KnownPeers => (
+                count.checked_rem(limit).unwrap_or_default(),
+                count < limit || count.is_multiple_of(2),
+            ),
         };
         let host_octets = Ipv4Addr::from(FIRST_PUBLIC_HOST.wrapping_add(host)).octets();
         let (source, destination) = if is_sent {
@@ -231,7 +234,7 @@ impl Frames for Endless {
             return Next::Finished;
         }
         self.shape.rewrite(&mut self.frame, self.count);
-        self.count += 1;
+        self.count = self.count.saturating_add(1);
         Next::Frame {
             time: SystemTime::now(),
             bytes: &self.frame,
@@ -557,7 +560,10 @@ fn flood(shape: Shape) {
             is_blasting.store(false, Ordering::Relaxed);
         }
         thread::sleep(
-            (start + Duration::from_secs(second)).saturating_duration_since(Instant::now()),
+            start
+                .checked_add(Duration::from_secs(second))
+                .unwrap_or(start)
+                .saturating_duration_since(Instant::now()),
         );
         let capture = sniffer.capture();
         let statistics = match capture.state {
@@ -717,8 +723,10 @@ fn ceiling(shape: Shape) {
     }
     let elapsed = start.elapsed();
     if !is_ended_on_deadline {
-        assert!(test_support::until(&sniffer, || sniffer.handled().total()
-            + sniffer.left_behind()
+        assert!(test_support::until(&sniffer, || sniffer
+            .handled()
+            .total()
+            .saturating_add(sniffer.left_behind())
             >= total));
     }
     let handled_now = sniffer.handled().total();

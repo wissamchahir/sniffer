@@ -445,8 +445,9 @@ fn bounded_count(saved: i64) -> Result<u32, DatabaseError> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::after_epoch;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     use super::{PeerHistory, PeerSummary, SeenCounts, SniffNumber, StoredJoin};
     use crate::peers::Traffic;
@@ -455,8 +456,8 @@ mod tests {
     fn stored_join(sniff: i64, first: u64, last: u64) -> StoredJoin {
         StoredJoin {
             sniff: SniffNumber::of(sniff),
-            first: SystemTime::UNIX_EPOCH + Duration::from_secs(first),
-            last: SystemTime::UNIX_EPOCH + Duration::from_secs(last),
+            first: after_epoch(Duration::from_secs(first)),
+            last: after_epoch(Duration::from_secs(last)),
             sent: Traffic::default(),
             received: Traffic::default(),
             sent_peaks: Peaks::default(),
@@ -472,8 +473,8 @@ mod tests {
         let found = PeerHistory {
             summary: PeerSummary {
                 address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
-                first_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(10),
-                last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(20),
+                first_seen: after_epoch(Duration::from_secs(10)),
+                last_seen: after_epoch(Duration::from_secs(20)),
                 sniffs: 1,
                 join_count: 1,
                 seen: SeenCounts::default(),
@@ -489,8 +490,8 @@ mod tests {
         let found = PeerHistory {
             summary: PeerSummary {
                 address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
-                first_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(10),
-                last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(20),
+                first_seen: after_epoch(Duration::from_secs(10)),
+                last_seen: after_epoch(Duration::from_secs(20)),
                 sniffs: 1,
                 join_count: 1,
                 seen: SeenCounts::default(),

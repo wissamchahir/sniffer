@@ -264,7 +264,7 @@ fn every_peer_hidden(sightings: &Sightings) -> Option<Finding> {
         .filter_map(|row| row.hidden_by.as_ref())
     {
         match rules.iter_mut().find(|found| found.rule.id == rule.id) {
-            Some(found) => found.peers += 1,
+            Some(found) => found.peers = found.peers.saturating_add(1),
             None => rules.push(HidingRule {
                 rule: rule.clone(),
                 peers: 1,
@@ -296,7 +296,7 @@ fn only_servers(sightings: &Sightings) -> Option<Finding> {
         .collect();
     Some(Finding::OnlyServers(Servers {
         types,
-        hidden: sightings.rows.len() - shown.len(),
+        hidden: sightings.rows.len().saturating_sub(shown.len()),
     }))
 }
 

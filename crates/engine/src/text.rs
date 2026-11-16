@@ -31,9 +31,15 @@ pub fn average_size(average: Average) -> String {
 #[must_use]
 pub fn grouped(number: u64) -> String {
     let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + digits.len() / DIGITS_PER_GROUP);
+    let mut text =
+        String::with_capacity(digits.len().saturating_add(digits.len() / DIGITS_PER_GROUP));
     for (position, digit) in digits.chars().enumerate() {
-        if position > 0 && (digits.len() - position).is_multiple_of(DIGITS_PER_GROUP) {
+        if position > 0
+            && digits
+                .len()
+                .saturating_sub(position)
+                .is_multiple_of(DIGITS_PER_GROUP)
+        {
             text.push(',');
         }
         text.push(digit);
@@ -51,7 +57,7 @@ fn larger_than_bytes(bytes: u64) -> Option<String> {
 }
 
 fn tenths(bytes: u64, unit: u64, name: &str) -> String {
-    let tenths = bytes / (unit / TENTHS_PER_WHOLE);
+    let tenths = bytes.checked_div(unit / TENTHS_PER_WHOLE).unwrap_or(0);
     format!(
         "{}.{} {name}",
         tenths / TENTHS_PER_WHOLE,

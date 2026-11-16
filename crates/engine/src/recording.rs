@@ -155,7 +155,7 @@ fn cut(text: &str, longest: usize) -> &str {
     }
     let mut end = longest;
     while !text.is_char_boundary(end) {
-        end -= 1;
+        end = end.saturating_sub(1);
     }
     text.split_at_checked(end).map_or("", |(start, _)| start)
 }
@@ -792,7 +792,7 @@ impl<R: BufRead> Entries<R> {
         match read {
             Ok(0) => None,
             Ok(_) => {
-                self.line += 1;
+                self.line = self.line.saturating_add(1);
                 let line = match self.bytes.strip_suffix(b"\n") {
                     Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
                     None if self.bytes.len() > LONGEST_LINE => {
@@ -854,7 +854,7 @@ impl<R: BufRead> Iterator for Entries<R> {
             },
             Stage::Body(layout) => layout,
         };
-        let line = self.line + 1;
+        let line = self.line.saturating_add(1);
         let item = match self.next_line()? {
             Ok(Line::Whole(Some(text))) => parse(text, layout)
                 .filter(|entry| written(entry, layout) == text)

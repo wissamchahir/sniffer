@@ -1,4 +1,5 @@
 use crate::ports::tests::trail_parts;
+use crate::test_support::after_epoch;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -12,7 +13,7 @@ use crate::test_support::{GOOGLE, INTERNET_PEER};
 use crate::text;
 
 fn at(seconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    after_epoch(Duration::from_secs(seconds))
 }
 
 fn datagram(remote: [u8; 4], direction: Direction, bytes: u16, seconds: u64) -> Datagram {
@@ -399,7 +400,9 @@ fn keeps_a_peers_new_hardware_address() {
 }
 
 fn host(number: usize) -> [u8; 4] {
-    (0x5100_0000 + u32::try_from(number).expect("the number fits")).to_be_bytes()
+    0x5100_0000_u32
+        .saturating_add(u32::try_from(number).expect("the number fits"))
+        .to_be_bytes()
 }
 
 fn holding(count: usize) -> Peers {

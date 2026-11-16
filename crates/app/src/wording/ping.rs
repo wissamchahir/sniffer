@@ -146,11 +146,12 @@ fn percent(part: u32, whole: u32) -> u64 {
 }
 
 fn rounded(duration: Duration) -> Duration {
-    Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
-        + Duration::from_millis(u64::from(
+    Duration::from_millis(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)).saturating_add(
+        Duration::from_millis(u64::from(
             u64::from(duration.subsec_micros()) % MICROSECONDS_PER_MILLISECOND
                 >= MICROSECONDS_PER_MILLISECOND / 2,
-        ))
+        )),
+    )
 }
 
 pub(crate) fn ping_tally(target: IpAddr, count: u32, tally: &Tally) -> String {

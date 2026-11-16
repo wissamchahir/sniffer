@@ -23,13 +23,13 @@ impl Month {
     pub(crate) fn previous(self) -> Self {
         if self.month == 1 {
             Self {
-                year: self.year - 1,
+                year: self.year.saturating_sub(1),
                 month: MONTHS_PER_YEAR,
             }
         } else {
             Self {
                 year: self.year,
-                month: self.month - 1,
+                month: self.month.saturating_sub(1),
             }
         }
     }
@@ -56,7 +56,9 @@ impl Month {
     }
 
     pub(crate) fn count(self) -> i64 {
-        self.year * i64::from(MONTHS_PER_YEAR) + i64::from(self.month)
+        self.year
+            .saturating_mul(i64::from(MONTHS_PER_YEAR))
+            .saturating_add(i64::from(self.month))
     }
 }
 
@@ -73,10 +75,10 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{Month, date_name};
-    use crate::test_support::NOW;
+    use crate::test_support::{NOW, after_epoch};
 
     fn at(seconds: u64) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs(seconds)
+        after_epoch(Duration::from_secs(seconds))
     }
 
     fn month(name: &str) -> Month {
@@ -122,14 +124,14 @@ mod tests {
         fn reads_back_every_month_it_names(year in 0_i64..=9999, month in 1_u8..=12) {
             let named = Month { year, month };
             prop_assert_eq!(Month::parse(&named.name()), Some(named), "{}", named.name());
-            prop_assert_eq!(named.previous().count() + 1, named.count());
+            prop_assert_eq!(named.previous().count().saturating_add(1), named.count());
         }
 
         #[test]
         fn names_the_month_and_day_of_every_moment_in_range(
             seconds in 0_u64..=253_402_300_799,
         ) {
-            let moment = UNIX_EPOCH + Duration::from_secs(seconds);
+            let moment = after_epoch(Duration::from_secs(seconds));
             let named = Month::of(moment).name();
             let day = date_name(moment);
             prop_assert_eq!(Month::parse(&named), Some(Month::of(moment)), "{}", named);

@@ -352,7 +352,7 @@ fn notes_of(lengths: &[usize]) -> NotebookFile {
             .zip(0..)
             .map(|(length, number): (&usize, u32)| {
                 (
-                    IpAddr::V4(Ipv4Addr::from(0x0B00_0000 + number)),
+                    IpAddr::V4(Ipv4Addr::from(0x0B00_0000_u32.saturating_add(number))),
                     "a".repeat(*length),
                 )
             })

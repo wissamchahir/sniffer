@@ -38,8 +38,8 @@ pub fn locate(address: IpAddr) -> Location {
 pub fn line(milliseconds: u64, rest: &str) -> String {
     format!(
         "{}.{:06} {rest}\n",
-        FIRST_SECOND + milliseconds / 1000,
-        milliseconds % 1000 * 1000
+        FIRST_SECOND.saturating_add(milliseconds / 1000),
+        (milliseconds % 1000).saturating_mul(1000)
     )
 }
 

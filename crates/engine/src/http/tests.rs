@@ -1,4 +1,5 @@
 use super::Unreached;
+use crate::test_support::after_epoch;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,7 +42,7 @@ fn carries_the_request_budget() {
 }
 
 fn list_page(status: u16, body: &[u8]) -> Page {
-    Page::answering(status, body).received_at(UNIX_EPOCH + Duration::from_secs(RECEIVED_SECONDS))
+    Page::answering(status, body).received_at(after_epoch(Duration::from_secs(RECEIVED_SECONDS)))
 }
 
 fn served(page: Page) -> ServedPages {
@@ -897,7 +898,7 @@ fn reports_an_unreachable_server() {
 }
 
 fn retry_after(header: &str) -> Result<Fetched, FetchError> {
-    retry_after_at(UNIX_EPOCH + Duration::from_secs(RECEIVED_SECONDS), header)
+    retry_after_at(after_epoch(Duration::from_secs(RECEIVED_SECONDS)), header)
 }
 
 fn retry_after_at(received: SystemTime, header: &str) -> Result<Fetched, FetchError> {
@@ -916,9 +917,9 @@ fn unavailable(wait: Option<Duration>) -> Result<Fetched, FetchError> {
 fn time(seconds: i64) -> SystemTime {
     let duration = Duration::from_secs(seconds.unsigned_abs());
     if seconds < 0 {
-        UNIX_EPOCH - duration
+        UNIX_EPOCH.checked_sub(duration).unwrap_or(UNIX_EPOCH)
     } else {
-        UNIX_EPOCH + duration
+        UNIX_EPOCH.checked_add(duration).unwrap_or(UNIX_EPOCH)
     }
 }
 
@@ -1075,9 +1076,10 @@ fn writes_each_header_in_its_wire_form() {
 }
 
 fn days_in_month(year: i64, month: u8) -> u8 {
-    let days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][usize::from(month) - 1];
+    let days: u8 =
+        [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][usize::from(month).saturating_sub(1)];
     let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    days + u8::from(month == 2 && is_leap)
+    days.saturating_add(u8::from(month == 2 && is_leap))
 }
 
 fn a_date() -> impl Strategy<Value = (Date, i64)> {
@@ -1105,7 +1107,7 @@ fn written_date(date: Date, clock: i64) -> String {
         "{}, {:02} {} {:04} {hour:02}:{minute:02}:{second:02} GMT",
         WEEK[weekday],
         date.day,
-        MONTHS[usize::from(date.month) - 1],
+        MONTHS[usize::from(date.month).saturating_sub(1)],
         date.year
     )
 }
@@ -1120,7 +1122,9 @@ proptest! {
     ) {
         let written = written_date(date, clock);
         let at = time(
-            days_of_date(date) * SECONDS_PER_DAY + clock,
+            days_of_date(date)
+                .saturating_mul(SECONDS_PER_DAY)
+                .saturating_add(clock),
         );
         prop_assert_eq!(http_date(&written, time(received)), Some(at), "{}", written);
         let expected = at.duration_since(time(received)).unwrap_or(Duration::ZERO);

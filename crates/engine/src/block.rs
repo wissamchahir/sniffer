@@ -259,19 +259,15 @@ mod tests {
         let prefix_length = block.prefix_length();
         match (block.first_address(), address) {
             (IpAddr::V4(first), IpAddr::V4(ipv4_address)) => {
-                let mask = if prefix_length == 0 {
-                    0
-                } else {
-                    u32::MAX << (32 - prefix_length)
-                };
+                let mask = u32::MAX
+                    .checked_shl(u32::BITS.saturating_sub(u32::from(prefix_length)))
+                    .unwrap_or(0);
                 first.to_bits() & mask == ipv4_address.to_bits() & mask
             }
             (IpAddr::V6(first), IpAddr::V6(ipv6_address)) => {
-                let mask = if prefix_length == 0 {
-                    0
-                } else {
-                    u128::MAX << (128 - prefix_length)
-                };
+                let mask = u128::MAX
+                    .checked_shl(u128::BITS.saturating_sub(u32::from(prefix_length)))
+                    .unwrap_or(0);
                 first.to_bits() & mask == ipv6_address.to_bits() & mask
             }
             (IpAddr::V4(_), IpAddr::V6(_)) | (IpAddr::V6(_), IpAddr::V4(_)) => false,

@@ -54,12 +54,13 @@ impl Measurement {
     pub(crate) fn rate(&self) -> u64 {
         let after_start = self.elapsed.saturating_sub(self.start);
         let after_first = self.count.saturating_sub(1);
-        let nanoseconds = after_start.as_nanos();
-        if nanoseconds == 0 {
+        let Some(rate) = u128::from(after_first)
+            .saturating_mul(NANOSECONDS_PER_SECOND)
+            .checked_div(after_start.as_nanos())
+        else {
             return 0;
-        }
-        u64::try_from(u128::from(after_first).saturating_mul(NANOSECONDS_PER_SECOND) / nanoseconds)
-            .unwrap_or(u64::MAX)
+        };
+        u64::try_from(rate).unwrap_or(u64::MAX)
     }
 }
 
@@ -90,10 +91,10 @@ fn measure_one(mode: Mode, recording: &str) -> Result<Measurement, BenchmarkFail
 }
 
 fn floor(recording: &str, began: Instant) -> (u64, Duration) {
-    let mut count = 0;
+    let mut count = 0_u64;
     let mut start = Duration::ZERO;
     for line in recording.lines() {
-        count += 1;
+        count = count.saturating_add(1);
         if count == 1 {
             start = began.elapsed();
         }
@@ -103,12 +104,12 @@ fn floor(recording: &str, began: Instant) -> (u64, Duration) {
 }
 
 fn parse(recording: &str, began: Instant) -> Result<(u64, Duration), BenchmarkFailure> {
-    let mut count = 0;
+    let mut count = 0_u64;
     let mut start = Duration::ZERO;
     let mut bytes = 0_u64;
     for entry in entries(recording.as_bytes()) {
         if let Entry::Datagram(datagram) = entry.map_err(BenchmarkFailure::Recording)? {
-            count += 1;
+            count = count.saturating_add(1);
             bytes = bytes.wrapping_add(u64::from(datagram.bytes));
             if count == 1 {
                 start = began.elapsed();
@@ -121,11 +122,11 @@ fn parse(recording: &str, began: Instant) -> Result<(u64, Duration), BenchmarkFa
 
 fn parse_and_table(recording: &str, began: Instant) -> Result<(u64, Duration), BenchmarkFailure> {
     let mut peers = Peers::default();
-    let mut count = 0;
+    let mut count = 0_u64;
     let mut start = Duration::ZERO;
     for entry in entries(recording.as_bytes()) {
         if let Entry::Datagram(datagram) = entry.map_err(BenchmarkFailure::Recording)? {
-            count += 1;
+            count = count.saturating_add(1);
             if count == 1 {
                 start = began.elapsed();
             }

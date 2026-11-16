@@ -113,7 +113,7 @@ fn newest(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     if start == 0 {
         return Ok(held);
     }
-    let first_end = memchr::memchr(b'\n', &held).map_or(held.len(), |end| end + 1);
+    let first_end = memchr::memchr(b'\n', &held).map_or(held.len(), |end| end.saturating_add(1));
     Ok(held.split_off(first_end))
 }
 

@@ -111,36 +111,36 @@ impl<'input> Rows<'input> {
                 self.position = bytes.len();
                 return (field, Ending::Input);
             };
-            index += found;
+            index = index.saturating_add(found);
             match bytes.get(index).copied() {
                 Some(b'"') => {
                     append(&mut field, bytes.get(run..index).unwrap_or_default());
-                    if is_quoted && bytes.get(index + 1) == Some(&b'"') {
+                    if is_quoted && bytes.get(index.saturating_add(1)) == Some(&b'"') {
                         append(&mut field, bytes.get(index..=index).unwrap_or_default());
-                        index += 2;
+                        index = index.saturating_add(2);
                     } else {
                         is_quoted = !is_quoted;
-                        index += 1;
+                        index = index.saturating_add(1);
                     }
                     run = index;
                 }
                 Some(b',') if !is_quoted => {
                     append(&mut field, bytes.get(run..index).unwrap_or_default());
-                    self.position = index + 1;
+                    self.position = index.saturating_add(1);
                     return (field, Ending::Field);
                 }
                 Some(b'\n') if !is_quoted => {
-                    self.line += 1;
+                    self.line = self.line.saturating_add(1);
                     let piece = bytes.get(run..index).unwrap_or_default();
                     append(&mut field, without_carriage_return(piece));
-                    self.position = index + 1;
+                    self.position = index.saturating_add(1);
                     return (field, Ending::Record);
                 }
                 Some(b'\n') => {
-                    self.line += 1;
-                    index += 1;
+                    self.line = self.line.saturating_add(1);
+                    index = index.saturating_add(1);
                 }
-                _ => index += 1,
+                _ => index = index.saturating_add(1),
             }
         }
     }
@@ -271,7 +271,7 @@ mod tests {
 
     fn reference(text: &str) -> Vec<(usize, Vec<String>)> {
         let mut characters = text.chars().peekable();
-        let (mut rows, mut line, mut is_quoted) = (Vec::new(), 1, false);
+        let (mut rows, mut line, mut is_quoted) = (Vec::new(), 1_usize, false);
         loop {
             let (start, mut fields, mut field) = (line, Vec::new(), String::new());
             let mut has_characters = false;
@@ -287,7 +287,7 @@ mod tests {
                     ',' if !is_quoted => fields.push(mem::take(&mut field)),
                     '\r' if !is_quoted && matches!(characters.peek(), None | Some('\n')) => {}
                     '\n' => {
-                        line += 1;
+                        line = line.saturating_add(1);
                         if is_quoted {
                             field.push('\n');
                         } else {

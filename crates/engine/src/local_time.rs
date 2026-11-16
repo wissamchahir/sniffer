@@ -65,14 +65,18 @@ mod tests {
 
     use super::{LocalTime, NoZoneClock, ScriptedZoneClock, Weekday, ZoneClock as _};
     use crate::location::Zone;
+    use crate::test_support::after_epoch;
     use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 
     pub(crate) fn utc(year: i64, month: u8, day: u8, hour: u64, minute: u64) -> SystemTime {
         let days = u64::try_from(days_of_date(Date { year, month, day })).expect("after 1970");
-        UNIX_EPOCH
-            + Duration::from_secs(days * u64::try_from(SECONDS_PER_DAY).expect("a day"))
-            + Duration::from_hours(hour)
-            + Duration::from_mins(minute)
+        after_epoch(
+            Duration::from_secs(
+                days.saturating_mul(u64::try_from(SECONDS_PER_DAY).expect("a day")),
+            )
+            .saturating_add(Duration::from_hours(hour))
+            .saturating_add(Duration::from_mins(minute)),
+        )
     }
 
     pub(crate) fn local(

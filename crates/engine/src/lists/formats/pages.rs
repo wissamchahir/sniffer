@@ -22,7 +22,7 @@ pub(crate) fn link(page: &str, link: CatalogueLink) -> Result<&str, ParseError> 
                         || matches!(character, '/' | '_' | '.' | '-'))
                 })
             })
-            .map_or(tail.len(), |path_end| starts.len() + path_end);
+            .map_or(tail.len(), |path_end| starts.len().saturating_add(path_end));
         let candidate = tail.get(..end).unwrap_or_default();
         if candidate.ends_with(ends) {
             if let Some(known) = found
@@ -54,8 +54,9 @@ pub(crate) fn checksum(download: &[u8]) -> Result<[u8; SHA_256_BYTES], ParseErro
     }
     let mut digest = [0; SHA_256_BYTES];
     for (index, byte) in digest.iter_mut().enumerate() {
+        let from = index.saturating_mul(HEX_DIGITS_PER_BYTE);
         *byte = digits
-            .get(index * HEX_DIGITS_PER_BYTE..(index + 1) * HEX_DIGITS_PER_BYTE)
+            .get(from..from.saturating_add(HEX_DIGITS_PER_BYTE))
             .and_then(|pair| u8::from_str_radix(pair, 16).ok())
             .ok_or_else(refusal)?;
     }
