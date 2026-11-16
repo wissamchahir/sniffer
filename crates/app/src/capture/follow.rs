@@ -107,7 +107,6 @@ fn text_frame(
         &view.capture,
         &view.sightings,
         view.now,
-        &view.locations,
         SightingsLayout::Watch,
         view.line.as_ref(),
         watching(view).as_deref(),

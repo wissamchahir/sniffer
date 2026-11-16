@@ -1,4 +1,5 @@
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use super::{Owner, Owners, Session};
@@ -16,7 +17,7 @@ impl Owners for EveryAddressUnlisted {
 
 pub struct SessionService {
     session: Publisher<Session>,
-    owners: Box<dyn Owners>,
+    owners: Arc<dyn Owners>,
     history: Sink<StorageEvent>,
 }
 
@@ -24,7 +25,7 @@ impl SessionService {
     #[must_use]
     pub fn new(
         session: Publisher<Session>,
-        owners: Box<dyn Owners>,
+        owners: Arc<dyn Owners>,
         history: Sink<StorageEvent>,
     ) -> Self {
         Self {
@@ -77,13 +78,8 @@ impl SessionService {
             });
         }
         match feed {
-            Feed::Started(run) => {
-                self.history
-                    .has_delivered(StorageEvent::Feed(Feed::Started(run)));
-            }
-            Feed::Resumed(run) => {
-                self.history
-                    .has_delivered(StorageEvent::Feed(Feed::Resumed(run)));
+            run @ (Feed::Started(_) | Feed::Resumed(_) | Feed::Paused(_) | Feed::Closed(_)) => {
+                self.history.has_delivered(StorageEvent::Feed(run));
             }
             Feed::Datagram(datagram) => {
                 let owner = self.owners.owner(datagram.remote);
@@ -96,14 +92,6 @@ impl SessionService {
                     datagram,
                     is_join_start,
                 });
-            }
-            Feed::Paused(run) => {
-                self.history
-                    .has_delivered(StorageEvent::Feed(Feed::Paused(run)));
-            }
-            Feed::Closed(run) => {
-                self.history
-                    .has_delivered(StorageEvent::Feed(Feed::Closed(run)));
             }
         }
     }

@@ -6,13 +6,9 @@ use std::sync::mpsc::Sender;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::time::Duration;
 
-use super::OnThisThread;
 use super::Service;
 use super::lifecycle::Lifecycle;
-#[cfg(test)]
-use super::publisher::Doorbell;
-#[cfg(any(test, feature = "test-support"))]
-use super::stepping;
+use super::probe::{Errand, Probe};
 use super::worker::{Stop, Worker};
 
 pub(crate) const MAILBOX_CEILING: usize = 32_768;
@@ -34,14 +30,7 @@ pub(super) struct Inbox<S: Service> {
     pub(super) sender: SyncSender<Letter<S>>,
     pub(super) backlog: Arc<AtomicU64>,
     pub(super) pending: Arc<AtomicU64>,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) errands: Arc<AtomicU64>,
-    #[cfg(test)]
-    pub(super) drain_waits: Arc<AtomicU64>,
-    #[cfg(test)]
-    pub(super) doorbell: Doorbell,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) presence: Arc<stepping::Presence>,
+    pub(super) probe: Probe,
 }
 
 impl<S: Service> Inbox<S> {
@@ -119,25 +108,13 @@ pub struct Mailbox<S: Service> {
     pub(super) lifecycle: Arc<Lifecycle>,
     pub(super) backlog: Arc<AtomicU64>,
     pub(super) left_behind: Arc<AtomicU64>,
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) errands: Arc<AtomicU64>,
+    pub(super) probe: Probe,
 }
 
 impl<S: Service> Mailbox<S> {
     #[must_use]
     pub(crate) fn errand(&self) -> Errand {
-        #[cfg(any(test, feature = "test-support"))]
-        self.errands.fetch_add(1, Ordering::SeqCst);
-        #[cfg(any(test, feature = "test-support"))]
-        let letters = self.letters.clone();
-        Errand {
-            #[cfg(any(test, feature = "test-support"))]
-            errands: Arc::clone(&self.errands),
-            #[cfg(any(test, feature = "test-support"))]
-            ring: Arc::new(move || {
-                let _ = letters.try_send(Letter::Ring);
-            }),
-        }
+        self.probe.errand(&self.letters)
     }
 
     #[must_use]
@@ -211,31 +188,6 @@ impl<S: Service> Mailbox<S> {
             let reply = Reply::new(sink, lost);
             reply.send(work(stop));
         })
-    }
-}
-
-pub(crate) struct Errand {
-    #[cfg(any(test, feature = "test-support"))]
-    errands: Arc<AtomicU64>,
-    #[cfg(any(test, feature = "test-support"))]
-    ring: Arc<dyn Fn() + Send + Sync>,
-}
-
-impl Errand {
-    #[must_use]
-    pub(crate) fn on_this_thread(&self) -> OnThisThread {
-        #[cfg(any(test, feature = "test-support"))]
-        return stepping::enter_errand(&self.errands, &self.ring);
-        #[cfg(not(any(test, feature = "test-support")))]
-        OnThisThread
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Drop for Errand {
-    fn drop(&mut self) {
-        self.errands.fetch_sub(1, Ordering::SeqCst);
-        (self.ring)();
     }
 }
 

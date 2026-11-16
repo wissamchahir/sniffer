@@ -1261,7 +1261,7 @@ fn a_letter_the_mailbox_refuses_does_not_stay_in_the_backlog() {
         lifecycle,
         backlog: Arc::clone(&backlog),
         left_behind: Arc::clone(&left_behind),
-        errands: Arc::new(AtomicU64::new(0)),
+        probe: super::probe::Probe::new(&Changes::default().doorbell()),
     };
     assert!(
         !mailbox
@@ -1284,7 +1284,7 @@ fn a_letter_the_sink_accepts_is_seen_by_a_drain_check() {
         lifecycle: Arc::clone(&lifecycle),
         backlog: Arc::clone(&backlog),
         left_behind: Arc::clone(&left_behind),
-        errands: Arc::new(AtomicU64::new(0)),
+        probe: super::probe::Probe::new(&Changes::default().doorbell()),
     };
     let has_seen = Arc::new(AtomicBool::new(false));
     let sink = mailbox.sink_reserving_room(|word: String| word, {

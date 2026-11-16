@@ -8,7 +8,8 @@ use sniffer_engine::lock::Recovered;
 use sniffer_engine::ping::PingOnly;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::StartError;
-use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOnly};
+use sniffer_engine::session::Numbers;
+use sniffer_engine::sniffer::{Parts, Sniffer, StopError, StorageOnly};
 
 #[cfg(all(windows, not(test)))]
 use crate::interrupt;
@@ -303,7 +304,7 @@ pub(crate) fn with_engine<T>(
 
 pub(crate) fn with_session<T>(
     host: &Host<'_>,
-    session: Option<SessionParts>,
+    session: Option<Numbers>,
     work: impl FnOnce(&mut Sniffer) -> Result<T, CommandFailure>,
 ) -> Result<T, CommandFailure> {
     let mut sniffer =

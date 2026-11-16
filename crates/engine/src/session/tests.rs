@@ -91,10 +91,15 @@ fn play(session: &mut Session, remote: [u8; 4], milliseconds: std::ops::Range<u6
     }
 }
 
-fn state(session: &Session, remote: [u8; 4]) -> Option<(Kind, State, u32, usize)> {
-    session
-        .peer(Ipv4Addr::from(remote).into())
-        .map(|peer| (peer.kind, peer.state, peer.rejoins, peer.earlier.len() + 1))
+fn state(session: &Session, remote: [u8; 4]) -> Option<(Kind, State, u64, usize)> {
+    session.peer(Ipv4Addr::from(remote).into()).map(|peer| {
+        (
+            peer.kind,
+            peer.state,
+            peer.times.rejoins,
+            peer.earlier.len() + 1,
+        )
+    })
 }
 
 #[test]
@@ -169,7 +174,7 @@ fn a_packet_either_way_after_left_counts_a_rejoin() {
         .peer(Ipv4Addr::from(PLAYERS[0]).into())
         .expect("a peer");
     assert_eq!(
-        (peer.state, peer.rejoins, peer.earlier.len() + 1),
+        (peer.state, peer.times.rejoins, peer.earlier.len() + 1),
         (State::Active, 1, 2)
     );
     assert_eq!(
@@ -427,7 +432,7 @@ fn a_packet_delivered_after_the_timer_counts_the_rejoin_the_timer_showed() {
         .peer(Ipv4Addr::from(PLAYERS[0]).into())
         .expect("a peer");
     assert_eq!(
-        (peer.state, peer.rejoins, peer.earlier.len() + 1),
+        (peer.state, peer.times.rejoins, peer.earlier.len() + 1),
         (State::Active, 1, 2)
     );
     assert_eq!(peer.earlier[0].last_packet, at(9_900));
@@ -458,7 +463,7 @@ fn a_packet_captured_before_the_timer_still_ages_after_it_arrives() {
     let peer = session
         .peer(Ipv4Addr::from(PLAYERS[0]).into())
         .expect("a peer");
-    assert_eq!((peer.state, peer.rejoins), (State::Active, 1));
+    assert_eq!((peer.state, peer.times.rejoins), (State::Active, 1));
     let wake = session
         .next_change()
         .expect("the peer the timer left must age again");
@@ -523,7 +528,7 @@ fn a_peer_the_timer_showed_as_left_stays_left_across_a_pause() {
         .peer(Ipv4Addr::from(PLAYERS[0]).into())
         .expect("a peer");
     assert_eq!(
-        (peer.state, peer.rejoins, peer.earlier.len() + 1),
+        (peer.state, peer.times.rejoins, peer.earlier.len() + 1),
         (State::Active, 1, 2)
     );
     assert_eq!(peer.earlier[0].last_packet, at(900));
@@ -779,7 +784,7 @@ fn a_peer_that_leaves_and_returns_twice_shows_its_stays_without_the_time_away() 
     let peer = session
         .peer(Ipv4Addr::from(PLAYERS[0]).into())
         .expect("a peer");
-    assert_eq!(peer.rejoins, 2);
+    assert_eq!(peer.times.rejoins, 2);
     assert_eq!(peer.times.first_seen, at(0));
     assert_eq!(peer.times.last_seen, at(80_400));
     assert_eq!(peer.times.last_rejoin, Some(at(80_000)));
@@ -793,7 +798,7 @@ fn a_peer_that_never_rejoined_has_no_last_rejoin_time() {
     let peer = session
         .peer(Ipv4Addr::from(PLAYERS[0]).into())
         .expect("a peer");
-    assert_eq!((peer.rejoins, peer.times.last_rejoin), (0, None));
+    assert_eq!((peer.times.rejoins, peer.times.last_rejoin), (0, None));
     assert_eq!(peer.times.stayed, Duration::from_millis(900));
 }
 
@@ -851,7 +856,7 @@ fn a_clock_set_back_during_a_pause_never_shows_a_talking_peer_as_left() {
     let peer = session
         .peer(Ipv4Addr::from(PLAYERS[0]).into())
         .expect("a peer");
-    assert_eq!((peer.state, peer.rejoins), (State::Active, 0));
+    assert_eq!((peer.state, peer.times.rejoins), (State::Active, 0));
 }
 
 #[test]
@@ -881,7 +886,7 @@ fn a_clock_set_back_during_a_pause_keeps_a_talking_peer_active_past_the_step() {
     let peer = session
         .peer(Ipv4Addr::from(PLAYERS[0]).into())
         .expect("a peer");
-    assert_eq!((peer.state, peer.rejoins), (State::Active, 0));
+    assert_eq!((peer.state, peer.times.rejoins), (State::Active, 0));
     assert!(peer.earlier.is_empty());
     assert_eq!(
         (peer.latest.sent.packets, peer.latest.received.packets),
@@ -1104,7 +1109,7 @@ fn players_going_quiet_together_as_a_relay_starts_are_behind_it_until_it_leaves(
             .peer(Ipv4Addr::from(PLAYERS[1]).into())
             .expect("a peer");
         assert_eq!(
-            (peer.state, peer.rejoins, peer.earlier[0].last_packet),
+            (peer.state, peer.times.rejoins, peer.earlier[0].last_packet),
             (State::Active, 1, at(119_900))
         );
     }

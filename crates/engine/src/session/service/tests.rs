@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use super::super::clock::TICK;
@@ -301,7 +301,7 @@ impl Running {
                 let _ = sinks.send(mailbox.sink(|feed| vec![feed]));
                 super::SessionService::new(
                     publisher,
-                    Box::new(EveryAddressUnlisted),
+                    Arc::new(EveryAddressUnlisted),
                     Sink::new(|_: StorageEvent| true),
                 )
             },
@@ -511,7 +511,7 @@ fn wakes_on_time_after_a_packet_stamped_out_of_order() {
 }
 
 #[test]
-fn takes_each_address_owner_from_the_lists() {
+fn gives_the_session_and_each_sighting_the_owner_it_was_given() {
     let computer = computer();
     let sniffer = TestEngine::default()
         .capturing(computer)
@@ -521,6 +521,13 @@ fn takes_each_address_owner_from_the_lists() {
     assert!(has_started(&sniffer));
     assert!(has_seen(&sniffer, |session| peer(session)
         .is_some_and(|(kind, _)| kind == Kind::Service)));
+    let owners: Vec<Owner> = sniffer
+        .sightings_of(&[PLAYER.into()])
+        .rows
+        .iter()
+        .map(|sighting| sighting.owner)
+        .collect();
+    assert_eq!(owners, [Owner::Company]);
 }
 
 #[test]
@@ -557,7 +564,7 @@ fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
     assert!(has_seen(&sniffer, |session| session
         .peer(PLAYER.into())
         .is_some_and(
-            |peer| peer.rejoins == 0 && peer.earlier.is_empty()
+            |peer| peer.times.rejoins == 0 && peer.earlier.is_empty()
         )));
     let found = Mutex::new(None);
     assert!(until(&sniffer, || {
@@ -596,7 +603,7 @@ fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
     assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
     assert!(has_seen(&sniffer, |session| session
         .peer(PLAYER.into())
-        .is_some_and(|peer| peer.rejoins == 1)));
+        .is_some_and(|peer| peer.times.rejoins == 1)));
     let found = Mutex::new(None);
     assert!(until(&sniffer, || {
         let mut found = found.lock().recovered();
@@ -681,7 +688,7 @@ fn a_rejoin_reaches_history_before_the_packets_after_it() {
     assert_eq!(release.send(()), Ok(()));
     assert!(has_seen(&sniffer, |session| session
         .peer(PLAYER.into())
-        .is_some_and(|peer| peer.rejoins == 1)));
+        .is_some_and(|peer| peer.times.rejoins == 1)));
     let found = Mutex::new(None);
     assert!(until(&sniffer, || {
         let mut found = found.lock().recovered();
@@ -761,7 +768,7 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
         let _ = sinks.send(mailbox.sink(|datagram| vec![Feed::Datagram(datagram)]));
         super::SessionService::new(
             publisher,
-            Box::new(EveryAddressUnlisted),
+            Arc::new(EveryAddressUnlisted),
             Sink::new(|_: StorageEvent| true),
         )
     })

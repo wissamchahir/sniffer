@@ -1,8 +1,6 @@
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-#[cfg(any(test, feature = "test-support"))]
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,6 +12,11 @@ use crate::message::Message;
 mod clock;
 mod lifecycle;
 mod mailbox;
+#[cfg(any(test, feature = "test-support"))]
+mod probe;
+#[cfg(not(any(test, feature = "test-support")))]
+#[path = "service/unprobed.rs"]
+mod probe;
 mod publisher;
 #[cfg(any(test, feature = "test-support"))]
 mod stepping;
@@ -27,8 +30,8 @@ pub(crate) use lifecycle::{FINISH_PATIENCE, cause_of};
 use lifecycle::{Lifecycle, Running};
 #[cfg(test)]
 use mailbox::DATAGRAM_CEILING;
+pub(crate) use mailbox::MAILBOX_CEILING;
 pub use mailbox::{Cancel, Commands, Mailbox, Reply, Sink};
-pub(crate) use mailbox::{Errand, MAILBOX_CEILING};
 use mailbox::{Inbox, Letter};
 #[cfg(test)]
 pub(crate) use publisher::publishing;
@@ -40,11 +43,8 @@ pub(crate) use stepping::Stepping;
 #[cfg(any(test, feature = "test-support"))]
 pub use stepping::waiting_outside;
 
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) type OnThisThread = stepping::Entered;
-
-#[cfg(not(any(test, feature = "test-support")))]
-pub(crate) struct OnThisThread;
+pub(crate) use probe::Errand;
+use probe::{Askers, Probe};
 
 const DRAIN_POLL: Duration = Duration::from_millis(1);
 
@@ -130,24 +130,13 @@ pub(crate) fn start_on<S: Service>(
     let backlog = Arc::new(AtomicU64::new(0));
     let left_behind = Arc::new(AtomicU64::new(0));
     let pending = Arc::new(AtomicU64::new(0));
-    #[cfg(any(test, feature = "test-support"))]
-    let errands = Arc::new(AtomicU64::new(0));
-    #[cfg(test)]
-    let drain_waits = Arc::new(AtomicU64::new(0));
     let inbox = Inbox {
         letters: letters_inbox,
         commands: commands_inbox,
         sender: letters,
         backlog: Arc::clone(&backlog),
         pending: Arc::clone(&pending),
-        #[cfg(any(test, feature = "test-support"))]
-        errands: Arc::clone(&errands),
-        #[cfg(test)]
-        drain_waits: Arc::clone(&drain_waits),
-        #[cfg(test)]
-        doorbell: doorbell.clone(),
-        #[cfg(any(test, feature = "test-support"))]
-        presence: Arc::default(),
+        probe: Probe::new(&doorbell),
     };
     let publisher = Publisher::new(View::new(initial, Arc::clone(&lifecycle)), doorbell.clone());
     let view = publisher.view();
@@ -158,8 +147,7 @@ pub(crate) fn start_on<S: Service>(
             lifecycle: Arc::clone(&lifecycle),
             backlog: Arc::clone(&backlog),
             left_behind: Arc::clone(&left_behind),
-            #[cfg(any(test, feature = "test-support"))]
-            errands,
+            probe: inbox.probe.clone(),
         },
     );
     let commands = Commands {
@@ -175,8 +163,9 @@ pub(crate) fn start_on<S: Service>(
     };
     let clock = changes.clock();
     let log = changes.log();
-    #[cfg(any(test, feature = "test-support"))]
-    clock.follow(inbox.sender.clone(), Arc::clone(&inbox.presence));
+    inbox.probe.follow(&clock, &inbox.sender);
+    #[cfg(test)]
+    let drain_waits = inbox.probe.drain_waits();
     thread
         .spawn(move || {
             log.write(LogEntry::Started(S::THREAD));
@@ -205,12 +194,10 @@ fn drive<S: Service>(
     clock: &Clock,
     log: &Log,
 ) {
-    #[cfg(any(test, feature = "test-support"))]
-    let here = stepping::enter_service(&inbox.presence);
+    let visit = inbox.probe.enter();
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
         service.begin(clock.now());
-        #[cfg(any(test, feature = "test-support"))]
-        let mut idle_askers: Vec<Sender<()>> = Vec::new();
+        let mut askers = Askers::new();
         while !lifecycle.is_ended() {
             if lifecycle.is_stopping() {
                 if lifecycle.is_draining() {
@@ -229,14 +216,10 @@ fn drive<S: Service>(
                     .filter(|wait| !wait.is_zero())
             });
             let letter = wait.and_then(|wait| {
-                #[cfg(any(test, feature = "test-support"))]
-                let is_quiet = inbox.errands.load(Ordering::SeqCst) == 0;
+                let is_quiet = inbox.probe.has_no_errands();
                 inbox.try_receive().or_else(|| {
-                    #[cfg(any(test, feature = "test-support"))]
                     if is_quiet {
-                        for asker in idle_askers.drain(..) {
-                            let _ = asker.send(());
-                        }
+                        askers.answer_idle();
                     }
                     inbox.receive(wait)
                 })
@@ -250,16 +233,10 @@ fn drive<S: Service>(
             let mut letter = letter.or_else(|| inbox.try_receive());
             let batch_started = Instant::now();
             while let Some(next) = letter {
-                match next {
-                    Letter::Event(event, _) => service.event(event, clock.now()),
-                    #[cfg(test)]
-                    Letter::Barrier(answered) => {
-                        let _ = answered.send(());
-                        break;
-                    }
-                    #[cfg(any(test, feature = "test-support"))]
-                    Letter::Idle(asker) => idle_askers.push(asker),
-                    Letter::Ring => {}
+                if let Letter::Event(event, _) = next {
+                    service.event(event, clock.now());
+                } else if askers.has_answered_flush(next) {
+                    break;
                 }
                 while let Some(command) = next_command(inbox, lifecycle) {
                     service.command(command, clock.now());
@@ -280,11 +257,7 @@ fn drive<S: Service>(
         }
     }));
     let ended = panic::catch_unwind(AssertUnwindSafe(|| service.end(clock.now())));
-    #[cfg(any(test, feature = "test-support"))]
-    {
-        inbox.presence.leave();
-        drop(here);
-    }
+    visit.leave();
     let cause = ran
         .err()
         .map(|payload| cause_of(payload.as_ref()))
@@ -325,11 +298,7 @@ fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>, clock: &Clock) {
         if is_quiet {
             return;
         }
-        #[cfg(test)]
-        {
-            inbox.drain_waits.fetch_add(1, Ordering::SeqCst);
-            inbox.doorbell.ring();
-        }
+        inbox.probe.waited_to_drain();
         thread::sleep(DRAIN_POLL);
     }
 }

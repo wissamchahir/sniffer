@@ -28,7 +28,8 @@ use crate::mirroring::Mirroring;
 use crate::network::ScriptedNetwork;
 use crate::peers::Traffic;
 use crate::service::{
-    Cause, Changes, Clock, Sink, StartError, StartFailure, Step, Stopped, Waited, start,
+    Cause, Changes, Clock, FinishError, Sink, StartError, StartFailure, Step, Stopped, Waited,
+    start,
 };
 use crate::session::Owner;
 use crate::special::Registry;
@@ -211,31 +212,69 @@ fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service
         }
     }
 
-    assert_eq!(stop_error(None, None, None), Ok(()));
+    assert_eq!(stop_error(None, vec![Ok(())]), Ok(()));
     assert_eq!(
-        stop_error(None, None, Some(stopped())),
+        stop_error(None, vec![Ok(()), Err(FinishError::Stopped(stopped()))]),
         Err(StopError::Service(stopped()))
     );
     assert_eq!(
-        stop_error(None, Some(running()), None),
+        stop_error(
+            None,
+            vec![Ok(()), Err(FinishError::StillRunning(running()))]
+        ),
         Err(StopError::StillRunning(running()))
     );
-    assert_eq!(stop_error(Some(problem()), None, None), Err(save()));
+    assert_eq!(stop_error(Some(problem()), vec![Ok(())]), Err(save()));
     assert_eq!(
-        stop_error(Some(problem()), Some(running()), None),
+        stop_error(
+            Some(problem()),
+            vec![Ok(()), Err(FinishError::StillRunning(running()))]
+        ),
         Err(save())
     );
     assert_eq!(
-        stop_error(None, Some(running()), Some(stopped())),
+        stop_error(
+            None,
+            vec![
+                Ok(()),
+                Err(FinishError::StillRunning(running())),
+                Err(FinishError::Stopped(stopped()))
+            ]
+        ),
         Err(StopError::StillRunning(running()))
     );
     assert_eq!(
-        stop_error(Some(problem()), None, Some(stopped())),
+        stop_error(
+            Some(problem()),
+            vec![Ok(()), Err(FinishError::Stopped(stopped()))]
+        ),
         Err(save())
     );
     assert_eq!(
-        stop_error(Some(problem()), Some(running()), Some(stopped())),
+        stop_error(
+            Some(problem()),
+            vec![
+                Ok(()),
+                Err(FinishError::StillRunning(running())),
+                Err(FinishError::Stopped(stopped()))
+            ]
+        ),
         Err(save())
+    );
+    let later = Stopped {
+        order: 1,
+        ..stopped()
+    };
+    assert_eq!(
+        stop_error(
+            None,
+            vec![
+                Err(FinishError::Stopped(later)),
+                Err(FinishError::Stopped(stopped()))
+            ]
+        ),
+        Err(StopError::Service(stopped())),
+        "the service that stopped first is the one named"
     );
 }
 

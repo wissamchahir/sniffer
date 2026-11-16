@@ -262,7 +262,7 @@ impl Sniffer {
                             SessionSighting {
                                 kind: peer.kind,
                                 state: peer.state,
-                                rejoins: peer.rejoins,
+                                rejoins: u32::try_from(times.rejoins).unwrap_or(u32::MAX),
                                 first_seen: times.first_seen,
                                 last_seen: times.last_seen,
                                 last_rejoin: times.last_rejoin,

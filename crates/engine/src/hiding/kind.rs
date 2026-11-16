@@ -17,65 +17,12 @@ pub enum RuleKind {
     Port,
 }
 
+#[derive(Clone, Copy)]
 struct RuleKindEntry {
-    kind: RuleKind,
     name: StaticText<'static>,
     option: StaticText<'static>,
     parse: fn(&str) -> Option<Target>,
 }
-
-const RULE_KINDS: [RuleKindEntry; 7] = [
-    RuleKindEntry {
-        kind: RuleKind::Address,
-        name: "address",
-        option: "--hide-address",
-        parse: |text| text.parse().ok().map(Target::Address),
-    },
-    RuleKindEntry {
-        kind: RuleKind::Block,
-        name: "block",
-        option: "--hide-block",
-        parse: |text| AddressBlock::try_from(text).ok().map(Target::Block),
-    },
-    RuleKindEntry {
-        kind: RuleKind::Network,
-        name: "network",
-        option: "--hide-network",
-        parse: |text| {
-            text.strip_prefix(AS_PREFIX)
-                .or_else(|| text.strip_prefix(AS_PREFIX_LOWERCASE))
-                .unwrap_or(text)
-                .parse::<u32>()
-                .ok()
-                .map(AsNumber)
-                .map(Target::Network)
-        },
-    },
-    RuleKindEntry {
-        kind: RuleKind::Organization,
-        name: "organization",
-        option: "--hide-organization",
-        parse: |text| (!text.trim().is_empty()).then(|| Target::Organization(text.to_owned())),
-    },
-    RuleKindEntry {
-        kind: RuleKind::Type,
-        name: "type",
-        option: "--hide-type",
-        parse: |text| IpType::of(text).map(Target::Type),
-    },
-    RuleKindEntry {
-        kind: RuleKind::Country,
-        name: "country",
-        option: "--hide-country",
-        parse: |text| country_of(text).map(Target::Country),
-    },
-    RuleKindEntry {
-        kind: RuleKind::Port,
-        name: "port",
-        option: "--hide-port",
-        parse: |text| port_of(text).map(|(port, protocol)| Target::Port { port, protocol }),
-    },
-];
 
 fn country_of(text: &str) -> Option<Country> {
     let is_code =
@@ -95,11 +42,54 @@ fn port_of(text: &str) -> Option<(u16, Option<Protocol>)> {
 const COUNTRY_CODE_LEN: usize = 2;
 
 impl RuleKind {
-    fn entry(self) -> &'static RuleKindEntry {
-        RULE_KINDS
-            .iter()
-            .find(|entry| entry.kind == self)
-            .unwrap_or(&RULE_KINDS[0])
+    fn entry(self) -> RuleKindEntry {
+        match self {
+            Self::Address => RuleKindEntry {
+                name: "address",
+                option: "--hide-address",
+                parse: |text| text.parse().ok().map(Target::Address),
+            },
+            Self::Block => RuleKindEntry {
+                name: "block",
+                option: "--hide-block",
+                parse: |text| AddressBlock::try_from(text).ok().map(Target::Block),
+            },
+            Self::Network => RuleKindEntry {
+                name: "network",
+                option: "--hide-network",
+                parse: |text| {
+                    text.strip_prefix(AS_PREFIX)
+                        .or_else(|| text.strip_prefix(AS_PREFIX_LOWERCASE))
+                        .unwrap_or(text)
+                        .parse::<u32>()
+                        .ok()
+                        .map(AsNumber)
+                        .map(Target::Network)
+                },
+            },
+            Self::Organization => RuleKindEntry {
+                name: "organization",
+                option: "--hide-organization",
+                parse: |text| {
+                    (!text.trim().is_empty()).then(|| Target::Organization(text.to_owned()))
+                },
+            },
+            Self::Type => RuleKindEntry {
+                name: "type",
+                option: "--hide-type",
+                parse: |text| IpType::of(text).map(Target::Type),
+            },
+            Self::Country => RuleKindEntry {
+                name: "country",
+                option: "--hide-country",
+                parse: |text| country_of(text).map(Target::Country),
+            },
+            Self::Port => RuleKindEntry {
+                name: "port",
+                option: "--hide-port",
+                parse: |text| port_of(text).map(|(port, protocol)| Target::Port { port, protocol }),
+            },
+        }
     }
 
     #[must_use]
@@ -196,9 +186,8 @@ mod tests {
     use crate::location::{AsNumber, Country};
 
     #[test]
-    fn gives_every_rule_kind_its_own_table_entry() {
+    fn finds_every_rule_kind_by_its_name_and_its_option() {
         for &kind in RuleKind::VARIANTS {
-            assert_eq!(kind.entry().kind, kind);
             assert_eq!(RuleKind::named(kind.name()), Some(kind));
             assert_eq!(RuleKind::of_option(kind.option()), Some(kind));
             assert!(kind.option().starts_with("--hide-"));

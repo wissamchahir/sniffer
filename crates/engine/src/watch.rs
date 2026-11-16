@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
@@ -10,15 +11,15 @@ use crate::capturing::{CaptureState, Snapshot, Source};
 use crate::hiding::{RuleId, Target};
 use crate::line::{self, LineState};
 use crate::lists::ip_types::Classification;
-use crate::location::{Location, Locations, Place};
+use crate::location::{Country, NetworkName, Place};
 use crate::lookups::ResolvedHostname;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Traffic;
 use crate::processes::ProcessName;
 use crate::rates::{Factors, Rate};
 use crate::recorder::{Progress, Recording, RecordingFailure};
-use crate::session::{Kind, State};
-use crate::sightings::{Sighting, Sightings};
+use crate::session::{Kind, Owner, State};
+use crate::sightings::{SessionSighting, Sighting, Sightings};
 use crate::sniffer::Sniffer;
 use crate::source::Sourced;
 use crate::storage::Problem;
@@ -40,7 +41,6 @@ pub struct WatchView {
     pub now: SystemTime,
     pub capture: Snapshot,
     pub sightings: Sightings,
-    pub locations: Locations,
     pub line: Option<LineState>,
     pub maker: Option<String>,
     pub recording: Option<RecordingProgress>,
@@ -72,15 +72,14 @@ pub struct Watcher {
     told: HashSet<arp::Warning>,
     alerts_told: u64,
     revision: Revision,
-    seen: HashMap<IpAddr, Option<u64>>,
+    seen: HashMap<IpAddr, u64>,
 }
 
 impl Watcher {
     pub fn look(&mut self, sniffer: &Sniffer, recording: Option<&Recording>) -> WatchView {
         let capture = sniffer.capture();
         let mut sightings = sniffer.sightings();
-        self.remember_seen(&mut sightings, sniffer);
-        let locations = sniffer.locations();
+        self.remember_seen(&mut sightings, |address| sniffer.sessions_before(address));
         let line = Some(sniffer.line()).filter(|line| line.sent > 0);
         let maker = match capture.device_choice {
             DeviceChoice::Device(hardware) => sniffer.maker(hardware),
@@ -101,7 +100,6 @@ impl Watcher {
             now: sniffer.now().wall,
             capture,
             sightings,
-            locations,
             line,
             maker,
             recording,
@@ -110,17 +108,23 @@ impl Watcher {
         })
     }
 
-    fn remember_seen(&mut self, sightings: &mut Sightings, sniffer: &Sniffer) {
+    fn remember_seen(
+        &mut self,
+        sightings: &mut Sightings,
+        sessions_before: impl Fn(IpAddr) -> Result<u64, Problem>,
+    ) {
         for sighting in sightings
             .rows
             .iter_mut()
             .filter(|sighting| sighting.hidden_by.is_none())
         {
             let address = sighting.address;
-            sighting.seen_before = *self
-                .seen
-                .entry(address)
-                .or_insert_with(|| sniffer.sessions_before(address).ok());
+            sighting.seen_before = match self.seen.entry(address) {
+                Entry::Occupied(known) => Some(*known.get()),
+                Entry::Vacant(unknown) => sessions_before(address)
+                    .ok()
+                    .map(|count| *unknown.insert(count)),
+            };
         }
     }
 
@@ -187,6 +191,7 @@ enum Row {
     Hidden {
         address: IpAddr,
         classification: Classification<'static>,
+        is_tunnel: bool,
         rule: RuleId,
         target: Target,
     },
@@ -195,20 +200,31 @@ enum Row {
 #[derive(PartialEq)]
 struct Listed {
     address: IpAddr,
-    location: Location,
+    country: Option<Country>,
     place: Option<Place>,
+    network: Option<NetworkName>,
     sent: Option<(Traffic, Rate)>,
     received: Option<(Traffic, Rate)>,
     last_packet: Option<SystemTime>,
     classification: Classification<'static>,
+    is_tunnel: bool,
+    owner: Owner,
     organization: Option<String>,
     hostname: Option<ResolvedHostname>,
     label: Option<String>,
     note: Option<String>,
     seen_before: Option<u64>,
-    session: Option<(Kind, State, u32, Duration)>,
+    session: Option<ShownSession>,
     process: Option<ProcessName>,
     rate_factors: Option<Factors>,
+}
+
+#[derive(PartialEq)]
+struct ShownSession {
+    kind: Kind,
+    state: State,
+    rejoins: u32,
+    stayed: Duration,
 }
 
 #[derive(PartialEq)]
@@ -321,35 +337,81 @@ impl ShownLine {
 
 impl Row {
     fn of(sighting: &Sighting, view: &WatchView) -> Self {
-        if let Some(rule) = &sighting.hidden_by {
+        let Sighting {
+            address,
+            traffic,
+            country,
+            country_source: _,
+            place,
+            place_source: _,
+            network,
+            network_source: _,
+            classification,
+            classification_source: _,
+            owner,
+            is_tunnel,
+            organization,
+            organization_source: _,
+            hostname,
+            hostname_source: _,
+            label,
+            note,
+            seen_before,
+            hidden_by,
+            session,
+            process,
+            rate_factors,
+        } = sighting;
+        if let Some(rule) = hidden_by {
             return Self::Hidden {
-                address: sighting.address,
-                classification: sighting.classification.clone(),
+                address: *address,
+                classification: classification.clone(),
+                is_tunnel: *is_tunnel,
                 rule: rule.id,
                 target: rule.target.clone(),
             };
         }
-        let traffic = sighting.traffic;
         Self::Listed(Box::new(Listed {
-            address: sighting.address,
-            location: view.locations.locate(sighting.address),
-            place: sighting.place.clone(),
+            address: *address,
+            country: country.clone(),
+            place: place.clone(),
+            network: network.clone(),
             sent: traffic.map(|traffic| (traffic.sent, traffic.sent_rates.at(view.now))),
             received: traffic
                 .map(|traffic| (traffic.received, traffic.received_rates.at(view.now))),
             last_packet: traffic.map(|traffic| traffic.last_packet),
-            classification: sighting.classification.clone(),
-            organization: sighting.organization.clone(),
-            hostname: sighting.hostname.clone(),
-            label: sighting.label.clone(),
-            note: sighting.note.clone(),
-            seen_before: sighting.seen_before,
-            session: sighting
-                .session
-                .map(|session| (session.kind, session.state, session.rejoins, session.stayed)),
-            process: sighting.process.clone(),
-            rate_factors: sighting.rate_factors,
+            classification: classification.clone(),
+            is_tunnel: *is_tunnel,
+            owner: *owner,
+            organization: organization.clone(),
+            hostname: hostname.clone(),
+            label: label.clone(),
+            note: note.clone(),
+            seen_before: *seen_before,
+            session: session.map(|session| ShownSession::of(&session)),
+            process: process.clone(),
+            rate_factors: *rate_factors,
         }))
+    }
+}
+
+impl ShownSession {
+    fn of(session: &SessionSighting) -> Self {
+        let SessionSighting {
+            kind,
+            state,
+            rejoins,
+            first_seen: _,
+            last_seen: _,
+            last_rejoin: _,
+            stayed,
+        } = *session;
+        Self {
+            kind,
+            state,
+            rejoins,
+            stayed,
+        }
     }
 }
 

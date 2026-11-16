@@ -12,7 +12,6 @@ use crate::datagram::Datagram;
 use crate::hiding::{Rule, RuleId, Target};
 use crate::line::{DEFAULT_TARGET, LineState};
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
-use crate::location::Locations;
 use crate::message::Message;
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
@@ -21,6 +20,7 @@ use crate::recorder::{Progress, RecordingFailure};
 use crate::session::Owner;
 use crate::sightings::{Sighting, Sightings, TrafficSighting};
 use crate::sniffer::{Need, Readiness};
+use crate::storage::Problem;
 use crate::test_support::{
     GOOGLE, ManualClock, Opening, STEADY_DELAY, Scratch, TestCapture, TestEngine, clock, standard,
     until, wi_fi,
@@ -51,7 +51,6 @@ fn view(capture: Snapshot) -> WatchView {
         now: clock(),
         capture,
         sightings: Sightings::default(),
-        locations: Locations::default(),
         line: None,
         maker: None,
         recording: None,
@@ -249,6 +248,80 @@ fn moves_for_a_hidden_peers_rule_but_not_for_its_traffic() {
             .revision,
         first
     );
+}
+
+#[test]
+fn moves_when_a_peers_tunnel_flag_or_owner_changes_alone() {
+    let mut watcher = Watcher::default();
+    let address = IpAddr::V4(GOOGLE);
+    let listed = |is_tunnel, owner| Sighting {
+        owner,
+        is_tunnel,
+        ..peer(address, 1)
+    };
+    let hidden = |is_tunnel| Sighting {
+        hidden_by: Some(Rule {
+            id: RuleId(1),
+            target: Target::Address(address),
+            is_on: true,
+        }),
+        ..listed(is_tunnel, Owner::Unlisted)
+    };
+    let first = watcher
+        .revise(with_peers(vec![listed(false, Owner::Unlisted)], clock()))
+        .revision;
+    let tunnel = watcher
+        .revise(with_peers(vec![listed(true, Owner::Unlisted)], clock()))
+        .revision;
+    assert_ne!(tunnel, first, "the type column now reads as a tunnel");
+    let owned = watcher
+        .revise(with_peers(vec![listed(true, Owner::Company)], clock()))
+        .revision;
+    assert_ne!(owned, tunnel, "the owner column changed");
+    let hidden_plain = watcher
+        .revise(with_peers(vec![hidden(false)], clock()))
+        .revision;
+    assert_ne!(
+        watcher
+            .revise(with_peers(vec![hidden(true)], clock()))
+            .revision,
+        hidden_plain,
+        "the hidden line's type now reads as a tunnel"
+    );
+}
+
+#[test]
+fn asks_again_for_a_peers_earlier_sessions_after_the_notebook_failed_to_answer() {
+    let mut watcher = Watcher::default();
+    let address = IpAddr::V4(GOOGLE);
+    let asked = std::cell::Cell::new(0);
+    let seen = |watcher: &mut Watcher, answer: Result<u64, Problem>| {
+        let mut sightings = Sightings {
+            rows: vec![peer(address, 1)],
+            ..Sightings::default()
+        };
+        watcher.remember_seen(&mut sightings, |_| {
+            asked.set(asked.get() + 1);
+            answer.clone()
+        });
+        sightings
+            .rows
+            .iter()
+            .map(|row| row.seen_before)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(seen(&mut watcher, Err(Problem::Held)), [None]);
+    assert_eq!(
+        seen(&mut watcher, Ok(3)),
+        [Some(3)],
+        "the notebook answered on the next look"
+    );
+    assert_eq!(
+        seen(&mut watcher, Err(Problem::Held)),
+        [Some(3)],
+        "a count once read is kept"
+    );
+    assert_eq!(asked.get(), 2);
 }
 
 #[test]

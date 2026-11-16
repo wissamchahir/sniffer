@@ -20,7 +20,7 @@ use sniffer_engine::npcap::NpcapProblem;
 use sniffer_engine::processes::{Endpoint, Process, ProcessName, Reading};
 use sniffer_engine::service::Stopped;
 use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
-use sniffer_engine::sniffer::{Need, Parts, Readiness, SessionParts, Sniffer, Why};
+use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer, Why};
 use sniffer_engine::watch::Watcher;
 
 use super::follow::{Frames, Typed, follow, show, typed_lines};
@@ -1852,11 +1852,9 @@ fn settle_waits_for_the_session_to_see_the_feed() {
                 vec![datagram(INTERNET_PEER, Direction::Sent, 100)],
             ),
         ))
+        .owning(owners)
         .parts(),
-        Some(SessionParts {
-            numbers,
-            owners: Box::new(owners),
-        }),
+        Some(numbers),
     )
     .expect("the Sniffer starts");
     assert_eq!(start(&sniffer), Readiness::Ready);
@@ -1890,11 +1888,10 @@ fn settle_waits_for_the_session_to_see_the_feed() {
 fn settle_keeps_its_place_when_the_capture_starts_again() {
     let numbers = Numbers::read(REPORT).expect("the report reads");
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(vec![wi_fi()], Opening::Holds)).parts(),
-        Some(SessionParts {
-            numbers,
-            owners: Box::new(EveryAddressUnlisted),
-        }),
+        crate::test_support::engine(TestCapture::with(vec![wi_fi()], Opening::Holds))
+            .owning(EveryAddressUnlisted)
+            .parts(),
+        Some(numbers),
     )
     .expect("the Sniffer starts");
     assert_eq!(start(&sniffer), Readiness::Ready);
@@ -1936,11 +1933,9 @@ fn show_waits_for_the_session_before_it_renders() {
                 vec![datagram(INTERNET_PEER, Direction::Sent, 100)],
             ),
         ))
+        .owning(owners)
         .parts(),
-        Some(SessionParts {
-            numbers,
-            owners: Box::new(owners),
-        }),
+        Some(numbers),
     )
     .expect("the Sniffer starts");
     assert_eq!(start(&sniffer), Readiness::Ready);
