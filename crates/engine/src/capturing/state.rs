@@ -702,7 +702,7 @@ impl Capturing {
     }
 
     pub(crate) fn pause(&mut self) -> (PauseAnswer, Vec<Transition>) {
-        match &self.state {
+        match &mut self.state {
             CaptureState::Capturing { run, .. } => {
                 let number = run.number;
                 (
@@ -713,10 +713,7 @@ impl Capturing {
             CaptureState::Paused { run, reason } => {
                 let number = run.number;
                 if matches!(reason, PauseReason::Adapter | PauseReason::Process) {
-                    self.state = CaptureState::Paused {
-                        run: run.clone(),
-                        reason: PauseReason::You,
-                    };
+                    *reason = PauseReason::You;
                     (PauseAnswer::Paused(number), Vec::new())
                 } else {
                     (PauseAnswer::AlreadyPaused(number), Vec::new())
@@ -735,13 +732,12 @@ impl Capturing {
         let CaptureState::Paused { run, .. } = &self.state else {
             return (ResumeAnswer::NotPaused, Vec::new());
         };
-        let held = run.clone();
         let adapter = match listing {
-            Some(Ok(listing)) => match listing.find(&held.adapter) {
+            Some(Ok(listing)) => match listing.find(&run.adapter) {
                 Some(adapter) => adapter,
                 None => return (ResumeAnswer::NoAdapter, Vec::new()),
             },
-            Some(Err(_)) | None => held.adapter.clone(),
+            Some(Err(_)) | None => run.adapter.clone(),
         };
         let run = self.capture_on(adapter, RunList::Same);
         (
@@ -767,29 +763,27 @@ impl Capturing {
                 }
             }
             CaptureState::Failed { run, reason } if !listing.is_holding(&run.adapter) => {
-                let held = run.clone();
                 let list = if matches!(reason, CaptureFailure::Unopened(_))
-                    && self.runs.began_list(held.number)
+                    && self.runs.began_list(run.number)
                 {
                     RunList::New
                 } else {
                     RunList::Same
                 };
-                match listing.find(&held.adapter) {
+                match listing.find(&run.adapter) {
                     Some(adapter) => transitions.push(self.open(adapter, list)),
                     None if list == RunList::New => {}
                     None => {
                         self.state = CaptureState::Paused {
-                            run: held,
+                            run: run.clone(),
                             reason: PauseReason::Adapter,
                         }
                     }
                 }
             }
             CaptureState::Paused { run, reason } => {
-                let held = run.clone();
                 if *reason == PauseReason::Adapter
-                    && let Some(adapter) = listing.find(&held.adapter)
+                    && let Some(adapter) = listing.find(&run.adapter)
                 {
                     transitions.push(self.open(adapter, RunList::Same));
                 }
@@ -941,18 +935,20 @@ impl Capturing {
     }
 
     fn pause_for(&mut self, reason: PauseReason) -> Option<Transition> {
-        let CaptureState::Capturing { run, statistics } = &self.state else {
-            return None;
-        };
-        let closing = Closing {
-            run: run.number,
-            statistics: *statistics,
-        };
-        self.state = CaptureState::Paused {
-            run: run.clone(),
-            reason,
-        };
-        Some(Transition::Paused(closing))
+        match std::mem::replace(&mut self.state, CaptureState::Stopped) {
+            CaptureState::Capturing { run, statistics } => {
+                let closing = Closing {
+                    run: run.number,
+                    statistics,
+                };
+                self.state = CaptureState::Paused { run, reason };
+                Some(Transition::Paused(closing))
+            }
+            other => {
+                self.state = other;
+                None
+            }
+        }
     }
 }
 

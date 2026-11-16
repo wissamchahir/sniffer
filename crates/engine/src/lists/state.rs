@@ -400,13 +400,13 @@ impl ListsService {
     }
 
     fn publish(&mut self, shelved: Vec<Shelved>, now: Moment, problems: &[ListsProblem]) {
-        let special = Arc::clone(&self.special);
+        let special = &self.special;
         self.lists.update(|published| {
             published.shelved = shelved
                 .into_iter()
                 .map(|mut shelved| {
                     if let Some(index) = shelved.index() {
-                        install_special(&special, index);
+                        install_special(special, index);
                     }
                     let is_stale = shelved.entry().every.is_stale(shelved.memory(), now.wall);
                     shelved.upkeep_mut().is_stale = is_stale;

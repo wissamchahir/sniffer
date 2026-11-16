@@ -24,14 +24,12 @@ pub(crate) fn is_blank(fields: &[Cow<'_, [u8]>]) -> bool {
 
 pub(crate) fn rows(text: &str) -> impl Iterator<Item = Record<Cow<'_, str>>> {
     let mut rows = Rows::new(text.as_bytes());
-    let mut width = 0;
+    let mut fields = Vec::new();
     std::iter::from_fn(move || {
-        let mut fields = Vec::with_capacity(width);
         let line = rows.next_into(&mut fields)?;
-        width = fields.len();
         Some(Record {
             line,
-            fields: fields.into_iter().map(text_of).collect(),
+            fields: fields.drain(..).map(text_of).collect(),
         })
     })
 }

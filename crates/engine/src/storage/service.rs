@@ -168,10 +168,10 @@ pub struct StorageService {
 impl StorageService {
     #[must_use]
     pub fn new(mut stored: Publisher<Stored>, folders: Result<Folders, FolderError>) -> Self {
-        let storage = Storage::open(folders);
+        let mut storage = Storage::open(folders);
         let loaded = storage.load();
         let history = storage.history_problem();
-        let warnings = storage.warnings.clone();
+        let warnings = std::mem::take(&mut storage.warnings);
         stored.update(|stored| {
             stored.history_problem = history;
             stored.warnings = warnings;
