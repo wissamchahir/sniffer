@@ -217,10 +217,13 @@ mod tests {
 
     #[test]
     fn counts_the_packets_inside_one_whole_second() {
-        let mut rates = Rates::default();
-        rates.add(at(10), 100);
-        rates.add(at(10) + Duration::from_millis(300), 200);
-        rates.add(at(10) + Duration::from_millis(900), 300);
+        let rates = {
+            let mut rates = Rates::default();
+            rates.add(at(10), 100);
+            rates.add(at(10) + Duration::from_millis(300), 200);
+            rates.add(at(10) + Duration::from_millis(900), 300);
+            rates
+        };
         assert_eq!(
             rates.at(at(11)),
             Rate {

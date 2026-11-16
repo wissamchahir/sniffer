@@ -115,11 +115,11 @@ impl ListsService {
             .read(|lists| lists.row(key)?.memory().stamp().cloned());
         let entry = self.lists.read(|lists| lists.row(key).map(Shelved::entry));
         let retiring = entry.and_then(|entry| retiring(entry, held.as_ref(), &result));
-        let special = Arc::clone(&self.special);
+        let special = &self.special;
         self.lists.update(|lists| {
             lists.is_idle = false;
             if let Some(shelved) = lists.row_mut(key) {
-                record(shelved, result, &special, now.wall);
+                record(shelved, result, special, now.wall);
             }
         });
         if self.has_remembered()

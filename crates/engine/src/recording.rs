@@ -504,7 +504,7 @@ fn parse(line: &str, layout: Layout) -> Option<Entry> {
             note: Note::new(fields)?,
         }),
         Keyword::Statistics => {
-            let [run, received, dropped] = exactly(fields)?;
+            let [run, received, dropped] = exactly(fields, ' ')?;
             Some(Entry::Statistics {
                 time,
                 statistics: RunStatistics {
@@ -525,8 +525,16 @@ fn moment(text: &str) -> Option<SystemTime> {
     SystemTime::UNIX_EPOCH.checked_add(microseconds.as_duration())
 }
 
-fn exactly<const COUNT: usize>(fields: &str) -> Option<[&str; COUNT]> {
-    fields.split(' ').collect::<Vec<_>>().try_into().ok()
+fn exactly<const COUNT: usize>(fields: &str, separator: char) -> Option<[&str; COUNT]> {
+    let mut pieces = fields.split(separator);
+    let mut is_short = false;
+    let array = std::array::from_fn(|_| {
+        pieces.next().unwrap_or_else(|| {
+            is_short = true;
+            ""
+        })
+    });
+    (!is_short && pieces.next().is_none()).then_some(array)
 }
 
 fn opening(fields: &str) -> Option<Opening> {
@@ -549,11 +557,11 @@ fn datagram(
 ) -> Option<Datagram> {
     let (local, remote, bytes, address, header_fields) = match layout {
         Layout::One => {
-            let [local, remote, bytes] = exactly(fields)?;
+            let [local, remote, bytes] = exactly(fields, ' ')?;
             (local, remote, bytes, ABSENT, None)
         }
         Layout::Two | Layout::Three => {
-            let [local, remote, bytes, address] = exactly(fields)?;
+            let [local, remote, bytes, address] = exactly(fields, ' ')?;
             (local, remote, bytes, address, None)
         }
         Layout::Four => {
@@ -566,7 +574,7 @@ fn datagram(
                 differentiated,
                 congestion,
                 flags,
-            ] = exactly(fields)?;
+            ] = exactly(fields, ' ')?;
             (
                 local,
                 remote,
@@ -616,7 +624,7 @@ fn datagram(
 }
 
 fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
-    let [local, remote, address] = exactly(fields)?;
+    let [local, remote, address] = exactly(fields, ' ')?;
     let (local, remote) = endpoints(local, remote)?;
     let hardware = match address {
         ABSENT => None,
@@ -671,7 +679,7 @@ fn endpoints(local: &str, remote: &str) -> Option<(SocketAddr, SocketAddr)> {
 }
 
 fn hardware(text: &str) -> Option<[u8; 6]> {
-    let pieces: [&str; 6] = text.split(':').collect::<Vec<_>>().try_into().ok()?;
+    let pieces: [&str; 6] = exactly(text, ':')?;
     let mut address = [0; 6];
     for (place, piece) in address.iter_mut().zip(pieces) {
         *place = hexadecimal(piece)?;

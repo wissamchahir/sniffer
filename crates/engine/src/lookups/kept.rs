@@ -318,14 +318,13 @@ fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration
     let mut abuse = None;
     let mut remarks = Vec::new();
     for (word, text) in lines {
-        let owned = Some(text.to_owned());
         match Key::named(word)? {
             Key::First => first = Some(text.parse().ok()?),
             Key::Last => last = Some(text.parse().ok()?),
-            Key::Name => name = owned,
-            Key::Organization => organization = owned,
-            Key::Country => country = owned,
-            Key::Abuse => abuse = owned,
+            Key::Name => name = Some(text.to_owned()),
+            Key::Organization => organization = Some(text.to_owned()),
+            Key::Country => country = Some(text.to_owned()),
+            Key::Abuse => abuse = Some(text.to_owned()),
             Key::Remark => remarks.push(text.to_owned()),
         }
     }

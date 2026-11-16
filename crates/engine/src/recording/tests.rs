@@ -11,7 +11,7 @@ use proptest::prelude::*;
 
 use super::{
     Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Message, Note, Opening, ReadError, RunLifecycle,
-    RunStatistics, Runs, entries, first_line,
+    RunStatistics, Runs, entries, exactly, first_line,
 };
 use crate::VariantArray;
 use crate::adapter::{AdapterId, Origin, Sharing};
@@ -1235,4 +1235,15 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn splits_fields_only_into_exactly_the_count_asked_for() {
+    let counts = (
+        exactly::<2>("a b", ' '),
+        exactly::<2>("a", ' '),
+        exactly::<2>("a b c", ' '),
+        exactly::<2>("a:b", ':'),
+    );
+    assert_eq!(counts, (Some(["a", "b"]), None, None, Some(["a", "b"])));
 }

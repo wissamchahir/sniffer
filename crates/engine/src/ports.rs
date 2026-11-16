@@ -153,9 +153,12 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_one_port_as_both_the_first_and_the_last() {
-        let mut trail = PortTrail::of(50_000);
-        trail.add(50_000);
-        trail.add(50_000);
+        let trail = {
+            let mut trail = PortTrail::of(50_000);
+            trail.add(50_000);
+            trail.add(50_000);
+            trail
+        };
         assert_eq!(
             (
                 trail.first,
@@ -171,9 +174,12 @@ pub(crate) mod tests {
 
     #[test]
     fn counts_a_change_and_a_change_back() {
-        let mut trail = PortTrail::of(3074);
-        trail.add(3075);
-        trail.add(3074);
+        let trail = {
+            let mut trail = PortTrail::of(3074);
+            trail.add(3075);
+            trail.add(3074);
+            trail
+        };
         assert_eq!((trail.first, trail.last, trail.changes), (3074, 3074, 2));
         let between: Vec<u16> = trail.between.ports().collect();
         assert_eq!(between, [3075]);
