@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::{
-    Event, Output, Progress, Recorder, Recording, RecordingError, RecordingFailure, Written,
-    attach, attach_on,
+    CaptureLink, Event, Output, Progress, Recorder, Recording, RecordingError, RecordingFailure,
+    Written, attach, attach_on,
 };
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::AddressBlock;
@@ -769,8 +769,7 @@ fn examines_a_recording_that_cannot_start_without_leaving_its_file() {
     assert!(path.exists());
     let refused = attach_on(
         thread::Builder::new().stack_size(1 << 50),
-        &capture.commands(),
-        capture.view(),
+        CaptureLink::of(&capture),
         &changes,
         output,
     )
@@ -784,14 +783,13 @@ fn examines_a_recording_that_cannot_start_without_leaving_its_file() {
 fn refuses_a_recording_when_the_capture_feed_is_gone() {
     let changes = Changes::default();
     let running = bare_capture(&changes);
-    let capture = running.commands();
-    let view = running.view();
+    let capture = CaptureLink::of(&running);
     assert_eq!(running.finish(), Ok(()));
     let scratch = Scratch::new();
     let path = scratch.path().join("recording");
     let output =
         Output::create(path.to_str().expect("a path"), create).expect("the file is created");
-    let refused = attach(&capture, view, &Changes::default(), output)
+    let refused = attach(capture, &Changes::default(), output)
         .err()
         .expect("the capture feed is gone");
     assert_eq!(refused.thread, "recorder");

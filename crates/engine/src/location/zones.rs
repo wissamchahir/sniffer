@@ -49,7 +49,7 @@ impl City {
         Some((
             country,
             Self {
-                direction: direction(latitude, longitude)?,
+                direction: Coordinates::new(latitude, longitude)?.direction(),
                 zone,
             },
         ))
@@ -62,19 +62,31 @@ pub(crate) struct ZoneCities {
     countries: HashMap<&'static str, Vec<City>>,
 }
 
-fn direction(latitude: f64, longitude: f64) -> Option<Direction> {
-    if !(-MAXIMUM_LATITUDE..=MAXIMUM_LATITUDE).contains(&latitude)
-        || !(-MAXIMUM_LONGITUDE..=MAXIMUM_LONGITUDE).contains(&longitude)
-    {
-        return None;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Coordinates {
+    latitude: f64,
+    longitude: f64,
+}
+
+impl Coordinates {
+    pub(crate) fn new(latitude: f64, longitude: f64) -> Option<Self> {
+        ((-MAXIMUM_LATITUDE..=MAXIMUM_LATITUDE).contains(&latitude)
+            && (-MAXIMUM_LONGITUDE..=MAXIMUM_LONGITUDE).contains(&longitude))
+        .then_some(Self {
+            latitude,
+            longitude,
+        })
     }
-    let (sine_latitude, cosine_latitude) = latitude.to_radians().sin_cos();
-    let (sine_longitude, cosine_longitude) = longitude.to_radians().sin_cos();
-    Some([
-        cosine_latitude * cosine_longitude,
-        cosine_latitude * sine_longitude,
-        sine_latitude,
-    ])
+
+    fn direction(self) -> Direction {
+        let (sine_latitude, cosine_latitude) = self.latitude.to_radians().sin_cos();
+        let (sine_longitude, cosine_longitude) = self.longitude.to_radians().sin_cos();
+        [
+            cosine_latitude * cosine_longitude,
+            cosine_latitude * sine_longitude,
+            sine_latitude,
+        ]
+    }
 }
 
 fn closeness(left: &Direction, right: &Direction) -> f64 {
@@ -128,8 +140,8 @@ impl ZoneCities {
         Source::built_in(self.list, self.taken)
     }
 
-    pub(crate) fn nearest(&self, country: &str, latitude: f64, longitude: f64) -> Option<Zone> {
-        let place = direction(latitude, longitude)?;
+    pub(crate) fn nearest(&self, country: &str, coordinates: Coordinates) -> Option<Zone> {
+        let place = coordinates.direction();
         self.countries
             .get(country)?
             .iter()
@@ -159,7 +171,7 @@ impl ZoneCities {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUILT_IN, Zone, ZoneCities, day_of};
+    use super::{BUILT_IN, Coordinates, Zone, ZoneCities, day_of};
     use crate::source::{ListSource, Origin};
     use crate::text;
 
@@ -169,7 +181,7 @@ mod tests {
 
     fn zone_at(country: &str, latitude: f64, longitude: f64) -> Option<&'static str> {
         built_in()
-            .nearest(country, latitude, longitude)
+            .nearest(country, Coordinates::new(latitude, longitude)?)
             .map(Zone::as_str)
     }
 
@@ -269,12 +281,13 @@ mod tests {
             SE\t59.33\t18.07\tEurope/Stockholm\n";
         let cities = ZoneCities::parse(text).expect("the header reads");
         assert_eq!(cities.records(), 2);
+        let place = Coordinates::new(61.0, 24.0).expect("the coordinates are on Earth");
         assert_eq!(
-            cities.nearest("FI", 61.0, 24.0).map(Zone::as_str),
+            cities.nearest("FI", place).map(Zone::as_str),
             Some("Europe/Helsinki")
         );
         assert_eq!(
-            cities.nearest("SE", 61.0, 24.0).map(Zone::as_str),
+            cities.nearest("SE", place).map(Zone::as_str),
             Some("Europe/Stockholm")
         );
         assert_eq!(

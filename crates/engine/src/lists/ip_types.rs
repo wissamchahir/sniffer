@@ -366,13 +366,13 @@ impl Lists {
 
     fn local(&self, family: Family) -> Typing<'static> {
         let held = self.held(|kind| is_special(kind, family));
-        let owner = CATALOGUE
+        let matched = CATALOGUE
             .iter()
             .find(|entry| is_special(&entry.kind, family))
-            .map_or("", |entry| entry.owner);
+            .map_or(Matched::Nothing, |entry| Matched::List(entry.owner));
         Typing {
             ip_type: IpType::Local,
-            matched: Matched::List(owner),
+            matched,
             is_stale: held.is_some_and(Shelved::is_stale),
         }
     }

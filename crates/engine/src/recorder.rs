@@ -185,22 +185,36 @@ pub(crate) fn start(
         path: path.to_owned(),
         reason: Message::new(error.to_string()),
     })?;
-    let view = capture.view();
-    let capture = capture.commands();
-    let recorder = attach(&capture, view, changes, output).map_err(RecordingError::Start)?;
-    Ok(Recording { recorder, capture })
+    let recorder =
+        attach(CaptureLink::of(capture), changes, output).map_err(RecordingError::Start)?;
+    Ok(Recording {
+        recorder,
+        capture: capture.commands(),
+    })
+}
+
+struct CaptureLink {
+    commands: Commands<CaptureService>,
+    view: View<Capturing>,
+}
+
+impl CaptureLink {
+    fn of(capture: &Handle<CaptureService>) -> Self {
+        Self {
+            commands: capture.commands(),
+            view: capture.view(),
+        }
+    }
 }
 
 fn attach(
-    capture: &Commands<CaptureService>,
-    view: View<Capturing>,
+    capture: CaptureLink,
     changes: &Changes,
     output: Output,
 ) -> Result<Handle<Recorder>, StartError> {
     attach_on(
         thread::Builder::new().name(Recorder::THREAD.to_owned()),
         capture,
-        view,
         changes,
         output,
     )
@@ -208,14 +222,13 @@ fn attach(
 
 fn attach_on(
     thread: thread::Builder,
-    capture: &Commands<CaptureService>,
-    view: View<Capturing>,
+    capture: CaptureLink,
     changes: &Changes,
     output: Output,
 ) -> Result<Handle<Recorder>, StartError> {
     let mut has_joined = false;
     let handle = service::start_on(thread, Progress::default(), changes, |progress, mailbox| {
-        let recorder = Recorder::new(progress, &mailbox, output, capture, view);
+        let recorder = Recorder::new(progress, &mailbox, output, capture);
         has_joined = recorder.has_joined;
         recorder
     })?;
@@ -277,12 +290,12 @@ impl Recorder {
         progress: Publisher<Progress>,
         mailbox: &Mailbox<Self>,
         output: Output,
-        capture: &Commands<CaptureService>,
-        view: View<Capturing>,
+        capture: CaptureLink,
     ) -> Self {
-        let has_joined = capture.has_subscribed(Subscription::Feed(
+        let CaptureLink { commands, view } = capture;
+        let has_joined = commands.has_subscribed(Subscription::Feed(
             mailbox.sink_reserving_room(Event::Feed, Feed::is_run_letter),
-        )) && capture.has_subscribed(Subscription::Syns(
+        )) && commands.has_subscribed(Subscription::Syns(
             mailbox.sink_reserving_room(Event::Syn, |_: &Syn| false),
         ));
         Self {

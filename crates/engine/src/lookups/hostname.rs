@@ -2,8 +2,11 @@ use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::time::Duration;
 
+use crate::text::BITS_PER_HEXADECIMAL_DIGIT;
+
 const LONGEST_NAME: usize = 253;
 const LONGEST_LABEL: usize = 63;
+const NIBBLE_MASK: u8 = (1 << BITS_PER_HEXADECIMAL_DIGIT) - 1;
 #[cfg(any(windows, test))]
 pub(super) const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
 
@@ -48,7 +51,7 @@ impl Question {
                     .octets()
                     .iter()
                     .rev()
-                    .flat_map(|byte| [byte & 0xf, byte >> 4])
+                    .flat_map(|byte| [byte & NIBBLE_MASK, byte >> BITS_PER_HEXADECIMAL_DIGIT])
                     .map(|nibble| format!("{nibble:x}"))
                     .collect();
                 format!("{}.ip6.arpa", labels.join("."))
@@ -402,20 +405,27 @@ fn seconds(found: Option<u32>) -> Duration {
 }
 
 #[cfg(feature = "fuzzing")]
+const FUZZ_ITEM_LIMIT: usize = 32;
+#[cfg(feature = "fuzzing")]
+const FUZZ_PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 137, 23));
+#[cfg(feature = "fuzzing")]
+const FUZZ_WORD_BYTES: usize = size_of::<u32>();
+
+#[cfg(feature = "fuzzing")]
 #[must_use]
 pub(crate) fn reads_answer(bytes: &[u8]) -> usize {
     let lifetime = bytes
-        .get(..4)
-        .and_then(|first| <[u8; 4]>::try_from(first).ok())
+        .get(..FUZZ_WORD_BYTES)
+        .and_then(|first| <[u8; FUZZ_WORD_BYTES]>::try_from(first).ok())
         .map_or(Duration::ZERO, |first| {
             Duration::from_secs(u64::from(u32::from_be_bytes(first)))
         });
     let names: Vec<String> = bytes
         .split(|byte| *byte == b'\n')
-        .take(32)
+        .take(FUZZ_ITEM_LIMIT)
         .filter_map(|line| hostname_text(&String::from_utf8_lossy(line)))
         .collect();
-    let peer = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 137, 23));
+    let peer = FUZZ_PEER;
     let mut progress = match Resolution::pointer(peer) {
         LookupProgress::Ask { resolution, .. } => {
             resolution.advance(DnsReply::Names { names, lifetime })
@@ -424,9 +434,9 @@ pub(crate) fn reads_answer(bytes: &[u8]) -> usize {
     };
     if let LookupProgress::Ask { resolution, .. } = progress {
         let addresses: Vec<IpAddr> = bytes
-            .chunks(4)
-            .take(32)
-            .filter_map(|chunk| <[u8; 4]>::try_from(chunk).ok())
+            .chunks(FUZZ_WORD_BYTES)
+            .take(FUZZ_ITEM_LIMIT)
+            .filter_map(|chunk| <[u8; FUZZ_WORD_BYTES]>::try_from(chunk).ok())
             .map(|octets| IpAddr::V4(std::net::Ipv4Addr::from(octets)))
             .collect();
         progress = resolution.advance(DnsReply::Addresses {

@@ -716,7 +716,8 @@ pub enum ReadError {
 enum Stage {
     Header,
     Body(Layout),
-    Finished(Option<Layout>),
+    Rejected,
+    Finished(Layout),
 }
 
 pub struct Entries<R> {
@@ -756,8 +757,8 @@ impl<R: BufRead> Entries<R> {
     #[must_use]
     pub fn can_hold_syns(&self) -> bool {
         match self.stage {
-            Stage::Header | Stage::Finished(None) => false,
-            Stage::Body(layout) | Stage::Finished(Some(layout)) => layout.has_syn(),
+            Stage::Header | Stage::Rejected => false,
+            Stage::Body(layout) | Stage::Finished(layout) => layout.has_syn(),
         }
     }
 
@@ -820,14 +821,14 @@ impl<R: BufRead> Iterator for Entries<R> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let layout = match self.stage {
-            Stage::Finished(_) => return None,
+            Stage::Rejected | Stage::Finished(_) => return None,
             Stage::Header => match self.first() {
                 Ok(layout) => {
                     self.stage = Stage::Body(layout);
                     layout
                 }
                 Err(error) => {
-                    self.stage = Stage::Finished(None);
+                    self.stage = Stage::Rejected;
                     return Some(Err(error));
                 }
             },
@@ -843,7 +844,7 @@ impl<R: BufRead> Iterator for Entries<R> {
             Err(error) => Err(error),
         };
         if item.is_err() {
-            self.stage = Stage::Finished(Some(layout));
+            self.stage = Stage::Finished(layout);
         }
         Some(item)
     }
