@@ -296,7 +296,7 @@ pub(crate) enum Section {
 pub(crate) enum Data {
     Name(String),
     Address(IpAddr),
-    Authority { minimum: u32 },
+    Authority { minimum: Duration },
     Other,
 }
 
@@ -316,7 +316,7 @@ impl Data {
         }
     }
 
-    fn minimum(&self) -> Option<u32> {
+    fn minimum(&self) -> Option<Duration> {
         match self {
             Self::Authority { minimum } => Some(*minimum),
             Self::Name(_) | Self::Address(_) | Self::Other => None,
@@ -329,16 +329,16 @@ impl Data {
 pub(crate) struct DnsRecord {
     section: Section,
     data: Data,
-    seconds: u32,
+    lifetime: Duration,
 }
 
 #[cfg(any(windows, test))]
 impl DnsRecord {
-    pub(crate) fn new(section: Section, content: Data, seconds: u32) -> Self {
+    pub(crate) fn new(section: Section, content: Data, lifetime: Duration) -> Self {
         Self {
             section,
             data: content,
-            seconds,
+            lifetime,
         }
     }
 }
@@ -359,7 +359,7 @@ pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) 
                 .iter()
                 .filter(|record| record.section == Section::Answer)
                 .collect();
-            let lifetime = seconds(answers.iter().map(|record| record.seconds).min());
+            let lifetime = kept_lifetime(answers.iter().map(|record| record.lifetime).min());
             match question {
                 Question::Pointer(_) => DnsReply::Names {
                     names: answers
@@ -378,7 +378,7 @@ pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) 
             }
         }
         Status::Missing => DnsReply::Missing {
-            lifetime: seconds(
+            lifetime: kept_lifetime(
                 records
                     .iter()
                     .filter(|record| record.section == Section::Authority)
@@ -386,7 +386,7 @@ pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) 
                         record
                             .data
                             .minimum()
-                            .map(|minimum| record.seconds.min(minimum))
+                            .map(|minimum| record.lifetime.min(minimum))
                     }),
             ),
         },
@@ -395,8 +395,8 @@ pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) 
 }
 
 #[cfg(any(windows, test))]
-fn seconds(found: Option<u32>) -> Duration {
-    let lifetime = Duration::from_secs(found.map_or(0, u64::from));
+fn kept_lifetime(found: Option<Duration>) -> Duration {
+    let lifetime = found.unwrap_or_default();
     if lifetime <= HOSTNAME_LIFETIME {
         lifetime
     } else {

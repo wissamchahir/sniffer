@@ -7,8 +7,8 @@ use proptest::prelude::*;
 
 use super::{
     Data, DnsRecord, DnsReply, Fallback, Family, HOSTNAME_LIFETIME, HostnameFailure,
-    LookupProgress, Question, Resolution, ResolvedHostname, Section, Status, hostname_text, reply,
-    seconds,
+    LookupProgress, Question, Resolution, ResolvedHostname, Section, Status, hostname_text,
+    kept_lifetime, reply,
 };
 
 use crate::test_support::GOOGLE as GOOGLE_IPV4;
@@ -34,7 +34,7 @@ pub(crate) fn addresses(addresses: &[IpAddr]) -> DnsReply {
 }
 
 fn record(section: Section, content: Data, seconds: u32) -> DnsRecord {
-    DnsRecord::new(section, content, seconds)
+    DnsRecord::new(section, content, Duration::from_secs(u64::from(seconds)))
 }
 
 #[test]
@@ -42,7 +42,13 @@ fn reads_the_answer_section_with_its_shortest_lifetime() {
     let records = [
         record(Section::Answer, Data::Other, 3196),
         record(Section::Answer, Data::Address(GOOGLE), 59),
-        record(Section::Answer, Data::Authority { minimum: 60 }, 3600),
+        record(
+            Section::Answer,
+            Data::Authority {
+                minimum: Duration::from_secs(60),
+            },
+            3600,
+        ),
         record(Section::Answer, Data::Name("dns.google".to_owned()), 72_883),
         record(
             Section::Other,
@@ -110,7 +116,15 @@ fn keeps_no_answer_longer_than_the_hostname_lifetime() {
 
 #[test]
 fn keeps_a_missing_name_for_the_smaller_of_the_soa_lifetime_and_minimum() {
-    let soa = |seconds, minimum| record(Section::Authority, Data::Authority { minimum }, seconds);
+    let soa = |seconds, minimum| {
+        record(
+            Section::Authority,
+            Data::Authority {
+                minimum: Duration::from_secs(minimum),
+            },
+            seconds,
+        )
+    };
     let pointer = Question::Pointer(GOOGLE);
     assert_eq!(
         reply(
@@ -566,12 +580,16 @@ fn a_record() -> impl Strategy<Value = DnsRecord> {
         prop_oneof![
             any::<String>().prop_map(Data::Name),
             an_address().prop_map(Data::Address),
-            any::<u32>().prop_map(|minimum| Data::Authority { minimum }),
+            any::<u32>().prop_map(|minimum| Data::Authority {
+                minimum: Duration::from_secs(u64::from(minimum))
+            }),
             Just(Data::Other),
         ],
         any::<u32>(),
     )
-        .prop_map(|(section, data, seconds)| DnsRecord::new(section, data, seconds))
+        .prop_map(|(section, data, seconds)| {
+            DnsRecord::new(section, data, Duration::from_secs(u64::from(seconds)))
+        })
 }
 
 fn a_question() -> impl Strategy<Value = Question> {
@@ -602,7 +620,7 @@ proptest! {
             .iter()
             .filter(|record| record.section == Section::Answer)
             .collect();
-        let lifetime = seconds(answers.iter().map(|record| record.seconds).min());
+        let lifetime = kept_lifetime(answers.iter().map(|record| record.lifetime).min());
         match (status, &question, reply(status, &records, &question)) {
             (Status::Answered, Question::Pointer(_), DnsReply::Names { names, lifetime: found }) => {
                 let expected: Vec<String> = answers

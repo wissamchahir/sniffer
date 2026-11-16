@@ -48,13 +48,16 @@ impl Neighbours for WindowsNeighbours {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InterfaceLuid(u64);
+
 struct Interface {
-    name: String,
-    luid: u64,
+    name: Option<String>,
+    luid: InterfaceLuid,
     hardware: Option<[u8; 6]>,
 }
 
-fn interfaces(adapter: &CaptureAdapter) -> Result<(Option<u64>, Vec<[u8; 6]>), Message> {
+fn interfaces(adapter: &CaptureAdapter) -> Result<(Option<InterfaceLuid>, Vec<[u8; 6]>), Message> {
     let wanted = adapter.id().to_string();
     let mut luid = None;
     let mut own_hardware = Vec::new();
@@ -64,7 +67,10 @@ fn interfaces(adapter: &CaptureAdapter) -> Result<(Option<u64>, Vec<[u8; 6]>), M
         {
             own_hardware.push(hardware);
         }
-        if interface.name.eq_ignore_ascii_case(&wanted) {
+        if interface
+            .name
+            .is_some_and(|name| name.eq_ignore_ascii_case(&wanted))
+        {
             luid = Some(interface.luid);
         }
     }
@@ -75,8 +81,8 @@ fn addresses() -> Result<Vec<Interface>, Message> {
     let buffer = adapter_list()?;
     Ok(listed(&buffer)
         .map(|adapter| Interface {
-            name: unsafe { PSTR(adapter.AdapterName.cast()).to_string() }.unwrap_or_default(),
-            luid: unsafe { adapter.Luid.Value },
+            name: unsafe { PSTR(adapter.AdapterName.cast()).to_string() }.ok(),
+            luid: InterfaceLuid(unsafe { adapter.Luid.Value }),
             hardware: hardware_of(adapter),
         })
         .collect())
@@ -138,7 +144,7 @@ impl Drop for Table {
     }
 }
 
-fn table(luid: u64) -> Result<Vec<NeighbourRow>, Message> {
+fn table(luid: InterfaceLuid) -> Result<Vec<NeighbourRow>, Message> {
     let mut found: *mut MIB_IPNET_TABLE2 = ptr::null_mut();
     neighbour_status(
         unsafe { GetIpNetTable2(ADDRESS_FAMILY(as_u16::AF_UNSPEC), &raw mut found) }.0,
@@ -155,7 +161,7 @@ fn table(luid: u64) -> Result<Vec<NeighbourRow>, Message> {
             continue;
         };
         let row: &MIB_IPNET_ROW2 = unsafe { &*first.add(index) };
-        if unsafe { row.InterfaceLuid.Value } != luid {
+        if InterfaceLuid(unsafe { row.InterfaceLuid.Value }) != luid {
             continue;
         }
         let Some(hardware) = six(&row.PhysicalAddress) else {

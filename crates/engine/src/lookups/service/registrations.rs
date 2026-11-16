@@ -31,8 +31,8 @@ impl LookupService {
         let host = self.hosts.of(job.host());
         let is_sent = self
             .courier
-            .as_ref()
-            .is_ok_and(|courier| courier.has_sent(job, self.mailbox.errand()));
+            .running()
+            .is_some_and(|courier| courier.has_sent(job, self.mailbox.errand()));
         if is_sent && let Some(address) = peer {
             self.lookups.update(|lookups| {
                 lookups.work_registration(address, Pending::InFlight { host });
@@ -213,7 +213,7 @@ impl LookupService {
         registration: Settled<Registration>,
         now: Moment,
     ) {
-        if let Some(kept) = &mut self.kept {
+        if let Some(kept) = self.shelving.kept() {
             kept.keep_registration(address, &registration, now.wall);
         }
         let problem = self.kept_problem();

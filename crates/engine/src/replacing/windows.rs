@@ -1,11 +1,11 @@
-use std::ffi::{OsStr, c_void};
+use std::ffi::c_void;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::mem::{offset_of, size_of};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
 use std::ptr;
 
 use sniffer_bindings::{
@@ -19,19 +19,27 @@ use sniffer_bindings::{
 
 const VERBATIM: &str = r"\\?\";
 const UNC: &str = r"\\?\UNC\";
+const UNC_PREFIX_UNITS: usize = 2;
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-fn extended_path(target: &OsStr) -> Vec<u16> {
-    let target: Vec<u16> = target.encode_wide().collect();
-    if target.starts_with(&wide(VERBATIM)) {
-        return target;
-    }
-    match target.strip_prefix(wide(r"\\").as_slice()) {
-        Some(share) => wide(UNC).into_iter().chain(share.iter().copied()).collect(),
-        None => wide(VERBATIM).into_iter().chain(target).collect(),
+fn extended_path(target: &Path) -> Vec<u16> {
+    let wide_target: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let prefix = match target.components().next() {
+        Some(Component::Prefix(prefix)) => Some(prefix.kind()),
+        _ => None,
+    };
+    match prefix {
+        Some(Prefix::Verbatim(_) | Prefix::VerbatimUNC(..) | Prefix::VerbatimDisk(_)) => {
+            wide_target
+        }
+        Some(Prefix::UNC(..) | Prefix::DeviceNS(_)) => wide(UNC)
+            .into_iter()
+            .chain(wide_target.into_iter().skip(UNC_PREFIX_UNITS))
+            .collect(),
+        Some(Prefix::Disk(_)) | None => wide(VERBATIM).into_iter().chain(wide_target).collect(),
     }
 }
 
@@ -90,7 +98,7 @@ pub(crate) fn remove_entry(path: &Path) -> io::Result<()> {
 pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     let partial = open_for_delete(source)?;
     let old_copy = open_for_delete(target);
-    let name = extended_path(target.as_os_str());
+    let name = extended_path(target);
     let name_bytes = name.len() * size_of::<u16>();
     let size = offset_of!(FILE_RENAME_INFO, FileName) + name_bytes + size_of::<u16>();
     let mut buffer = vec![0_u64; size.div_ceil(size_of::<u64>())];
@@ -124,7 +132,7 @@ pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsStr;
+    use std::path::Path;
 
     use super::extended_path;
 
@@ -149,7 +157,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                String::from_utf16(&extended_path(OsStr::new(target))).expect("a UTF-16 path"),
+                String::from_utf16(&extended_path(Path::new(target))).expect("a UTF-16 path"),
                 expected
             );
         }

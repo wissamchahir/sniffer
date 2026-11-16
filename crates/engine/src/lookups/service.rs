@@ -66,6 +66,51 @@ enum Fetching {
     Sent { has_link_changed: bool },
 }
 
+enum Shelving {
+    NotOpened,
+    Kept(Kept),
+    Unavailable(LookupProblem),
+}
+
+impl Shelving {
+    fn kept(&mut self) -> Option<&mut Kept> {
+        match self {
+            Self::Kept(kept) => Some(kept),
+            Self::NotOpened | Self::Unavailable(_) => None,
+        }
+    }
+
+    fn problem(&self) -> Option<LookupProblem> {
+        match self {
+            Self::Kept(kept) => kept.problem().cloned(),
+            Self::Unavailable(problem) => Some(problem.clone()),
+            Self::NotOpened => None,
+        }
+    }
+}
+
+enum CourierState {
+    NotStarted,
+    Running(Courier),
+    Failed(String),
+}
+
+impl CourierState {
+    fn running(&self) -> Option<&Courier> {
+        match self {
+            Self::Running(courier) => Some(courier),
+            Self::NotStarted | Self::Failed(_) => None,
+        }
+    }
+
+    fn failure(&self) -> Option<String> {
+        match self {
+            Self::Failed(reason) => Some(reason.clone()),
+            Self::NotStarted | Self::Running(_) => None,
+        }
+    }
+}
+
 pub struct LookupService {
     lookups: Publisher<Lookups>,
     system: Box<dyn LookupSystem>,
@@ -78,14 +123,13 @@ pub struct LookupService {
     hostnames: Queue,
     resolution: Option<Resolution>,
     paused_walks: VecDeque<PausedWalk>,
-    courier: Result<Courier, String>,
+    courier: CourierState,
     bootstrap: Bootstrap,
     missing_bootstraps: MissingBootstraps,
     registrations: Queue,
     fetching: Fetching,
     hosts: Hosts,
-    kept: Option<Kept>,
-    shelf_problem: Option<LookupProblem>,
+    shelving: Shelving,
     is_enabled: bool,
 }
 
@@ -111,14 +155,13 @@ impl LookupService {
             hostnames: Queue::default(),
             resolution: None,
             paused_walks: VecDeque::new(),
-            courier: Err(String::new()),
+            courier: CourierState::NotStarted,
             bootstrap: Bootstrap::default(),
             missing_bootstraps: MissingBootstraps::default(),
             registrations: Queue::default(),
             fetching: Fetching::Idle,
             hosts: Hosts::default(),
-            kept: None,
-            shelf_problem: None,
+            shelving: Shelving::NotOpened,
             is_enabled: true,
         }
     }
@@ -165,12 +208,12 @@ impl LookupService {
             return;
         }
         let hostname = self
-            .kept
-            .as_mut()
+            .shelving
+            .kept()
             .and_then(|kept| kept.hostname(address.address(), now.wall));
         let registration = self
-            .kept
-            .as_mut()
+            .shelving
+            .kept()
             .and_then(|kept| kept.registration(address.address(), now.wall));
         let is_hostname_kept = hostname.is_some();
         let has_registration = registration.is_some();
@@ -189,7 +232,7 @@ impl LookupService {
             self.hostnames.add(address.address(), now.instant, None);
         }
         if !has_registration {
-            if let Some(reason) = self.courier.as_ref().err().cloned() {
+            if let Some(reason) = self.courier.failure() {
                 self.fail_registration(
                     address.address(),
                     LookupFailure::Fetch(FetchError::Stack(Message::new(reason))),
@@ -210,11 +253,7 @@ impl LookupService {
     }
 
     fn kept_problem(&self) -> Option<LookupProblem> {
-        self.kept
-            .as_ref()
-            .and_then(Kept::problem)
-            .cloned()
-            .or_else(|| self.shelf_problem.clone())
+        self.shelving.problem()
     }
 
     fn link(&mut self, link: Link, now: Moment) {
@@ -245,12 +284,10 @@ impl Service for LookupService {
             .folders
             .clone()
             .and_then(|folders| folders.cache(LOOKUPS_SHELF));
-        let (kept, shelf_problem) = match kept_folder {
-            Ok(held) => (Some(Kept::new(held, now.wall)), None),
-            Err(error) => (None, Some(LookupProblem::KeptFolder(error))),
+        self.shelving = match kept_folder {
+            Ok(held) => Shelving::Kept(Kept::new(held, now.wall)),
+            Err(error) => Shelving::Unavailable(LookupProblem::KeptFolder(error)),
         };
-        self.kept = kept;
-        self.shelf_problem = shelf_problem;
         let problem = self.kept_problem();
         let is_changed = self
             .lookups
@@ -258,10 +295,14 @@ impl Service for LookupService {
         if is_changed {
             self.lookups.update(|lookups| lookups.set_problem(problem));
         }
-        self.courier = self
+        self.courier = match self
             .network
             .exchange()
-            .and_then(|exchange| start_courier(exchange, self.mailbox.sink(Event::Fetched)));
+            .and_then(|exchange| start_courier(exchange, self.mailbox.sink(Event::Fetched)))
+        {
+            Ok(courier) => CourierState::Running(courier),
+            Err(reason) => CourierState::Failed(reason),
+        };
         self.watch = self.network.watch_reach(
             self.mailbox
                 .sink(|reach| Event::Link(Link::from_reach(reach))),
@@ -293,23 +334,24 @@ impl Service for LookupService {
         let hostname = (self.link.can_download() && self.resolution.is_none())
             .then(|| self.hostnames.next_time())
             .flatten();
-        let registration =
-            (self.link.can_download() && self.fetching == Fetching::Idle && self.courier.is_ok())
-                .then(|| {
-                    let bootstraps = self
-                        .registrations
-                        .each()
-                        .filter_map(|waiting| self.missing_bootstraps.next_try(waiting.address))
-                        .min();
-                    let registrations = self
-                        .registrations
-                        .each()
-                        .filter(|waiting| !self.missing_bootstraps.is_missing(waiting.address))
-                        .map(|waiting| waiting.due(&self.bootstrap, &self.hosts))
-                        .min();
-                    bootstraps.into_iter().chain(registrations).min()
-                })
-                .flatten();
+        let registration = (self.link.can_download()
+            && self.fetching == Fetching::Idle
+            && self.courier.running().is_some())
+        .then(|| {
+            let bootstraps = self
+                .registrations
+                .each()
+                .filter_map(|waiting| self.missing_bootstraps.next_try(waiting.address))
+                .min();
+            let registrations = self
+                .registrations
+                .each()
+                .filter(|waiting| !self.missing_bootstraps.is_missing(waiting.address))
+                .map(|waiting| waiting.due(&self.bootstrap, &self.hosts))
+                .min();
+            bootstraps.into_iter().chain(registrations).min()
+        })
+        .flatten();
         hostname.into_iter().chain(registration).min()
     }
 
