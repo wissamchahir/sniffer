@@ -76,8 +76,12 @@ fn a_memory() -> impl Strategy<Value = Memory> {
                 Memory::new(
                     Some(UNIX_EPOCH + Duration::from_secs(confirmed)),
                     Validators {
-                        entity_tag: has_entity_tag.then(|| EntityTag::of(entity_tag)),
-                        last_modified: has_last_modified.then(|| LastModified::of(last_modified)),
+                        entity_tag: has_entity_tag
+                            .then(|| EntityTag::parse(entity_tag))
+                            .flatten(),
+                        last_modified: has_last_modified
+                            .then(|| LastModified::parse(last_modified))
+                            .flatten(),
                     },
                     Some(Trouble::new(
                         Failure::Recorded(error),

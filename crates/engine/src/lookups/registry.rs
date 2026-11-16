@@ -7,6 +7,7 @@ use crate::http::{
     Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, HostName, Http, HttpsAddress,
     PLATFORM_PATIENCE, Request,
 };
+use crate::retry;
 use crate::service::{Errand, Moment, Reply, Sink, Worker};
 use crate::time::SECONDS_PER_DAY;
 
@@ -183,15 +184,12 @@ pub(crate) fn pause_after_refusal(
     schedule: Duration,
     now: Moment,
 ) -> Instant {
-    let wait = match wait {
-        Some(wait) => wait,
-        None if host.text().eq_ignore_ascii_case(RIPE) => until_midnight(now.wall),
-        None => Duration::ZERO,
-    };
-    let scheduled = now.instant.checked_add(schedule).unwrap_or(now.instant);
-    now.instant
-        .checked_add(wait)
-        .map_or(scheduled, |asked| asked.max(scheduled))
+    let asked = wait.or_else(|| {
+        host.text()
+            .eq_ignore_ascii_case(RIPE)
+            .then(|| until_midnight(now.wall))
+    });
+    retry::not_before(now.instant, schedule, asked)
 }
 
 fn until_midnight(wall: SystemTime) -> Duration {

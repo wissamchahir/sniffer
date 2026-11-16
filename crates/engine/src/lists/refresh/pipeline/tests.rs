@@ -137,9 +137,9 @@ fn asks_whether_a_list_changed_and_keeps_it_when_it_did_not() {
     assert!(matches!(&refreshed, Ok(Refreshed::Unchanged)));
     assert_eq!(
         asked_headers(&heard),
-        [vec![Header::IfNoneMatch(EntityTag::of(
-            "\"seven\"".to_owned()
-        ))]]
+        [vec![Header::IfNoneMatch(
+            EntityTag::parse("\"seven\"".to_owned()).expect("a field value")
+        )]]
     );
     assert_eq!(shelf.names().expect("the shelf lists"), []);
     assert_eq!(kept(refreshed).map(|(stamp, _)| stamp.is_some()), None);

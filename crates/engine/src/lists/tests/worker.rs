@@ -188,7 +188,9 @@ fn asks_whether_a_list_due_again_changed_and_keeps_it_when_it_did_not() {
     );
     assert!(computer.asked().iter().any(|(address, headers)| {
         address.contains("mullvad")
-            && headers.contains(&Header::IfNoneMatch(EntityTag::of(TAG.to_owned())))
+            && headers.contains(&Header::IfNoneMatch(
+                EntityTag::parse(TAG.to_owned()).expect("a field value"),
+            ))
     }));
     assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());

@@ -679,13 +679,13 @@ impl Page {
 
     #[must_use]
     pub fn with_entity_tag(mut self, tag: &str) -> Self {
-        self.headers.entity_tag = Some(EntityTag::of(tag.to_owned()));
+        self.headers.entity_tag = EntityTag::parse(tag.to_owned());
         self
     }
 
     #[must_use]
     pub fn with_last_modified(mut self, date: &str) -> Self {
-        self.headers.last_modified = Some(LastModified::of(date.to_owned()));
+        self.headers.last_modified = LastModified::parse(date.to_owned());
         self
     }
 

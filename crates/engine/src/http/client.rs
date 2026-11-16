@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::address::{HostName, HttpsAddress};
 use super::headers::{Header, Headers};
-use super::validators::{Validators, is_field_value};
+use super::validators::Validators;
 use crate::VariantArray;
 use crate::message::Message;
 
@@ -209,12 +209,8 @@ impl Http {
                     Ok(_) => (
                         Ok(Fetched::Changed {
                             validators: Validators {
-                                entity_tag: headers
-                                    .entity_tag
-                                    .filter(|tag| is_field_value(tag.text())),
-                                last_modified: headers
-                                    .last_modified
-                                    .filter(|date| is_field_value(date.text())),
+                                entity_tag: headers.entity_tag,
+                                last_modified: headers.last_modified,
                             },
                         }),
                         Some(host),
@@ -245,13 +241,11 @@ fn condition(validators: &Validators) -> Option<Header> {
     validators
         .entity_tag
         .as_ref()
-        .filter(|tag| is_field_value(tag.text()))
         .map(|tag| Header::IfNoneMatch(tag.clone()))
         .or_else(|| {
             validators
                 .last_modified
                 .as_ref()
-                .filter(|date| is_field_value(date.text()))
                 .map(|date| Header::IfModifiedSince(date.clone()))
         })
 }

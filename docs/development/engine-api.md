@@ -889,7 +889,7 @@ if let Some(answered) = answered {
 | `lookups::Lookup<T>`        | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)`                             |
 | `lookups::Pending`          | `Queued { host }`; `InFlight { host }`; `Retrying { reason: LookupFailure, host }`, shown with ", trying again"                                                          |
 | `lookups::Host`             | `Open`; `Spaced { until }`, waiting to ask that host again; `Refused { count, until }`, waiting out that host's refusals                                                 |
-| `lookups::LookupFailure`    | The kind of a failed lookup, such as `Status(429)`, `NoRegistry` or `Hostname(HostnameFailure)`; the app words each kind in `wording::lookup_failure`                    |
+| `lookups::LookupFailure`    | The kind of a failed lookup, such as `Fetch(FetchError)` for an RDAP download that failed, `NoRegistry` or `Hostname(HostnameFailure)`; the app words each kind in `wording::lookup_failure` |
 | `lookups::HostnameFailure`  | The kind of a DNS failure: `DifferentQuestion`, `NoResult`, `Refused(STATUS)`, `Record(STATUS)` or `TimedOut(DURATION)`; the app words it in `wording::lookups::hostname_failure` |
 | `lookups::Registration`     | `first_address`, `last_address`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`                 |
 | `lookups::ResolvedHostname` | `Verified(String)`, `Unverified(String)`                                                                                                                                 |

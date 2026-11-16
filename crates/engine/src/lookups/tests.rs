@@ -8,12 +8,11 @@ use super::{
 };
 use crate::connectivity::{Link, Reach};
 use crate::hiding::{Rule, RuleBook, RuleId, Target};
-use crate::http::{Ceiling, FetchError, HttpsAddress, Outgoing, Unreached};
+use crate::http::{HttpsAddress, Outgoing, Unreached};
 use crate::lists::Lists;
 use crate::lists::ip_types::{
     Answer, Classification, Hostname, IpType, LookupAnswers as _, Matched, Registered, Typing,
 };
-use crate::message::Message;
 use crate::network::Network;
 use crate::service::Sink;
 use crate::source::{Source, Sourced};
@@ -33,69 +32,6 @@ fn at() -> SystemTime {
 
 fn kept_answer<T>(answer: Settled<T>) -> SettledAnswer<T> {
     SettledAnswer { answer, at: at() }
-}
-
-#[test]
-fn keeps_each_http_failure_as_its_own_kind() {
-    let failures = [
-        (
-            FetchError::Stack(Message::new("WinHTTP is missing")),
-            LookupFailure::HttpUnavailable(Message::new("WinHTTP is missing")),
-        ),
-        (
-            FetchError::Unreachable(Unreached::Said(Message::new("timed out"))),
-            LookupFailure::Unreachable(Unreached::Said(Message::new("timed out"))),
-        ),
-        (FetchError::RefusedRedirect, LookupFailure::RedirectRefused),
-        (
-            FetchError::LeftHttps(Message::new("https://example.net/")),
-            LookupFailure::LeftHttps,
-        ),
-        (
-            FetchError::Status {
-                code: 503,
-                wait: None,
-            },
-            LookupFailure::Status(503),
-        ),
-        (
-            FetchError::TooLarge(Ceiling(73_904)),
-            LookupFailure::TooLarge(Ceiling(73_904)),
-        ),
-        (
-            FetchError::Interrupted(Message::new("cut")),
-            LookupFailure::Interrupted(Message::new("cut")),
-        ),
-        (
-            FetchError::Short {
-                promised: 10,
-                sent: 3,
-            },
-            LookupFailure::Short {
-                promised: 10,
-                sent: 3,
-            },
-        ),
-        (FetchError::TimedOut, LookupFailure::TimedOut),
-        (FetchError::Stopped, LookupFailure::Stopped),
-        (FetchError::Lost, LookupFailure::Lost),
-        (
-            FetchError::Unsaved(Message::new("the disk is full")),
-            LookupFailure::Unsaved(Message::new("the disk is full")),
-        ),
-    ];
-    for (error, kind) in failures {
-        assert_eq!(LookupFailure::from(error), kind);
-    }
-}
-
-#[test]
-fn keeps_a_registry_status_as_its_own_kind() {
-    let refusal = LookupFailure::from(FetchError::Status {
-        code: 429,
-        wait: None,
-    });
-    assert_eq!(refusal, LookupFailure::Status(429));
 }
 
 #[test]
@@ -146,9 +82,9 @@ fn admits_a_public_ipv6_address_and_refuses_a_local_one() {
     );
     let public = PublicAddress::parse(&special(), address).expect("a public address");
     let mut lookups = Lookups::default();
-    assert!(lookups.can_admit(public));
+    assert!(!lookups.is_known(address));
     lookups.admit(public, KeptAnswers::default());
-    assert!(!lookups.can_admit(public));
+    assert!(lookups.is_known(address));
     for local in ["fe80::1", "fc00::1", "::1", "::", "ff02::1", "2001:db8::1"] {
         let address = IpAddr::V6(local.parse::<Ipv6Addr>().expect("an address"));
         assert_eq!(PublicAddress::parse(&special(), address), None, "{local}");
@@ -430,7 +366,7 @@ fn shows_what_a_lookup_is_doing_and_hides_pending_work_offline() {
             .answers(address)
             .is_some_and(|answers| answers.hostname.is_in_progress())
     };
-    assert!(lookups.can_admit(public(address)));
+    assert!(!lookups.is_known(address));
     lookups.admit(public(address), KeptAnswers::default());
     assert!(is_in_progress(&lookups));
     assert_eq!(
@@ -480,7 +416,7 @@ fn shows_what_a_lookup_is_doing_and_hides_pending_work_offline() {
         lookups.answers(address).map(|answers| answers.hostname),
         Some(Lookup::Nothing)
     );
-    assert!(!lookups.can_admit(public(address)));
+    assert!(lookups.is_known(address));
     lookups.admit(public(address), KeptAnswers::default());
     assert_eq!(
         lookups.answers(address).map(|answers| answers.hostname),

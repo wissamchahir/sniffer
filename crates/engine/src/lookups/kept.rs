@@ -228,11 +228,8 @@ impl Kept {
 
     fn load(&mut self, name: &FileName, now: SystemTime) -> Option<Loaded> {
         let text = self.text(name)?;
-        let (first, rest) = text.split_once('\n')?;
-        let until = first
-            .strip_prefix(UNTIL)
-            .and_then(seconds)
-            .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))?;
+        let until = expiry(&text)?;
+        let (_, rest) = text.split_once('\n')?;
         if until <= now
             || now
                 .checked_add(KEPT_LIFETIME)
@@ -244,7 +241,7 @@ impl Kept {
         let (kept, text) = match rest.strip_prefix(KEPT) {
             Some(line) => {
                 let (seconds, text) = line.split_once('\n')?;
-                let kept = seconds.parse().ok().and_then(time)?;
+                let kept = time(seconds)?;
                 (Some(kept), text.to_owned())
             }
             None => (None, rest.to_owned()),
@@ -287,12 +284,8 @@ struct Loaded {
     kept: Option<SystemTime>,
 }
 
-fn seconds(text: &str) -> Option<u64> {
-    text.parse().ok()
-}
-
-fn time(seconds: u64) -> Option<SystemTime> {
-    UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
+fn time(seconds: &str) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::from_secs(seconds.parse().ok()?))
 }
 
 fn seconds_of(time: SystemTime) -> Option<u64> {
@@ -302,12 +295,7 @@ fn seconds_of(time: SystemTime) -> Option<u64> {
 }
 
 fn expiry(text: &str) -> Option<SystemTime> {
-    text.split_once('\n')?
-        .0
-        .strip_prefix(UNTIL)?
-        .parse()
-        .ok()
-        .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
+    time(text.split_once('\n')?.0.strip_prefix(UNTIL)?)
 }
 
 fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration>> {

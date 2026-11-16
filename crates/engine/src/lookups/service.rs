@@ -6,20 +6,19 @@ mod retries;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::hostname::{DnsReply, Family, Resolution};
+use super::hostname::{DnsReply, Resolution};
 use super::kept::Kept;
 use super::registry::{Courier, Fetch, start_courier};
-use super::{
-    Bootstrap, KeptAnswers, LookupAdmission, LookupFailure, LookupProblem, LookupSystem, Lookups,
-};
+use super::{Bootstrap, KeptAnswers, LookupFailure, LookupProblem, LookupSystem, Lookups};
 use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
+use crate::http::FetchError;
 use crate::message::Message;
 use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply as ServiceReply, Service};
@@ -27,7 +26,7 @@ use crate::special::{PublicAddress, Registry};
 use hostnames::PausedWalk;
 use hosts::Hosts;
 use queue::Queue;
-use retries::BootstrapRetry;
+use retries::MissingBootstraps;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookUpRefusal {
@@ -81,8 +80,7 @@ pub struct LookupService {
     paused_walks: VecDeque<PausedWalk>,
     courier: Result<Courier, String>,
     bootstrap: Bootstrap,
-    bootstrap_missing: Vec<Family>,
-    bootstrap_retries: HashMap<Family, BootstrapRetry>,
+    missing_bootstraps: MissingBootstraps,
     registrations: Queue,
     fetching: Fetching,
     hosts: Hosts,
@@ -115,8 +113,7 @@ impl LookupService {
             paused_walks: VecDeque::new(),
             courier: Err(String::new()),
             bootstrap: Bootstrap::default(),
-            bootstrap_missing: vec![Family::Ipv4, Family::Ipv6],
-            bootstrap_retries: HashMap::new(),
+            missing_bootstraps: MissingBootstraps::default(),
             registrations: Queue::default(),
             fetching: Fetching::Idle,
             hosts: Hosts::default(),
@@ -136,12 +133,13 @@ impl LookupService {
         let Some(address) = PublicAddress::parse(&self.special, address) else {
             return LookUpAnswer::Refused(LookUpRefusal::NotPublic);
         };
-        match self.lookups.read(|lookups| lookups.admission(address)) {
-            LookupAdmission::AlreadyKnown => {
-                return LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown);
-            }
-            LookupAdmission::Open => self.admit(address, now),
+        if self
+            .lookups
+            .read(|lookups| lookups.is_known(address.address()))
+        {
+            return LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown);
         }
+        self.admit(address, now);
         LookUpAnswer::Queued
     }
 
@@ -194,7 +192,7 @@ impl LookupService {
             if let Some(reason) = self.courier.as_ref().err().cloned() {
                 self.fail_registration(
                     address.address(),
-                    LookupFailure::HttpUnavailable(Message::new(reason)),
+                    LookupFailure::Fetch(FetchError::Stack(Message::new(reason))),
                 );
             } else {
                 self.registrations.add(address.address(), now.instant, None);
@@ -301,24 +299,12 @@ impl Service for LookupService {
                     let bootstraps = self
                         .registrations
                         .each()
-                        .filter(|waiting| {
-                            self.bootstrap_missing
-                                .contains(&Family::of(waiting.address))
-                        })
-                        .filter_map(|waiting| {
-                            self.bootstrap_retries
-                                .get(&Family::of(waiting.address))
-                                .and_then(|retry| retry.not_before)
-                        })
+                        .filter_map(|waiting| self.missing_bootstraps.next_try(waiting.address))
                         .min();
                     let registrations = self
                         .registrations
                         .each()
-                        .filter(|waiting| {
-                            !self
-                                .bootstrap_missing
-                                .contains(&Family::of(waiting.address))
-                        })
+                        .filter(|waiting| !self.missing_bootstraps.is_missing(waiting.address))
                         .map(|waiting| waiting.due(&self.bootstrap, &self.hosts))
                         .min();
                     bootstraps.into_iter().chain(registrations).min()

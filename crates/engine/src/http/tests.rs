@@ -466,10 +466,12 @@ fn asks_whether_a_list_changed_with_its_entity_tag_first() {
     assert_eq!(
         headers,
         [
-            vec![Header::IfNoneMatch(EntityTag::of("\"tag\"".to_owned()))],
-            vec![Header::IfModifiedSince(LastModified::of(
-                RFC_9110_DATE.to_owned()
-            ))],
+            vec![Header::IfNoneMatch(
+                EntityTag::parse("\"tag\"".to_owned()).expect("a field value")
+            )],
+            vec![Header::IfModifiedSince(
+                LastModified::parse(RFC_9110_DATE.to_owned()).expect("a field value")
+            )],
             vec![],
             vec![]
         ]
@@ -499,12 +501,12 @@ fn skips_a_validator_that_cannot_be_a_header() {
     assert_eq!(
         headers,
         [
-            vec![Header::IfModifiedSince(LastModified::of(
-                RFC_9110_DATE.to_owned()
-            ))],
-            vec![Header::IfModifiedSince(LastModified::of(
-                RFC_9110_DATE.to_owned()
-            ))]
+            vec![Header::IfModifiedSince(
+                LastModified::parse(RFC_9110_DATE.to_owned()).expect("a field value")
+            )],
+            vec![Header::IfModifiedSince(
+                LastModified::parse(RFC_9110_DATE.to_owned()).expect("a field value")
+            )]
         ]
     );
 }
@@ -522,8 +524,10 @@ fn reads_the_response_headers_it_needs_from_one_raw_block() {
     assert_eq!(
         Headers::parse(raw),
         Headers {
-            entity_tag: Some(EntityTag::of("\"tag\"".to_owned())),
-            last_modified: Some(LastModified::of(RFC_9110_DATE.to_owned())),
+            entity_tag: Some(EntityTag::parse("\"tag\"".to_owned()).expect("a field value")),
+            last_modified: Some(
+                LastModified::parse(RFC_9110_DATE.to_owned()).expect("a field value")
+            ),
             retry_after: Some(RetryAfter::of("120".to_owned())),
             content_length: Some(1_000),
         }
@@ -543,7 +547,7 @@ fn reads_a_header_name_whatever_its_case_and_keeps_the_first() {
     assert_eq!(
         Headers::parse(raw),
         Headers {
-            entity_tag: Some(EntityTag::of("\"first\"".to_owned())),
+            entity_tag: Some(EntityTag::parse("\"first\"".to_owned()).expect("a field value")),
             content_length: Some(12),
             ..Headers::default()
         }
@@ -1061,11 +1065,14 @@ fn writes_each_header_in_its_wire_form() {
         "Accept: application/rdap+json\r\n"
     );
     assert_eq!(
-        Header::IfNoneMatch(EntityTag::of("\"tag\"".to_owned())).line(),
+        Header::IfNoneMatch(EntityTag::parse("\"tag\"".to_owned()).expect("a field value")).line(),
         "If-None-Match: \"tag\"\r\n"
     );
     assert_eq!(
-        Header::IfModifiedSince(LastModified::of(RFC_9110_DATE.to_owned())).line(),
+        Header::IfModifiedSince(
+            LastModified::parse(RFC_9110_DATE.to_owned()).expect("a field value")
+        )
+        .line(),
         format!("If-Modified-Since: {RFC_9110_DATE}\r\n")
     );
 }

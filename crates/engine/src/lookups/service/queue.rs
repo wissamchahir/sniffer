@@ -1,11 +1,11 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use super::hosts::Hosts;
-use super::retries::Retries;
 use crate::http::{HostName, HttpsAddress};
 use crate::lookups::Bootstrap;
+use crate::retry;
 use crate::service::Moment;
 
 pub(super) struct Waiting {
@@ -30,7 +30,7 @@ impl Waiting {
 #[derive(Default)]
 pub(super) struct Queue {
     waiting: VecDeque<Waiting>,
-    retries: Retries,
+    failures: HashMap<IpAddr, u32>,
 }
 
 impl Queue {
@@ -68,11 +68,13 @@ impl Queue {
     }
 
     pub(super) fn failed(&mut self, address: IpAddr) -> Duration {
-        self.retries.failed(address)
+        let failures = self.failures.entry(address).or_insert(0);
+        *failures = failures.saturating_add(1);
+        retry::delay(*failures)
     }
 
     pub(super) fn succeed(&mut self, address: IpAddr) {
-        self.retries.succeeded(address);
+        self.failures.remove(&address);
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -117,5 +119,15 @@ mod tests {
                 .collect::<Vec<_>>(),
             [GOOGLE]
         );
+    }
+
+    #[test]
+    fn keeps_a_failure_streak_for_each_address_until_it_succeeds() {
+        let mut queue = Queue::default();
+        assert_eq!(queue.failed(GOOGLE), Duration::from_mins(1));
+        assert_eq!(queue.failed(GOOGLE), Duration::from_mins(2));
+        assert_eq!(queue.failed(CONSOLE), Duration::from_mins(1));
+        queue.succeed(GOOGLE);
+        assert_eq!(queue.failed(GOOGLE), Duration::from_mins(1));
     }
 }

@@ -5,7 +5,7 @@ use super::super::tests::{
     ARIN, Fake, GOOGLE, IANA, IANA_V6, bootstrap, ipv4, ipv6, organization, run,
 };
 use crate::connectivity::Reach;
-use crate::http::AddressError;
+use crate::http::{AddressError, FetchError};
 use crate::lookups::registry::LACNIC_SPACING;
 use crate::lookups::{
     Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname, ScriptedLookups,
@@ -119,7 +119,10 @@ fn keeps_looking_up_ipv4_while_an_ipv6_bootstrap_waits() {
     assert!(running.has_settled(peer, |answers| organization(answers) == Some("Example LLC")));
     assert!(running.has_settled(waiting, |answers| is_retrying(
         answers,
-        &LookupFailure::Status(503)
+        &LookupFailure::Fetch(FetchError::Status {
+            code: 503,
+            wait: None
+        })
     )));
     assert_eq!(fake.fetched(), [IANA_V6, IANA, registration]);
 }
@@ -181,7 +184,7 @@ fn carries_on_when_a_fetch_thread_stops_mid_lookup() {
     assert!(matches!(
         pending,
         Some(Lookup::Pending(Pending::Retrying {
-            reason: LookupFailure::Lost,
+            reason: LookupFailure::Fetch(FetchError::Lost),
             ..
         }))
     ));
@@ -253,7 +256,10 @@ fn says_where_a_queued_lookup_waits_when_its_registry_refuses() {
     assert!(running.has_settled(refused, |answers| matches!(
         &answers.registration,
         Lookup::Pending(Pending::Retrying {
-            reason: LookupFailure::Status(503),
+            reason: LookupFailure::Fetch(FetchError::Status {
+                code: 503,
+                wait: Some(_)
+            }),
             host: Host::Refused { count: 1, .. },
         })
     )));
@@ -280,7 +286,7 @@ fn holds_a_registry_after_a_503_that_names_a_wait() {
     assert!(running.has_settled(refused, |answers| matches!(
         &answers.registration,
         Lookup::Pending(Pending::Retrying {
-            reason: LookupFailure::Status(503),
+            reason: LookupFailure::Fetch(FetchError::Status { code: 503, wait: Some(_) }),
             host: Host::Refused { count: 1, until },
         }) if *until >= before + Duration::from_secs(80)
             && *until <= before + Duration::from_secs(100)
@@ -303,7 +309,10 @@ fn reads_a_wait_that_the_bootstrap_names() {
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(running.has_settled(GOOGLE, |answers| is_retrying(
         answers,
-        &LookupFailure::Status(503)
+        &LookupFailure::Fetch(FetchError::Status {
+            code: 503,
+            wait: Some(Duration::from_secs(90))
+        })
     )));
     assert_eq!(fake.fetched(), [IANA]);
 }
@@ -319,7 +328,10 @@ fn waits_out_a_refusal_and_reports_a_bootstrap_it_cannot_read() {
     assert!(running.handle.has_sent(Command::look_up(ripe)));
     assert!(running.has_settled(ripe, |answers| is_retrying(
         answers,
-        &LookupFailure::Status(429)
+        &LookupFailure::Fetch(FetchError::Status {
+            code: 429,
+            wait: None
+        })
     )));
     assert_eq!(
         fake.fetched(),
@@ -403,7 +415,10 @@ fn pauses_the_host_a_redirect_ends_at_not_the_one_it_started_from() {
     assert!(running.has_settled(redirected, |answers| matches!(
         &answers.registration,
         Lookup::Pending(Pending::Retrying {
-            reason: LookupFailure::Status(429),
+            reason: LookupFailure::Fetch(FetchError::Status {
+                code: 429,
+                wait: None
+            }),
             host: Host::Refused { count: 1, .. },
         })
     )));
@@ -506,12 +521,18 @@ fn a_redirected_retry_waits_for_the_host_it_asks_first() {
     assert!(running.handle.has_sent(Command::look_up(redirected)));
     assert!(running.has_settled(redirected, |answers| is_retrying(
         answers,
-        &LookupFailure::Status(429)
+        &LookupFailure::Fetch(FetchError::Status {
+            code: 429,
+            wait: Some(Duration::from_secs(60))
+        })
     )));
     assert!(running.handle.has_sent(Command::look_up(other)));
     assert!(running.has_settled(other, |answers| is_retrying(
         answers,
-        &LookupFailure::Status(503)
+        &LookupFailure::Fetch(FetchError::Status {
+            code: 503,
+            wait: Some(Duration::from_secs(7200))
+        })
     )));
     assert_eq!(fake.fetched(), [IANA, arin_page, other_page]);
     clock.advance(Duration::from_secs(61));
@@ -532,7 +553,9 @@ fn says_when_a_registry_cannot_be_reached() {
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(running.has_settled(GOOGLE, |answers| is_retrying(
         answers,
-        &LookupFailure::Unreachable(Unreached::Said(Message::new("no such page in the fake")))
+        &LookupFailure::Fetch(FetchError::Unreachable(Unreached::Said(Message::new(
+            "no such page in the fake"
+        ))))
     )));
     assert_eq!(fake.fetched(), [IANA, ARIN]);
 }
@@ -545,7 +568,9 @@ fn says_when_iana_cannot_be_reached() {
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(running.has_settled(GOOGLE, |answers| is_retrying(
         answers,
-        &LookupFailure::Unreachable(Unreached::Said(Message::new("no such page in the fake")))
+        &LookupFailure::Fetch(FetchError::Unreachable(Unreached::Said(Message::new(
+            "no such page in the fake"
+        ))))
     )));
     assert_eq!(fake.fetched(), [IANA]);
 }

@@ -35,19 +35,17 @@ impl Headers {
     #[must_use]
     pub fn parse(raw: &str) -> Self {
         let mut headers = Self::default();
+        let mut entity_tag = None;
+        let mut last_modified = None;
         for line in raw.split('\n') {
             let Some((name, field)) = line.trim_end_matches('\r').split_once(':') else {
                 continue;
             };
             let field = field.trim();
             if name.eq_ignore_ascii_case(ENTITY_TAG) {
-                headers
-                    .entity_tag
-                    .get_or_insert_with(|| EntityTag::of(field.to_owned()));
+                entity_tag.get_or_insert(field);
             } else if name.eq_ignore_ascii_case(LAST_MODIFIED) {
-                headers
-                    .last_modified
-                    .get_or_insert_with(|| LastModified::of(field.to_owned()));
+                last_modified.get_or_insert(field);
             } else if name.eq_ignore_ascii_case(RETRY_AFTER) {
                 headers
                     .retry_after
@@ -56,6 +54,9 @@ impl Headers {
                 headers.content_length = headers.content_length.or_else(|| field.parse().ok());
             }
         }
+        headers.entity_tag = entity_tag.and_then(|field| EntityTag::parse(field.to_owned()));
+        headers.last_modified =
+            last_modified.and_then(|field| LastModified::parse(field.to_owned()));
         headers
     }
 }

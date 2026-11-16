@@ -2,55 +2,78 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+use super::super::hostname::Family;
 use crate::retry;
 use crate::service::Moment;
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct BootstrapRetry {
+struct BootstrapRetry {
     failures: u32,
-    pub(super) not_before: Option<Instant>,
+    not_before: Option<Instant>,
+}
+
+pub(super) struct MissingBootstraps(HashMap<Family, BootstrapRetry>);
+
+impl Default for MissingBootstraps {
+    fn default() -> Self {
+        Self(HashMap::from([
+            (Family::Ipv4, BootstrapRetry::default()),
+            (Family::Ipv6, BootstrapRetry::default()),
+        ]))
+    }
+}
+
+impl MissingBootstraps {
+    pub(super) fn is_missing(&self, address: IpAddr) -> bool {
+        self.0.contains_key(&Family::of(address))
+    }
+
+    pub(super) fn due(&self, address: IpAddr, now: Instant) -> Option<Family> {
+        let family = Family::of(address);
+        self.0
+            .get(&family)
+            .filter(|retry| retry.not_before.is_none_or(|not_before| not_before <= now))
+            .map(|_| family)
+    }
+
+    pub(super) fn next_try(&self, address: IpAddr) -> Option<Instant> {
+        self.0
+            .get(&Family::of(address))
+            .and_then(|retry| retry.not_before)
+    }
+
+    pub(super) fn found(&mut self, family: Family) {
+        self.0.remove(&family);
+    }
+
+    pub(super) fn missed(&mut self, family: Family, now: Moment, asked: Option<Duration>) {
+        if let Some(retry) = self.0.get_mut(&family) {
+            retry.missed(now, asked);
+        }
+    }
 }
 
 impl BootstrapRetry {
-    pub(super) fn missed(&mut self, now: Moment, asked: Option<Duration>) {
+    fn missed(&mut self, now: Moment, asked: Option<Duration>) {
         self.failures = self.failures.saturating_add(1);
-        self.not_before = Some(not_before(now.instant, retry::delay(self.failures), asked));
+        self.not_before = Some(retry::not_before(
+            now.instant,
+            retry::delay(self.failures),
+            asked,
+        ));
     }
-}
-
-#[derive(Default)]
-pub(super) struct Retries {
-    failures: HashMap<IpAddr, u32>,
-}
-
-impl Retries {
-    pub(super) fn failed(&mut self, address: IpAddr) -> Duration {
-        let failures = self.failures.entry(address).or_insert(0);
-        *failures = failures.saturating_add(1);
-        retry::delay(*failures)
-    }
-
-    pub(super) fn succeeded(&mut self, address: IpAddr) {
-        self.failures.remove(&address);
-    }
-}
-
-fn not_before(now: Instant, ours: Duration, asked: Option<Duration>) -> Instant {
-    let ours = now.checked_add(ours).unwrap_or(now);
-    asked
-        .and_then(|asked| now.checked_add(asked))
-        .map_or(ours, |asked| asked.max(ours))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
 
-    use super::{BootstrapRetry, Retries, not_before};
+    use super::super::super::hostname::Family;
+    use super::MissingBootstraps;
 
     const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
-    const CONSOLE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 137, 2));
+    const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
 
     #[test]
     fn retries_after_one_minute_doubling_up_to_six_hours() {
@@ -61,36 +84,33 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_failure_streak_for_each_address_until_it_succeeds() {
-        let mut retries = Retries::default();
-        assert_eq!(retries.failed(GOOGLE), Duration::from_mins(1));
-        assert_eq!(retries.failed(GOOGLE), Duration::from_mins(2));
-        assert_eq!(retries.failed(CONSOLE), Duration::from_mins(1));
-        retries.succeeded(GOOGLE);
-        assert_eq!(retries.failed(GOOGLE), Duration::from_mins(1));
-    }
-
-    #[test]
-    fn waits_for_the_later_of_its_own_backoff_and_the_server() {
-        let now = crate::test_support::moment().instant;
-        let minute = Duration::from_mins(1);
-        let hour = Duration::from_hours(1);
-        assert_eq!(not_before(now, minute, None), now + minute);
-        assert_eq!(not_before(now, minute, Some(Duration::ZERO)), now + minute);
-        assert_eq!(not_before(now, minute, Some(hour)), now + hour);
-        assert_eq!(not_before(now, minute, Some(Duration::MAX)), now + minute);
-    }
-
-    #[test]
     fn waits_before_a_bootstrap_retry_by_the_same_backoff() {
         let now = crate::test_support::moment();
-        let mut retry = BootstrapRetry::default();
-        retry.missed(now, None);
-        assert_eq!(retry.not_before, Some(now.instant + Duration::from_mins(1)));
-        retry.missed(now, Some(Duration::from_hours(1)));
+        let mut missing = MissingBootstraps::default();
+        assert_eq!(missing.due(GOOGLE, now.instant), Some(Family::Ipv4));
+        assert_eq!(missing.next_try(GOOGLE), None);
+        missing.missed(Family::Ipv4, now, None);
+        let minute = now.instant + Duration::from_mins(1);
+        assert_eq!(missing.next_try(GOOGLE), Some(minute));
+        assert_eq!(missing.due(GOOGLE, now.instant), None);
+        assert_eq!(missing.due(GOOGLE, minute), Some(Family::Ipv4));
+        missing.missed(Family::Ipv4, now, Some(Duration::from_hours(1)));
         assert_eq!(
-            retry.not_before,
+            missing.next_try(GOOGLE),
             Some(now.instant + Duration::from_hours(1))
         );
+        assert_eq!(missing.due(GOOGLE_V6, now.instant), Some(Family::Ipv6));
+    }
+
+    #[test]
+    fn stops_asking_for_a_bootstrap_once_found() {
+        let now = crate::test_support::moment();
+        let mut missing = MissingBootstraps::default();
+        missing.found(Family::Ipv4);
+        missing.missed(Family::Ipv4, now, None);
+        assert!(!missing.is_missing(GOOGLE));
+        assert_eq!(missing.due(GOOGLE, now.instant), None);
+        assert_eq!(missing.next_try(GOOGLE), None);
+        assert!(missing.is_missing(GOOGLE_V6));
     }
 }

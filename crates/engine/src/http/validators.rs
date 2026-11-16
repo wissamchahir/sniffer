@@ -4,7 +4,7 @@ use std::time::SystemTime;
 #[cfg(any(test, feature = "test-support"))]
 use super::date;
 
-pub(super) fn is_field_value(text: &str) -> bool {
+fn is_field_value(text: &str) -> bool {
     !text.is_empty()
         && text
             .bytes()
@@ -15,8 +15,8 @@ pub(super) fn is_field_value(text: &str) -> bool {
 pub struct EntityTag(String);
 
 impl EntityTag {
-    pub(crate) fn of(text: String) -> Self {
-        Self(text)
+    pub(crate) fn parse(text: String) -> Option<Self> {
+        is_field_value(&text).then_some(Self(text))
     }
 
     pub(crate) fn text(&self) -> &str {
@@ -28,8 +28,8 @@ impl EntityTag {
 pub struct LastModified(String);
 
 impl LastModified {
-    pub(crate) fn of(text: String) -> Self {
-        Self(text)
+    pub(crate) fn parse(text: String) -> Option<Self> {
+        is_field_value(&text).then_some(Self(text))
     }
 
     pub(crate) fn text(&self) -> &str {
@@ -71,12 +71,8 @@ impl Validators {
     #[must_use]
     pub fn parse(entity_tag: Option<String>, last_modified: Option<String>) -> Self {
         Self {
-            entity_tag: entity_tag
-                .filter(|text| is_field_value(text))
-                .map(EntityTag::of),
-            last_modified: last_modified
-                .filter(|text| is_field_value(text))
-                .map(LastModified::of),
+            entity_tag: entity_tag.and_then(EntityTag::parse),
+            last_modified: last_modified.and_then(LastModified::parse),
         }
     }
 }
