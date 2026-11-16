@@ -1407,17 +1407,17 @@ impl CaptureSystem for TestCapture {
         }
         let is_asked_to_panic = matches!(self.opening, Opening::Panics);
         assert!(!is_asked_to_panic, "the capture can't open");
-        let is_first = {
-            let mut captures = self.shared.captures.lock().recovered();
-            captures.push(events.clone());
-            captures.len() == 1
-        };
         self.shared.opened.lock().recovered().push(adapter.clone());
         self.shared
             .opened_mirroring
             .lock()
             .recovered()
             .push(mirroring);
+        let is_first = {
+            let mut captures = self.shared.captures.lock().recovered();
+            captures.push(events.clone());
+            captures.len() == 1
+        };
         if let Some(doorbell) = &self.doorbell {
             doorbell.ring();
         }

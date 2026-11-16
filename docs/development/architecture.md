@@ -81,6 +81,7 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 ### One interface
 
 `Sniffer` in `crates/engine/src/sniffer.rs` holds every service's handle and hands none out: a front end reads through methods that answer what it shows, such as `Sniffer::capture`, `Sniffer::lists` and `Sniffer::sightings`, and acts through intents, such as `Sniffer::ready`, `Sniffer::choose` and `Sniffer::pause`, never through a closure over a service's state.
+`Sniffer::assemble`, in `crates/engine/src/sniffer/assemble.rs`, starts the services from a `Parts` in one order and subscribes each to the capture's feeds, and `crates/engine/src/sniffer/waiting.rs` waits for a service's answer, up to a deadline on the engine's clock when it has one, for `Sniffer::pause`, `Sniffer::resume` and `Sniffer::ready`.
 Only the engine's own joins reach the handles: `sightings.rs` reads each service once for a row, `Sniffer::record` hands the recorder the capture's handle, and a service's own tests may reach that service's handle.
 A command that needs one part of the engine opens that part alone, as `StorageOnly` opens the notebook and `ping::PingOnly` sends echoes, so it starts no capture, lookups or list download.
 The engine's tests need a few states no intent reaches, and `Sniffer` keeps them in test-only methods: `stop_capture`, `has_flushed_capture` and `queues`, each service's backlog and the letters it left behind.
@@ -118,6 +119,14 @@ The program, not the engine, raises each notification: `crates/app/src/toast.rs`
 ### The service model
 
 `crates/engine/src/service.rs` holds the model every service follows.
+`service.rs` holds the `Service` trait, `service::start` and the thread's loop, and each part the loop meets has its own module in `crates/engine/src/service/`:
+
+- `clock.rs` reads every `Moment` and waits on a channel through the clock, which a test can step.
+- `lifecycle.rs` holds a service's phase, running, stopping, draining or ended, its death, and the `Handle` that stops or finishes it.
+- `mailbox.rs` holds the letters a service receives: the `Mailbox` and its `Sink`s, which count the backlog and the letters left behind, the `Commands` that send to it, and `Reply`.
+- `worker.rs` holds `Worker` and its `Stop`.
+- `publisher.rs` holds `Changes`, its `Doorbell`, and the `Publisher` and `View` a service's state is written and read through.
+
 
 - A service implements `Service`: its `Command`, `Event` and `State` types, a `THREAD` name, and `begin`, `command`, `event`, `due`, `wake` and `end`.
 - `service::start` runs it on its own thread, named after `THREAD`, reads every `Moment` from the clock `Changes` holds, and returns a `Handle`.

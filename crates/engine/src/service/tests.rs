@@ -1,8 +1,8 @@
 use std::cell::Cell;
 use std::iter;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -1253,11 +1253,7 @@ fn a_command_does_not_count_as_a_waiting_event() {
 fn a_letter_the_mailbox_refuses_does_not_stay_in_the_backlog() {
     let (letters, inbox) = mpsc::sync_channel(1);
     drop(inbox);
-    let lifecycle = Arc::new(Lifecycle {
-        phase: AtomicU8::new(ServicePhase::Running as u8),
-        deaths: Arc::new(AtomicU64::new(0)),
-        death: RwLock::new(None),
-    });
+    let lifecycle = Arc::new(Lifecycle::new(Arc::new(AtomicU64::new(0))));
     let backlog = Arc::new(AtomicU64::new(0));
     let left_behind = Arc::new(AtomicU64::new(0));
     let mailbox: Mailbox<Counter> = Mailbox {
@@ -1279,11 +1275,7 @@ fn a_letter_the_mailbox_refuses_does_not_stay_in_the_backlog() {
 #[test]
 fn a_letter_the_sink_accepts_is_seen_by_a_drain_check() {
     let (letters, inbox) = mpsc::sync_channel(1);
-    let lifecycle = Arc::new(Lifecycle {
-        phase: AtomicU8::new(ServicePhase::Running as u8),
-        deaths: Arc::new(AtomicU64::new(0)),
-        death: RwLock::new(None),
-    });
+    let lifecycle = Arc::new(Lifecycle::new(Arc::new(AtomicU64::new(0))));
     let backlog = Arc::new(AtomicU64::new(0));
     let pending = Arc::new(AtomicU64::new(0));
     let left_behind = Arc::new(AtomicU64::new(0));
@@ -1583,13 +1575,8 @@ fn the_service_that_dies_first_has_the_earliest_order() {
 #[test]
 fn a_write_that_changes_nothing_does_not_ring() {
     let changes = Changes::default();
-    let shared = Arc::new(RwLock::new(Arc::new(0u32)));
-    let lifecycle = Arc::new(Lifecycle {
-        phase: AtomicU8::new(ServicePhase::Running as u8),
-        deaths: Arc::new(AtomicU64::new(0)),
-        death: RwLock::new(None),
-    });
-    let mut publisher = Publisher::new(View { shared, lifecycle }, changes.doorbell());
+    let lifecycle = Arc::new(Lifecycle::new(Arc::new(AtomicU64::new(0))));
+    let mut publisher = Publisher::new(View::new(0u32, lifecycle), changes.doorbell());
     assert_eq!(
         publisher.update_if(|value| *value == 0, |value| *value = 1),
         Some(())
