@@ -124,7 +124,7 @@ impl Library {
     }
 
     fn keep_loaded(self) {
-        std::mem::forget(self);
+        let _ = std::mem::ManuallyDrop::new(self);
     }
 }
 
