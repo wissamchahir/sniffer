@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 
-use super::{CATALOGUE, CatalogueEntry, GLUETUN, ListKind, ListSource, MONTHLY};
+use super::{CATALOGUE, GLUETUN, ListKind, ListSource, MONTHLY};
 use crate::cache::FileName;
 use crate::http::HttpsAddress;
 use crate::lists::formats::addresses;
@@ -377,14 +377,22 @@ fn credits_the_owners_whose_licenses_ask_for_it() {
 }
 
 #[test]
-fn asks_for_gluetun_lists_each_month_as_gluetun_updates_them() {
-    let gluetun: Vec<&CatalogueEntry> = CATALOGUE
-        .iter()
-        .filter(|entry| entry.credit == Some(GLUETUN))
-        .collect();
-    assert_eq!(gluetun.len(), 10);
-    for entry in gluetun {
-        assert_eq!(entry.every, MONTHLY, "{}", entry.key);
+fn credits_gluetun_and_asks_each_month_for_every_list_from_its_repository() {
+    for entry in CATALOGUE {
+        let is_from_gluetun = matches!(
+            entry.source,
+            ListSource::Feed(remote)
+                if remote.address.starts_with("https://raw.githubusercontent.com/qdm12/gluetun-servers/")
+        );
+        assert_eq!(
+            entry.credit == Some(GLUETUN),
+            is_from_gluetun,
+            "{}",
+            entry.key
+        );
+        if is_from_gluetun {
+            assert_eq!(entry.every, MONTHLY, "{}", entry.key);
+        }
     }
 }
 

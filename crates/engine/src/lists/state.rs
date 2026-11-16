@@ -250,21 +250,23 @@ impl Lists {
     pub(super) fn found<'lists, T>(
         &'lists self,
         pick: impl Fn(&'lists Index) -> Option<T>,
-    ) -> Option<(T, &'lists CatalogueEntry, &'lists Shelved)> {
+    ) -> Option<(T, &'lists Shelved)> {
         self.shelved.iter().find_map(|shelved| {
-            shelved.index().and_then(&pick).map(|found| {
-                let entry = shelved.entry();
-                (found, entry, shelved)
-            })
+            shelved
+                .index()
+                .and_then(&pick)
+                .map(|found| (found, shelved))
         })
     }
 
-    pub(crate) fn source_of(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<Source> {
-        if let Some(shelved) = self
-            .shelved
+    pub(super) fn held(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<&Shelved> {
+        self.shelved
             .iter()
             .find(|shelved| is_wanted(&shelved.entry().kind))
-        {
+    }
+
+    pub(crate) fn source_of(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<Source> {
+        if let Some(shelved) = self.held(&is_wanted) {
             return list_source(shelved);
         }
         CATALOGUE

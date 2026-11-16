@@ -140,7 +140,7 @@ Cargo itself refuses a dependency that no target uses, through the `[workspace.l
 ## Fuzzing
 
 Six readers have a fuzz target on macOS or Linux, built with cargo-fuzz 0.13.2 and libFuzzer, which needs nightly and does not run on Windows.
-The targets are `datagram` for `crates/engine/src/datagram.rs`, `json` for the JSON reader, `lists` for the list formats and the gzip step, `dns` for the decoded names and resolution of a DNS answer, `recording` for a recording file and `block` for an address block written as text.
+The targets are `datagram` for `crates/engine/src/datagram.rs`, `json` for the JSON reader, `lists` for the format of every list in the catalogue, the page link, the checksum and the gzip step, `dns` for the decoded names and resolution of a DNS answer, `recording` for a recording file and `block` for an address block written as text.
 The DNS target stops at the decoded answer because the Windows record-chain walk only builds on Windows.
 The targets live in their own workspace at `fuzz/`, so neither `cargo test --workspace` nor a release build compiles them.
 Their seeds are built by `fuzz/src/bin/seeds.rs` from the same shapes the existing tests use, with the test addresses only.

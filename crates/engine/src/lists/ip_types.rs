@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
+use super::catalogue::{CATALOGUE, ListKind, Role};
 use super::index::{Category, Share};
 use super::refresh::Index;
 use super::tables::{NetworkTable, NetworkTables};
@@ -367,13 +367,6 @@ impl Lists {
         }
     }
 
-    fn held(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<(&CatalogueEntry, &Shelved)> {
-        self.shelved
-            .iter()
-            .find(|shelved| is_wanted(&shelved.entry().kind))
-            .map(|shelved| (shelved.entry(), shelved))
-    }
-
     fn local(&self, family: Family) -> Typing<'static> {
         let held = self.held(|kind| is_special(kind, family));
         let owner = CATALOGUE
@@ -383,7 +376,7 @@ impl Lists {
         Typing {
             ip_type: IpType::Local,
             matched: Matched::List(owner),
-            is_stale: held.is_some_and(|(_, shelved)| shelved.is_stale()),
+            is_stale: held.is_some_and(Shelved::is_stale),
         }
     }
 
@@ -455,10 +448,10 @@ impl Lists {
     ) -> Option<(Typing<'static>, Option<Source>)> {
         let network = network?;
         let facts = self.registered_facts(network);
-        let (Category::Hosting, entry, shelved) = facts.category? else {
+        let (Category::Hosting, shelved) = facts.category? else {
             return None;
         };
-        let (highest, _, share_shelved) = facts.share?;
+        let (highest, share_shelved) = facts.share?;
         let highest = highest.map_or(0, Share::value);
         let is_flagged = facts.flagged.is_some();
         let tables = self.tables();
@@ -472,14 +465,8 @@ impl Lists {
             || share_shelved.is_stale()
             || facts
                 .flagged
-                .is_some_and(|((), _, shelved)| shelved.is_stale());
-        Some(registered(
-            IpType::Hosting,
-            entry,
-            shelved,
-            network,
-            is_stale,
-        ))
+                .is_some_and(|((), shelved)| shelved.is_stale());
+        Some(registered(IpType::Hosting, shelved, network, is_stale))
     }
 
     fn registered_education(
@@ -491,12 +478,11 @@ impl Lists {
                 .tables()
                 .has_network(NetworkTable::NotEducation, network.number())
         })?;
-        let (Category::Education, entry, shelved) = self.registered_facts(network).category? else {
+        let (Category::Education, shelved) = self.registered_facts(network).category? else {
             return None;
         };
         Some(registered(
             IpType::Education,
-            entry,
             shelved,
             network,
             self.is_network_list_stale() || shelved.is_stale(),
@@ -509,14 +495,13 @@ impl Lists {
     ) -> Option<(Typing<'static>, Option<Source>)> {
         let network = network?;
         let facts = self.registered_facts(network);
-        let ((Some((Some(_), entry, shelved)), _) | (_, Some((Category::Isp, entry, shelved)))) =
+        let ((Some((Some(_), shelved)), _) | (_, Some((Category::Isp, shelved)))) =
             (facts.share, facts.category)
         else {
             return None;
         };
         Some(registered(
             IpType::Isp,
-            entry,
             shelved,
             network,
             self.is_network_list_stale() || shelved.is_stale(),
@@ -533,21 +518,21 @@ impl Lists {
 
     fn tables(&self) -> &NetworkTables {
         match self.found(Index::tables) {
-            Some((tables, _, _)) => tables,
+            Some((tables, _)) => tables,
             None => NetworkTables::built_in(),
         }
     }
 
     fn is_network_list_stale(&self) -> bool {
         self.held(|kind| matches!(kind, ListKind::Networks))
-            .is_some_and(|(_, shelved)| shelved.is_stale())
+            .is_some_and(Shelved::is_stale)
     }
 }
 
 struct RegisteredFacts<'lists> {
-    category: Option<(Category, &'lists CatalogueEntry, &'lists Shelved)>,
-    share: Option<(Option<Share>, &'lists CatalogueEntry, &'lists Shelved)>,
-    flagged: Option<((), &'lists CatalogueEntry, &'lists Shelved)>,
+    category: Option<(Category, &'lists Shelved)>,
+    share: Option<(Option<Share>, &'lists Shelved)>,
+    flagged: Option<((), &'lists Shelved)>,
 }
 
 #[derive(Clone, Copy)]
@@ -577,7 +562,6 @@ fn decided(typing: Typing<'static>, is_pending: bool) -> Classification<'static>
 
 fn registered(
     ip_type: IpType,
-    entry: &CatalogueEntry,
     shelved: &Shelved,
     network: AsNumber,
     is_stale: bool,
@@ -586,7 +570,7 @@ fn registered(
         Typing {
             ip_type,
             matched: Matched::Network {
-                owner: entry.owner,
+                owner: shelved.entry().owner,
                 network,
             },
             is_stale,

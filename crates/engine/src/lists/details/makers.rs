@@ -18,7 +18,7 @@ impl Lists {
         if first & (LOCALLY_ADMINISTERED | MULTICAST) != 0 {
             return None;
         }
-        let (maker, _, shelved) = self.found(|index| {
+        let (maker, shelved) = self.found(|index| {
             index
                 .maker(hardware)
                 .filter(|maker| {
