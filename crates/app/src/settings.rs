@@ -31,20 +31,25 @@ fn settings(
     let (format, remaining_arguments) = chosen_format(arguments)?;
     options(&remaining_arguments, wording::JSON_ONLY)?;
     with_storage(host, |storage| {
-        let values: Vec<(Setting, String, String)> = Setting::VARIANTS
+        let values: Vec<(Setting, String, String, &str)> = Setting::VARIANTS
             .iter()
-            .map(|&setting| (setting, storage.setting(setting), setting.default_text()))
+            .map(|&setting| {
+                let value = storage.setting(setting);
+                let default = setting.default_text();
+                let source = wording::setting_source(value == default);
+                (setting, value, default, source)
+            })
             .collect();
         print(
             output,
             format,
             || {
-                let rows = values.iter().map(|(setting, value, default)| {
+                let rows = values.iter().map(|(setting, value, default, source)| {
                     vec![
                         setting.name().to_owned(),
                         value.clone(),
                         default.clone(),
-                        wording::setting_source(value == default).to_owned(),
+                        (*source).to_owned(),
                         wording::setting_does(*setting).to_owned(),
                     ]
                 });
@@ -54,15 +59,12 @@ fn settings(
             || {
                 Json::Object(vec![(
                     "settings",
-                    Json::list(&values, |(setting, value, default)| {
+                    Json::list(&values, |(setting, value, default, source)| {
                         Json::Object(vec![
                             ("name", Json::text(setting.name())),
                             ("value", Json::text(value)),
                             ("default", Json::text(default)),
-                            (
-                                "source",
-                                Json::text(wording::setting_source(value == default)),
-                            ),
+                            ("source", Json::text(*source)),
                         ])
                     }),
                 )])

@@ -97,8 +97,7 @@ impl Rates {
             }
             Some(current) if start < current.start => {}
             Some(current) => {
-                self.last = Some(current);
-                self.peaks.consider(current);
+                self.close(current);
                 self.current = Some(Second::starting(start, bytes));
             }
             None => {
@@ -134,10 +133,14 @@ impl Rates {
         if now_second <= current.start {
             return false;
         }
-        self.last = Some(current);
-        self.peaks.consider(current);
+        self.close(current);
         self.current = None;
         true
+    }
+
+    fn close(&mut self, second: Second) {
+        self.last = Some(second);
+        self.peaks.consider(second);
     }
 
     #[must_use]
@@ -224,13 +227,7 @@ mod tests {
             rates.add(at(10) + Duration::from_millis(900), 300);
             rates
         };
-        assert_eq!(
-            rates.at(at(11)),
-            Rate {
-                packets: 3,
-                bytes: 600
-            }
-        );
+        assert_eq!(rates.at(at(11)), rate(3, 600));
         assert_eq!(
             rates.at(at(11) + Duration::from_millis(999)),
             rates.at(at(11))
@@ -252,32 +249,14 @@ mod tests {
         let mut rates = Rates::default();
         rates.add(at(10) + Duration::from_millis(900), 100);
         rates.add(at(11) + Duration::from_millis(100), 200);
-        assert_eq!(
-            rates.at(at(11) + Duration::from_millis(500)),
-            Rate {
-                packets: 1,
-                bytes: 100
-            }
-        );
-        assert_eq!(
-            rates.at(at(12)),
-            Rate {
-                packets: 1,
-                bytes: 200
-            }
-        );
+        assert_eq!(rates.at(at(11) + Duration::from_millis(500)), rate(1, 100));
+        assert_eq!(rates.at(at(12)), rate(1, 200));
     }
 
     #[test]
     fn shows_zero_after_a_silent_gap_of_several_seconds() {
         let rates = with(10, 100);
-        assert_eq!(
-            rates.at(at(11)),
-            Rate {
-                packets: 1,
-                bytes: 100
-            }
-        );
+        assert_eq!(rates.at(at(11)), rate(1, 100));
         assert_eq!(
             rates.peaks(at(11)).packets.map(|peak| peak.rate.packets),
             Some(1),
@@ -293,21 +272,12 @@ mod tests {
         let mut rates = Rates::default();
         rates.add(at(20) + Duration::from_millis(200), 100);
         rates.add(at(19) + Duration::from_millis(800), 200);
-        assert_eq!(
-            rates.at(at(21)),
-            Rate {
-                packets: 1,
-                bytes: 100
-            }
-        );
+        assert_eq!(rates.at(at(21)), rate(1, 100));
         assert!(rates.finish(at(21)));
         assert_eq!(
             rates.peaks(at(21)).packets,
             Some(Peak {
-                rate: Rate {
-                    packets: 1,
-                    bytes: 100
-                },
+                rate: rate(1, 100),
                 start: at(20)
             })
         );
@@ -325,17 +295,11 @@ mod tests {
             rates.peaks(at(12)),
             Peaks {
                 packets: Some(Peak {
-                    rate: Rate {
-                        packets: 3,
-                        bytes: 300
-                    },
+                    rate: rate(3, 300),
                     start: at(10)
                 }),
                 bytes: Some(Peak {
-                    rate: Rate {
-                        packets: 3,
-                        bytes: 300
-                    },
+                    rate: rate(3, 300),
                     start: at(10)
                 })
             }
@@ -383,13 +347,7 @@ mod tests {
         rates.add(at(10) + Duration::from_millis(500), 200);
         assert_eq!(rates.at(at(13)), Rate::default());
         rates.add(at(12) + Duration::from_millis(500), 300);
-        assert_eq!(
-            rates.at(at(13)),
-            Rate {
-                packets: 1,
-                bytes: 300
-            }
-        );
+        assert_eq!(rates.at(at(13)), rate(1, 300));
     }
 
     #[test]

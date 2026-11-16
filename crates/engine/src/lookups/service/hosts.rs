@@ -39,7 +39,7 @@ impl Hosts {
         wait: Option<Duration>,
         spacing: Duration,
         now: Moment,
-    ) -> Host {
+    ) {
         let count = self.count(host).saturating_add(1);
         let scheduled = pause_after_refusal(host, wait, retry::delay(count), now);
         let until = now
@@ -47,12 +47,13 @@ impl Hosts {
             .checked_add(spacing)
             .map_or(scheduled, |spaced| scheduled.max(spaced));
         let latest_until = self.until(host).map_or(until, |current| current.max(until));
-        let state = Host::Refused {
-            count,
-            until: latest_until,
-        };
-        self.states.insert(host.clone(), state);
-        state
+        self.states.insert(
+            host.clone(),
+            Host::Refused {
+                count,
+                until: latest_until,
+            },
+        );
     }
 
     fn count(&self, host: &HostName) -> u32 {
@@ -106,15 +107,17 @@ mod tests {
         let host = host("rdap.arin.net");
         let mut hosts = Hosts::default();
         let wait = Some(Duration::from_secs(90));
+        hosts.refused(&host, wait, Duration::ZERO, now);
         assert_eq!(
-            hosts.refused(&host, wait, Duration::ZERO, now),
+            hosts.of(&host),
             Host::Refused {
                 count: 1,
                 until: now.instant + Duration::from_secs(90)
             }
         );
+        hosts.refused(&host, wait, Duration::ZERO, now);
         assert_eq!(
-            hosts.refused(&host, wait, Duration::ZERO, now),
+            hosts.of(&host),
             Host::Refused {
                 count: 2,
                 until: now.instant + Duration::from_secs(120)
@@ -122,8 +125,9 @@ mod tests {
         );
         hosts.answered(&host, Duration::ZERO, now);
         assert_eq!(hosts.of(&host), Host::Open);
+        hosts.refused(&host, wait, Duration::ZERO, now);
         assert_eq!(
-            hosts.refused(&host, wait, Duration::ZERO, now),
+            hosts.of(&host),
             Host::Refused {
                 count: 1,
                 until: now.instant + Duration::from_secs(90)
@@ -137,8 +141,9 @@ mod tests {
         let host = host("rdap.lacnic.net");
         let mut hosts = Hosts::default();
         hosts.answered(&host, Duration::from_mins(10), now);
+        hosts.refused(&host, Some(Duration::from_secs(30)), Duration::ZERO, now);
         assert_eq!(
-            hosts.refused(&host, Some(Duration::from_secs(30)), Duration::ZERO, now),
+            hosts.of(&host),
             Host::Refused {
                 count: 1,
                 until: now.instant + Duration::from_mins(10)

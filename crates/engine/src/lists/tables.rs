@@ -117,23 +117,19 @@ impl NetworkTables {
 
     pub(crate) fn parse(download: &[u8]) -> Result<Self, ParseError> {
         let file = json::parse(text(download)?.as_bytes()).ok_or(ParseError::NoTables)?;
-        let section = |name| match file.member(name) {
-            Some(Json::List(rows)) => Ok(rows.as_slice()),
-            _ => Err(ParseError::NoTables),
-        };
-        let networks = rows(NETWORKS, section(NETWORKS)?, |row| {
+        let networks = rows(&file, NETWORKS, |row| {
             Some(CompanyNetwork {
                 table: known(row, NetworkTable::VARIANTS, NetworkTable::key)?,
                 company: Arc::from(row.member("company")?.text()?),
                 network: whole_number(row.member("network")?)?,
             })
         })?;
-        let words = rows(WORDS, section(WORDS)?, |row| {
+        let words = rows(&file, WORDS, |row| {
             let table = known(row, WordTable::VARIANTS, WordTable::key)?;
             let word = row.member("word")?.text()?;
             (!word.is_empty()).then(|| (table, table.written(word)))
         })?;
-        let caps = rows(CAPS, section(CAPS)?, |row| {
+        let caps = rows(&file, CAPS, |row| {
             Some((
                 known(row, CapTable::VARIANTS, CapTable::key)?,
                 Share::of(whole_number(row.member("hundredths-of-a-percent")?)?),
@@ -236,10 +232,13 @@ impl NetworkTables {
 }
 
 fn rows<Row>(
+    file: &Json,
     list: &str,
-    rows: &[Json],
     read: impl Fn(&Json) -> Option<Row>,
 ) -> Result<Vec<Row>, ParseError> {
+    let Some(Json::List(rows)) = file.member(list) else {
+        return Err(ParseError::NoTables);
+    };
     rows.iter()
         .enumerate()
         .map(|(index, row)| {

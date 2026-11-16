@@ -3,9 +3,10 @@ use std::net::IpAddr;
 
 use crate::database::{Database, DatabaseError, Value};
 use crate::storage::Stored;
-use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
+use crate::storage::address_list::AddressList;
+use crate::storage::notebook_file::{Counts, ImportReport, NotebookFile};
 
-use super::{Change, Changed, EditError, ListName, has_words, notes, peer_lists};
+use super::{Change, Changed, EditError, ListName, has_words, peer_lists, write_noted};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Noted {
@@ -42,16 +43,9 @@ impl<Report> Merge<'_, Report> {
             .writes
             .into_iter()
             .map(|write| match write {
-                Write::Noted {
-                    noted: Noted::Label,
-                    peer,
-                    text,
-                } => notes::write_label(database, peer, Some(text)).map(Change::Note),
-                Write::Noted {
-                    noted: Noted::Note,
-                    peer,
-                    text,
-                } => notes::write_note(database, peer, Some(text)).map(Change::Note),
+                Write::Noted { noted, peer, text } => {
+                    write_noted(database, noted, peer, Some(text))
+                }
                 Write::Join { peer, list } => {
                     peer_lists::add(database, list, peer).map(Change::List)
                 }

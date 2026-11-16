@@ -44,10 +44,7 @@ fn numbers_each_run_once_and_closes_it_once() {
 
 #[test]
 fn keeps_an_ipv6_peer_with_an_unknown_location() {
-    let text = recording(&[
-        line(0, STARTED),
-        ipv6_packet(1_000, "sent", "2606:4700:4700::1111", 100),
-    ]);
+    let text = recording(&[line(0, STARTED), ipv6_packet(1_000, "sent")]);
     let facts = facts(&text);
     assert_eq!(facts.packets, 1);
     let series = facts.series.first().expect("the IPv6 peer");
@@ -412,7 +409,7 @@ fn counts_an_ipv6_packet_with_no_fragmentation_and_a_packet_without_a_header_apa
             1000,
             "received 192.168.137.23:6672 [2606:4700:4700::1111]:6672 100 - 56 0 0 -",
         ),
-        ipv6_packet(1500, "received", "2606:4700:4700::1111", 100),
+        ipv6_packet(1500, "received"),
     ]);
     let gathered = facts(&text);
     let series = gathered.series.first().expect("one peer");

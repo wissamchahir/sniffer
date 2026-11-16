@@ -18,30 +18,57 @@ use crate::wording::{self, UNKNOWN};
 
 const ADDRESS_WIDTH: usize = 15;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SightingsLayout {
-    Watch,
+#[derive(Clone, Copy)]
+pub(crate) enum SightingsLayout<'view> {
+    Watch {
+        line: Option<&'view Quality>,
+        watching: Option<&'view str>,
+    },
     Types,
+}
+
+impl<'view> SightingsLayout<'view> {
+    fn is_watch(self) -> bool {
+        matches!(self, Self::Watch { .. })
+    }
+
+    fn line(self) -> Option<&'view Quality> {
+        match self {
+            Self::Watch { line, .. } => line,
+            Self::Types => None,
+        }
+    }
+
+    fn watching(self) -> Option<&'view str> {
+        match self {
+            Self::Watch { watching, .. } => watching,
+            Self::Types => None,
+        }
+    }
+}
+
+struct Context {
+    now: SystemTime,
+    is_measured: bool,
+}
+
+struct Column {
+    heading: &'static str,
+    is_watch_only: bool,
+    cell: fn(&Sighting, &Context) -> String,
 }
 
 pub(crate) fn render(
     capture: &Snapshot,
     sightings: &Sightings,
     now: SystemTime,
-    layout: SightingsLayout,
-    line: Option<&Quality>,
-    watching: Option<&str>,
+    layout: SightingsLayout<'_>,
 ) -> String {
-    let mut lines = display::capture_lines(capture, sightings.rows.len());
-    if let Some(present_watching) = watching {
-        lines.extend(present_watching.lines().map(str::to_owned));
-    }
+    let mut lines = header_lines(capture, sightings, layout);
     if !capture.is_npcap_ready() {
         return table::text(&lines);
     }
-    if let Some(present_line) = line {
-        lines.push(wording::line(present_line));
-    }
+    lines.extend(layout.line().map(wording::line));
     lines.extend(
         sightings
             .devices
@@ -51,33 +78,13 @@ pub(crate) fn render(
     let shown: Vec<&Sighting> = sightings
         .rows
         .iter()
-        .filter(|sighting| sighting.hidden_by.is_none())
+        .filter(|sighting| sighting.is_shown())
         .collect();
     if !shown.is_empty() {
-        let has_processes = layout == SightingsLayout::Watch
-            && shown.iter().any(|sighting| process(sighting).is_some());
-        lines.extend(table::lines(
-            iter::once(header(layout))
-                .chain(
-                    shown
-                        .iter()
-                        .map(|sighting| row(sighting, now, layout, sightings.is_measured)),
-                )
-                .zip(
-                    iter::once(wording::PROCESS_HEADING.to_owned()).chain(shown.iter().map(
-                        |sighting| process(sighting).map_or_else(String::new, wording::shown),
-                    )),
-                )
-                .map(|(mut cells, process)| {
-                    if has_processes {
-                        cells.push(process);
-                    }
-                    cells
-                }),
-        ));
+        lines.extend(peer_table(&shown, now, layout, sightings.is_measured));
     }
     match layout {
-        SightingsLayout::Watch => {
+        SightingsLayout::Watch { .. } => {
             lines.extend(hidden_lines(sightings));
             lines.extend(problems(sightings));
             lines.extend(lookups(sightings));
@@ -88,6 +95,46 @@ pub(crate) fn render(
         }
     }
     table::text(&lines)
+}
+
+fn header_lines(
+    capture: &Snapshot,
+    sightings: &Sightings,
+    layout: SightingsLayout<'_>,
+) -> Vec<String> {
+    let mut lines = display::capture_lines(capture, sightings.rows.len());
+    lines.extend(
+        layout
+            .watching()
+            .into_iter()
+            .flat_map(str::lines)
+            .map(str::to_owned),
+    );
+    lines
+}
+
+fn peer_table(
+    shown: &[&Sighting],
+    now: SystemTime,
+    layout: SightingsLayout<'_>,
+    is_measured: bool,
+) -> Vec<String> {
+    let columns = columns_for(layout, shown);
+    let context = Context { now, is_measured };
+    table::lines(
+        iter::once(
+            columns
+                .iter()
+                .map(|column| column.heading.to_owned())
+                .collect(),
+        )
+        .chain(shown.iter().map(|sighting| {
+            columns
+                .iter()
+                .map(|column| (column.cell)(sighting, &context))
+                .collect()
+        })),
+    )
 }
 
 pub(crate) fn classification_rows(sightings: &Sightings) -> String {
@@ -155,18 +202,17 @@ pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) ->
             .rate_factors
             .and_then(wording::rate_factor)
             .map(|shown| {
-                format!(
-                    "{}: {shown}, {}",
+                sourced(
                     wording::RATE_FACTOR_LABEL,
-                    wording::RATE_FACTOR_SOURCE
+                    &shown,
+                    wording::RATE_FACTOR_SOURCE,
                 )
             }),
         process(sighting).map(|process| {
-            format!(
-                "{}: {}, {}",
+            sourced(
                 wording::PROCESS_HEADING,
-                wording::shown(process),
-                wording::PROCESS_SOURCE
+                &wording::shown(process),
+                wording::PROCESS_SOURCE,
             )
         }),
     ]
@@ -176,11 +222,34 @@ pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) ->
 }
 
 fn detail(label: &str, shown: Option<String>, source: Option<Source>) -> Option<String> {
-    Some(format!("{label}: {}, {}", shown?, wording::source(source?)))
+    Some(sourced(label, &shown?, &wording::source(source?)))
 }
 
-fn header(layout: SightingsLayout) -> Vec<String> {
-    let is_watch = layout == SightingsLayout::Watch;
+fn shown_or_empty(text: Option<&str>) -> String {
+    text.map_or_else(String::new, wording::shown)
+}
+
+fn sourced(label: &str, shown: &str, source: &str) -> String {
+    format!("{label}: {shown}, {source}")
+}
+
+fn columns_for(layout: SightingsLayout<'_>, shown: &[&Sighting]) -> Vec<Column> {
+    let is_watch = layout.is_watch();
+    let mut columns: Vec<Column> = all_columns()
+        .into_iter()
+        .filter(|column| is_watch || !column.is_watch_only)
+        .collect();
+    if is_watch && shown.iter().any(|sighting| process(sighting).is_some()) {
+        columns.push(Column {
+            heading: wording::PROCESS_HEADING,
+            is_watch_only: true,
+            cell: |sighting, _| shown_or_empty(process(sighting)),
+        });
+    }
+    columns
+}
+
+fn all_columns() -> [Column; 18] {
     let [
         country,
         city,
@@ -199,101 +268,132 @@ fn header(layout: SightingsLayout) -> Vec<String> {
         seen_before,
         note,
         session,
-        stayed,
+        stayed_heading,
     ] = wording::SIGHTINGS_HEADINGS;
-    let mut header = vec![country];
-    if is_watch {
-        header.push(city);
-    }
-    header.extend([address, network, sent]);
-    if is_watch {
-        header.push(sent_rate);
-    }
-    header.push(received);
-    if is_watch {
-        header.extend([received_rate, rate_factor]);
-    }
-    header.push(last_packet);
-    if is_watch {
-        header.extend([kind, owner, organization, label, seen_before, note]);
-    }
-    header.push(session);
-    if is_watch {
-        header.push(stayed);
-    }
-    header.into_iter().map(str::to_owned).collect()
-}
-
-fn row(
-    sighting: &Sighting,
-    now: SystemTime,
-    layout: SightingsLayout,
-    is_measured: bool,
-) -> Vec<String> {
-    let mut cells = vec![sighting.country.as_ref().map_or_else(
-        || UNKNOWN.to_owned(),
-        |country| wording::shown(&country.code),
-    )];
-    if layout == SightingsLayout::Watch {
-        cells.push(wording::place_text(sighting.place.as_ref()));
-    }
-    cells.extend([
-        sighting.address.to_string(),
-        sighting
-            .network
-            .as_ref()
-            .map_or_else(|| UNKNOWN.to_owned(), wording::network_name),
-        traffic(sighting.traffic.map(|traffic| traffic.sent)),
-    ]);
-    if layout == SightingsLayout::Watch {
-        cells.push(rate(
-            sighting.traffic.map(|traffic| traffic.sent_rates),
-            now,
-        ));
-    }
-    cells.push(traffic(sighting.traffic.map(|traffic| traffic.received)));
-    if layout == SightingsLayout::Watch {
-        cells.push(rate(
-            sighting.traffic.map(|traffic| traffic.received_rates),
-            now,
-        ));
-        cells.push(factor(sighting));
-    }
-    cells.push(since(
-        sighting.traffic.map(|traffic| traffic.last_packet),
-        now,
-    ));
-    if layout == SightingsLayout::Watch {
-        cells.push(wording::classification(
-            &sighting.classification,
-            sighting.is_tunnel,
-        ));
-        cells.push(wording::owner(sighting.owner).to_owned());
-        cells.push(
-            sighting
-                .organization
-                .as_deref()
-                .map_or_else(|| UNKNOWN.to_owned(), wording::shown),
-        );
-        cells.push(
-            sighting
-                .label
-                .as_deref()
-                .map_or_else(String::new, wording::shown),
-        );
-        cells.push(wording::seen_before(sighting.seen_before));
-        cells.push(
-            sighting
-                .note
-                .as_deref()
-                .map_or_else(String::new, wording::shown),
-        );
-    }
-    cells.push(session_column(sighting, is_measured));
-    if layout == SightingsLayout::Watch {
-        cells.push(stayed(sighting, is_measured));
-    }
-    cells
+    [
+        Column {
+            heading: country,
+            is_watch_only: false,
+            cell: |sighting, _| {
+                sighting
+                    .country
+                    .as_ref()
+                    .map_or_else(|| UNKNOWN.to_owned(), |known| wording::shown(&known.code))
+            },
+        },
+        Column {
+            heading: city,
+            is_watch_only: true,
+            cell: |sighting, _| wording::place_text(sighting.place.as_ref()),
+        },
+        Column {
+            heading: address,
+            is_watch_only: false,
+            cell: |sighting, _| sighting.address.to_string(),
+        },
+        Column {
+            heading: network,
+            is_watch_only: false,
+            cell: |sighting, _| {
+                sighting
+                    .network
+                    .as_ref()
+                    .map_or_else(|| UNKNOWN.to_owned(), wording::network_name)
+            },
+        },
+        Column {
+            heading: sent,
+            is_watch_only: false,
+            cell: |sighting, _| traffic(sighting.traffic.map(|traffic| traffic.sent)),
+        },
+        Column {
+            heading: sent_rate,
+            is_watch_only: true,
+            cell: |sighting, context| {
+                rate(
+                    sighting.traffic.map(|traffic| traffic.sent_rates),
+                    context.now,
+                )
+            },
+        },
+        Column {
+            heading: received,
+            is_watch_only: false,
+            cell: |sighting, _| traffic(sighting.traffic.map(|traffic| traffic.received)),
+        },
+        Column {
+            heading: received_rate,
+            is_watch_only: true,
+            cell: |sighting, context| {
+                rate(
+                    sighting.traffic.map(|traffic| traffic.received_rates),
+                    context.now,
+                )
+            },
+        },
+        Column {
+            heading: rate_factor,
+            is_watch_only: true,
+            cell: |sighting, _| factor(sighting),
+        },
+        Column {
+            heading: last_packet,
+            is_watch_only: false,
+            cell: |sighting, context| {
+                since(
+                    sighting.traffic.map(|traffic| traffic.last_packet),
+                    context.now,
+                )
+            },
+        },
+        Column {
+            heading: kind,
+            is_watch_only: true,
+            cell: |sighting, _| {
+                wording::classification(&sighting.classification, sighting.is_tunnel)
+            },
+        },
+        Column {
+            heading: owner,
+            is_watch_only: true,
+            cell: |sighting, _| wording::owner(sighting.owner).to_owned(),
+        },
+        Column {
+            heading: organization,
+            is_watch_only: true,
+            cell: |sighting, _| {
+                sighting
+                    .organization
+                    .as_deref()
+                    .map_or_else(|| UNKNOWN.to_owned(), wording::shown)
+            },
+        },
+        Column {
+            heading: label,
+            is_watch_only: true,
+            cell: |sighting, _| shown_or_empty(sighting.label.as_deref()),
+        },
+        Column {
+            heading: seen_before,
+            is_watch_only: true,
+            cell: |sighting, _| wording::seen_before(sighting.seen_before),
+        },
+        Column {
+            heading: note,
+            is_watch_only: true,
+            cell: |sighting, _| shown_or_empty(sighting.note.as_deref()),
+        },
+        Column {
+            heading: session,
+            is_watch_only: false,
+            cell: |sighting, context| session_column(sighting, context.is_measured),
+        },
+        Column {
+            heading: stayed_heading,
+            is_watch_only: true,
+            cell: |sighting, context| stayed(sighting, context.is_measured),
+        },
+    ]
 }
 
 fn hidden_lines(sightings: &Sightings) -> Vec<String> {
@@ -328,7 +428,7 @@ fn lookups(sightings: &Sightings) -> Vec<String> {
     let found: Vec<String> = sightings
         .rows
         .iter()
-        .filter(|sighting| sighting.hidden_by.is_none())
+        .filter(|sighting| sighting.is_shown())
         .filter_map(|sighting| {
             let hostname = sighting.hostname.as_ref().map(wording::hostname);
             (sighting.organization.is_some() || hostname.is_some()).then(|| {

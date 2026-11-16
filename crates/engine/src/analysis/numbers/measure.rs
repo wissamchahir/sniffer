@@ -45,7 +45,7 @@ impl Longest {
 
 impl Facts {
     #[must_use]
-    pub fn measure(&self) -> Vec<(Measurement, Outcome)> {
+    pub(super) fn measure(&self) -> Vec<(Measurement, Outcome)> {
         let timeline = Timeline {
             segments: segments(&self.notes),
         };

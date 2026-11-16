@@ -2,6 +2,7 @@
 mod tests;
 
 use std::io;
+use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::folders::FolderError;
@@ -11,7 +12,7 @@ use sniffer_engine::peers::Traffic;
 use sniffer_engine::rates::Rate;
 use sniffer_engine::service::{Cause, StartError, StartFailure, Step, Stopped};
 use sniffer_engine::sniffer::{CAPTURE_PATIENCE, Need, StopError, Why};
-use sniffer_engine::source::{Origin, Source};
+use sniffer_engine::source::Source;
 use sniffer_engine::text;
 
 use crate::command::{ADAPTER_FLAG, CommandOption, CommandText, FOR_FLAG, PROCESS_FLAG};
@@ -24,14 +25,14 @@ use super::storage::storage_problem;
 pub(super) const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
 pub(crate) const HTTP_STACK_NOT_OPENED: &str = "Sniffer couldn't open Windows' HTTP stack";
 
-pub(crate) const UNKNOWN: &str = "Unknown";
-
-const UNITS: [(u64, &str); 4] = [
-    (24 * 60 * 60, "day"),
-    (60 * 60, "hour"),
-    (60, "minute"),
-    (1, "second"),
+const UNITS: [(u64, &str, &str); 4] = [
+    (24 * 60 * 60, "day", "days"),
+    (60 * 60, "hour", "hours"),
+    (60, "minute", "minutes"),
+    (1, "second", "seconds"),
 ];
+
+pub(crate) const UNKNOWN: &str = "Unknown";
 
 pub(crate) const HELP_COMMAND: CommandText = CommandText {
     usage: "sniffer help [COMMAND] [--json]",
@@ -142,6 +143,22 @@ pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> Stri
     format!("{counted_number} {unit}")
 }
 
+pub(crate) fn addresses_text(addresses: &[IpAddr]) -> String {
+    addresses
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(crate) fn ipv6_packets(count: impl Counted) -> String {
+    counted(count, "IPv6 packet", "IPv6 packets")
+}
+
+pub(crate) fn teredo_packets(count: impl Counted) -> String {
+    counted(count, "Teredo packet", "Teredo packets")
+}
+
 pub(crate) fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
     let counted_number = count.number();
     let unit = if counted_number == 1 {
@@ -159,13 +176,13 @@ pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {
 pub(crate) fn duration(duration: Duration) -> String {
     let mut seconds = duration.as_secs();
     let mut parts = Vec::new();
-    for (size, unit) in UNITS {
+    for (size, singular, plural) in UNITS {
         if parts.len() == 2 {
             break;
         }
         let count = seconds.checked_div(size).unwrap_or(0);
         if count > 0 || (size == 1 && parts.is_empty()) {
-            parts.push(counted(count, unit, &format!("{unit}s")));
+            parts.push(counted(count, singular, plural));
             seconds = seconds.checked_rem(size).unwrap_or(0);
         }
     }
@@ -174,16 +191,12 @@ pub(crate) fn duration(duration: Duration) -> String {
 
 fn span(duration: Duration) -> String {
     let seconds = duration.as_secs();
-    let (size, unit) = UNITS
+    let (size, singular, plural) = UNITS
         .iter()
-        .find(|(size, _)| seconds >= *size)
+        .find(|(size, _, _)| seconds >= *size)
         .copied()
-        .unwrap_or((1, "second"));
-    counted(
-        seconds.checked_div(size).unwrap_or(0),
-        unit,
-        &format!("{unit}s"),
-    )
+        .unwrap_or((1, "second", "seconds"));
+    counted(seconds.checked_div(size).unwrap_or(0), singular, plural)
 }
 
 pub(crate) fn traffic(traffic: Traffic) -> String {
@@ -203,11 +216,7 @@ pub(crate) fn rate(rate: Rate) -> String {
 }
 
 pub(crate) fn source(source: Source) -> String {
-    let origin = match source.origin {
-        Origin::List(list) => format!("{} {}", list.owner(), list.key()),
-        Origin::Rdap => "RDAP".to_owned(),
-        Origin::ReverseDns => "reverse DNS".to_owned(),
-    };
+    let origin = source.origin.to_string();
     format!("from {origin}, {}", text::date(source.as_of))
 }
 

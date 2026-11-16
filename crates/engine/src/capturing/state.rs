@@ -1,268 +1,27 @@
 #[cfg(test)]
 mod tests;
 
-use std::num::ParseIntError;
-use std::str::FromStr;
-use std::{fmt, mem};
+use std::mem;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::arp::{self, Claim};
-use crate::capture::{Conclusion, Fault, Observation, Statistics};
+use crate::capture::{Conclusion, Fault, Observation};
 use crate::datagram::{Datagram, Syn, Unread};
 use crate::devices::Devices;
-use crate::log::LogEntry;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::{Defect, Npcap};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::processes::ProcessName;
-use crate::recording::{Opening, RunLifecycle, RunStatistics};
 use crate::service::Cause;
 use crate::watching::{DeviceChoice, DeviceMatch};
 
 use super::discovery::{Discovery, Listing, Source, StartRefusal};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Runs {
-    last: u64,
-    list_start: Option<RunNumber>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RunList {
-    New,
-    Same,
-}
-
-impl Runs {
-    fn next(&mut self, list: RunList) -> RunNumber {
-        self.last = self.last.saturating_add(1);
-        let number = RunNumber(self.last);
-        if list == RunList::New {
-            self.list_start = Some(number);
-        }
-        number
-    }
-
-    fn began_list(&self, number: RunNumber) -> bool {
-        self.list_start == Some(number)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RunNumber(pub(crate) u64);
-
-impl RunNumber {
-    #[must_use]
-    pub const fn of(number: u64) -> Self {
-        Self(number)
-    }
-}
-
-impl fmt::Display for RunNumber {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}", self.0)
-    }
-}
-
-impl FromStr for RunNumber {
-    type Err = ParseIntError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.parse::<u64>().map(Self)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Run {
-    pub number: RunNumber,
-    pub adapter: CaptureAdapter,
-}
-
-impl Run {
-    #[must_use]
-    pub fn opening(&self) -> Opening {
-        Opening {
-            run: self.number,
-            origin: self.adapter.origin,
-            network: self.adapter.network,
-            adapter: self.adapter.id(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PauseReason {
-    Adapter,
-    Process,
-    You,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CaptureState {
-    Stopped,
-    Capturing {
-        run: Run,
-        statistics: Option<Statistics>,
-    },
-    Paused {
-        run: Run,
-        reason: PauseReason,
-    },
-    Failed {
-        run: Run,
-        reason: Fault,
-    },
-}
-
-impl CaptureState {
-    #[must_use]
-    pub fn run(&self) -> Option<&Run> {
-        match self {
-            Self::Stopped => None,
-            Self::Capturing { run, .. } | Self::Paused { run, .. } | Self::Failed { run, .. } => {
-                Some(run)
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn pause_reason(&self) -> Option<PauseReason> {
-        match self {
-            Self::Paused { reason, .. } => Some(*reason),
-            Self::Stopped | Self::Capturing { .. } | Self::Failed { .. } => None,
-        }
-    }
-
-    #[must_use]
-    pub fn live_run(&self) -> Option<&Run> {
-        match self {
-            Self::Capturing { run, .. } => Some(run),
-            Self::Stopped | Self::Paused { .. } | Self::Failed { .. } => None,
-        }
-    }
-
-    #[must_use]
-    pub fn statistics(&self) -> Option<Statistics> {
-        match self {
-            Self::Capturing { statistics, .. } => *statistics,
-            Self::Stopped | Self::Paused { .. } | Self::Failed { .. } => None,
-        }
-    }
-
-    #[must_use]
-    pub fn failure(&self) -> Option<&Fault> {
-        match self {
-            Self::Failed { reason, .. } => Some(reason),
-            Self::Stopped | Self::Capturing { .. } | Self::Paused { .. } => None,
-        }
-    }
-
-    #[must_use]
-    pub fn is_over(&self) -> bool {
-        matches!(self, Self::Stopped | Self::Failed { .. })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Closing {
-    pub run: RunNumber,
-    pub statistics: Option<Statistics>,
-}
-
-impl Closing {
-    pub(crate) fn run_statistics(&self) -> Option<RunStatistics> {
-        Some(RunStatistics {
-            run: self.run,
-            statistics: self.statistics?,
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Feed {
-    Started(Run),
-    Resumed(Run),
-    Datagram(Datagram),
-    Paused(Closing),
-    Closed(Closing),
-}
-
-impl Feed {
-    #[must_use]
-    pub fn is_run_letter(&self) -> bool {
-        !matches!(self, Self::Datagram(_))
-    }
-
-    #[must_use]
-    pub fn run_lifecycle(&self) -> Option<RunLifecycle> {
-        match self {
-            Self::Started(_) => Some(RunLifecycle::Started),
-            Self::Resumed(_) => Some(RunLifecycle::Resumed),
-            Self::Paused(_) => Some(RunLifecycle::Paused),
-            Self::Closed(_) => Some(RunLifecycle::Closed),
-            Self::Datagram(_) => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Transition {
-    Opened { run: Run, list: RunList },
-    Paused(Closing),
-    Closed(Closing),
-}
-
-impl Transition {
-    pub(super) fn feed(&self) -> Feed {
-        match self {
-            Self::Opened {
-                run,
-                list: RunList::New,
-            } => Feed::Started(run.clone()),
-            Self::Opened {
-                run,
-                list: RunList::Same,
-            } => Feed::Resumed(run.clone()),
-            Self::Paused(closing) => Feed::Paused(*closing),
-            Self::Closed(closing) => Feed::Closed(*closing),
-        }
-    }
-
-    pub(super) fn entry(&self) -> LogEntry<'static> {
-        match self {
-            Self::Opened {
-                run,
-                list: RunList::New,
-            } => LogEntry::Run(run.number, RunLifecycle::Started),
-            Self::Opened { run, .. } => LogEntry::Run(run.number, RunLifecycle::Resumed),
-            Self::Paused(closing) => LogEntry::Run(closing.run, RunLifecycle::Paused),
-            Self::Closed(closing) => LogEntry::Run(closing.run, RunLifecycle::Closed),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StartAnswer {
-    Started(Run),
-    Refused(StartRefusal),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PauseAnswer {
-    Paused(RunNumber),
-    AlreadyPaused(RunNumber),
-    NotCapturing,
-    Stopped,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ResumeAnswer {
-    Resumed(Run),
-    NotPaused,
-    NoAdapter,
-    Stopped,
-}
+use super::run::{
+    CaptureState, Closing, PauseAnswer, PauseReason, ResumeAnswer, Run, RunList, RunNumber, Runs,
+    StartAnswer, Transition,
+};
+use super::snapshot::{Adapters, Handled, Snapshot};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RunTally {
@@ -320,70 +79,6 @@ impl Default for Capturing {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Snapshot {
-    pub npcap: Option<Result<Npcap, Defect>>,
-    pub source: Source,
-    pub is_following_adapters: bool,
-    pub address_watch_failure: Option<Cause>,
-    pub offer: Option<CaptureAdapter>,
-    pub state: CaptureState,
-    pub peer_count: usize,
-    pub device_choice: DeviceChoice,
-    pub mirroring: Mirroring,
-    pub other_devices: u64,
-    pub can_tell_devices_apart: bool,
-    pub packets_before_console_sent: u64,
-    pub addresses_before_console_sent: usize,
-    pub left_out: u64,
-    pub unread_ipv6: u64,
-    pub unread_teredo: u64,
-    pub choice: Choice,
-    pub start_refusal: Option<StartRefusal>,
-    pub process_choice: Option<ProcessName>,
-    pub other_processes: u64,
-    pub process_failure: Option<Message>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Adapters {
-    pub listed: Vec<Adapter>,
-    pub automatic: Option<CaptureAdapter>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Handled {
-    pub kept: u64,
-    pub before_console_sent: u64,
-    pub left_out: u64,
-}
-
-impl Handled {
-    #[must_use]
-    pub fn total(&self) -> u64 {
-        self.kept
-            .saturating_add(self.before_console_sent)
-            .saturating_add(self.left_out)
-    }
-}
-
-impl Snapshot {
-    #[must_use]
-    pub fn is_npcap_ready(&self) -> bool {
-        is_npcap_ready(self.npcap.as_ref())
-    }
-
-    #[must_use]
-    pub fn can_start(&self) -> bool {
-        self.start_refusal.is_none()
-    }
-
-    #[must_use]
-    pub fn has_ended(&self) -> bool {
-        has_ended(&self.state, self.npcap.as_ref(), &self.source)
-    }
-}
-
 impl Capturing {
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
@@ -424,9 +119,7 @@ impl Capturing {
     pub fn handled(&self) -> Handled {
         Handled {
             kept: self.peers().iter().fold(0_u64, |total, peer| {
-                total
-                    .saturating_add(peer.flow.sent.packets)
-                    .saturating_add(peer.flow.received.packets)
+                total.saturating_add(peer.flow.packets())
             }),
             before_console_sent: self.packets_before_console_sent().packets(),
             left_out: self.left_out(),
@@ -740,8 +433,9 @@ impl Capturing {
         )
     }
 
-    pub(crate) fn listed(&mut self, listing: Result<Listing, ListFailure>) -> Vec<Transition> {
-        let Some(current_listing) = self.discovery.listed(listing) else {
+    pub(crate) fn listed(&mut self, outcome: Result<Listing, ListFailure>) -> Vec<Transition> {
+        self.discovery.listed(outcome);
+        let Some(current_listing) = self.discovery.listing().cloned() else {
             return Vec::new();
         };
         let mut transitions = Vec::new();
@@ -804,36 +498,8 @@ impl Capturing {
         }
         match event {
             Observation::Datagram(datagram) => {
-                if let Some(claim) = Claim::sent_by(datagram) {
-                    self.tally.arp.record(claim);
-                }
-                match self.device_choice.admit(datagram) {
-                    DeviceMatch::Counted => {
-                        if let Some(chosen) = &self.process_choice
-                            && run.adapter.origin == Origin::ThisComputer
-                            && !owner.is_some_and(|process_owner| process_owner.is_named(chosen))
-                        {
-                            self.tally.other_processes =
-                                self.tally.other_processes.saturating_add(1);
-                            return None;
-                        }
-                        let admission = self.tally.roster.record(*datagram);
-                        if let (Some(process_owner), Admission::Kept { .. }) = (owner, admission) {
-                            self.tally
-                                .roster
-                                .name_process(datagram.remote, process_owner);
-                        }
-                        Some(admission)
-                    }
-                    DeviceMatch::OtherDevice => {
-                        self.tally.other_devices = self.tally.other_devices.saturating_add(1);
-                        None
-                    }
-                    DeviceMatch::NoHardware => {
-                        self.tally.can_tell_devices_apart = false;
-                        None
-                    }
-                }
+                let origin = run.adapter.origin;
+                self.admit_datagram(origin, datagram, owner)
             }
             Observation::Arp(claim) => {
                 self.tally.arp.record(*claim);
@@ -856,6 +522,43 @@ impl Capturing {
             }
             Observation::Syn(_) | Observation::Idle | Observation::Ended(_) => None,
         }
+    }
+
+    fn admit_datagram(
+        &mut self,
+        origin: Origin,
+        datagram: &Datagram,
+        owner: Option<&ProcessName>,
+    ) -> Option<Admission> {
+        if let Some(claim) = Claim::sent_by(datagram) {
+            self.tally.arp.record(claim);
+        }
+        match self.device_choice.admit(datagram) {
+            DeviceMatch::Counted => {}
+            DeviceMatch::OtherDevice => {
+                self.tally.other_devices = self.tally.other_devices.saturating_add(1);
+                return None;
+            }
+            DeviceMatch::NoHardware => {
+                self.tally.can_tell_devices_apart = false;
+                return None;
+            }
+        }
+        let is_other_process = self.process_choice.as_ref().is_some_and(|chosen| {
+            origin == Origin::ThisComputer
+                && !owner.is_some_and(|process_owner| process_owner.is_named(chosen))
+        });
+        if is_other_process {
+            self.tally.other_processes = self.tally.other_processes.saturating_add(1);
+            return None;
+        }
+        let admission = self.tally.roster.record(*datagram);
+        if let (Some(process_owner), Admission::Kept { .. }) = (owner, admission) {
+            self.tally
+                .roster
+                .name_process(datagram.remote, process_owner);
+        }
+        Some(admission)
     }
 
     pub(crate) fn admits_syn(&self, number: RunNumber, syn: &Syn) -> bool {
@@ -939,12 +642,4 @@ impl Capturing {
             }
         }
     }
-}
-
-fn is_npcap_ready(npcap: Option<&Result<Npcap, Defect>>) -> bool {
-    matches!(npcap, Some(Ok(_)))
-}
-
-fn has_ended(state: &CaptureState, npcap: Option<&Result<Npcap, Defect>>, source: &Source) -> bool {
-    state.is_over() && (state.failure().is_some() || !is_npcap_ready(npcap) || !source.is_found())
 }

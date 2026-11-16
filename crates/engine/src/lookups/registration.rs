@@ -486,7 +486,7 @@ pub(crate) mod tests {
             vec![(
                 "entities",
                 Json::List(vec![entity(
-                    &["registrant"],
+                    &[REGISTRANT_ROLE],
                     &[("kind", "org"), ("fn", "Google LLC")],
                     vec![],
                 )]),

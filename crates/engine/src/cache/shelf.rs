@@ -79,15 +79,22 @@ impl Shelf {
         Ok(())
     }
 
-    pub(crate) fn read(&self, name: &FileName, longest: u64) -> io::Result<Option<Vec<u8>>> {
+    fn open_if_present(&self, name: &FileName) -> io::Result<Option<(PathBuf, File)>> {
         if !self.is_built() {
             return Ok(None);
         }
-        match File::open(self.folder.join(name.text())) {
-            Ok(file) => bounded(file, longest).map(Some),
+        let path = self.path(name);
+        match File::open(&path) {
+            Ok(file) => Ok(Some((path, file))),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    pub(crate) fn read(&self, name: &FileName, longest: u64) -> io::Result<Option<Vec<u8>>> {
+        self.open_if_present(name)?
+            .map(|(_, file)| bounded(file, longest))
+            .transpose()
     }
 
     pub(crate) fn path(&self, name: &FileName) -> PathBuf {
@@ -95,16 +102,13 @@ impl Shelf {
     }
 
     pub(crate) fn found(&self, name: &FileName, longest: u64) -> io::Result<Option<PathBuf>> {
-        if !self.is_built() {
+        let Some((path, file)) = self.open_if_present(name)? else {
             return Ok(None);
+        };
+        if file.metadata()?.len() > longest {
+            return Err(too_long());
         }
-        let path = self.path(name);
-        match File::open(&path) {
-            Ok(file) if file.metadata()?.len() > longest => Err(too_long()),
-            Ok(_) => Ok(Some(path)),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+        Ok(Some(path))
     }
 
     pub(crate) fn names(&self) -> io::Result<Vec<FileName>> {

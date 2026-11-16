@@ -27,22 +27,18 @@ impl Bootstrap {
             let texts: Vec<&str> = bases.items().iter().filter_map(Json::text).collect();
             let base = texts
                 .iter()
-                .filter_map(|text| registry::base(text).ok())
+                .filter_map(|text| HttpsAddress::parse_list(text).ok())
                 .find(|base| registry::rdap(base, IpAddr::V4(Ipv4Addr::UNSPECIFIED)).is_some());
             let Some(known_base) = base else {
-                if let Some(refusal) = texts.iter().find_map(|text| registry::base(text).err()) {
+                if let Some(refusal) = refusal_of(&texts) {
                     for block in known_blocks {
-                        if !refusals.iter().any(|(known, _)| *known == block) {
-                            refusals.push((block, refusal));
-                        }
+                        insert_unknown(&mut refusals, block, refusal);
                     }
                 }
                 continue;
             };
             for block in known_blocks {
-                if !prefixes.iter().any(|(known, _)| *known == block) {
-                    prefixes.push((block, known_base.clone()));
-                }
+                insert_unknown(&mut prefixes, block, known_base.clone());
             }
         }
         (!prefixes.is_empty()).then_some(Self { prefixes, refusals })
@@ -50,33 +46,41 @@ impl Bootstrap {
 
     pub(crate) fn merge(&mut self, other: Self) {
         for (block, base) in other.prefixes {
-            if !self.prefixes.iter().any(|(known, _)| *known == block) {
-                self.prefixes.push((block, base));
-            }
+            insert_unknown(&mut self.prefixes, block, base);
         }
         for (block, refusal) in other.refusals {
-            if !self.refusals.iter().any(|(known, _)| *known == block) {
-                self.refusals.push((block, refusal));
-            }
+            insert_unknown(&mut self.refusals, block, refusal);
         }
     }
 
     #[must_use]
     pub fn base(&self, address: IpAddr) -> Option<&HttpsAddress> {
-        self.prefixes
-            .iter()
-            .filter(|(block, _)| block.has_address(address))
-            .max_by_key(|(block, _)| block.prefix_length())
-            .map(|(_, base)| base)
+        longest_match(&self.prefixes, address)
     }
 
     #[must_use]
     pub fn refusal(&self, address: IpAddr) -> Option<AddressError> {
-        self.refusals
-            .iter()
-            .filter(|(block, _)| block.has_address(address))
-            .max_by_key(|(block, _)| block.prefix_length())
-            .map(|(_, refusal)| *refusal)
+        longest_match(&self.refusals, address).copied()
+    }
+}
+
+fn refusal_of(texts: &[&str]) -> Option<AddressError> {
+    texts
+        .iter()
+        .find_map(|text| HttpsAddress::parse_list(text).err())
+}
+
+fn longest_match<T>(entries: &[(Subnet, T)], address: IpAddr) -> Option<&T> {
+    entries
+        .iter()
+        .filter(|(block, _)| block.has_address(address))
+        .max_by_key(|(block, _)| block.prefix_length())
+        .map(|(_, value)| value)
+}
+
+fn insert_unknown<T>(entries: &mut Vec<(Subnet, T)>, block: Subnet, value: T) {
+    if !entries.iter().any(|(known, _)| *known == block) {
+        entries.push((block, value));
     }
 }
 

@@ -67,16 +67,13 @@ impl BootstrapRetry {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
 
     use super::super::super::hostname::Family;
     use super::MissingBootstraps;
+    use crate::lookups::service::tests::{GOOGLE, GOOGLE_V6};
     use crate::retry;
     use crate::test_support;
-
-    const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
-    const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
 
     #[test]
     fn retries_after_one_minute_doubling_up_to_six_hours() {

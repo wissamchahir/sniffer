@@ -60,13 +60,13 @@ fn view(capture: Snapshot) -> View {
     }
 }
 
-fn peer(address: IpAddr, packets: u64) -> Sighting {
+fn peer(packets: u64) -> Sighting {
     let mut rates = Rates::default();
     for _ in 0..packets {
         rates.add(clock(), 100);
     }
     Sighting {
-        address,
+        address: IpAddr::V4(GOOGLE),
         traffic: Some(TrafficSighting {
             sent: Traffic {
                 packets,
@@ -187,35 +187,21 @@ fn moves_for_the_line_only_when_its_delay_jitter_or_loss_as_shown_changes() {
 #[test]
 fn moves_for_a_listed_peers_packets_and_rate_but_not_as_its_last_packet_ages() {
     let mut watcher = Watcher::default();
-    let address = IpAddr::V4(GOOGLE);
     let during = clock();
-    let first = watcher
-        .revise(with_peers(vec![peer(address, 1)], during))
-        .revision;
-    let more = watcher
-        .revise(with_peers(vec![peer(address, 2)], during))
-        .revision;
+    let first = watcher.revise(with_peers(vec![peer(1)], during)).revision;
+    let more = watcher.revise(with_peers(vec![peer(2)], during)).revision;
     assert_ne!(more, first);
     let counted = watcher
-        .revise(with_peers(
-            vec![peer(address, 2)],
-            during + Duration::from_secs(1),
-        ))
+        .revise(with_peers(vec![peer(2)], during + Duration::from_secs(1)))
         .revision;
     assert_ne!(counted, more, "the second that ended now has a rate");
     let fallen = watcher
-        .revise(with_peers(
-            vec![peer(address, 2)],
-            during + Duration::from_secs(2),
-        ))
+        .revise(with_peers(vec![peer(2)], during + Duration::from_secs(2)))
         .revision;
     assert_ne!(fallen, counted, "the rate fell to zero");
     assert_eq!(
         watcher
-            .revise(with_peers(
-                vec![peer(address, 2)],
-                during + Duration::from_secs(90),
-            ))
+            .revise(with_peers(vec![peer(2)], during + Duration::from_secs(90)))
             .revision,
         fallen,
         "only the time since the last packet changed"
@@ -232,7 +218,7 @@ fn moves_for_a_hidden_peers_rule_but_not_for_its_traffic() {
             target: Target::Address(address),
             is_on: true,
         }),
-        ..peer(address, packets)
+        ..peer(packets)
     };
     let first = watcher
         .revise(with_peers(vec![hidden(1, 1)], clock()))
@@ -258,7 +244,7 @@ fn moves_when_a_peers_tunnel_flag_or_owner_changes_alone() {
     let listed = |is_tunnel, owner| Sighting {
         owner,
         is_tunnel,
-        ..peer(address, 1)
+        ..peer(1)
     };
     let hidden = |is_tunnel| Sighting {
         hidden_by: Some(Rule {
@@ -294,11 +280,10 @@ fn moves_when_a_peers_tunnel_flag_or_owner_changes_alone() {
 #[test]
 fn asks_again_for_a_peers_earlier_sessions_after_the_notebook_failed_to_answer() {
     let mut watcher = Watcher::default();
-    let address = IpAddr::V4(GOOGLE);
     let asked = Cell::new(0_i32);
     let seen = |subject: &mut Watcher, answer: Result<u64, Problem>| {
         let mut sightings = Sightings {
-            rows: vec![peer(address, 1)],
+            rows: vec![peer(1)],
             ..Sightings::default()
         };
         subject.remember_seen(&mut sightings, |_| {
@@ -389,7 +374,7 @@ fn moves_for_the_watched_devices_maker_but_not_for_devices_it_does_not_watch() {
 fn shows_only_npcap_until_npcap_is_ready() {
     let mut watcher = Watcher::default();
     let checking = |packets| {
-        let mut view = with_peers(vec![peer(IpAddr::V4(GOOGLE), packets)], clock());
+        let mut view = with_peers(vec![peer(packets)], clock());
         view.capture.npcap = None;
         view
     };

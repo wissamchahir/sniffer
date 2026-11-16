@@ -14,7 +14,6 @@ pub struct Observed {
     pub classification: Classification<'static>,
     pub classification_source: Option<Source>,
 }
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};

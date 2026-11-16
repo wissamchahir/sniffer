@@ -30,6 +30,27 @@ pub enum ResolvedHostname {
     Verified(String),
 }
 
+impl ResolvedHostname {
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Verified(name) | Self::Unverified(name) => name,
+        }
+    }
+
+    #[must_use]
+    pub fn into_name(self) -> String {
+        match self {
+            Self::Verified(name) | Self::Unverified(name) => name,
+        }
+    }
+
+    #[must_use]
+    pub fn is_verified(&self) -> bool {
+        matches!(self, Self::Verified(_))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Family {
     Ipv4,
@@ -182,7 +203,7 @@ impl Resolution {
                     };
                 }
                 let answered_fallback = answer_fallback(fallback, name, shortest);
-                continue_names(peer, lifetime, remaining, answered_fallback)
+                continue_names(peer, lifetime, remaining, Some(answered_fallback))
             }
             (
                 Self::Address {
@@ -196,7 +217,7 @@ impl Resolution {
             ) => {
                 let shortest = lifetime.min(forward);
                 let answered_fallback = answer_fallback(fallback, name, shortest);
-                continue_names(peer, lifetime, remaining, answered_fallback)
+                continue_names(peer, lifetime, remaining, Some(answered_fallback))
             }
             (
                 Self::Address {
@@ -209,7 +230,7 @@ impl Resolution {
                 DnsReply::Failed(reason),
             ) => {
                 let reasoned_fallback = failed_fallback(fallback, reason);
-                continue_names(peer, lifetime, remaining, reasoned_fallback)
+                continue_names(peer, lifetime, remaining, Some(reasoned_fallback))
             }
             (Self::Pointer { peer }, DnsReply::Addresses { .. })
             | (Self::Address { peer, .. }, DnsReply::Names { .. }) => LookupProgress::Failed {
@@ -289,28 +310,7 @@ pub(crate) enum Status {
 }
 
 fn start_names(peer: IpAddr, lifetime: Duration, names: &[String]) -> LookupProgress {
-    let mut remaining = valid_names(names);
-    if let Some(name) = remaining.pop_front() {
-        LookupProgress::Ask {
-            question: Question::Address {
-                name: name.clone(),
-                family: Family::of(peer),
-            },
-            resolution: Resolution::Address {
-                peer,
-                name,
-                lifetime,
-                remaining,
-                fallback: None,
-            },
-        }
-    } else {
-        LookupProgress::Done {
-            peer,
-            hostname: None,
-            lifetime,
-        }
-    }
+    continue_names(peer, lifetime, valid_names(names), None)
 }
 
 fn answer_fallback(fallback: Option<Fallback>, name: String, lifetime: Duration) -> Fallback {
@@ -328,7 +328,7 @@ fn continue_names(
     peer: IpAddr,
     lifetime: Duration,
     mut remaining: VecDeque<String>,
-    fallback: Fallback,
+    fallback: Option<Fallback>,
 ) -> LookupProgress {
     if let Some(name) = remaining.pop_front() {
         return LookupProgress::Ask {
@@ -341,20 +341,25 @@ fn continue_names(
                 name,
                 lifetime,
                 remaining,
-                fallback: Some(fallback),
+                fallback,
             },
         };
     }
     match fallback {
-        Fallback::Unverified {
+        None => LookupProgress::Done {
+            peer,
+            hostname: None,
+            lifetime,
+        },
+        Some(Fallback::Unverified {
             name,
             lifetime: fallback_lifetime,
-        } => LookupProgress::Done {
+        }) => LookupProgress::Done {
             peer,
             hostname: Some(ResolvedHostname::Unverified(name)),
             lifetime: fallback_lifetime,
         },
-        Fallback::Failed(reason) => LookupProgress::Failed { peer, reason },
+        Some(Fallback::Failed(reason)) => LookupProgress::Failed { peer, reason },
     }
 }
 

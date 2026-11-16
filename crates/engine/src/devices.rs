@@ -64,6 +64,7 @@ impl Devices {
         self.known.arrival_order.iter()
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn left_out(&self) -> u64 {
         self.left_out

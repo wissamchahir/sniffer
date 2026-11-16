@@ -91,61 +91,60 @@ impl<'text> Reader<'text, '_> {
                         Expect::Value
                     }
                 }
-                Expect::AfterValue => {
-                    self.skip_space();
-                    let is_object = match self.frames.last() {
-                        None => {
-                            return if self.offset == self.text.len() {
-                                Ok(())
-                            } else {
-                                Err(self.error())
-                            };
-                        }
-                        Some(Frame::Object) => true,
-                        Some(Frame::Array) => false,
-                    };
-                    if is_object {
-                        match self.peek() {
-                            Some(b',') => {
-                                self.advance(1);
-                                self.path.pop();
-                                self.key()?;
-                                Expect::Value
-                            }
-                            Some(b'}') => {
-                                self.close(visitor);
-                                Expect::AfterValue
-                            }
-                            _ => return Err(self.error()),
-                        }
-                    } else {
-                        match self.peek() {
-                            Some(b',') => {
-                                self.advance(1);
-                                self.next_index();
-                                Expect::Value
-                            }
-                            Some(b']') => {
-                                self.close(visitor);
-                                Expect::AfterValue
-                            }
-                            _ => return Err(self.error()),
-                        }
-                    }
-                }
+                Expect::AfterValue => match self.after_value(visitor)? {
+                    Some(next) => next,
+                    None => return Ok(()),
+                },
             };
         }
     }
 
-    fn enter(&self) -> Result<(), JsonError> {
-        if self.frames.len() < self.deepest {
-            Ok(())
-        } else {
-            Err(JsonError::TooDeep {
+    fn after_value(
+        &mut self,
+        visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
+    ) -> Result<Option<Expect>, JsonError> {
+        self.skip_space();
+        let Some(frame) = self.frames.last().copied() else {
+            return if self.offset == self.text.len() {
+                Ok(None)
+            } else {
+                Err(self.error())
+            };
+        };
+        let closing = match frame {
+            Frame::Object => b'}',
+            Frame::Array => b']',
+        };
+        match self.peek() {
+            Some(b',') => {
+                self.advance(1);
+                match frame {
+                    Frame::Object => {
+                        self.path.pop();
+                        self.key()?;
+                    }
+                    Frame::Array => self.next_index(),
+                }
+                Ok(Some(Expect::Value))
+            }
+            Some(byte) if byte == closing => {
+                self.close(visitor);
+                Ok(Some(Expect::AfterValue))
+            }
+            _ => Err(self.error()),
+        }
+    }
+
+    fn open(&mut self, frame: Frame) -> Result<(), JsonError> {
+        if self.frames.len() >= self.deepest {
+            return Err(JsonError::TooDeep {
                 offset: self.offset,
                 deepest: self.deepest,
-            })
+            });
         }
+        self.advance(1);
+        self.frames.push(frame);
+        Ok(())
     }
 
     fn value(
@@ -159,16 +158,12 @@ impl<'text> Reader<'text, '_> {
         self.skip_space();
         match self.peek() {
             Some(b'{') => {
-                self.enter()?;
-                self.advance(1);
-                self.frames.push(Frame::Object);
+                self.open(Frame::Object)?;
                 self.emit(visitor, JsonEvent::Object);
                 Ok(Expect::KeyOrEnd)
             }
             Some(b'[') => {
-                self.enter()?;
-                self.advance(1);
-                self.frames.push(Frame::Array);
+                self.open(Frame::Array)?;
                 self.emit(visitor, JsonEvent::List);
                 self.skip_space();
                 if self.peek() == Some(b']') {
@@ -219,27 +214,12 @@ impl<'text> Reader<'text, '_> {
             self.skip_space();
             match self.peek() {
                 Some(b'{') => {
-                    self.enter()?;
-                    self.advance(1);
-                    self.frames.push(Frame::Object);
-                    self.skip_space();
-                    if self.peek() == Some(b'}') {
-                        self.advance(1);
-                        self.frames.pop();
-                    } else {
-                        self.pass_over_key()?;
+                    if self.skip_opening(b'}', Frame::Object)? {
                         continue;
                     }
                 }
                 Some(b'[') => {
-                    self.enter()?;
-                    self.advance(1);
-                    self.frames.push(Frame::Array);
-                    self.skip_space();
-                    if self.peek() == Some(b']') {
-                        self.advance(1);
-                        self.frames.pop();
-                    } else {
+                    if self.skip_opening(b']', Frame::Array)? {
                         continue;
                     }
                 }
@@ -252,43 +232,66 @@ impl<'text> Reader<'text, '_> {
                 }
                 _ => return Err(self.error()),
             }
-            loop {
-                if self.frames.len() == floor {
-                    return Ok(());
+            if self.skip_closings(floor)? {
+                return Ok(());
+            }
+        }
+    }
+
+    fn skip_opening(&mut self, closing: u8, frame: Frame) -> Result<bool, JsonError> {
+        self.open(frame)?;
+        self.skip_space();
+        if self.peek() == Some(closing) {
+            self.advance(1);
+            self.frames.pop();
+            return Ok(false);
+        }
+        if frame == Frame::Object {
+            self.pass_over_key()?;
+        }
+        Ok(true)
+    }
+
+    fn skip_closings(&mut self, floor: usize) -> Result<bool, JsonError> {
+        loop {
+            if self.frames.len() == floor {
+                return Ok(true);
+            }
+            self.skip_space();
+            match (self.frames.last(), self.peek()) {
+                (Some(Frame::Object), Some(b',')) => {
+                    self.advance(1);
+                    self.pass_over_key()?;
+                    return Ok(false);
                 }
-                self.skip_space();
-                match (self.frames.last(), self.peek()) {
-                    (Some(Frame::Object), Some(b',')) => {
-                        self.advance(1);
-                        self.pass_over_key()?;
-                        break;
-                    }
-                    (Some(Frame::Array), Some(b',')) => {
-                        self.advance(1);
-                        break;
-                    }
-                    (Some(Frame::Object), Some(b'}')) | (Some(Frame::Array), Some(b']')) => {
-                        self.advance(1);
-                        self.frames.pop();
-                    }
-                    _ => return Err(self.error()),
+                (Some(Frame::Array), Some(b',')) => {
+                    self.advance(1);
+                    return Ok(false);
                 }
+                (Some(Frame::Object), Some(b'}')) | (Some(Frame::Array), Some(b']')) => {
+                    self.advance(1);
+                    self.frames.pop();
+                }
+                _ => return Err(self.error()),
             }
         }
     }
 
     fn pass_over_key(&mut self) -> Result<(), JsonError> {
-        self.skip_space();
-        if self.peek() != Some(b'"') {
-            return Err(self.error());
-        }
+        self.expect(b'"')?;
         self.pass_over_string()?;
-        self.skip_space();
-        if self.peek() != Some(b':') {
-            return Err(self.error());
-        }
+        self.expect(b':')?;
         self.advance(1);
         Ok(())
+    }
+
+    fn expect(&mut self, byte: u8) -> Result<(), JsonError> {
+        self.skip_space();
+        if self.peek() == Some(byte) {
+            Ok(())
+        } else {
+            Err(self.error())
+        }
     }
 
     fn pass_over_string(&mut self) -> Result<(), JsonError> {
@@ -350,15 +353,9 @@ impl<'text> Reader<'text, '_> {
     }
 
     fn key(&mut self) -> Result<(), JsonError> {
-        self.skip_space();
-        if self.peek() != Some(b'"') {
-            return Err(self.error());
-        }
+        self.expect(b'"')?;
         let key = self.string()?;
-        self.skip_space();
-        if self.peek() != Some(b':') {
-            return Err(self.error());
-        }
+        self.expect(b':')?;
         self.advance(1);
         self.path.push(Step::Key(key));
         Ok(())
@@ -594,11 +591,7 @@ pub(crate) fn visit<'text>(
     deepest: usize,
     visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
 ) -> Result<(), JsonError> {
-    walk(text, deepest, &mut |path, event| {
-        if let JsonEvent::Scalar(scalar) = event {
-            visitor(path, scalar);
-        }
-    })
+    read(text, deepest, None, &mut scalars_only(visitor))
 }
 
 pub(crate) fn visit_along<'text>(
@@ -607,11 +600,17 @@ pub(crate) fn visit_along<'text>(
     patterns: &[&[Part<'_>]],
     visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
 ) -> Result<(), JsonError> {
-    read(text, deepest, Some(patterns), &mut |path, event| {
+    read(text, deepest, Some(patterns), &mut scalars_only(visitor))
+}
+
+fn scalars_only<'text>(
+    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
+) -> impl FnMut(&[Step<'text>], JsonEvent<'text>) {
+    move |path, event| {
         if let JsonEvent::Scalar(scalar) = event {
             visitor(path, scalar);
         }
-    })
+    }
 }
 
 pub(crate) fn walk<'text>(

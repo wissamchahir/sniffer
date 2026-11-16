@@ -4,8 +4,7 @@ mod tests;
 use std::io::Write;
 use std::net::IpAddr;
 
-use sniffer_engine::adapter::CaptureAdapter;
-use sniffer_engine::capturing::{Snapshot, Source};
+use sniffer_engine::capturing::Snapshot;
 use sniffer_engine::devices::{Neighbour, Neighbourhood};
 use sniffer_engine::sniffer::Need;
 use sniffer_engine::text::HardwareAddress;
@@ -47,7 +46,7 @@ fn devices(
         let choice = chosen_adapter(sniffer, asked);
         waiting::ready(sniffer, host, &[Need::Settled(Some(choice)), Need::Lists])?;
         let snapshot = sniffer.capture();
-        let Some(adapter) = shown_adapter(&snapshot) else {
+        let Some(adapter) = snapshot.source.found().cloned() else {
             print(
                 output,
                 format,
@@ -113,13 +112,6 @@ fn neighbour_json(neighbour: &Neighbour) -> Json {
     ])
 }
 
-fn shown_adapter(snapshot: &Snapshot) -> Option<CaptureAdapter> {
-    match &snapshot.source {
-        Source::Found(adapter) => Some(adapter.clone()),
-        Source::Unchecked | Source::Absent(_) | Source::Unlisted(_) => None,
-    }
-}
-
 fn render(neighbourhood: &Neighbourhood) -> String {
     let mut lines = table::headed(
         &wording::DEVICE_HEADINGS,
@@ -156,9 +148,5 @@ fn addresses(addresses: &[IpAddr]) -> String {
     if addresses.is_empty() {
         return UNKNOWN.to_owned();
     }
-    addresses
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
+    wording::addresses_text(addresses)
 }

@@ -3,11 +3,13 @@ use std::time::{Duration, SystemTime};
 
 use crate::database::{DatabaseError, DatabaseRefusal};
 
+pub(crate) fn saturating(value: impl TryInto<i64>) -> i64 {
+    value.try_into().unwrap_or(i64::MAX)
+}
+
 pub(crate) fn milliseconds(time: SystemTime) -> i64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
-        })
+        .map_or(0, |since| saturating(since.as_millis()))
 }
 
 pub(crate) fn time(milliseconds: i64) -> Result<SystemTime, DatabaseError> {

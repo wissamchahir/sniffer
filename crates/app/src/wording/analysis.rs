@@ -4,7 +4,7 @@ use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasu
 use std::fmt::Display;
 
 use sniffer_engine::VariantArray as _;
-use sniffer_engine::analysis::{Counted, Ending, Facts, Series, Spread};
+use sniffer_engine::analysis::{Counted, Counts, Ending, Facts, Series, Spread};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::microseconds::Microseconds;
 use sniffer_engine::session::{Measurement, Owner};
@@ -15,7 +15,6 @@ const UNNAMED_RECORDING: &str = "the recording";
 
 pub(crate) fn report(facts: &Facts) -> String {
     let start = facts.first.unwrap_or_default();
-    let since = |time: u64| Microseconds::of(time.saturating_sub(start));
     let mut text = String::new();
     writeln!(
         text,
@@ -51,7 +50,7 @@ pub(crate) fn report(facts: &Facts) -> String {
     }
     writeln!(text, "\n## Notes\n").unwrap_or_default();
     for (time, note) in &facts.notes {
-        writeln!(text, "- {} s {note}", since(*time)).unwrap_or_default();
+        writeln!(text, "- {} s {note}", since(start, *time)).unwrap_or_default();
     }
     writeln!(text, "\n## Peers").unwrap_or_default();
     for (number, series) in facts.series.iter().enumerate() {
@@ -66,7 +65,6 @@ pub(crate) fn report(facts: &Facts) -> String {
 }
 
 fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> String {
-    let since = |time: u64| Microseconds::of(time.saturating_sub(start));
     let network = series.location.network.as_ref().map_or_else(
         || "unknown network".to_owned(),
         |network| format!("{} ({})", network.name, network.number),
@@ -86,8 +84,8 @@ fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> Stri
         writeln!(
             text,
             "- First packet {} s, last {} s",
-            since(first.time),
-            since(last.time)
+            since(start, first.time),
+            since(start, last.time)
         )
         .unwrap_or_default();
     }
@@ -105,71 +103,90 @@ fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> Stri
         .unwrap_or_default();
     }
     for &direction in Direction::VARIANTS {
-        let counts = series.counts(direction);
-        let word = direction_word(direction);
-        writeln!(
-            text,
-            "- {word} lengths in bytes: {}",
-            lengths(&counts.lengths)
-        )
-        .unwrap_or_default();
-        writeln!(
-            text,
-            "- {word} source ports: {}",
-            counted(&counts.source_ports)
-        )
-        .unwrap_or_default();
-        writeln!(
-            text,
-            "- {word} destination ports: {}",
-            counted(&counts.destination_ports)
-        )
-        .unwrap_or_default();
-        if counts.with_header > 0 || counts.without_header == 0 {
-            writeln!(text, "- {word} hop limits: {}", counted(&counts.hop_limits))
-                .unwrap_or_default();
-            writeln!(
-                text,
-                "- {word} DSCP: {}",
-                counted(&counts.differentiated_services)
-            )
-            .unwrap_or_default();
-            writeln!(text, "- {word} ECN: {}", counted(&counts.congestion)).unwrap_or_default();
-            writeln!(
-                text,
-                "- {word} Don't Fragment: {}",
-                tallied(&[
-                    ("set", counts.fragmentation.forbidden),
-                    ("clear", counts.fragmentation.allowed),
-                ])
-            )
-            .unwrap_or_default();
-            writeln!(
-                text,
-                "- {word} identification: {}",
-                tallied(&[
-                    ("zero", counts.fragmentation.zero_identification),
-                    ("not zero", counts.fragmentation.nonzero_identification),
-                ])
-            )
-            .unwrap_or_default();
-        }
-        if counts.without_header > 0 {
-            writeln!(
-                text,
-                "- {word} IP header fields: not recorded for {} packets",
-                counts.without_header
-            )
-            .unwrap_or_default();
-        }
+        write_counts(
+            &mut text,
+            direction_word(direction),
+            &series.counts(direction),
+        );
     }
-    let syns = match (can_hold_syns, series.syns.first()) {
+    writeln!(
+        text,
+        "- TCP SYN to the console: {}",
+        syns_text(series, can_hold_syns, start)
+    )
+    .unwrap_or_default();
+    text
+}
+
+fn write_counts(text: &mut String, word: &str, counts: &Counts) {
+    writeln!(
+        text,
+        "- {word} lengths in bytes: {}",
+        lengths(&counts.lengths)
+    )
+    .unwrap_or_default();
+    writeln!(
+        text,
+        "- {word} source ports: {}",
+        counted(&counts.source_ports)
+    )
+    .unwrap_or_default();
+    writeln!(
+        text,
+        "- {word} destination ports: {}",
+        counted(&counts.destination_ports)
+    )
+    .unwrap_or_default();
+    if counts.with_header > 0 || counts.without_header == 0 {
+        writeln!(text, "- {word} hop limits: {}", counted(&counts.hop_limits)).unwrap_or_default();
+        writeln!(
+            text,
+            "- {word} DSCP: {}",
+            counted(&counts.differentiated_services)
+        )
+        .unwrap_or_default();
+        writeln!(text, "- {word} ECN: {}", counted(&counts.congestion)).unwrap_or_default();
+        writeln!(
+            text,
+            "- {word} Don't Fragment: {}",
+            tallied(&[
+                ("set", counts.fragmentation.forbidden),
+                ("clear", counts.fragmentation.allowed),
+            ])
+        )
+        .unwrap_or_default();
+        writeln!(
+            text,
+            "- {word} identification: {}",
+            tallied(&[
+                ("zero", counts.fragmentation.zero_identification),
+                ("not zero", counts.fragmentation.nonzero_identification),
+            ])
+        )
+        .unwrap_or_default();
+    }
+    if counts.without_header > 0 {
+        writeln!(
+            text,
+            "- {word} IP header fields: not recorded for {} packets",
+            counts.without_header
+        )
+        .unwrap_or_default();
+    }
+}
+
+fn since(start: u64, time: u64) -> Microseconds {
+    Microseconds::of(time.saturating_sub(start))
+}
+
+fn syns_text(series: &Series, can_hold_syns: bool, start: u64) -> String {
+    match (can_hold_syns, series.syns.first()) {
         (false, _) => "not recorded".to_owned(),
         (true, None) => NONE.to_owned(),
-        (true, Some(first)) => format!("{}, first at {} s", series.syns.len(), since(*first)),
-    };
-    writeln!(text, "- TCP SYN to the console: {syns}").unwrap_or_default();
-    text
+        (true, Some(first)) => {
+            format!("{}, first at {} s", series.syns.len(), since(start, *first))
+        }
+    }
 }
 
 fn direction_word(direction: Direction) -> &'static str {
@@ -225,23 +242,25 @@ pub(crate) fn owner(owner: Owner) -> &'static str {
     }
 }
 
-fn bytes(spread: Spread) -> String {
-    format!(
-        "{}, {}, {}, {}, {} bytes",
-        spread.minimum, spread.lower_quartile, spread.median, spread.upper_quartile, spread.maximum
-    )
-}
-
-fn seconds(spread: Spread) -> String {
-    let written = [
+fn five_values(spread: Spread) -> [u64; 5] {
+    [
         spread.minimum,
         spread.lower_quartile,
         spread.median,
         spread.upper_quartile,
         spread.maximum,
     ]
-    .map(|gap| Microseconds::of(gap).to_string())
-    .join(", ");
+}
+
+fn bytes(spread: Spread) -> String {
+    let written = five_values(spread).map(|size| size.to_string()).join(", ");
+    format!("{written} bytes")
+}
+
+fn seconds(spread: Spread) -> String {
+    let written = five_values(spread)
+        .map(|gap| Microseconds::of(gap).to_string())
+        .join(", ");
     format!("{written} s")
 }
 

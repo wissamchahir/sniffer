@@ -62,6 +62,25 @@ pub enum FetchError {
     Unsaved(Message),
 }
 
+impl FetchError {
+    pub(crate) fn told_wait(&self) -> Option<Duration> {
+        match self {
+            Self::Status { wait, .. } => *wait,
+            Self::Stack(_)
+            | Self::Unreachable(_)
+            | Self::RefusedRedirect
+            | Self::LeftHttps(_)
+            | Self::TooLarge(_)
+            | Self::Interrupted(_)
+            | Self::Short { .. }
+            | Self::TimedOut
+            | Self::Stopped
+            | Self::Lost
+            | Self::Unsaved(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unreached {
     Said(Message),
@@ -163,10 +182,7 @@ impl Http {
         request: &Request<'_>,
         sink: &mut dyn Write,
     ) -> (Result<Fetched, FetchError>, Option<HostName>) {
-        if request
-            .stop
-            .is_some_and(|stop| stop.load(Ordering::Acquire))
-        {
+        if is_stopped(request.stop) {
             return (Err(FetchError::Stopped), None);
         }
         let deadline = Instant::now().checked_add(request.budget);
@@ -183,20 +199,13 @@ impl Http {
                 .collect(),
             budget: request.budget,
         };
-        let exchange = self.exchange.exchange(&outgoing);
-        let Incoming {
-            status,
-            final_address,
-            received,
-            headers,
-            mut body,
-        } = match exchange {
+        let incoming = match self.exchange.exchange(&outgoing) {
             Ok(incoming) => incoming,
             Err(reason) => return (Err(FetchError::Unreachable(reason)), None),
         };
-        let Ok(answered) = HttpsAddress::parse_final_address(&final_address) else {
+        let Ok(answered) = HttpsAddress::parse_final_address(&incoming.final_address) else {
             return (
-                Err(FetchError::LeftHttps(Message::new(final_address))),
+                Err(FetchError::LeftHttps(Message::new(incoming.final_address))),
                 None,
             );
         };
@@ -204,46 +213,8 @@ impl Http {
         if is_overdue(deadline) {
             return (Err(FetchError::TimedOut), Some(host));
         }
-        match status {
-            NOT_MODIFIED if has_sent_a_validator => (Ok(Fetched::Unchanged), Some(host)),
-            OK => {
-                let receipt = receive(
-                    &mut body,
-                    headers.content_length,
-                    request.ceiling,
-                    sink,
-                    deadline,
-                    request.stop,
-                );
-                match receipt {
-                    Ok(()) => (
-                        Ok(Fetched::Changed {
-                            validators: Validators {
-                                entity_tag: headers.entity_tag,
-                                last_modified: headers.last_modified,
-                            },
-                        }),
-                        Some(host),
-                    ),
-                    Err(error) => (Err(error), Some(host)),
-                }
-            }
-            redirect if is_unhandled_redirect(redirect) => {
-                (Err(FetchError::RefusedRedirect), Some(host))
-            }
-            code => {
-                drop(body);
-                (
-                    Err(FetchError::Status {
-                        code,
-                        wait: headers
-                            .retry_after
-                            .and_then(|text| wait_asked_for(text.text(), received)),
-                    }),
-                    Some(host),
-                )
-            }
-        }
+        let settled = settle(incoming, request, has_sent_a_validator, deadline, sink);
+        (settled, Some(host))
     }
 }
 
@@ -256,7 +227,7 @@ struct Guarded<'body> {
 
 impl Read for Guarded<'_> {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        if self.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
+        if is_stopped(self.stop) {
             self.reached = Some(FetchError::Stopped);
             return Err(io::Error::from(io::ErrorKind::Other));
         }
@@ -280,37 +251,87 @@ impl Saving<'_> {
             Self::Writing(_) => FetchError::Interrupted(Message::new(error.to_string())),
         }
     }
+
+    fn sink(&mut self) -> io::Result<&mut dyn Write> {
+        match self {
+            Self::Writing(sink) => Ok(sink),
+            Self::Failed => Err(io::Error::from(io::ErrorKind::WriteZero)),
+        }
+    }
+
+    fn fail(&mut self) {
+        *self = Self::Failed;
+    }
 }
 
 impl Write for Saving<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let written = match self {
-            Self::Writing(sink) => sink.write(bytes),
-            Self::Failed => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-        };
+        let written = self.sink()?.write(bytes);
         match written {
             Ok(written_length) if written_length > 0 => Ok(written_length),
             Ok(_) => {
-                *self = Self::Failed;
+                self.fail();
                 Ok(0)
             }
             Err(error) => {
-                *self = Self::Failed;
+                self.fail();
                 Err(error)
             }
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        let flushed = match self {
-            Self::Writing(sink) => sink.flush(),
-            Self::Failed => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-        };
+        let flushed = self.sink()?.flush();
         if let Some(error) = flushed.err() {
-            *self = Self::Failed;
+            self.fail();
             return Err(error);
         }
         Ok(())
+    }
+}
+
+fn settle(
+    incoming: Incoming<'_>,
+    request: &Request<'_>,
+    has_sent_a_validator: bool,
+    deadline: Option<Instant>,
+    sink: &mut dyn Write,
+) -> Result<Fetched, FetchError> {
+    let Incoming {
+        status,
+        received,
+        headers,
+        mut body,
+        ..
+    } = incoming;
+    match status {
+        NOT_MODIFIED if has_sent_a_validator => Ok(Fetched::Unchanged),
+        OK => {
+            receive(
+                &mut body,
+                headers.content_length,
+                request.ceiling,
+                sink,
+                deadline,
+                request.stop,
+            )?;
+            Ok(Fetched::Changed {
+                validators: Validators {
+                    entity_tag: headers.entity_tag,
+                    last_modified: headers.last_modified,
+                },
+            })
+        }
+        redirect if is_unhandled_redirect(redirect) => Err(FetchError::RefusedRedirect),
+        code => {
+            drop(body);
+            Err(FetchError::Status {
+                code,
+                wait: headers
+                    .retry_after
+                    .and_then(|text| wait_asked_for(text.text(), received)),
+            })
+        }
     }
 }
 
@@ -375,6 +396,10 @@ fn receive(
         });
     }
     saving.flush().map_err(|error| saving.failure(&error))
+}
+
+fn is_stopped(stop: Option<&AtomicBool>) -> bool {
+    stop.is_some_and(|present_stop| present_stop.load(Ordering::Acquire))
 }
 
 fn is_overdue(deadline: Option<Instant>) -> bool {

@@ -39,8 +39,11 @@ use crate::devices::{
 };
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, Approved, Target};
+#[cfg(test)]
+use crate::http::TOO_MANY_REQUESTS;
 use crate::http::{
-    EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter, Unreached,
+    EntityTag, Exchange, Header, Headers, Incoming, LastModified, NOT_FOUND, Outgoing, RetryAfter,
+    Unreached,
 };
 use crate::json::{self, Json};
 use crate::line::{Pinger, Reply};
@@ -81,7 +84,6 @@ const PREFIX_LENGTH: u8 = 24;
 const REDIRECT_LIMIT: usize = 8;
 const REDIRECT_STATUS: u16 = 302;
 const NOT_MODIFIED: u16 = 304;
-const NOT_FOUND: u16 = 404;
 
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
 
@@ -171,13 +173,6 @@ impl ManualClock {
             Some(stepping) => Clock::stepped(read, Arc::clone(stepping)),
             None => Clock::from(read),
         }
-    }
-
-    #[must_use]
-    pub fn stepping(&self, by: Duration) -> SystemTime {
-        let wall = self.now().wall;
-        self.advance(by);
-        wall
     }
 
     #[must_use]
@@ -1319,7 +1314,7 @@ impl Computer {
     pub(super) fn served_pages(&self) -> ServedPages {
         let pages = self.pages.clone();
         if let Some((key, wait)) = &self.retry_after {
-            pages.serve_containing(key, Page::empty(429).with_retry_after(wait));
+            pages.serve_containing(key, Page::empty(TOO_MANY_REQUESTS).with_retry_after(wait));
         }
         if let Some(fragment) = &self.panics_on {
             pages.panics_on(fragment);
@@ -1571,13 +1566,11 @@ pub const fn standard() -> Npcap {
     }
 }
 
-pub fn outdated_npcap(major: u16, minor: u16) -> Result<Npcap, Defect> {
+pub fn outdated_npcap() -> Result<Npcap, Defect> {
     NpcapInstall {
         is_service_registered: true,
         is_admin_only: false,
-        library_version: Some(format!(
-            "Npcap version {major}.{minor}, based on libpcap version 1.10.6"
-        )),
+        library_version: Some("Npcap version 1.85, based on libpcap version 1.10.6".to_owned()),
     }
     .check()
 }

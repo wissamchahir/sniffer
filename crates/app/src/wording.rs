@@ -27,10 +27,10 @@ pub(crate) use analysis::{numbers, owner, report};
 pub(crate) use capture::{
     ADAPTER_HEADINGS, ADAPTERS_COMMAND, CHECKING_NPCAP, DEVICE_HEADINGS, DEVICES_COMMAND,
     LISTING_ADAPTERS, MIRRORING_ON, NO_ADAPTER_LISTED, NO_HARDWARE_ADDRESS, NO_PROCESS_NAME,
-    NOT_FOLLOWING, STATUS_COMMAND, THIS_COMPUTER, WATCH_COMMAND, absence, adapter,
-    address_watch_failure, arp_warning, capture_state, line, neighbour_problem,
-    no_automatic_adapter, npcap, npcap_problem, offer, origin, process_failure, seen_by, summary,
-    unlisted, watching, watching_process,
+    NOT_FOLLOWING, STATUS_COMMAND, WATCH_COMMAND, absence, adapter, address_watch_failure,
+    arp_warning, capture_state, line, neighbour_problem, no_automatic_adapter, npcap,
+    npcap_problem, offer, origin, process_failure, seen_by, summary, this_computer, unlisted,
+    watching, watching_process,
 };
 pub(crate) use check::{CHECK_COMMAND, Captured, check, check_problem};
 pub(crate) use completion::{
@@ -39,10 +39,10 @@ pub(crate) use completion::{
 };
 pub(crate) use general::{
     ABOUT_COMMAND, COMMANDS_HEADING, COPYRIGHT, HELP_COMMAND, INTERRUPTED, JSON_ONLY,
-    LICENSE_ADDRESS, REPORTED, UNKNOWN, about, ago, command_help, duration, given_twice, late,
-    no_value, not_text, not_waitable_seconds, not_whole_seconds, rate, shown, source, stop_error,
-    stopped_text, too_long, traffic, unable_to_start, unknown_command, unknown_option, unwritable,
-    utc, why, with_usage,
+    LICENSE_ADDRESS, REPORTED, UNKNOWN, about, addresses_text, ago, command_help, duration,
+    given_twice, late, no_value, not_text, not_waitable_seconds, not_whole_seconds, rate, shown,
+    source, stop_error, stopped_text, too_long, traffic, unable_to_start, unknown_command,
+    unknown_option, unwritable, utc, why, with_usage,
 };
 #[cfg(test)]
 pub(crate) use general::{OPTION_HEADINGS, option_cells};

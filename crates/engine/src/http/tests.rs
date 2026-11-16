@@ -89,9 +89,9 @@ fn redirecting(to: &str, page: Page) -> ServedPages {
     pages
 }
 
-fn failing(reason: &str) -> ServedPages {
+fn failing() -> ServedPages {
     let pages = ServedPages::default();
-    pages.failing_missing(reason);
+    pages.failing_missing("no route");
     pages
 }
 
@@ -888,7 +888,7 @@ fn refuses_a_redirect_windows_did_not_follow() {
 
 #[test]
 fn reports_an_unreachable_server() {
-    let pages = failing("no route");
+    let pages = failing();
     assert_eq!(
         fetch_once(&pages),
         Err(FetchError::Unreachable(Unreached::Said(Message::new(

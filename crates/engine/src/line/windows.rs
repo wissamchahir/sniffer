@@ -30,8 +30,8 @@ const _: () = assert!(
     "Windows reads eight bytes of request options on 32-bit and 64-bit"
 );
 
-const IPV4_REPLY_BYTES: u32 = bytes_of::<Ipv4Reply>();
-const IPV6_REPLY_BYTES: u32 = bytes_of::<Ipv6Reply>();
+const IPV4_REPLY_BYTES: u32 = bytes_of::<EchoBuffer<EchoReply>>();
+const IPV6_REPLY_BYTES: u32 = bytes_of::<EchoBuffer<ICMPV6_ECHO_REPLY_LH>>();
 
 #[cfg(target_pointer_width = "32")]
 type EchoReply = sniffer_bindings::ICMP_ECHO_REPLY;
@@ -66,33 +66,16 @@ impl RequestOptions {
 }
 
 #[repr(C)]
-struct Ipv4Reply {
-    reply: EchoReply,
+struct EchoBuffer<Answer> {
+    reply: Answer,
     data: [u8; REQUEST_BYTES],
     tail: [u8; TAIL_BYTES],
 }
 
-impl Default for Ipv4Reply {
+impl<Answer: Default> Default for EchoBuffer<Answer> {
     fn default() -> Self {
         Self {
-            reply: EchoReply::default(),
-            data: [0; REQUEST_BYTES],
-            tail: [0; TAIL_BYTES],
-        }
-    }
-}
-
-#[repr(C)]
-struct Ipv6Reply {
-    reply: ICMPV6_ECHO_REPLY_LH,
-    data: [u8; REQUEST_BYTES],
-    tail: [u8; TAIL_BYTES],
-}
-
-impl Default for Ipv6Reply {
-    fn default() -> Self {
-        Self {
-            reply: ICMPV6_ECHO_REPLY_LH::default(),
+            reply: Answer::default(),
             data: [0; REQUEST_BYTES],
             tail: [0; TAIL_BYTES],
         }
@@ -119,6 +102,31 @@ struct Heard {
     round_trip_milliseconds: u32,
 }
 
+impl Heard {
+    fn reply(&self) -> Reply {
+        if self.replies == 0 {
+            return if self.error == IP_REQ_TIMED_OUT.cast_unsigned() {
+                Reply::TimedOut
+            } else {
+                Reply::Failed { code: self.error }
+            };
+        }
+        let from = self.from;
+        let delay = Duration::from_millis(u64::from(self.round_trip_milliseconds));
+        let unreachable = |kind| Reply::Unreachable { from, delay, kind };
+        match self.status.cast_signed() {
+            IP_SUCCESS => Reply::Answered { from, delay },
+            IP_TTL_EXPIRED_TRANSIT => Reply::HopLimitExceeded { from, delay },
+            IP_DEST_NET_UNREACHABLE => unreachable(Unreachable::Network),
+            IP_DEST_HOST_UNREACHABLE => unreachable(Unreachable::Host),
+            IP_DEST_PROT_UNREACHABLE => unreachable(Unreachable::Protocol),
+            IP_DEST_PORT_UNREACHABLE => unreachable(Unreachable::Port),
+            IP_REQ_TIMED_OUT => Reply::TimedOut,
+            _ => Reply::Failed { code: self.status },
+        }
+    }
+}
+
 fn milliseconds(timeout: Duration) -> u32 {
     u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX)
 }
@@ -133,36 +141,13 @@ fn last_error() -> u32 {
         .map_or(0, i32::cast_unsigned)
 }
 
-fn reply_from(heard: &Heard) -> Reply {
-    if heard.replies == 0 {
-        return if heard.error == IP_REQ_TIMED_OUT.cast_unsigned() {
-            Reply::TimedOut
-        } else {
-            Reply::Failed { code: heard.error }
-        };
-    }
-    let from = heard.from;
-    let delay = Duration::from_millis(u64::from(heard.round_trip_milliseconds));
-    let unreachable = |kind| Reply::Unreachable { from, delay, kind };
-    match heard.status.cast_signed() {
-        IP_SUCCESS => Reply::Answered { from, delay },
-        IP_TTL_EXPIRED_TRANSIT => Reply::HopLimitExceeded { from, delay },
-        IP_DEST_NET_UNREACHABLE => unreachable(Unreachable::Network),
-        IP_DEST_HOST_UNREACHABLE => unreachable(Unreachable::Host),
-        IP_DEST_PROT_UNREACHABLE => unreachable(Unreachable::Protocol),
-        IP_DEST_PORT_UNREACHABLE => unreachable(Unreachable::Port),
-        IP_REQ_TIMED_OUT => Reply::TimedOut,
-        _ => Reply::Failed { code: heard.status },
-    }
-}
-
 fn ipv6_from(words: [u16; 8]) -> Ipv6Addr {
     Ipv6Addr::from(words.map(u16::from_be))
 }
 
 fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
     let request = [0_u8; REQUEST_BYTES];
-    let mut reply = Ipv4Reply::default();
+    let mut reply = EchoBuffer::<EchoReply>::default();
     let options = hop_limit.map(RequestOptions::limiting);
     let Some(handle) = opened(unsafe { IcmpCreateFile() }) else {
         return Reply::Failed { code: last_error() };
@@ -185,18 +170,19 @@ fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
     };
     let error = last_error();
     let _ignored = unsafe { IcmpCloseHandle(handle) };
-    reply_from(&Heard {
+    Heard {
         replies,
         error,
         status: reply.reply.Status,
         from: IpAddr::V4(Ipv4Addr::from(reply.reply.Address.0.to_ne_bytes())),
         round_trip_milliseconds: reply.reply.RoundTripTime,
-    })
+    }
+    .reply()
 }
 
 fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
     let request = [0_u8; REQUEST_BYTES];
-    let mut reply = Ipv6Reply::default();
+    let mut reply = EchoBuffer::<ICMPV6_ECHO_REPLY_LH>::default();
     let options = hop_limit.map(RequestOptions::limiting);
     let source = SOCKADDR_IN6 {
         sin6_family: ADDRESS_FAMILY(as_u16::AF_INET6),
@@ -229,13 +215,14 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
     let error = last_error();
     let _ignored = unsafe { IcmpCloseHandle(handle) };
     let words = reply.reply.Address.sin6_addr;
-    reply_from(&Heard {
+    Heard {
         replies,
         error,
         status: reply.reply.Status,
         from: IpAddr::V6(ipv6_from(words)),
         round_trip_milliseconds: reply.reply.RoundTripTime,
-    })
+    }
+    .reply()
 }
 
 #[cfg(test)]
@@ -250,7 +237,7 @@ mod tests {
         IP_TTL_EXPIRED_TRANSIT,
     };
 
-    use super::{Heard, WindowsPinger, ipv6_from, opened, reply_from};
+    use super::{Heard, WindowsPinger, ipv6_from, opened};
     use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger as _, Reply, Unreachable};
     use crate::test_support;
 
@@ -376,13 +363,13 @@ mod tests {
         ];
         for (status, expected) in statuses {
             assert_eq!(
-                reply_from(&heard(1, 0, status.cast_unsigned())),
+                heard(1, 0, status.cast_unsigned()).reply(),
                 expected,
                 "status {status}"
             );
         }
         assert_eq!(
-            reply_from(&heard(1, 0, IP_GENERAL_FAILURE)),
+            heard(1, 0, IP_GENERAL_FAILURE).reply(),
             Reply::Failed {
                 code: IP_GENERAL_FAILURE
             }
@@ -393,11 +380,11 @@ mod tests {
     fn a_call_with_no_reply_is_a_timeout_only_when_windows_says_so() {
         let success = IP_SUCCESS.cast_unsigned();
         assert_eq!(
-            reply_from(&heard(0, IP_REQ_TIMED_OUT.cast_unsigned(), success)),
+            heard(0, IP_REQ_TIMED_OUT.cast_unsigned(), success).reply(),
             Reply::TimedOut
         );
         assert_eq!(
-            reply_from(&heard(0, ERROR_NOT_SUPPORTED, success)),
+            heard(0, ERROR_NOT_SUPPORTED, success).reply(),
             Reply::Failed {
                 code: ERROR_NOT_SUPPORTED
             }

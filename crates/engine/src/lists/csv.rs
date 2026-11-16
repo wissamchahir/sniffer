@@ -8,11 +8,7 @@ pub(crate) struct Record<Field> {
 
 impl<Field: AsRef<str>> Record<Field> {
     pub(crate) fn is_blank(&self) -> bool {
-        self.fields.len() == 1
-            && self
-                .fields
-                .first()
-                .is_some_and(|field| field.as_ref().trim().is_empty())
+        is_single_blank(&self.fields, |field| Cow::Borrowed(field.as_ref()))
     }
 }
 
@@ -113,10 +109,11 @@ impl<'input> Rows<'input> {
 }
 
 pub(crate) fn is_blank(fields: &[Cow<'_, [u8]>]) -> bool {
-    fields.len() == 1
-        && fields
-            .first()
-            .is_some_and(|field| String::from_utf8_lossy(field).trim().is_empty())
+    is_single_blank(fields, |field| String::from_utf8_lossy(field))
+}
+
+fn is_single_blank<Field>(fields: &[Field], text: impl Fn(&Field) -> Cow<'_, str>) -> bool {
+    matches!(fields, [only] if text(only).trim().is_empty())
 }
 
 pub(crate) fn rows(text: &str) -> impl Iterator<Item = Record<Cow<'_, str>>> {

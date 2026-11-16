@@ -8,10 +8,9 @@ use sniffer_engine::local_time::PeerTime;
 use sniffer_engine::location::Place;
 use sniffer_engine::lookups::{Answers, Lookup, Registration};
 use sniffer_engine::session::Owner;
-use sniffer_engine::sniffer::{Answered, Need, Sniffer};
+use sniffer_engine::sniffer::{Answered, Sniffer};
 
 use sniffer_engine::export::owner_key;
-use sniffer_engine::lookups::ResolvedHostname;
 
 use crate::command::{CommandFailure, Format, Host, Subcommand, chosen_format, print, with_engine};
 use crate::json::Json;
@@ -31,6 +30,87 @@ struct Found<'found> {
     place: Option<&'found Place>,
     peer_time: Option<&'found PeerTime>,
     owner: Owner,
+}
+
+impl Found<'_> {
+    fn details_json(&self, address: IpAddr, problem: Option<&str>) -> Json {
+        let registration = self.answers.registration.found();
+        let hostname = self.answers.hostname.found();
+        let text = |read: fn(&Registration) -> Option<&str>| {
+            Json::optional(registration.and_then(read), Json::text)
+        };
+        let zone = self.peer_time.map(|peer_time| &peer_time.zone);
+        Json::Object(vec![
+            ("address", Json::address(address)),
+            (
+                "registration",
+                Json::text(lookup_state(&self.answers.registration)),
+            ),
+            (
+                "registration_problem",
+                unanswered(&self.answers.registration),
+            ),
+            ("organization", text(Registration::organization)),
+            (
+                "first_address",
+                Json::optional(registration, |block| Json::address(block.first_address)),
+            ),
+            (
+                "last_address",
+                Json::optional(registration, |block| Json::address(block.last_address)),
+            ),
+            ("block_name", text(|block| block.name.as_deref())),
+            ("country", text(|block| block.country.as_deref())),
+            ("abuse", text(|block| block.abuse.as_deref())),
+            (
+                "region",
+                Json::optional(
+                    self.place.and_then(|place| place.region.as_deref()),
+                    Json::text,
+                ),
+            ),
+            (
+                "city",
+                Json::optional(
+                    self.place.and_then(|place| place.city.as_deref()),
+                    Json::text,
+                ),
+            ),
+            (
+                "time_zone",
+                Json::optional(zone, |present_zone| Json::text(present_zone.value.as_str())),
+            ),
+            (
+                "time_zone_source",
+                Json::optional(zone, |present_zone| {
+                    Json::text(present_zone.source.origin.to_string())
+                }),
+            ),
+            (
+                "time_zone_source_date",
+                Json::optional(zone, |present_zone| Json::Time(present_zone.source.as_of)),
+            ),
+            (
+                "hostname_lookup",
+                Json::text(lookup_state(&self.answers.hostname)),
+            ),
+            ("hostname_problem", unanswered(&self.answers.hostname)),
+            (
+                "hostname",
+                Json::optional(hostname, |present_hostname| {
+                    Json::text(present_hostname.name())
+                }),
+            ),
+            (
+                "is_hostname_verified",
+                Json::optional(hostname, |present_hostname| {
+                    Json::Flag(present_hostname.is_verified())
+                }),
+            ),
+            ("owner", Json::text(owner_key(self.owner))),
+            ("lookups_problem", Json::optional(problem, Json::text)),
+        ])
+    }
 }
 
 fn details(
@@ -58,11 +138,7 @@ fn look_up(
     format: Format,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    waiting::ready(
-        sniffer,
-        host,
-        &[Need::Lists, Need::Addresses(vec![address])],
-    )?;
+    waiting::ready_for_addresses(sniffer, host, vec![address])?;
     let Some(answered) = sniffer.answers(address) else {
         return Err(CommandFailure::Usage(wording::not_public(address)));
     };
@@ -87,12 +163,9 @@ fn look_up(
             let shown_problem = problem_text
                 .as_deref()
                 .map_or_default(|present_problem| format!("{present_problem}\n"));
-            format!(
-                "{shown_problem}{}",
-                render(address, &answers, found.place, found.peer_time, owner)
-            )
+            format!("{shown_problem}{}", render(address, &found))
         },
-        || details_json(address, &found, problem_text.as_deref()),
+        || found.details_json(address, problem_text.as_deref()),
     )?;
     (is_answered(&answers.registration) && is_answered(&answers.hostname))
         .then_some(())
@@ -115,117 +188,34 @@ fn unanswered<T>(lookup: &Lookup<T>) -> Json {
     })
 }
 
-fn details_json(address: IpAddr, found: &Found<'_>, problem: Option<&str>) -> Json {
-    let registration = found.answers.registration.found();
-    let hostname = found.answers.hostname.found();
-    let text = |read: fn(&Registration) -> Option<&str>| {
-        Json::optional(registration.and_then(read), Json::text)
-    };
-    let zone = found.peer_time.map(|peer_time| &peer_time.zone);
-    Json::Object(vec![
-        ("address", Json::address(address)),
-        (
-            "registration",
-            Json::text(lookup_state(&found.answers.registration)),
-        ),
-        (
-            "registration_problem",
-            unanswered(&found.answers.registration),
-        ),
-        ("organization", text(Registration::organization)),
-        (
-            "first_address",
-            Json::optional(registration, |block| Json::address(block.first_address)),
-        ),
-        (
-            "last_address",
-            Json::optional(registration, |block| Json::address(block.last_address)),
-        ),
-        ("block_name", text(|block| block.name.as_deref())),
-        ("country", text(|block| block.country.as_deref())),
-        ("abuse", text(|block| block.abuse.as_deref())),
-        (
-            "region",
-            Json::optional(
-                found.place.and_then(|place| place.region.as_deref()),
-                Json::text,
-            ),
-        ),
-        (
-            "city",
-            Json::optional(
-                found.place.and_then(|place| place.city.as_deref()),
-                Json::text,
-            ),
-        ),
-        (
-            "time_zone",
-            Json::optional(zone, |present_zone| Json::text(present_zone.value.as_str())),
-        ),
-        (
-            "time_zone_source",
-            Json::optional(zone, |present_zone| {
-                Json::text(present_zone.source.origin.to_string())
-            }),
-        ),
-        (
-            "time_zone_source_date",
-            Json::optional(zone, |present_zone| Json::Time(present_zone.source.as_of)),
-        ),
-        (
-            "hostname_lookup",
-            Json::text(lookup_state(&found.answers.hostname)),
-        ),
-        ("hostname_problem", unanswered(&found.answers.hostname)),
-        (
-            "hostname",
-            Json::optional(hostname, |present_hostname| match present_hostname {
-                ResolvedHostname::Verified(name) | ResolvedHostname::Unverified(name) => {
-                    Json::text(name)
-                }
-            }),
-        ),
-        (
-            "is_hostname_verified",
-            Json::optional(hostname, |present_hostname| {
-                Json::Flag(matches!(present_hostname, ResolvedHostname::Verified(_)))
-            }),
-        ),
-        ("owner", Json::text(owner_key(found.owner))),
-        ("lookups_problem", Json::optional(problem, Json::text)),
-    ])
-}
-
 fn is_answered<T>(lookup: &Lookup<T>) -> bool {
     matches!(lookup, Lookup::Found(_) | Lookup::Nothing)
 }
 
-fn render(
-    address: IpAddr,
-    answers: &Answers,
-    place: Option<&Place>,
-    peer_time: Option<&PeerTime>,
-    owner: Owner,
-) -> String {
+fn render(address: IpAddr, found: &Found<'_>) -> String {
     let registration = |read: fn(&Registration) -> String| {
-        wording::lookup(&answers.registration, read, wording::NOT_REGISTERED)
+        wording::lookup(&found.answers.registration, read, wording::NOT_REGISTERED)
     };
     let values = [
-        registration(|found| wording::listed(found.organization())),
-        registration(|found| {
+        registration(|block| wording::listed(block.organization())),
+        registration(|block| {
             wording::address_block(
-                found.first_address,
-                found.last_address,
-                found.name.as_deref(),
+                block.first_address,
+                block.last_address,
+                block.name.as_deref(),
             )
         }),
-        registration(|found| wording::listed(found.country.as_deref())),
-        wording::place_text(place),
-        wording::zone_text(peer_time),
-        wording::local_time_text(peer_time),
-        registration(|found| wording::listed(found.abuse.as_deref())),
-        wording::lookup(&answers.hostname, wording::hostname, wording::NO_HOSTNAME),
-        wording::owner(owner).to_owned(),
+        registration(|block| wording::listed(block.country.as_deref())),
+        wording::place_text(found.place),
+        wording::zone_text(found.peer_time),
+        wording::local_time_text(found.peer_time),
+        registration(|block| wording::listed(block.abuse.as_deref())),
+        wording::lookup(
+            &found.answers.hostname,
+            wording::hostname,
+            wording::NO_HOSTNAME,
+        ),
+        wording::owner(found.owner).to_owned(),
     ];
     let body: Vec<String> = wording::DETAILS_LABELS
         .iter()

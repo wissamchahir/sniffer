@@ -1,9 +1,7 @@
-use std::net::IpAddr;
-
 use sniffer_engine::alerts::{Alert, AlertKind, switch_word};
 use sniffer_engine::watching::DeviceChoice;
 
-use super::general::{JSON_OPTION, OFF_DEFAULT, ON_OR_OFF, ON_OR_OFF_TAKES, shown};
+use super::general::{JSON_OPTION, OFF_DEFAULT, ON_OR_OFF, ON_OR_OFF_TAKES, addresses_text, shown};
 use crate::command::{
     CommandOption, CommandText, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
 };
@@ -74,10 +72,9 @@ pub(crate) fn alert(alert: &Alert) -> String {
         Alert::NewPeer { address } => format!("Alert: new peer {address}."),
         Alert::ListedPeer { address, lists } => {
             let noun = if lists.len() == 1 { "list" } else { "lists" };
-            let names: Vec<String> = lists.iter().map(|list| shown(list)).collect();
             format!(
                 "Alert: {address} joined, and is on your {noun} {}.",
-                names.join(", ")
+                list_names(lists)
             )
         }
         Alert::NewDevice {
@@ -137,12 +134,16 @@ pub(crate) fn notice(kind: AlertKind, alerts: &[&Alert]) -> Notice {
     }
 }
 
+fn list_names(lists: &[String]) -> String {
+    let names: Vec<String> = lists.iter().map(|list| shown(list)).collect();
+    names.join(", ")
+}
+
 fn notice_line(alert: &Alert) -> String {
     match alert {
         Alert::NewPeer { address } => address.to_string(),
         Alert::ListedPeer { address, lists } => {
-            let names: Vec<String> = lists.iter().map(|list| shown(list)).collect();
-            format!("{address} ({})", names.join(", "))
+            format!("{address} ({})", list_names(lists))
         }
         Alert::NewDevice {
             hardware,
@@ -188,14 +189,6 @@ const fn step_text(step: Step) -> &'static str {
         Step::Toast => "building the notification",
         Step::Send => "sending it",
     }
-}
-
-fn addresses_text(addresses: &[IpAddr]) -> String {
-    addresses
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 #[cfg(test)]

@@ -60,7 +60,7 @@ pub(crate) fn capture_lines(snapshot: &Snapshot, peers: usize) -> Vec<String> {
                 lines.push(wording::MIRRORING_ON.to_owned());
             }
             if adapter.origin == Origin::ThisComputer && snapshot.offer.is_none() {
-                lines.push(wording::THIS_COMPUTER.to_owned());
+                lines.push(wording::this_computer());
             }
         }
         Err(missing) => lines.push(missing.wording()),

@@ -7,7 +7,7 @@ use super::catalogue::{CatalogueEntry, Every, Provider};
 use super::failure::Failure;
 use super::month::{DAY_NAME_DIGITS, Month, date_name};
 use crate::cache::FileName;
-use crate::http::{FetchError, Validators};
+use crate::http::Validators;
 use crate::retry;
 use crate::time::SECONDS_PER_DAY;
 
@@ -186,9 +186,8 @@ impl Memory {
 
     pub(crate) fn failed(&mut self, failure: &Failure, every: Every, now: SystemTime) {
         let told = match failure {
-            Failure::Fetch(FetchError::Status { wait, .. }) => *wait,
+            Failure::Fetch(error) => error.told_wait(),
             Failure::Address(_)
-            | Failure::Fetch(_)
             | Failure::Unparsed(_)
             | Failure::Empty
             | Failure::TooFew { .. }

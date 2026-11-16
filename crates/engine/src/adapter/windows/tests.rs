@@ -1,9 +1,27 @@
 use std::process::Command;
 use std::sync::Mutex;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 
-use super::{AddressWatch, internet_address};
+use super::internet_address;
+use crate::notification::AddressChanges;
 use crate::test_support::PATIENCE;
+
+fn started_watch() -> (AddressChanges, Receiver<()>) {
+    let (sender, receiver) = mpsc::channel();
+    let shared_sender = Mutex::new(sender);
+    let watch = AddressChanges::start(
+        move || {
+            drop(
+                shared_sender
+                    .lock()
+                    .map(|locked_sender| locked_sender.send(())),
+            );
+        },
+        |_| {},
+    )
+    .expect("Windows accepts the address watch");
+    (watch, receiver)
+}
 
 #[test]
 fn picks_the_same_source_address_as_windows_route_lookup() {
@@ -21,38 +39,14 @@ fn picks_the_same_source_address_as_windows_route_lookup() {
 
 #[test]
 fn reports_the_current_addresses_as_soon_as_it_starts() {
-    let (sender, receiver) = mpsc::channel();
-    let shared_sender = Mutex::new(sender);
-    let watch = AddressWatch::start(
-        move || {
-            drop(
-                shared_sender
-                    .lock()
-                    .map(|locked_sender| locked_sender.send(())),
-            );
-        },
-        |_| {},
-    )
-    .expect("Windows accepts the address watch");
+    let (watch, receiver) = started_watch();
     assert_eq!(receiver.recv_timeout(PATIENCE), Ok(()));
     drop(watch);
 }
 
 #[test]
 fn releases_its_callback_once_stopped() {
-    let (sender, receiver) = mpsc::channel();
-    let shared_sender = Mutex::new(sender);
-    let watch = AddressWatch::start(
-        move || {
-            drop(
-                shared_sender
-                    .lock()
-                    .map(|locked_sender| locked_sender.send(())),
-            );
-        },
-        |_| {},
-    )
-    .expect("Windows accepts the address watch");
+    let (watch, receiver) = started_watch();
     assert_eq!(receiver.recv_timeout(PATIENCE), Ok(()));
     drop(watch);
     let end = loop {

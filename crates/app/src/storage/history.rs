@@ -1,7 +1,5 @@
 use std::io::Write;
 
-use sniffer_engine::sniffer::Need;
-
 use super::render;
 use super::target::resolve;
 use crate::command::{
@@ -20,7 +18,7 @@ pub(super) fn peer(
     let text = with_engine(host, |sniffer| {
         let notes = sniffer.notes(peer)?;
         let found = sniffer.history(peer)?;
-        waiting::ready(sniffer, host, &[Need::Lists, Need::Addresses(vec![peer])])?;
+        waiting::ready_for_addresses(sniffer, host, vec![peer])?;
         let sightings = sniffer.sightings_of(&[peer]);
         let peer_time = sniffer.local_time(peer);
         let sighting = sightings.rows.first();

@@ -798,7 +798,7 @@ fn adds_up_each_stay_across_two_sessions_without_the_time_away() {
         (Some(wall(60)), Duration::from_secs(30))
     );
     assert_eq!(
-        Overview::of_history(&found),
+        found.times(),
         Overview {
             last_session: Some(Times {
                 rejoins: 0,

@@ -8,8 +8,8 @@ use std::net::IpAddr;
 
 use crate::VariantArray;
 use crate::block::Subnet;
+use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, CompanyNetwork, IpType};
-use crate::lists::{AS_PREFIX, Observed};
 use crate::location::{AsNumber, Country, Locations};
 use crate::storage::Problem;
 
@@ -124,7 +124,7 @@ impl Target {
         match self {
             Self::Address(address) => address.to_string(),
             Self::Block(block) => block.to_string(),
-            Self::Network(network) => format!("{AS_PREFIX}{}", network.number()),
+            Self::Network(network) => network.to_string(),
             Self::Organization(organization) => organization.clone(),
             Self::Type(ip_type) => ip_type.key().to_owned(),
             Self::Country(country) => country.code.clone(),

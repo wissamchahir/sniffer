@@ -1,7 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::ops::Deref;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use super::{
     Answer, Classification, Evidence, Hostname, IpType, LookupAnswers, Matched, PRECEDENCE,
@@ -23,7 +22,7 @@ use crate::source::{self, Source};
 use crate::special::SpecialBlocks;
 use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6};
-use crate::test_support::{GOOGLE, NOW};
+use crate::test_support::{GOOGLE, clock};
 
 const SOME_HOSTING: AsNumber = AsNumber(3_000);
 const HOSTING_UNDER_THE_CAP: AsNumber = AsNumber(3_001);
@@ -56,10 +55,7 @@ impl LookupAnswers for Heard {
     }
 }
 
-fn lent<Held>(answer: &Answer<Held>) -> Answer<&Held::Target>
-where
-    Held: Deref,
-{
+fn lent(answer: &Answer<Box<Registered>>) -> Answer<&Registered> {
     match answer {
         Answer::Waiting => Answer::Waiting,
         Answer::Offline => Answer::Offline,
@@ -590,7 +586,7 @@ fn reads_a_starlink_row_as_satellite_only_on_a_network_starlink_announces() {
 
 #[test]
 fn names_the_list_that_decided_each_type_and_when_it_arrived() {
-    let at = UNIX_EPOCH + Duration::from_secs(NOW);
+    let at = clock();
     let lists = shelves_at(
         vec![
             (
@@ -979,7 +975,7 @@ fn reads_mobile_from_the_answers_and_waits_for_them() {
         (
             named("109.56.0.1.mobile.3.dk", true),
             Answer::Nothing,
-            Classification::Known(by_name.clone()),
+            Classification::Known(by_name),
         ),
         (
             named("109.56.0.1.mobile.3.dk", false),
@@ -1027,7 +1023,7 @@ fn reads_mobile_from_the_answers_and_waits_for_them() {
         (
             Answer::Waiting,
             Answer::Found(Box::new(mobile_pool)),
-            Classification::Provisional(by_registration.clone()),
+            Classification::Provisional(by_registration),
         ),
     ] {
         let heard = Heard {

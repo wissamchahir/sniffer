@@ -4,7 +4,7 @@ use std::time::Duration;
 use sniffer_engine::line::Reply;
 use sniffer_engine::ping::{Ending, Hop};
 
-use super::general::{JSON_LINES_OPTION, counted};
+use super::general::{JSON_LINES_OPTION, addresses_text, counted};
 use super::ping::unreachable_part;
 use crate::command::{CommandOption, CommandText, HOPS_FLAG, TIMEOUT_FLAG};
 
@@ -69,32 +69,16 @@ fn hop_responders(hop: &Hop) -> String {
         }
     }
     if addresses.is_empty() {
-        let failure = hop.replies.iter().find_map(|reply| match reply {
-            Reply::Failed { code } => Some(*code),
-            Reply::Answered { .. }
-            | Reply::HopLimitExceeded { .. }
-            | Reply::Unreachable { .. }
-            | Reply::TimedOut => None,
-        });
+        let failure = hop.replies.iter().find_map(Reply::failure_code);
         return failure.map_or_else(
             || "No answer.".to_owned(),
             |code| format!("Windows couldn't send the echo: its code is {code}."),
         );
     }
-    let listed = addresses
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let refusal = hop.replies.iter().find_map(|reply| match reply {
-        Reply::Unreachable { kind, .. } => Some(*kind),
-        Reply::Answered { .. }
-        | Reply::HopLimitExceeded { .. }
-        | Reply::TimedOut
-        | Reply::Failed { .. } => None,
-    });
+    let listed = addresses_text(&addresses);
+    let refusal = hop.replies.iter().find_map(Reply::refusal);
     match refusal {
-        Some(kind) => format!(
+        Some((_, kind)) => format!(
             "{listed}, which says {} is unreachable",
             unreachable_part(kind)
         ),

@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use sniffer_engine::log::Reader;
+use sniffer_engine::log::{Reader, Trouble};
 use sniffer_engine::sniffer::Parts;
 
 use crate::command::{
@@ -26,9 +26,7 @@ fn logs(
     let Parts { folders, clock, .. } = (host.parts)();
     let log = Reader::open(folders, clock);
     if !is_following {
-        let held = log
-            .read()
-            .map_err(|problem| CommandFailure::Unable(wording::log_problem(&problem)))?;
+        let held = log.read().map_err(|problem| unreadable(&problem))?;
         return output
             .write_all(&shown(format, &held))
             .map_err(|error| unwritable(&error));
@@ -42,7 +40,11 @@ fn logs(
         host.is_interrupted,
     );
     host.listener.stop_listening();
-    followed.map_err(|problem| CommandFailure::Unable(wording::log_problem(&problem)))
+    followed.map_err(|problem| unreadable(&problem))
+}
+
+fn unreadable(problem: &Trouble) -> CommandFailure {
+    CommandFailure::Unable(wording::log_problem(problem))
 }
 
 fn shown(format: Format, lines: &[u8]) -> Vec<u8> {

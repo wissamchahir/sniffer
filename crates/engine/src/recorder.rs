@@ -115,22 +115,23 @@ impl Output {
         }
     }
 
-    fn write(&mut self, line: &dyn fmt::Display) -> Option<io::Result<()>> {
+    fn writer(&mut self) -> Option<&mut BufWriter<Box<dyn Write + Send>>> {
         match &mut self.state {
-            OutputState::Writing(writer) => Some(writeln!(writer, "{line}")),
+            OutputState::Writing(writer) => Some(writer),
             OutputState::Failed(..) => None,
         }
+    }
+
+    fn write(&mut self, line: &dyn fmt::Display) -> Option<io::Result<()>> {
+        self.writer().map(|writer| writeln!(writer, "{line}"))
     }
 
     fn flush(&mut self) -> Option<io::Result<()>> {
-        match &mut self.state {
-            OutputState::Writing(writer) => Some(writer.flush()),
-            OutputState::Failed(..) => None,
-        }
+        self.writer().map(Write::flush)
     }
 
     fn keep(&mut self) {
-        if matches!(&self.state, OutputState::Writing(..)) {
+        if self.writer().is_some() {
             self.is_kept = true;
         }
     }
@@ -150,7 +151,7 @@ impl Output {
 impl Drop for Output {
     fn drop(&mut self) {
         if !self.is_kept {
-            if let OutputState::Writing(writer) = &mut self.state {
+            if let Some(writer) = self.writer() {
                 *writer = BufWriter::new(Box::new(io::sink()));
             }
             drop(fs::remove_file(&self.path));

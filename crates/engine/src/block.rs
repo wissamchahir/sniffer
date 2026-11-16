@@ -53,9 +53,7 @@ impl Subnet {
 
     #[must_use]
     pub fn has_address(self, address: impl Into<IpAddr>) -> bool {
-        let converted_address = address.into();
-        has_one_family(self.first, converted_address)
-            && bits(converted_address) & mask(self.first, self.prefix_length) == bits(self.first)
+        IpRange::of(self).has_address(address)
     }
 
     #[must_use]

@@ -2,7 +2,7 @@ use std::time::SystemTime;
 use std::{fmt, str};
 
 use crate::sizes::Average;
-use crate::time::{Date, decimals, utc_of};
+use crate::time::{Date, Utc, decimals, utc_of};
 
 pub(crate) const HEXADECIMAL_RADIX: u32 = 16;
 pub(crate) const BITS_PER_HEXADECIMAL_DIGIT: u32 = HEXADECIMAL_RADIX.ilog2();
@@ -23,41 +23,7 @@ pub struct HardwareAddress(pub [u8; HARDWARE_ADDRESS_OCTETS]);
 impl HardwareAddress {
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let mut digits = Vec::with_capacity(HARDWARE_ADDRESS_DIGITS);
-        if text.contains(':') || text.contains('-') {
-            let pieces: Vec<&str> = text.split([':', '-']).collect();
-            if pieces.len() != HARDWARE_ADDRESS_OCTETS {
-                return None;
-            }
-            for piece in pieces {
-                if piece.is_empty() || piece.len() > DIGITS_PER_OCTET {
-                    return None;
-                }
-                if piece.len() == 1 {
-                    digits.push(b'0');
-                }
-                digits.extend_from_slice(piece.as_bytes());
-            }
-        } else if text.contains('.') {
-            let groups: Vec<&str> = text.split('.').collect();
-            if groups.len() != DOTTED_GROUPS
-                || groups
-                    .iter()
-                    .any(|group| group.len() != DIGITS_PER_DOTTED_GROUP)
-            {
-                return None;
-            }
-            for group in groups {
-                for pair in group.as_bytes().as_chunks::<DIGITS_PER_OCTET>().0 {
-                    digits.extend_from_slice(pair);
-                }
-            }
-        } else {
-            if text.len() != HARDWARE_ADDRESS_DIGITS {
-                return None;
-            }
-            digits.extend_from_slice(text.as_bytes());
-        }
+        let digits = digits_of(text)?;
         let mut address = [0; HARDWARE_ADDRESS_OCTETS];
         for (place, pair) in address
             .iter_mut()
@@ -151,26 +117,75 @@ pub fn date(time: SystemTime) -> String {
 #[must_use]
 pub fn utc(time: SystemTime) -> String {
     let utc = utc_of(time);
-    format!(
-        "{} {:02}:{:02}:{:02} UTC",
-        day(utc.date),
-        utc.hour,
-        utc.minute,
-        utc.second
-    )
+    format!("{} {} UTC", day(utc.date), clock(&utc))
 }
 
 #[must_use]
 pub fn rfc3339(time: SystemTime) -> String {
     let utc = utc_of(time);
     format!(
-        "{}T{:02}:{:02}:{:02}{}Z",
+        "{}T{}{}Z",
         day(utc.date),
-        utc.hour,
-        utc.minute,
-        utc.second,
+        clock(&utc),
         decimals(utc.nanosecond)
     )
+}
+
+fn digits_of(text: &str) -> Option<Vec<u8>> {
+    if text.contains(':') || text.contains('-') {
+        separated_digits(text)
+    } else if text.contains('.') {
+        dotted_digits(text)
+    } else {
+        plain_digits(text)
+    }
+}
+
+fn separated_digits(text: &str) -> Option<Vec<u8>> {
+    let pieces: Vec<&str> = text.split([':', '-']).collect();
+    if pieces.len() != HARDWARE_ADDRESS_OCTETS {
+        return None;
+    }
+    let mut digits = Vec::with_capacity(HARDWARE_ADDRESS_DIGITS);
+    for piece in pieces {
+        if piece.is_empty() || piece.len() > DIGITS_PER_OCTET {
+            return None;
+        }
+        if piece.len() == 1 {
+            digits.push(b'0');
+        }
+        digits.extend_from_slice(piece.as_bytes());
+    }
+    Some(digits)
+}
+
+fn dotted_digits(text: &str) -> Option<Vec<u8>> {
+    let groups: Vec<&str> = text.split('.').collect();
+    if groups.len() != DOTTED_GROUPS
+        || groups
+            .iter()
+            .any(|group| group.len() != DIGITS_PER_DOTTED_GROUP)
+    {
+        return None;
+    }
+    let mut digits = Vec::with_capacity(HARDWARE_ADDRESS_DIGITS);
+    for group in groups {
+        for pair in group.as_bytes().as_chunks::<DIGITS_PER_OCTET>().0 {
+            digits.extend_from_slice(pair);
+        }
+    }
+    Some(digits)
+}
+
+fn plain_digits(text: &str) -> Option<Vec<u8>> {
+    if text.len() != HARDWARE_ADDRESS_DIGITS {
+        return None;
+    }
+    Some(text.as_bytes().to_vec())
+}
+
+fn clock(utc: &Utc) -> String {
+    format!("{:02}:{:02}:{:02}", utc.hour, utc.minute, utc.second)
 }
 
 fn day(date: Date) -> String {
@@ -194,6 +209,29 @@ mod tests {
             "A4:FC:77:01:02:GG",
             "A4:FC:77:01:02:03:",
             "+A4:FC:77:01:02:03",
+        ] {
+            assert_eq!(HardwareAddress::parse(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn reads_a_hardware_address_in_each_written_form() {
+        let sony = Some(HardwareAddress([0xA4, 0xFC, 0x77, 0x01, 0x02, 0x03]));
+        assert_eq!(HardwareAddress::parse("a4fc.7701.0203"), sony);
+        assert_eq!(HardwareAddress::parse("A4FC77010203"), sony);
+        assert_eq!(HardwareAddress::parse("A4:FC:77:1:2:3"), sony);
+        assert_eq!(HardwareAddress::parse("A4:FC-77:01-02:03"), sony);
+        for refused in [
+            "a4fc.7701",
+            "a4fc.7701.0203.0405",
+            "a4f.c7701.0203",
+            "A4FC7701020",
+            "A4FC7701020304",
+            "A4:FC:77::02:03",
+            "A4:FC:77:001:02:03",
+            "a4fc.7701.02G3",
+            "A4FC7701020G",
+            "",
         ] {
             assert_eq!(HardwareAddress::parse(refused), None, "{refused}");
         }

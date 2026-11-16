@@ -5,7 +5,7 @@ use crate::session::Measurement;
 use crate::session::numbers::{BYTES_SUFFIX, PACKETS_SUFFIX, PEERS_SUFFIX, SECONDS_SUFFIX};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MeasuredValue {
+pub(super) enum MeasuredValue {
     Microseconds(u64),
     Packets(u64),
     Peers(u64),
@@ -67,7 +67,7 @@ pub enum Unmeasured {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
+pub(super) enum Outcome {
     Measured {
         value: MeasuredValue,
         count: usize,

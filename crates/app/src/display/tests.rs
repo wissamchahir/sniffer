@@ -138,7 +138,7 @@ fn says_how_many_packets_it_cannot_read_only_when_there_are_some() {
 
 #[test]
 fn says_to_update_an_old_npcap() {
-    let outdated = outdated_npcap(1, 85);
+    let outdated = outdated_npcap();
     assert_eq!(
         capture(&stopped(Some(outdated), Source::Unchecked), 0),
         "Npcap 1.85 is too old. Sniffer needs Npcap 1.86 or newer, so install the newest Npcap from https://npcap.com/#download over this one.\n"

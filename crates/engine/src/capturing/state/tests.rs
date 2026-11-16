@@ -10,15 +10,17 @@ use crate::message::Message;
 use crate::peers::{Admission, PEER_LIMIT};
 use crate::watching::DeviceChoice;
 
-use super::{
-    CaptureState, Closing, Handled, PauseAnswer, PauseReason, ResumeAnswer, Run, RunList,
-    RunNumber, Snapshot, Source, Transition,
-};
+use super::Source;
 use crate::capturing::Capturing;
 use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PLAYER, SHARED, WIFI, adapter, computer_adapters, datagram,
     from, listing, named, npcap, ready, run_of, running,
 };
+use crate::capturing::run::{
+    CaptureState, Closing, PauseAnswer, PauseReason, ResumeAnswer, Run, RunList, RunNumber,
+    Transition,
+};
+use crate::capturing::snapshot::{Handled, Snapshot};
 use crate::npcap::Defect;
 use crate::processes::ProcessName;
 

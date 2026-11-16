@@ -53,6 +53,10 @@ impl<S: Service> Inbox<S> {
     pub(super) fn try_receive(&self) -> Option<Letter<S>> {
         self.take(self.letters.try_recv().ok())
     }
+
+    pub(super) fn is_quiet(&self) -> bool {
+        self.pending.load(Ordering::SeqCst) == 0 && self.backlog.load(Ordering::SeqCst) == 0
+    }
 }
 
 #[derive(Debug)]

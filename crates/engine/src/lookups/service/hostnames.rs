@@ -10,10 +10,29 @@ pub(super) struct PausedWalk {
 mod tests {
     use super::super::tests::{Fake, GOOGLE, GOOGLE_V6, IANA_V6, ipv4, ipv6, organization, run};
     use crate::connectivity::Reach;
-    use crate::lookups::{Command, Lookup, Registration, ResolvedHostname, ScriptedSystem};
+    use crate::lookups::{
+        Answers, Command, Lookup, Registration, ResolvedHostname, ScriptedSystem,
+    };
 
     use std::net::IpAddr;
     use std::time::Duration;
+
+    fn is_verified(answers: &Answers, name: &str) -> bool {
+        answers.hostname == Lookup::Found(ResolvedHostname::Verified(name.to_owned()))
+    }
+
+    fn settles_with(lookups: ScriptedSystem, hostname: &ResolvedHostname, order: &[&str]) -> Fake {
+        let fake = Fake::resolving(lookups);
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(
+            running.has_settled(GOOGLE, |answers| answers.hostname
+                == Lookup::Found(hostname.clone())),
+            "{order:?}"
+        );
+        fake
+    }
 
     #[test]
     fn looks_up_each_peer_once_and_verifies_its_name() {
@@ -26,8 +45,7 @@ mod tests {
         fake.set_reach(Reach::Internet);
         assert!(running.peers.has_delivered(GOOGLE));
         running.peers.has_delivered(GOOGLE);
-        assert!(running.has_settled(GOOGLE, |answers| answers.hostname
-            == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
+        assert!(running.has_settled(GOOGLE, |answers| is_verified(answers, "dns.google")));
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert_eq!(fake.lookups.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
     }
@@ -57,8 +75,7 @@ mod tests {
         assert!(
             running.has_settled(GOOGLE_V6, |answers| organization(answers)
                 == Some("Google LLC")
-                && answers.hostname
-                    == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())))
+                && is_verified(answers, "dns.google"))
         );
         assert_eq!(
             running
@@ -101,18 +118,12 @@ mod tests {
     fn walks_past_a_pointer_name_that_is_not_a_hostname() {
         let orders: [&[&str]; 2] = [&["a..example", "dns.google"], &["dns.google", "a..example"]];
         for order in orders {
-            let fake = Fake::resolving(
+            settles_with(
                 ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("dns.google", &[GOOGLE]),
-            );
-            let running = run(&fake);
-            fake.set_reach(Reach::Internet);
-            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-            assert!(
-                running.has_settled(GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))),
-                "{order:?}"
+                &ResolvedHostname::Verified("dns.google".to_owned()),
+                order,
             );
         }
     }
@@ -125,19 +136,13 @@ mod tests {
             &["dns.google", "spoofed.example"],
         ];
         for order in orders {
-            let fake = Fake::resolving(
+            settles_with(
                 ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("dns.google", &[GOOGLE])
                     .addressing("spoofed.example", &[elsewhere]),
-            );
-            let running = run(&fake);
-            fake.set_reach(Reach::Internet);
-            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-            assert!(
-                running.has_settled(GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))),
-                "{order:?}"
+                &ResolvedHostname::Verified("dns.google".to_owned()),
+                order,
             );
         }
     }
@@ -159,8 +164,7 @@ mod tests {
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(hostile)));
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert!(running.has_settled(GOOGLE, |answers| answers.hostname
-            == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
+        assert!(running.has_settled(GOOGLE, |answers| is_verified(answers, "dns.google")));
         let asked = fake.lookups.asked();
         let next_peer = asked
             .iter()
@@ -183,18 +187,12 @@ mod tests {
             &["dns.google", "broken.example"],
         ];
         for order in orders {
-            let fake = Fake::resolving(
+            let fake = settles_with(
                 ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("dns.google", &[GOOGLE]),
-            );
-            let running = run(&fake);
-            fake.set_reach(Reach::Internet);
-            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-            assert!(
-                running.has_settled(GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))),
-                "{order:?}"
+                &ResolvedHostname::Verified("dns.google".to_owned()),
+                order,
             );
             assert_eq!(
                 fake.lookups.asked(),
@@ -221,8 +219,7 @@ mod tests {
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.handle.has_sent(Command::look_up(other)));
-        assert!(running.has_settled(other, |answers| answers.hostname
-            == Lookup::Found(ResolvedHostname::Verified("one.one.one.one".to_owned()))));
+        assert!(running.has_settled(other, |answers| is_verified(answers, "one.one.one.one")));
         let asked = fake.lookups.asked();
         let waited = asked
             .iter()
@@ -254,10 +251,8 @@ mod tests {
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.handle.has_sent(Command::look_up(other)));
-        assert!(running.has_settled(GOOGLE, |answers| answers.hostname
-            == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
-        assert!(running.has_settled(other, |answers| answers.hostname
-            == Lookup::Found(ResolvedHostname::Verified("one.one.one.one".to_owned()))));
+        assert!(running.has_settled(GOOGLE, |answers| is_verified(answers, "dns.google")));
+        assert!(running.has_settled(other, |answers| is_verified(answers, "one.one.one.one")));
     }
 
     #[test]
@@ -284,8 +279,7 @@ mod tests {
             assert!(running.handle.has_sent(Command::look_up(address)));
         }
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert!(running.has_settled(GOOGLE, |answers| answers.hostname
-            == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
+        assert!(running.has_settled(GOOGLE, |answers| is_verified(answers, "dns.google")));
         let asked = fake.lookups.asked();
         let pointer = asked
             .iter()
@@ -307,19 +301,13 @@ mod tests {
         let elsewhere = ipv4([1, 1, 1, 1]);
         let orders: [&[&str]; 2] = [&["b.example", "a.example"], &["a.example", "b.example"]];
         for order in orders {
-            let fake = Fake::resolving(
+            settles_with(
                 ScriptedSystem::default()
                     .pointing(GOOGLE, order)
                     .addressing("a.example", &[elsewhere])
                     .addressing("b.example", &[elsewhere]),
-            );
-            let running = run(&fake);
-            fake.set_reach(Reach::Internet);
-            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-            assert!(
-                running.has_settled(GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(ResolvedHostname::Unverified("a.example".to_owned()))),
-                "{order:?}"
+                &ResolvedHostname::Unverified("a.example".to_owned()),
+                order,
             );
         }
     }

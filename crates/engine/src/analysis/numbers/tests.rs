@@ -1,7 +1,8 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use super::{Evidence, MeasuredValue, Outcome, Sample, Source};
+use super::report::{MeasuredValue, Outcome};
+use super::{Evidence, Sample, Source};
 use crate::analysis::RecordingName;
 use crate::analysis::tests::{facts, prose};
 use crate::session::Measurement;
@@ -66,10 +67,10 @@ fn outcome(name: Measurement) -> Outcome {
     found(&evening(), name)
 }
 
-fn of(sample: Sample, sources: usize, source: Source) -> Evidence {
+fn of(sample: Sample, source: Source) -> Evidence {
     Evidence::Of {
         sample,
-        sources,
+        sources: 1,
         source,
     }
 }
@@ -92,13 +93,13 @@ fn measures_each_number_inside_the_runes_the_notes_mark() {
             Measurement::QuietAfter,
             MeasuredValue::Microseconds(500_000),
             2,
-            of(Sample::Gaps, 1, Source::Players),
+            of(Sample::Gaps, Source::Players),
         ),
         (
             Measurement::LeftAfter,
             MeasuredValue::Microseconds(1_500_000),
             4,
-            of(Sample::Gaps, 1, Source::Players),
+            of(Sample::Gaps, Source::Players),
         ),
         (
             Measurement::PacketsToShow,
@@ -110,19 +111,19 @@ fn measures_each_number_inside_the_runes_the_notes_mark() {
             Measurement::StreamGap,
             MeasuredValue::Microseconds(300_000),
             2,
-            of(Sample::Gaps, 1, Source::RelayStreams),
+            of(Sample::Gaps, Source::RelayStreams),
         ),
         (
             Measurement::StreamLasts,
             MeasuredValue::Microseconds(200_000),
             2,
-            of(Sample::BurstLengths, 1, Source::CompanyAddresses),
+            of(Sample::BurstLengths, Source::CompanyAddresses),
         ),
         (
             Measurement::TogetherWithin,
             MeasuredValue::Microseconds(850_000),
             2,
-            of(Sample::SilentPeers, 1, Source::Joins),
+            of(Sample::SilentPeers, Source::Joins),
         ),
         (
             Measurement::TogetherCount,
@@ -287,7 +288,7 @@ fn takes_the_relay_packet_from_the_playing_run_and_counts_a_peer_that_sent_befor
         Outcome::Measured {
             value: MeasuredValue::Microseconds(850_000),
             count: 3,
-            evidence: of(Sample::SilentPeers, 1, Source::Joins)
+            evidence: of(Sample::SilentPeers, Source::Joins)
         }
     );
     assert_eq!(
@@ -323,7 +324,7 @@ fn takes_the_last_packet_either_way_and_leaves_out_an_address_the_console_still_
         Outcome::Measured {
             value: MeasuredValue::Microseconds(800_000),
             count: 2,
-            evidence: of(Sample::SilentPeers, 1, Source::Joins)
+            evidence: of(Sample::SilentPeers, Source::Joins)
         }
     );
     assert_eq!(
@@ -417,7 +418,7 @@ fn keeps_a_playing_run_whole_when_party_chat_starts_inside_it() {
         Outcome::Measured {
             value: MeasuredValue::Microseconds(300_000),
             count: 2,
-            evidence: of(Sample::Gaps, 1, Source::RelayStreams)
+            evidence: of(Sample::Gaps, Source::RelayStreams)
         }
     );
 }
@@ -442,7 +443,7 @@ fn counts_only_players_who_talk_both_ways() {
         Outcome::Measured {
             value: MeasuredValue::Microseconds(200_000),
             count: 1,
-            evidence: of(Sample::Gaps, 1, Source::Players)
+            evidence: of(Sample::Gaps, Source::Players)
         }
     );
 }
@@ -465,7 +466,7 @@ fn measures_no_silence_across_a_return_home() {
         Outcome::Measured {
             value: MeasuredValue::Microseconds(100_000),
             count: 1,
-            evidence: of(Sample::Gaps, 1, Source::Players)
+            evidence: of(Sample::Gaps, Source::Players)
         }
     );
 }
@@ -491,7 +492,7 @@ fn measures_going_silent_together_only_from_addresses_the_model_counts_as_player
         Outcome::Measured {
             value: MeasuredValue::Microseconds(850_000),
             count: 2,
-            evidence: of(Sample::SilentPeers, 1, Source::Joins)
+            evidence: of(Sample::SilentPeers, Source::Joins)
         }
     );
 }
@@ -540,7 +541,7 @@ fn counts_together_only_from_addresses_with_the_packets_to_show_each_way() {
         Outcome::Measured {
             value: MeasuredValue::Microseconds(700_000),
             count: 2,
-            evidence: of(Sample::SilentPeers, 1, Source::Joins)
+            evidence: of(Sample::SilentPeers, Source::Joins)
         }
     );
 }

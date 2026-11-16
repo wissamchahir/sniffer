@@ -15,7 +15,9 @@ use sniffer_engine::recording::{Entry, entries};
 use sniffer_engine::service::Doorbell;
 use sniffer_engine::sniffer::{Parts, Sniffer};
 use sniffer_engine::test_support::fixtures::{CLOUDFLARE, COUNTRIES};
-use sniffer_engine::test_support::{self, ManualClock, PATIENCE, Page, ServedPages, TestEngine};
+use sniffer_engine::test_support::{
+    self, ManualClock, PATIENCE, Page, ScriptedPinger, ServedPages, TestEngine,
+};
 
 use proptest::test_runner::{self, RngSeed};
 
@@ -317,6 +319,10 @@ pub(crate) fn engine(capture: TestCapture) -> TestEngine {
 
 pub(crate) fn stepped() -> TestEngine {
     TestEngine::default().on(&ManualClock::stepped_by_waits())
+}
+
+pub(crate) fn pinging_parts(pinger: &ScriptedPinger) -> Parts {
+    stepped().pinging(pinger.clone()).parts()
 }
 
 pub(crate) fn no_engine() -> Parts {

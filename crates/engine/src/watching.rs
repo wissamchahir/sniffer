@@ -29,12 +29,19 @@ impl DeviceChoice {
         HardwareAddress::parse(trimmed_text).map(|address| Self::Device(address.0))
     }
 
+    pub(crate) fn hardware(self) -> Option<[u8; 6]> {
+        match self {
+            Self::AllDevices => None,
+            Self::Device(hardware) => Some(hardware),
+        }
+    }
+
     pub(crate) fn admit(self, datagram: &Datagram) -> DeviceMatch {
         self.admit_hardware(datagram.local_hardware)
     }
 
     pub(crate) fn admit_hardware(self, local_hardware: Option<[u8; 6]>) -> DeviceMatch {
-        let Self::Device(chosen) = self else {
+        let Some(chosen) = self.hardware() else {
             return DeviceMatch::Counted;
         };
         match local_hardware {

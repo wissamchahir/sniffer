@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
@@ -9,12 +8,11 @@ use crate::analysis::Spread;
 use crate::json;
 use crate::lists::ip_types::{Classification, Matched};
 use crate::location::{AsNumber, NetworkName, Place};
-use crate::lookups::ResolvedHostname;
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
 use crate::rates::{Peak, Peaks, Rate};
 use crate::session::{Kind, Owner, State};
-use crate::sightings::{Sighting, Sightings, TrafficSighting};
+use crate::sightings::{SessionSighting, Sighting, Sightings, TrafficSighting};
 use crate::source::Source;
 use crate::storage::StoredJoin;
 use crate::text;
@@ -95,28 +93,25 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "type",
-        cell: |sighting, _| Cell::Text(sighting.classification.typing().ip_type.key().to_owned()),
+        cell: |sighting, _| Cell::Text(sighting.classification.ip_type().key().to_owned()),
     },
     Column {
         name: "matched_kind",
-        cell: |sighting, _| {
-            Cell::Text(matched_kind(&sighting.classification.typing().matched).to_owned())
-        },
+        cell: |sighting, _| Cell::Text(matched_kind(sighting.classification.matched()).to_owned()),
     },
     Column {
         name: "matched_name",
         cell: |sighting, _| {
-            matched_name(&sighting.classification.typing().matched)
+            matched_name(sighting.classification.matched())
                 .map_or(Cell::Unknown, |name| Cell::Text(name.to_owned()))
         },
     },
     Column {
         name: "matched_network",
         cell: |sighting, _| {
-            matched_network(&sighting.classification.typing().matched)
-                .map_or(Cell::Unknown, |network| {
-                    Cell::Number(u64::from(network.number()))
-                })
+            matched_network(sighting.classification.matched()).map_or(Cell::Unknown, |network| {
+                Cell::Number(u64::from(network.number()))
+            })
         },
     },
     Column {
@@ -159,7 +154,7 @@ const TRAILING_COLUMNS: &[Column] = &[
                 .hostname
                 .as_ref()
                 .map_or(Cell::Unknown, |hostname| {
-                    Cell::Text(hostname_name(hostname).to_owned())
+                    Cell::Text(hostname.name().to_owned())
                 })
         },
     },
@@ -169,9 +164,7 @@ const TRAILING_COLUMNS: &[Column] = &[
             sighting
                 .hostname
                 .as_ref()
-                .map_or(Cell::Unknown, |hostname| {
-                    Cell::Flag(matches!(hostname, ResolvedHostname::Verified(_)))
-                })
+                .map_or(Cell::Unknown, |hostname| Cell::Flag(hostname.is_verified()))
         },
     },
     Column {
@@ -193,7 +186,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     Column {
         name: "session_kind",
         cell: |sighting, _| {
-            sighting.session.map_or(Cell::Unknown, |session| {
+            session_cell(sighting, |session| {
                 Cell::Text(kind_key(session.kind).to_owned())
             })
         },
@@ -201,7 +194,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     Column {
         name: "session_state",
         cell: |sighting, _| {
-            sighting.session.map_or(Cell::Unknown, |session| {
+            session_cell(sighting, |session| {
                 Cell::Text(state_key(session.state).to_owned())
             })
         },
@@ -209,51 +202,36 @@ const TRAILING_COLUMNS: &[Column] = &[
     Column {
         name: "session_relay",
         cell: |sighting, _| {
-            sighting
-                .session
-                .and_then(|session| relay(session.state))
-                .map_or(Cell::Unknown, |relay| Cell::Text(relay.to_string()))
+            session_cell(sighting, |session| {
+                relay(session.state).map_or(Cell::Unknown, |relay| Cell::Text(relay.to_string()))
+            })
         },
     },
     Column {
         name: "session_rejoins",
         cell: |sighting, _| {
-            sighting.session.map_or(Cell::Unknown, |session| {
-                Cell::Number(u64::from(session.rejoins))
-            })
+            session_cell(sighting, |session| Cell::Number(u64::from(session.rejoins)))
         },
     },
     Column {
         name: SESSION_FIRST_SEEN,
-        cell: |sighting, _| {
-            sighting
-                .session
-                .map_or(Cell::Unknown, |session| Cell::Time(session.first_seen))
-        },
+        cell: |sighting, _| session_cell(sighting, |session| Cell::Time(session.first_seen)),
     },
     Column {
         name: SESSION_LAST_SEEN,
-        cell: |sighting, _| {
-            sighting
-                .session
-                .map_or(Cell::Unknown, |session| Cell::Time(session.last_seen))
-        },
+        cell: |sighting, _| session_cell(sighting, |session| Cell::Time(session.last_seen)),
     },
     Column {
         name: "session_last_rejoin",
         cell: |sighting, _| {
-            sighting.session.map_or(Cell::Unknown, |session| {
+            session_cell(sighting, |session| {
                 session.last_rejoin.map_or(Cell::Unknown, Cell::Time)
             })
         },
     },
     Column {
         name: "session_stayed_seconds",
-        cell: |sighting, _| {
-            sighting
-                .session
-                .map_or(Cell::Unknown, |session| Cell::Seconds(session.stayed))
-        },
+        cell: |sighting, _| session_cell(sighting, |session| Cell::Seconds(session.stayed)),
     },
 ];
 
@@ -316,6 +294,26 @@ enum Cell {
     Text(String),
     Time(SystemTime),
     Flag(bool),
+}
+
+#[derive(Debug)]
+enum Rendered {
+    Null,
+    Bare(String),
+    Quoted(String),
+}
+
+impl Cell {
+    fn rendered(&self) -> Rendered {
+        match self {
+            Self::Unknown => Rendered::Null,
+            Self::Number(number) => Rendered::Bare(number.to_string()),
+            Self::Seconds(duration) => Rendered::Bare(seconds_text(*duration)),
+            Self::Text(content) => Rendered::Quoted(content.clone()),
+            Self::Time(time) => Rendered::Quoted(text::rfc3339(*time)),
+            Self::Flag(is_true) => Rendered::Bare(is_true.to_string()),
+        }
+    }
 }
 
 type Named = (StaticText<'static>, Cell);
@@ -556,12 +554,9 @@ pub fn csv(sightings: &Sightings, now: SystemTime) -> String {
 #[must_use]
 pub fn json(sightings: &Sightings, now: SystemTime) -> String {
     let mut text = String::from("[");
-    for (position, sighting) in shown(sightings).enumerate() {
-        if position > 0 {
-            text.push(',');
-        }
-        text.push_str(&json_row(sighting, now));
-    }
+    write_separated(&mut text, shown(sightings), |output, sighting| {
+        output.push_str(&json_row(sighting, now));
+    });
     text.push(']');
     text
 }
@@ -583,14 +578,11 @@ pub fn join_json(join: &StoredJoin) -> String {
 }
 
 fn write_members(members: impl Iterator<Item = Named>, text: &mut String) {
-    for (position, (name, cell)) in members.enumerate() {
-        if position > 0 {
-            text.push(',');
-        }
-        json::write_text(name, text);
-        text.push(':');
-        write_json_cell(&cell, text);
-    }
+    write_separated(text, members, |output, (name, cell)| {
+        json::write_text(name, output);
+        output.push(':');
+        write_json_cell(&cell, output);
+    });
 }
 
 #[must_use]
@@ -601,30 +593,33 @@ pub fn json_text(content: &str) -> String {
 }
 
 fn shown(sightings: &Sightings) -> impl Iterator<Item = &Sighting> {
-    sightings
-        .rows
-        .iter()
-        .filter(|sighting| sighting.hidden_by.is_none())
+    sightings.rows.iter().filter(|sighting| sighting.is_shown())
 }
 
 fn write_record(text: &mut String, cells: impl Iterator<Item = Cell>) {
-    for (position, cell) in cells.enumerate() {
-        if position > 0 {
-            text.push(',');
-        }
-        text.push_str(&csv_field(&cell));
-    }
+    write_separated(text, cells, |output, cell| {
+        output.push_str(&csv_field(&cell));
+    });
     text.push_str("\r\n");
 }
 
+fn write_separated<Item>(
+    text: &mut String,
+    items: impl Iterator<Item = Item>,
+    mut write: impl FnMut(&mut String, Item),
+) {
+    for (position, item) in items.enumerate() {
+        if position > 0 {
+            text.push(',');
+        }
+        write(text, item);
+    }
+}
+
 fn csv_field(cell: &Cell) -> String {
-    let raw = match cell {
-        Cell::Unknown => String::new(),
-        Cell::Number(number) => number.to_string(),
-        Cell::Seconds(duration) => seconds_text(*duration),
-        Cell::Text(content) => content.clone(),
-        Cell::Time(time) => text::rfc3339(*time),
-        Cell::Flag(is_true) => is_true.to_string(),
+    let raw = match cell.rendered() {
+        Rendered::Null => String::new(),
+        Rendered::Bare(text) | Rendered::Quoted(text) => text,
     };
     let guards = raw
         .chars()
@@ -642,15 +637,10 @@ fn csv_field(cell: &Cell) -> String {
 }
 
 fn write_json_cell(cell: &Cell, text: &mut String) {
-    match cell {
-        Cell::Unknown => text.push_str("null"),
-        Cell::Number(number) => {
-            write!(text, "{number}").unwrap_or_default();
-        }
-        Cell::Seconds(duration) => text.push_str(&seconds_text(*duration)),
-        Cell::Text(content) => json::write_text(content, text),
-        Cell::Time(time) => json::write_text(&text::rfc3339(*time), text),
-        Cell::Flag(is_true) => text.push_str(if *is_true { "true" } else { "false" }),
+    match cell.rendered() {
+        Rendered::Null => text.push_str("null"),
+        Rendered::Bare(bare) => text.push_str(&bare),
+        Rendered::Quoted(quoted) => json::write_text(&quoted, text),
     }
 }
 
@@ -679,6 +669,10 @@ fn source_origin(source: Option<Source>) -> Cell {
     source.map_or(Cell::Unknown, |present_source| {
         Cell::Text(present_source.origin.to_string())
     })
+}
+
+fn session_cell(sighting: &Sighting, cell: impl FnOnce(SessionSighting) -> Cell) -> Cell {
+    sighting.session.map_or(Cell::Unknown, cell)
 }
 
 fn source_date(source: Option<Source>) -> Cell {
@@ -718,12 +712,6 @@ fn matched_network(matched: &Matched<'_>) -> Option<AsNumber> {
     match matched {
         Matched::Company { network, .. } | Matched::Network { network, .. } => Some(*network),
         Matched::List(_) | Matched::Hostname | Matched::Registration | Matched::Nothing => None,
-    }
-}
-
-fn hostname_name(hostname: &ResolvedHostname) -> &str {
-    match hostname {
-        ResolvedHostname::Verified(name) | ResolvedHostname::Unverified(name) => name,
     }
 }
 

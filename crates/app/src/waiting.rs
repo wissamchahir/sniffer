@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::time::Instant;
 
 use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
@@ -16,6 +17,14 @@ pub(crate) fn ready(
     needs: &[Need],
 ) -> Result<(), CommandFailure> {
     answer(sniffer.ready(needs, None, host.is_interrupted))
+}
+
+pub(crate) fn ready_for_addresses(
+    sniffer: &Sniffer,
+    host: &Host<'_>,
+    addresses: Vec<IpAddr>,
+) -> Result<(), CommandFailure> {
+    ready(sniffer, host, &[Need::Lists, Need::Addresses(addresses)])
 }
 
 pub(crate) fn ready_by(

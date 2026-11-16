@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
-    Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, HostName, Http, HttpsAddress,
+    Accept, Ceiling, Conditional, Exchange, FetchError, HostName, Http, HttpsAddress,
     PLATFORM_PATIENCE, Request,
 };
 use crate::retry;
@@ -24,19 +24,17 @@ const RIPE: &str = "rdap.db.ripe.net";
 const BUDGET: Duration = PLATFORM_PATIENCE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Job {
-    Bootstrap {
-        family: Family,
-        address: HttpsAddress,
-        ceiling: Ceiling,
-        accept: Accept,
-    },
-    Registration {
-        peer: IpAddr,
-        address: HttpsAddress,
-        ceiling: Ceiling,
-        accept: Accept,
-    },
+pub struct Job {
+    pub(crate) kind: JobKind,
+    address: HttpsAddress,
+    ceiling: Ceiling,
+    accept: Accept,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum JobKind {
+    Bootstrap { family: Family },
+    Registration { peer: IpAddr },
 }
 
 impl Job {
@@ -45,17 +43,17 @@ impl Job {
             Family::Ipv4 => (BOOTSTRAP_IPV4, BOOTSTRAP_IPV4_CEILING),
             Family::Ipv6 => (BOOTSTRAP_IPV6, BOOTSTRAP_IPV6_CEILING),
         };
-        Some(Self::Bootstrap {
-            family,
-            address: base(text).ok()?,
+        Some(Self {
+            kind: JobKind::Bootstrap { family },
+            address: HttpsAddress::parse_list(text).ok()?,
             ceiling,
             accept: Accept::Anything,
         })
     }
 
     pub(crate) fn registration(base: &HttpsAddress, peer: IpAddr) -> Option<Self> {
-        Some(Self::Registration {
-            peer,
+        Some(Self {
+            kind: JobKind::Registration { peer },
             address: rdap(base, peer)?,
             ceiling: ANSWER_CEILING,
             accept: Accept::RdapJson,
@@ -63,31 +61,13 @@ impl Job {
     }
 
     pub(crate) fn host(&self) -> &HostName {
-        self.address().host()
+        self.address.host()
     }
 
     pub(crate) fn peer(&self) -> Option<IpAddr> {
-        match self {
-            Self::Bootstrap { .. } => None,
-            Self::Registration { peer, .. } => Some(*peer),
-        }
-    }
-
-    fn address(&self) -> &HttpsAddress {
-        match self {
-            Self::Bootstrap { address, .. } | Self::Registration { address, .. } => address,
-        }
-    }
-
-    fn ceiling(&self) -> Ceiling {
-        match self {
-            Self::Bootstrap { ceiling, .. } | Self::Registration { ceiling, .. } => *ceiling,
-        }
-    }
-
-    fn accept(&self) -> Accept {
-        match self {
-            Self::Bootstrap { accept, .. } | Self::Registration { accept, .. } => *accept,
+        match self.kind {
+            JobKind::Bootstrap { .. } => None,
+            JobKind::Registration { peer } => Some(peer),
         }
     }
 }
@@ -117,10 +97,6 @@ impl Drop for Courier {
     }
 }
 
-pub(crate) fn base(text: &str) -> Result<HttpsAddress, AddressError> {
-    HttpsAddress::parse_list(text)
-}
-
 pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress> {
     (!base.object().contains('?')).then(|| base.with_object(&format!("ip/{address}")))
 }
@@ -146,10 +122,10 @@ pub(crate) fn start_courier(
                 let mut body = Vec::new();
                 let (outcome, final_host) = http.fetch_and_host(
                     &Request {
-                        address: job.address(),
+                        address: &job.address,
                         conditional: Conditional::Unconditional,
-                        ceiling: job.ceiling(),
-                        accept: job.accept(),
+                        ceiling: job.ceiling,
+                        accept: job.accept,
                         budget: BUDGET,
                         stop: Some(stop.flag()),
                     },
@@ -218,7 +194,7 @@ mod tests {
     use crate::test_support::fixed;
     use proptest::prelude::*;
 
-    use super::{Job, base, pause_after_refusal, rdap, spacing};
+    use super::{Job, pause_after_refusal, rdap, spacing};
     use crate::http::{AddressError, Ceiling, HostName, HttpsAddress};
     use crate::lookups::hostname::Family;
     use crate::service::Moment;
@@ -226,7 +202,7 @@ mod tests {
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
     fn address(text: &str) -> HttpsAddress {
-        base(text).expect("the test base is HTTPS with no public address")
+        HttpsAddress::parse_list(text).expect("the test base is HTTPS with no public address")
     }
 
     fn at(seconds: u64) -> Moment {
@@ -246,21 +222,21 @@ mod tests {
             Some(IpAddr::V4(Ipv4Addr::new(200, 3, 14, 10)))
         );
         assert_eq!(
-            job.map(|present_job| present_job.address().text().to_owned())
+            job.map(|present_job| present_job.address.text().to_owned())
                 .as_deref(),
             Some("https://rdap.lacnic.net/rdap/ip/200.3.14.10")
         );
         assert_eq!(
-            Job::bootstrap(Family::Ipv4).map(|bootstrap_job| bootstrap_job.ceiling()),
+            Job::bootstrap(Family::Ipv4).map(|bootstrap_job| bootstrap_job.ceiling),
             Some(Ceiling(22_516))
         );
         assert_eq!(
-            Job::bootstrap(Family::Ipv6).map(|bootstrap_job| bootstrap_job.ceiling()),
+            Job::bootstrap(Family::Ipv6).map(|bootstrap_job| bootstrap_job.ceiling),
             Some(Ceiling(5_904))
         );
         assert_eq!(
             Job::bootstrap(Family::Ipv6)
-                .map(|bootstrap_job| bootstrap_job.address().text().to_owned())
+                .map(|bootstrap_job| bootstrap_job.address.text().to_owned())
                 .as_deref(),
             Some("https://data.iana.org/rdap/ipv6.json")
         );
@@ -322,7 +298,7 @@ mod tests {
             "https://rdap.arin.net/registry/v10.8.8.8.8",
         ] {
             assert_eq!(
-                base(text),
+                HttpsAddress::parse_list(text),
                 Err(AddressError::CarriesAPublicAddress),
                 "{text}"
             );
@@ -370,7 +346,7 @@ mod tests {
             ipv4 in any::<u32>(),
             ipv6 in any::<u128>(),
         ) {
-            if let Ok(base) = base(&text) {
+            if let Ok(base) = HttpsAddress::parse_list(&text) {
                 prop_assert!(base.text().starts_with("https://"), "{}", base.text());
                 for address in [
                     IpAddr::V4(Ipv4Addr::from_bits(ipv4)),

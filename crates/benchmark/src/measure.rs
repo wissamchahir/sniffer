@@ -107,15 +107,13 @@ fn parse(recording: &str, began: Instant) -> Result<(u64, Duration), BenchmarkFa
     let mut count = 0_u64;
     let mut start = Duration::ZERO;
     let mut bytes = 0_u64;
-    for entry in entries(recording.as_bytes()) {
-        if let Entry::Datagram(datagram) = entry.map_err(BenchmarkFailure::Recording)? {
-            count = count.saturating_add(1);
-            bytes = bytes.wrapping_add(u64::from(datagram.bytes));
-            if count == 1 {
-                start = began.elapsed();
-            }
+    each_datagram(recording, |datagram| {
+        count = count.saturating_add(1);
+        bytes = bytes.wrapping_add(u64::from(datagram.bytes));
+        if count == 1 {
+            start = began.elapsed();
         }
-    }
+    })?;
     black_box(bytes);
     Ok((count, start))
 }
@@ -124,15 +122,13 @@ fn parse_and_table(recording: &str, began: Instant) -> Result<(u64, Duration), B
     let mut peers = Peers::default();
     let mut count = 0_u64;
     let mut start = Duration::ZERO;
-    for entry in entries(recording.as_bytes()) {
-        if let Entry::Datagram(datagram) = entry.map_err(BenchmarkFailure::Recording)? {
-            count = count.saturating_add(1);
-            if count == 1 {
-                start = began.elapsed();
-            }
-            peers.record(datagram, PEER_LIMIT);
+    each_datagram(recording, |datagram| {
+        count = count.saturating_add(1);
+        if count == 1 {
+            start = began.elapsed();
         }
-    }
+        peers.record(datagram, PEER_LIMIT);
+    })?;
     black_box(peers.count());
     Ok((count, start))
 }
@@ -154,12 +150,17 @@ fn whole_engine(recording: &str, began: Instant) -> Result<(u64, Duration), Benc
 
 fn datagrams(recording: &str) -> Result<Vec<Datagram>, BenchmarkFailure> {
     let mut found = Vec::new();
+    each_datagram(recording, |datagram| found.push(datagram))?;
+    Ok(found)
+}
+
+fn each_datagram(recording: &str, mut visit: impl FnMut(Datagram)) -> Result<(), BenchmarkFailure> {
     for entry in entries(recording.as_bytes()) {
         if let Entry::Datagram(datagram) = entry.map_err(BenchmarkFailure::Recording)? {
-            found.push(datagram);
+            visit(datagram);
         }
     }
-    Ok(found)
+    Ok(())
 }
 
 fn run_replay(
@@ -170,6 +171,15 @@ fn run_replay(
     let deadline = began
         .checked_add(WAIT_LIMIT)
         .ok_or(BenchmarkFailure::DeadlineTooFar)?;
+    await_ready(sniffer, deadline)?;
+    let capture = sniffer.capture();
+    if capture.state.live_run().is_none() {
+        return Err(BenchmarkFailure::ReplayRefused(capture.start_refusal));
+    }
+    poll_replay(sniffer, total, began)
+}
+
+fn await_ready(sniffer: &Sniffer, deadline: Instant) -> Result<(), BenchmarkFailure> {
     for (need, step) in [
         (Need::Settled(None), "finish checking the capture"),
         (Need::Started(None), "open the replay"),
@@ -184,10 +194,14 @@ fn run_replay(
             }
         }
     }
-    let capture = sniffer.capture();
-    if capture.state.live_run().is_none() {
-        return Err(BenchmarkFailure::ReplayRefused(capture.start_refusal));
-    }
+    Ok(())
+}
+
+fn poll_replay(
+    sniffer: &Sniffer,
+    total: u64,
+    began: Instant,
+) -> Result<(u64, Duration), BenchmarkFailure> {
     let mut count = sniffer.handled().total();
     let mut start = None;
     loop {

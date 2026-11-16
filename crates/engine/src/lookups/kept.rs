@@ -76,6 +76,14 @@ impl KeptAnswer {
         }
     }
 
+    const fn of(is_verified: bool) -> Self {
+        if is_verified {
+            Self::Verified
+        } else {
+            Self::Unverified
+        }
+    }
+
     fn named(word: &str) -> Option<Self> {
         Self::VARIANTS
             .iter()
@@ -167,12 +175,7 @@ impl Kept {
         now: SystemTime,
     ) {
         let line = match hostname {
-            Settled::Found(ResolvedHostname::Verified(name)) => {
-                line(KeptAnswer::Verified.word(), name)
-            }
-            Settled::Found(ResolvedHostname::Unverified(name)) => {
-                line(KeptAnswer::Unverified.word(), name)
-            }
+            Settled::Found(found) => line(KeptAnswer::of(found.is_verified()).word(), found.name()),
             Settled::Nothing => KeptAnswer::Nothing.word().to_owned(),
         };
         if !lifetime.is_zero()

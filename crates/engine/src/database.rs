@@ -228,9 +228,7 @@ impl Database {
     }
 
     pub(crate) fn execute(&self, sql: &str) -> Result<(), DatabaseError> {
-        let text = CString::new(sql)
-            .ok()
-            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
+        let text = c_string(sql)?;
         let mut rest = text.as_ptr();
         while let Some(mut statement) = self.compile(&mut rest)? {
             statement.run(&[])?;
@@ -239,9 +237,7 @@ impl Database {
     }
 
     pub(crate) fn prepare(&self, sql: &str) -> Result<Statement<'_>, DatabaseError> {
-        let text = CString::new(sql)
-            .ok()
-            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
+        let text = c_string(sql)?;
         let mut rest = text.as_ptr();
         let statement = self
             .compile(&mut rest)?
@@ -301,6 +297,16 @@ impl Database {
 
     fn is_autocommit(&self) -> bool {
         (unsafe { sqlite3_get_autocommit(self.connection.as_ptr()) }) != 0
+    }
+
+    fn refusal(&self) -> Result<(), DatabaseError> {
+        if self.state.get() == TransactionState::Broken {
+            return Err(DatabaseError::refused(DatabaseRefusal::FailedRollback));
+        }
+        if self.has_lost_its_transaction() {
+            return Err(DatabaseError::refused(DatabaseRefusal::EndedTransaction));
+        }
+        Ok(())
     }
 
     fn has_lost_its_transaction(&self) -> bool {
@@ -373,12 +379,7 @@ impl Statement<'_> {
         bind: impl FnOnce(&mut Self) -> Result<(), DatabaseError>,
         mut each: impl FnMut(&Row<'_>) -> Result<(), DatabaseError>,
     ) -> Result<(), DatabaseError> {
-        if self.database.state.get() == TransactionState::Broken {
-            return Err(DatabaseError::refused(DatabaseRefusal::FailedRollback));
-        }
-        if self.database.has_lost_its_transaction() {
-            return Err(DatabaseError::refused(DatabaseRefusal::EndedTransaction));
-        }
+        self.database.refusal()?;
         let prepared = self.prepared.as_ptr();
         let outcome = bind(&mut *self).and_then(|()| {
             loop {
@@ -397,12 +398,17 @@ impl Statement<'_> {
         outcome
     }
 
-    fn bind(&self, values: &[Value<'_>]) -> Result<(), DatabaseError> {
-        let prepared = self.prepared.as_ptr();
-        let count = unsafe { sqlite3_bind_parameter_count(prepared) };
-        if c_int::try_from(values.len()).ok() != Some(count) {
+    fn check_count(&self, value_count: usize) -> Result<(), DatabaseError> {
+        let count = unsafe { sqlite3_bind_parameter_count(self.prepared.as_ptr()) };
+        if c_int::try_from(value_count).ok() != Some(count) {
             return Err(DatabaseError::refused(DatabaseRefusal::ValueCount));
         }
+        Ok(())
+    }
+
+    fn bind(&self, values: &[Value<'_>]) -> Result<(), DatabaseError> {
+        self.check_count(values.len())?;
+        let prepared = self.prepared.as_ptr();
         for (position, bound) in (1_i32..).zip(values) {
             if bind_value(prepared, position, *bound) != OK {
                 return Err(self.database.error());
@@ -412,16 +418,11 @@ impl Statement<'_> {
     }
 
     fn bind_named(&self, values: &[(&str, Value<'_>)]) -> Result<(), DatabaseError> {
+        self.check_count(values.len())?;
         let prepared = self.prepared.as_ptr();
-        let count = unsafe { sqlite3_bind_parameter_count(prepared) };
-        if c_int::try_from(values.len()).ok() != Some(count) {
-            return Err(DatabaseError::refused(DatabaseRefusal::ValueCount));
-        }
         let mut positions = Vec::with_capacity(values.len());
         for (name, bound) in values {
-            let parameter_name = CString::new(format!(":{name}"))
-                .ok()
-                .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
+            let parameter_name = c_string(format!(":{name}"))?;
             let position =
                 unsafe { sqlite3_bind_parameter_index(prepared, parameter_name.as_ptr()) };
             if position == 0_i32 {
@@ -498,6 +499,12 @@ impl Row<'_> {
             _ => Err(DatabaseError::refused(DatabaseRefusal::OtherType)),
         }
     }
+}
+
+fn c_string(text: impl Into<Vec<u8>>) -> Result<CString, DatabaseError> {
+    CString::new(text)
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NulInSql))
 }
 
 fn bind_value(prepared: *mut Prepared, position: c_int, bound: Value<'_>) -> c_int {

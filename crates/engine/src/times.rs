@@ -1,7 +1,5 @@
 use std::time::{Duration, SystemTime};
 
-use crate::storage::PeerHistory;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Times {
     pub rejoins: u64,
@@ -45,22 +43,6 @@ impl Times {
     }
 }
 
-impl Overview {
-    #[must_use]
-    pub fn of_history(history: &PeerHistory) -> Self {
-        Self {
-            last_session: history.latest_session(),
-            all_time: Some(Times {
-                rejoins: history.summary.rejoins(),
-                first_seen: history.summary.first_seen,
-                last_seen: history.summary.last_seen,
-                last_rejoin: history.last_rejoin(),
-                stayed: history.stayed(),
-            }),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
@@ -85,7 +67,7 @@ mod tests {
             joins: Vec::new(),
         };
         assert_eq!(
-            Overview::of_history(&history),
+            history.times(),
             Overview {
                 last_session: None,
                 all_time: Some(Times {

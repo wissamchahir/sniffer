@@ -243,16 +243,7 @@ fn watch_prints_a_line_for_each_peer_alert_that_is_on_and_none_while_every_alert
         )
     };
     assert_eq!(watched(parts(scratch.folders())), Vec::<String>::new());
-    let on = run(
-        &scratch,
-        &["alerts", "--new-peer", "on", "--listed-peer", "on"],
-    );
-    assert_eq!(on.code, 0, "{}", on.errors);
-    let listed = run(
-        &scratch,
-        &["list", "--peer", "203.0.113.7", "--add", "Avoid"],
-    );
-    assert_eq!(listed.code, 0, "{}", listed.errors);
+    turned_on(&scratch);
     assert_eq!(
         watched(parts(scratch.folders())),
         [
@@ -297,10 +288,18 @@ fn notified(
     parts: impl Fn() -> Parts + Send + 'static,
     answer: Result<(), Refusal>,
 ) -> (Vec<Notice>, String) {
+    notified_with(&["watch", "--for", "2"], parts, answer)
+}
+
+fn notified_with(
+    arguments: &[&str],
+    parts: impl Fn() -> Parts + Send + 'static,
+    answer: Result<(), Refusal>,
+) -> (Vec<Notice>, String) {
     let sent = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&sent);
     let outcome = run_notifying(
-        &["watch", "--for", "2"],
+        arguments,
         parts,
         "",
         recording::create,
@@ -360,6 +359,25 @@ fn watch_raises_one_notification_for_each_kind_of_alert_in_a_frame() {
     );
     assert!(!output.contains("Windows isn't showing"), "{output}");
     assert!(!output.contains("Windows wouldn't show"), "{output}");
+}
+
+#[test]
+fn watch_raises_the_same_notifications_when_it_prints_json() {
+    let scratch = Scratch::new();
+    turned_on(&scratch);
+    let (notices, output) = notified_with(
+        &["watch", "--for", "2", "--json"],
+        peers_watched(&scratch),
+        Ok(()),
+    );
+    assert_eq!(
+        notices
+            .iter()
+            .map(|notice| notice.title.as_str())
+            .collect::<Vec<_>>(),
+        ["2 new peers", "Listed peer joined"]
+    );
+    assert!(output.starts_with('{'), "{output}");
 }
 
 #[test]

@@ -25,7 +25,7 @@ use super::upkeep::{Memory, Stamp, file_name};
 use crate::StaticText;
 use crate::cache::{FileName, LISTS_SHELF, Shelf};
 use crate::folders::{FolderError, Folders};
-use crate::location::{AsNumber, Locations, Origin, Place, Zone, ZoneCities};
+use crate::location::{AsNumber, Locations, Origin, Zone, ZoneCities};
 use crate::lookups::Family;
 use crate::source::{Source, Sourced, built_at};
 use crate::special::{PublicAddress, Registry};
@@ -149,12 +149,16 @@ impl Shelved {
         self.upkeep().is_stale
     }
 
+    pub(super) fn stamp(&self) -> Option<&Stamp> {
+        self.memory().stamp()
+    }
+
     pub(super) fn existing(&self) -> Existing<'_> {
         Existing {
             validators: self.memory().validators(),
             records: self.records().unwrap_or(0),
             built: self.built(),
-            stamp: self.memory().stamp(),
+            stamp: self.stamp(),
         }
     }
 
@@ -193,6 +197,40 @@ impl Shelved {
             built,
             upkeep,
         };
+    }
+
+    pub(super) fn restale(&mut self, now: SystemTime) {
+        let every = self.entry().every;
+        let is_stale = every.is_stale(self.memory(), now);
+        self.upkeep_mut().is_stale = is_stale;
+    }
+
+    pub(super) fn record(
+        &mut self,
+        result: Result<Refreshed, Failure>,
+        special: &Registry,
+        now: SystemTime,
+    ) {
+        self.upkeep_mut().is_fetching = false;
+        match result {
+            Ok(Refreshed::Unchanged) => self.memory_mut().succeeded(now),
+            Ok(Refreshed::Changed {
+                index,
+                validators,
+                stamp,
+            }) => {
+                install_special(special, &index);
+                self.hold(Arc::new(index));
+                let memory = self.memory_mut();
+                memory.refreshed(validators, stamp, now);
+            }
+            Err(Failure::Stopped) => self.memory_mut().stopped(),
+            Err(failure) => {
+                let every = self.entry().every;
+                self.memory_mut().failed(&failure, every, now);
+            }
+        }
+        self.restale(now);
     }
 }
 
@@ -243,6 +281,12 @@ impl Lists {
 }
 
 impl Lists {
+    pub(super) fn memories(&self) -> impl Iterator<Item = (&'static CatalogueEntry, &Memory)> {
+        self.shelved
+            .iter()
+            .map(|shelved| (shelved.entry(), shelved.memory()))
+    }
+
     #[must_use]
     pub fn is_idle(&self) -> bool {
         self.is_idle
@@ -306,11 +350,13 @@ impl Lists {
         !self.shelved.is_empty()
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn trial(&self) -> Option<&Trial> {
         self.trial.as_ref()
     }
 
+    #[cfg(test)]
     #[must_use]
     pub fn problem(&self) -> Option<&ListsProblem> {
         self.problem.as_ref()
@@ -363,11 +409,10 @@ impl Lists {
                 .placed(ip_address)
                 .and_then(|(place, origin)| self.sourced(place, origin)),
             network: locations.locate(ip_address).network.and_then(|network| {
-                self.source_of(|kind| matches!(kind, ListKind::Networks))
-                    .map(|source| Sourced {
-                        value: network,
-                        source,
-                    })
+                self.source_of(ListKind::is_networks).map(|source| Sourced {
+                    value: network,
+                    source,
+                })
             }),
         }
     }
@@ -406,11 +451,6 @@ impl Lists {
             value: maker,
             source: list_source(shelved)?,
         })
-    }
-
-    #[must_use]
-    pub fn place(&self, address: impl Into<IpAddr>) -> Option<Place> {
-        self.locations().place(address)
     }
 
     #[must_use]
@@ -474,11 +514,11 @@ impl Lists {
             Check::Company(table) => self.company(network, table, row.ip_type).map(|typing| {
                 (
                     Classification::Known(typing),
-                    self.source_of(|kind| matches!(kind, ListKind::Networks)),
+                    self.source_of(ListKind::is_networks),
                 )
             }),
             Check::Mobile => {
-                let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
+                let heard_names = self.heard_names(address, lookups, heard);
                 (heard_names.mobile == Evidence::Yes && heard_names.fixed != Evidence::Yes).then(
                     || {
                         let typing = Typing {
@@ -495,17 +535,17 @@ impl Lists {
                 )
             }
             Check::RegisteredHosting => {
-                let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
+                let heard_names = self.heard_names(address, lookups, heard);
                 self.registered_hosting(network)
                     .map(|(typing, source)| (heard_names.decided(typing), source))
             }
             Check::RegisteredEducation => {
-                let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
+                let heard_names = self.heard_names(address, lookups, heard);
                 self.registered_education(network)
                     .map(|(typing, source)| (heard_names.decided(typing), source))
             }
             Check::RegisteredIsp => {
-                let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
+                let heard_names = self.heard_names(address, lookups, heard);
                 self.registered_isp(network)
                     .map(|(typing, source)| (heard_names.decided(typing), source))
             }
@@ -518,12 +558,21 @@ impl Lists {
         lookups: &dyn LookupAnswers,
         heard: &mut Option<Names>,
     ) -> Classification<'static> {
-        let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
+        let heard_names = self.heard_names(address, lookups, heard);
         heard_names.decided(Typing {
             ip_type: IpType::Unknown,
             matched: Matched::Nothing,
             is_stale: self.is_network_list_stale(),
         })
+    }
+
+    fn heard_names(
+        &self,
+        address: IpAddr,
+        lookups: &dyn LookupAnswers,
+        heard: &mut Option<Names>,
+    ) -> Names {
+        *heard.get_or_insert_with(|| self.names(address, lookups))
     }
 
     fn names(&self, address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
@@ -713,7 +762,7 @@ impl Lists {
     }
 
     fn is_network_list_stale(&self) -> bool {
-        self.held(|kind| matches!(kind, ListKind::Networks))
+        self.held(ListKind::is_networks)
             .is_some_and(Shelved::is_stale)
     }
 
@@ -817,36 +866,6 @@ pub(super) fn retiring(
         return None;
     }
     file_name(entry, Some(present_held))
-}
-
-pub(super) fn record(
-    shelved: &mut Shelved,
-    result: Result<Refreshed, Failure>,
-    special: &Registry,
-    now: SystemTime,
-) {
-    shelved.upkeep_mut().is_fetching = false;
-    match result {
-        Ok(Refreshed::Unchanged) => shelved.memory_mut().succeeded(now),
-        Ok(Refreshed::Changed {
-            index,
-            validators,
-            stamp,
-        }) => {
-            install_special(special, &index);
-            shelved.hold(Arc::new(index));
-            let memory = shelved.memory_mut();
-            memory.refreshed(validators, stamp, now);
-        }
-        Err(Failure::Stopped) => shelved.memory_mut().stopped(),
-        Err(failure) => {
-            let every = shelved.entry().every;
-            shelved.memory_mut().failed(&failure, every, now);
-        }
-    }
-    let every = shelved.entry().every;
-    let is_stale = every.is_stale(shelved.memory(), now);
-    shelved.upkeep_mut().is_stale = is_stale;
 }
 
 pub(super) fn problem(problems: &[ListsProblem]) -> Option<ListsProblem> {

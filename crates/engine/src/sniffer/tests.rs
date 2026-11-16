@@ -74,8 +74,8 @@ fn datagram(remote: Ipv4Addr) -> Datagram {
     Datagram::sample(remote.into())
 }
 
-fn has_found_hostname(sniffer: &Sniffer, hostname: &str) -> bool {
-    let found = ResolvedHostname::Verified(hostname.to_owned());
+fn has_found_hostname(sniffer: &Sniffer) -> bool {
+    let found = ResolvedHostname::Verified("dns.google".to_owned());
     until(&sniffer.changes, || {
         sniffer.lookups.read(|lookups| {
             lookups
@@ -1094,7 +1094,7 @@ fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
             .lookups
             .has_sent(LookupCommand::LookUp(GOOGLE.into(), reply))
     );
-    assert!(has_found_hostname(&sniffer, "dns.google"));
+    assert!(has_found_hostname(&sniffer));
     assert!(until(&sniffer.changes, || sniffer
         .lists
         .read(Lists::is_idle)));
@@ -1149,7 +1149,7 @@ fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
             .lookups
             .has_sent(LookupCommand::LookUp(GOOGLE.into(), refused_reply))
     );
-    assert!(has_found_hostname(&again, "dns.google"));
+    assert!(has_found_hostname(&again));
     assert_eq!(lookups.asked().len(), asked);
     assert_eq!(again.stop(), Ok(()));
 }

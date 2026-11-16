@@ -18,7 +18,7 @@ impl ConnectivityWatch {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
-    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 
     use sniffer_bindings::{
         NetworkConnectivityLevelHintConstrainedInternetAccess, NetworkConnectivityLevelHintHidden,
@@ -29,6 +29,14 @@ mod tests {
     use super::{ConnectivityWatch, Reach};
     use crate::notification::ConnectivityChanges;
     use crate::test_support::PATIENCE;
+
+    fn end_of(receiver: &Receiver<Reach>) -> RecvTimeoutError {
+        loop {
+            if let Some(error) = receiver.recv_timeout(PATIENCE).err() {
+                return error;
+            }
+        }
+    }
 
     #[test]
     fn reads_each_level_as_windows_defines_it() {
@@ -90,12 +98,7 @@ mod tests {
             .recv_timeout(PATIENCE)
             .expect("the watch reports a reach");
         drop(watch);
-        let end = loop {
-            if let Some(error) = receiver.recv_timeout(PATIENCE).err() {
-                break error;
-            }
-        };
-        assert_eq!(end, RecvTimeoutError::Disconnected);
+        assert_eq!(end_of(&receiver), RecvTimeoutError::Disconnected);
     }
 
     #[test]
@@ -134,11 +137,6 @@ mod tests {
         .expect("Windows accepts the connectivity watch");
         assert_eq!(receiver.recv_timeout(PATIENCE), Ok(Reach::Internet));
         drop(watch);
-        let end = loop {
-            if let Some(error) = receiver.recv_timeout(PATIENCE).err() {
-                break error;
-            }
-        };
-        assert_eq!(end, RecvTimeoutError::Disconnected);
+        assert_eq!(end_of(&receiver), RecvTimeoutError::Disconnected);
     }
 }

@@ -2,6 +2,7 @@
 mod tests;
 
 use std::ffi::c_void;
+use std::fmt::Display;
 use std::io::{self, Read};
 use std::ptr;
 use std::time::{Duration, SystemTime};
@@ -44,13 +45,13 @@ impl WinHttpHandle {
         let (buffer, length) = match bytes {
             Some(value_bytes) => (
                 value_bytes.as_ptr().cast_mut().cast(),
-                u32::try_from(value_bytes.len()).map_err(|error| error.to_string())?,
+                u32::try_from(value_bytes.len()).map_err(described)?,
             ),
             None => (ptr::null_mut(), 0),
         };
         unsafe { WinHttpSetOption(Some(self.0), option.cast_unsigned(), buffer, length) }
             .ok()
-            .map_err(|error| error.to_string())
+            .map_err(described)
     }
 }
 
@@ -101,7 +102,7 @@ impl HttpSession {
             )
         }
         .ok()
-        .map_err(|error| error.to_string())?;
+        .map_err(described)?;
         self.0.set_option(
             WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,
             Some(&milliseconds.cast_unsigned().to_ne_bytes()),
@@ -181,10 +182,10 @@ impl ExchangeRequest {
         let request_headers = (!encoded_headers.is_empty()).then_some(encoded_headers.as_slice());
         unsafe { WinHttpSendRequest(self.0.0, request_headers, None, 0, 0, 0) }
             .ok()
-            .map_err(|error| error.to_string())?;
+            .map_err(described)?;
         unsafe { WinHttpReceiveResponse(self.0.0, ptr::null()) }
             .ok()
-            .map_err(|error| error.to_string())
+            .map_err(described)
     }
 
     fn status(&self) -> Option<u16> {
@@ -208,31 +209,12 @@ impl ExchangeRequest {
             }
             .ok()
         })
-        .map_err(|error| error.to_string())
+        .map_err(described)
     }
 
     fn headers(&self) -> Headers {
-        match self.raw_headers() {
-            Ok(raw) => Headers::parse(&raw),
-            Err(_) => Headers::default(),
-        }
-    }
-
-    fn raw_headers(&self) -> Result<String, String> {
-        text(|buffer, length| {
-            unsafe {
-                WinHttpQueryHeaders(
-                    self.0.0,
-                    WINHTTP_QUERY_RAW_HEADERS_CRLF.cast_unsigned(),
-                    PCWSTR::null(),
-                    buffer,
-                    length,
-                    None,
-                )
-            }
-            .ok()
-        })
-        .map_err(|error| error.to_string())
+        self.header(WINHTTP_QUERY_RAW_HEADERS_CRLF.cast_unsigned())
+            .map_or_else(Headers::default, |raw| Headers::parse(&raw))
     }
 
     fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
@@ -343,6 +325,10 @@ fn text(
     Ok(String::from_utf16_lossy(
         buffer.split(|unit| *unit == 0).next().unwrap_or_default(),
     ))
+}
+
+fn described(error: impl Display) -> String {
+    error.to_string()
 }
 
 fn wide(text: &str) -> Vec<u16> {

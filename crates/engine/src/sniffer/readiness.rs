@@ -118,6 +118,13 @@ where
     service.read(seen).saturating_add(service.left_behind()) >= sent
 }
 
+pub(super) fn check_of<S>(service: &Handle<S>, is_met: impl FnOnce(&S::State) -> bool) -> Check
+where
+    S: Service,
+{
+    ended(service).unwrap_or_else(|| met(service.read(is_met)))
+}
+
 pub(super) fn met(is_met: bool) -> Check {
     if is_met { Check::Met } else { Check::Waiting }
 }
@@ -305,7 +312,7 @@ mod tests {
         assert_eq!(
             sniffer.ready(
                 &[Need::Settled(None)],
-                Some(sniffer.changes.clock().now().instant),
+                Some(sniffer.changes.now().instant),
                 &is_never_interrupted
             ),
             Readiness::Late(Need::Settled(None)),

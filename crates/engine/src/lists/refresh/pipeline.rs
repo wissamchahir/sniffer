@@ -1,16 +1,14 @@
 #[cfg(test)]
 mod tests;
+mod unpacking;
 
-use std::io::{self, Write};
-use std::mem;
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use flate2::write::GzDecoder;
-
 use super::super::SHA_256_BYTES;
 use super::super::catalogue::{
-    Bytes, CatalogueEntry, CatalogueLink, Expected, Freshness, GROWTH, Provider, Remote,
+    Bytes, CatalogueEntry, CatalogueLink, Expected, Freshness, Provider, Remote,
 };
 use super::super::failure::Failure;
 use super::super::formats;
@@ -24,10 +22,11 @@ use crate::http::{
     Validators,
 };
 use crate::message::Message;
+use unpacking::Unpacking;
+#[cfg(feature = "fuzzing")]
+pub(crate) use unpacking::unpack;
 
 const BUDGET: Duration = Duration::from_hours(1);
-
-const GZIP_MAGIC: [u8; 2] = [0x1F, 0x8B];
 
 pub(crate) struct Order<'order> {
     pub(crate) entry: &'order CatalogueEntry,
@@ -53,6 +52,13 @@ pub(crate) enum Refreshed {
         validators: Validators,
         stamp: Option<Stamp>,
     },
+}
+
+struct Archive<'archive> {
+    prefix: &'archive str,
+    suffix: &'archive str,
+    packed: Expected,
+    unpacked: Bytes,
 }
 
 struct Install<'install> {
@@ -96,7 +102,12 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
                 suffix,
                 packed,
                 unpacked,
-            } => self.monthly((prefix, suffix), packed, unpacked),
+            } => self.monthly(&Archive {
+                prefix,
+                suffix,
+                packed,
+                unpacked,
+            }),
         }
     }
 
@@ -158,15 +169,15 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         };
         let stamp = Stamp::day(self.order.now);
         let name = dated(self.order.entry, &stamp)?;
-        let mut staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
+        let mut staged = self.shelf.stage(&name).map_err(unsaved)?;
         self.fetch(
             &address(file.address)?,
             file.expected,
             &Validators::default(),
             &mut staged,
         )?;
-        let mut written = staged.written().map_err(|error| unsaved(&error))?;
-        let download = written.read().map_err(|error| unsaved(&error))?;
+        let mut written = staged.written().map_err(unsaved)?;
+        let download = written.read().map_err(unsaved)?;
         self.install(Install {
             name: &name,
             staged: written,
@@ -193,21 +204,19 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         }
     }
 
-    fn month(
-        &mut self,
-        prefix: &str,
-        suffix: &str,
-        packed: Expected,
-        unpacked: Bytes,
-        month: Month,
-    ) -> Result<Option<Refreshed>, Failure> {
+    fn month(&mut self, archive: &Archive<'_>, month: Month) -> Result<Option<Refreshed>, Failure> {
         let stamp = Stamp::Month(month);
         let name = dated(self.order.entry, &stamp)?;
-        let mut staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
-        let mut unpacking = Unpacking::new(&mut staged, unpacked.value().saturating_mul(GROWTH));
+        let mut staged = self.shelf.stage(&name).map_err(unsaved)?;
+        let mut unpacking = Unpacking::new(&mut staged, archive.unpacked.ceiling());
         let fetched = self.fetch(
-            &address(&format!("{prefix}{}{suffix}", month.name()))?,
-            packed,
+            &address(&format!(
+                "{}{}{}",
+                archive.prefix,
+                month.name(),
+                archive.suffix
+            ))?,
+            archive.packed,
             &Validators::default(),
             &mut unpacking,
         );
@@ -221,8 +230,8 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         unpacking
             .finish()
             .map_err(|error| Failure::Unpacked(Message::new(error.to_string())))?;
-        let mut written = staged.written().map_err(|error| unsaved(&error))?;
-        let bytes = written.read().map_err(|error| unsaved(&error))?;
+        let mut written = staged.written().map_err(unsaved)?;
+        let bytes = written.read().map_err(unsaved)?;
         let index = self.keep(&name, written, bytes)?;
         Ok(Some(Refreshed::Changed {
             index,
@@ -231,15 +240,10 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         }))
     }
 
-    fn monthly(
-        &mut self,
-        (prefix, suffix): (&str, &str),
-        packed: Expected,
-        unpacked: Bytes,
-    ) -> Result<Refreshed, Failure> {
+    fn monthly(&mut self, archive: &Archive<'_>) -> Result<Refreshed, Failure> {
         let this = Month::of(self.order.now);
         for month in self.months() {
-            if let Some(refreshed) = self.month(prefix, suffix, packed, unpacked, month)? {
+            if let Some(refreshed) = self.month(archive, month)? {
                 return Ok(refreshed);
             }
         }
@@ -253,12 +257,12 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         name: &FileName,
     ) -> Result<Refreshed, Failure> {
         let held = self.order.held;
-        let mut staged = self.shelf.stage(name).map_err(|error| unsaved(&error))?;
+        let mut staged = self.shelf.stage(name).map_err(unsaved)?;
         let Some(validators) = self.fetch(address, expected, held.validators, &mut staged)? else {
             return Ok(Refreshed::Unchanged);
         };
-        let mut written = staged.written().map_err(|error| unsaved(&error))?;
-        let bytes = written.read().map_err(|error| unsaved(&error))?;
+        let mut written = staged.written().map_err(unsaved)?;
+        let bytes = written.read().map_err(unsaved)?;
         let index = self.keep(name, written, bytes)?;
         Ok(Refreshed::Changed {
             index,
@@ -296,121 +300,20 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
                     &formats::kept_categories(categories),
                     Durability::Synced,
                 )
-                .map_err(|error| unsaved(&error))?;
+                .map_err(unsaved)?;
         } else {
-            written.commit().map_err(|error| unsaved(&error))?;
+            written.commit().map_err(unsaved)?;
         }
         Ok(())
     }
 
     fn keep(&self, name: &FileName, written: Written, bytes: Vec<u8>) -> Result<Index, Failure> {
-        let index = self
-            .order
-            .entry
-            .kind
-            .parse(bytes)
-            .and_then(Index::walked)
-            .map_err(Failure::Unparsed)?;
-        admit(&index, &self.order.held)?;
+        let index = admitted(self.order.entry, bytes, &self.order.held)?;
         if self.order.stop.load(Ordering::Acquire) {
             return Err(Failure::Stopped);
         }
         self.commit(name, written, &index)?;
         Ok(index.settled(&self.shelf.path(name)))
-    }
-}
-
-struct Capped<W: Write> {
-    inner: W,
-    left: u64,
-}
-
-#[cfg(test)]
-impl<W: Write> Capped<W> {
-    fn recording(inner: W, left: u64) -> Self {
-        Self { inner, left }
-    }
-
-    fn into_inner(self) -> W {
-        self.inner
-    }
-}
-
-impl<W: Write> Write for Capped<W> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        if length > self.left {
-            return Err(io::Error::from(io::ErrorKind::FileTooLarge));
-        }
-        let written = self.inner.write(bytes)?;
-        self.left = self
-            .left
-            .saturating_sub(u64::try_from(written).unwrap_or(u64::MAX));
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-enum Form {
-    Deciding(Vec<u8>),
-    Plain,
-    Gzip,
-}
-
-struct Unpacking<'file, W: Write> {
-    decoder: GzDecoder<Capped<&'file mut W>>,
-    form: Form,
-}
-
-impl<'file, W: Write> Unpacking<'file, W> {
-    fn new(inner: &'file mut W, left: u64) -> Self {
-        Self {
-            decoder: GzDecoder::new(Capped { inner, left }),
-            form: Form::Deciding(Vec::with_capacity(GZIP_MAGIC.len())),
-        }
-    }
-
-    fn finish(self) -> io::Result<()> {
-        let mut decoder = self.decoder;
-        match self.form {
-            Form::Deciding(head) => decoder.get_mut().write_all(&head),
-            Form::Plain => decoder.get_mut().flush(),
-            Form::Gzip => decoder.finish().map(drop),
-        }
-    }
-}
-
-impl<W: Write> Write for Unpacking<'_, W> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let head = match &mut self.form {
-            Form::Plain => return self.decoder.get_mut().write(bytes),
-            Form::Gzip => return self.decoder.write(bytes),
-            Form::Deciding(head) => head,
-        };
-        let take = GZIP_MAGIC.len().saturating_sub(head.len()).min(bytes.len());
-        head.extend(bytes.iter().take(take));
-        if head.len() < GZIP_MAGIC.len() {
-            return Ok(take);
-        }
-        let taken_head = mem::take(head);
-        if taken_head == GZIP_MAGIC {
-            self.form = Form::Gzip;
-            self.decoder.write_all(&taken_head)?;
-        } else {
-            self.form = Form::Plain;
-            self.decoder.get_mut().write_all(&taken_head)?;
-        }
-        Ok(take)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        match self.form {
-            Form::Gzip => self.decoder.flush(),
-            Form::Deciding(_) | Form::Plain => self.decoder.get_mut().flush(),
-        }
     }
 }
 
@@ -456,6 +359,20 @@ fn request<'request>(
     }
 }
 
+fn admitted(
+    entry: &CatalogueEntry,
+    download: Vec<u8>,
+    held: &Existing<'_>,
+) -> Result<Index, Failure> {
+    let index = entry
+        .kind
+        .parse(download)
+        .and_then(Index::walked)
+        .map_err(Failure::Unparsed)?;
+    admit(&index, held)?;
+    Ok(index)
+}
+
 pub(crate) fn trial(
     entry: &CatalogueEntry,
     address: &HttpsAddress,
@@ -477,27 +394,6 @@ pub(crate) fn trial(
         &mut download,
     )
     .map_err(Failure::Fetch)?;
-    let index = entry
-        .kind
-        .parse(download)
-        .and_then(Index::walked)
-        .map_err(Failure::Unparsed)?;
-    admit(&index, held)?;
+    let index = admitted(entry, download, held)?;
     Ok(index.records())
-}
-
-#[cfg(feature = "fuzzing")]
-pub(crate) fn unpack(download: &[u8], ceiling: Bytes) -> Option<Vec<u8>> {
-    if !download.starts_with(&GZIP_MAGIC) {
-        return None;
-    }
-    let mut unpacked = Vec::new();
-    let mut unpacking = Unpacking::new(&mut unpacked, ceiling.value());
-    let unpacked_whole = unpacking
-        .write_all(download)
-        .and_then(|()| unpacking.finish());
-    match unpacked_whole {
-        Ok(()) => Some(unpacked),
-        Err(_) => Some(Vec::new()),
-    }
 }

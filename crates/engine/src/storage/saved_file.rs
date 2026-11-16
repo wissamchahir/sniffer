@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{self, Path, PathBuf};
@@ -103,8 +104,8 @@ fn write_through(path: &Path, policy: Policy, disk: &impl Steps, bytes: &[u8]) -
     let absolute_path = &path::absolute(path)?;
     let part = Part {
         path: folder_of(absolute_path).join(format!(
-            "{}.part.{}-{}",
-            name.to_string_lossy(),
+            "{}{}-{}",
+            part_prefix(name),
             process::id(),
             PARTS.fetch_add(1, Ordering::Relaxed)
         )),
@@ -125,9 +126,13 @@ fn write_through(path: &Path, policy: Policy, disk: &impl Steps, bytes: &[u8]) -
     published
 }
 
+fn part_prefix(name: &OsStr) -> String {
+    format!("{}.part.", name.to_string_lossy())
+}
+
 fn sweep_parts(path: &Path) {
     let name = path.file_name().unwrap_or(path.as_os_str());
-    let prefix = format!("{}.part.", name.to_string_lossy());
+    let prefix = part_prefix(name);
     for entry in fs::read_dir(folder_of(path))
         .into_iter()
         .flatten()

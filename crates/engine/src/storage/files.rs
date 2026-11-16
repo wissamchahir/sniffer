@@ -11,10 +11,13 @@ use crate::message::Message;
 use crate::storage::{history, notebook};
 
 const TABLE_NAMES: &str = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+const CORRUPT: &str = ".corrupt";
+const EXCLUSIVE_LOCKING: &str = "PRAGMA locking_mode = EXCLUSIVE;";
+const USER_VERSION: &str = "PRAGMA user_version";
 const NOTEBOOK_APPLICATION: i64 = 0x534E_464E;
 const HISTORY_APPLICATION: i64 = 0x534E_4648;
 
-const NOTEBOOK: Filing<'static> = Filing {
+const NOTEBOOK: Filing = Filing {
     name: "Sniffer.sqlite",
     application: NOTEBOOK_APPLICATION,
     settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
@@ -23,7 +26,7 @@ const NOTEBOOK: Filing<'static> = Filing {
     repair: None,
 };
 
-const HISTORY: Filing<'static> = Filing {
+const HISTORY: Filing = Filing {
     name: "History.sqlite",
     application: HISTORY_APPLICATION,
     settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
@@ -73,6 +76,12 @@ impl From<io::Error> for FileFailure {
     }
 }
 
+impl From<io::Error> for Unopened {
+    fn from(error: io::Error) -> Self {
+        Self::File(error.into())
+    }
+}
+
 impl From<DatabaseError> for Unopened {
     fn from(error: DatabaseError) -> Self {
         Self::Database(error)
@@ -100,17 +109,17 @@ impl Sidecar {
 
 type Repair = fn(&Database) -> Result<(), DatabaseError>;
 
-struct Filing<'text> {
-    name: &'text str,
+struct Filing {
+    name: &'static str,
     application: i64,
-    settings: &'text str,
-    tables: &'text [&'text str],
-    layouts: &'text [&'text str],
+    settings: &'static str,
+    tables: &'static [&'static str],
+    layouts: &'static [&'static str],
     repair: Option<Repair>,
 }
 
 impl File {
-    fn filing<'filing>(self) -> &'filing Filing<'static> {
+    fn filing(self) -> &'static Filing {
         match self {
             Self::Notebook => &NOTEBOOK,
             Self::History => &HISTORY,
@@ -125,26 +134,26 @@ impl File {
         self.filing().application
     }
 
-    fn settings<'settings>(self) -> &'settings str {
+    fn settings(self) -> &'static str {
         self.filing().settings
     }
 
-    fn layouts<'layouts>(self) -> &'layouts [&'layouts str] {
+    fn layouts(self) -> &'static [&'static str] {
         self.filing().layouts
     }
 
-    fn tables<'tables>(self) -> &'tables [&'tables str] {
+    fn tables(self) -> &'static [&'static str] {
         self.filing().tables
     }
 
     pub(crate) fn open(self, folder: &Path) -> Result<Database, Unopened> {
-        fs::create_dir_all(folder).map_err(|error| Unopened::File(error.into()))?;
+        fs::create_dir_all(folder)?;
         if !folder.join(self.name()).exists() {
             self.set_sidecars_aside(folder)?;
         }
         let database = Database::open(&folder.join(self.name()))?;
-        database.execute("PRAGMA locking_mode = EXCLUSIVE;")?;
-        let found = read_integer(&database, "PRAGMA user_version")?;
+        database.execute(EXCLUSIVE_LOCKING)?;
+        let found = read_integer(&database, USER_VERSION)?;
         let layouts = self.layouts();
         let known = i64::try_from(layouts.len()).unwrap_or(i64::MAX);
         if found > known {
@@ -199,8 +208,7 @@ impl File {
     pub(crate) fn set_aside(self, folder: &Path) -> Result<String, Unopened> {
         let name = self.name();
         let kept = self.first_free_corrupt_name(folder);
-        fs::rename(folder.join(name), folder.join(&kept))
-            .map_err(|error| Unopened::File(error.into()))?;
+        fs::rename(folder.join(name), folder.join(&kept))?;
         self.move_sidecars(folder, &kept)?;
         Ok(kept)
     }
@@ -218,8 +226,7 @@ impl File {
             let suffix = sidecar.suffix();
             let source = folder.join(format!("{name}{suffix}"));
             if source.exists() {
-                fs::rename(&source, folder.join(format!("{kept}{suffix}")))
-                    .map_err(|error| Unopened::File(error.into()))?;
+                fs::rename(&source, folder.join(format!("{kept}{suffix}")))?;
             }
         }
         Ok(())
@@ -228,17 +235,17 @@ impl File {
     fn first_free_corrupt_name(self, folder: &Path) -> String {
         let name = self.name();
         let mut number = 1_i32;
-        let mut kept = format!("{name}.corrupt");
+        let mut kept = format!("{name}{CORRUPT}");
         while folder.join(&kept).is_file() || Self::has_corrupt_sidecar(folder, &kept) {
             number = number.saturating_add(1_i32);
-            kept = format!("{name}.corrupt{number}");
+            kept = format!("{name}{CORRUPT}{number}");
         }
         kept
     }
 
     fn newest_corrupt_name_without_sidecars(self, folder: &Path) -> Option<String> {
         let name = self.name();
-        let prefix = format!("{name}.corrupt");
+        let prefix = format!("{name}{CORRUPT}");
         let mut newest: Option<(u64, String)> = None;
         for entry in fs::read_dir(folder).ok()?.flatten() {
             let file_name = entry.file_name();
@@ -272,7 +279,7 @@ impl File {
     }
 
     pub(crate) fn move_from(self, folder: &Path, into: &Path) -> Result<(), Unopened> {
-        fs::create_dir_all(into).map_err(|error| Unopened::File(error.into()))?;
+        fs::create_dir_all(into)?;
         let source = folder.join(self.name());
         let target = into.join(self.name());
         let is_arrived = target.exists();
@@ -313,14 +320,14 @@ impl File {
             return Ok(());
         }
         if target.exists() {
-            fs::remove_file(&target).map_err(|error| Unopened::File(error.into()))?;
+            fs::remove_file(&target)?;
         }
         if fs::rename(&source, &target).is_ok() {
             return Ok(());
         }
         let part = into.join(format!("{}{suffix}.part", self.name()));
-        fs::copy(&source, &part).map_err(|error| Unopened::File(error.into()))?;
-        fs::rename(&part, &target).map_err(|error| Unopened::File(error.into()))?;
+        fs::copy(&source, &part)?;
+        fs::rename(&part, &target)?;
         drop(fs::remove_file(&source));
         Ok(())
     }
@@ -328,8 +335,8 @@ impl File {
 
 fn refuse_a_held_notebook(source: &Path) -> Result<(), Unopened> {
     let read = Database::open_read_only(source).and_then(|database| {
-        let () = database.execute("PRAGMA locking_mode = EXCLUSIVE;")?;
-        read_integer(&database, "PRAGMA user_version")
+        let () = database.execute(EXCLUSIVE_LOCKING)?;
+        read_integer(&database, USER_VERSION)
     });
     match read {
         Err(error) if error.is_busy() => Err(error.into()),

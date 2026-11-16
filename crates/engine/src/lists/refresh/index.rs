@@ -1,3 +1,4 @@
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -10,7 +11,7 @@ use super::super::tables::NetworkTables;
 use super::super::upkeep::{Stamp, file_name};
 use super::failures::unreadable;
 use crate::cache::Shelf;
-use crate::location::{AsNumber, Cities, Locations, MaxMindDatabase, MaxMindLayout};
+use crate::location::{AsNumber, Cities, GeoIpError, Locations, MaxMindDatabase, MaxMindLayout};
 use crate::message::Message;
 use crate::special::SpecialBlocks;
 
@@ -25,6 +26,40 @@ pub(crate) enum Index {
     Database(Arc<MaxMindDatabase>),
     Cities(Arc<Cities>),
     Tables(NetworkTables),
+}
+
+trait Geo {
+    fn has_no_record(&self) -> bool;
+    fn walk_records(&self) -> Result<usize, GeoIpError>;
+    fn build_time(&self) -> Option<SystemTime>;
+}
+
+impl Geo for MaxMindDatabase {
+    fn has_no_record(&self) -> bool {
+        self.is_empty()
+    }
+
+    fn walk_records(&self) -> Result<usize, GeoIpError> {
+        self.walked()
+    }
+
+    fn build_time(&self) -> Option<SystemTime> {
+        self.built()
+    }
+}
+
+impl Geo for Cities {
+    fn has_no_record(&self) -> bool {
+        self.is_empty()
+    }
+
+    fn walk_records(&self) -> Result<usize, GeoIpError> {
+        self.walked()
+    }
+
+    fn build_time(&self) -> Option<SystemTime> {
+        self.built()
+    }
 }
 
 impl Index {
@@ -42,35 +77,29 @@ impl Index {
         }
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    fn geo(&self) -> Option<&dyn Geo> {
         match self {
-            Self::Database(database) => database.is_empty(),
-            Self::Cities(cities) => cities.is_empty(),
+            Self::Database(database) => Some(database.as_ref()),
+            Self::Cities(cities) => Some(cities.as_ref()),
             Self::Blocks(_)
             | Self::Categories(_)
             | Self::Networks(_)
             | Self::Shares(_)
             | Self::Makers(_)
             | Self::Special(_)
-            | Self::Tables(_) => self.records() == 0,
+            | Self::Tables(_) => None,
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.geo()
+            .map_or_else(|| self.records() == 0, Geo::has_no_record)
+    }
+
     pub(crate) fn walked(self) -> Result<Self, ParseError> {
-        let walked = match &self {
-            Self::Database(database) => database.walked(),
-            Self::Cities(cities) => cities.walked(),
-            Self::Blocks(_)
-            | Self::Categories(_)
-            | Self::Networks(_)
-            | Self::Shares(_)
-            | Self::Makers(_)
-            | Self::Special(_)
-            | Self::Tables(_) => return Ok(self),
-        };
-        match walked {
-            Ok(_) => Ok(self),
-            Err(error) => Err(ParseError::GeoIp(error)),
+        match self.geo().map(Geo::walk_records) {
+            Some(Err(error)) => Err(ParseError::GeoIp(error)),
+            Some(Ok(_)) | None => Ok(self),
         }
     }
 
@@ -89,17 +118,7 @@ impl Index {
     }
 
     pub(crate) fn built(&self) -> Option<SystemTime> {
-        match self {
-            Self::Database(database) => database.built(),
-            Self::Cities(cities) => cities.built(),
-            Self::Blocks(_)
-            | Self::Categories(_)
-            | Self::Networks(_)
-            | Self::Shares(_)
-            | Self::Makers(_)
-            | Self::Special(_)
-            | Self::Tables(_) => None,
-        }
+        self.geo().and_then(Geo::build_time)
     }
 
     pub(crate) fn blocks(&self) -> Option<&Blocks> {
@@ -185,6 +204,10 @@ impl Index {
 }
 
 impl ListKind {
+    pub(crate) fn is_networks(&self) -> bool {
+        matches!(self, Self::Networks)
+    }
+
     pub(crate) fn parse(&self, download: Vec<u8>) -> Result<Index, ParseError> {
         match self {
             Self::Addresses { format, .. } => {
@@ -220,21 +243,17 @@ pub(crate) fn load(
     let Some(name) = file_name(entry, stamp) else {
         return Ok(None);
     };
+    let unread =
+        |error: io::Error| unreadable(entry, SavedFailure::File(Message::new(error.to_string())));
     let index = if matches!(entry.kind, ListKind::Cities) {
-        let Some(path) = shelf.found(&name, entry.ceiling()).map_err(|error| {
-            unreadable(entry, SavedFailure::File(Message::new(error.to_string())))
-        })?
-        else {
+        let Some(path) = shelf.found(&name, entry.ceiling()).map_err(unread)? else {
             return Ok(None);
         };
         Cities::mapped(&path)
             .map(|cities| Index::Cities(Arc::new(cities)))
             .map_err(|error| unreadable(entry, SavedFailure::Unparsed(ParseError::GeoIp(error))))?
     } else {
-        let Some(download) = shelf.read(&name, entry.ceiling()).map_err(|error| {
-            unreadable(entry, SavedFailure::File(Message::new(error.to_string())))
-        })?
-        else {
+        let Some(download) = shelf.read(&name, entry.ceiling()).map_err(unread)? else {
             return Ok(None);
         };
         entry

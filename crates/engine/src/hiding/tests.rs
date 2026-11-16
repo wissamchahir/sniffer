@@ -24,8 +24,8 @@ fn known_peer(address: [u8; 4], network: Option<AsNumber>, ip_type: IpType) -> O
     classified_peer(address, network, ip_type, true)
 }
 
-fn provisional_peer(address: [u8; 4], network: Option<AsNumber>, ip_type: IpType) -> Observed {
-    classified_peer(address, network, ip_type, false)
+fn provisional_peer(address: [u8; 4]) -> Observed {
+    classified_peer(address, None, IpType::Hosting, false)
 }
 
 fn classified_peer(
@@ -187,7 +187,7 @@ fn hides_each_peer_by_the_first_rule_that_matches_and_names_it() {
         known_peer([3, 5, 140, 1], Some(AsNumber(16_509)), IpType::Isp),
         organized,
         known_peer([8, 8, 8, 8], None, IpType::Hosting),
-        provisional_peer([8, 8, 4, 4], None, IpType::Hosting),
+        provisional_peer([8, 8, 4, 4]),
         known_peer([2, 58, 100, 1], Some(AsNumber(3_320)), IpType::Isp),
     ];
     assert_eq!(

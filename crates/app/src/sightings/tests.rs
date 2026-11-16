@@ -165,9 +165,10 @@ fn shows_a_peers_rate_factor_in_the_watch_table_and_not_in_the_types_table() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     assert!(watch.contains("Rate factor"), "{watch}");
     assert!(
@@ -176,14 +177,7 @@ fn shows_a_peers_rate_factor_in_the_watch_table_and_not_in_the_types_table() {
         ),
         "{watch}"
     );
-    let types = render(
-        &capture(),
-        &sightings,
-        now(),
-        SightingsLayout::Types,
-        None,
-        None,
-    );
+    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
     assert!(!types.contains("Rate factor"), "{types}");
     assert!(!types.contains("4.0x"), "{types}");
 }
@@ -281,9 +275,10 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     let header = text
         .lines()
@@ -296,14 +291,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
                 && line.ends_with("1 minute 30 seconds")),
         "{text}"
     );
-    let types = render(
-        &capture(),
-        &sightings,
-        now(),
-        SightingsLayout::Types,
-        None,
-        None,
-    );
+    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
     assert!(!types.contains("Stayed"), "{types}");
 }
 
@@ -324,8 +312,11 @@ fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
         rows: peer_rows,
         ..Sightings::default()
     };
-    let shown = |layout| render(&capture(), &sightings, now(), layout, None, None);
-    let watch = shown(SightingsLayout::Watch);
+    let shown = |layout| render(&capture(), &sightings, now(), layout);
+    let watch = shown(SightingsLayout::Watch {
+        line: None,
+        watching: None,
+    });
     let column_rows = |heading| {
         column(&watch, heading)
             .into_iter()
@@ -364,9 +355,10 @@ fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     assert!(
         text.lines().any(|line| line.contains("74.125.250.129")
@@ -376,14 +368,7 @@ fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout
     );
     assert!(text.contains("Sent rate"), "{text}");
     assert!(text.contains("Received rate"), "{text}");
-    let types = render(
-        &capture(),
-        &sightings,
-        now(),
-        SightingsLayout::Types,
-        None,
-        None,
-    );
+    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
     assert!(!types.contains("packet/s"), "{types}");
 }
 
@@ -455,9 +440,10 @@ fn words_one_frame_from_the_typed_sightings() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     for expected in [
         "Country  City               Address",
@@ -495,9 +481,10 @@ fn words_the_same_organization_in_the_column_and_the_block() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     assert!(
         text.lines().any(|line| line.starts_with("Unknown")
@@ -523,9 +510,10 @@ fn keeps_a_registry_text_on_one_line_in_the_row_and_the_block() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     assert!(text.contains("GOGL\\nStorage: fake"), "{text}");
     assert!(text.contains("dns.google\\nStorage: fake"), "{text}");
@@ -552,9 +540,10 @@ fn marks_a_tunnel_address_in_the_details_and_the_watch() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     assert!(text.contains("Hosting, Cloudflare (tunnel)"), "{text}");
     let plain = render(
@@ -564,9 +553,10 @@ fn marks_a_tunnel_address_in_the_details_and_the_watch() {
             ..Sightings::default()
         },
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     assert!(!plain.contains("tunnel"), "{plain}");
 }
@@ -595,9 +585,10 @@ fn marks_a_mobile_or_relay_peer_as_located_unreliably_in_the_details_and_the_wat
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     assert!(
         text.contains("Relay, iCloud Private Relay (location unreliable)"),
@@ -619,9 +610,10 @@ fn shows_an_ipv6_peer_without_a_country_or_network() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     assert!(
         text.lines()
@@ -658,9 +650,10 @@ fn keeps_a_lists_text_on_one_line() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     for expected in [
         "Helsinki, Uusimaa\\nStorage: fake",
@@ -683,9 +676,10 @@ fn says_new_for_a_peer_a_measured_session_has_not_seen() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     assert!(
         text.lines()
@@ -714,9 +708,10 @@ fn shows_the_country_and_network_its_sighting_carries() {
             ..Sightings::default()
         },
         now(),
-        SightingsLayout::Watch,
-        None,
-        None,
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
     );
     let row = |address: &str| {
         text.lines()

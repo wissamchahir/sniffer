@@ -197,6 +197,22 @@ impl Device {
     }
 }
 
+struct ErrorBuffer([c_char; ERROR_BUFFER_BYTES]);
+
+impl ErrorBuffer {
+    fn new() -> Self {
+        Self([0; ERROR_BUFFER_BYTES])
+    }
+
+    fn pointer(&mut self) -> *mut c_char {
+        self.0.as_mut_ptr()
+    }
+
+    fn error(&mut self) -> Error {
+        Error::PcapError(text(self.pointer()))
+    }
+}
+
 #[repr(C)]
 pub(crate) struct Packet<'frame> {
     pub header: &'frame PacketHeader,
@@ -256,7 +272,7 @@ impl Settings {
         if unsafe { (self.functions.activate)(self.handle) } != 0_i32 {
             let handle = mem::replace(&mut self.handle, ptr::null_mut());
             let error = error_of(self.functions, handle);
-            unsafe { (self.functions.close)(handle) };
+            unsafe { close_open(self.functions, handle) };
             return Err(error);
         }
         let handle = mem::replace(&mut self.handle, ptr::null_mut());
@@ -271,9 +287,7 @@ impl Settings {
 #[cfg(windows)]
 impl Drop for Settings {
     fn drop(&mut self) {
-        if !self.handle.is_null() {
-            unsafe { (self.functions.close)(self.handle) };
-        }
+        unsafe { close_open(self.functions, self.handle) };
     }
 }
 
@@ -287,9 +301,7 @@ unsafe impl<T: State> Send for Capture<T> {}
 
 impl<T: State> Drop for Capture<T> {
     fn drop(&mut self) {
-        if !self.handle.is_null() {
-            unsafe { (self.functions.close)(self.handle) };
-        }
+        unsafe { close_open(self.functions, self.handle) };
     }
 }
 
@@ -300,10 +312,10 @@ impl Capture<Active> {
             .ok()
             .ok_or(Error::InvalidInputString)?;
         let functions = functions(library)?;
-        let mut error = [0; ERROR_BUFFER_BYTES];
-        let handle = unsafe { (functions.create)(name.as_ptr(), error.as_mut_ptr()) };
+        let mut buffer = ErrorBuffer::new();
+        let handle = unsafe { (functions.create)(name.as_ptr(), buffer.pointer()) };
         if handle.is_null() {
-            return Err(Error::PcapError(text(error.as_mut_ptr())));
+            return Err(buffer.error());
         }
         Ok(Settings { handle, functions })
     }
@@ -490,9 +502,9 @@ impl Functions {
 
 fn list_with(functions: &Functions) -> Result<Vec<Device>, Error> {
     let mut head = ptr::null_mut();
-    let mut error = [0; ERROR_BUFFER_BYTES];
-    if unsafe { (functions.find_devices)(&raw mut head, error.as_mut_ptr()) } != 0_i32 {
-        return Err(Error::PcapError(text(error.as_mut_ptr())));
+    let mut buffer = ErrorBuffer::new();
+    if unsafe { (functions.find_devices)(&raw mut head, buffer.pointer()) } != 0_i32 {
+        return Err(buffer.error());
     }
     let listed = unsafe { devices_from(head) };
     unsafe { (functions.free_devices)(head) };
@@ -554,12 +566,12 @@ fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline
     }
     let file = File::open(path).map_err(|error| Error::PcapError(error.to_string()))?;
     let handle = file.into_raw_handle();
-    let mut error = [0; ERROR_BUFFER_BYTES];
+    let mut buffer = ErrorBuffer::new();
     let capture = unsafe {
-        (functions.open_handle)(handle.expose_provenance().cast_signed(), error.as_mut_ptr())
+        (functions.open_handle)(handle.expose_provenance().cast_signed(), buffer.pointer())
     };
     if capture.is_null() {
-        return Err(Error::PcapError(text(error.as_mut_ptr())));
+        return Err(buffer.error());
     }
     Ok(Capture {
         handle: capture,
@@ -573,10 +585,10 @@ fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline
     let path_c_string = CString::new(path.to_string_lossy().as_bytes())
         .ok()
         .ok_or(Error::InvalidInputString)?;
-    let mut error = [0; ERROR_BUFFER_BYTES];
-    let handle = unsafe { (functions.open_offline)(path_c_string.as_ptr(), error.as_mut_ptr()) };
+    let mut buffer = ErrorBuffer::new();
+    let handle = unsafe { (functions.open_offline)(path_c_string.as_ptr(), buffer.pointer()) };
     if handle.is_null() {
-        return Err(Error::PcapError(text(error.as_mut_ptr())));
+        return Err(buffer.error());
     }
     Ok(Capture {
         handle,
@@ -604,6 +616,12 @@ unsafe fn packet_from<'frame>(
         header: header_reference,
         data: unsafe { slice::from_raw_parts(data_pointer.as_ptr(), length) },
     })
+}
+
+unsafe fn close_open(functions: &Functions, handle: *mut c_void) {
+    if !handle.is_null() {
+        unsafe { (functions.close)(handle) };
+    }
 }
 
 fn error_of(functions: &Functions, handle: *mut c_void) -> Error {

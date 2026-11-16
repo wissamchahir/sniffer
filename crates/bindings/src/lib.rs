@@ -22,7 +22,4 @@ mod missing;
 
 pub use bindings::*;
 pub use missing::*;
-pub use windows_core::{
-    BOOL, Error, GUID, HRESULT, HSTRING, NTSTATUS, PCSTR, PCWSTR, PSTR, PWSTR, Result, WIN32_ERROR,
-    s, w,
-};
+pub use windows_core::{BOOL, Error, GUID, HSTRING, NTSTATUS, PCWSTR, PSTR, PWSTR, Result, s, w};

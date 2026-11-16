@@ -18,7 +18,7 @@ use sniffer_engine::watching::DeviceChoice;
 
 use super::general::{
     ADAPTER_OPTION, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION,
-    cause, counted, counted_grouped, shown,
+    cause, counted, counted_grouped, ipv6_packets, shown, teredo_packets,
 };
 use crate::command::{CommandOption, CommandText, NUMBERS_FLAG, SAVE_FLAG};
 
@@ -70,12 +70,11 @@ pub(crate) const NO_PROCESS_NAME: &str = "--process takes a process name, such a
 pub(crate) const NO_HARDWARE_ADDRESS: &str =
     "This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.";
 pub(crate) const NO_ADAPTER: &str = "No console adapter and no internet connection.";
+const NPCAP_NOT_LOADED: &str = "Sniffer hasn't loaded Npcap yet";
 pub(crate) const CHECKING_NPCAP: &str = "Sniffer is checking Npcap.";
-pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. \
-                       Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.";
+const TURN_ON_SHARING: &str = "Turn on Mobile Hotspot or Internet Connection Sharing in Windows";
 pub(crate) const NOT_FOLLOWING: &str = "Windows doesn't report address changes, \
                              so Sniffer won't see the adapter go away or come back.";
-const NPCAP_NOT_LOADED: &str = "Sniffer hasn't loaded Npcap yet";
 pub(crate) const LISTING_ADAPTERS: &str = "Sniffer is listing the network adapters.";
 pub(crate) const NO_ADAPTER_LISTED: &str = "Npcap lists no adapter.";
 pub(crate) const ADAPTER_HEADINGS: [&str; 4] = ["ID", "Name", "IPv4 addresses", "Automatic"];
@@ -197,11 +196,15 @@ pub(crate) fn adapter(adapter: &CaptureAdapter) -> String {
     )
 }
 
+pub(crate) fn this_computer() -> String {
+    format!(
+        "No console adapter, so Sniffer captures this PC's own traffic. {TURN_ON_SHARING} for a console."
+    )
+}
+
 pub(crate) fn absence(absence: &Absence) -> String {
     match absence {
-        Absence::NoAdapter => format!(
-            "{NO_ADAPTER} Turn on Mobile Hotspot or Internet Connection Sharing in Windows."
-        ),
+        Absence::NoAdapter => format!("{NO_ADAPTER} {TURN_ON_SHARING}."),
         Absence::NoAddress(id) => {
             format!("The adapter {id} has no IPv4 address, so Sniffer can't capture on it.")
         }
@@ -305,13 +308,13 @@ pub(crate) fn summary(snapshot: &Snapshot, peers: usize) -> String {
     let unread_ipv6 = (snapshot.unread_ipv6 > 0).then(|| {
         format!(
             "{} Sniffer can't read yet",
-            counted(snapshot.unread_ipv6, "IPv6 packet", "IPv6 packets")
+            ipv6_packets(snapshot.unread_ipv6)
         )
     });
     let unread_teredo = (snapshot.unread_teredo > 0).then(|| {
         format!(
             "{} Sniffer can't read yet",
-            counted(snapshot.unread_teredo, "Teredo packet", "Teredo packets")
+            teredo_packets(snapshot.unread_teredo)
         )
     });
     iter::once(count)

@@ -75,6 +75,11 @@ fn reading() -> Reading {
     }
 }
 
+fn prepare(parts: impl Fn() -> Parts + Send + 'static) {
+    let prepared = run_creating(&["lists"], parts, "", recording::create);
+    assert_eq!(prepared.code, 0, "{}", prepared.errors);
+}
+
 fn devices(arguments: &[&str], parts: impl Fn() -> Parts + Send + 'static) -> Outcome {
     let full_arguments: Vec<&str> = ["devices"].iter().chain(arguments).copied().collect();
     run_creating(&full_arguments, parts, "", recording::create)
@@ -83,13 +88,7 @@ fn devices(arguments: &[&str], parts: impl Fn() -> Parts + Send + 'static) -> Ou
 #[test]
 fn prints_each_device_with_its_maker_and_sources() {
     let root = Scratch::new();
-    let prepared = run_creating(
-        &["lists"],
-        parts(root.clone(), Naming::new(reading())),
-        "",
-        recording::create,
-    );
-    assert_eq!(prepared.code, 0, "{}", prepared.errors);
+    prepare(parts(root.clone(), Naming::new(reading())));
     let outcome = devices(&[], parts(root, Naming::new(reading())));
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     assert!(
@@ -114,13 +113,7 @@ fn prints_each_device_with_its_maker_and_sources() {
 #[test]
 fn prints_each_device_as_json() {
     let root = Scratch::new();
-    let prepared = run_creating(
-        &["lists"],
-        parts(root.clone(), Naming::new(reading())),
-        "",
-        recording::create,
-    );
-    assert_eq!(prepared.code, 0, "{}", prepared.errors);
+    prepare(parts(root.clone(), Naming::new(reading())));
     let outcome = devices(&["--json"], parts(root, Naming::new(reading())));
     assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
     assert_eq!(
@@ -159,19 +152,33 @@ fn says_which_source_could_not_be_read() {
 fn asks_the_system_about_the_adapter_it_is_given() {
     let root = Scratch::new();
     let naming = Naming::new(reading());
-    let prepared = run_creating(
-        &["lists"],
-        with_adapters(vec![hotspot(), wi_fi()], root.clone(), naming.clone()),
-        "",
-        recording::create,
-    );
-    assert_eq!(prepared.code, 0, "{}", prepared.errors);
+    prepare(with_adapters(
+        vec![hotspot(), wi_fi()],
+        root.clone(),
+        naming.clone(),
+    ));
     let outcome = devices(
         &["--adapter", WI_FI_ID],
         with_adapters(vec![hotspot(), wi_fi()], root, naming.clone()),
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     assert_eq!(naming.names(), [wi_fi().name]);
+}
+
+#[test]
+fn prints_no_devices_as_json_when_it_cannot_read_an_adapter() {
+    let outcome = devices(
+        &["--json"],
+        with_adapters(Vec::new(), Scratch::new(), Naming::new(reading())),
+    );
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome
+            .output
+            .starts_with("{\"devices\":[],\"problems\":[],\"capture\":{"),
+        "{}",
+        outcome.output
+    );
 }
 
 #[test]

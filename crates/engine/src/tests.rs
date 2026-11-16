@@ -149,35 +149,45 @@ fn finds_each_displayed_type_in_production_code_only() {
 
 fn worded_reasons(source: &str) -> Vec<String> {
     let production = before_its_tests(source);
-    let mut found = Vec::new();
-    for maker in ["Message::new(", "io::Error::other(", "io::Error::new("] {
-        for (start, _) in production.match_indices(maker) {
-            let argument = production
-                .get(start.saturating_add(maker.len())..)
-                .unwrap_or_default()
-                .split([')', ';'])
-                .next()
-                .unwrap_or_default();
-            let Some((_, quoted)) = argument.split_once('"') else {
-                continue;
-            };
-            let literal = quoted.split('"').next().unwrap_or_default();
-            let mut outside = String::new();
-            let mut depth = 0_u32;
-            for character in literal.chars() {
-                match character {
-                    '{' => depth = depth.saturating_add(1),
-                    '}' => depth = depth.saturating_sub(1),
-                    _ if depth == 0 => outside.push(character),
-                    _ => {}
-                }
-            }
-            if outside.chars().any(char::is_alphabetic) {
-                found.push(literal.to_owned());
-            }
+    ["Message::new(", "io::Error::other(", "io::Error::new("]
+        .into_iter()
+        .flat_map(|maker| {
+            production
+                .match_indices(maker)
+                .map(move |(start, _)| argument_after(production, start, maker))
+        })
+        .filter_map(|argument| argument.split_once('"'))
+        .map(|(_, quoted)| quoted.split('"').next().unwrap_or_default())
+        .filter(|literal| {
+            text_outside_braces(literal)
+                .chars()
+                .any(char::is_alphabetic)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn argument_after<'text>(production: &'text str, start: usize, maker: &str) -> &'text str {
+    production
+        .get(start.saturating_add(maker.len())..)
+        .unwrap_or_default()
+        .split([')', ';'])
+        .next()
+        .unwrap_or_default()
+}
+
+fn text_outside_braces(literal: &str) -> String {
+    let mut outside = String::new();
+    let mut depth = 0_u32;
+    for character in literal.chars() {
+        match character {
+            '{' => depth = depth.saturating_add(1),
+            '}' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => outside.push(character),
+            _ => {}
         }
     }
-    found
+    outside
 }
 
 #[test]

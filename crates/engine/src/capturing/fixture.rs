@@ -58,24 +58,20 @@ pub(crate) fn ready(adapters: Vec<Adapter>) -> Capturing {
 }
 
 pub(crate) fn ipv6_datagram(direction: Direction) -> Observation {
-    Observation::Datagram(Datagram {
-        local: Ipv4Addr::new(192, 168, 137, 23).into(),
-        ports: Ports {
-            local: 6672,
-            remote: 6672,
-        },
+    event_from(
         direction,
-        bytes: 48,
-        ..Datagram::sample(
-            "2606:4700:4700::1111"
-                .parse::<Ipv6Addr>()
-                .expect("an address")
-                .into(),
-        )
-    })
+        "2606:4700:4700::1111"
+            .parse::<Ipv6Addr>()
+            .expect("an address")
+            .into(),
+    )
 }
 
 pub(crate) fn datagram(direction: Direction) -> Observation {
+    event_from(direction, Ipv4Addr::from(PLAYER).into())
+}
+
+fn event_from(direction: Direction, remote: IpAddr) -> Observation {
     Observation::Datagram(Datagram {
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
         ports: Ports {
@@ -84,7 +80,7 @@ pub(crate) fn datagram(direction: Direction) -> Observation {
         },
         direction,
         bytes: 48,
-        ..Datagram::sample(Ipv4Addr::from(PLAYER).into())
+        ..Datagram::sample(remote)
     })
 }
 

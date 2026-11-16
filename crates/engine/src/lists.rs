@@ -16,6 +16,7 @@ mod state;
 pub(crate) mod tables;
 #[cfg(test)]
 pub(crate) mod tests;
+mod trials;
 mod upkeep;
 #[cfg(windows)]
 mod windows;
@@ -61,14 +62,12 @@ pub(crate) fn reads_list(download: &[u8]) -> usize {
         });
     let _ = formats::checksum(body);
     if let Ok(text) = formats::text(body)
-        && formats::link(
-            text,
-            catalogue::CatalogueLink {
-                starts: "https://download.microsoft.com/",
-                ends: ".json",
-            },
-        )
-        .is_ok()
+        && catalogue::CATALOGUE.iter().any(|entry| match entry.source {
+            catalogue::ListSource::Page { link, .. } => formats::link(text, link).is_ok(),
+            catalogue::ListSource::Feed(_)
+            | catalogue::ListSource::Checksummed { .. }
+            | catalogue::ListSource::Monthly { .. } => false,
+        })
     {
         records = records.saturating_add(1);
     }

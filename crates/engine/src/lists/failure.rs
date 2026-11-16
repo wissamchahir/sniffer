@@ -1,3 +1,4 @@
+use std::io;
 use std::time::SystemTime;
 
 use super::formats::ParseError;
@@ -113,6 +114,14 @@ impl FailureKind {
 }
 
 impl Failure {
+    pub(super) fn stack(reason: String) -> Self {
+        Self::Fetch(FetchError::Stack(Message::new(reason)))
+    }
+
+    pub(super) fn unstarted(error: &io::Error) -> Self {
+        Self::Unstarted(Message::new(error.to_string()))
+    }
+
     #[must_use]
     pub fn kind(&self) -> FailureKind {
         match self {

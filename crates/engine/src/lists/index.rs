@@ -148,11 +148,17 @@ impl Makers {
     }
 }
 
+impl<K: PartialEq, V> Table<K, V> {
+    fn deduplicated(mut rows: Vec<(K, V)>) -> Self {
+        rows.dedup_by(|(first, _), (second, _)| first == second);
+        Self { rows }
+    }
+}
+
 impl<K: Ord, V> Table<K, V> {
     pub(crate) fn keeping_the_first(mut rows: Vec<(K, V)>) -> Self {
         rows.sort_by(|(first, _), (second, _)| first.cmp(second));
-        rows.dedup_by(|(first, _), (second, _)| first == second);
-        Self { rows }
+        Self::deduplicated(rows)
     }
 
     pub(crate) fn of(&self, key: &K) -> Option<&V> {
@@ -179,8 +185,7 @@ impl<K: Ord, V: Copy> Table<K, V> {
                 .cmp(second)
                 .then_with(|| rank(*held).cmp(&rank(*other)))
         });
-        rows.dedup_by(|(first, _), (second, _)| first == second);
-        Self { rows }
+        Self::deduplicated(rows)
     }
 }
 
@@ -189,8 +194,7 @@ impl<K: Ord, V: Ord> Table<K, V> {
         rows.sort_unstable_by(|(first, held), (second, other)| {
             first.cmp(second).then_with(|| other.cmp(held))
         });
-        rows.dedup_by(|(first, _), (second, _)| first == second);
-        Self { rows }
+        Self::deduplicated(rows)
     }
 }
 

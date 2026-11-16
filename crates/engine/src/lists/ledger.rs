@@ -35,11 +35,6 @@ pub enum UnreadLedger {
     NoVersion,
 }
 
-pub(super) enum Claim {
-    Held,
-    Failed(Message),
-}
-
 #[derive(Debug)]
 enum Standing {
     Unclaimed,
@@ -97,18 +92,14 @@ impl Ledger {
         if let Standing::Refused(reason) = &self.standing {
             return Err(LedgerProblem::Unreadable(reason.clone()));
         }
-        match self.claim(cache) {
-            Ok(()) => {}
-            Err(Claim::Held) => return Err(LedgerProblem::Held),
-            Err(Claim::Failed(reason)) => return Err(LedgerProblem::Save(reason)),
-        }
+        self.claim(cache)?;
         let ledger = encode(memories.iter().map(|(key, memory)| (*key, memory)));
         cache
             .put(&self.name, &ledger, Durability::Synced)
             .map_err(|error| LedgerProblem::Save(Message::new(error.to_string())))
     }
 
-    pub(super) fn claim(&mut self, cache: &Shelf) -> Result<(), Claim> {
+    pub(super) fn claim(&mut self, cache: &Shelf) -> Result<(), LedgerProblem> {
         if self.is_holding() {
             return Ok(());
         }
@@ -119,11 +110,11 @@ impl Ledger {
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
                 self.standing = Standing::HeldElsewhere;
-                Err(Claim::Held)
+                Err(LedgerProblem::Held)
             }
             Err(error) => {
                 self.standing = Standing::Unclaimed;
-                Err(Claim::Failed(Message::new(error.to_string())))
+                Err(LedgerProblem::Save(Message::new(error.to_string())))
             }
         }
     }

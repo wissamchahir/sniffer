@@ -2,10 +2,11 @@ use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 
 use super::CaptureSystem;
-use crate::adapter::{self, Adapter, AddressWatch, CaptureAdapter, ListFailure};
+use crate::adapter::{self, Adapter, CaptureAdapter, ListFailure};
 use crate::capture::{self, Observation, Unopened};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
+use crate::notification::AddressChanges;
 use crate::npcap::{self, Defect, Npcap, NpcapLibrary};
 use crate::processes::{self, Reading};
 use crate::service::{Cause, Sink};
@@ -40,7 +41,7 @@ impl CaptureSystem for WindowsCapture {
     }
 
     fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Cause>) -> Option<Box<dyn Send>> {
-        AddressWatch::start(
+        AddressChanges::start(
             move || {
                 changes.has_delivered(());
             },
@@ -76,7 +77,7 @@ impl CaptureSystem for WindowsCapture {
 mod tests {
     use std::sync::Arc;
 
-    use crate::adapter::{self, choose};
+    use crate::adapter::{self, Adapter, choose};
     use crate::capture::Unopened;
     use crate::capturing::{CaptureState, CaptureSystem as _};
     use crate::mirroring::Mirroring;
@@ -96,6 +97,11 @@ mod tests {
             Readiness::Ready
         );
         sniffer
+    }
+
+    fn npcap_adapters() -> Vec<Adapter> {
+        let loaded = npcap::detect().expect("Npcap loads");
+        adapter::list(&loaded).expect("Npcap lists the adapters")
     }
 
     #[test]
@@ -130,8 +136,7 @@ mod tests {
     #[test]
     fn lists_the_adapters_npcap_gives_with_npcap() {
         let sniffer = listed();
-        let loaded = npcap::detect().expect("Npcap loads");
-        let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
+        let adapters = npcap_adapters();
         assert_ne!(adapters, []);
         assert_eq!(sniffer.adapters().listed, adapters);
     }
@@ -139,8 +144,7 @@ mod tests {
     #[test]
     fn picks_automatically_from_the_adapters_and_the_route_to_the_internet_with_npcap() {
         let sniffer = listed();
-        let loaded = npcap::detect().expect("Npcap loads");
-        let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
+        let adapters = npcap_adapters();
         let expected = choose(&adapters, adapter::internet_address());
         let expected_adapter = expected.expect("an adapter reaches the internet");
         assert_eq!(sniffer.adapters().automatic, Some(expected_adapter));

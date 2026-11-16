@@ -177,6 +177,7 @@ pub enum Classification<'list> {
 }
 
 impl Classification<'static> {
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn unknown() -> Self {
         Self::Known(Typing {
@@ -193,6 +194,16 @@ impl<'list> Classification<'list> {
         match self {
             Self::Known(typing) | Self::Provisional(typing) => typing,
         }
+    }
+
+    #[must_use]
+    pub fn ip_type(&self) -> IpType {
+        self.typing().ip_type
+    }
+
+    #[must_use]
+    pub fn matched(&self) -> &Matched<'list> {
+        &self.typing().matched
     }
 }
 

@@ -199,7 +199,7 @@ mod tests {
     use std::io;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{LOG_CEILING, LOG_FILE, Log, LogEntry, Reader, Trouble, append};
+    use super::{LOG_CEILING, Log, LogEntry, Reader, Trouble, append, path_in};
     use crate::capturing::RunNumber;
     use crate::folders::FolderError;
     use crate::message::Message;
@@ -225,7 +225,7 @@ mod tests {
     }
 
     fn written(scratch: &Scratch) -> String {
-        fs::read_to_string(scratch.folders().local().join(LOG_FILE)).expect("the log is written")
+        fs::read_to_string(path_in(&scratch.folders())).expect("the log is written")
     }
 
     fn times_removed(log: &str) -> Vec<&str> {
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn drops_the_oldest_half_when_a_line_would_pass_the_ceiling() {
         let scratch = Scratch::new();
-        let path = scratch.folders().local().join(LOG_FILE);
+        let path = path_in(&scratch.folders());
         fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
         let line = "2026-11-16T10:00:00Z service filler started\n";
         let lines = usize::try_from(LOG_CEILING).expect("the ceiling fits") / line.len();
@@ -311,7 +311,7 @@ mod tests {
         let reader = Reader::open(Ok(scratch.folders()), ManualClock::default().clock());
         assert_eq!(reader.read().expect("a missing log reads"), b"");
         fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
-        let path = scratch.folders().local().join(LOG_FILE);
+        let path = path_in(&scratch.folders());
         fs::write(&path, "one\ntwo\nhalf").expect("the log is written");
         assert_eq!(reader.read().expect("the log reads"), b"one\ntwo\n");
         fs::remove_dir_all(scratch.folders().local()).expect("the folder goes");
@@ -326,7 +326,7 @@ mod tests {
     fn follows_new_lines_once_each_even_after_the_oldest_half_is_dropped() {
         let scratch = Scratch::new();
         fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
-        let path = scratch.folders().local().join(LOG_FILE);
+        let path = path_in(&scratch.folders());
         fs::write(&path, "one\ntwo\n").expect("the log is written");
         let clock = ManualClock::stepped_by_waits();
         let reader = Reader::open(Ok(scratch.folders()), clock.clock());
@@ -361,7 +361,7 @@ mod tests {
     fn stops_following_when_the_output_fails() {
         let scratch = Scratch::new();
         fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
-        fs::write(scratch.folders().local().join(LOG_FILE), "one\n").expect("written");
+        fs::write(path_in(&scratch.folders()), "one\n").expect("written");
         let reader = Reader::open(Ok(scratch.folders()), ManualClock::default().clock());
         let followed = reader.follow(&mut |_| Err(io::Error::other("closed")), &|| false);
         assert!(matches!(followed, Err(Trouble::Unwritable(_))));

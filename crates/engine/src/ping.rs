@@ -60,7 +60,7 @@ impl Prober {
             let Some(present_due) = due else {
                 return Wait::Due;
             };
-            let now = self.changes.clock().now().instant;
+            let now = self.changes.now().instant;
             if now >= present_due {
                 return Wait::Due;
             }
@@ -151,7 +151,7 @@ impl Ping<'_> {
             self.tally.is_interrupted = true;
             return None;
         }
-        let sent_at = self.engine.changes.clock().now().instant;
+        let sent_at = self.engine.changes.now().instant;
         let reply = self
             .engine
             .pinger
@@ -242,25 +242,10 @@ fn ending_of(replies: &[Reply]) -> Option<Ending> {
     {
         return Some(Ending::Reached);
     }
-    if let Some((from, kind)) = replies.iter().find_map(|reply| match reply {
-        Reply::Unreachable { from, kind, .. } => Some((*from, *kind)),
-        Reply::Answered { .. }
-        | Reply::HopLimitExceeded { .. }
-        | Reply::TimedOut
-        | Reply::Failed { .. } => None,
-    }) {
+    if let Some((from, kind)) = replies.iter().find_map(Reply::refusal) {
         return Some(Ending::Unreachable { from, kind });
     }
-    let codes: Vec<u32> = replies
-        .iter()
-        .filter_map(|reply| match reply {
-            Reply::Failed { code } => Some(*code),
-            Reply::Answered { .. }
-            | Reply::HopLimitExceeded { .. }
-            | Reply::Unreachable { .. }
-            | Reply::TimedOut => None,
-        })
-        .collect();
+    let codes: Vec<u32> = replies.iter().filter_map(Reply::failure_code).collect();
     match codes.first() {
         Some(&code) if codes.len() == replies.len() => Some(Ending::Failed { code }),
         _ => None,
