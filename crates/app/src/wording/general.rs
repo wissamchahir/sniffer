@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::http::Unreached;
+use sniffer_engine::message::Message;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::rates::Rate;
 use sniffer_engine::service::{Cause, StartError, StartFailure, Step, Stopped};
@@ -16,6 +17,13 @@ use crate::table;
 
 use super::lists::CREDITS_HEADING;
 use super::storage::storage_problem;
+
+pub(super) const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
+pub(crate) const HTTP_STACK_NOT_OPENED: &str = "Sniffer couldn't open Windows' HTTP stack";
+
+pub(crate) fn http_stack_failure(reason: &Message) -> String {
+    format!("{HTTP_STACK_NOT_OPENED}: {}", reason.text())
+}
 
 pub(crate) fn unreached(reason: &Unreached) -> String {
     match reason {
@@ -241,6 +249,8 @@ pub(crate) const ADAPTER_OPTION: CommandOption = CommandOption::new(
 pub(crate) const AUTOMATIC: &[&str] = &["automatic"];
 pub(crate) const ALL_DEVICES: &[&str] = &["all"];
 pub(crate) const ON_OR_OFF: &[&str] = &["on", "off"];
+pub(crate) const ON_OR_OFF_TAKES: &str = "on or off";
+pub(crate) const OFF_DEFAULT: &str = "off";
 pub(crate) const RUN_FOR_OPTION: CommandOption = CommandOption::new(
     FOR_FLAG,
     Some("N"),
@@ -269,13 +279,13 @@ pub(crate) const JSON_ONLY: &[CommandOption] = &[JSON_OPTION];
 pub(crate) const INTERRUPTED: &str = "You stopped Sniffer before it was ready.";
 pub(crate) const REPORTED: &str =
     "Sniffer couldn't do all of it, and its output says what went wrong.";
-pub(crate) const NO_VALUE_OR_DEFAULT: &str = "none";
+pub(crate) const NONE: &str = "none";
 
 pub(crate) fn option_cells(option: &CommandOption) -> Vec<String> {
     vec![
         option.flag.to_owned(),
-        option.takes.unwrap_or(NO_VALUE_OR_DEFAULT).to_owned(),
-        option.default.unwrap_or(NO_VALUE_OR_DEFAULT).to_owned(),
+        option.takes.unwrap_or(NONE).to_owned(),
+        option.default.unwrap_or(NONE).to_owned(),
         option.does.to_owned(),
     ]
 }

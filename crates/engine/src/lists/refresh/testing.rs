@@ -105,7 +105,6 @@ pub(super) fn changed(refreshed: Result<Refreshed, Failure>) -> Option<(Index, V
 
 pub(super) fn stored(shelf: &Shelf, key: &str) -> Option<Vec<u8>> {
     let entry = catalogue_entry(key);
-    shelf
-        .read(&FileName::new(key).expect("a file name"), entry.ceiling())
-        .expect("the shelf reads")
+    let name = FileName::new(key)?;
+    shelf.read(&name, entry.ceiling()).ok()?
 }

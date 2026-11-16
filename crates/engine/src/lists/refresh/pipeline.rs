@@ -180,7 +180,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             &mut bytes,
         )?;
         let text = formats::text(&bytes).map_err(Failure::Unparsed)?;
-        let found = formats::link(text, link.starts, link.ends).map_err(Failure::Unparsed)?;
+        let found = formats::link(text, link).map_err(Failure::Unparsed)?;
         let name = named(self.order.entry.key)?;
         self.whole(&address(found)?, file, &name)
     }
@@ -423,12 +423,12 @@ impl<W: Write> Write for Capped<W> {
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 
 #[cfg(feature = "fuzzing")]
-pub(crate) fn unpack(download: &[u8], ceiling: u64) -> Option<Vec<u8>> {
+pub(crate) fn unpack(download: &[u8], ceiling: Bytes) -> Option<Vec<u8>> {
     if !download.starts_with(&GZIP_MAGIC) {
         return None;
     }
     let mut unpacked = Vec::new();
-    let mut unpacking = Unpacking::new(&mut unpacked, ceiling);
+    let mut unpacking = Unpacking::new(&mut unpacked, ceiling.value());
     let unpacked_whole = unpacking
         .write_all(download)
         .and_then(|()| unpacking.finish());
@@ -475,7 +475,7 @@ impl<W: Write> Write for Unpacking<'_, W> {
             Form::Deciding(head) => head,
         };
         let take = GZIP_MAGIC.len().saturating_sub(head.len()).min(bytes.len());
-        head.extend_from_slice(bytes.get(..take).unwrap_or_default());
+        head.extend(bytes.iter().take(take));
         if head.len() < GZIP_MAGIC.len() {
             return Ok(take);
         }

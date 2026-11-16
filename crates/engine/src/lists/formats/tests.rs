@@ -7,6 +7,7 @@ use super::{
 use crate::json::DEEPEST_NESTING;
 use crate::json::Part::{Any, Each, Key};
 use crate::json::Step;
+use crate::lists::catalogue::CatalogueLink;
 use crate::lists::csv;
 use crate::lists::index::{AssignmentSize, Category, Share};
 use crate::location::AsNumber;
@@ -336,6 +337,13 @@ fn reads_a_maker_whose_address_spans_lines() {
     assert_eq!(makers.records(), 1);
 }
 
+fn json_at(starts: &'static str) -> CatalogueLink {
+    CatalogueLink {
+        starts,
+        ends: ".json",
+    }
+}
+
 #[test]
 fn finds_the_one_file_a_page_names() {
     let file = "https://download.microsoft.com/download/ServiceTags_Public_20261102.json";
@@ -343,10 +351,10 @@ fn finds_the_one_file_a_page_names() {
         "{{\"url\":\"{file}\"}}<a href=\"https://download.microsoft.com/setup.zip\"></a><a href=\"{file}\">"
     );
     let starts = "https://download.microsoft.com/";
-    assert_eq!(link(&page, starts, ".json"), Ok(file));
-    assert_eq!(link(&format!("see {file}"), starts, ".json"), Ok(file));
+    assert_eq!(link(&page, json_at(starts)), Ok(file));
+    assert_eq!(link(&format!("see {file}"), json_at(starts)), Ok(file));
     assert_eq!(
-        link("<html></html>", starts, ".json"),
+        link("<html></html>", json_at(starts)),
         Err(ParseError::NoPageFile {
             starts: starts.to_owned(),
             ends: ".json".to_owned(),
@@ -356,7 +364,7 @@ fn finds_the_one_file_a_page_names() {
         let two = format!("{file}{separator}https://download.microsoft.com/other.json");
         assert!(
             matches!(
-                link(&two, starts, ".json"),
+                link(&two, json_at(starts)),
                 Err(ParseError::TwoPageFiles { .. })
             ),
             "{separator:?}"
@@ -368,10 +376,16 @@ fn finds_the_one_file_a_page_names() {
 fn refuses_a_link_search_with_an_empty_start_or_end() {
     let file = "https://download.microsoft.com/download/ServiceTags_Public_20261102.json";
     assert_eq!(
-        link(file, "https://download.microsoft.com/", ""),
+        link(
+            file,
+            CatalogueLink {
+                starts: "https://download.microsoft.com/",
+                ends: ""
+            }
+        ),
         Err(ParseError::NoPageLink)
     );
-    assert_eq!(link(file, "", ".json"), Err(ParseError::NoPageLink));
+    assert_eq!(link(file, json_at("")), Err(ParseError::NoPageLink));
 }
 
 #[test]
@@ -575,9 +589,9 @@ fn reads_every_cut_of_a_real_page_excerpt() {
     let page =
         format!("{{\"url\":\"{file}\"}}<a href=\"https://download.microsoft.com/setup.zip\"></a>");
     let starts = "https://download.microsoft.com/";
-    assert_eq!(link(&page, starts, ".json"), Ok(file));
+    assert_eq!(link(&page, json_at(starts)), Ok(file));
     for cut in cuts(&page) {
-        if let Ok(found) = link(cut, starts, ".json") {
+        if let Ok(found) = link(cut, json_at(starts)) {
             assert_eq!(found, file, "{cut:?}");
         }
     }

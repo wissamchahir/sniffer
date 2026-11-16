@@ -6,7 +6,7 @@ use crate::StaticText;
 use crate::analysis::Spread;
 use crate::json;
 use crate::lists::ip_types::{Classification, Matched};
-use crate::location::NetworkName;
+use crate::location::{AsNumber, NetworkName};
 use crate::lookups::ResolvedHostname;
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
@@ -31,6 +31,9 @@ enum Cell {
     Time(SystemTime),
     Flag(bool),
 }
+
+const SESSION_FIRST_SEEN: &str = "session_first_seen";
+const SESSION_LAST_SEEN: &str = "session_last_seen";
 
 const LEADING_COLUMNS: &[Column] = &[
     Column {
@@ -123,7 +126,9 @@ const TRAILING_COLUMNS: &[Column] = &[
         name: "matched_network",
         cell: |sighting, _| {
             matched_network(&sighting.classification.typing().matched)
-                .map_or(Cell::Unknown, |network| Cell::Number(u64::from(network)))
+                .map_or(Cell::Unknown, |network| {
+                    Cell::Number(u64::from(network.number()))
+                })
         },
     },
     Column {
@@ -231,7 +236,7 @@ const TRAILING_COLUMNS: &[Column] = &[
         },
     },
     Column {
-        name: "session_first_seen",
+        name: SESSION_FIRST_SEEN,
         cell: |sighting, _| {
             sighting
                 .session
@@ -239,7 +244,7 @@ const TRAILING_COLUMNS: &[Column] = &[
         },
     },
     Column {
-        name: "session_last_seen",
+        name: SESSION_LAST_SEEN,
         cell: |sighting, _| {
             sighting
                 .session
@@ -387,8 +392,8 @@ fn traffic_cells(
 
 fn join_cells(join: &StoredJoin) -> impl Iterator<Item = Named> {
     [
-        ("session_first_seen", Cell::Time(join.first)),
-        ("session_last_seen", Cell::Time(join.last)),
+        (SESSION_FIRST_SEEN, Cell::Time(join.first)),
+        (SESSION_LAST_SEEN, Cell::Time(join.last)),
     ]
     .into_iter()
     .chain(amount_cells(&SENT, Some(join.sent)))
@@ -689,11 +694,9 @@ fn matched_name<'matched>(matched: &'matched Matched<'_>) -> Option<&'matched st
     }
 }
 
-fn matched_network(matched: &Matched<'_>) -> Option<u32> {
+fn matched_network(matched: &Matched<'_>) -> Option<AsNumber> {
     match matched {
-        Matched::Company { network, .. } | Matched::Network { network, .. } => {
-            Some(network.number())
-        }
+        Matched::Company { network, .. } | Matched::Network { network, .. } => Some(*network),
         Matched::List(_) | Matched::Hostname | Matched::Registration | Matched::Nothing => None,
     }
 }

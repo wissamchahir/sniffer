@@ -26,6 +26,7 @@ const TEXT_TYPE: c_int = 3;
 const NULL_TYPE: c_int = 5;
 const UTF8: u8 = 1;
 const TRANSIENT: isize = -1;
+const READ_TO_NUL_TERMINATOR: c_int = -1;
 const READ_ONLY: c_int = 0x1;
 const READ_WRITE: c_int = 0x2;
 const CREATE: c_int = 0x4;
@@ -265,7 +266,13 @@ impl Database {
     fn compile(&self, rest: &mut *const c_char) -> Result<Option<Statement<'_>>, DatabaseError> {
         let mut prepared = ptr::null_mut();
         let code = unsafe {
-            sqlite3_prepare_v2(self.connection.as_ptr(), *rest, -1, &raw mut prepared, rest)
+            sqlite3_prepare_v2(
+                self.connection.as_ptr(),
+                *rest,
+                READ_TO_NUL_TERMINATOR,
+                &raw mut prepared,
+                rest,
+            )
         };
         if code == OK {
             Ok(NonNull::new(prepared).map(|prepared| Statement {

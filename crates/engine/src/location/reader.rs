@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ipnetwork::IpNetwork;
 use maxminddb::{Metadata, Mmap, Reader, WithinOptions, geoip2};
 
-use crate::location::{AsNumber, Country, NetworkName, Place, Zone, ZoneCities};
+use crate::location::{AsNumber, Coordinates, Country, NetworkName, Place, Zone, ZoneCities};
 use crate::message::Message;
 
 const BUILT_IN_COUNTRIES: &[u8] =
@@ -321,8 +321,7 @@ impl Cities {
         record.city.names.english?;
         ZoneCities::built_in()?.nearest(
             record.country.iso_code?,
-            record.location.latitude?,
-            record.location.longitude?,
+            Coordinates::new(record.location.latitude?, record.location.longitude?)?,
         )
     }
 

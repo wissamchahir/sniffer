@@ -19,6 +19,8 @@ impl Sizes {
     }
 }
 
+pub(crate) const TENTHS_PER_WHOLE: u128 = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Average {
     pub whole: u64,
@@ -31,11 +33,27 @@ impl Average {
         if packets == 0 {
             return None;
         }
-        let tenths = u128::from(bytes) * 10 / u128::from(packets);
+        let remainder = u128::from(bytes % packets);
+        let tenths = remainder * TENTHS_PER_WHOLE / u128::from(packets);
         Some(Self {
-            whole: u64::try_from(tenths / 10).unwrap_or(u64::MAX),
-            tenths: u8::try_from(tenths % 10).unwrap_or_default(),
+            whole: bytes / packets,
+            tenths: u8::try_from(tenths).ok()?,
         })
+    }
+}
+
+#[cfg(windows)]
+pub(crate) const fn bytes_of<Type>() -> u32 {
+    assert!(
+        size_of::<Type>() <= u32::MAX as usize,
+        "the type is smaller than four gibibytes"
+    );
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the assertion above checks the range when compiling"
+    )]
+    {
+        size_of::<Type>() as u32
     }
 }
 
@@ -79,5 +97,13 @@ mod tests {
         assert_eq!(written(12_345, 10), Some("1.2 kB".to_owned()));
         assert_eq!(written(12_345_678, 10), Some("1.2 MB".to_owned()));
         assert_eq!(written(12_345_678_901, 10), Some("1.2 GB".to_owned()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn counts_the_bytes_of_a_type_as_the_u32_windows_asks_for() {
+        assert_eq!(super::bytes_of::<u32>(), 4);
+        assert_eq!(super::bytes_of::<[u8; 32]>(), 32);
+        assert_eq!(super::bytes_of::<()>(), 0);
     }
 }

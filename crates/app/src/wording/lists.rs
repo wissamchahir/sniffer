@@ -6,8 +6,8 @@ use sniffer_engine::hiding::{Rule, RuleKind, Target};
 use sniffer_engine::http::{FetchError, HttpsAddress};
 use sniffer_engine::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched};
 use sniffer_engine::lists::{
-    Age, Failure, FailureKind, LedgerProblem, ListsProblem, ParseError, SavedFailure, Trial,
-    UnreadLedger,
+    Age, Failure, FailureKind, LedgerProblem, ListStatus, ListsProblem, ParseError, SavedFailure,
+    Trial, UnreadLedger,
 };
 use sniffer_engine::location::GeoIpError;
 
@@ -16,9 +16,12 @@ use crate::command::{
 };
 
 use super::general::{
-    AUTOMATIC, JSON_ONLY, JSON_OPTION, ago, counted, folder_error, shown, unreached,
+    AUTOMATIC, HTTP_STACK_NOT_OPENED, JSON_ONLY, JSON_OPTION, ago, counted, folder_error,
+    http_stack_failure, shown, unreached,
 };
 use super::lookups::as_number;
+
+const DOWNLOAD_UNFINISHED: &str = "the download didn't finish";
 
 pub(crate) const LISTS_COMMAND: CommandText = CommandText {
     usage: "sniffer lists [--for N] [--try LIST --from ADDRESS] [--json]",
@@ -345,15 +348,19 @@ pub(crate) fn tried(trial: &Trial) -> String {
     }
 }
 
-pub(crate) fn list_age(age: &Age, is_stale: bool, is_fetching: bool, now: SystemTime) -> String {
-    let age = match age {
+pub(crate) fn list_age(status: &ListStatus, now: SystemTime) -> String {
+    let age = match &status.age {
         Age::NotDownloadedYet => "Not downloaded yet".to_owned(),
         Age::BuiltIn => "Built in".to_owned(),
         Age::Updated(updated) => format!("Updated {}", ago(now, *updated)),
         Age::Unknown => "Downloaded, age unknown".to_owned(),
     };
-    let stale = if is_stale { ", stale" } else { "" };
-    let fetching = if is_fetching { ", refreshing" } else { "" };
+    let stale = if status.is_stale { ", stale" } else { "" };
+    let fetching = if status.is_fetching {
+        ", refreshing"
+    } else {
+        ""
+    };
     format!("{age}{stale}{fetching}")
 }
 
@@ -412,12 +419,12 @@ fn failure_kind(kind: FailureKind) -> &'static str {
     match kind {
         FailureKind::Unknown => "the last download failed",
         FailureKind::Address => "the list's address is no HTTPS address",
-        FailureKind::Stack => "Sniffer couldn't open Windows' HTTP stack",
+        FailureKind::Stack => HTTP_STACK_NOT_OPENED,
         FailureKind::Unreachable => "the server can't be reached",
         FailureKind::Status => "the server answered with an error code",
         FailureKind::TooLarge => "the download passed its ceiling",
         FailureKind::AwayFromHttps => "the server sent Sniffer away from HTTPS",
-        FailureKind::Unfinished => "the download didn't finish",
+        FailureKind::Unfinished => DOWNLOAD_UNFINISHED,
         FailureKind::Unparsed => "the download isn't the list",
         FailureKind::Empty => "the download holds no records",
         FailureKind::TooFew => "the download holds fewer than half of the records in use",
@@ -442,12 +449,7 @@ fn failure_kind(kind: FailureKind) -> &'static str {
 pub(crate) fn list_failure(failure: &Failure) -> String {
     let words = match failure {
         Failure::Address(address) => format!("{address} is no HTTPS address"),
-        Failure::Fetch(FetchError::Stack(reason)) => {
-            format!(
-                "Sniffer couldn't open Windows' HTTP stack: {}",
-                reason.text()
-            )
-        }
+        Failure::Fetch(FetchError::Stack(reason)) => http_stack_failure(reason),
         Failure::Fetch(FetchError::Unreachable(reason)) => {
             format!("the server can't be reached: {}", unreached(reason))
         }
@@ -457,15 +459,13 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
         Failure::Fetch(FetchError::TooLarge(ceiling)) => {
             format!("the download passed its ceiling of {} bytes", ceiling.0)
         }
-        Failure::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason)) => {
-            format!("the download didn't finish: {}", reason.text())
+        Failure::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason))
+        | Failure::Unsaved(reason) => format!("{DOWNLOAD_UNFINISHED}: {}", reason.text()),
+        Failure::Fetch(FetchError::Short { promised, sent }) => {
+            format!("{DOWNLOAD_UNFINISHED}: the server promised {promised} bytes and sent {sent}")
         }
-        Failure::Fetch(FetchError::Short { promised, sent }) => format!(
-            "the download didn't finish: the server promised {promised} bytes and sent {sent}"
-        ),
-        Failure::Unsaved(reason) => format!("the download didn't finish: {}", reason.text()),
-        Failure::NoFileName(key) => format!("the download didn't finish: {key} has no file name"),
-        Failure::NotAFileName(key) => format!("the download didn't finish: {key} is no file name"),
+        Failure::NoFileName(key) => format!("{DOWNLOAD_UNFINISHED}: {key} has no file name"),
+        Failure::NotAFileName(key) => format!("{DOWNLOAD_UNFINISHED}: {key} is no file name"),
         Failure::Unparsed(error) => format!("the download isn't the list: {}", parse_error(error)),
         Failure::TooFew { records, held } => {
             format!("the download holds {records} records, fewer than half of the {held} in use")

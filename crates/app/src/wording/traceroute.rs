@@ -41,10 +41,14 @@ pub(crate) fn not_hops(given: &str) -> String {
     format!("{HOPS_FLAG} takes a whole number from 1 to 255, not {given}.")
 }
 
+fn counted_hops(hops: u8) -> String {
+    counted(u32::from(hops), "hop", "hops")
+}
+
 pub(crate) fn trace_heading(target: IpAddr, maximum_hops: u8, timeout: Duration) -> String {
     format!(
         "Tracing the route to {target} over at most {}, waiting up to {} ms for each probe.",
-        counted(u32::from(maximum_hops), "hop", "hops"),
+        counted_hops(maximum_hops),
         timeout.as_millis()
     )
 }
@@ -115,23 +119,26 @@ pub(crate) fn trace_hop(hop: &Hop) -> String {
 pub(crate) fn trace_ending(
     target: IpAddr,
     ending: Ending,
-    last_hop: u8,
+    last_hop: Option<u8>,
     maximum_hops: u8,
 ) -> String {
+    let hop = last_hop.unwrap_or_default();
     match ending {
-        Ending::Reached => format!("Reached {target} at hop {last_hop}."),
+        Ending::Reached => format!("Reached {target} at hop {hop}."),
         Ending::Unreachable { from, kind } => format!(
-            "Stopped at hop {last_hop}: {from} says {} is unreachable.",
+            "Stopped at hop {hop}: {from} says {} is unreachable.",
             unreachable_part(kind)
         ),
-        Ending::Failed { code } => format!(
-            "Stopped at hop {last_hop}: Windows couldn't send the echo, its code is {code}."
-        ),
+        Ending::Failed { code } => {
+            format!("Stopped at hop {hop}: Windows couldn't send the echo, its code is {code}.")
+        }
         Ending::OutOfHops => format!(
             "Didn't reach {target} within {}.",
-            counted(u32::from(maximum_hops), "hop", "hops")
+            counted_hops(maximum_hops)
         ),
-        Ending::Interrupted if last_hop == 0 => "You stopped it before the first hop.".to_owned(),
-        Ending::Interrupted => format!("You stopped it at hop {last_hop}."),
+        Ending::Interrupted => match last_hop {
+            None => "You stopped it before the first hop.".to_owned(),
+            Some(hop) => format!("You stopped it at hop {hop}."),
+        },
     }
 }

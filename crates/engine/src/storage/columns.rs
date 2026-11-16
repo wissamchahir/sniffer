@@ -35,6 +35,8 @@ mod tests {
 
     use super::{address, milliseconds, time};
 
+    const END_OF_YEAR_9999_MILLISECONDS: i64 = 253_402_300_799_999;
+
     #[test]
     fn keeps_times_to_the_millisecond_and_refuses_a_time_sniffer_never_saved() {
         let moment = SystemTime::UNIX_EPOCH + Duration::from_millis(1_762_524_985_123);
@@ -72,13 +74,11 @@ mod tests {
 
         #[test]
         fn reads_back_every_stored_time_and_address(
-            saved in 0_i64..=i64::MAX,
+            saved in 0_i64..=END_OF_YEAR_9999_MILLISECONDS,
             ipv4 in any::<u32>(),
             ipv6 in any::<u128>(),
         ) {
-            if let Ok(moment) = time(saved) {
-                prop_assert_eq!(milliseconds(moment), saved);
-            }
+            prop_assert_eq!(time(saved).map(milliseconds), Ok(saved));
             for peer in [
                 IpAddr::V4(Ipv4Addr::from_bits(ipv4)),
                 IpAddr::V6(Ipv6Addr::from_bits(ipv6)),

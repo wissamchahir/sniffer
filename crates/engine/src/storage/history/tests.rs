@@ -6,8 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::{
-    Health, HistoryRecorder, SAVE_INTERVAL, SeenCounts, SniffNumber, StoredJoin, everyone, peer,
-    sessions_before,
+    Health, HistoryRecorder, SeenCounts, SniffNumber, StoredJoin, everyone, peer, sessions_before,
 };
 use crate::analysis::Spread;
 use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
@@ -180,18 +179,20 @@ fn counts_each_rolling_period_at_the_edge_of_its_last_packet() {
         let inside: IpAddr = Ipv4Addr::new(198, 51, 100, 10 + offset).into();
         let outside: IpAddr = Ipv4Addr::new(198, 51, 100, 20 + offset).into();
         let exact: IpAddr = Ipv4Addr::new(198, 51, 100, 30 + offset).into();
-        for (address, last, expected) in [
+        for (case, address, last, expected) in [
             (
+                "inside",
                 inside,
                 now - *period + Duration::from_millis(1),
                 seen_from(index),
             ),
             (
+                "outside",
                 outside,
                 now - *period - Duration::from_millis(1),
                 seen_from(index + 1),
             ),
-            (exact, now - *period, seen_from(index)),
+            ("exact", exact, now - *period, seen_from(index)),
         ] {
             saved_session(&mut recorder, &history, &clock, &run, address, last);
             assert_eq!(
@@ -200,7 +201,8 @@ fn counts_each_rolling_period_at_the_edge_of_its_last_packet() {
                     .expect("the peer")
                     .summary
                     .seen,
-                expected
+                expected,
+                "the {case} case of the {period:?} period"
             );
         }
     }
@@ -588,7 +590,7 @@ fn counts_in_memory_and_saves_five_seconds_after_the_first_unsaved_packet() {
         &datagram(FRIEND, Direction::Received, 60, 2),
         clock.at(2),
     );
-    assert_eq!(recorder.due(), Some(clock.at(1).instant + SAVE_INTERVAL));
+    assert_eq!(recorder.due(), Some(clock.at(6).instant));
     assert_eq!(joins(&history), 0);
     recorder.save(&history, clock.at(6)).expect("it saves");
     assert_eq!(recorder.due(), None);
@@ -851,7 +853,7 @@ fn keeps_unsaved_counts_after_a_failed_save_and_tries_again_later() {
     recorder
         .save(&history, clock.at(6))
         .expect_err("the refused save fails");
-    assert_eq!(recorder.due(), Some(clock.at(6).instant + SAVE_INTERVAL));
+    assert_eq!(recorder.due(), Some(clock.at(11).instant));
     feed(
         &mut recorder,
         &history,
@@ -930,7 +932,7 @@ fn keeps_the_join_when_the_peer_count_cannot_be_saved() {
     recorder
         .save(&history, clock.at(6))
         .expect_err("the refused save fails");
-    assert_eq!(recorder.due(), Some(clock.at(6).instant + SAVE_INTERVAL));
+    assert_eq!(recorder.due(), Some(clock.at(11).instant));
     make_room(&history);
     recorder.save(&history, clock.at(12)).expect("it saves now");
     assert_eq!(joins(&history), 1);
@@ -1061,7 +1063,7 @@ fn a_failure_survives_a_resume_and_a_later_packet_until_a_save_succeeds() {
         clock.at(2),
     );
     assert!(is_failing(&recorder));
-    assert_eq!(recorder.due(), Some(clock.at(2).instant + SAVE_INTERVAL));
+    assert_eq!(recorder.due(), Some(clock.at(7).instant));
     feed(
         &mut recorder,
         &history,
@@ -1069,7 +1071,7 @@ fn a_failure_survives_a_resume_and_a_later_packet_until_a_save_succeeds() {
         clock.at(3),
     );
     assert!(is_failing(&recorder));
-    assert_eq!(recorder.due(), Some(clock.at(2).instant + SAVE_INTERVAL));
+    assert_eq!(recorder.due(), Some(clock.at(7).instant));
     feed(
         &mut recorder,
         &history,
@@ -1077,7 +1079,7 @@ fn a_failure_survives_a_resume_and_a_later_packet_until_a_save_succeeds() {
         clock.at(4),
     );
     assert!(is_failing(&recorder));
-    assert_eq!(recorder.due(), Some(clock.at(2).instant + SAVE_INTERVAL));
+    assert_eq!(recorder.due(), Some(clock.at(7).instant));
     make_room(&history);
     recorder.save(&history, clock.at(7)).expect("it saves now");
     assert_eq!(recorder.health(), &Health::Clean);
@@ -1185,7 +1187,7 @@ fn packets_heard_while_the_disk_refuses_wait_for_the_next_save() {
         clock.at(2),
     );
     assert!(is_failing(&recorder));
-    assert_eq!(recorder.due(), Some(clock.at(2).instant + SAVE_INTERVAL));
+    assert_eq!(recorder.due(), Some(clock.at(7).instant));
     make_room(&history);
     feed(
         &mut recorder,

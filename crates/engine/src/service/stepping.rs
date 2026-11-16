@@ -81,14 +81,16 @@ impl Presence {
         whereabouts.askers.clear();
     }
 
-    fn go_outside(&self, is_outside: bool) {
+    fn go_outside(&self) {
         let mut whereabouts = self.whereabouts();
-        whereabouts.is_outside = is_outside;
-        if is_outside {
-            for (_, asker) in whereabouts.askers.drain(..) {
-                let _ = asker.send(());
-            }
+        whereabouts.is_outside = true;
+        for (_, asker) in whereabouts.askers.drain(..) {
+            let _ = asker.send(());
         }
+    }
+
+    fn come_back_inside(&self) {
+        self.whereabouts().is_outside = false;
     }
 
     fn ask(&self, answered: &Sender<()>) -> Asked {
@@ -123,9 +125,9 @@ pub fn waiting_outside<T>(work: impl FnOnce() -> T) -> T {
             done
         }
         Some(Here::Service(presence)) => {
-            presence.go_outside(true);
+            presence.go_outside();
             let done = work();
-            presence.go_outside(false);
+            presence.come_back_inside();
             done
         }
     }
@@ -148,16 +150,14 @@ impl<S: Service> Follower for Followed<S> {
             Asked::Outside => return true,
             Asked::Waiting(asker) => asker,
         };
-        let is_running = self.letters.send(Letter::Idle(answered)).is_ok()
-            && match answer.recv_timeout(PATIENCE) {
-                Ok(()) => true,
-                Err(RecvTimeoutError::Disconnected) => false,
-                Err(RecvTimeoutError::Timeout) => {
-                    unreachable!(
-                        "a service on a stepped clock stayed busy past the tests' patience"
-                    )
-                }
-            };
+        let is_running = self.letters.send(Letter::Idle(answered)).is_ok() && {
+            let heard = answer.recv_timeout(PATIENCE);
+            crate::test_support::gives_up_when(
+                heard == Err(RecvTimeoutError::Timeout),
+                "a service on a stepped clock stayed busy past the tests' patience",
+            );
+            heard.is_ok()
+        };
         self.presence.forget(asker);
         is_running
     }

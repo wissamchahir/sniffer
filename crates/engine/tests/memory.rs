@@ -112,40 +112,56 @@ fn measures_the_memory_each_peer_holds() {
     }
 }
 
+#[cfg(windows)]
+const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 14_632_048;
+#[cfg(windows)]
+const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 742;
+#[cfg(windows)]
+const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
+#[cfg(windows)]
+const CEILING_DIVISOR: usize = 20;
+
+#[cfg(windows)]
+fn filled_and_held(count: u32) -> (Peers, usize) {
+    let before = HELD.load(Ordering::Relaxed);
+    let peers = filled(count);
+    let held = HELD.load(Ordering::Relaxed) - before;
+    (peers, held)
+}
+
 #[test]
 #[cfg(windows)]
-fn keeps_the_measured_memory_of_each_peer_and_a_full_table() {
-    const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 14_632_048;
-    const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 742;
-    const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
-    const CEILING_DIVISOR: usize = 20;
+fn keeps_the_measured_memory_of_each_peer() {
+    const COUNT: u32 = 1_000;
     let _measuring = MEASURING.lock().recovered();
+    let (peers, held) = filled_and_held(COUNT);
+    assert!(
+        held <= BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC
+            * usize::try_from(COUNT).expect("a count"),
+        "{held} at {COUNT}"
+    );
+    assert_eq!(peers.count(), usize::try_from(COUNT).expect("a count"));
+}
 
-    for count in [1_000, u32::try_from(PEER_LIMIT).expect("the limit fits")] {
-        let before = HELD.load(Ordering::Relaxed);
-        let peers = filled(count);
-        let held = HELD.load(Ordering::Relaxed) - before;
-        assert!(
-            held <= BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC
-                * usize::try_from(count).expect("a count"),
-            "{held} at {count}"
-        );
-        if count == u32::try_from(PEER_LIMIT).expect("the limit fits") {
-            assert!(
-                held <= BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC
-                    + BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC / CEILING_DIVISOR,
-                "{held}"
-            );
-            let snapshot = peers.clone();
-            let shared = HELD.load(Ordering::Relaxed) - before - held;
-            assert!(
-                shared
-                    <= BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC
-                        + BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC / CEILING_DIVISOR,
-                "{shared}"
-            );
-            assert_eq!(snapshot.count(), peers.count());
-        }
-        assert_eq!(peers.count(), usize::try_from(count).expect("a count"));
-    }
+#[test]
+#[cfg(windows)]
+fn keeps_the_measured_memory_of_a_full_table_and_one_snapshot() {
+    let _measuring = MEASURING.lock().recovered();
+    let (peers, held) = filled_and_held(u32::try_from(PEER_LIMIT).expect("the limit fits"));
+    assert!(
+        held <= BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC
+            + BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC / CEILING_DIVISOR,
+        "{held}"
+    );
+    let before_snapshot = HELD.load(Ordering::Relaxed);
+    let snapshot = peers.clone();
+    let shared = HELD.load(Ordering::Relaxed) - before_snapshot;
+    assert!(
+        shared
+            <= BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC
+                + BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC / CEILING_DIVISOR,
+        "{shared}"
+    );
+    assert_eq!(snapshot.count(), peers.count());
+    assert_eq!(peers.count(), PEER_LIMIT);
 }

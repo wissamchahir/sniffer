@@ -53,8 +53,25 @@ impl From<DatabaseError> for Unopened {
     }
 }
 
-const WRITE_AHEAD_LOG: &str = "-wal";
-const SHARED_MEMORY: &str = "-shm";
+#[derive(Clone, Copy)]
+enum Sidecar {
+    Database,
+    WriteAheadLog,
+    SharedMemory,
+}
+
+impl Sidecar {
+    const BESIDE_THE_DATABASE: [Self; 2] = [Self::WriteAheadLog, Self::SharedMemory];
+
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Database => "",
+            Self::WriteAheadLog => "-wal",
+            Self::SharedMemory => "-shm",
+        }
+    }
+}
+
 const TABLE_NAMES: &str = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
 const NOTEBOOK_APPLICATION: i64 = 0x534E_464E;
 const HISTORY_APPLICATION: i64 = 0x534E_4648;
@@ -129,14 +146,9 @@ impl File {
         if found > known {
             return Err(Unopened::Newer { found, known });
         }
-        let is_marked = self.check(&database, found)?;
+        let application_to_stamp = self.application_to_stamp(&database, found)?;
         database.execute(self.settings())?;
-        migrate(
-            &database,
-            layouts,
-            found,
-            (!is_marked).then_some(self.application()),
-        )?;
+        migrate(&database, layouts, found, application_to_stamp)?;
         if let Some(repair) = self.filing().repair {
             repair(&database)?;
         }
@@ -144,15 +156,19 @@ impl File {
         Ok(database)
     }
 
-    fn check(self, database: &Database, version: i64) -> Result<bool, Unopened> {
+    fn application_to_stamp(
+        self,
+        database: &Database,
+        version: i64,
+    ) -> Result<Option<i64>, Unopened> {
         let application = read_integer(database, "PRAGMA application_id")?;
         if application == self.application() {
-            return Ok(true);
+            return Ok(None);
         }
         if application != 0 || !self.has_own_tables(database, version)? {
             return Err(self.other_programs_file());
         }
-        Ok(false)
+        Ok(Some(self.application()))
     }
 
     fn has_own_tables(self, database: &Database, version: i64) -> Result<bool, DatabaseError> {
@@ -194,7 +210,8 @@ impl File {
 
     fn move_sidecars(self, folder: &Path, kept: &str) -> Result<(), Unopened> {
         let name = self.name();
-        for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
+        for sidecar in Sidecar::BESIDE_THE_DATABASE {
+            let suffix = sidecar.suffix();
             let source = folder.join(format!("{name}{suffix}"));
             if source.exists() {
                 fs::rename(&source, folder.join(format!("{kept}{suffix}")))
@@ -245,8 +262,9 @@ impl File {
     }
 
     fn has_corrupt_sidecar(folder: &Path, kept: &str) -> bool {
-        folder.join(format!("{kept}{WRITE_AHEAD_LOG}")).is_file()
-            || folder.join(format!("{kept}{SHARED_MEMORY}")).is_file()
+        Sidecar::BESIDE_THE_DATABASE
+            .iter()
+            .any(|sidecar| folder.join(format!("{kept}{}", sidecar.suffix())).is_file())
     }
 
     pub(crate) fn move_from(self, folder: &Path, into: &Path) -> Result<(), Unopened> {
@@ -262,7 +280,11 @@ impl File {
         }
         if is_arrived
             && into
-                .join(format!("{}{WRITE_AHEAD_LOG}", self.name()))
+                .join(format!(
+                    "{}{}",
+                    self.name(),
+                    Sidecar::WriteAheadLog.suffix()
+                ))
                 .exists()
         {
             return Ok(());
@@ -270,16 +292,17 @@ impl File {
         if source.exists() {
             refuse_a_held_notebook(&source)?;
         }
-        for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
-            self.move_one(folder, into, suffix)?;
+        for sidecar in Sidecar::BESIDE_THE_DATABASE {
+            self.move_one(folder, into, sidecar)?;
         }
         if !is_arrived {
-            self.move_one(folder, into, "")?;
+            self.move_one(folder, into, Sidecar::Database)?;
         }
         Ok(())
     }
 
-    fn move_one(self, folder: &Path, into: &Path, suffix: &str) -> Result<(), Unopened> {
+    fn move_one(self, folder: &Path, into: &Path, sidecar: Sidecar) -> Result<(), Unopened> {
+        let suffix = sidecar.suffix();
         let source = folder.join(format!("{}{suffix}", self.name()));
         let target = into.join(format!("{}{suffix}", self.name()));
         if !source.exists() {

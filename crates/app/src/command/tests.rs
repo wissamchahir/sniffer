@@ -18,8 +18,8 @@ use crate::test_support::fixed;
 use proptest::prelude::*;
 
 use super::{
-    CommandFailure, CommandOption, FLAG_PREFIX, FOR_FLAG, commands, deadline_at, main, options,
-    options_and_one_word, positional, run, unable_to_start, with_engine, with_pinging,
+    CommandFailure, CommandOption, FLAG_PREFIX, FOR_FLAG, Format, commands, deadline_at, main,
+    options, options_and_one_word, positional, run, unable_to_start, with_engine, with_pinging,
     with_storage,
 };
 use crate::test_support::{
@@ -182,13 +182,13 @@ fn a_failure_with_json_names_each_readiness_answer() {
     ];
     for (failure, code, message, expected_text) in failures {
         let mut errors = Vec::new();
-        assert_eq!(super::write_failure(&failure, &mut errors, true), 1);
+        assert_eq!(super::write_failure(&failure, &mut errors, Format::Json), 1);
         assert_eq!(
             String::from_utf8(errors).expect("the errors are text"),
             format!("{{\"error\":{{\"code\":\"{code}\",\"message\":\"{message}\"}}}}\n")
         );
         let mut text = Vec::new();
-        super::write_failure(&failure, &mut text, false);
+        super::write_failure(&failure, &mut text, Format::Text);
         assert_eq!(
             String::from_utf8(text).expect("the errors are text"),
             expected_text

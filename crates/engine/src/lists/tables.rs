@@ -1,6 +1,7 @@
 use std::sync::{Arc, LazyLock};
 
 use super::formats::{ParseError, text};
+use super::index::Share;
 use crate::VariantArray;
 use crate::json::{self, Json};
 
@@ -105,8 +106,8 @@ struct CompanyNetwork {
 pub(crate) struct NetworkTables {
     networks: Vec<CompanyNetwork>,
     words: Vec<(WordTable, String)>,
-    hosting_share_cap: u32,
-    flagged_hosting_share_cap: u32,
+    hosting_share_cap: Share,
+    flagged_hosting_share_cap: Share,
 }
 
 impl NetworkTables {
@@ -135,7 +136,7 @@ impl NetworkTables {
         let caps = rows(CAPS, section(CAPS)?, |row| {
             Some((
                 known(row, CapTable::VARIANTS, CapTable::key)?,
-                whole_number(row.member("hundredths-of-a-percent")?)?,
+                Share::of(whole_number(row.member("hundredths-of-a-percent")?)?),
             ))
         })?;
         let cap = |wanted: CapTable| {
@@ -175,11 +176,11 @@ impl NetworkTables {
             .map(|row| (&*row.company, row.network))
     }
 
-    pub(crate) fn hosting_share_cap(&self) -> u32 {
+    pub(crate) fn hosting_share_cap(&self) -> Share {
         self.hosting_share_cap
     }
 
-    pub(crate) fn flagged_hosting_share_cap(&self) -> u32 {
+    pub(crate) fn flagged_hosting_share_cap(&self) -> Share {
         self.flagged_hosting_share_cap
     }
 

@@ -7,8 +7,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::{
-    Event, Output, Progress, Recorder, Recording, RecordingError, RecordingFailure, Written,
-    attach, attach_on,
+    CaptureLink, Event, Output, Progress, Recorder, Recording, RecordingError, RecordingFailure,
+    Written, attach, attach_on,
 };
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::AddressBlock;
@@ -157,7 +157,7 @@ impl Write for Panicking {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        panic!("the disk vanished")
+        std::panic::panic_any("the disk vanished")
     }
 }
 
@@ -264,8 +264,12 @@ fn saved(
     assert!(until(&sniffer, || sniffer.handled().kept >= datagrams));
     assert!(sniffer.has_flushed_capture() && recording.recorder.has_flushed());
     clock.advance(STATISTICS_INTERVAL);
-    assert!(recording.recorder.has_flushed() && recording.recorder.has_flushed());
+    assert!(has_woken(recording));
     recording.progress()
+}
+
+fn has_woken(recording: &Recording) -> bool {
+    recording.recorder.has_flushed() && recording.recorder.has_flushed()
 }
 
 fn kinds(entries: &[Entry]) -> Vec<String> {
@@ -552,60 +556,81 @@ fn publishes_its_progress_and_statistics_once_a_tick_while_datagrams_arrive() {
     );
 }
 
+fn finished_after_statistics(statistics: Statistics, is_paused: bool) -> Vec<Entry> {
+    let computer = TestCapture::opened();
+    let sniffer = engine(&computer);
+    let file = File::default();
+    let recording = recording(&sniffer, &file);
+    assert!(has_started(&sniffer));
+    assert!(until(&sniffer, || matches!(
+        sniffer.capture().state,
+        CaptureState::Capturing { .. }
+    )));
+    assert!(until(&sniffer, || computer
+        .has_delivered(0, CaptureEvent::Statistics(statistics))));
+    assert!(until(
+        &sniffer,
+        || matches!(sniffer.capture().state, CaptureState::Capturing {
+                statistics: Some(latest),
+                ..
+            } if latest == statistics)
+    ));
+    if is_paused {
+        computer.unplug();
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Paused { .. }
+        )));
+    }
+    let progress = recording.finish().expect("the recording finishes");
+    assert_eq!(progress.closed, Some(RunNumber::of(1)));
+    file.entries()
+}
+
+fn has_statistics_of_run_one(saved: &[Entry], statistics: Statistics) -> bool {
+    saved.iter().any(|entry| {
+        matches!(
+            entry,
+            Entry::Statistics {
+                statistics: found,
+                ..
+            } if found.run == RunNumber::of(1) && found.statistics == statistics
+        )
+    })
+}
+
 #[test]
-fn keeps_the_last_statistics_of_a_run_that_pauses_or_closes() {
+fn keeps_the_last_statistics_of_a_run_that_pauses() {
     let statistics = Statistics {
         received: 32,
         dropped: 7,
     };
-    for is_paused in [true, false] {
-        let computer = TestCapture::opened();
-        let sniffer = engine(&computer);
-        let file = File::default();
-        let recording = recording(&sniffer, &file);
-        assert!(has_started(&sniffer));
-        assert!(until(&sniffer, || matches!(
-            sniffer.capture().state,
-            CaptureState::Capturing { .. }
-        )));
-        assert!(until(&sniffer, || computer
-            .has_delivered(0, CaptureEvent::Statistics(statistics))));
-        assert!(until(
-            &sniffer,
-            || matches!(sniffer.capture().state, CaptureState::Capturing {
-                    statistics: Some(latest),
-                    ..
-                } if latest == statistics)
-        ));
-        if is_paused {
-            computer.unplug();
-            assert!(until(&sniffer, || matches!(
-                sniffer.capture().state,
-                CaptureState::Paused { .. }
-            )));
-        }
-        let progress = recording.finish().expect("the recording finishes");
-        assert_eq!(progress.closed, Some(RunNumber::of(1)));
-        let saved = file.entries();
-        let kinds = kinds(&saved);
-        let position = |kind: &str| kinds.iter().position(|found| found == kind);
-        assert!(
-            position("statistics").is_some_and(
-                |statistics| position("paused").is_none_or(|paused| statistics < paused)
-            ),
-            "{kinds:?}"
-        );
-        assert!(
-            saved.iter().any(|entry| matches!(
-                entry,
-                Entry::Statistics {
-                    statistics: found,
-                    ..
-                } if found.run == RunNumber::of(1) && found.statistics == statistics
-            )),
-            "{saved:?}"
-        );
-    }
+    let saved = finished_after_statistics(statistics, true);
+    let kinds = kinds(&saved);
+    let position = |kind: &str| kinds.iter().position(|found| found == kind);
+    assert!(
+        position("statistics").is_some() && position("statistics") < position("paused"),
+        "{kinds:?}"
+    );
+    assert!(position("paused").is_some(), "{kinds:?}");
+    assert!(has_statistics_of_run_one(&saved, statistics), "{saved:?}");
+}
+
+#[test]
+fn keeps_the_last_statistics_of_a_run_that_closes() {
+    let statistics = Statistics {
+        received: 32,
+        dropped: 7,
+    };
+    let saved = finished_after_statistics(statistics, false);
+    let kinds = kinds(&saved);
+    let position = |kind: &str| kinds.iter().position(|found| found == kind);
+    assert!(position("paused").is_none(), "{kinds:?}");
+    assert!(
+        position("statistics").is_some() && position("statistics") < position("closed"),
+        "{kinds:?}"
+    );
+    assert!(has_statistics_of_run_one(&saved, statistics), "{saved:?}");
 }
 
 #[test]
@@ -744,8 +769,7 @@ fn examines_a_recording_that_cannot_start_without_leaving_its_file() {
     assert!(path.exists());
     let refused = attach_on(
         thread::Builder::new().stack_size(1 << 50),
-        &capture.commands(),
-        capture.view(),
+        CaptureLink::of(&capture),
         &changes,
         output,
     )
@@ -759,14 +783,13 @@ fn examines_a_recording_that_cannot_start_without_leaving_its_file() {
 fn refuses_a_recording_when_the_capture_feed_is_gone() {
     let changes = Changes::default();
     let running = bare_capture(&changes);
-    let capture = running.commands();
-    let view = running.view();
+    let capture = CaptureLink::of(&running);
     assert_eq!(running.finish(), Ok(()));
     let scratch = Scratch::new();
     let path = scratch.path().join("recording");
     let output =
         Output::create(path.to_str().expect("a path"), create).expect("the file is created");
-    let refused = attach(&capture, view, &Changes::default(), output)
+    let refused = attach(capture, &Changes::default(), output)
         .err()
         .expect("the capture feed is gone");
     assert_eq!(refused.thread, "recorder");

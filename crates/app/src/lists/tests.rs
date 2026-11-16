@@ -392,7 +392,12 @@ fn types_each_address_from_the_lists_it_kept() {
         ),
         (vec!["types"], "--for is needed, in seconds."),
     ] {
-        let outcome = run_creating(&arguments, || unreachable!(), "", crate::recording::create);
+        let outcome = run_creating(
+            &arguments,
+            crate::test_support::no_engine,
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 2);
         assert!(outcome.errors.starts_with(error), "{}", outcome.errors);
     }
@@ -1010,7 +1015,12 @@ fn refuses_each_hiding_rule_it_cannot_read() {
     ] {
         let mut arguments = vec!["types", "--for", "0"];
         arguments.extend(rule);
-        let refused = run_creating(&arguments, || unreachable!(), "", crate::recording::create);
+        let refused = run_creating(
+            &arguments,
+            crate::test_support::no_engine,
+            "",
+            crate::recording::create,
+        );
         assert_eq!(refused.code, 2);
         assert!(refused.errors.starts_with(error), "{}", refused.errors);
     }
@@ -1287,7 +1297,12 @@ fn refuses_options_it_cannot_follow() {
             "--for takes a whole number of seconds, not soon.",
         ),
     ] {
-        let outcome = run_creating(&arguments, || unreachable!(), "", crate::recording::create);
+        let outcome = run_creating(
+            &arguments,
+            crate::test_support::no_engine,
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 2);
         assert!(outcome.errors.starts_with(message), "{}", outcome.errors);
     }

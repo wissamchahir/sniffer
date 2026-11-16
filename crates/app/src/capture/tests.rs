@@ -20,7 +20,7 @@ use sniffer_engine::npcap::NpcapProblem;
 use sniffer_engine::processes::{Endpoint, Process, ProcessName, Reading};
 use sniffer_engine::service::Stopped;
 use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
-use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer, Why};
+use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 use sniffer_engine::watch::Watcher;
 
 use super::follow::{Frames, Typed, follow, show, typed_lines};
@@ -650,7 +650,7 @@ fn watch_gives_each_peer_the_class_analyse_gives_for_the_same_packets() {
 fn refuses_a_report_it_cannot_read_or_trust() {
     let missing = Scratch::new().path().join("no-such-report.md");
     let given = missing.to_string_lossy();
-    let outcome = watch(&["--numbers", &given], || unreachable!());
+    let outcome = run_without_engine(&["watch", "--numbers", &given]);
     assert_eq!(outcome.code, 1);
     assert!(
         outcome
@@ -668,7 +668,7 @@ fn refuses_a_report_it_cannot_read_or_trust() {
             "- Quiet after: not measured, no players",
         ),
     );
-    let outcome = watch(&["--numbers", &path.to_string_lossy()], || unreachable!());
+    let outcome = run_without_engine(&["watch", "--numbers", &path.to_string_lossy()]);
     fs::remove_file(&path).expect("the report is removed");
     assert_eq!(outcome.code, 1);
     assert!(
@@ -688,7 +688,7 @@ fn a_refused_report_cannot_send_an_escape_sequence_to_the_terminal() {
         "hostile.md",
         &format!("{REPORT}- Owned\u{1b}[2J\u{1b}]0;owned\u{7}: 1 s, from 1 gap, of a test, x\n"),
     );
-    let outcome = watch(&["--numbers", &path.to_string_lossy()], || unreachable!());
+    let outcome = run_without_engine(&["watch", "--numbers", &path.to_string_lossy()]);
     fs::remove_file(&path).expect("the report is removed");
     assert_eq!(outcome.code, 1);
     assert!(
@@ -725,7 +725,7 @@ fn reads_back_the_numbers_analyse_writes_for_a_recording_with_no_time() {
     ]);
     assert_eq!(analysed.code, 0, "{}", analysed.errors);
     let given = numbers.to_string_lossy();
-    let outcome = watch(&["--numbers", &given], || unreachable!());
+    let outcome = run_without_engine(&["watch", "--numbers", &given]);
     assert_eq!(outcome.code, 1);
     assert!(
         outcome
@@ -823,13 +823,13 @@ impl Write for FailureAfterTheFirstFrame<'_> {
         self.written.extend_from_slice(bytes);
         if let Some(release) = self.release.take() {
             let _ = release.send(());
-            assert!(
-                crate::test_support::until(self.sniffer, |capture| capture
-                    .state
-                    .failure()
-                    .is_some()),
-                "the failure is heard before the first frame is written"
-            );
+            if !crate::test_support::until(self.sniffer, |capture| {
+                capture.state.failure().is_some()
+            }) {
+                return Err(std::io::Error::other(
+                    "the failure is heard before the first frame is written",
+                ));
+            }
         }
         Ok(bytes.len())
     }
@@ -1036,10 +1036,11 @@ impl Write for Releasing<'_> {
         self.written.extend_from_slice(bytes);
         if let Some(release) = self.release.take() {
             let _ = release.send(());
-            assert!(
-                crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1),
-                "the packet is heard before the next frame"
-            );
+            if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(std::io::Error::other(
+                    "the packet is heard before the next frame",
+                ));
+            }
         }
         Ok(bytes.len())
     }
@@ -1276,10 +1277,11 @@ impl Write for Delivering<'_> {
         self.written.extend_from_slice(bytes);
         if let Some(release) = self.release.take() {
             let _ = release.send(());
-            assert!(
-                crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1),
-                "the packet is heard before the frame is written"
-            );
+            if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(std::io::Error::other(
+                    "the packet is heard before the frame is written",
+                ));
+            }
         }
         Ok(bytes.len())
     }
@@ -1376,17 +1378,18 @@ struct Timed<'a> {
 
 impl Write for Timed<'_> {
     fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
-        unreachable!("frames arrive whole")
+        Err(std::io::Error::other("frames arrive whole"))
     }
 
     fn write_all(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
         self.frames.push(self.sniffer.now().instant);
         if let Some(release) = self.release.take() {
             let _ = release.send(());
-            assert!(
-                crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1),
-                "the packet is heard before the next frame"
-            );
+            if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(std::io::Error::other(
+                    "the packet is heard before the next frame",
+                ));
+            }
         }
         Ok(())
     }
@@ -1651,10 +1654,9 @@ impl Write for RefusingOnFirstFrame<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if let Some(release) = self.release.take() {
             let _ = release.send(());
-            assert!(
-                crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1),
-                "the peer is heard before the resume"
-            );
+            if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(std::io::Error::other("the peer is heard before the resume"));
+            }
             *self.computer.shared.refusal.lock().recovered() =
                 Some(Unopened::Thread(Message::new("the adapter refused Npcap")));
         }
@@ -1679,14 +1681,13 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
     );
     let sniffer = Sniffer::assemble(crate::test_support::engine(computer.clone()).parts(), None)
         .expect("the Sniffer starts");
-    let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
     let typed = crate::test_support::TypedLines::new("pause\nresume\n");
     let is_interrupted_once_read = || {
         typed.wait_once_taken();
         false
     };
     let host = crate::test_support::host()
-        .assembling(&parts)
+        .assembling(&crate::test_support::no_engine)
         .typing(&typed.typed)
         .interrupted_by(&is_interrupted_once_read);
     let mut output = RefusingOnFirstFrame {
@@ -1978,8 +1979,7 @@ fn refuses_a_duration_that_is_not_whole_seconds() {
 
 #[test]
 fn refuses_a_duration_no_deadline_can_hold() {
-    let never = || -> TestCapture { unreachable!("no engine") };
-    let outcome = watch(&["--for", "18446744073709551615"], never);
+    let outcome = run_without_engine(&["watch", "--for", "18446744073709551615"]);
     assert_eq!(outcome.code, 2);
     assert_eq!(outcome.output, "");
     assert_eq!(

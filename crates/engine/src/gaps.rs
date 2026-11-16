@@ -17,15 +17,24 @@ pub enum Gaps {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ring {
-    values: [u32; CAPACITY],
+    values: [Gap; CAPACITY],
     next: usize,
     length: usize,
 }
 
-fn gap_between(previous: SystemTime, time: SystemTime) -> u32 {
-    time.duration_since(previous).map_or(0, |since| {
-        u32::try_from(since.as_micros()).unwrap_or(u32::MAX)
-    })
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Gap {
+    microseconds: u32,
+}
+
+impl Gap {
+    fn between(previous: SystemTime, time: SystemTime) -> Self {
+        Self {
+            microseconds: time.duration_since(previous).map_or(0, |since| {
+                u32::try_from(since.as_micros()).unwrap_or(u32::MAX)
+            }),
+        }
+    }
 }
 
 impl Gaps {
@@ -34,14 +43,14 @@ impl Gaps {
             Self::Empty => *self = Self::One(time),
             Self::One(previous) => {
                 let mut ring = Box::<Ring>::default();
-                ring.push(gap_between(*previous, time));
+                ring.push(Gap::between(*previous, time));
                 *self = Self::Many {
                     previous: time,
                     ring,
                 };
             }
             Self::Many { previous, ring } => {
-                ring.push(gap_between(*previous, time));
+                ring.push(Gap::between(*previous, time));
                 *previous = time;
             }
         }
@@ -56,7 +65,7 @@ impl Gaps {
             .values
             .iter()
             .take(ring.length)
-            .map(|gap| u64::from(*gap))
+            .map(|gap| u64::from(gap.microseconds))
             .collect();
         Spread::of(values)
     }
@@ -65,7 +74,7 @@ impl Gaps {
 impl Default for Ring {
     fn default() -> Self {
         Self {
-            values: [0; CAPACITY],
+            values: [Gap::default(); CAPACITY],
             next: 0,
             length: 0,
         }
@@ -73,7 +82,7 @@ impl Default for Ring {
 }
 
 impl Ring {
-    fn push(&mut self, gap: u32) {
+    fn push(&mut self, gap: Gap) {
         if let Some(slot) = self.values.get_mut(self.next) {
             *slot = gap;
         }

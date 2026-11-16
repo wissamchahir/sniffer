@@ -15,10 +15,18 @@ pub const DEFAULT_TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
 pub const ECHO_INTERVAL: Duration = STATISTICS_INTERVAL;
 pub const ECHO_TIMEOUT: Duration = ECHO_INTERVAL;
 pub const LOG_LIMIT: usize = 3_600;
+const NANOSECONDS_PER_TENTH_OF_A_MILLISECOND: u128 = 100_000;
+const HALF_A_TENTH_OF_A_MILLISECOND_IN_NANOSECONDS: u128 =
+    NANOSECONDS_PER_TENTH_OF_A_MILLISECOND / 2;
+const RFC_3550_JITTER_GAIN_SHIFT: u32 = 4;
+const RFC_3550_JITTER_ROUNDING_HALF: u64 = 1 << (RFC_3550_JITTER_GAIN_SHIFT - 1);
 
 #[must_use]
 pub fn tenths_of_a_millisecond(duration: Duration) -> u128 {
-    duration.as_nanos().saturating_add(50_000) / 100_000
+    duration
+        .as_nanos()
+        .saturating_add(HALF_A_TENTH_OF_A_MILLISECOND_IN_NANOSECONDS)
+        / NANOSECONDS_PER_TENTH_OF_A_MILLISECOND
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,13 +162,18 @@ impl LineState {
                     .saturating_sub(previous)
                     .max(previous.saturating_sub(delay));
                 let nanoseconds = u64::try_from(difference.as_nanos()).unwrap_or(u64::MAX);
-                let correction = self.scaled_jitter.saturating_add(8) >> 4;
+                let correction = self
+                    .scaled_jitter
+                    .saturating_add(RFC_3550_JITTER_ROUNDING_HALF)
+                    >> RFC_3550_JITTER_GAIN_SHIFT;
                 self.scaled_jitter = self
                     .scaled_jitter
                     .saturating_add(nanoseconds)
                     .saturating_sub(correction);
             }
-            self.jitter = Some(Duration::from_nanos(self.scaled_jitter >> 4));
+            self.jitter = Some(Duration::from_nanos(
+                self.scaled_jitter >> RFC_3550_JITTER_GAIN_SHIFT,
+            ));
             self.previous = Some(delay);
         } else {
             self.lost = self.lost.saturating_add(1);

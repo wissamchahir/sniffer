@@ -1,14 +1,12 @@
 use super::super::SHA_256_BYTES;
+use super::super::catalogue::CatalogueLink;
 use super::{ParseError, text};
 
 const HEX_DIGITS_PER_BYTE: usize = 2;
 const SHA_256_HEX_DIGITS: usize = SHA_256_BYTES * HEX_DIGITS_PER_BYTE;
 
-pub(crate) fn link<'page>(
-    page: &'page str,
-    starts: &str,
-    ends: &str,
-) -> Result<&'page str, ParseError> {
+pub(crate) fn link(page: &str, link: CatalogueLink) -> Result<&str, ParseError> {
+    let CatalogueLink { starts, ends } = link;
     if starts.is_empty() || ends.is_empty() {
         return Err(ParseError::NoPageLink);
     }
@@ -27,9 +25,11 @@ pub(crate) fn link<'page>(
             .map_or(tail.len(), |path_end| starts.len() + path_end);
         let candidate = tail.get(..end).unwrap_or_default();
         if candidate.ends_with(ends) {
-            if found.is_some_and(|known| known != candidate) {
+            if let Some(known) = found
+                && known != candidate
+            {
                 return Err(ParseError::TwoPageFiles {
-                    first: found.unwrap_or_default().to_owned(),
+                    first: known.to_owned(),
                     second: candidate.to_owned(),
                 });
             }

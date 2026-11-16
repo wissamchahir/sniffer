@@ -28,7 +28,7 @@ pub const SHA_256_BYTES: usize = 32;
 #[cfg(feature = "fuzzing")]
 #[must_use]
 pub(crate) fn reads_list(download: &[u8]) -> usize {
-    const CEILING: u64 = 8 * 1024 * 1024;
+    const CEILING: catalogue::Bytes = catalogue::Bytes::of(8 * 1024 * 1024);
 
     let unpacked = refresh::unpack(download, CEILING);
     let body = unpacked.as_deref().unwrap_or(download);
@@ -40,7 +40,14 @@ pub(crate) fn reads_list(download: &[u8]) -> usize {
         });
     let _ = formats::checksum(body);
     if let Ok(text) = formats::text(body)
-        && formats::link(text, "https://download.microsoft.com/", ".json").is_ok()
+        && formats::link(
+            text,
+            catalogue::CatalogueLink {
+                starts: "https://download.microsoft.com/",
+                ends: ".json",
+            },
+        )
+        .is_ok()
     {
         records = records.saturating_add(1);
     }

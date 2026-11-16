@@ -5,6 +5,7 @@ use crate::json::Json;
 use crate::lists::ip_types;
 
 const COUNTRY_LETTERS: usize = 2;
+const ENTITIES_KEY: &str = "entities";
 const REGISTRANT_ROLE: &str = "registrant";
 const ABUSE_ROLE: &str = "abuse";
 #[cfg(test)]
@@ -69,15 +70,15 @@ impl Registration {
         let last: IpAddr = answer
             .member("endAddress")?
             .known(|text| text.parse().ok())?;
-        if first.is_ipv4() != last.is_ipv4() || !(first..=last).contains(&address) {
-            return None;
-        }
-        let entities = answer.member("entities").map_or(&[][..], Json::items);
         let mut registration = Self {
             first_address: first,
             last_address: last,
             ..Self::default()
         };
+        if !registration.has_address(address) {
+            return None;
+        }
+        let entities = answer.member(ENTITIES_KEY).map_or(&[][..], Json::items);
         registration.name = answer.member("name").and_then(Json::text).and_then(clean);
         registration.organization = organization(entities);
         registration.country = answer
@@ -127,7 +128,7 @@ fn abuse(entities: &[Json]) -> Option<String> {
         {
             return Some(email);
         }
-        waiting.extend(entity.member("entities").map_or(&[][..], Json::items));
+        waiting.extend(entity.member(ENTITIES_KEY).map_or(&[][..], Json::items));
     }
     None
 }

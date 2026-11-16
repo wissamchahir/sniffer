@@ -159,13 +159,17 @@ fn family_blocks(registry: &str, family: Family) -> Option<Arc<[SpecialBlock]>> 
 fn translated(address: Ipv6Addr) -> Option<Ipv4Addr> {
     let [first, second, third, fourth, fifth, sixth, high, low] = address.segments();
     ([first, second, third, fourth, fifth, sixth] == NAT64_PREFIX_SEGMENTS)
-        .then(|| Ipv4Addr::from((u32::from(high) << 16) | u32::from(low)))
+        .then(|| embedded_ipv4(high, low))
+}
+
+fn embedded_ipv4(high: u16, low: u16) -> Ipv4Addr {
+    Ipv4Addr::from((u32::from(high) << u16::BITS) | u32::from(low))
 }
 
 fn carried(address: Ipv6Addr) -> Option<Ipv4Addr> {
     let [prefix, high, low, ..] = address.segments();
     if prefix == SIX_TO_FOUR_PREFIX {
-        return Some(Ipv4Addr::from((u32::from(high) << 16) | u32::from(low)));
+        return Some(embedded_ipv4(high, low));
     }
     teredo::mapped(address).map(|(mapped, _)| mapped)
 }

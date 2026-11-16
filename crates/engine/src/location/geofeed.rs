@@ -35,6 +35,13 @@ struct Level {
     places: Vec<usize>,
 }
 
+struct Keyed {
+    is_ipv4: bool,
+    length: u8,
+    network: IpAddr,
+    place: usize,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Geofeed {
     levels: Vec<Level>,
@@ -45,30 +52,39 @@ impl Geofeed {
     pub(crate) fn new(rows: Vec<(AddressBlock, Stated)>) -> Self {
         let mut places: Vec<Stated> = Vec::new();
         let mut known: HashMap<Stated, usize> = HashMap::new();
-        let mut keyed: Vec<((bool, u8), IpAddr, usize)> = Vec::with_capacity(rows.len());
+        let mut keyed: Vec<Keyed> = Vec::with_capacity(rows.len());
         for (block, stated) in rows {
             let place = *known.entry(stated.clone()).or_insert_with(|| {
                 places.push(stated);
                 places.len() - 1
             });
-            keyed.push((
-                (block.is_ipv4(), block.prefix_length()),
-                block.first_address(),
+            keyed.push(Keyed {
+                is_ipv4: block.is_ipv4(),
+                length: block.prefix_length(),
+                network: block.first_address(),
                 place,
-            ));
+            });
         }
-        keyed.sort_by(|(level, network, _), (other_level, other_network, _)| {
-            other_level
-                .1
-                .cmp(&level.1)
-                .then_with(|| level.0.cmp(&other_level.0))
-                .then_with(|| network.cmp(other_network))
+        keyed.sort_by(|left, right| {
+            right
+                .length
+                .cmp(&left.length)
+                .then_with(|| left.is_ipv4.cmp(&right.is_ipv4))
+                .then_with(|| left.network.cmp(&right.network))
         });
-        keyed.dedup_by(|(level, network, _), (other_level, other_network, _)| {
-            level == other_level && network == other_network
+        keyed.dedup_by(|left, right| {
+            left.is_ipv4 == right.is_ipv4
+                && left.length == right.length
+                && left.network == right.network
         });
         let mut levels: Vec<Level> = Vec::new();
-        for ((is_ipv4, length), network, place) in keyed {
+        for Keyed {
+            is_ipv4,
+            length,
+            network,
+            place,
+        } in keyed
+        {
             match levels.last_mut() {
                 Some(level) if level.is_ipv4 == is_ipv4 && level.length == length => {
                     level.networks.push(network);

@@ -30,40 +30,38 @@ impl PingOnly {
     }
 
     pub fn ping(&self, request: PingRequest) -> Result<Ping<'_>, NotOneHost> {
-        if !is_one_host(request.target) {
-            return Err(NotOneHost(request.target));
-        }
+        let target = OneHost::parse(request.target)?;
         Ok(Ping {
             engine: self,
             request,
+            target,
             next_at: None,
             tally: Tally::default(),
         })
     }
 
     pub fn trace(&self, request: TraceRequest) -> Result<Trace<'_>, NotOneHost> {
-        if !is_one_host(request.target) {
-            return Err(NotOneHost(request.target));
-        }
+        let target = OneHost::parse(request.target)?;
         Ok(Trace {
             engine: self,
             request,
+            target,
             next_hop: 1,
             ending: (request.maximum_hops == 0).then_some(Ending::OutOfHops),
         })
     }
 
-    fn is_reaching(&self, due: Option<Instant>, is_interrupted: &dyn Fn() -> bool) -> bool {
+    fn wait_until_due(&self, due: Option<Instant>, is_interrupted: &dyn Fn() -> bool) -> Wait {
         loop {
             if is_interrupted() {
-                return false;
+                return Wait::Interrupted;
             }
             let Some(due) = due else {
-                return true;
+                return Wait::Due;
             };
             let now = self.changes.clock().now().instant;
             if now >= due {
-                return true;
+                return Wait::Due;
             }
             self.changes.wait(due.saturating_duration_since(now));
         }
@@ -71,12 +69,27 @@ impl PingOnly {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wait {
+    Due,
+    Interrupted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotOneHost(pub IpAddr);
 
-fn is_one_host(address: IpAddr) -> bool {
-    !(address.is_unspecified()
-        || address.is_multicast()
-        || address == IpAddr::V4(Ipv4Addr::BROADCAST))
+#[derive(Clone, Copy)]
+struct OneHost(IpAddr);
+
+impl OneHost {
+    fn parse(address: IpAddr) -> Result<Self, NotOneHost> {
+        if address.is_unspecified()
+            || address.is_multicast()
+            || address == IpAddr::V4(Ipv4Addr::BROADCAST)
+        {
+            return Err(NotOneHost(address));
+        }
+        Ok(Self(address))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +134,7 @@ impl Tally {
 pub struct Ping<'engine> {
     engine: &'engine PingOnly,
     request: PingRequest,
+    target: OneHost,
     next_at: Option<Instant>,
     tally: Tally,
 }
@@ -130,7 +144,7 @@ impl Ping<'_> {
         if self.tally.sent >= self.request.count || self.tally.is_interrupted {
             return None;
         }
-        if !self.engine.is_reaching(self.next_at, is_interrupted) {
+        if self.engine.wait_until_due(self.next_at, is_interrupted) == Wait::Interrupted {
             self.tally.is_interrupted = true;
             return None;
         }
@@ -138,7 +152,7 @@ impl Ping<'_> {
         let reply = self
             .engine
             .pinger
-            .echo(self.request.target, self.request.timeout, None);
+            .echo(self.target.0, self.request.timeout, None);
         self.next_at = sent_at.checked_add(INTERVAL);
         self.tally.record(&reply);
         Some(reply)
@@ -181,6 +195,7 @@ pub enum Step {
 pub struct Trace<'engine> {
     engine: &'engine PingOnly,
     request: TraceRequest,
+    target: OneHost,
     next_hop: u8,
     ending: Option<Ending>,
 }
@@ -199,7 +214,7 @@ impl Trace<'_> {
                 break;
             }
             replies.push(self.engine.pinger.echo(
-                self.request.target,
+                self.target.0,
                 self.request.timeout,
                 Some(number),
             ));

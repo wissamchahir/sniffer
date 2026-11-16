@@ -5,6 +5,8 @@ use crate::VariantArray;
 use crate::block::IpRange;
 use crate::location::{AsNumber, Geofeed};
 
+const HARDWARE_ADDRESS_BITS: u32 = 48;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Blocks {
     ranges: Vec<IpRange>,
@@ -84,16 +86,12 @@ impl Category {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Share(u32);
 
 impl Share {
     pub(crate) const fn of(hundredths: u32) -> Self {
         Self(hundredths)
-    }
-
-    pub(crate) const fn value(self) -> u32 {
-        self.0
     }
 }
 
@@ -140,7 +138,8 @@ impl Makers {
     pub(crate) fn of(&self, hardware: [u8; 6]) -> Option<&str> {
         let [first, second, third, fourth, fifth, sixth] = hardware;
         let whole = u64::from_be_bytes([0, 0, first, second, third, fourth, fifth, sixth]);
-        let assignment = whole.checked_shr(48_u32.saturating_sub(self.size.bits()))?;
+        let assignment =
+            whole.checked_shr(HARDWARE_ADDRESS_BITS.saturating_sub(self.size.bits()))?;
         self.table.of(&assignment).map(|maker| &**maker)
     }
 

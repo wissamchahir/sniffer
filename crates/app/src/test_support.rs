@@ -164,8 +164,8 @@ type Typed = std::sync::Mutex<Option<Box<dyn std::io::BufRead + Send>>>;
 
 static NOTHING_TYPED: Typed = std::sync::Mutex::new(None);
 
-fn no_engine() -> sniffer_engine::sniffer::Parts {
-    unreachable!("this test assembles no engine")
+pub(crate) fn no_engine() -> sniffer_engine::sniffer::Parts {
+    panic!("this test assembles no engine")
 }
 
 pub(crate) struct ClosesAt {
@@ -370,7 +370,7 @@ pub(crate) fn run_notifying(
 }
 
 pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
-    run_creating(arguments, || unreachable!(), "", crate::recording::create)
+    run_creating(arguments, no_engine, "", crate::recording::create)
 }
 
 const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");

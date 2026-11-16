@@ -29,6 +29,7 @@ pub enum Conditional<'validators> {
     IfChanged(&'validators Validators),
 }
 
+#[derive(Clone, Copy, Debug)]
 pub struct Request<'request> {
     pub address: &'request HttpsAddress,
     pub conditional: Conditional<'request>,
@@ -71,6 +72,7 @@ pub trait Exchange: Send {
     fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached>;
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outgoing<'request> {
     pub(super) address: &'request HttpsAddress,
     pub(super) headers: Vec<Header>,
@@ -206,7 +208,7 @@ impl Http {
                     request.stop,
                 );
                 match received {
-                    Ok(_) => (
+                    Ok(()) => (
                         Ok(Fetched::Changed {
                             validators: Validators {
                                 entity_tag: headers.entity_tag,
@@ -268,7 +270,7 @@ fn receive(
     sink: &mut dyn Write,
     deadline: Option<Instant>,
     stop: Option<&AtomicBool>,
-) -> Result<u64, FetchError> {
+) -> Result<(), FetchError> {
     let mut saving = Saving::Writing(sink);
     let mut guarded = Guarded {
         body,
@@ -297,8 +299,7 @@ fn receive(
             sent: bytes,
         });
     }
-    saving.flush().map_err(|error| saving.failure(&error))?;
-    Ok(bytes)
+    saving.flush().map_err(|error| saving.failure(&error))
 }
 
 struct Guarded<'body> {

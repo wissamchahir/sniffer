@@ -21,6 +21,17 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     run: devices,
 }];
 
+fn report_json(devices: Json, problems: Json, snapshot: &Snapshot) -> Json {
+    Json::Object(vec![
+        ("devices", devices),
+        ("problems", problems),
+        (
+            "capture",
+            display::capture_json(snapshot, snapshot.peer_count),
+        ),
+    ])
+}
+
 fn devices(
     arguments: &[String],
     output: &mut dyn Write,
@@ -38,16 +49,7 @@ fn devices(
                 output,
                 format,
                 || display::capture(&snapshot, snapshot.peer_count),
-                || {
-                    Json::Object(vec![
-                        ("devices", Json::List(Vec::new())),
-                        ("problems", Json::List(Vec::new())),
-                        (
-                            "capture",
-                            display::capture_json(&snapshot, snapshot.peer_count),
-                        ),
-                    ])
-                },
+                || report_json(Json::List(Vec::new()), Json::List(Vec::new()), &snapshot),
             )?;
             return Err(CommandFailure::Reported);
         };
@@ -57,22 +59,13 @@ fn devices(
             format,
             || render(&neighbourhood),
             || {
-                Json::Object(vec![
-                    (
-                        "devices",
-                        Json::list(&neighbourhood.neighbours, neighbour_json),
-                    ),
-                    (
-                        "problems",
-                        Json::list(&neighbourhood.problems, |problem| {
-                            Json::text(wording::neighbour_problem(problem))
-                        }),
-                    ),
-                    (
-                        "capture",
-                        display::capture_json(&snapshot, snapshot.peer_count),
-                    ),
-                ])
+                report_json(
+                    Json::list(&neighbourhood.neighbours, neighbour_json),
+                    Json::list(&neighbourhood.problems, |problem| {
+                        Json::text(wording::neighbour_problem(problem))
+                    }),
+                    &snapshot,
+                )
             },
         )
     })
@@ -359,7 +352,7 @@ mod tests {
 
     #[test]
     fn refuses_an_option_it_does_not_take() {
-        let outcome = devices(&["--for", "10"], || unreachable!("no engine"));
+        let outcome = devices(&["--for", "10"], crate::test_support::no_engine);
         assert_eq!(outcome.code, 2);
         assert_eq!(
             outcome.errors,

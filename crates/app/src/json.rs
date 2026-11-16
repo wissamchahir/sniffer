@@ -6,6 +6,7 @@ use sniffer_engine::export::{json_text, seconds_text};
 use sniffer_engine::text;
 
 pub(crate) const JSON_FLAG: &str = "--json";
+pub(crate) const KIND_KEY: &str = "kind";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Json {

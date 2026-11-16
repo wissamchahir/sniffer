@@ -119,7 +119,7 @@ impl Clock {
         else {
             return None;
         };
-        started.checked_add(reading.checked_sub(elapsed).unwrap_or_default())
+        started.checked_add(reading.saturating_sub(elapsed))
     }
 
     pub(super) fn time_at(&self, instant: Instant) -> Option<SystemTime> {

@@ -55,7 +55,12 @@ impl From<EditError> for Problem {
     fn from(error: EditError) -> Self {
         match error {
             EditError::Failed(reason) => Self::Failed(ProblemFailure::Refused(reason)),
-            refusal => Self::Edit(refusal),
+            refusal @ (EditError::EmptyListName
+            | EditError::NotOnList
+            | EditError::DuplicateRule
+            | EditError::NoSuchRule
+            | EditError::TooLong { .. }
+            | EditError::RuleNotReturned) => Self::Edit(refusal),
         }
     }
 }

@@ -31,8 +31,8 @@ impl LookupService {
         let host = self.hosts.of(job.host());
         let is_sent = self
             .courier
-            .as_ref()
-            .is_ok_and(|courier| courier.has_sent(job, self.mailbox.errand()));
+            .running()
+            .is_some_and(|courier| courier.has_sent(job, self.mailbox.errand()));
         if is_sent && let Some(address) = peer {
             self.lookups.update(|lookups| {
                 lookups.work_registration(address, Pending::InFlight { host });
@@ -132,7 +132,8 @@ impl LookupService {
             .filter(|address| Family::of(*address) == family)
             .collect();
         for address in waiting {
-            self.retry_registration(address, None, reason.clone());
+            let host = self.host_state(address);
+            self.retry_registration(address, host, reason.clone());
         }
     }
 
@@ -198,9 +199,10 @@ impl LookupService {
         self.registrations
             .add_first(address, now.instant, Some(host.clone()));
         self.show_host(host);
+        let state = self.hosts.of(host);
         self.retry_registration(
             address,
-            Some(host),
+            state,
             LookupFailure::Fetch(FetchError::Status { code, wait }),
         );
     }
@@ -211,7 +213,7 @@ impl LookupService {
         registration: Settled<Registration>,
         now: Moment,
     ) {
-        if let Some(kept) = &mut self.kept {
+        if let Some(kept) = self.shelving.kept() {
             kept.keep_registration(address, &registration, now.wall);
         }
         let problem = self.kept_problem();
@@ -239,7 +241,8 @@ impl LookupService {
         let delay = self.registrations.failed(address);
         self.registrations
             .add(address, now.instant + delay, Some(host.clone()));
-        self.retry_registration(address, Some(host), reason);
+        let state = self.hosts.of(host);
+        self.retry_registration(address, state, reason);
     }
 
     pub(super) fn fail_registration(&mut self, address: IpAddr, reason: LookupFailure) {
@@ -247,13 +250,7 @@ impl LookupService {
             .update(|lookups| lookups.fail_registration(address, reason));
     }
 
-    fn retry_registration(
-        &mut self,
-        address: IpAddr,
-        host: Option<&HostName>,
-        reason: LookupFailure,
-    ) {
-        let host = host.map_or_else(|| self.host_state(address), |host| self.hosts.of(host));
+    fn retry_registration(&mut self, address: IpAddr, host: Host, reason: LookupFailure) {
         self.lookups.update(|lookups| {
             lookups.work_registration(address, Pending::Retrying { reason, host });
         });

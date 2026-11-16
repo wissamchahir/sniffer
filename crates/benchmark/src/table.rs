@@ -1,6 +1,16 @@
 use sniffer_engine::text;
 
+use super::failure::BenchmarkFailure;
 use super::measure::{self, Measurement};
+
+const MODE_WIDTH: usize = 17;
+const COUNT_WIDTH: usize = 10;
+const UNIT_WIDTH: usize = 11;
+const SECONDS_WIDTH: usize = 11;
+const RATE_WIDTH: usize = 12;
+const MOST_HELD_WIDTH: usize = 20;
+const START_WIDTH: usize = 12;
+const SECONDS_PRECISION: usize = 6;
 
 pub(crate) struct Table {
     measurements: Vec<Measurement>,
@@ -8,7 +18,10 @@ pub(crate) struct Table {
 }
 
 impl Table {
-    pub(crate) fn measure(recording: &str, executable_bytes: Option<u64>) -> Result<Self, String> {
+    pub(crate) fn measure(
+        recording: &str,
+        executable_bytes: Option<u64>,
+    ) -> Result<Self, BenchmarkFailure> {
         measure::measure(recording).map(|measurements| Self {
             measurements,
             executable_bytes,
@@ -17,12 +30,12 @@ impl Table {
 
     pub(crate) fn render(&self) -> String {
         let header = format!(
-            "{:<17}{:>10} {:<11}{:>11}{:>12}{:>20}{:>12}\n",
+            "{:<MODE_WIDTH$}{:>COUNT_WIDTH$} {:<UNIT_WIDTH$}{:>SECONDS_WIDTH$}{:>RATE_WIDTH$}{:>MOST_HELD_WIDTH$}{:>START_WIDTH$}\n",
             "mode", "count", "unit", "seconds", "a second", "most held", "start"
         );
         let rows = self.measurements.iter().map(|measurement| {
             format!(
-                "{:<17}{:>10} {:<11}{:>11.6}{:>12}{:>20}{:>12.6}\n",
+                "{:<MODE_WIDTH$}{:>COUNT_WIDTH$} {:<UNIT_WIDTH$}{:>SECONDS_WIDTH$.SECONDS_PRECISION$}{:>RATE_WIDTH$}{:>MOST_HELD_WIDTH$}{:>START_WIDTH$.SECONDS_PRECISION$}\n",
                 measurement.mode.name(),
                 text::grouped(measurement.count),
                 measurement.mode.unit(),
@@ -189,7 +202,7 @@ mod tests {
         match Table::measure("not a recording\n", None) {
             Ok(_) => panic!("a file that is not a recording must be refused"),
             Err(reason) => {
-                assert_eq!(reason, "NotARecording");
+                assert_eq!(reason.to_string(), "NotARecording");
             }
         }
     }

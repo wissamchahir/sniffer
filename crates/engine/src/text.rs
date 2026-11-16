@@ -4,6 +4,19 @@ use std::time::SystemTime;
 use crate::sizes::Average;
 use crate::time::{Date, decimals, utc_of};
 
+pub(crate) const HEXADECIMAL_RADIX: u32 = 16;
+pub(crate) const BITS_PER_HEXADECIMAL_DIGIT: u32 = HEXADECIMAL_RADIX.ilog2();
+const BYTES_PER_KILOBYTE: u64 = 1_000;
+const BYTES_PER_MEGABYTE: u64 = 1_000 * BYTES_PER_KILOBYTE;
+const BYTES_PER_GIGABYTE: u64 = 1_000 * BYTES_PER_MEGABYTE;
+const TENTHS_PER_WHOLE: u64 = 10;
+const DIGITS_PER_GROUP: usize = 3;
+const HARDWARE_ADDRESS_OCTETS: usize = 6;
+const DIGITS_PER_OCTET: usize = 2;
+const HARDWARE_ADDRESS_DIGITS: usize = HARDWARE_ADDRESS_OCTETS * DIGITS_PER_OCTET;
+const DOTTED_GROUPS: usize = 3;
+const DIGITS_PER_DOTTED_GROUP: usize = HARDWARE_ADDRESS_DIGITS / DOTTED_GROUPS;
+
 #[must_use]
 pub fn size(bytes: u64) -> String {
     larger_than_bytes(bytes).unwrap_or_else(|| format!("{bytes} B"))
@@ -18,9 +31,9 @@ pub fn average_size(average: Average) -> String {
 #[must_use]
 pub fn grouped(number: u64) -> String {
     let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    let mut text = String::with_capacity(digits.len() + digits.len() / DIGITS_PER_GROUP);
     for (position, digit) in digits.chars().enumerate() {
-        if position > 0 && (digits.len() - position).is_multiple_of(3) {
+        if position > 0 && (digits.len() - position).is_multiple_of(DIGITS_PER_GROUP) {
             text.push(',');
         }
         text.push(digit);
@@ -30,32 +43,36 @@ pub fn grouped(number: u64) -> String {
 
 fn larger_than_bytes(bytes: u64) -> Option<String> {
     match bytes {
-        0..1_000 => None,
-        1_000..1_000_000 => Some(tenths(bytes, 1_000, "kB")),
-        1_000_000..1_000_000_000 => Some(tenths(bytes, 1_000_000, "MB")),
-        _ => Some(tenths(bytes, 1_000_000_000, "GB")),
+        0..BYTES_PER_KILOBYTE => None,
+        BYTES_PER_KILOBYTE..BYTES_PER_MEGABYTE => Some(tenths(bytes, BYTES_PER_KILOBYTE, "kB")),
+        BYTES_PER_MEGABYTE..BYTES_PER_GIGABYTE => Some(tenths(bytes, BYTES_PER_MEGABYTE, "MB")),
+        _ => Some(tenths(bytes, BYTES_PER_GIGABYTE, "GB")),
     }
 }
 
 fn tenths(bytes: u64, unit: u64, name: &str) -> String {
-    let tenths = bytes / (unit / 10);
-    format!("{}.{} {name}", tenths / 10, tenths % 10)
+    let tenths = bytes / (unit / TENTHS_PER_WHOLE);
+    format!(
+        "{}.{} {name}",
+        tenths / TENTHS_PER_WHOLE,
+        tenths % TENTHS_PER_WHOLE
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HardwareAddress(pub [u8; 6]);
+pub struct HardwareAddress(pub [u8; HARDWARE_ADDRESS_OCTETS]);
 
 impl HardwareAddress {
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        let mut digits = Vec::with_capacity(12);
+        let mut digits = Vec::with_capacity(HARDWARE_ADDRESS_DIGITS);
         if text.contains(':') || text.contains('-') {
             let pieces: Vec<&str> = text.split([':', '-']).collect();
-            if pieces.len() != 6 {
+            if pieces.len() != HARDWARE_ADDRESS_OCTETS {
                 return None;
             }
             for piece in pieces {
-                if piece.is_empty() || piece.len() > 2 {
+                if piece.is_empty() || piece.len() > DIGITS_PER_OCTET {
                     return None;
                 }
                 if piece.len() == 1 {
@@ -65,27 +82,34 @@ impl HardwareAddress {
             }
         } else if text.contains('.') {
             let groups: Vec<&str> = text.split('.').collect();
-            if groups.len() != 3 || groups.iter().any(|group| group.len() != 4) {
+            if groups.len() != DOTTED_GROUPS
+                || groups
+                    .iter()
+                    .any(|group| group.len() != DIGITS_PER_DOTTED_GROUP)
+            {
                 return None;
             }
             for group in groups {
-                for pair in group.as_bytes().as_chunks::<2>().0 {
+                for pair in group.as_bytes().as_chunks::<DIGITS_PER_OCTET>().0 {
                     digits.extend_from_slice(pair);
                 }
             }
         } else {
-            if text.len() != 12 {
+            if text.len() != HARDWARE_ADDRESS_DIGITS {
                 return None;
             }
             digits.extend_from_slice(text.as_bytes());
         }
-        let mut address = [0; 6];
-        for (place, pair) in address.iter_mut().zip(digits.as_chunks::<2>().0) {
+        let mut address = [0; HARDWARE_ADDRESS_OCTETS];
+        for (place, pair) in address
+            .iter_mut()
+            .zip(digits.as_chunks::<DIGITS_PER_OCTET>().0)
+        {
             let piece = std::str::from_utf8(pair).ok()?;
             if !piece.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return None;
             }
-            *place = u8::from_str_radix(piece, 16).ok()?;
+            *place = u8::from_str_radix(piece, HEXADECIMAL_RADIX).ok()?;
         }
         Some(Self(address))
     }

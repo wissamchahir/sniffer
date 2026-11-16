@@ -48,28 +48,34 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
             })?;
             let rows = found
                 .iter()
-                .filter_map(|(_, block, rest)| {
-                    let mut fields = rest.split(',');
+                .filter_map(|line| {
+                    let mut fields = line.rest.split(',');
                     let country = fields.next().unwrap_or_default();
                     let city = fields.nth(1).unwrap_or_default();
-                    Some((*block, Stated::read(country, city)?))
+                    Some((line.block, Stated::read(country, city)?))
                 })
                 .collect();
-            let ranges = found.into_iter().map(|(range, _, _)| range).collect();
+            let ranges = found.into_iter().map(|line| line.range).collect();
             return Ok(Blocks::stating(ranges, Geofeed::new(rows)));
         }
         AddressFormat::Lines => lines(text(download)?, |line| Some((line, "")))?
             .into_iter()
-            .map(|(range, _, _)| range)
+            .map(|line| line.range)
             .collect(),
     };
     Ok(Blocks::new(ranges))
 }
 
+struct Line<'text> {
+    range: IpRange,
+    block: AddressBlock,
+    rest: &'text str,
+}
+
 fn lines<'text>(
     text: &'text str,
     split: impl Fn(&'text str) -> Option<(&'text str, &'text str)>,
-) -> Result<Vec<(IpRange, AddressBlock, &'text str)>, ParseError> {
+) -> Result<Vec<Line<'text>>, ParseError> {
     let mut found = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -79,7 +85,11 @@ fn lines<'text>(
         let refusal = || ParseError::NoAddressBlock { line: index + 1 };
         let (block, rest) = split(line).ok_or_else(refusal)?;
         let parsed = AddressBlock::try_from(block).map_err(|_| refusal())?;
-        found.push((range(parsed, block)?, parsed, rest));
+        found.push(Line {
+            range: range(parsed, block)?,
+            block: parsed,
+            rest,
+        });
     }
     Ok(found)
 }

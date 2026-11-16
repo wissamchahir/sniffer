@@ -1,4 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::time::Duration;
 
 use sniffer_bindings::as_u16;
 use sniffer_bindings::{DNS_ERROR_RCODE_NAME_ERROR, DNS_INFO_NO_RECORDS};
@@ -20,6 +21,7 @@ const DNS_SECTION_MASK: u32 = 0b11;
 const DNS_CHARACTER_SET_SHIFT: u32 = 3;
 const DNS_CHARACTER_SET_MASK: u32 = 0b11;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WindowsLookups;
 
 impl LookupSystem for WindowsLookups {
@@ -93,11 +95,15 @@ unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<DnsRecord> {
                 record.Data.AAAA.Ip6Address.IP6Byte
             }))),
             DNS_TYPE_SOA => Data::Authority {
-                minimum: unsafe { record.Data.SOA.dwDefaultTtl },
+                minimum: Duration::from_secs(u64::from(unsafe { record.Data.SOA.dwDefaultTtl })),
             },
             _ => Data::Other,
         };
-        found.push(DnsRecord::new(section, content, record.dwTtl));
+        found.push(DnsRecord::new(
+            section,
+            content,
+            Duration::from_secs(u64::from(record.dwTtl)),
+        ));
         next = record.pNext;
     }
     found
@@ -120,6 +126,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ptr;
     use std::sync::mpsc;
+    use std::time::Duration;
 
     use sniffer_bindings::PSTR;
     use sniffer_bindings::as_u16;
@@ -252,24 +259,39 @@ mod tests {
         ];
         link(&mut chain);
         let found = unsafe { records(chain.as_ptr()) };
+        let seconds = Duration::from_secs;
         assert_eq!(
             found,
             [
-                DnsRecord::new(Section::Answer, Data::Name("bücher.example".to_owned()), 60),
-                DnsRecord::new(Section::Answer, Data::Name("ansi.example".to_owned()), 120),
+                DnsRecord::new(
+                    Section::Answer,
+                    Data::Name("bücher.example".to_owned()),
+                    seconds(60)
+                ),
+                DnsRecord::new(
+                    Section::Answer,
+                    Data::Name("ansi.example".to_owned()),
+                    seconds(120)
+                ),
                 DnsRecord::new(
                     Section::Answer,
                     Data::Address(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4))),
-                    300
+                    seconds(300)
                 ),
                 DnsRecord::new(
                     Section::Answer,
                     Data::Address(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1))),
-                    180
+                    seconds(180)
                 ),
-                DnsRecord::new(Section::Authority, Data::Authority { minimum: 517 }, 3600),
-                DnsRecord::new(Section::Other, Data::Other, 86400),
-                DnsRecord::new(Section::Answer, Data::Other, 30),
+                DnsRecord::new(
+                    Section::Authority,
+                    Data::Authority {
+                        minimum: seconds(517)
+                    },
+                    seconds(3600)
+                ),
+                DnsRecord::new(Section::Other, Data::Other, seconds(86400)),
+                DnsRecord::new(Section::Answer, Data::Other, seconds(30)),
             ]
         );
     }

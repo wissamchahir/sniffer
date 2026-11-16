@@ -305,23 +305,23 @@ impl Lists {
                         },
                         is_stale: false,
                     };
-                    (decided(typing, heard.is_pending()), None)
+                    (heard.decided(typing), None)
                 })
             }
             Check::RegisteredHosting => {
                 let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
                 self.registered_hosting(network)
-                    .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
+                    .map(|(typing, source)| (heard.decided(typing), source))
             }
             Check::RegisteredEducation => {
                 let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
                 self.registered_education(network)
-                    .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
+                    .map(|(typing, source)| (heard.decided(typing), source))
             }
             Check::RegisteredIsp => {
                 let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
                 self.registered_isp(network)
-                    .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
+                    .map(|(typing, source)| (heard.decided(typing), source))
             }
         })
     }
@@ -333,14 +333,11 @@ impl Lists {
         heard: &mut Option<Names>,
     ) -> Classification<'static> {
         let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
-        decided(
-            Typing {
-                ip_type: IpType::Unknown,
-                matched: Matched::Nothing,
-                is_stale: self.is_network_list_stale(),
-            },
-            heard.is_pending(),
-        )
+        heard.decided(Typing {
+            ip_type: IpType::Unknown,
+            matched: Matched::Nothing,
+            is_stale: self.is_network_list_stale(),
+        })
     }
 
     fn names(&self, address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
@@ -369,13 +366,13 @@ impl Lists {
 
     fn local(&self, family: Family) -> Typing<'static> {
         let held = self.held(|kind| is_special(kind, family));
-        let owner = CATALOGUE
+        let matched = CATALOGUE
             .iter()
             .find(|entry| is_special(&entry.kind, family))
-            .map_or("", |entry| entry.owner);
+            .map_or(Matched::Nothing, |entry| Matched::List(entry.owner));
         Typing {
             ip_type: IpType::Local,
-            matched: Matched::List(owner),
+            matched,
             is_stale: held.is_some_and(Shelved::is_stale),
         }
     }
@@ -452,7 +449,7 @@ impl Lists {
             return None;
         };
         let (highest, share_shelved) = facts.share?;
-        let highest = highest.map_or(0, Share::value);
+        let highest = highest.unwrap_or_default();
         let is_flagged = facts.flagged.is_some();
         let tables = self.tables();
         if highest >= tables.hosting_share_cap()
@@ -543,21 +540,17 @@ struct Names {
 }
 
 impl Names {
-    fn is_pending(self) -> bool {
-        self.fixed.not().and(self.mobile) == Evidence::Pending
+    fn decided(self, typing: Typing<'static>) -> Classification<'static> {
+        if self.fixed.not().and(self.mobile) == Evidence::Pending {
+            Classification::Provisional(typing)
+        } else {
+            Classification::Known(typing)
+        }
     }
 }
 
 fn is_special(kind: &ListKind, family: Family) -> bool {
     matches!(kind, ListKind::Special { family: held } if *held == family)
-}
-
-fn decided(typing: Typing<'static>, is_pending: bool) -> Classification<'static> {
-    if is_pending {
-        Classification::Provisional(typing)
-    } else {
-        Classification::Known(typing)
-    }
 }
 
 fn registered(

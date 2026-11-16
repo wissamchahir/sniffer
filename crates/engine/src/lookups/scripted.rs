@@ -242,14 +242,18 @@ mod tests {
         let pointer_records = [DnsRecord::new(
             Section::Answer,
             Data::Name("dns.google".to_owned()),
-            72_883,
+            Duration::from_secs(72_883),
         )];
         assert_eq!(
             answer(&lookups, &pointer),
             [reply(Status::Answered, &pointer_records, &pointer)]
         );
         let ipv4 = address("dns.google", Family::Ipv4);
-        let ipv4_records = [DnsRecord::new(Section::Answer, Data::Address(GOOGLE), 59)];
+        let ipv4_records = [DnsRecord::new(
+            Section::Answer,
+            Data::Address(GOOGLE),
+            Duration::from_secs(59),
+        )];
         assert_eq!(
             answer(&lookups, &ipv4),
             [reply(Status::Answered, &ipv4_records, &ipv4)]
@@ -258,7 +262,7 @@ mod tests {
         let ipv6_records = [DnsRecord::new(
             Section::Answer,
             Data::Address(GOOGLE_V6),
-            59,
+            Duration::from_secs(59),
         )];
         assert_eq!(
             answer(&lookups, &ipv6),
@@ -267,8 +271,10 @@ mod tests {
         let unnamed = Question::Pointer(GOOGLE_V6);
         let unnamed_records = [DnsRecord::new(
             Section::Authority,
-            Data::Authority { minimum: 517 },
-            517,
+            Data::Authority {
+                minimum: Duration::from_secs(517),
+            },
+            Duration::from_secs(517),
         )];
         assert_eq!(
             answer(&lookups, &unnamed),

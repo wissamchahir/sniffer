@@ -21,8 +21,12 @@ mod bindings {
     use std::path::Path;
     use std::ptr::{self, NonNull};
     use std::sync::OnceLock;
+    #[cfg(windows)]
+    use std::time::Duration;
 
     const ERROR_BUFFER_BYTES: usize = 256;
+    const OPTIMIZE_FILTER: i32 = 1;
+    const PCAP_ERROR_BREAK: c_int = -2;
 
     #[cfg(windows)]
     const ADDRESS_FAMILY_INTERNET: u16 = 2;
@@ -287,7 +291,8 @@ mod bindings {
         }
 
         #[must_use]
-        pub(crate) fn timeout(self, milliseconds: i32) -> Self {
+        pub(crate) fn timeout(self, timeout: Duration) -> Self {
+            let milliseconds = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
             unsafe { (self.functions.set_timeout)(self.handle, milliseconds) };
             self
         }
@@ -402,7 +407,7 @@ mod bindings {
     }
 
     impl<T: Activated> Capture<T> {
-        pub(crate) fn filter(&mut self, expression: &str, is_optimized: bool) -> Result<(), Error> {
+        pub(crate) fn filter(&mut self, expression: &str) -> Result<(), Error> {
             let expression = CString::new(expression).map_err(|_| Error::InvalidInputString)?;
             let mut program = BpfProgram {
                 length: 0,
@@ -413,7 +418,7 @@ mod bindings {
                     self.handle,
                     &raw mut program,
                     expression.as_ptr(),
-                    i32::from(is_optimized),
+                    OPTIMIZE_FILTER,
                     0,
                 )
             } != 0
@@ -440,7 +445,7 @@ mod bindings {
             match read {
                 read if read >= 1 => unsafe { packet_from(header, data) },
                 0 => Err(Error::TimeoutExpired),
-                -2 => Err(Error::NoMorePackets),
+                PCAP_ERROR_BREAK => Err(Error::NoMorePackets),
                 _ => Err(error_of(self.functions, self.handle)),
             }
         }

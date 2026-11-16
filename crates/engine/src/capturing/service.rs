@@ -278,16 +278,14 @@ impl CaptureService {
             None
         };
         let owner = datagram.and_then(|datagram| self.owner(&datagram, now));
-        let (admission, is_sent) = self.capturing.update(|capturing| {
+        let admission = self.capturing.update(|capturing| {
             let admission = capturing.captured_from(run, event, owner.as_ref());
-            let is_sent = matches!(admission, Some(Admission::Kept { .. }));
-            if is_sent {
+            if matches!(admission, Some(Admission::Kept { .. })) {
                 capturing.sent_feed();
             }
-            (admission, is_sent)
+            admission
         });
-        if is_sent && let (Some(datagram), Some(Admission::Kept { is_new })) = (datagram, admission)
-        {
+        if let (Some(datagram), Some(Admission::Kept { is_new })) = (datagram, admission) {
             if is_new {
                 self.announce(datagram.remote);
             }

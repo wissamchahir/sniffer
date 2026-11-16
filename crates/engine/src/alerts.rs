@@ -59,12 +59,7 @@ impl AlertKind {
     }
 
     const fn bit(self) -> u8 {
-        match self {
-            Self::NewPeer => 1,
-            Self::ListedPeer => 2,
-            Self::NewDevice => 4,
-            Self::LineLoss => 8,
-        }
+        1 << self as u8
     }
 }
 

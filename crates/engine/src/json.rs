@@ -9,6 +9,9 @@ pub(crate) use reader::{JsonError, Part, Scalar, Step, texts_at, visit_along};
 use reader::{JsonEvent, walk};
 
 pub(crate) const DEEPEST_NESTING: usize = 512;
+const TRUE_WORD: &str = "true";
+const FALSE_WORD: &str = "false";
+const NULL_WORD: &str = "null";
 const MOST_VALUES: usize = LONGEST_FILE / size_of::<Json>();
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,8 +105,8 @@ pub(crate) fn print(json: &Json) -> String {
 
 fn write_json(json: &Json, text: &mut String) {
     match json {
-        Json::Null => text.push_str("null"),
-        Json::Bool(is_true) => text.push_str(if *is_true { "true" } else { "false" }),
+        Json::Null => text.push_str(NULL_WORD),
+        Json::Bool(is_true) => text.push_str(if *is_true { TRUE_WORD } else { FALSE_WORD }),
         Json::Number(number) => text.push_str(&number.to_string()),
         Json::Text(content) => write_text(content, text),
         Json::List(items) => {

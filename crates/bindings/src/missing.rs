@@ -96,7 +96,7 @@ mod tests {
 pub mod as_u16 {
     const fn narrowed(value: i32) -> u16 {
         assert!(
-            value.cast_unsigned() <= 0xFFFF,
+            value.cast_unsigned() >> u16::BITS == 0,
             "the constant fits in sixteen bits"
         );
         #[expect(

@@ -19,6 +19,7 @@ pub trait Network: Send + Sync + 'static {
     fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>>;
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct UnpluggedNetwork;
 
 impl Network for UnpluggedNetwork {

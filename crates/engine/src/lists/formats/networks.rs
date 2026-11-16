@@ -6,6 +6,10 @@ use super::super::index::{Networks, Share, Shares};
 use super::{ParseError, text};
 use crate::location::AsNumber;
 
+const DECIMAL_BASE: u32 = 10;
+const FIRST_DIGIT_THAT_ROUNDS_UP: u8 = 5;
+const HUNDREDTHS_PER_PERCENT: u32 = 100;
+
 pub(crate) fn hosting_networks(download: &[u8]) -> Result<Networks, ParseError> {
     let mut rows = rows(text(download)?);
     if rows
@@ -74,14 +78,17 @@ fn hundredths(share: &str) -> Option<Share> {
     let mut digits = fraction.bytes().map(|digit| digit - b'0');
     let first = digits.next()?;
     let second = digits.next().unwrap_or(0);
-    let mut kept = u32::from(first) * 10 + u32::from(second);
-    if digits.next().is_some_and(|third| third >= 5) {
+    let mut kept = u32::from(first) * DECIMAL_BASE + u32::from(second);
+    if digits
+        .next()
+        .is_some_and(|third| third >= FIRST_DIGIT_THAT_ROUNDS_UP)
+    {
         kept += 1;
     }
     whole
         .parse::<u32>()
         .ok()?
-        .checked_mul(100)?
+        .checked_mul(HUNDREDTHS_PER_PERCENT)?
         .checked_add(kept)
         .map(Share::of)
 }

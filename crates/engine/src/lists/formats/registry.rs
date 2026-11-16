@@ -1,6 +1,7 @@
 use super::super::csv::{Rows, is_blank};
 use super::super::index::{AssignmentSize, Makers};
 use super::ParseError;
+use crate::text::{BITS_PER_HEXADECIMAL_DIGIT, HEXADECIMAL_RADIX};
 
 pub(crate) fn makers(download: &[u8], size: AssignmentSize) -> Result<Makers, ParseError> {
     let mut rows = Rows::new(download);
@@ -31,9 +32,11 @@ pub(crate) fn makers(download: &[u8], size: AssignmentSize) -> Result<Makers, Pa
 }
 
 fn prefix(digits: &str, size: AssignmentSize) -> Option<u64> {
-    let bits = u32::try_from(digits.len()).ok()?.saturating_mul(4);
+    let bits = u32::try_from(digits.len())
+        .ok()?
+        .saturating_mul(BITS_PER_HEXADECIMAL_DIGIT);
     if bits != size.bits() || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
-    u64::from_str_radix(digits, 16).ok()
+    u64::from_str_radix(digits, HEXADECIMAL_RADIX).ok()
 }

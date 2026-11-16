@@ -8,7 +8,8 @@ use sniffer_engine::storage::{PeerNotes, PeerSummary, SeenCounts, StoredJoin};
 use sniffer_engine::text;
 use sniffer_engine::times::PeerTimes;
 
-use super::general::counted;
+use super::general::{MICROSECONDS_PER_MILLISECOND, NONE, counted};
+use super::sightings::NEVER;
 use super::{UNKNOWN, duration, shown, traffic, utc};
 
 pub(crate) const NEVER_SEEN: &str = "Never seen.";
@@ -44,19 +45,19 @@ pub(crate) fn peer_notes(notes: &PeerNotes) -> [String; 3] {
             notes
                 .label
                 .as_ref()
-                .map_or_else(|| "none".to_owned(), |label| shown(label))
+                .map_or_else(|| NONE.to_owned(), |label| shown(label))
         ),
         format!(
             "Note: {}",
             notes
                 .note
                 .as_ref()
-                .map_or_else(|| "none".to_owned(), |note| shown(note))
+                .map_or_else(|| NONE.to_owned(), |note| shown(note))
         ),
         format!(
             "Lists: {}",
             if lists.is_empty() {
-                "none".to_owned()
+                NONE.to_owned()
             } else {
                 lists.join(", ")
             }
@@ -108,7 +109,7 @@ fn time_text(time: Option<SystemTime>) -> String {
 }
 
 fn rejoin_text(time: Option<SystemTime>) -> String {
-    time.map_or_else(|| "Never".to_owned(), utc)
+    time.map_or_else(|| NEVER.to_owned(), utc)
 }
 
 fn stay_text(stayed: Option<Duration>) -> String {
@@ -137,7 +138,7 @@ pub(crate) fn join_lines(join: &StoredJoin) -> [String; 8] {
 
 pub(crate) fn port_trail(trail: &PortTrail) -> String {
     let between = if trail.between.count() == 0 {
-        "none".to_owned()
+        NONE.to_owned()
     } else {
         trail
             .between
@@ -182,7 +183,7 @@ fn peaks(direction: &str, peaks: Peaks) -> String {
 }
 
 fn peak(given: Option<Peak>, written: impl FnOnce(Peak) -> String) -> String {
-    given.map_or_else(|| "none".to_owned(), written)
+    given.map_or_else(|| NONE.to_owned(), written)
 }
 
 fn size_line(direction: &str, traffic: Traffic) -> String {
@@ -214,8 +215,8 @@ fn gaps_line(gaps: Option<Spread>) -> String {
 }
 
 fn milliseconds(microseconds: u64) -> String {
-    let whole = microseconds / 1_000;
-    let fraction = microseconds % 1_000;
+    let whole = microseconds / MICROSECONDS_PER_MILLISECOND;
+    let fraction = microseconds % MICROSECONDS_PER_MILLISECOND;
     if fraction == 0 {
         return whole.to_string();
     }

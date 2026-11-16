@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
+const SECONDS_PER_DAY: u64 = 86_400;
+
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=SOURCE_DATE_EPOCH");
@@ -18,7 +20,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         None => SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()
-            .map_or(0, |since| since.as_secs() / 86_400 * 86_400),
+            .map_or(0, |since| {
+                since.as_secs() / SECONDS_PER_DAY * SECONDS_PER_DAY
+            }),
     };
     println!("cargo::rustc-env=SNIFFER_BUILD_AT={build_at}");
     let output = PathBuf::from(env::var("OUT_DIR")?);

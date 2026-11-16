@@ -337,6 +337,12 @@ impl Session {
 
     #[cfg(test)]
     #[must_use]
+    fn relay_starts_recognised(&self) -> usize {
+        self.relay_starts.len()
+    }
+
+    #[cfg(test)]
+    #[must_use]
     fn phase(&self) -> Phase {
         self.phase
     }

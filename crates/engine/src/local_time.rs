@@ -43,6 +43,7 @@ pub trait ZoneClock: Send + Sync + 'static {
     fn read(&self, zone: Zone, at: SystemTime) -> Option<LocalTime>;
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NoZoneClock;
 
 impl ZoneClock for NoZoneClock {

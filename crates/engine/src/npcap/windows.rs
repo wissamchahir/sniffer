@@ -14,6 +14,7 @@ use sniffer_bindings::{HSTRING, PCWSTR, s, w};
 
 use super::{Npcap, NpcapInstall, NpcapProblem};
 use crate::folders::known_folder;
+use crate::sizes::bytes_of;
 
 const NPCAP_SERVICE: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap");
 const NPCAP_PARAMETERS: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap\\Parameters");
@@ -73,7 +74,7 @@ fn has_registry_key(key: PCWSTR) -> bool {
 
 fn registry_number(key: PCWSTR, entry: PCWSTR) -> Option<u32> {
     let mut number = 0_u32;
-    let mut size = u32::try_from(size_of::<u32>()).ok()?;
+    let mut size = bytes_of::<u32>();
     let status = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,

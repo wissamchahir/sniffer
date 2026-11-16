@@ -58,7 +58,7 @@ impl LookupService {
             } => {
                 self.hostnames.succeed(peer);
                 let hostname = hostname.map_or(Settled::Nothing, Settled::Found);
-                if let Some(kept) = &mut self.kept {
+                if let Some(kept) = self.shelving.kept() {
                     kept.keep_hostname(peer, &hostname, lifetime, now.wall);
                 }
                 let problem = self.kept_problem();

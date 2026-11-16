@@ -11,8 +11,8 @@ use crate::peers::{Admission, PEER_LIMIT};
 use crate::watching::DeviceChoice;
 
 use super::{
-    CaptureState, Closing, Handled, PauseAnswer, PauseReason, ResumeAnswer, Run, RunNumber, Source,
-    Transition,
+    CaptureState, Closing, Handled, PauseAnswer, PauseReason, ResumeAnswer, Run, RunList,
+    RunNumber, Source, Transition,
 };
 use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PLAYER, SHARED, WIFI, adapter, computer_adapters, datagram,
@@ -643,7 +643,7 @@ fn follows_this_computer_when_windows_routes_the_internet_through_another_adapte
                     number: RunNumber(2),
                     ..
                 },
-                is_new_list: false
+                list: RunList::Same
             }
         ]
     ));
@@ -830,7 +830,7 @@ fn announces_a_new_list_apart_from_a_carried_on_one() {
                 number: RunNumber(1),
                 ..
             },
-            is_new_list: true
+            list: RunList::New
         }]
     ));
     let moved = [10, 0, 0, 5];
@@ -848,7 +848,7 @@ fn announces_a_new_list_apart_from_a_carried_on_one() {
                     number: RunNumber(2),
                     ..
                 },
-                is_new_list: false
+                list: RunList::Same
             }
         ]
     ));
@@ -864,7 +864,7 @@ fn announces_a_new_list_apart_from_a_carried_on_one() {
                     number: RunNumber(3),
                     ..
                 },
-                is_new_list: true
+                list: RunList::New
             }
         ]
     ));
@@ -907,7 +907,7 @@ fn a_failed_open_that_loses_its_adapter_starts_a_new_list_when_it_returns() {
                 number: RunNumber(2),
                 ..
             },
-            is_new_list: true
+            list: RunList::New
         }]
     ));
 }
@@ -948,7 +948,7 @@ fn announces_a_run_that_fails_to_open_as_started_and_closed() {
                         number: RunNumber(1),
                         ..
                     },
-                    is_new_list: true
+                    list: RunList::New
                 },
                 Transition::Closed(Closing {
                     run: RunNumber(1),
@@ -980,7 +980,7 @@ fn a_refused_reopen_pauses_and_keeps_the_list() {
                 number: RunNumber(2),
                 ..
             },
-            is_new_list: false
+            list: RunList::Same
         }]
     ));
     assert_eq!(
@@ -1009,7 +1009,7 @@ fn a_refused_reopen_pauses_and_keeps_the_list() {
                 number: RunNumber(3),
                 ..
             },
-            is_new_list: false
+            list: RunList::Same
         }]
     ));
     assert_eq!(capturing.peers().count(), 1);
@@ -1061,7 +1061,7 @@ fn a_failed_open_of_a_reopened_list_closes_it() {
                 number: RunNumber(2),
                 ..
             },
-            is_new_list: true
+            list: RunList::New
         }]
     ));
     assert_eq!(
@@ -1116,7 +1116,7 @@ fn closes_a_paused_run_when_stopped_or_started_again() {
                     number: RunNumber(2),
                     ..
                 },
-                is_new_list: true
+                list: RunList::New
             }
         ]
     ));
@@ -1176,7 +1176,7 @@ fn a_pause_by_you_keeps_the_peers_and_only_your_resume_opens_a_run() {
                 number: RunNumber(2),
                 ..
             },
-            is_new_list: false
+            list: RunList::Same
         }]
     ));
     assert_eq!(capturing.peers().count(), 1);
@@ -1263,7 +1263,7 @@ fn a_resume_after_an_adapter_pause_opens_a_run() {
                 number: RunNumber(2),
                 ..
             },
-            is_new_list: false
+            list: RunList::Same
         }]
     ));
 }
@@ -1310,7 +1310,7 @@ fn a_resume_after_a_pause_carries_the_list_on() {
                 number: RunNumber(2),
                 ..
             },
-            is_new_list: false
+            list: RunList::Same
         }]
     ));
     let transitions = capturing.end(
@@ -1336,7 +1336,7 @@ fn a_resume_after_a_pause_carries_the_list_on() {
                 number: RunNumber(3),
                 ..
             },
-            is_new_list: false
+            list: RunList::Same
         }]
     ));
 }
@@ -1378,7 +1378,7 @@ fn a_failure_announces_the_same_whether_its_listing_comes_with_it_or_after() {
                         number: RunNumber(2),
                         adapter,
                     },
-                    is_new_list: false,
+                    list: RunList::Same,
                 },
             ] if *closing == statistics && adapter.name == OTHER_HOTSPOT
         ),

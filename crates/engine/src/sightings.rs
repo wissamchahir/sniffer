@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
 use crate::devices::{Device, Devices};
-use crate::hiding::{Rule, RuleBook};
+use crate::hiding::{Rule, RuleBook, SortedPeers};
 use crate::lists::Lists;
 use crate::lists::Observed;
 use crate::lists::details::Located;
@@ -96,17 +96,22 @@ impl Sniffer {
             .capture_handle()
             .read(|capturing| (capturing.peers().clone(), capturing.devices().clone()));
         let addresses: Vec<IpAddr> = peers.iter().map(|peer| peer.address).collect();
-        self.join(Some(&book), &addresses, &peers, &devices)
+        self.join(&book, &addresses, &peers, &devices)
     }
 
     #[must_use]
     pub fn sightings_of(&self, addresses: &[IpAddr]) -> Sightings {
-        self.join(None, addresses, &Peers::default(), &Devices::default())
+        self.join(
+            &RuleBook::default(),
+            addresses,
+            &Peers::default(),
+            &Devices::default(),
+        )
     }
 
     fn join(
         &self,
-        book: Option<&RuleBook>,
+        book: &RuleBook,
         addresses: &[IpAddr],
         peers: &Peers,
         devices: &Devices,
@@ -121,13 +126,7 @@ impl Sniffer {
         }
         let (labels, notes, problems) = self.labels_and_notes(addresses);
         let session = self.sessions(addresses);
-        let (shown, hidden): (Vec<Observed>, Vec<(Observed, &Rule)>) = match book {
-            Some(book) => {
-                let sorted = book.sort(observed);
-                (sorted.shown, sorted.hidden)
-            }
-            None => (observed, Vec::new()),
-        };
+        let SortedPeers { shown, hidden } = book.sort(observed);
         let mut rows: Vec<Sighting> = shown
             .into_iter()
             .map(|observed| (observed, None))

@@ -8,7 +8,7 @@ use crate::command::{
     CommandFailure, HOPS_FLAG, Host, Options, Subcommand, chosen_format, options, positional,
     print, with_pinging,
 };
-use crate::json::Json;
+use crate::json::{Json, KIND_KEY};
 use crate::ping::{echo_address, not_one_host, reply_members, timeout, unreachable_json};
 use crate::wording;
 
@@ -56,14 +56,14 @@ fn traceroute(
             },
             || {
                 Json::Object(vec![
-                    ("kind", Json::text("start")),
+                    (KIND_KEY, Json::text("start")),
                     ("target", Json::address(target)),
                     ("hops", Json::count(maximum_hops)),
                     ("timeout_seconds", Json::Seconds(request.timeout)),
                 ])
             },
         )?;
-        let mut last_hop = 0;
+        let mut last_hop = None;
         let ending = loop {
             match trace.next(host.is_interrupted) {
                 Step::Hop(hop) => {
@@ -73,7 +73,7 @@ fn traceroute(
                         || format!("{}\n", wording::trace_hop(&hop)),
                         || {
                             Json::Object(vec![
-                                ("kind", Json::text("hop")),
+                                (KIND_KEY, Json::text("hop")),
                                 ("hop", Json::count(hop.number)),
                                 (
                                     "replies",
@@ -84,7 +84,7 @@ fn traceroute(
                             ])
                         },
                     )?;
-                    last_hop = hop.number;
+                    last_hop = Some(hop.number);
                 }
                 Step::Ended(ending) => break ending,
             }
@@ -108,7 +108,7 @@ fn traceroute(
     })
 }
 
-fn ending_json(ending: Ending, last_hop: u8) -> Json {
+fn ending_json(ending: Ending, last_hop: Option<u8>) -> Json {
     let (word, from, unreachable, code) = match ending {
         Ending::Reached => ("reached", None, None, None),
         Ending::Unreachable { from, kind } => ("unreachable", Some(from), Some(kind), None),
@@ -117,9 +117,9 @@ fn ending_json(ending: Ending, last_hop: u8) -> Json {
         Ending::Interrupted => ("interrupted", None, None, None),
     };
     Json::Object(vec![
-        ("kind", Json::text("end")),
+        (KIND_KEY, Json::text("end")),
         ("ending", Json::text(word)),
-        ("last_hop", Json::count(last_hop)),
+        ("last_hop", Json::count(last_hop.unwrap_or_default())),
         ("from", Json::optional(from, Json::address)),
         ("unreachable", Json::optional(unreachable, unreachable_json)),
         ("code", Json::optional(code, Json::count)),

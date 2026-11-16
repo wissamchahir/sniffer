@@ -2,6 +2,7 @@ use super::{BUILT_IN, NetworkTable, NetworkTables};
 use crate::json::{self, Json};
 use crate::lists::catalogue::{CATALOGUE, ListKind, ListSource};
 use crate::lists::formats::ParseError;
+use crate::lists::index::Share;
 
 const IP_TYPES: &str = include_str!("../../../../../docs/concepts/ip-types.md");
 const OWN_CHOICE: &str = "Sniffer's own choice, unmeasured";
@@ -63,9 +64,13 @@ fn is_a_date(text: &str) -> bool {
         && number(2, 2).is_some_and(|day| (1..=31).contains(&day))
 }
 
-fn edited(from: &str, to: &str) -> Result<NetworkTables, ParseError> {
+fn replaced(from: &str, to: &str) -> String {
     assert!(BUILT_IN.contains(from), "{from}");
-    NetworkTables::parse(BUILT_IN.replacen(from, to, 1).as_bytes())
+    BUILT_IN.replacen(from, to, 1)
+}
+
+fn edited(from: &str, to: &str) -> Result<NetworkTables, ParseError> {
+    NetworkTables::parse(replaced(from, to).as_bytes())
 }
 
 #[test]
@@ -73,8 +78,8 @@ fn reads_every_row_of_the_built_in_tables() {
     let tables = NetworkTables::parse(BUILT_IN.as_bytes()).expect("the built-in tables parse");
     assert_eq!(tables.records(), built_in_rows().len() - 2);
     assert_eq!(&tables, NetworkTables::built_in());
-    assert_eq!(tables.hosting_share_cap(), 100);
-    assert_eq!(tables.flagged_hosting_share_cap(), 300);
+    assert_eq!(tables.hosting_share_cap(), Share::of(100));
+    assert_eq!(tables.flagged_hosting_share_cap(), Share::of(300));
     for table in <NetworkTable as crate::VariantArray>::VARIANTS {
         assert!(tables.companies(*table).next().is_some(), "{table:?}");
     }

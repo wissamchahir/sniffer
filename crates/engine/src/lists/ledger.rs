@@ -12,7 +12,9 @@ use crate::time;
 
 pub(crate) const NAME: &str = "ledger.tsv";
 pub(crate) const LOCK: &str = "ledger.lock";
-const VERSION: &str = "ledger 3";
+const VERSION_PREFIX: &str = "ledger ";
+const CURRENT_VERSION: u64 = 3;
+const OLDEST_ESCAPED_VERSION: u64 = 1;
 const TOLD: &str = "told";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,24 +124,33 @@ impl Ledger {
     }
 }
 
+#[derive(Default)]
+struct RetryColumns {
+    streak: String,
+    not_before: String,
+    told: &'static str,
+}
+
 pub(crate) fn encode<'memory>(
     memories: impl IntoIterator<Item = (&'memory str, &'memory Memory)>,
 ) -> Vec<u8> {
-    let mut ledger = String::from(VERSION);
+    let mut ledger = format!("{VERSION_PREFIX}{CURRENT_VERSION}");
     ledger.push('\n');
     for (key, memory) in memories {
         let error = memory.error().map(|error| error.kind().word());
         let retry = memory.retry().and_then(|retry| {
             let not_before = seconds(Some(retry.not_before()));
-            (!not_before.is_empty()).then(|| {
-                (
-                    retry.streak().to_string(),
-                    not_before,
-                    if retry.is_told() { TOLD } else { "" }.to_owned(),
-                )
+            (!not_before.is_empty()).then(|| RetryColumns {
+                streak: retry.streak().to_string(),
+                not_before,
+                told: if retry.is_told() { TOLD } else { "" },
             })
         });
-        let (streak, not_before, told) = retry.unwrap_or_default();
+        let RetryColumns {
+            streak,
+            not_before,
+            told,
+        } = retry.unwrap_or_default();
         let stamp = memory.stamp().map(Stamp::name);
         let _ = writeln!(
             ledger,
@@ -169,10 +180,16 @@ pub(crate) fn encode<'memory>(
 fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, UnreadLedger> {
     let ledger = String::from_utf8_lossy(ledger);
     match version(&ledger)? {
-        Some(3) => Ok(memories(ledger.lines().skip(1), true, FailureKind::of)),
-        Some(1 | 2) => Ok(memories(ledger.lines().skip(1), true, unknown)),
+        Some(CURRENT_VERSION) => Ok(memories(
+            ledger.lines().skip(1),
+            Encoding::Escaped,
+            FailureKind::of,
+        )),
+        Some(OLDEST_ESCAPED_VERSION..CURRENT_VERSION) => {
+            Ok(memories(ledger.lines().skip(1), Encoding::Escaped, unknown))
+        }
         Some(version) => Err(UnreadLedger::UnknownVersion(version)),
-        None => Ok(memories(ledger.lines(), false, unknown)),
+        None => Ok(memories(ledger.lines(), Encoding::Plain, unknown)),
     }
 }
 
@@ -187,7 +204,7 @@ fn version(ledger: &str) -> Result<Option<u64>, UnreadLedger> {
     let Some(version) = ledger
         .lines()
         .next()
-        .and_then(|line| line.strip_prefix("ledger "))
+        .and_then(|line| line.strip_prefix(VERSION_PREFIX))
     else {
         return Ok(None);
     };
@@ -201,25 +218,35 @@ fn unknown(_: &str) -> FailureKind {
     FailureKind::Unknown
 }
 
+#[derive(Clone, Copy)]
+enum Encoding {
+    Escaped,
+    Plain,
+}
+
 fn memories<'ledger>(
     lines: impl Iterator<Item = &'ledger str>,
-    is_escaped: bool,
+    encoding: Encoding,
     kind: fn(&str) -> FailureKind,
 ) -> Vec<(String, Memory)> {
     lines
-        .filter_map(|line| memory(line, is_escaped, kind))
+        .filter_map(|line| memory(line, encoding, kind))
         .collect()
 }
 
-fn memory(line: &str, is_escaped: bool, kind: fn(&str) -> FailureKind) -> Option<(String, Memory)> {
+fn memory(
+    line: &str,
+    encoding: Encoding,
+    kind: fn(&str) -> FailureKind,
+) -> Option<(String, Memory)> {
     let mut fields = line.split('\t');
     let key = fields.next()?;
     if key.is_empty() {
         return None;
     }
     let confirmed = fields.next().and_then(time::parse_seconds_since_epoch);
-    let entity_tag = fields.next().and_then(|field| text(field, is_escaped));
-    let last_modified = fields.next().and_then(|field| text(field, is_escaped));
+    let entity_tag = fields.next().and_then(|field| text(field, encoding));
+    let last_modified = fields.next().and_then(|field| text(field, encoding));
     let streak = fields.next().and_then(|field| field.parse().ok());
     let not_before = fields.next().and_then(time::parse_seconds_since_epoch);
     let error = fields
@@ -228,7 +255,7 @@ fn memory(line: &str, is_escaped: bool, kind: fn(&str) -> FailureKind) -> Option
         .map(|field| Failure::Recorded(kind(field)));
     let stamp = fields
         .next()
-        .and_then(|field| text(field, is_escaped))
+        .and_then(|field| text(field, encoding))
         .and_then(|text| Stamp::parse(&text));
     let is_told = fields.next().is_some_and(|field| field == TOLD);
     Some((
@@ -290,13 +317,10 @@ fn unescape(field: &str) -> String {
     plain
 }
 
-fn text(field: &str, is_escaped: bool) -> Option<String> {
-    (!field.is_empty()).then(|| {
-        if is_escaped {
-            unescape(field)
-        } else {
-            field.to_owned()
-        }
+fn text(field: &str, encoding: Encoding) -> Option<String> {
+    (!field.is_empty()).then(|| match encoding {
+        Encoding::Escaped => unescape(field),
+        Encoding::Plain => field.to_owned(),
     })
 }
 

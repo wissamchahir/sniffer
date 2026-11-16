@@ -10,7 +10,7 @@ use super::failure::Failure;
 use super::ledger::{Ledger, LedgerProblem};
 use super::refresh;
 use super::refresh::{Existing, Index, Refreshed};
-use super::schedule::{ListsService, Trial};
+use super::schedule::{ListsService, Trial, Watching};
 use super::upkeep::{Memory, Stamp, file_name};
 use crate::StaticText;
 use crate::cache::{FileName, LISTS_SHELF, Shelf};
@@ -388,10 +388,13 @@ impl ListCache {
 impl ListsService {
     pub(super) fn load(&mut self, place: &mut ListCache, now: Moment) {
         let mut problems = Vec::new();
-        let (mut memories, is_read) = load_ledger(place, &mut problems);
-        if is_read {
-            sweep(place, &memories);
-        }
+        let mut memories = match load_ledger(place, &mut problems) {
+            Some(memories) => {
+                sweep(place, &memories);
+                memories
+            }
+            None => Vec::new(),
+        };
         let lists = shelve(place, &mut memories, &mut problems);
         self.publish(lists, now, &problems);
     }
@@ -417,9 +420,10 @@ impl ListsService {
     }
 
     pub(super) fn publish_problem(&mut self, problem: Option<ListsProblem>) {
-        let problem = match (&self.watch_problem, problem) {
-            (Some(watch), Some(problem)) => Some(ListsProblem::Many(vec![watch.clone(), problem])),
-            (Some(watch), None) => Some(watch.clone()),
+        let watch = matches!(self.watching, Watching::Unwatched).then_some(ListsProblem::Unwatched);
+        let problem = match (watch, problem) {
+            (Some(watch), Some(problem)) => Some(ListsProblem::Many(vec![watch, problem])),
+            (Some(watch), None) => Some(watch),
             (None, problem) => problem,
         };
         let _ = self.lists.update_if(
@@ -488,13 +492,13 @@ pub(super) fn problem(problems: &[ListsProblem]) -> Option<ListsProblem> {
 fn load_ledger(
     place: &mut ListCache,
     problems: &mut Vec<ListsProblem>,
-) -> (Vec<(String, Memory)>, bool) {
+) -> Option<Vec<(String, Memory)>> {
     let cache = &place.shelf;
     match place.ledger.load(cache) {
-        Ok(memories) => (memories, true),
+        Ok(memories) => Some(memories),
         Err(problem) => {
             problems.push(ListsProblem::Ledger(problem));
-            (Vec::new(), false)
+            None
         }
     }
 }

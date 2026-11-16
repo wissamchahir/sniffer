@@ -248,7 +248,7 @@ impl Network for ScriptedNetwork {
             Http::Refusing(reason) => return Err(reason.clone()),
             Http::Dying(reason) => Some(reason.clone()),
         };
-        assert!(dying.is_none(), "{}", dying.unwrap_or_default());
+        crate::test_support::gives_up_when(dying.is_some(), &dying.unwrap_or_default());
         Ok(Box::new(self.observed()))
     }
 

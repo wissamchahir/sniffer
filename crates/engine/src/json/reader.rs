@@ -1,6 +1,9 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use super::{FALSE_WORD, NULL_WORD, TRUE_WORD};
+use crate::text::HEXADECIMAL_RADIX;
+
 const HIGH_SURROGATES: Range<u32> = 0xD800..0xDC00;
 const LOW_SURROGATES: Range<u32> = 0xDC00..0xE000;
 const SUPPLEMENTARY_CODE_POINT_BASE: u32 = 0x10000;
@@ -265,15 +268,15 @@ impl<'text> Reader<'text, '_> {
                 Ok(Expect::AfterValue)
             }
             Some(b't') => {
-                self.literal("true", Scalar::Boolean(true), visitor)?;
+                self.literal(TRUE_WORD, Scalar::Boolean(true), visitor)?;
                 Ok(Expect::AfterValue)
             }
             Some(b'f') => {
-                self.literal("false", Scalar::Boolean(false), visitor)?;
+                self.literal(FALSE_WORD, Scalar::Boolean(false), visitor)?;
                 Ok(Expect::AfterValue)
             }
             Some(b'n') => {
-                self.literal("null", Scalar::Null, visitor)?;
+                self.literal(NULL_WORD, Scalar::Null, visitor)?;
                 Ok(Expect::AfterValue)
             }
             Some(b'-' | b'0'..=b'9') => {
@@ -324,9 +327,9 @@ impl<'text> Reader<'text, '_> {
                     }
                 }
                 Some(b'"') => self.pass_over_string()?,
-                Some(b't') => self.word("true")?,
-                Some(b'f') => self.word("false")?,
-                Some(b'n') => self.word("null")?,
+                Some(b't') => self.word(TRUE_WORD)?,
+                Some(b'f') => self.word(FALSE_WORD)?,
+                Some(b'n') => self.word(NULL_WORD)?,
                 Some(b'-' | b'0'..=b'9') => {
                     self.number()?;
                 }
@@ -456,10 +459,10 @@ impl<'text> Reader<'text, '_> {
         word: &str,
         scalar: Scalar<'text>,
         visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
-    ) -> Result<bool, JsonError> {
+    ) -> Result<(), JsonError> {
         self.word(word)?;
         self.emit(visitor, JsonEvent::Scalar(scalar));
-        Ok(true)
+        Ok(())
     }
 
     fn word(&mut self, word: &str) -> Result<(), JsonError> {
@@ -598,7 +601,7 @@ impl<'text> Reader<'text, '_> {
             .get(self.offset..self.offset + ESCAPE_HEX_DIGITS)
             .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
         self.offset += ESCAPE_HEX_DIGITS;
-        u32::from_str_radix(digits, 16).ok()
+        u32::from_str_radix(digits, HEXADECIMAL_RADIX).ok()
     }
 
     fn has_eaten(&mut self, byte: u8) -> bool {

@@ -1,8 +1,8 @@
-use sniffer_engine::adapter::{Adapter, CaptureAdapter, Origin};
+use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, ListFailure, Origin};
 use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
 use sniffer_engine::line::LineState;
 use sniffer_engine::mirroring::Mirroring;
-use sniffer_engine::npcap::{CaptureAccess, NpcapProblem};
+use sniffer_engine::npcap::{CaptureAccess, NpcapProblem, NpcapVersion};
 
 use crate::json::Json;
 use crate::table;
@@ -29,7 +29,7 @@ pub(crate) fn capture_lines(snapshot: &Snapshot, peers: usize) -> Vec<String> {
                 lines.push(wording::THIS_COMPUTER.to_owned());
             }
         }
-        Err(reason) => lines.push(reason),
+        Err(missing) => lines.push(missing.wording()),
     }
     if let Some(console) = &snapshot.offer {
         lines.push(wording::offer(console));
@@ -56,15 +56,31 @@ pub(crate) fn capture_lines(snapshot: &Snapshot, peers: usize) -> Vec<String> {
     lines
 }
 
-fn adapter(snapshot: &Snapshot) -> Result<&CaptureAdapter, String> {
+enum MissingAdapter<'snapshot> {
+    Absent(&'snapshot Absence),
+    Unlisted(&'snapshot ListFailure),
+    Unchecked,
+}
+
+impl MissingAdapter<'_> {
+    fn wording(&self) -> String {
+        match self {
+            Self::Absent(absence) => wording::absence(absence),
+            Self::Unlisted(reason) => wording::unlisted(reason),
+            Self::Unchecked => wording::LISTING_ADAPTERS.to_owned(),
+        }
+    }
+}
+
+fn adapter(snapshot: &Snapshot) -> Result<&CaptureAdapter, MissingAdapter<'_>> {
     if let Some(run) = snapshot.state.run() {
         return Ok(&run.adapter);
     }
     match &snapshot.source {
         Source::Found(adapter) => Ok(adapter),
-        Source::Absent(absence) => Err(wording::absence(absence)),
-        Source::Unlisted(reason) => Err(wording::unlisted(reason)),
-        Source::Unchecked => Err(wording::LISTING_ADAPTERS.to_owned()),
+        Source::Absent(absence) => Err(MissingAdapter::Absent(absence)),
+        Source::Unlisted(reason) => Err(MissingAdapter::Unlisted(reason)),
+        Source::Unchecked => Err(MissingAdapter::Unchecked),
     }
 }
 
@@ -81,13 +97,37 @@ pub(crate) fn line_json(line: &LineState) -> Json {
     ])
 }
 
+struct NpcapStatus {
+    name: &'static str,
+    version: Option<NpcapVersion>,
+    access: Option<CaptureAccess>,
+}
+
+impl NpcapStatus {
+    const fn named(name: &'static str) -> Self {
+        Self {
+            name,
+            version: None,
+            access: None,
+        }
+    }
+}
+
 pub(crate) fn capture_json(snapshot: &Snapshot, peers: usize) -> Json {
-    let (npcap, version, access) = match snapshot.npcap {
-        None => ("checking", None, None),
-        Some(Ok(npcap)) => ("ready", Some(npcap.version), Some(npcap.access)),
-        Some(Err(NpcapProblem::Missing)) => ("missing", None, None),
-        Some(Err(NpcapProblem::Broken)) => ("broken", None, None),
-        Some(Err(NpcapProblem::Outdated(version))) => ("outdated", Some(version), None),
+    let npcap = match snapshot.npcap {
+        None => NpcapStatus::named("checking"),
+        Some(Ok(npcap)) => NpcapStatus {
+            name: "ready",
+            version: Some(npcap.version),
+            access: Some(npcap.access),
+        },
+        Some(Err(NpcapProblem::Missing)) => NpcapStatus::named("missing"),
+        Some(Err(NpcapProblem::Broken)) => NpcapStatus::named("broken"),
+        Some(Err(NpcapProblem::Outdated(version))) => NpcapStatus {
+            name: "outdated",
+            version: Some(version),
+            access: None,
+        },
     };
     let state = match snapshot.state {
         CaptureState::Stopped => "stopped",
@@ -96,14 +136,14 @@ pub(crate) fn capture_json(snapshot: &Snapshot, peers: usize) -> Json {
         CaptureState::Failed { .. } => "failed",
     };
     Json::Object(vec![
-        ("npcap", Json::text(npcap)),
+        ("npcap", Json::text(npcap.name)),
         (
             "npcap_version",
-            Json::optional(version, |version| Json::text(version.to_string())),
+            Json::optional(npcap.version, |version| Json::text(version.to_string())),
         ),
         (
             "npcap_access",
-            Json::optional(access, |access| {
+            Json::optional(npcap.access, |access| {
                 Json::text(match access {
                     CaptureAccess::StandardUser => "standard_user",
                     CaptureAccess::Administrators => "administrators",

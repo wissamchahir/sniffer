@@ -456,10 +456,7 @@ fn closes_the_handle_of_a_dropped_capture_once_and_nothing_without_one() {
 #[test]
 fn refuses_a_string_with_a_nul_byte() {
     let mut capture = capture_with(*exported_functions());
-    assert_eq!(
-        capture.filter("udp\0", true),
-        Err(Error::InvalidInputString)
-    );
+    assert_eq!(capture.filter("udp\0"), Err(Error::InvalidInputString));
     #[cfg(windows)]
     let opened = Capture::<Offline>::from_file(
         &crate::npcap::detect().expect("Npcap loads"),

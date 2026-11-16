@@ -302,7 +302,7 @@ fn filtered<T: libpcap::Activated>(
     mut capture: libpcap::Capture<T>,
     network: AddressBlock,
 ) -> Result<libpcap::Capture<T>, libpcap::Error> {
-    capture.filter(&filter(network), true)?;
+    capture.filter(&filter(network))?;
     Ok(capture)
 }
 

@@ -14,6 +14,7 @@ use sniffer_bindings::{
 };
 
 use super::{Pinger, Reply, Unreachable};
+use crate::sizes::bytes_of;
 
 const REQUEST_SIZE: u16 = 32;
 const REQUEST_BYTES: usize = REQUEST_SIZE as usize;
@@ -89,6 +90,10 @@ impl Default for Ipv6Reply {
     }
 }
 
+const IPV4_REPLY_BYTES: u32 = bytes_of::<Ipv4Reply>();
+const IPV6_REPLY_BYTES: u32 = bytes_of::<Ipv6Reply>();
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WindowsPinger;
 
 impl Pinger for WindowsPinger {
@@ -168,7 +173,7 @@ fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
             REQUEST_SIZE,
             RequestOptions::pointer(options.as_ref()),
             (&raw mut reply).cast::<c_void>(),
-            u32::try_from(size_of::<Ipv4Reply>()).unwrap_or(u32::MAX),
+            IPV4_REPLY_BYTES,
             milliseconds(timeout),
         )
     };
@@ -211,7 +216,7 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
             REQUEST_SIZE,
             RequestOptions::pointer(options.as_ref()),
             (&raw mut reply).cast::<c_void>(),
-            u32::try_from(size_of::<Ipv6Reply>()).unwrap_or(u32::MAX),
+            IPV6_REPLY_BYTES,
             milliseconds(timeout),
         )
     };

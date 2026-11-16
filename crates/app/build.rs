@@ -25,6 +25,12 @@ mod resources {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
+    struct Sdk {
+        numbers: [u32; 4],
+        version: String,
+        bin: PathBuf,
+    }
+
     pub(super) fn embed() -> Result<(), Box<dyn Error>> {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("windows")
@@ -151,12 +157,15 @@ mod resources {
             .filter(|entry| entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false))
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
-                four_numbers(&name).map(|numbers| (numbers, name, entry.path()))
+                four_numbers(&name).map(|numbers| Sdk {
+                    numbers,
+                    version: name,
+                    bin: entry.path(),
+                })
             })
-            .max_by_key(|(numbers, _, _)| *numbers);
-        let (_, version, bin) =
-            newest.ok_or_else(|| problem(format!("{} holds no SDK", kits.display())))?;
-        Ok((version, bin))
+            .max_by_key(|sdk| sdk.numbers);
+        let sdk = newest.ok_or_else(|| problem(format!("{} holds no SDK", kits.display())))?;
+        Ok((sdk.version, sdk.bin))
     }
 
     fn four_numbers(text: &str) -> Option<[u32; 4]> {

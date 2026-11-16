@@ -8,7 +8,7 @@ use crate::capturing::fixture::{
     BLUETOOTH, HOME, HOTSPOT, IDLE, SHARED, WIFI, computer_adapters, listing, named, npcap, ready,
     running,
 };
-use crate::capturing::state::Transition;
+use crate::capturing::state::{RunList, Transition};
 use crate::capturing::{CaptureState, Capturing, Run, RunNumber, StartAnswer};
 
 #[test]
@@ -67,7 +67,7 @@ fn answers_whether_it_can_start_and_why_not() {
                 number: RunNumber(1),
                 ..
             },
-            is_new_list: true
+            list: RunList::New
         }]
     ));
     assert!(matches!(able.state(), CaptureState::Capturing { .. }));
@@ -237,7 +237,7 @@ fn pauses_when_the_chosen_adapter_goes_away_and_never_falls_back() {
                 number: RunNumber(2),
                 ..
             },
-            is_new_list: false
+            list: RunList::Same
         }]
     ));
 }

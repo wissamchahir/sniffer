@@ -5,6 +5,15 @@ const DAYS_PER_ERA: i64 = 146_097;
 const YEARS_PER_ERA: i64 = 400;
 const DAYS_PER_YEAR: i64 = 365;
 const MONTHS_PER_YEAR: i64 = 12;
+const YEARS_PER_LEAP_DAY: i64 = 4;
+const YEARS_PER_CENTURY: i64 = 100;
+const MARCH: i64 = 3;
+const DAYS_IN_FOUR_COMMON_YEARS: i64 = 4 * DAYS_PER_YEAR;
+const DAYS_IN_A_COMMON_CENTURY: i64 = 36_524;
+const LAST_DAY_OF_ERA: i64 = DAYS_PER_ERA - 1;
+const MONTHS_PER_MARCH_GROUP: i64 = 5;
+const MARCH_GROUP_OFFSET: i64 = 2;
+const DAYS_PER_MARCH_GROUP: i64 = 153;
 
 pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
 const MINUTES_PER_HOUR: i64 = 60;
@@ -62,16 +71,19 @@ pub(crate) fn date_of_days(days_since_epoch: i64) -> Date {
     let days = days_since_epoch.saturating_add(DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH);
     let era = days.div_euclid(DAYS_PER_ERA);
     let day_of_era = days.rem_euclid(DAYS_PER_ERA);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_from_march = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
-    let month = if month_from_march < 10 {
-        month_from_march + 3
-    } else {
-        month_from_march - 9
-    };
+    let year_of_era = (day_of_era - day_of_era / DAYS_IN_FOUR_COMMON_YEARS
+        + day_of_era / DAYS_IN_A_COMMON_CENTURY
+        - day_of_era / LAST_DAY_OF_ERA)
+        / DAYS_PER_YEAR;
+    let day_of_year = day_of_era
+        - (DAYS_PER_YEAR * year_of_era + year_of_era / YEARS_PER_LEAP_DAY
+            - year_of_era / YEARS_PER_CENTURY);
+    let month_from_march =
+        (MONTHS_PER_MARCH_GROUP * day_of_year + MARCH_GROUP_OFFSET) / DAYS_PER_MARCH_GROUP;
+    let day = day_of_year
+        - (DAYS_PER_MARCH_GROUP * month_from_march + MARCH_GROUP_OFFSET) / MONTHS_PER_MARCH_GROUP
+        + 1;
+    let month = (month_from_march + MARCH - 1) % MONTHS_PER_YEAR + 1;
     Date {
         year: year_of_era + era * YEARS_PER_ERA + i64::from(month <= 2),
         month: month as u8,
@@ -87,10 +99,14 @@ pub(crate) fn days_of_date(date: Date) -> i64 {
     let shifted_year = year - i64::from(month <= 2);
     let era = shifted_year.div_euclid(YEARS_PER_ERA);
     let year_of_era = shifted_year - era * YEARS_PER_ERA;
-    let month_from_march = (month + 9) % MONTHS_PER_YEAR;
-    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
-    let day_of_era =
-        year_of_era * DAYS_PER_YEAR + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let month_from_march = (month + MONTHS_PER_YEAR - MARCH) % MONTHS_PER_YEAR;
+    let day_of_year = (DAYS_PER_MARCH_GROUP * month_from_march + MARCH_GROUP_OFFSET)
+        / MONTHS_PER_MARCH_GROUP
+        + day
+        - 1;
+    let day_of_era = year_of_era * DAYS_PER_YEAR + year_of_era / YEARS_PER_LEAP_DAY
+        - year_of_era / YEARS_PER_CENTURY
+        + day_of_year;
     era * DAYS_PER_ERA + day_of_era - DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH
 }
 

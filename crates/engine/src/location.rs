@@ -13,7 +13,7 @@ pub(crate) use geofeed::{Geofeed, Stated};
 pub use reader::GeoIpError;
 pub(crate) use reader::{Cities, MaxMindDatabase, MaxMindLayout};
 pub use zones::Zone;
-pub(crate) use zones::ZoneCities;
+pub(crate) use zones::{Coordinates, ZoneCities};
 
 #[cfg(test)]
 use reader::BUILT_IN_NETWORKS;

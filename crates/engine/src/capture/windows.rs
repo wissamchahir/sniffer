@@ -16,12 +16,11 @@ fn opened(
     adapter: &str,
     mirroring: Mirroring,
 ) -> Result<libpcap::Capture<libpcap::Active>, libpcap::Error> {
-    let timeout = i32::try_from(STATISTICS_INTERVAL.as_millis()).unwrap_or(i32::MAX);
     libpcap::Capture::from_device(loaded, adapter).and_then(|inactive| {
         inactive
             .promiscuous(mirroring.is_promiscuous())
             .immediate_mode(true)
-            .timeout(timeout)
+            .timeout(STATISTICS_INTERVAL)
             .open()
     })
 }

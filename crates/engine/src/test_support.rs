@@ -522,6 +522,10 @@ pub fn hold_capture_at_its_next_feed(sniffer: &Sniffer) -> Option<HeldCapture> {
         })
 }
 
+pub(crate) fn gives_up_when(is_asked: bool, message: &str) {
+    assert!(!is_asked, "{message}");
+}
+
 #[must_use]
 pub fn clock() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(NOW)
@@ -893,12 +897,11 @@ impl ServedPages {
             Matched::Whole => address == page.text,
             Matched::Part => address.contains(&page.text),
         });
-        match served {
-            Some(served) => match &served.answer {
-                Answer::Page(page) => Ok(page.clone()),
-                Answer::Panic => unreachable!("the fetch gave up"),
-            },
-            None => match &shared.missing {
+        let answer = served.map(|served| &served.answer);
+        gives_up_when(matches!(answer, Some(Answer::Panic)), "the fetch gave up");
+        match answer {
+            Some(Answer::Page(page)) => Ok(page.clone()),
+            Some(Answer::Panic) | None => match &shared.missing {
                 Missing::NotFound => Ok(Page::empty(NOT_FOUND)),
                 Missing::Failing(reason) => Err(Unreached::Said(Message::new(reason.clone()))),
             },
@@ -1361,9 +1364,9 @@ impl CaptureSystem for TestCapture {
         if let Some(gate) = &self.gate {
             let _ = crate::service::waiting_outside(|| gate.lock().recovered().recv());
         }
-        assert!(
-            !self.should_panic_on_detection,
-            "this PC's Npcap check fails"
+        gives_up_when(
+            self.should_panic_on_detection,
+            "this PC's Npcap check fails",
         );
         let changed = *self.shared.detection.lock().recovered();
         changed.or(self.npcap).unwrap_or(Err(NpcapProblem::Missing))
@@ -1371,8 +1374,10 @@ impl CaptureSystem for TestCapture {
 
     fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
         let call = self.lists.fetch_add(1, Ordering::AcqRel);
-        let is_panicking = self.panics_on_list == Some(call);
-        assert!(!is_panicking, "the adapter list can't be read");
+        gives_up_when(
+            self.panics_on_list == Some(call),
+            "the adapter list can't be read",
+        );
         let probe = self.shared.probe.lock().recovered().clone();
         if let Some(probe) = probe {
             probe();
@@ -1422,8 +1427,10 @@ impl CaptureSystem for TestCapture {
         if let Some(reason) = self.shared.refusal.lock().recovered().clone() {
             return Err(reason);
         }
-        let is_asked_to_panic = matches!(self.opening, Opening::Panics);
-        assert!(!is_asked_to_panic, "the capture can't open");
+        gives_up_when(
+            matches!(self.opening, Opening::Panics),
+            "the capture can't open",
+        );
         self.shared.opened.lock().recovered().push(adapter.clone());
         self.shared
             .opened_mirroring

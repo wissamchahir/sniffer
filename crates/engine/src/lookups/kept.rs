@@ -1,3 +1,4 @@
+use std::fmt::Display;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
@@ -11,6 +12,21 @@ use crate::time;
 const KEPT_LIFETIME: Duration = Duration::from_hours(24);
 const UNTIL: &str = "until ";
 const KEPT: &str = "kept ";
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Hostname,
+    Registration,
+}
+
+impl Kind {
+    const fn word<'word>(self) -> &'word str {
+        match self {
+            Self::Hostname => "hostname",
+            Self::Registration => "registration",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 enum Key {
@@ -92,7 +108,7 @@ impl Kept {
         address: IpAddr,
         now: SystemTime,
     ) -> Option<SettledAnswer<ResolvedHostname>> {
-        let loaded = self.load(&name("hostname", address)?, now)?;
+        let loaded = self.load(&name(Kind::Hostname, address)?, now)?;
         let at = loaded.kept?;
         let lines = lines(&loaded.text);
         let [(word, saved)] = lines.as_slice() else {
@@ -116,7 +132,7 @@ impl Kept {
         address: IpAddr,
         now: SystemTime,
     ) -> Option<SettledAnswer<Registration>> {
-        let loaded = self.load(&name("registration", address)?, now)?;
+        let loaded = self.load(&name(Kind::Registration, address)?, now)?;
         let at = loaded
             .kept
             .or_else(|| loaded.until.checked_sub(KEPT_LIFETIME))?;
@@ -151,15 +167,15 @@ impl Kept {
     ) {
         let line = match hostname {
             Settled::Found(ResolvedHostname::Verified(name)) => {
-                format!("{} {name}", KeptAnswer::Verified.word())
+                line(KeptAnswer::Verified.word(), name)
             }
             Settled::Found(ResolvedHostname::Unverified(name)) => {
-                format!("{} {name}", KeptAnswer::Unverified.word())
+                line(KeptAnswer::Unverified.word(), name)
             }
             Settled::Nothing => KeptAnswer::Nothing.word().to_owned(),
         };
         if !lifetime.is_zero()
-            && let Some(name) = name("hostname", address)
+            && let Some(name) = name(Kind::Hostname, address)
         {
             self.store(
                 &name,
@@ -181,7 +197,7 @@ impl Kept {
             Settled::Found(found) => found_lines(found),
             Settled::Nothing => vec![KeptAnswer::Nothing.word().to_owned()],
         };
-        if let Some(name) = name("registration", address) {
+        if let Some(name) = name(Kind::Registration, address) {
             self.store(&name, &lines, until, now);
         }
     }
@@ -327,24 +343,21 @@ fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration
 
 fn found_lines(found: &Registration) -> Vec<String> {
     [
-        Some(format!("{} {}", Key::First.word(), found.first_address)),
-        Some(format!("{} {}", Key::Last.word(), found.last_address)),
-        found
-            .name
-            .as_ref()
-            .map(|text| format!("{} {text}", Key::Name.word())),
+        Some(line(Key::First.word(), found.first_address)),
+        Some(line(Key::Last.word(), found.last_address)),
+        found.name.as_ref().map(|text| line(Key::Name.word(), text)),
         found
             .organization
             .as_ref()
-            .map(|text| format!("{} {text}", Key::Organization.word())),
+            .map(|text| line(Key::Organization.word(), text)),
         found
             .country
             .as_ref()
-            .map(|text| format!("{} {text}", Key::Country.word())),
+            .map(|text| line(Key::Country.word(), text)),
         found
             .abuse
             .as_ref()
-            .map(|text| format!("{} {text}", Key::Abuse.word())),
+            .map(|text| line(Key::Abuse.word(), text)),
     ]
     .into_iter()
     .flatten()
@@ -352,13 +365,17 @@ fn found_lines(found: &Registration) -> Vec<String> {
         found
             .remarks
             .iter()
-            .map(|remark| format!("{} {remark}", Key::Remark.word())),
+            .map(|remark| line(Key::Remark.word(), remark)),
     )
     .collect()
 }
 
-fn name(kind: &str, address: IpAddr) -> Option<FileName> {
-    FileName::new(&format!("{kind}-{}", address_text(address)))
+fn name(kind: Kind, address: IpAddr) -> Option<FileName> {
+    FileName::new(&format!("{}-{}", kind.word(), address_text(address)))
+}
+
+fn line(word: &str, text: impl Display) -> String {
+    format!("{word} {text}")
 }
 
 fn address_text(address: IpAddr) -> String {

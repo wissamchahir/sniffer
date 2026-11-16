@@ -18,9 +18,14 @@ use crate::text::HardwareAddress;
 use crate::time::microseconds_since_epoch;
 
 const TITLE: &str = "sniffer-recording";
+const ABSENT: &str = "-";
+const FLAG_FORBIDDEN: &str = "D";
+const FLAG_ZERO_IDENTIFICATION: &str = "Z";
+const FLAGS_FORBIDDEN_AND_ZERO_IDENTIFICATION: &str = "DZ";
 
 pub const LONGEST_LINE: usize = 16_384;
 const LONGEST_NOTE: usize = LONGEST_LINE - 33;
+const LONGEST_LINE_WITH_ENDING: u64 = LONGEST_LINE as u64 + 2;
 
 #[must_use]
 pub fn first_line() -> String {
@@ -425,7 +430,7 @@ impl fmt::Display for Hardware {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             Some(address) => HardwareAddress(address).fmt(formatter),
-            None => formatter.write_str("-"),
+            None => formatter.write_str(ABSENT),
         }
     }
 }
@@ -435,21 +440,21 @@ struct HeaderFields(Option<Header>);
 impl fmt::Display for HeaderFields {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some(header) = self.0 else {
-            return formatter.write_str("- - - -");
+            return write!(formatter, "{ABSENT} {ABSENT} {ABSENT} {ABSENT}");
         };
         let flags = match header.fragmentation {
             Some(Fragmentation {
                 is_forbidden: true,
                 has_zero_identification: true,
-            }) => "DZ",
+            }) => FLAGS_FORBIDDEN_AND_ZERO_IDENTIFICATION,
             Some(Fragmentation {
                 is_forbidden: true, ..
-            }) => "D",
+            }) => FLAG_FORBIDDEN,
             Some(Fragmentation {
                 has_zero_identification: true,
                 ..
-            }) => "Z",
-            Some(_) | None => "-",
+            }) => FLAG_ZERO_IDENTIFICATION,
+            Some(_) | None => ABSENT,
         };
         write!(
             formatter,
@@ -545,7 +550,7 @@ fn datagram(
     let (local, remote, bytes, address, header_fields) = match layout {
         Layout::One => {
             let [local, remote, bytes] = exactly(fields)?;
-            (local, remote, bytes, "-", None)
+            (local, remote, bytes, ABSENT, None)
         }
         Layout::Two | Layout::Three => {
             let [local, remote, bytes, address] = exactly(fields)?;
@@ -572,7 +577,7 @@ fn datagram(
         }
     };
     let hardware = match address {
-        "-" => None,
+        ABSENT => None,
         address => Some(hardware(address)?),
     };
     let (local, remote) = endpoints(local, remote)?;
@@ -580,7 +585,7 @@ fn datagram(
         return None;
     }
     let header = match header_fields {
-        None | Some(["-", "-", "-", "-"]) => None,
+        None | Some([ABSENT, ABSENT, ABSENT, ABSENT]) => None,
         Some(header_fields) => Some(header_of(
             header_fields,
             local.is_ipv4() && remote.is_ipv4(),
@@ -614,7 +619,7 @@ fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
     let [local, remote, address] = exactly(fields)?;
     let (local, remote) = endpoints(local, remote)?;
     let hardware = match address {
-        "-" => None,
+        ABSENT => None,
         address => Some(hardware(address)?),
     };
     Some(Syn {
@@ -636,17 +641,17 @@ fn header_of(
 ) -> Option<Header> {
     let fragmentation = if is_ipv4 {
         let (is_forbidden, has_zero_identification) = match flags {
-            "-" => (false, false),
-            "D" => (true, false),
-            "Z" => (false, true),
-            "DZ" => (true, true),
+            ABSENT => (false, false),
+            FLAG_FORBIDDEN => (true, false),
+            FLAG_ZERO_IDENTIFICATION => (false, true),
+            FLAGS_FORBIDDEN_AND_ZERO_IDENTIFICATION => (true, true),
             _ => return None,
         };
         Some(Fragmentation {
             is_forbidden,
             has_zero_identification,
         })
-    } else if flags == "-" {
+    } else if flags == ABSENT {
         None
     } else {
         return None;
@@ -711,7 +716,8 @@ pub enum ReadError {
 enum Stage {
     Header,
     Body(Layout),
-    Finished(Option<Layout>),
+    Rejected,
+    Finished(Layout),
 }
 
 pub struct Entries<R> {
@@ -751,20 +757,17 @@ impl<R: BufRead> Entries<R> {
     #[must_use]
     pub fn can_hold_syns(&self) -> bool {
         match self.stage {
-            Stage::Header | Stage::Finished(None) => false,
-            Stage::Body(layout) | Stage::Finished(Some(layout)) => layout.has_syn(),
+            Stage::Header | Stage::Rejected => false,
+            Stage::Body(layout) | Stage::Finished(layout) => layout.has_syn(),
         }
     }
 
     fn next_line(&mut self) -> Option<Result<Line<'_>, ReadError>> {
         self.bytes.clear();
-        let limit = u64::try_from(LONGEST_LINE)
-            .unwrap_or(u64::MAX)
-            .saturating_add(2);
         let read = self
             .input
             .by_ref()
-            .take(limit)
+            .take(LONGEST_LINE_WITH_ENDING)
             .read_until(b'\n', &mut self.bytes);
         match read {
             Ok(0) => None,
@@ -818,14 +821,14 @@ impl<R: BufRead> Iterator for Entries<R> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let layout = match self.stage {
-            Stage::Finished(_) => return None,
+            Stage::Rejected | Stage::Finished(_) => return None,
             Stage::Header => match self.first() {
                 Ok(layout) => {
                     self.stage = Stage::Body(layout);
                     layout
                 }
                 Err(error) => {
-                    self.stage = Stage::Finished(None);
+                    self.stage = Stage::Rejected;
                     return Some(Err(error));
                 }
             },
@@ -841,7 +844,7 @@ impl<R: BufRead> Iterator for Entries<R> {
             Err(error) => Err(error),
         };
         if item.is_err() {
-            self.stage = Stage::Finished(Some(layout));
+            self.stage = Stage::Finished(layout);
         }
         Some(item)
     }
