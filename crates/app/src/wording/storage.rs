@@ -12,17 +12,17 @@ use sniffer_engine::storage::{
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, DEVICE_FLAG, FROM_FLAG, MIRROR_FLAG, PEER_FLAG, REMOVE_FLAG,
-    REPLACE_FLAG,
+    ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, DEVICE_FLAG, FROM_FLAG, MIRROR_FLAG, PEER_FLAG,
+    REMOVE_FLAG, REPLACE_FLAG,
 };
 
-use super::general::{counted, shown};
+use super::general::{counted, given_twice, shown};
 
 pub(crate) const LABEL_USAGE: &str = "sniffer label --peer ADDRESS [--text TEXT]";
 pub(crate) const LABEL_SUMMARY: &str = "Saves a peer's label, or clears it without --text";
 pub(crate) const NOTE_USAGE: &str = "sniffer note --peer ADDRESS [--text TEXT]";
 pub(crate) const NOTE_SUMMARY: &str = "Saves a peer's note, or clears it without --text";
-pub(crate) const LIST_USAGE: &str = "sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE)";
+pub(crate) const LIST_USAGE: &str = "sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check])";
 pub(crate) const LIST_SUMMARY: &str =
     "Adds a peer to one of your lists, takes it off, or adds every address in a file";
 pub(crate) const CHOOSE_USAGE: &str =
@@ -35,7 +35,7 @@ pub(crate) const HISTORY_SUMMARY: &str =
     "Lists every peer in your history, with its sniffs and joins";
 pub(crate) const EXPORT_USAGE: &str = "sniffer export FILE";
 pub(crate) const EXPORT_SUMMARY: &str = "Writes your labels, notes and lists to one new file";
-pub(crate) const IMPORT_USAGE: &str = "sniffer import FILE [--replace]";
+pub(crate) const IMPORT_USAGE: &str = "sniffer import FILE [--replace] [--check]";
 pub(crate) const IMPORT_SUMMARY: &str =
     "Merges a notebook file into yours, or lets the file win with --replace";
 
@@ -67,8 +67,16 @@ pub(crate) fn from_with_peer() -> String {
     format!("Give {FROM_FLAG} with {ADD_FLAG}, not {PEER_FLAG}.")
 }
 
+pub(crate) fn check_without_from() -> String {
+    format!("{CHECK_FLAG} needs {ADD_FLAG} LIST {FROM_FLAG} FILE.")
+}
+
 pub(crate) fn replace_twice() -> String {
-    format!("{REPLACE_FLAG} is given twice.")
+    given_twice(REPLACE_FLAG)
+}
+
+pub(crate) fn check_twice() -> String {
+    given_twice(CHECK_FLAG)
 }
 
 pub(crate) fn not_a_hardware_address(given: &str) -> String {

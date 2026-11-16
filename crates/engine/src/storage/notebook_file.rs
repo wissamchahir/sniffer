@@ -310,7 +310,10 @@ fn entry(address: &str, problem: EntryProblem) -> ImportFailure {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AddressList(Vec<IpAddr>);
+pub struct AddressList {
+    addresses: Vec<IpAddr>,
+    refused_lines: Vec<usize>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddressListFailure {
@@ -323,6 +326,14 @@ pub enum AddressListFailure {
 
 impl AddressList {
     pub fn read(reader: impl Read) -> Result<Self, AddressListFailure> {
+        Self::scan(reader, false)
+    }
+
+    pub fn check(reader: impl Read) -> Result<Self, AddressListFailure> {
+        Self::scan(reader, true)
+    }
+
+    fn scan(reader: impl Read, is_checking: bool) -> Result<Self, AddressListFailure> {
         let bytes = bounded(reader, LONGEST_FILE).map_err(|problem| match problem {
             ReadProblem::TooBig => AddressListFailure::TooBig {
                 longest: LONGEST_FILE,
@@ -332,18 +343,23 @@ impl AddressList {
         let text = String::from_utf8(bytes).map_err(|_| AddressListFailure::NotText)?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut addresses = Vec::new();
+        let mut refused_lines = Vec::new();
         for (position, line) in text.lines().enumerate() {
             let number = position.saturating_add(1);
             let line = line.trim();
             if line.is_empty() {
                 continue;
             }
-            if line.len() > LONGEST_ADDRESS_LINE {
+            let Some(peer) = (line.len() <= LONGEST_ADDRESS_LINE)
+                .then(|| line.parse().ok())
+                .flatten()
+            else {
+                if is_checking {
+                    refused_lines.push(number);
+                    continue;
+                }
                 return Err(AddressListFailure::Line { number });
-            }
-            let peer = line
-                .parse()
-                .map_err(|_| AddressListFailure::Line { number })?;
+            };
             if addresses.len() >= MOST_ADDRESSES {
                 return Err(AddressListFailure::TooMany {
                     most: MOST_ADDRESSES,
@@ -351,12 +367,20 @@ impl AddressList {
             }
             addresses.push(peer);
         }
-        Ok(Self(addresses))
+        Ok(Self {
+            addresses,
+            refused_lines,
+        })
     }
 
     #[must_use]
     pub fn addresses(&self) -> &[IpAddr] {
-        &self.0
+        &self.addresses
+    }
+
+    #[must_use]
+    pub fn refused_lines(&self) -> &[usize] {
+        &self.refused_lines
     }
 }
 
@@ -651,6 +675,17 @@ mod tests {
             AddressList::read(&b"203.0.113.7\n\xff"[..]),
             Err(AddressListFailure::NotText)
         );
+        let checked = AddressList::check(Cursor::new(&format!(
+            "203.0.113.7\nnot-an-address\n{}\n2001:4860:4860::8888\nanother-bad\n",
+            "a".repeat(100)
+        )))
+        .expect("the list checks");
+        assert_eq!(
+            checked.addresses(),
+            [IpAddr::from(FRIEND), IpAddr::from(FRIEND6)]
+        );
+        assert_eq!(checked.refused_lines(), [2, 3, 5]);
+        assert_eq!(list.refused_lines(), [] as [usize; 0]);
     }
 
     #[test]

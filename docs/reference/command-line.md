@@ -17,13 +17,13 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer label --peer ADDRESS [--text TEXT]`                                    | Saves a peer's label, or clears it without `--text`                                                                                                                         |
 | `sniffer note --peer ADDRESS [--text TEXT]`                                     | Saves a peer's note, or clears it without `--text`                                                                                                                          |
 | `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                                                                           |
-| `sniffer list --add LIST --from FILE`                                           | Adds every address in a plain text file to that list                                                                                                                        |
+| `sniffer list --add LIST --from FILE [--check]`                                 | Adds every address in a plain text file to that list, or checks what it would add and skip with `--check`                                                                   |
 | `sniffer choose (--adapter (ID \| automatic) \| --device (HARDWARE \| all) \| --mirror (on \| off))` | Remembers the adapter that `status`, `watch` and `record` capture on, the device whose packets count, and whether the adapter opens in promiscuous mode for a switch's mirror port |
 | `sniffer alerts [--new-peer (on \| off)] [--listed-peer (on \| off)] [--new-device (on \| off)] [--line-loss (on \| off)]` | Lists your four alerts and whether each is on, or turns the ones you name on or off                                                         |
 | `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets                                                             |
 | `sniffer history`                                                               | Lists every peer in your history                                                                                                                                            |
 | `sniffer export FILE`                                                           | Writes your labels, notes and lists to one new file                                                                                                                         |
-| `sniffer import FILE [--replace]`                                               | Merges a notebook file into yours, or lets the file win where both marked an address with `--replace`                                                                       |
+| `sniffer import FILE [--replace] [--check]`                                     | Merges a notebook file into yours, lets the file win where both marked an address with `--replace`, or checks what it would do with `--check`                               |
 | `sniffer record FILE [--adapter ID] [--for N] [--process NAME]`                 | Captures as `watch` does, saves each packet to a new file, and takes notes, `pause` and `resume` that you type                                                              |
 | `sniffer analyse FILE [--save NEW]`                                             | Prints a recording's report, and saves its session numbers alone to a new file                                                                                              |
 | `sniffer details ADDRESS`                                                       | Looks up one public IP address through RDAP and reverse DNS                                                                                                                 |
@@ -56,7 +56,7 @@ With no command, Sniffer prints the help.
 - `--count N` takes a whole number of 1 or more, and `--timeout MILLISECONDS` a whole number of milliseconds, 1 or more.
 - `--hops N` takes a whole number from 1 to 255, the largest a hop limit can be.
 - A value with spaces goes in quotes, such as `--text "Friend from GTA"`.
-- `--replace` takes no value, and `--from FILE` takes a path to a text file.
+- `--replace` and `--check` take no value, and `--from FILE` takes a path to a text file.
 
 ## Exit codes
 
@@ -410,6 +410,9 @@ An import is one transaction, so a file with an invalid entry changes nothing an
 A label and a list name hold at most 256 bytes, a note at most 16,384 bytes, and a file at most 67,108,864 bytes.
 An import file also holds at most 2,097,152 values, so the tree it parses into takes no more memory than the file.
 `sniffer list --add LIST --from FILE` reads one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number.
+`sniffer import FILE [--replace] --check` and `sniffer list --add LIST --from FILE --check` read the file through the same reader, print what they would add, keep and replace, and for `list` every refused line with its number, and change nothing.
+They exit with 1 when the real command would refuse the file, and with 0 when it would take it.
+Unlike `sniffer check`, which checks the PC's setup, `--check` tries one file and changes nothing.
 
 ## Recording
 

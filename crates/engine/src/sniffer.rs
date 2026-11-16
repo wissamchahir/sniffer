@@ -796,6 +796,24 @@ impl StorageOnly {
         })
     }
 
+    pub fn check_import(
+        &self,
+        file: &NotebookFile,
+        is_replace: bool,
+    ) -> Result<ImportReport, Problem> {
+        self.storage
+            .read(|stored| stored.check_import(file, is_replace))
+    }
+
+    pub fn check_add_to_list(
+        &self,
+        list: &ListName,
+        addresses: &AddressList,
+    ) -> Result<Counts, Problem> {
+        self.storage
+            .read(|stored| stored.check_add_to_list(list, addresses))
+    }
+
     pub fn stop(self) -> Result<(), StopError> {
         let saved = self.storage.view();
         let outcome = self.storage.finish().err();

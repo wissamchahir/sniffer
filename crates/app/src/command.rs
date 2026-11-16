@@ -72,6 +72,7 @@ pub(crate) const TEXT_FLAG: &str = "--text";
 pub(crate) const ADD_FLAG: &str = "--add";
 pub(crate) const REMOVE_FLAG: &str = "--remove";
 pub(crate) const REPLACE_FLAG: &str = "--replace";
+pub(crate) const CHECK_FLAG: &str = "--check";
 pub(crate) const COUNT_FLAG: &str = "--count";
 pub(crate) const TIMEOUT_FLAG: &str = "--timeout";
 pub(crate) const HOPS_FLAG: &str = "--hops";
