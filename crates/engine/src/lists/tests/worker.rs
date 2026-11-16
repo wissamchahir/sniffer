@@ -623,7 +623,7 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
             seen.iter()
                 .map(|(address, classification, network)| {
                     let typing = classification.typing();
-                    (*address, typing.ip_type, typing.matched, *network)
+                    (*address, typing.ip_type, typing.matched.clone(), *network)
                 })
                 .collect::<Vec<_>>()
         };

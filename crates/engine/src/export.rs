@@ -370,20 +370,20 @@ const COLUMNS: &[Column] = &[
     Column {
         name: "matched_kind",
         cell: |sighting, _| {
-            Cell::Text(matched_kind(sighting.classification.typing().matched).to_owned())
+            Cell::Text(matched_kind(&sighting.classification.typing().matched).to_owned())
         },
     },
     Column {
         name: "matched_name",
         cell: |sighting, _| {
-            matched_name(sighting.classification.typing().matched)
+            matched_name(&sighting.classification.typing().matched)
                 .map_or(Cell::Unknown, |name| Cell::Text(name.to_owned()))
         },
     },
     Column {
         name: "matched_network",
         cell: |sighting, _| {
-            matched_network(sighting.classification.typing().matched)
+            matched_network(&sighting.classification.typing().matched)
                 .map_or(Cell::Unknown, |network| Cell::Number(u64::from(network)))
         },
     },
@@ -718,7 +718,7 @@ fn place_text(
         .map_or(Cell::Unknown, |content| Cell::Text(content.to_owned()))
 }
 
-fn matched_kind(matched: Matched<'_>) -> StaticText<'static> {
+fn matched_kind(matched: &Matched<'_>) -> StaticText<'static> {
     match matched {
         Matched::List(_) => "list",
         Matched::Company { .. } => "company",
@@ -729,7 +729,7 @@ fn matched_kind(matched: Matched<'_>) -> StaticText<'static> {
     }
 }
 
-fn matched_name(matched: Matched<'_>) -> Option<&str> {
+fn matched_name<'matched>(matched: &'matched Matched<'_>) -> Option<&'matched str> {
     match matched {
         Matched::Company { name, .. } => Some(name),
         Matched::List(owner) | Matched::Network { owner, .. } => Some(owner),
@@ -737,7 +737,7 @@ fn matched_name(matched: Matched<'_>) -> Option<&str> {
     }
 }
 
-fn matched_network(matched: Matched<'_>) -> Option<u32> {
+fn matched_network(matched: &Matched<'_>) -> Option<u32> {
     match matched {
         Matched::Company { network, .. } | Matched::Network { network, .. } => {
             Some(network.number())

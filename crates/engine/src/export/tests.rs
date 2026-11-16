@@ -606,7 +606,7 @@ fn names_each_match_and_its_network() {
     row.classification = Classification::Known(Typing {
         ip_type: IpType::Hosting,
         matched: Matched::Company {
-            name: "Rockstar",
+            name: "Rockstar".into(),
             network: AsNumber(46_555),
         },
         is_stale: true,
@@ -639,7 +639,7 @@ fn names_every_match_kind_and_every_session_word() {
         (Matched::List("Valve"), "list", Some("Valve"), None),
         (
             Matched::Company {
-                name: "Rockstar",
+                name: "Rockstar".into(),
                 network: AsNumber(46_555),
             },
             "company",
@@ -660,9 +660,9 @@ fn names_every_match_kind_and_every_session_word() {
         (Matched::Nothing, "nothing", None, None),
     ];
     for (matched, kind, name, network) in matches {
-        assert_eq!(matched_kind(matched), kind);
-        assert_eq!(matched_name(matched), name, "{kind}");
-        assert_eq!(matched_network(matched), network, "{kind}");
+        assert_eq!(matched_kind(&matched), kind);
+        assert_eq!(matched_name(&matched), name, "{kind}");
+        assert_eq!(matched_network(&matched), network, "{kind}");
     }
     assert_eq!(
         Kind::VARIANTS

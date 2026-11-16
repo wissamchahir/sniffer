@@ -1,22 +1,16 @@
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
 use super::index::{Category, Share};
-use super::names::{
-    EDUCATION_NETWORKS, FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS,
-    HOSTING_NETWORKS, HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, ISP_NETWORKS, MOBILE_NETWORKS,
-    NON_EDUCATION_NETWORKS, SATELLITE_NETWORKS, STARLINK_NETWORKS, VPN_NETWORKS,
-    has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
-};
 use super::refresh::Index;
+use super::tables::{NetworkTable, NetworkTables};
 use super::{Lists, Shelved};
 use crate::VariantArray;
 use crate::location::AsNumber;
 use crate::lookups::Family;
 use crate::source::Source;
 use crate::special::PublicAddress;
-
-type CompanyTable<'text> = [(&'text str, &'text [u32])];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
 pub enum IpType {
@@ -62,7 +56,7 @@ impl IpType {
 enum Check {
     Local,
     Listed(Role),
-    Company(&'static CompanyTable<'static>),
+    Company(NetworkTable),
     Mobile,
     RegisteredHosting,
     RegisteredEducation,
@@ -85,7 +79,7 @@ const PRECEDENCE: [Precedence; 17] = [
     },
     Precedence {
         ip_type: IpType::GameServer,
-        check: Check::Company(&GAME_NETWORKS),
+        check: Check::Company(NetworkTable::GameServer),
     },
     Precedence {
         ip_type: IpType::Relay,
@@ -97,7 +91,7 @@ const PRECEDENCE: [Precedence; 17] = [
     },
     Precedence {
         ip_type: IpType::Vpn,
-        check: Check::Company(&VPN_NETWORKS),
+        check: Check::Company(NetworkTable::Vpn),
     },
     Precedence {
         ip_type: IpType::Satellite,
@@ -105,7 +99,7 @@ const PRECEDENCE: [Precedence; 17] = [
     },
     Precedence {
         ip_type: IpType::Satellite,
-        check: Check::Company(&SATELLITE_NETWORKS),
+        check: Check::Company(NetworkTable::Satellite),
     },
     Precedence {
         ip_type: IpType::Hosting,
@@ -113,11 +107,11 @@ const PRECEDENCE: [Precedence; 17] = [
     },
     Precedence {
         ip_type: IpType::Hosting,
-        check: Check::Company(&HOSTING_NETWORKS),
+        check: Check::Company(NetworkTable::Hosting),
     },
     Precedence {
         ip_type: IpType::Mobile,
-        check: Check::Company(&MOBILE_NETWORKS),
+        check: Check::Company(NetworkTable::Mobile),
     },
     Precedence {
         ip_type: IpType::Mobile,
@@ -125,11 +119,11 @@ const PRECEDENCE: [Precedence; 17] = [
     },
     Precedence {
         ip_type: IpType::Education,
-        check: Check::Company(&EDUCATION_NETWORKS),
+        check: Check::Company(NetworkTable::Education),
     },
     Precedence {
         ip_type: IpType::Isp,
-        check: Check::Company(&ISP_NETWORKS),
+        check: Check::Company(NetworkTable::Isp),
     },
     Precedence {
         ip_type: IpType::Hosting,
@@ -145,11 +139,11 @@ const PRECEDENCE: [Precedence; 17] = [
     },
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Matched<'list> {
     List(&'list str),
     Company {
-        name: &'list str,
+        name: Arc<str>,
         network: AsNumber,
     },
     Network {
@@ -161,7 +155,7 @@ pub enum Matched<'list> {
     Nothing,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Typing<'list> {
     pub ip_type: IpType,
     pub matched: Matched<'list>,
@@ -175,7 +169,7 @@ impl Typing<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Classification<'list> {
     Known(Typing<'list>),
     Provisional(Typing<'list>),
@@ -194,9 +188,9 @@ impl Classification<'static> {
 
 impl<'list> Classification<'list> {
     #[must_use]
-    pub fn typing(&self) -> Typing<'list> {
+    pub fn typing(&self) -> &Typing<'list> {
         match self {
-            Self::Known(typing) | Self::Provisional(typing) => *typing,
+            Self::Known(typing) | Self::Provisional(typing) => typing,
         }
     }
 }
@@ -290,16 +284,14 @@ impl Lists {
             Check::Listed(role) => self
                 .listed(address, role, row.ip_type, network)
                 .map(|(typing, source)| (Classification::Known(typing), source)),
-            Check::Company(companies) => {
-                self.company(network, companies, row.ip_type).map(|typing| {
-                    (
-                        Classification::Known(typing),
-                        self.source_of(|kind| matches!(kind, ListKind::Networks)),
-                    )
-                })
-            }
+            Check::Company(table) => self.company(network, table, row.ip_type).map(|typing| {
+                (
+                    Classification::Known(typing),
+                    self.source_of(|kind| matches!(kind, ListKind::Networks)),
+                )
+            }),
             Check::Mobile => {
-                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
                 (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
                     let typing = Typing {
                         ip_type: IpType::Mobile,
@@ -314,17 +306,17 @@ impl Lists {
                 })
             }
             Check::RegisteredHosting => {
-                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
                 self.registered_hosting(network)
                     .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
             }
             Check::RegisteredEducation => {
-                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
                 self.registered_education(network)
                     .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
             }
             Check::RegisteredIsp => {
-                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
                 self.registered_isp(network)
                     .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
             }
@@ -337,7 +329,7 @@ impl Lists {
         lookups: &dyn LookupAnswers,
         heard: &mut Option<Names>,
     ) -> Classification<'static> {
-        let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+        let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
         decided(
             Typing {
                 ip_type: IpType::Unknown,
@@ -348,21 +340,22 @@ impl Lists {
         )
     }
 
-    fn names(address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
+    fn names(&self, address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
+        let tables = self.tables();
         let hostname = lookups.hostname(address);
-        let named = |says: fn(&str) -> bool| {
+        let named = |says: fn(&NetworkTables, &str) -> bool| {
             reading(hostname, |hostname| {
-                hostname.is_verified && says(hostname.name)
+                hostname.is_verified && says(tables, hostname.name)
             })
         };
-        let fixed = named(is_a_fixed_line_name);
-        let named_mobile = named(is_a_mobile_line_name);
+        let fixed = named(NetworkTables::is_a_fixed_line_name);
+        let named_mobile = named(NetworkTables::is_a_mobile_line_name);
         let registered_mobile = reading(lookups.registered(address), |registered| {
             registered
                 .name
                 .iter()
                 .chain(&registered.remarks)
-                .any(|text| has_a_mobile_network(text))
+                .any(|text| tables.has_a_mobile_network(text))
         });
         Names {
             fixed,
@@ -399,7 +392,11 @@ impl Lists {
         network: Option<AsNumber>,
     ) -> Option<(Typing<'static>, Option<Source>)> {
         if wanted == Role::Satellite
-            && network.is_some_and(|network| !STARLINK_NETWORKS.contains(&network.number()))
+            && network.is_some_and(|network| {
+                !self
+                    .tables()
+                    .has_network(NetworkTable::SatelliteFeed, network.number())
+            })
         {
             return None;
         }
@@ -425,22 +422,27 @@ impl Lists {
         })
     }
 
-    fn company<'list>(
+    fn company(
         &self,
         network: Option<AsNumber>,
-        companies: &[(&'list str, &[u32])],
+        table: NetworkTable,
         ip_type: IpType,
-    ) -> Option<Typing<'list>> {
+    ) -> Option<Typing<'static>> {
         let network = network?;
-        let (name, _) = companies
-            .iter()
-            .find(|(_, networks)| networks.contains(&network.number()))?;
+        let name = self.tables().company(table, network.number())?;
         Some(Typing {
             ip_type,
-            matched: Matched::Company { name, network },
+            matched: Matched::Company {
+                name: Arc::clone(name),
+                network,
+            },
             is_stale: self
-                .held(|kind| matches!(kind, ListKind::Networks))
-                .is_some_and(|(_, shelved)| shelved.is_stale()),
+                .shelved
+                .iter()
+                .filter(|shelved| {
+                    matches!(shelved.entry().kind, ListKind::Networks | ListKind::Tables)
+                })
+                .any(Shelved::is_stale),
         })
     }
 
@@ -456,8 +458,9 @@ impl Lists {
         let (highest, _, share_shelved) = facts.share?;
         let highest = highest.map_or(0, Share::value);
         let is_flagged = facts.flagged.is_some();
-        if highest >= HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT
-            && !(is_flagged && highest <= FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT)
+        let tables = self.tables();
+        if highest >= tables.hosting_share_cap()
+            && !(is_flagged && highest <= tables.flagged_hosting_share_cap())
         {
             return None;
         }
@@ -480,8 +483,11 @@ impl Lists {
         &self,
         network: Option<AsNumber>,
     ) -> Option<(Typing<'static>, Option<Source>)> {
-        let network =
-            network.filter(|network| !NON_EDUCATION_NETWORKS.contains(&network.number()))?;
+        let network = network.filter(|network| {
+            !self
+                .tables()
+                .has_network(NetworkTable::NotEducation, network.number())
+        })?;
         let (Category::Education, entry, shelved) = self.registered_facts(network).category? else {
             return None;
         };
@@ -519,6 +525,13 @@ impl Lists {
             category: self.found(|index| index.category(network).copied()),
             share: self.found(|index| index.shares().map(|shares| shares.of(&network).copied())),
             flagged: self.found(|index| index.has_network(network).then_some(())),
+        }
+    }
+
+    fn tables(&self) -> &NetworkTables {
+        match self.found(Index::tables) {
+            Some((tables, _, _)) => tables,
+            None => NetworkTables::built_in(),
         }
     }
 
@@ -586,12 +599,12 @@ pub struct CompanyNetwork {
 }
 
 pub(crate) fn game_networks() -> impl Iterator<Item = CompanyNetwork> {
-    GAME_NETWORKS.iter().flat_map(|(name, networks)| {
-        networks.iter().map(move |network| CompanyNetwork {
-            company: (*name).to_owned(),
-            network: AsNumber(*network),
+    NetworkTables::built_in()
+        .companies(NetworkTable::GameServer)
+        .map(|(company, network)| CompanyNetwork {
+            company: company.to_owned(),
+            network: AsNumber(network),
         })
-    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

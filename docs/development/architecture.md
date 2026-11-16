@@ -23,9 +23,32 @@ The design keeps these, and a change that breaks one is refused.
 
 On any system but Windows, `sniffer.exe` only says that it runs on Windows 11, and every test still runs.
 The program words the engine's types in its `wording` module, one file per topic in `crates/app/src/wording/`: `general`, `capture`, `sightings`, for the watch table, `lookups`, `lists`, `session`, `storage`, `history`, for a peer's card and history, `recording`, `analysis`, for the analyser's report and its session numbers, and `platform`, for the one sentence a build for another system prints.
+Each command group is a module whose root holds its command table and the helpers other modules call, with one file per command in its folder: `crates/app/src/storage/` holds `notes`, for `label` and `note`, `list`, `notebook`, for `export` and `import`, `choose`, and `history`, for `peer` and `history`, and `crates/app/src/lists/` holds `refresh`, for `lists`, `types`, for `type` and `types`, and `hiding`, for `rules`, `unhide` and the hide rules `types` asks for, and `crates/app/src/capture/` holds `adapters`, `status`, `watch`, and `follow`, the loop that draws each frame of `watch` and `record`.
 The engine writes the session numbers' format, which it reads back, and leaves each sentence in it to the program through a `Prose` value.
 Windows-only code sits in `windows.rs` files, kept thin, behind a trait the tests replace.
 Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so no `wpcap.dll` call can run before Sniffer has loaded the Npcap it found.
+
+### Why the engine stays one crate
+
+On 2026-11-16, at `ae4d6efb`, a one-line change to a constant in `lists/upkeep.rs`, `storage/notebook_file.rs` or `capturing/service.rs` took this long to rebuild, as the lowest, the median and the highest of three runs, in seconds, with `cargo build --workspace --timings` and `cargo test --workspace --no-run --timings`, each run changing the constant's value and the build and test runs taking turns:
+
+| Change in   | Machine | `cargo build`    | `cargo test --no-run` |
+| ----------- | ------- | ---------------- | --------------------- |
+| `lists`     | PC      | 4.9, 7.8, 8.0    | 15.1, 16.5, 17.3      |
+| `storage`   | PC      | 3.9, 8.9, 9.0    | 9.3, 11.1, 22.6       |
+| `capturing` | PC      | 3.8, 3.9, 3.9    | 9.2, 9.3, 9.5         |
+| `lists`     | Mac     | 21.5, 21.8, 25.5 | 15.2, 40.5, 43.7      |
+| `storage`   | Mac     | 12.7, 27.5, 29.0 | 39.1, 40.8, 43.9      |
+| `capturing` | Mac     | 25.6, 27.8, 29.2 | 40.3, 41.2, 41.5      |
+
+The PC's spread is 0.1 to 13.3 seconds and the Mac's 1.2 to 28.5, since other jobs build on both machines, and the Mac's load average stood between 9 and 25 on its 10 cores while it ran.
+The engine's own unit dominates on the PC: its build took 2.0 to 5.9 seconds of the build's 3.8 to 9.0, with `sniffer` and `sniffer-benchmark` after it, and in the test build its test unit took 9.1 to 22.3 seconds, within 0.3 seconds of the whole run each time.
+
+No part can leave to win by more than that spread.
+Counting each module's `crate::` paths outside its tests, `lists`, `storage` and `capturing` sit in one cycle of 35 of the engine's modules and 31,542 lines, since, for one, `lists` and `lookups` use each other and `lists` and `storage` both use `capturing`, so none can move into a crate without breaking that cycle first, which is a redesign and not a move.
+The 13 small modules `block`, `rates`, `ports`, `message`, `lock`, `time`, `text`, `sizes`, `microseconds`, `retry`, `mirroring`, `replacement` and `company` have no Windows code and no use of the cycle, but they hold 2,016 of the engine's 87,315 lines, 2.3%, so a crate of them cuts about 0.2 of the 9.2 seconds at most that a change in `capturing` costs the PC's test build, if time followed lines, and that is less than the 0.3 seconds that three runs of that change differed by.
+`check`, `export`, `ping` and `watch` have no Windows code either, but they use the cycle, so a change in it rebuilds them in a crate after the engine just as it does now.
+Sniffer keeps one engine crate, as sniffnet, bandwhich and smoltcp do, and this section's numbers are what to measure again before the next split.
 
 ## Shared code
 

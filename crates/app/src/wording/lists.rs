@@ -177,13 +177,13 @@ pub(crate) fn ip_type_named(name: &str) -> Option<IpType> {
 
 pub(crate) fn classification(classification: &Classification<'_>, is_tunnel: bool) -> String {
     let typing = classification.typing();
-    let matched = match typing.matched {
+    let matched = match &typing.matched {
         Matched::List(owner) => format!(", {}", shown(owner)),
         Matched::Company { name, network } => {
-            format!(", {} {}", shown(name), as_number(network))
+            format!(", {} {}", shown(name), as_number(*network))
         }
         Matched::Network { owner, network } => {
-            format!(", {} {}", shown(owner), as_number(network))
+            format!(", {} {}", shown(owner), as_number(*network))
         }
         Matched::Hostname => ", reverse DNS".to_owned(),
         Matched::Registration => ", RDAP".to_owned(),
@@ -376,6 +376,11 @@ fn parse_error(error: &ParseError) -> String {
             format!("the page names two files, {first} and {second}")
         }
         ParseError::NoRegistryRows => "the registry has no rows, no Address Block and Globally Reachable columns, or a row without them".to_owned(),
+        ParseError::NoTables => "the file has no networks, words and caps lists".to_owned(),
+        ParseError::BadTableRow { list, row } => {
+            format!("row {row} of {list} lacks a known table, its value, a source or a date")
+        }
+        ParseError::NoTableCap(table) => format!("the file has no single {table} row"),
     }
 }
 

@@ -409,6 +409,21 @@ fn words_why_a_list_is_not_the_list() {
             ParseError::NoRegistryRows,
             "the registry has no rows, no Address Block and Globally Reachable columns, or a row without them",
         ),
+        (
+            ParseError::NoTables,
+            "the file has no networks, words and caps lists",
+        ),
+        (
+            ParseError::BadTableRow {
+                list: "words".to_owned(),
+                row: 3,
+            },
+            "row 3 of words lacks a known table, its value, a source or a date",
+        ),
+        (
+            ParseError::NoTableCap("hosting-share-cap".to_owned()),
+            "the file has no single hosting-share-cap row",
+        ),
     ];
     for (error, sentence) in errors {
         assert_eq!(parse_error(&error), sentence);
@@ -443,7 +458,7 @@ fn words_a_classification_with_its_match_and_marks() {
                 ..typing(
                     IpType::GameServer,
                     Matched::Company {
-                        name: "Rockstar",
+                        name: "Rockstar".into(),
                         network: AsNumber(46_555),
                     },
                 )
