@@ -43,6 +43,33 @@ fn a_stamp() -> impl Strategy<Value = Stamp> {
     ]
 }
 
+fn a_near_stamp() -> impl Strategy<Value = String> {
+    prop_oneof![
+        "[0-9]{8}",
+        "[0-9]{4}-[0-9]{2}",
+        "[0-9]{9,10}",
+        "[0-9-]{0,10}",
+        any::<String>(),
+    ]
+}
+
+fn is_stamp_text(text: &str) -> bool {
+    let is_digits = |digits: &str| digits.bytes().all(|byte| byte.is_ascii_digit());
+    if text.len() == 8 {
+        return is_digits(text);
+    }
+    match text.split_once('-') {
+        Some((year, month)) => {
+            year.len() == 4
+                && month.len() == 2
+                && is_digits(year)
+                && is_digits(month)
+                && (1..=12).contains(&month.parse::<u8>().unwrap_or(0))
+        }
+        None => false,
+    }
+}
+
 fn waiting(seconds: u64) -> Retry {
     Retry {
         not_before: at(seconds),
@@ -405,8 +432,10 @@ proptest! {
     }
 
     #[test]
-    fn reads_any_text_as_a_stamp_or_refuses_it(text in any::<String>()) {
-        if let Some(stamp) = Stamp::parse(&text) {
+    fn reads_any_text_as_a_stamp_or_refuses_it(text in a_near_stamp()) {
+        let parsed = Stamp::parse(&text);
+        prop_assert_eq!(parsed.is_some(), is_stamp_text(&text), "{}", text);
+        if let Some(stamp) = parsed {
             prop_assert_eq!(stamp.name(), text);
         }
     }

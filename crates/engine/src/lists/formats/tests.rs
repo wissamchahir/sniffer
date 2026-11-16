@@ -67,7 +67,10 @@ fn keeps_only_the_hosting_isp_and_education_networks_of_ipverse() {
         r#"[{"asn":1,"metadata":{"category":"isp"}},{"asn":2,"metadata":{"category":"education_research"}},{"asn":4711,"metadata":{"category":"hosting"}}]"#
     );
     assert_eq!(super::categories(&kept), Ok(categories));
-    assert!(super::categories(b"[{\"asn\":1,").is_err());
+    assert_eq!(
+        super::categories(b"[{\"asn\":1,"),
+        Err(ParseError::NotJson { offset: 10 })
+    );
     assert_eq!(
         super::categories(b"{\"asn\":1}").map(|kept| kept.records()),
         Ok(0)
@@ -542,17 +545,15 @@ fn refuses_a_list_with_a_record_that_is_no_ip_block() {
 fn reads_every_cut_of_a_real_registry_excerpt() {
     let registry = "Registry,Assignment,Organization Name,Organization Address\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",\"No.388 Ning Qiao Road,Jin Qiao Pudong Shanghai Shanghai   CN 201206 \"\nMA-L,E80AB9,\"Cisco Systems, Inc\",80 West Tasman Drive San Jose CA US 94568 \n";
     let whole: Vec<_> = csv::records(registry).collect();
+    assert_eq!(whole.len(), 3, "records of the whole excerpt");
     for cut in cuts(registry) {
-        let mut read = 0;
         for (record, expected) in csv::records(cut).zip(&whole) {
             assert_eq!(record.line, expected.line, "{cut:?}");
             assert!(record.fields.len() <= expected.fields.len(), "{cut:?}");
             for (field, expected) in record.fields.iter().zip(&expected.fields) {
                 assert!(expected.starts_with(field), "{cut:?}");
             }
-            read += 1;
         }
-        assert!(read <= whole.len(), "{cut:?}");
     }
 }
 
