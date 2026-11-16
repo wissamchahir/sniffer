@@ -67,10 +67,7 @@ mod tests {
             Some(Sourced {
                 value: "Nokia Shanghai Bell Co., Ltd.".to_owned(),
                 source: Source::list(
-                    crate::lists::catalogue::CATALOGUE
-                        .iter()
-                        .find(|entry| entry.key == "ieee-oui")
-                        .expect("the IEEE entry"),
+                    crate::test_support::catalogue_entry("ieee-oui"),
                     UNIX_EPOCH + Duration::from_secs(NOW),
                 ),
             })
@@ -108,10 +105,7 @@ mod tests {
         assert_eq!(
             lists.sourced_maker(hardware).map(|maker| maker.source),
             Some(Source::list(
-                crate::lists::catalogue::CATALOGUE
-                    .iter()
-                    .find(|entry| entry.key == "ieee-mam")
-                    .expect("the MA-M entry"),
+                crate::test_support::catalogue_entry("ieee-mam"),
                 UNIX_EPOCH + Duration::from_secs(NOW),
             ))
         );

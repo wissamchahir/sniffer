@@ -1,20 +1,15 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use super::clock::TICK;
 use super::numbers::tests::report_with;
 use super::{Kind, Numbers, Owner, Phase, Session, State};
 use crate::VariantArray;
 use crate::datagram::{Datagram, Direction, Ports};
+use crate::test_support::at;
 
 const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
 const RELAY: [u8; 4] = [185, 56, 65, 10];
-
-pub(crate) fn at(milliseconds: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH
-        + Duration::from_secs(1_793_999_534)
-        + Duration::from_millis(milliseconds)
-}
 
 fn session() -> Session {
     let report = report_with(

@@ -1,6 +1,6 @@
 use std::io;
 
-use super::super::testing::{day, entry, ready};
+use super::super::testing::{day, ready};
 use super::load;
 use crate::cache::FileName;
 use crate::lists::catalogue::ListKind;
@@ -9,6 +9,7 @@ use crate::lists::formats::ParseError;
 use crate::lists::index::AssignmentSize;
 use crate::location::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
+use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{
     CITIES, CLOUDFLARE_NONE, COUNTRIES, NETWORKS, NETWORKS_V6, looping,
 };
@@ -20,7 +21,7 @@ const IPV4_SPECIAL: ListKind = ListKind::Special {
 #[test]
 fn says_when_a_saved_list_cannot_be_read() {
     let (_scratch, shelf, ..) = ready();
-    let origin = entry("origin-asn");
+    let origin = catalogue_entry("origin-asn");
     let name = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
     let mut staged = shelf.stage(&name).expect("the shelf stages");
     io::Write::write_all(&mut staged, b"not a database").expect("the broken file writes");
@@ -55,7 +56,7 @@ fn says_when_a_saved_list_cannot_be_read() {
         .commit()
         .expect("the empty file commits");
     assert_eq!(
-        load(entry("cloudflare"), &shelf, None).err(),
+        load(catalogue_entry("cloudflare"), &shelf, None).err(),
         Some(Failure::Saved {
             list: "cloudflare".to_owned(),
             reason: SavedFailure::Empty,
@@ -75,7 +76,12 @@ fn refuses_a_saved_database_whose_tree_loops() {
         .commit()
         .expect("the looping file commits");
     assert_eq!(
-        load(entry("origin-asn"), &shelf, Some(&day("20200101"))).err(),
+        load(
+            catalogue_entry("origin-asn"),
+            &shelf,
+            Some(&day("20200101"))
+        )
+        .err(),
         Some(Failure::Saved {
             list: "origin-asn".to_owned(),
             reason: SavedFailure::Empty,

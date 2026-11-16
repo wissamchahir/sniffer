@@ -2,8 +2,8 @@ use crate::database::DatabaseFailure;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Mutex;
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{
@@ -19,11 +19,9 @@ use crate::capturing::{CaptureState, Closing, Feed};
 use crate::datagram::Direction;
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{HideError, Outcome, Protocol, Rule, RuleId, Target};
-use crate::line::{Pinger, Reply};
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::location::{AsNumber, Country};
-use crate::lock::Recovered;
 use crate::message::Message;
 use crate::service::{Changes, Sink, start};
 use crate::setting::Setting;
@@ -32,9 +30,9 @@ use crate::storage::history;
 use crate::storage::history::tests::datagram_at;
 #[cfg(unix)]
 use crate::storage::service::open_file;
-use crate::test_support::Scratch;
 use crate::test_support::{FRIEND, ManualClock, TestCapture, TestEngine, approved};
 use crate::test_support::{PATIENCE, has_started, settle, until};
+use crate::test_support::{Scratch, ScriptedPinger};
 
 pub(crate) fn refuse_joins(folders: &Folders) {
     let database = File::History.open(folders.local()).expect("history opens");
@@ -149,7 +147,7 @@ fn a_saved_line_target_is_used_by_the_next_sniffer() {
         Ok(())
     );
     assert_eq!(storage.stop(), Ok(()));
-    let pinger = RecordingPinger::default();
+    let pinger = ScriptedPinger::default();
     let sniffer = TestEngine::default()
         .capturing(TestCapture::opened())
         .with_folders(Ok(folders))
@@ -159,26 +157,15 @@ fn a_saved_line_target_is_used_by_the_next_sniffer() {
     assert_eq!(sniffer.line_target(), target);
     assert!(has_started(&sniffer));
     assert!(until(&sniffer, || { !pinger.asked().is_empty() }));
-    assert_eq!(pinger.asked(), [target]);
+    assert_eq!(
+        pinger
+            .asked()
+            .iter()
+            .map(|asked| asked.target)
+            .collect::<Vec<_>>(),
+        [target]
+    );
     assert_eq!(sniffer.stop(), Ok(()));
-}
-
-#[derive(Clone, Default)]
-struct RecordingPinger {
-    asked: Arc<Mutex<Vec<IpAddr>>>,
-}
-
-impl RecordingPinger {
-    fn asked(&self) -> Vec<IpAddr> {
-        self.asked.lock().recovered().clone()
-    }
-}
-
-impl Pinger for RecordingPinger {
-    fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        self.asked.lock().recovered().push(target);
-        Reply::TimedOut
-    }
 }
 
 #[test]

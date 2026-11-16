@@ -21,15 +21,9 @@ use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
 use crate::source::Source;
 use crate::special::SpecialBlocks;
+use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6};
 use crate::test_support::{GOOGLE, NOW};
-
-fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry {
-    CATALOGUE
-        .iter()
-        .find(|entry| entry.key == key)
-        .expect("a catalogue entry")
-}
 
 const SOME_HOSTING: AsNumber = AsNumber(3_000);
 const HOSTING_UNDER_THE_CAP: AsNumber = AsNumber(3_001);
@@ -85,7 +79,7 @@ fn blocks(texts: &[&str]) -> Index {
 }
 
 fn excerpt(key: &str, rows: &str) -> Index {
-    let ListKind::Addresses { format, .. } = &entry(key).kind else {
+    let ListKind::Addresses { format, .. } = &catalogue_entry(key).kind else {
         panic!("{key} is an address list");
     };
     Index::Blocks(addresses(format, rows.as_bytes()).expect("the excerpt reads"))
@@ -645,7 +639,7 @@ fn names_the_list_that_decided_each_type_and_when_it_arrived() {
         let (_, source) = lists.classify_with_source(&lists.locations(), address, network, &SILENT);
         assert_eq!(
             source,
-            Some(Source::list(entry(key), at)),
+            Some(Source::list(catalogue_entry(key), at)),
             "{address} on {network:?}"
         );
     }
@@ -656,7 +650,10 @@ fn names_the_list_that_decided_each_type_and_when_it_arrived() {
     let (_, source) = lists.classify_with_source(&lists.locations(), link_local, None, &SILENT);
     assert_eq!(
         source,
-        Some(Source::list(entry("iana-ipv6"), crate::source::built_at()))
+        Some(Source::list(
+            catalogue_entry("iana-ipv6"),
+            crate::source::built_at()
+        ))
     );
 }
 

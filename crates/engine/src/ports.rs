@@ -136,8 +136,8 @@ impl PortTrail {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::test_support::fixed;
     use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
 
     use super::{BETWEEN_LIMIT, PortTrail};
 
@@ -149,15 +149,6 @@ pub(crate) mod tests {
             trail.has_more,
             trail.changes,
         )
-    }
-
-    fn fixed(cases: u32) -> ProptestConfig {
-        ProptestConfig {
-            cases,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        }
     }
 
     #[test]

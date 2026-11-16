@@ -1,13 +1,13 @@
 use std::net::Ipv4Addr;
 
-use sniffer_engine::adapter::{Adapter, CaptureAdapter, ListFailure, NetmaskProblem};
+use sniffer_engine::adapter::{Adapter, ListFailure, NetmaskProblem};
 use sniffer_engine::capture::{CaptureEvent, CaptureFailure, NpcapError};
 use sniffer_engine::datagram::{Datagram, Unread};
-use sniffer_engine::devices::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
+use sniffer_engine::devices::{NeighbourRow, NeighbourState};
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::NpcapProblem;
 use sniffer_engine::sniffer::Parts;
-use sniffer_engine::test_support::{INTERNET_PEER, outdated_npcap};
+use sniffer_engine::test_support::{INTERNET_PEER, ScriptedNeighbours, outdated_npcap};
 
 use crate::test_support::{Opening, TestCapture, WI_FI_ID, hotspot, wi_fi};
 use crate::test_support::{Outcome, now, run_creating};
@@ -31,24 +31,8 @@ const HOTSPOT_NAME: &str = "Microsoft Wi-Fi Direct Virtual Adapter #2 (Mobile Ho
 const CONSOLE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
 const OTHER_DEVICE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
-struct Naming(Reading);
-
-impl Neighbours for Naming {
-    fn read(&self, _adapter: &CaptureAdapter) -> Reading {
-        self.0.clone()
-    }
-}
-
-fn reading(rows: Vec<NeighbourRow>) -> Reading {
-    Reading {
-        neighbour_table: Ok(rows),
-        hotspot: Hotspot::NotRunning,
-        own_hardware: Vec::new(),
-    }
-}
-
-fn connected() -> Reading {
-    reading(vec![NeighbourRow {
+fn connected() -> ScriptedNeighbours {
+    ScriptedNeighbours::showing(vec![NeighbourRow {
         hardware: CONSOLE,
         addresses: vec![Ipv4Addr::new(192, 168, 137, 23).into()],
         state: NeighbourState::Usable,
@@ -57,7 +41,7 @@ fn connected() -> Reading {
 
 fn check_with(
     arguments: &[&str],
-    reading: Reading,
+    neighbours: ScriptedNeighbours,
     computer: impl Fn() -> TestCapture + Send + 'static,
 ) -> Outcome {
     let arguments: Vec<&str> = ["check"].iter().chain(arguments).copied().collect();
@@ -65,7 +49,7 @@ fn check_with(
         &arguments,
         move || {
             crate::test_support::engine(computer())
-                .naming(Naming(reading.clone()))
+                .naming(neighbours.clone())
                 .parts()
         },
         "",
@@ -348,7 +332,7 @@ fn says_when_the_adapter_you_chose_is_not_the_one_the_console_joins() {
 
 #[test]
 fn says_when_windows_lists_no_device_on_the_console_adapter() {
-    let outcome = check_with(&[], reading(Vec::new()), || {
+    let outcome = check_with(&[], ScriptedNeighbours::default(), || {
         TestCapture::with(vec![wi_fi(), hotspot()], Opening::Panics)
     });
     assert_eq!(outcome.code, 1);
@@ -438,7 +422,7 @@ fn says_no_console_sent_when_windows_names_a_device_that_did_not() {
 fn says_how_to_join_when_windows_names_no_device_and_none_sent() {
     let outcome = check_with(
         &["--for", "1"],
-        reading(Vec::new()),
+        ScriptedNeighbours::default(),
         on_the_hotspot(Vec::new()),
     );
     assert_eq!(outcome.code, 1);

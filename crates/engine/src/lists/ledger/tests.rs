@@ -1,8 +1,8 @@
 use std::fs;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use super::{Ledger, LedgerProblem, NAME, UnreadLedger, decode, encode, escape, longest};
 use crate::VariantArray;
@@ -13,15 +13,6 @@ use crate::lists::upkeep::{Memory, Retry, Stamp, Trouble};
 use crate::lists::{Failure, FailureKind};
 use crate::test_support::NOW;
 use crate::test_support::Scratch;
-
-fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    }
-}
 
 fn a_field_value() -> impl Strategy<Value = String> {
     prop::collection::vec(

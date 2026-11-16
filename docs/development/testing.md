@@ -22,10 +22,12 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 
 `#![deny(unreachable_pub)]` in `crates/engine/src/lib.rs` and `Sniffer`'s private fields are rules, so no test checks that they are there.
 Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
+A source check that reads a whole crate walks its `src` folder through `sniffer_engine::test_support::source_files`, so a new file is checked without being listed, and `SourceFile::is_test_code` is the one rule for which files are tests: a file or folder named `tests` or `test_support`.
 
 ## Where a test lives
 
 A module's tests sit in the module's own file until they pass 400 lines, then they move to the sibling `tests.rs`, which the module declares with `#[cfg(test)] mod tests;`.
+A property test takes its configuration from `test_support::fixed(cases)`, one in each crate, with a fixed seed and no saved failures, so every run tries the same cases.
 
 ## The test runner
 
@@ -88,7 +90,7 @@ Each seam a test replaces has one scripted test adapter, kept beside the seam, t
   A Windows test checks every digest in the table against BCrypt, and an input outside the table ends the test, so no test passes on a wrong digest.
 - `sniffer_engine::local_time::ScriptedZoneClock` answers the zone clock seam from the UTC offset in minutes a test gives each zone, and `TestEngine::zoning` hands it to the engine, so a test needs no ICU.
 - `TestEngine::owning` hands the engine the `session::Owners` a test scripts, and `TestEngine::with_session(numbers, owners)` starts the session model with them too, so the session's peer kind and each sighting's owner come from the same script; without either the engine asks `analysis::NetworkOwners::built_in()`.
-- `sniffer_engine::test_support::ScriptedNeighbours` answers the neighbour seam from the table rows a test gives it: `showing` sets the first reading, `then` adds each later one, `show` replaces them between two reads, and `reads` counts how often the engine read, so a test of the alerts can add a device between two looks and prove that nothing was read while no capture ran, and `TestEngine::naming` hands it to the engine.
+- `sniffer_engine::test_support::ScriptedNeighbours` answers the neighbour seam from the table rows a test gives it, or from a whole reading with `answering` when Windows could not read the table or the hotspot: `showing` sets the first reading, `then` adds each later one, `show` replaces them between two reads, and `reads` counts how often the engine read, so a test of the alerts can add a device between two looks and prove that nothing was read while no capture ran, and `TestEngine::naming` hands it to the engine.
   The Windows tests read `WindowsZoneClock` at fixed instants, with and without daylight saving time, and check that Windows' ICU knows every zone of the built-in cities.
 - `sniffer_engine::network::ScriptedNetwork` answers the network seam: it serves the pages of a `ServedPages`, or refuses with a reason, reports the reach the test names to every watcher, and can go offline when an address is fetched.
   A service that has to stop is scripted by name, with `dying_in_watch` or `dying_in_exchange`, and a start the test holds is scripted with a `Hold` it releases.

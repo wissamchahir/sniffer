@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use sniffer_engine::capture::CaptureEvent;
 use sniffer_engine::datagram::{Datagram, Direction};
@@ -2251,15 +2251,6 @@ fn a_list_name_echoes_on_one_line_with_its_tab_and_newline_escaped() {
             ""
         )
     );
-}
-
-fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    }
 }
 
 proptest! {

@@ -32,37 +32,3 @@ fn first_path<'file>(
 ) -> Result<(&'file str, &'file [String]), CommandFailure> {
     positional(arguments).ok_or_else(|| CommandFailure::Usage(message.to_owned()))
 }
-
-#[cfg(test)]
-use std::path::PathBuf;
-
-#[cfg(test)]
-use sniffer_engine::recording::{Entry, entries};
-
-#[cfg(test)]
-pub(crate) struct Recording {
-    pub(crate) file: PathBuf,
-    _scratch: sniffer_engine::test_support::Scratch,
-}
-
-#[cfg(test)]
-impl Recording {
-    pub(crate) fn new() -> Self {
-        let scratch = sniffer_engine::test_support::Scratch::new();
-        Self {
-            file: scratch.path().join("test.recording"),
-            _scratch: scratch,
-        }
-    }
-
-    pub(crate) fn path(&self) -> &str {
-        self.file.to_str().expect("a path in text")
-    }
-
-    pub(crate) fn entries(&self) -> Vec<Entry> {
-        let text = std::fs::read(&self.file).expect("the recording");
-        entries(text.as_slice())
-            .collect::<Result<_, _>>()
-            .expect("whole entries")
-    }
-}

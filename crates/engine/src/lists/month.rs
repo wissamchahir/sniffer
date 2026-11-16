@@ -73,20 +73,11 @@ fn civil(time: SystemTime) -> Date {
 mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    use crate::test_support::fixed;
     use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
 
     use super::{Month, date_name};
     use crate::test_support::NOW;
-
-    fn fixed(cases: u32) -> ProptestConfig {
-        ProptestConfig {
-            cases,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        }
-    }
 
     fn at(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(seconds)

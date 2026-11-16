@@ -48,12 +48,15 @@ use crate::sniffer::{Need, Parts, Readiness, Sniffer};
 use crate::special::Registry;
 use crate::storage::{Command as StorageCommand, PeerHistory, Problem, Query, StorageReply};
 
+pub mod recording_text;
+mod source;
 mod wait;
 
 pub use crate::connectivity::Reach;
 pub use crate::service::waiting_outside;
 pub use crate::sizes::Sizes;
 pub use crate::sniffer::waiting_for;
+pub use source::{SourceFile, source_files};
 pub use wait::{PATIENCE, Rings, has_rung, has_rung_already, settle, until};
 pub const SECONDS_PER_DAY: i64 = crate::time::SECONDS_PER_DAY;
 
@@ -220,26 +223,39 @@ impl Pinger for SteadyPinger {
 
 #[derive(Clone, Default)]
 pub struct ScriptedNeighbours {
-    readings: Arc<Mutex<VecDeque<Vec<NeighbourRow>>>>,
+    readings: Arc<Mutex<VecDeque<NeighbourReading>>>,
     reads: Arc<AtomicU32>,
+}
+
+fn table_of(rows: Vec<NeighbourRow>) -> NeighbourReading {
+    NeighbourReading {
+        neighbour_table: Ok(rows),
+        hotspot: Hotspot::NotRunning,
+        own_hardware: Vec::new(),
+    }
 }
 
 impl ScriptedNeighbours {
     #[must_use]
     pub fn showing(rows: Vec<NeighbourRow>) -> Self {
+        Self::answering(table_of(rows))
+    }
+
+    #[must_use]
+    pub fn answering(reading: NeighbourReading) -> Self {
         Self {
-            readings: Arc::new(Mutex::new(VecDeque::from([rows]))),
+            readings: Arc::new(Mutex::new(VecDeque::from([reading]))),
             reads: Arc::default(),
         }
     }
 
     pub fn show(&self, rows: Vec<NeighbourRow>) {
-        *self.readings.lock().recovered() = VecDeque::from([rows]);
+        *self.readings.lock().recovered() = VecDeque::from([table_of(rows)]);
     }
 
     #[must_use]
     pub fn then(self, rows: Vec<NeighbourRow>) -> Self {
-        self.readings.lock().recovered().push_back(rows);
+        self.readings.lock().recovered().push_back(table_of(rows));
         self
     }
 
@@ -253,16 +269,12 @@ impl Neighbours for ScriptedNeighbours {
     fn read(&self, _adapter: &CaptureAdapter) -> NeighbourReading {
         self.reads.fetch_add(1, Ordering::AcqRel);
         let mut readings = self.readings.lock().recovered();
-        let rows = if readings.len() > 1 {
+        let reading = if readings.len() > 1 {
             readings.pop_front()
         } else {
             readings.front().cloned()
         };
-        NeighbourReading {
-            neighbour_table: Ok(rows.unwrap_or_default()),
-            hotspot: Hotspot::NotRunning,
-            own_hardware: Vec::new(),
-        }
+        reading.unwrap_or_else(|| table_of(Vec::new()))
     }
 }
 
@@ -1641,6 +1653,24 @@ pub(crate) fn at(milliseconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH
         + Duration::from_secs(1_793_999_534)
         + Duration::from_millis(milliseconds)
+}
+
+#[cfg(test)]
+pub(crate) fn catalogue_entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry {
+    crate::lists::catalogue::CATALOGUE
+        .iter()
+        .find(|entry| entry.key == key)
+        .expect("a catalogue entry")
+}
+
+#[cfg(test)]
+pub(crate) fn fixed(cases: u32) -> proptest::test_runner::Config {
+    proptest::test_runner::Config {
+        cases,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0),
+        failure_persistence: None,
+        ..proptest::test_runner::Config::default()
+    }
 }
 
 #[cfg(test)]

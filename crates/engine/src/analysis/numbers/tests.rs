@@ -3,11 +3,10 @@ use std::time::Duration;
 
 use super::{Evidence, MeasuredValue, Outcome, Sample, Source};
 use crate::analysis::RecordingName;
-use crate::analysis::tests::{
-    PLAYER, RELAY, STARTED, VOICE, facts, line, packet, prose, recording,
-};
+use crate::analysis::tests::{facts, prose};
 use crate::session::Measurement;
 use crate::session::Numbers;
+use crate::test_support::recording_text::{PLAYER, RELAY, STARTED, VOICE, line, packet, recording};
 
 const STRAY: Ipv4Addr = Ipv4Addr::new(5, 5, 5, 5);
 const LONE: Ipv4Addr = Ipv4Addr::new(6, 6, 6, 6);

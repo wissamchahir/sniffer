@@ -3,8 +3,8 @@ use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use sniffer_engine::VariantArray;
 use sniffer_engine::block::AddressBlock;
@@ -1626,15 +1626,6 @@ fn says_when_it_cannot_hash_a_list_download() {
         "{}",
         outcome.output
     );
-}
-
-fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    }
 }
 
 fn a_target() -> impl Strategy<Value = Target> {

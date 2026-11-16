@@ -138,7 +138,7 @@ mod tests {
 
     use sniffer_engine::recording::first_line;
 
-    use super::super::Recording;
+    use crate::test_support::Recording;
     use crate::test_support::run_without_engine;
 
     fn evening() -> String {

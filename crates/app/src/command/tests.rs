@@ -14,8 +14,8 @@ use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::message::Message;
 use sniffer_engine::service::{StartError, StartFailure};
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use super::{
     CommandFailure, CommandOption, FLAG_PREFIX, FOR_FLAG, commands, deadline_at, main, options,
@@ -753,15 +753,6 @@ fn says_which_thread_could_not_start() {
             "Sniffer couldn't start its capturing thread: Resource temporarily unavailable (os error 35)".to_owned()
         )
     );
-}
-
-fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    }
 }
 
 proptest! {

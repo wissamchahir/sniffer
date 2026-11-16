@@ -166,19 +166,10 @@ fn append<'input>(field: &mut Cow<'input, [u8]>, piece: &'input [u8]) {
 mod tests {
     use std::borrow::Cow;
 
+    use crate::test_support::fixed;
     use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
 
     use super::{Rows, is_blank, records};
-
-    fn fixed(cases: u32) -> ProptestConfig {
-        ProptestConfig {
-            cases,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        }
-    }
 
     fn rows(text: &str) -> Vec<String> {
         records(text)

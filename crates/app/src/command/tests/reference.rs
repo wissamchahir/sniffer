@@ -9,7 +9,7 @@ use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_MAXIMUM_HOPS, DEFAULT_TIMEOUT}
 
 use std::collections::BTreeSet;
 
-use sniffer_engine::test_support::json_paths;
+use sniffer_engine::test_support::{json_paths, source_files};
 
 use super::super::{CommandFailure, CommandOption, Subcommand, commands};
 use crate::command::tests::run_without_engine;
@@ -490,28 +490,13 @@ fn the_error_table_names_every_failure_code_and_its_exit_code() {
     assert_eq!(documented, registered);
 }
 
-fn production_sources(folder: &Path, sources: &mut String) {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            production_sources(&path, sources);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            sources.push_str(&fs::read_to_string(&path).unwrap_or_default());
-        }
-    }
-}
-
 #[test]
 fn every_command_that_takes_json_has_a_test_that_checks_its_keys() {
-    let mut sources = String::new();
-    production_sources(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut sources,
-    );
-    let joined: String = sources.split_whitespace().collect();
+    let files = source_files(env!("CARGO_MANIFEST_DIR")).expect("the sources read");
+    let joined: String = files
+        .iter()
+        .flat_map(|file| file.text.split_whitespace())
+        .collect();
     for command in commands() {
         if !flags(command.text.options).contains(&JSON_FLAG) {
             continue;

@@ -174,8 +174,8 @@ impl Target {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+    use crate::test_support::fixed;
     use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
 
     use super::RuleKind;
     use crate::VariantArray;
@@ -297,15 +297,6 @@ mod tests {
             "3074/udp/x",
         ] {
             assert_eq!(Target::parse(RuleKind::Port, refused), None, "{refused}");
-        }
-    }
-
-    fn fixed(cases: u32) -> ProptestConfig {
-        ProptestConfig {
-            cases,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
         }
     }
 

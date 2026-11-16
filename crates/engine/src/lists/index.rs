@@ -199,21 +199,12 @@ impl<K: Ord, V: Ord> Table<K, V> {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+    use crate::test_support::fixed;
     use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
 
     use super::{AssignmentSize, Blocks, Categories, Category, Makers, Networks, Share, Shares};
     use crate::block::{AddressBlock, IpRange};
     use crate::location::AsNumber;
-
-    fn fixed(cases: u32) -> ProptestConfig {
-        ProptestConfig {
-            cases,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        }
-    }
 
     fn a_block() -> impl Strategy<Value = AddressBlock> {
         prop_oneof![

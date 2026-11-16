@@ -262,19 +262,10 @@ pub(crate) fn reads_text(bytes: &[u8]) -> bool {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+    use crate::test_support::fixed;
     use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
 
     use super::{AddressBlock, IpRange, NotABlock};
-
-    fn fixed(cases: u32) -> ProptestConfig {
-        ProptestConfig {
-            cases,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        }
-    }
 
     fn an_address_and_its_longest_prefix() -> impl Strategy<Value = (IpAddr, u8)> {
         prop_oneof![

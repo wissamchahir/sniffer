@@ -16,9 +16,9 @@ use sniffer_engine::test_support::{
     INTERNET_PEER, PATIENCE, THIS_COMPUTER, recorded_computer, until,
 };
 
-use super::super::Recording;
 use super::record_to;
 use crate::command::run;
+use crate::test_support::Recording;
 use crate::test_support::{Opening, Scratch, TestCapture, wi_fi};
 use crate::test_support::{run_creating, run_without_engine};
 use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};

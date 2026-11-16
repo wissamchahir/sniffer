@@ -5,11 +5,12 @@ use super::Index;
 use super::pipeline::{Existing, Order, Refresh, Refreshed};
 use crate::cache::{FileName, Shelf};
 use crate::http::{Header, Http, Validators};
-use crate::lists::catalogue::{CATALOGUE, CatalogueEntry};
+use crate::lists::catalogue::CatalogueEntry;
 use crate::lists::failure::Failure;
 use crate::lists::month::Month;
 use crate::lists::upkeep::Stamp;
 use crate::lists::{KnownDigests, ListsSystem};
+use crate::test_support::catalogue_entry;
 use crate::test_support::{NOW, Page, Scratch, ServedPages};
 
 pub(super) fn ready() -> (Scratch, Shelf, AtomicBool, Validators) {
@@ -21,13 +22,6 @@ pub(super) fn ready() -> (Scratch, Shelf, AtomicBool, Validators) {
         AtomicBool::new(false),
         Validators::default(),
     )
-}
-
-pub(super) fn entry(key: &str) -> &'static CatalogueEntry {
-    CATALOGUE
-        .iter()
-        .find(|entry| entry.key == key)
-        .expect("a catalogue entry")
 }
 
 pub(super) fn day(text: &str) -> Stamp {
@@ -110,10 +104,7 @@ pub(super) fn changed(refreshed: Result<Refreshed, Failure>) -> Option<(Index, V
 }
 
 pub(super) fn stored(shelf: &Shelf, key: &str) -> Option<Vec<u8>> {
-    let entry = CATALOGUE
-        .iter()
-        .find(|entry| entry.key == key)
-        .expect("a catalogue key");
+    let entry = catalogue_entry(key);
     shelf
         .read(&FileName::new(key).expect("a file name"), entry.ceiling())
         .expect("the shelf reads")

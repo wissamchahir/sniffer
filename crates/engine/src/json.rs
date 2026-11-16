@@ -207,19 +207,10 @@ fn leaf(scalar: Scalar<'_>) -> Json {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::test_support::fixed;
     use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
 
     use super::{Json, parse, print};
-
-    fn fixed(cases: u32) -> ProptestConfig {
-        ProptestConfig {
-            cases,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        }
-    }
 
     fn a_text() -> impl Strategy<Value = String> {
         prop::collection::vec(any::<char>(), 0..8)

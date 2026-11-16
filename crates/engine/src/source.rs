@@ -125,18 +125,11 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::{BUILD_AT, ListSource, Origin, Source, Sourced, built_at};
-    use crate::lists::catalogue::CATALOGUE;
-
-    fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry {
-        CATALOGUE
-            .iter()
-            .find(|entry| entry.key == key)
-            .expect("a catalogue entry")
-    }
+    use crate::test_support::catalogue_entry;
 
     #[test]
     fn names_a_list_from_the_catalogue_entry_it_was_built_from() {
-        let list = ListSource::of(entry("user-country"));
+        let list = ListSource::of(catalogue_entry("user-country"));
         assert_eq!(list.key(), "user-country");
         assert_eq!(list.owner(), "ip-location-db");
         assert_eq!(list.to_string(), "ip-location-db user-country");
