@@ -26,6 +26,7 @@ mod tests {
     };
 
     use super::{ConnectivityWatch, Reach};
+    use crate::notification::ConnectivityChanges;
 
     #[test]
     fn reads_each_level_as_windows_defines_it() {
@@ -52,7 +53,15 @@ mod tests {
     }
 
     #[test]
-    fn reports_internet_access_on_this_connected_pc_as_soon_as_it_starts_over_the_internet() {
+    fn reports_the_level_windows_reports_as_soon_as_it_starts() {
+        let (level_sender, level_receiver) = mpsc::channel();
+        let changes = ConnectivityChanges::start(move |hint| {
+            let _ = level_sender.send(hint.ConnectivityLevel);
+        })
+        .expect("Windows accepts the connectivity changes");
+        let level = level_receiver
+            .recv_timeout(crate::test_support::PATIENCE)
+            .expect("Windows reports its level");
         let (sender, receiver) = mpsc::channel();
         let watch = ConnectivityWatch::start(move |reach| {
             let _ = sender.send(reach);
@@ -60,9 +69,10 @@ mod tests {
         .expect("Windows accepts the connectivity watch");
         assert_eq!(
             receiver.recv_timeout(crate::test_support::PATIENCE),
-            Ok(Reach::Internet)
+            Ok(Reach::from_level(level))
         );
         drop(watch);
+        drop(changes);
     }
 
     #[test]

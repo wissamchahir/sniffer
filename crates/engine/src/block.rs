@@ -217,10 +217,12 @@ pub(crate) fn reads_text(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     use crate::test_support::fixed;
     use proptest::prelude::*;
+    use proptest::test_runner::TestRunner;
 
     use super::{AddressBlock, IpRange, NotABlock};
 
@@ -446,16 +448,44 @@ mod tests {
                 prop_assert_eq!(block.has_address(probe), range.has_address(probe));
             }
         }
+    }
 
-        #[test]
-        fn reads_any_text_as_a_prefix_or_refuses_it(text in any::<String>()) {
-            if let Ok(block) = AddressBlock::try_from(text.as_str()) {
-                prop_assert_eq!(AddressBlock::try_from(block.to_string().as_str()), Ok(block));
-            }
-            if let Ok(range) = IpRange::try_from(text.as_str()) {
-                prop_assert!(range.first() <= range.last());
-                prop_assert_eq!(range.first().is_ipv4(), range.last().is_ipv4());
-            }
-        }
+    fn a_printed_block() -> impl Strategy<Value = String> {
+        an_address_and_its_longest_prefix()
+            .prop_map(|(address, prefix_length)| format!("{address}/{prefix_length}"))
+    }
+
+    fn text_that_often_reads_as_a_block() -> impl Strategy<Value = String> {
+        prop_oneof![
+            "[0-9a-f:./]{0,24}",
+            a_printed_block(),
+            a_printed_block().prop_map(|mut text| {
+                text.pop();
+                text
+            }),
+        ]
+    }
+
+    #[test]
+    fn reads_any_text_as_a_prefix_or_refuses_it() {
+        let read_count = Cell::new(0_u32);
+        let mut runner = TestRunner::new(fixed(256));
+        runner
+            .run(&text_that_often_reads_as_a_block(), |text| {
+                if let Ok(block) = AddressBlock::try_from(text.as_str()) {
+                    read_count.set(read_count.get() + 1);
+                    prop_assert_eq!(
+                        AddressBlock::try_from(block.to_string().as_str()),
+                        Ok(block)
+                    );
+                }
+                if let Ok(range) = IpRange::try_from(text.as_str()) {
+                    prop_assert!(range.first() <= range.last());
+                    prop_assert_eq!(range.first().is_ipv4(), range.last().is_ipv4());
+                }
+                Ok(())
+            })
+            .expect("every text reads back or is refused");
+        assert!(read_count.get() > 0);
     }
 }

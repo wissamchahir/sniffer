@@ -242,7 +242,13 @@ fn reads_deep_nesting_without_recursion() {
     let nested = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
     let found = scalars_to(&nested, depth).expect("deep nesting is JSON");
     assert_eq!(found.len(), 1);
-    assert!(scalars_to(nested.strip_suffix(']').expect("a closed array"), depth).is_err());
+    let unclosed = nested.strip_suffix(']').expect("a closed array");
+    assert_eq!(
+        scalars_to(unclosed, depth),
+        Err(JsonError::NotJson {
+            offset: unclosed.len()
+        })
+    );
 }
 
 #[test]

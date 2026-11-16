@@ -111,14 +111,25 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
     capturing.start();
     capturing.hold_peers(1);
     let run = run_of(&capturing);
-    capturing.captured(run, &CaptureEvent::Unread(Unread::Ipv6));
-    capturing.captured(run, &CaptureEvent::Unread(Unread::Teredo));
+    for _ in 0..5 {
+        capturing.captured(run, &CaptureEvent::Unread(Unread::Ipv6));
+    }
+    for _ in 0..6 {
+        capturing.captured(run, &CaptureEvent::Unread(Unread::Teredo));
+    }
     capturing.captured(run, &datagram(Direction::Received));
-    capturing.captured(run, &datagram(Direction::Sent));
+    capturing.captured(run, &datagram(Direction::Received));
     capturing.captured(
         run,
-        &from(Ipv4Addr::new(74, 125, 250, 130), Direction::Sent),
+        &from(Ipv4Addr::new(74, 125, 250, 131), Direction::Received),
     );
+    capturing.captured(run, &datagram(Direction::Sent));
+    for _ in 0..4 {
+        capturing.captured(
+            run,
+            &from(Ipv4Addr::new(74, 125, 250, 130), Direction::Sent),
+        );
+    }
     capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
     let snapshot = capturing.snapshot();
     assert_eq!(snapshot.npcap, Some(Ok(npcap())));
@@ -139,22 +150,22 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
     assert_eq!(snapshot.device_choice, DeviceChoice::AllDevices);
     assert_eq!(snapshot.other_devices, 0);
     assert!(snapshot.can_tell_devices_apart);
-    assert_eq!(snapshot.packets_before_console_sent, 1);
-    assert_eq!(snapshot.addresses_before_console_sent, 1);
-    assert_eq!(snapshot.left_out, 1);
-    assert_eq!(snapshot.unread_ipv6, 1);
-    assert_eq!(snapshot.unread_teredo, 1);
+    assert_eq!(snapshot.packets_before_console_sent, 3);
+    assert_eq!(snapshot.addresses_before_console_sent, 2);
+    assert_eq!(snapshot.left_out, 4);
+    assert_eq!(snapshot.unread_ipv6, 5);
+    assert_eq!(snapshot.unread_teredo, 6);
     assert_eq!(snapshot.choice, Choice::Automatic);
     assert_eq!(snapshot.start_refusal, None);
     assert_eq!(
         capturing.handled(),
         Handled {
             kept: 1,
-            before_console_sent: 1,
-            left_out: 1,
+            before_console_sent: 3,
+            left_out: 4,
         }
     );
-    assert_eq!(capturing.handled().total(), 3);
+    assert_eq!(capturing.handled().total(), 8);
     let adapters = capturing.listed_adapters();
     assert_eq!(adapters.listed, computer_adapters(HOME, SHARED, IDLE));
     assert_eq!(

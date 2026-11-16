@@ -272,17 +272,17 @@ fn reads_each_address_list_from_an_excerpt_of_its_real_feed() {
 
 #[test]
 fn reads_the_ipv6_ranges_of_each_feed_that_publishes_them() {
-    for entry in CATALOGUE {
+    for (key, excerpt, inside) in IPV6_EXCERPTS {
+        let entry = CATALOGUE
+            .iter()
+            .find(|entry| entry.key == *key)
+            .unwrap_or_else(|| panic!("{key} is in the catalogue"));
         let ListKind::Addresses { format, .. } = &entry.kind else {
-            continue;
-        };
-        let Some((_, excerpt, inside)) = IPV6_EXCERPTS.iter().find(|(key, _, _)| *key == entry.key)
-        else {
-            continue;
+            panic!("{key} is a list of addresses");
         };
         let blocks = addresses(format, excerpt.as_bytes()).expect("the excerpt reads");
         let inside: IpAddr = inside.parse().expect("an address");
-        assert!(blocks.has_address(inside), "{}", entry.key);
+        assert!(blocks.has_address(inside), "{key}");
     }
 }
 
@@ -436,6 +436,7 @@ fn credits_match_their_rows_in_the_notices() {
 #[test]
 fn notices_quote_each_owners_page_or_say_it_states_no_license() {
     const NOTICES: &str = include_str!("../../../../../docs/reference/notices.md");
+    const OWNERS_READ_ON_2026_11_15: usize = 13;
     let data = NOTICES
         .split("## Data\n")
         .nth(1)
@@ -446,7 +447,7 @@ fn notices_quote_each_owners_page_or_say_it_states_no_license() {
         .filter(|line| line.starts_with("| "))
         .skip(2)
         .collect();
-    assert!(rows.len() >= 6);
+    assert_eq!(rows.len(), OWNERS_READ_ON_2026_11_15);
     for row in rows {
         let says = row
             .split('|')
