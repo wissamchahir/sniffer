@@ -1302,7 +1302,11 @@ fn a_letter_the_sink_accepts_is_seen_by_a_drain_check() {
     });
     let is_accepted = sink.has_delivered("word".to_owned());
     assert!(
-        !is_accepted || has_seen.load(Ordering::SeqCst),
+        is_accepted,
+        "the sink refused a letter in a running service"
+    );
+    assert!(
+        has_seen.load(Ordering::SeqCst),
         "the sink accepted a letter a drain could not see"
     );
     assert_eq!(left_behind.load(Ordering::SeqCst), 0);

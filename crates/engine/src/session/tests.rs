@@ -375,6 +375,17 @@ fn a_pause_stops_every_timer_and_shows_peers_as_paused() {
         state(&session, PLAYERS[1]).map(|peer| peer.1),
         Some(State::Left)
     );
+}
+
+#[test]
+fn a_close_ignores_later_packets_and_a_resume_starts_a_fresh_run() {
+    let mut session = session();
+    play(&mut session, PLAYERS[1], 0..1_000, Owner::Unlisted);
+    session.advance(at(46_000));
+    assert_eq!(
+        state(&session, PLAYERS[1]).map(|peer| peer.1),
+        Some(State::Left)
+    );
     session.close();
     assert_eq!(session.phase(), Phase::Closed);
     assert_eq!(session.numbers().together_count().amount(), 3);
@@ -387,7 +398,7 @@ fn a_pause_stops_every_timer_and_shows_peers_as_paused() {
         &mut session,
         PLAYERS[1],
         Direction::Received,
-        927_000,
+        47_000,
         Owner::Unlisted,
     );
     assert_eq!(
@@ -1059,7 +1070,7 @@ fn wave(players: &[[u8; 4]], relay_from: u64) -> Session {
 fn recognises_a_relay_stream_once_however_long_it_runs() {
     let mut session = session();
     play(&mut session, RELAY, 0..20_000, Owner::Company);
-    assert_eq!(session.relay_starts.len(), 1);
+    assert_eq!(session.relay_starts_recognised(), 1);
 }
 
 #[test]
@@ -1258,7 +1269,7 @@ fn an_unrelated_deadline_does_not_gather_a_wave_that_was_short() {
         state(&session, PLAYERS[2]),
         Some((Kind::Unconfirmed, State::Quiet, 0, 1))
     );
-    assert_eq!(session.relay_starts.len(), 1);
+    assert_eq!(session.relay_starts_recognised(), 1);
     packet(
         &mut session,
         PLAYERS[2],

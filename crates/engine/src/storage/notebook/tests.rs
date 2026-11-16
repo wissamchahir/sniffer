@@ -183,9 +183,6 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
             peer: STRANGER,
             text: NonEmptyText::parse(" \t\n"),
         },
-        Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
-            "{D2C4A6E8-1B3D}",
-        )))),
     ] {
         assert_eq!(edit(&database, &change, 1), Ok(()));
     }
@@ -195,6 +192,48 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
     assert_eq!(friend.note.as_deref(), Some("Kind"));
     assert_eq!(friend.lists, BTreeSet::from(["Friends".to_owned()]));
     assert_eq!(notes(&loaded, STRANGER), PeerNotes::default());
+    assert_eq!(
+        edit(
+            &database,
+            &Edit::RemoveFromList {
+                list: "Friends".to_owned(),
+                peer: FRIEND.into()
+            },
+            2
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        edit(
+            &database,
+            &Edit::Note {
+                peer: FRIEND.into(),
+                text: None
+            },
+            2
+        ),
+        Ok(())
+    );
+    let loaded = opened(&database);
+    assert_eq!(notes(&loaded, FRIEND.into()), PeerNotes::default());
+    assert_eq!(loaded.lists.names().collect::<Vec<_>>(), ["Friends"]);
+}
+
+#[test]
+fn keeps_the_chosen_adapter_and_the_line_target_across_changes() {
+    let scratch = Scratch::new();
+    let database = File::Notebook.open(scratch.path()).expect("it opens");
+    assert_eq!(
+        edit(
+            &database,
+            &Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
+                "{D2C4A6E8-1B3D}",
+            )))),
+            1
+        ),
+        Ok(())
+    );
+    let loaded = opened(&database);
     assert_eq!(
         loaded.settings.choice(),
         &Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D}"))
@@ -224,31 +263,6 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
         Ok(())
     );
     assert_eq!(opened(&database).settings.line_target(), IpAddr::V4(FRIEND));
-    assert_eq!(
-        edit(
-            &database,
-            &Edit::RemoveFromList {
-                list: "Friends".to_owned(),
-                peer: FRIEND.into()
-            },
-            2
-        ),
-        Ok(())
-    );
-    assert_eq!(
-        edit(
-            &database,
-            &Edit::Note {
-                peer: FRIEND.into(),
-                text: None
-            },
-            2
-        ),
-        Ok(())
-    );
-    let loaded = opened(&database);
-    assert_eq!(notes(&loaded, FRIEND.into()), PeerNotes::default());
-    assert_eq!(loaded.lists.names().collect::<Vec<_>>(), ["Friends"]);
 }
 
 #[test]
@@ -295,6 +309,12 @@ fn changes_and_deletes_only_rules_that_exist() {
     );
     assert_eq!(remove_rule(&database, saved), Ok(saved));
     assert_eq!(opened(&database).rules.rules(), []);
+}
+
+#[test]
+fn refuses_a_blank_list_name_and_a_peer_that_is_not_on_the_list() {
+    let scratch = Scratch::new();
+    let database = File::Notebook.open(scratch.path()).expect("it opens");
     assert_eq!(
         edit(
             &database,
@@ -328,6 +348,12 @@ fn changes_and_deletes_only_rules_that_exist() {
         ),
         Err(EditError::NotOnList)
     );
+}
+
+#[test]
+fn saves_a_block_rule_and_an_organization_rule_with_their_targets() {
+    let scratch = Scratch::new();
+    let database = File::Notebook.open(scratch.path()).expect("it opens");
     for (kind, pattern) in [
         (RuleKind::Block, "198.51.100.0/24"),
         (RuleKind::Organization, "x"),
