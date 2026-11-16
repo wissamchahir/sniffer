@@ -135,7 +135,7 @@ const LOOPBACK_PEER: [u8; 4] = [127, 0, 0, 2];
 const FIRST_PUBLIC_HOST: u32 = 0x5100_0000;
 const LOOPBACK_HEADER_BYTES: usize = 4;
 
-#[derive(Clone, Copy, Debug, VariantArray)]
+#[derive(Clone, Copy, Debug, strum::Display, VariantArray)]
 enum Shape {
     Strangers,
     NewPeers,
@@ -156,8 +156,9 @@ impl Shape {
         } else {
             (host, CONSOLE)
         };
-        frame[12..16].copy_from_slice(&source);
-        frame[16..20].copy_from_slice(&destination);
+        let (source_field, destination_field) = frame[12..20].split_at_mut(4);
+        source_field.copy_from_slice(&source);
+        destination_field.copy_from_slice(&destination);
     }
 }
 
@@ -344,6 +345,24 @@ fn memory_frame() -> Vec<u8> {
     frame
 }
 
+#[test]
+fn rewrites_the_addresses_of_a_frame_by_the_shape_of_the_flood() {
+    let limit = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits");
+    let host = |offset: u32| Ipv4Addr::from(FIRST_PUBLIC_HOST + offset).octets();
+    for (shape, count, source, destination) in [
+        (Shape::Strangers, 5, host(5), CONSOLE),
+        (Shape::NewPeers, 5, CONSOLE, host(5)),
+        (Shape::KnownPeers, 5, CONSOLE, host(5)),
+        (Shape::KnownPeers, limit + 1, host(1), CONSOLE),
+        (Shape::KnownPeers, limit + 2, CONSOLE, host(2)),
+    ] {
+        let mut frame = memory_frame();
+        shape.rewrite(&mut frame, count);
+        assert_eq!(frame[12..16], source, "{shape} at {count}");
+        assert_eq!(frame[16..20], destination, "{shape} at {count}");
+    }
+}
+
 fn flood_system(load: Load, shape: Shape, delivered: &Arc<AtomicU64>) -> Flood {
     Flood {
         load,
@@ -458,7 +477,7 @@ impl Queues {
     #[expect(clippy::print_stdout, reason = "the test reports by printing")]
     fn write(&self, label: &str, shape: Shape) {
         println!(
-            "{shape:?} over loopback: {label}, capture {}, storage {}, lookups {}, lists {}, session {}, recorder {}",
+            "{shape} over loopback: {label}, capture {}, storage {}, lookups {}, lists {}, session {}, recorder {}",
             self.capture, self.storage, self.lookups, self.lists, self.session, self.recorder
         );
     }
@@ -522,7 +541,7 @@ fn flood(shape: Shape) {
     }));
     let (sent, is_blasting, blasters) = start_blasters(target);
     println!(
-        "{shape:?} over loopback: second, sent, kernel received, kernel dropped, read by the capture thread, handled by the peer table, capture backlog, storage backlog, lookups backlog, lists backlog, session backlog, recorder backlog, largest backlog, capture left behind, storage left behind, lookups left behind, lists left behind, session left behind, recorder left behind, peers, working set bytes"
+        "{shape} over loopback: second, sent, kernel received, kernel dropped, read by the capture thread, handled by the peer table, capture backlog, storage backlog, lookups backlog, lists backlog, session backlog, recorder backlog, largest backlog, capture left behind, storage left behind, lookups left behind, lists left behind, session left behind, recorder left behind, peers, working set bytes"
     );
     let mut largest = Queues::backlogs(&sniffer, &recorder);
     let mut left = Queues::left_behind(&sniffer, &recorder);
@@ -587,7 +606,7 @@ fn flood(shape: Shape) {
     largest.write("largest backlog", shape);
     left.write("left behind", shape);
     println!(
-        "{shape:?} over loopback: {} sent a second, {} handled a second, {} kernel drops",
+        "{shape} over loopback: {} sent a second, {} handled a second, {} kernel drops",
         sent_at_blast_end / FLOOD_SECONDS,
         read / FLOOD_SECONDS,
         dropped_at_blast_end

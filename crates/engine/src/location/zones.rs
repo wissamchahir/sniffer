@@ -256,7 +256,7 @@ mod tests {
     fn lists_each_zone_of_the_built_in_cities_once() {
         let zones = built_in().zones();
         let names: Vec<&str> = zones.iter().map(|zone| zone.as_str()).collect();
-        assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(names.is_sorted_by(|before, after| before < after));
         for zone in [
             "America/Chicago",
             "Asia/Kathmandu",

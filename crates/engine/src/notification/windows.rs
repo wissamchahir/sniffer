@@ -472,7 +472,7 @@ mod tests {
             address_changed(registration.callback.cast(), ptr::null(), 0);
         }
         assert_eq!(receiver.try_recv(), Ok(()));
-        std::mem::forget(registration);
+        let _ = std::mem::ManuallyDrop::new(registration);
     }
 
     #[test]

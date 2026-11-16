@@ -980,7 +980,7 @@ fn saves_the_shown_rows_as_csv_in_the_frames_order() {
         .map(|address| frame.find(address).expect("the frame shows the peer"))
         .collect();
     assert!(
-        positions.windows(2).all(|pair| pair[0] < pair[1]),
+        positions.is_sorted_by(|before, after| before < after),
         "{frame}"
     );
 }

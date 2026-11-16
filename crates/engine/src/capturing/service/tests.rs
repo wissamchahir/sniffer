@@ -1089,7 +1089,7 @@ mod snapshot_benchmark {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use super::{
         Capturing, Direction, HOME, IDLE, PATIENCE, PEER_LIMIT, RunNumber, SHARED,
@@ -1203,10 +1203,15 @@ mod snapshot_benchmark {
         let (reads, copied) = reader.join().expect("the reader ends");
 
         let updates = u32::try_from(UPDATES).expect("the count fits");
+        let milliseconds = |duration: Duration| duration.as_secs_f64() * 1_000.0;
         println!(
-            "snapshot benchmark: {PEER_LIMIT} peers, one copy {copy_time:?}, one snapshot read {read_time:?}, {UPDATES} updates alone {alone:?} ({:?} each), {UPDATES} updates with a reader taking {reads} snapshots {shared:?} ({:?} each), {copied} peers copied",
-            alone / updates,
-            shared / updates
+            "snapshot benchmark: {PEER_LIMIT} peers, one copy {:.4} ms, one snapshot read {:.4} ms, {UPDATES} updates alone {:.4} ms ({:.4} ms each), {UPDATES} updates with a reader taking {reads} snapshots {:.4} ms ({:.4} ms each), {copied} peers copied",
+            milliseconds(copy_time),
+            milliseconds(read_time),
+            milliseconds(alone),
+            milliseconds(alone / updates),
+            milliseconds(shared),
+            milliseconds(shared / updates)
         );
         assert_eq!(reads * PEER_LIMIT, copied);
         assert_eq!(
