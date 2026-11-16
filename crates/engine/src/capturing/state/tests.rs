@@ -530,6 +530,28 @@ fn starts_the_other_device_count_again_with_a_new_run() {
 }
 
 #[test]
+fn starts_the_other_process_count_and_the_hardware_check_again_with_a_new_run() {
+    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
+    capturing.choose_process(crate::processes::ProcessName::new("cs2"));
+    capturing.start();
+    assert!(capturing.is_on_this_computer());
+    assert_eq!(
+        capturing.captured_from(RunNumber(1), &datagram(Direction::Sent), None),
+        None
+    );
+    capturing.choose_device(DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]));
+    assert_eq!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
+        None
+    );
+    assert_eq!(capturing.snapshot().other_processes, 1);
+    assert!(!capturing.can_tell_devices_apart());
+    capturing.start();
+    assert_eq!(capturing.snapshot().other_processes, 0);
+    assert!(capturing.can_tell_devices_apart());
+}
+
+#[test]
 fn pauses_when_the_hotspot_stops_and_keeps_the_peers() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();

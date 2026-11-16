@@ -256,22 +256,41 @@ pub enum ResumeAnswer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Capturing {
-    discovery: Discovery,
-    state: CaptureState,
+struct RunTally {
     roster: Roster,
     arp: arp::Watch,
-    device_choice: DeviceChoice,
-    mirroring: Mirroring,
     other_devices: u64,
     can_tell_devices_apart: bool,
     unread_ipv6: u64,
     unread_teredo: u64,
+    other_processes: u64,
+}
+
+impl Default for RunTally {
+    fn default() -> Self {
+        Self {
+            roster: Roster::default(),
+            arp: arp::Watch::default(),
+            other_devices: 0,
+            can_tell_devices_apart: true,
+            unread_ipv6: 0,
+            unread_teredo: 0,
+            other_processes: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Capturing {
+    discovery: Discovery,
+    state: CaptureState,
+    tally: RunTally,
+    device_choice: DeviceChoice,
+    mirroring: Mirroring,
     runs: Runs,
     feeds_sent: u64,
     runs_sent: u64,
     process_choice: Option<ProcessName>,
-    other_processes: u64,
     process_failure: Option<Message>,
 }
 
@@ -280,19 +299,13 @@ impl Default for Capturing {
         Self {
             discovery: Discovery::default(),
             state: CaptureState::Stopped,
-            roster: Roster::default(),
-            arp: arp::Watch::default(),
+            tally: RunTally::default(),
             device_choice: DeviceChoice::default(),
             mirroring: Mirroring::default(),
-            other_devices: 0,
-            can_tell_devices_apart: true,
-            unread_ipv6: 0,
-            unread_teredo: 0,
             runs: Runs::default(),
             feeds_sent: 0,
             runs_sent: 0,
             process_choice: None,
-            other_processes: 0,
             process_failure: None,
         }
     }
@@ -387,8 +400,8 @@ impl Capturing {
             peer_count: self.peers().count(),
             device_choice: self.device_choice,
             mirroring: self.mirroring,
-            other_devices: self.other_devices,
-            can_tell_devices_apart: self.can_tell_devices_apart,
+            other_devices: self.tally.other_devices,
+            can_tell_devices_apart: self.tally.can_tell_devices_apart,
             packets_before_console_sent: self.packets_before_console_sent().packets(),
             addresses_before_console_sent: self.packets_before_console_sent().addresses(),
             left_out: self.left_out(),
@@ -397,7 +410,7 @@ impl Capturing {
             choice: self.choice().clone(),
             start_refusal: self.start_refusal(),
             process_choice: self.process_choice.clone(),
-            other_processes: self.other_processes,
+            other_processes: self.tally.other_processes,
             process_failure: self.process_failure.clone(),
         }
     }
@@ -435,7 +448,7 @@ impl Capturing {
 
     #[must_use]
     pub fn peers(&self) -> &Peers {
-        self.roster.peers()
+        self.tally.roster.peers()
     }
 
     #[must_use]
@@ -445,42 +458,42 @@ impl Capturing {
 
     #[must_use]
     pub fn other_devices(&self) -> u64 {
-        self.other_devices
+        self.tally.other_devices
     }
 
     #[must_use]
     pub fn can_tell_devices_apart(&self) -> bool {
-        self.can_tell_devices_apart
+        self.tally.can_tell_devices_apart
     }
 
     #[must_use]
     pub fn arp_warnings(&self) -> &[arp::Warning] {
-        self.arp.warnings()
+        self.tally.arp.warnings()
     }
 
     #[must_use]
     pub fn devices(&self) -> &Devices {
-        self.roster.devices()
+        self.tally.roster.devices()
     }
 
     #[must_use]
     pub fn packets_before_console_sent(&self) -> &PacketsBeforeConsoleSent {
-        self.roster.packets_before_console_sent()
+        self.tally.roster.packets_before_console_sent()
     }
 
     #[must_use]
     pub fn left_out(&self) -> u64 {
-        self.roster.left_out()
+        self.tally.roster.left_out()
     }
 
     #[must_use]
     pub fn unread_ipv6(&self) -> u64 {
-        self.unread_ipv6
+        self.tally.unread_ipv6
     }
 
     #[must_use]
     pub fn unread_teredo(&self) -> u64 {
-        self.unread_teredo
+        self.tally.unread_teredo
     }
 
     #[must_use]
@@ -604,31 +617,15 @@ impl Capturing {
             return Vec::new();
         }
         match &self.state {
-            CaptureState::Capturing { run, statistics } if !is_running => {
-                let closing = Closing {
-                    run: run.number,
-                    statistics: *statistics,
-                };
-                self.state = CaptureState::Paused {
-                    run: run.clone(),
-                    reason: PauseReason::Process,
-                };
-                vec![Transition::Paused(closing)]
+            CaptureState::Capturing { .. } if !is_running => {
+                self.pause_for(PauseReason::Process).into_iter().collect()
             }
             CaptureState::Paused {
                 run,
                 reason: PauseReason::Process,
             } if is_running => {
                 let adapter = run.adapter.clone();
-                let next = self.next_run(adapter, false);
-                self.state = CaptureState::Capturing {
-                    run: next.clone(),
-                    statistics: None,
-                };
-                vec![Transition::Opened {
-                    run: next,
-                    is_new_list: false,
-                }]
+                vec![self.open(adapter, false)]
             }
             CaptureState::Capturing { .. }
             | CaptureState::Paused { .. }
@@ -643,7 +640,7 @@ impl Capturing {
 
     #[cfg(test)]
     pub(crate) fn hold_peers(&mut self, limit: usize) {
-        self.roster = Roster::holding(limit);
+        self.tally.roster = Roster::holding(limit);
     }
 
     pub(crate) fn detected(&mut self, detection: Result<Npcap, NpcapProblem>) {
@@ -685,18 +682,8 @@ impl Capturing {
             Err(refusal) => return (StartAnswer::Refused(refusal), Vec::new()),
         };
         let mut transitions = self.close();
-        self.roster = Roster::default();
-        self.arp = arp::Watch::default();
-        self.other_devices = 0;
-        self.can_tell_devices_apart = true;
-        self.unread_ipv6 = 0;
-        self.unread_teredo = 0;
-        self.other_processes = 0;
-        let run = self.next_run(adapter, true);
-        self.state = CaptureState::Capturing {
-            run: run.clone(),
-            statistics: None,
-        };
+        self.tally = RunTally::default();
+        let run = self.capture_on(adapter, true);
         transitions.push(Transition::Opened {
             run: run.clone(),
             is_new_list: true,
@@ -710,19 +697,11 @@ impl Capturing {
 
     pub(crate) fn pause(&mut self) -> (PauseAnswer, Vec<Transition>) {
         match &self.state {
-            CaptureState::Capturing { run, statistics } => {
-                let closing = Closing {
-                    run: run.number,
-                    statistics: *statistics,
-                };
+            CaptureState::Capturing { run, .. } => {
                 let number = run.number;
-                self.state = CaptureState::Paused {
-                    run: run.clone(),
-                    reason: PauseReason::You,
-                };
                 (
                     PauseAnswer::Paused(number),
-                    vec![Transition::Paused(closing)],
+                    self.pause_for(PauseReason::You).into_iter().collect(),
                 )
             }
             CaptureState::Paused { run, reason } => {
@@ -758,15 +737,11 @@ impl Capturing {
             },
             Some(Err(_)) | None => held.adapter.clone(),
         };
-        let next = self.next_run(adapter, false);
-        self.state = CaptureState::Capturing {
-            run: next.clone(),
-            statistics: None,
-        };
+        let run = self.capture_on(adapter, false);
         (
-            ResumeAnswer::Resumed(next.clone()),
+            ResumeAnswer::Resumed(run.clone()),
             vec![Transition::Opened {
-                run: next,
+                run,
                 is_new_list: false,
             }],
         )
@@ -778,29 +753,11 @@ impl Capturing {
         };
         let mut transitions = Vec::new();
         match &self.state {
-            CaptureState::Capturing { run, statistics } if !listing.is_holding(&run.adapter) => {
-                let closing = Closing {
-                    run: run.number,
-                    statistics: *statistics,
-                };
-                let held = run.clone();
-                if let Some(adapter) = listing.find(&held.adapter) {
-                    let next = self.next_run(adapter, false);
-                    self.state = CaptureState::Capturing {
-                        run: next.clone(),
-                        statistics: None,
-                    };
-                    transitions.push(Transition::Paused(closing));
-                    transitions.push(Transition::Opened {
-                        run: next,
-                        is_new_list: false,
-                    });
-                } else {
-                    self.state = CaptureState::Paused {
-                        run: held,
-                        reason: PauseReason::Adapter,
-                    };
-                    transitions.push(Transition::Paused(closing));
+            CaptureState::Capturing { run, .. } if !listing.is_holding(&run.adapter) => {
+                let found = listing.find(&run.adapter);
+                transitions.extend(self.pause_for(PauseReason::Adapter));
+                if let Some(adapter) = found {
+                    transitions.push(self.open(adapter, false));
                 }
             }
             CaptureState::Failed { run, reason } if !listing.is_holding(&run.adapter) => {
@@ -808,17 +765,7 @@ impl Capturing {
                 let is_new_list = matches!(reason, CaptureFailure::Unopened(_))
                     && self.runs.began_list(held.number);
                 match listing.find(&held.adapter) {
-                    Some(adapter) => {
-                        let next = self.next_run(adapter, is_new_list);
-                        self.state = CaptureState::Capturing {
-                            run: next.clone(),
-                            statistics: None,
-                        };
-                        transitions.push(Transition::Opened {
-                            run: next,
-                            is_new_list,
-                        });
-                    }
+                    Some(adapter) => transitions.push(self.open(adapter, is_new_list)),
                     None if is_new_list => {}
                     None => {
                         self.state = CaptureState::Paused {
@@ -833,15 +780,7 @@ impl Capturing {
                 if *reason == PauseReason::Adapter
                     && let Some(adapter) = listing.find(&held.adapter)
                 {
-                    let next = self.next_run(adapter, false);
-                    self.state = CaptureState::Capturing {
-                        run: next.clone(),
-                        statistics: None,
-                    };
-                    transitions.push(Transition::Opened {
-                        run: next,
-                        is_new_list: false,
-                    });
+                    transitions.push(self.open(adapter, false));
                 }
             }
             CaptureState::Capturing { .. }
@@ -875,7 +814,7 @@ impl Capturing {
         match event {
             CaptureEvent::Datagram(datagram) => {
                 if let Some(claim) = Claim::sent_by(datagram) {
-                    self.arp.record(claim);
+                    self.tally.arp.record(claim);
                 }
                 match self.device_choice.admit(datagram) {
                     DeviceMatch::Counted => {
@@ -883,33 +822,38 @@ impl Capturing {
                             && run.adapter.origin == Origin::ThisComputer
                             && !owner.is_some_and(|owner| owner.is_named(chosen))
                         {
-                            self.other_processes = self.other_processes.saturating_add(1);
+                            self.tally.other_processes =
+                                self.tally.other_processes.saturating_add(1);
                             return None;
                         }
-                        let admission = self.roster.record(*datagram);
+                        let admission = self.tally.roster.record(*datagram);
                         if let (Some(owner), Admission::Kept { .. }) = (owner, admission) {
-                            self.roster.name_process(datagram.remote, owner);
+                            self.tally.roster.name_process(datagram.remote, owner);
                         }
                         Some(admission)
                     }
                     DeviceMatch::OtherDevice => {
-                        self.other_devices = self.other_devices.saturating_add(1);
+                        self.tally.other_devices = self.tally.other_devices.saturating_add(1);
                         None
                     }
                     DeviceMatch::NoHardware => {
-                        self.can_tell_devices_apart = false;
+                        self.tally.can_tell_devices_apart = false;
                         None
                     }
                 }
             }
             CaptureEvent::Arp(claim) => {
-                self.arp.record(*claim);
+                self.tally.arp.record(*claim);
                 None
             }
             CaptureEvent::Unread(unread) => {
                 match unread {
-                    Unread::Ipv6 => self.unread_ipv6 = self.unread_ipv6.saturating_add(1),
-                    Unread::Teredo => self.unread_teredo = self.unread_teredo.saturating_add(1),
+                    Unread::Ipv6 => {
+                        self.tally.unread_ipv6 = self.tally.unread_ipv6.saturating_add(1);
+                    }
+                    Unread::Teredo => {
+                        self.tally.unread_teredo = self.tally.unread_teredo.saturating_add(1);
+                    }
                 }
                 None
             }
@@ -924,7 +868,7 @@ impl Capturing {
     pub(crate) fn admits_syn(&self, number: RunNumber, syn: &Syn) -> bool {
         matches!(&self.state, CaptureState::Capturing { run, .. } if run.number == number)
             && self.device_choice.admit_hardware(syn.local_hardware) == DeviceMatch::Counted
-            && self.roster.peers().get(syn.remote).is_some()
+            && self.tally.roster.peers().get(syn.remote).is_some()
     }
 
     pub(crate) fn end(
@@ -966,11 +910,38 @@ impl Capturing {
         transitions
     }
 
-    fn next_run(&mut self, adapter: CaptureAdapter, is_new_list: bool) -> Run {
-        Run {
+    fn open(&mut self, adapter: CaptureAdapter, is_new_list: bool) -> Transition {
+        Transition::Opened {
+            run: self.capture_on(adapter, is_new_list),
+            is_new_list,
+        }
+    }
+
+    fn capture_on(&mut self, adapter: CaptureAdapter, is_new_list: bool) -> Run {
+        let run = Run {
             number: self.runs.next(is_new_list),
             adapter,
-        }
+        };
+        self.state = CaptureState::Capturing {
+            run: run.clone(),
+            statistics: None,
+        };
+        run
+    }
+
+    fn pause_for(&mut self, reason: PauseReason) -> Option<Transition> {
+        let CaptureState::Capturing { run, statistics } = &self.state else {
+            return None;
+        };
+        let closing = Closing {
+            run: run.number,
+            statistics: *statistics,
+        };
+        self.state = CaptureState::Paused {
+            run: run.clone(),
+            reason,
+        };
+        Some(Transition::Paused(closing))
     }
 }
 

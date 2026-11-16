@@ -1,8 +1,8 @@
 use std::fmt;
 use std::net::IpAddr;
 
-use super::model::{Adapter, AdapterId, CaptureAdapter, HOTSPOT_DESCRIPTION, SHARING_ADDRESS};
-use super::origin::{Origin, Sharing};
+use super::model::{Adapter, AdapterId, CaptureAdapter, console_sharing};
+use super::origin::Origin;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Choice {
@@ -78,15 +78,10 @@ pub fn console(adapters: &[Adapter]) -> Option<CaptureAdapter> {
 }
 
 fn console_adapter(adapter: &Adapter) -> Option<CaptureAdapter> {
-    let (interface, sharing) = if adapter.description.starts_with(HOTSPOT_DESCRIPTION) {
-        (adapter.usable_address()?, Sharing::MobileHotspot)
-    } else {
-        (
-            adapter.address(IpAddr::V4(SHARING_ADDRESS))?,
-            Sharing::InternetConnectionSharing,
-        )
-    };
-    Some(adapter.capture(interface, Origin::Console(sharing)))
+    adapter.addresses.iter().find_map(|interface| {
+        let sharing = console_sharing(&adapter.description, interface.address)?;
+        Some(adapter.capture(*interface, Origin::Console(sharing)))
+    })
 }
 
 fn this_computer(adapters: &[Adapter], internet_address: IpAddr) -> Option<CaptureAdapter> {
