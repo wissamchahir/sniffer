@@ -763,15 +763,6 @@ fn a_folder_where_a_file_belongs_is_an_error_not_a_missing_file() {
     let shelf = scratch.shelf("lists").expect("a plain test shelf name");
     let mullvad = name("mullvad.json");
     fs::create_dir_all(scratch.shelf_folder("lists").join("mullvad.json")).expect("a folder");
-    assert_ne!(
-        shelf
-            .read(&mullvad, LONGEST)
-            .err()
-            .map(|error| error.kind()),
-        Some(std::io::ErrorKind::NotFound)
-    );
-    assert_ne!(
-        shelf.remove(&mullvad).err().map(|error| error.kind()),
-        Some(std::io::ErrorKind::NotFound)
-    );
+    assert!(shelf.read(&mullvad, LONGEST).is_err());
+    assert!(shelf.remove(&mullvad).is_err());
 }

@@ -126,7 +126,7 @@ fn reads_a_list_whose_file_survives_a_lost_ledger_as_downloaded() {
     assert!(settle(&again.changes, &again.handle, Lists::is_idle));
     let cloudflare = again.status("cloudflare");
     assert_eq!(cloudflare.records, Some(4));
-    assert_ne!(cloudflare.age, Age::NotDownloadedYet);
+    assert_eq!(cloudflare.age, Age::Unknown);
     assert_eq!(again.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
@@ -150,15 +150,17 @@ fn replaces_a_saved_list_it_cannot_read() {
             })
     }));
     let names = shelf_files(&computer);
-    assert!(
-        names.iter().any(|name| {
-            name.starts_with("origin-asn-")
+    let origin_files: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            *name != broken
+                && name.starts_with("origin-asn-")
                 && std::path::Path::new(name)
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("mmdb"))
-        }),
-        "{names:?}"
-    );
+        })
+        .collect();
+    assert_eq!(origin_files.len(), 1, "{names:?}");
     assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }

@@ -735,19 +735,16 @@ fn leaves_everything_as_it_was_when_any_step_of_a_source_fails() {
     assert_eq!(shelf.names().expect("the shelf lists"), []);
 }
 
-#[cfg(unix)]
 #[test]
 fn says_when_the_shelf_cannot_be_written() {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     use crate::test_support::Scratch;
 
     let scratch = Scratch::new();
-    let local = scratch.path().join("Local");
-    fs::create_dir_all(&local).expect("the folder is made");
-    fs::set_permissions(&local, fs::Permissions::from_mode(0o500)).expect("the folder locks");
     let shelf = scratch.shelf("lists").expect("a plain test shelf name");
+    fs::create_dir_all(scratch.shelf_folder("lists").join("cloudflare"))
+        .expect("a folder where the list belongs");
     let stop = AtomicBool::new(false);
     let validators = Validators::default();
     let (mut http, _) = answering(200, CLOUDFLARE);
@@ -757,6 +754,5 @@ fn says_when_the_shelf_cannot_be_written() {
         &shelf,
     )
     .err();
-    fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).expect("the folder unlocks");
     assert!(matches!(failure, Some(Failure::Unsaved(_))), "{failure:?}");
 }

@@ -135,9 +135,10 @@ fn shows_a_failed_address_watch_with_its_cause_and_keeps_capturing() {
     }));
     assert!(bench.handle.read(Capturing::is_following_adapters));
     assert_eq!(bench.handle.died(), None);
+    let before = bench.capture.listing_count();
     bench.change_addresses(computer_adapters(HOME, SHARED, IDLE));
     assert!(bench.handle.has_flushed());
-    assert!(bench.capture.listing_count() >= 2);
+    assert!(bench.until(|capture| capture.listing_count() > before));
 }
 
 #[test]

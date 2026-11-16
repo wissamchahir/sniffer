@@ -123,10 +123,44 @@ mod tests {
         Date { year, month, day }
     }
 
+    fn days_in_month(year: i64, month: u8) -> u8 {
+        let is_leap_year = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        match month {
+            2 if is_leap_year => 29,
+            2 => 28,
+            4 | 6 | 9 | 11 => 30,
+            _ => 31,
+        }
+    }
+
+    fn next_day(date: Date) -> Date {
+        if date.day < days_in_month(date.year, date.month) {
+            Date {
+                day: date.day + 1,
+                ..date
+            }
+        } else if date.month < 12 {
+            Date {
+                month: date.month + 1,
+                day: 1,
+                ..date
+            }
+        } else {
+            Date {
+                year: date.year + 1,
+                month: 1,
+                day: 1,
+            }
+        }
+    }
+
     #[test]
-    fn each_day_rounds_back_to_its_own_date() {
-        for days in [-25_000, -1, 0, 1, 19_782, 19_783] {
-            assert_eq!(days_of_date(date_of_days(days)), days, "{days}");
+    fn each_day_matches_a_calendar_walked_one_day_at_a_time() {
+        let mut walked = date(1900, 3, 1);
+        for days in -25_508..80_000 {
+            assert_eq!(date_of_days(days), walked, "{days}");
+            assert_eq!(days_of_date(walked), days, "{walked:?}");
+            walked = next_day(walked);
         }
     }
 

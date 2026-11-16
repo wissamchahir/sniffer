@@ -10,7 +10,7 @@ use super::{opened, start, start_on};
 use crate::VariantArray;
 use crate::adapter::{choose, internet_address, list};
 use crate::block::AddressBlock;
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL};
 use crate::libpcap;
 use crate::mirroring::Mirroring;
 use crate::npcap::detect;
@@ -29,7 +29,7 @@ pub(in crate::capture) fn open_recording(path: &Path) -> libpcap::Capture<libpca
 }
 
 #[test]
-fn opens_an_adapter_in_promiscuous_mode_and_without_it_with_npcap() {
+fn opens_an_adapter_under_each_mirroring_with_npcap() {
     let loaded = detect().expect("Npcap loads");
     for &mirroring in Mirroring::VARIANTS {
         assert!(
@@ -54,7 +54,12 @@ fn reports_why_a_capture_could_not_start_with_npcap() {
     .expect("the capture thread starts");
     let event = receiver.recv_timeout(PATIENCE).expect("an event");
     assert!(
-        matches!(event, CaptureEvent::Ended(CaptureEnd::Failed(_))),
+        matches!(
+            event,
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+                _
+            ))))
+        ),
         "{event:?}"
     );
 }
