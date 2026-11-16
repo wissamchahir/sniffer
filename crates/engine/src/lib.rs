@@ -1,3 +1,5 @@
+pub use strum::VariantArray;
+
 pub(crate) type StaticText<'text> = &'text str;
 
 pub mod adapter;

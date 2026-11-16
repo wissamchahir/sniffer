@@ -795,6 +795,7 @@ mod tests {
         COLUMNS, Cell, csv, csv_field, json as json_text, kind_key, matched_kind, matched_name,
         matched_network, state_key,
     };
+    use crate::VariantArray;
     use crate::analysis::Spread;
     use crate::hiding::{Rule, RuleId, Target};
     use crate::json;
@@ -1273,8 +1274,9 @@ mod tests {
 
     #[test]
     fn writes_the_owner_of_each_peer_as_the_class_analyse_names() {
-        let rows: Vec<Sighting> = [Owner::Unlisted, Owner::Company, Owner::PartyHost]
-            .into_iter()
+        let rows: Vec<Sighting> = Owner::VARIANTS
+            .iter()
+            .copied()
             .zip(1..)
             .map(|(owner, last)| Sighting {
                 owner,
@@ -1453,7 +1455,11 @@ mod tests {
             assert_eq!(matched_network(matched), network, "{kind}");
         }
         assert_eq!(
-            [Kind::Unconfirmed, Kind::Player, Kind::Relay, Kind::Service].map(kind_key),
+            Kind::VARIANTS
+                .iter()
+                .copied()
+                .map(kind_key)
+                .collect::<Vec<_>>(),
             ["unconfirmed", "player", "relay", "service"]
         );
         let relay = Ipv4Addr::new(1, 2, 3, 4);

@@ -1,3 +1,4 @@
+use crate::VariantArray;
 use crate::adapter::{self, Absence, AdapterId, CaptureAdapter, ListFailure, Origin};
 use crate::capture::CaptureFailure;
 use crate::capturing::{Adapters, CaptureState, PauseReason, Snapshot, Source};
@@ -301,8 +302,9 @@ fn only_servers(sightings: &Sightings) -> Option<Finding> {
     if shown.is_empty() || !shown.iter().all(|row| is_known_server(row)) {
         return None;
     }
-    let types = IpType::ALL
-        .into_iter()
+    let types = IpType::VARIANTS
+        .iter()
+        .copied()
         .filter_map(|ip_type| {
             let count = shown
                 .iter()

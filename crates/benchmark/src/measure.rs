@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use sniffer_engine::VariantArray;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::devices::NoNeighbours;
 use sniffer_engine::folders::FolderError;
@@ -23,7 +24,7 @@ use super::replay::Replay;
 const WAIT_LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_micros(100);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub(crate) enum Mode {
     Floor,
     Parse,
@@ -32,13 +33,6 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    pub(crate) const ALL: [Self; 4] = [
-        Self::Floor,
-        Self::Parse,
-        Self::ParseAndTable,
-        Self::WholeEngine,
-    ];
-
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Floor => "floor",
@@ -78,8 +72,9 @@ impl Measurement {
 }
 
 pub(crate) fn measure(recording: &str) -> Result<Vec<Measurement>, String> {
-    Mode::ALL
-        .into_iter()
+    Mode::VARIANTS
+        .iter()
+        .copied()
         .map(|mode| measure_one(mode, recording))
         .collect()
 }

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 
+use crate::VariantArray;
 use crate::message::Message;
 use crate::microseconds::{DECIMALS, Microseconds, millionths, whole};
 
@@ -18,7 +19,7 @@ pub(crate) const PACKETS_SUFFIX: &str = " packets";
 pub(crate) const PEERS_SUFFIX: &str = " peers";
 pub(crate) const BYTES_SUFFIX: &str = " bytes";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
 pub enum Measurement {
     QuietAfter,
     LeftAfter,
@@ -33,19 +34,6 @@ pub enum Measurement {
 }
 
 impl Measurement {
-    pub(crate) const ALL: [Self; 10] = [
-        Self::QuietAfter,
-        Self::LeftAfter,
-        Self::PacketsToShow,
-        Self::StreamGap,
-        Self::StreamLasts,
-        Self::TogetherWithin,
-        Self::TogetherCount,
-        Self::VoiceSmallest,
-        Self::VoiceLargest,
-        Self::RelayingAbove,
-    ];
-
     #[must_use]
     pub(crate) fn is_required(self) -> bool {
         !matches!(
@@ -200,8 +188,9 @@ impl<'report> Lines<'report> {
         let is_new = if name == RECORDING {
             self.recording.replace(rest).is_none()
         } else {
-            let number = Measurement::ALL
-                .into_iter()
+            let number = Measurement::VARIANTS
+                .iter()
+                .copied()
                 .find(|number| number.to_string() == name)
                 .ok_or_else(|| Refusal::Unknown(Message::new(name)))?;
             self.numbers.insert(number, rest).is_none()
@@ -453,6 +442,7 @@ pub(crate) mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{Contradiction, HEADING, Measurement, Message, Numbers, RecordingFacts, Refusal};
+    use crate::VariantArray;
 
     pub(crate) const REPORT: &str = "\
 # Analysis of synthetic-lobby.recording
@@ -612,7 +602,7 @@ Prose the model skips.
 
     #[test]
     fn names_each_missing_number() {
-        for number in Measurement::ALL {
+        for &number in Measurement::VARIANTS {
             assert_eq!(
                 Numbers::read(&report_with(&number.to_string(), None)),
                 Err(Refusal::Missing(number)),

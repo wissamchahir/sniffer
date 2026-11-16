@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 #[cfg(windows)]
 pub use windows::WinHttp;
 
+use crate::VariantArray;
 use crate::message::Message;
 use crate::special;
 
@@ -332,10 +333,10 @@ impl Validators {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Accept {
-    Anything,
     RdapJson,
+    Anything,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -754,6 +755,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
+    use crate::VariantArray;
     use crate::message::Message;
     use crate::test_support::{Page, ServedPages};
     use crate::time::Date;
@@ -1158,7 +1160,7 @@ mod tests {
         pages.serve(text, list_page(200, b"{}"));
         let lookup = address(text);
         let mut http = Http::new(Box::new(pages.clone()));
-        for accept in [Accept::RdapJson, Accept::Anything] {
+        for &accept in Accept::VARIANTS {
             let fetched = http.fetch(
                 &Request {
                     address: &lookup,

@@ -1,6 +1,7 @@
 use std::time::SystemTime;
 
 use super::formats::ParseError;
+use crate::VariantArray;
 use crate::http::FetchError;
 use crate::message::Message;
 
@@ -44,7 +45,7 @@ pub enum SavedFailure {
     Empty,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum FailureKind {
     Unknown,
     Address,
@@ -73,33 +74,6 @@ pub enum FailureKind {
 }
 
 impl FailureKind {
-    pub(crate) const ALL: [Self; 24] = [
-        Self::Unknown,
-        Self::Address,
-        Self::Stack,
-        Self::Unreachable,
-        Self::Status,
-        Self::TooLarge,
-        Self::AwayFromHttps,
-        Self::Unfinished,
-        Self::Unparsed,
-        Self::Empty,
-        Self::TooFew,
-        Self::Older,
-        Self::Checksum,
-        Self::Unhashed,
-        Self::UnknownList,
-        Self::NoTrial,
-        Self::NotPublished,
-        Self::Unpacked,
-        Self::Unstarted,
-        Self::ThreadStopped,
-        Self::Saved,
-        Self::TimedOut,
-        Self::Lost,
-        Self::Stopped,
-    ];
-
     pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
@@ -130,8 +104,9 @@ impl FailureKind {
     }
 
     pub(crate) fn of(word: &str) -> Self {
-        Self::ALL
-            .into_iter()
+        Self::VARIANTS
+            .iter()
+            .copied()
             .find(|kind| kind.word() == word)
             .unwrap_or(Self::Unknown)
     }
@@ -179,6 +154,7 @@ impl Failure {
 #[cfg(test)]
 mod tests {
     use super::{Failure, FailureKind, SavedFailure};
+    use crate::VariantArray;
     use crate::http::Unreached;
     use crate::http::{Ceiling, FetchError};
     use crate::lists::formats::ParseError;
@@ -295,7 +271,7 @@ mod tests {
 
     #[test]
     fn reads_back_every_kind_from_its_own_word() {
-        for kind in FailureKind::ALL {
+        for &kind in FailureKind::VARIANTS {
             assert_eq!(FailureKind::of(kind.word()), kind);
         }
     }

@@ -1,5 +1,6 @@
 use std::io::Write;
 
+use sniffer_engine::VariantArray;
 use sniffer_engine::alerts::{AlertKind, AlertSettings, switch_of};
 use sniffer_engine::storage::Edit;
 
@@ -17,22 +18,25 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     run: alerts,
 }];
 
-const FLAGS: [(AlertKind, &str); 4] = [
-    (AlertKind::NewPeer, NEW_PEER_FLAG),
-    (AlertKind::ListedPeer, LISTED_PEER_FLAG),
-    (AlertKind::NewDevice, NEW_DEVICE_FLAG),
-    (AlertKind::LineLoss, LINE_LOSS_FLAG),
-];
+const fn flag(kind: AlertKind) -> &'static str {
+    match kind {
+        AlertKind::NewPeer => NEW_PEER_FLAG,
+        AlertKind::ListedPeer => LISTED_PEER_FLAG,
+        AlertKind::NewDevice => NEW_DEVICE_FLAG,
+        AlertKind::LineLoss => LINE_LOSS_FLAG,
+    }
+}
 
 fn alerts(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let names: Vec<&str> = FLAGS.iter().map(|(_, flag)| *flag).collect();
+    let names: Vec<&str> = AlertKind::VARIANTS.iter().map(|&kind| flag(kind)).collect();
     let options = options(arguments, &names)?;
     let mut switches = Vec::new();
-    for (kind, flag) in FLAGS {
+    for &kind in AlertKind::VARIANTS {
+        let flag = flag(kind);
         if let Some(given) = options.get(flag) {
             let is_enabled = switch_of(given)
                 .ok_or_else(|| CommandFailure::Usage(wording::not_on_or_off(flag, given)))?;
@@ -63,7 +67,7 @@ fn listing(settings: AlertSettings) -> String {
         .iter()
         .map(|heading| (*heading).to_owned())
         .collect();
-    let rows = AlertKind::ALL.iter().map(|&kind| {
+    let rows = AlertKind::VARIANTS.iter().map(|&kind| {
         vec![
             kind.word().to_owned(),
             wording::alert_state(settings.is_enabled(kind)).to_owned(),

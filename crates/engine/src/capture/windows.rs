@@ -80,6 +80,7 @@ pub(super) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{opened, start, start_on};
+    use crate::VariantArray;
     use crate::adapter::{choose, internet_address, list};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
@@ -103,7 +104,7 @@ pub(super) mod tests {
     #[test]
     fn opens_an_adapter_in_promiscuous_mode_and_without_it_with_npcap() {
         let loaded = detect().expect("Npcap loads");
-        for mirroring in [Mirroring::On, Mirroring::Off] {
+        for &mirroring in Mirroring::VARIANTS {
             assert!(
                 opened(&loaded, "\\Device\\NPF_Loopback", mirroring).is_ok(),
                 "{mirroring}"
@@ -198,7 +199,7 @@ pub(super) mod tests {
     const FIRST_PUBLIC_HOST: u32 = 0x5100_0000;
     const LOOPBACK_HEADER_BYTES: usize = 4;
 
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Clone, Copy, Debug, VariantArray)]
     enum Shape {
         Strangers,
         NewPeers,
@@ -861,7 +862,7 @@ pub(super) mod tests {
     #[test]
     #[ignore = "a load measurement of the whole engine and the recorder on Npcap's loopback adapter, run by hand on Windows with --ignored --nocapture"]
     fn measures_throughput_and_kernel_drops_under_a_flood() {
-        for shape in [Shape::Strangers, Shape::NewPeers, Shape::KnownPeers] {
+        for &shape in Shape::VARIANTS {
             flood(shape);
         }
     }
@@ -869,7 +870,7 @@ pub(super) mod tests {
     #[test]
     #[ignore = "a load measurement of the capture service alone, run by hand on Windows with --ignored --nocapture"]
     fn measures_the_most_datagrams_the_capture_service_handles() {
-        for shape in [Shape::Strangers, Shape::NewPeers, Shape::KnownPeers] {
+        for &shape in Shape::VARIANTS {
             ceiling(shape);
         }
     }

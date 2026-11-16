@@ -676,7 +676,7 @@ Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::
 
 ### Alert switches
 
-`alerts::AlertKind` names the four alerts, `NewPeer`, `ListedPeer`, `NewDevice` and `LineLoss`, and `AlertKind::ALL` lists them in that order, each with a `word()` such as `new-peer`, which `AlertKind::parse` reads back.
+`alerts::AlertKind` names the four alerts, `NewPeer`, `ListedPeer`, `NewDevice` and `LineLoss`, and `AlertKind::VARIANTS` lists them in that order, each with a `word()` such as `new-peer`, which `AlertKind::parse` reads back.
 `alerts::AlertSettings` says which are on: `is_enabled(kind)`, `has_any()` and `with(kind, is_enabled)`, and every alert is off in a notebook that has never saved one.
 `Edit::SetAlert { kind, is_enabled }` saves one switch the moment it is made, as a `settings` row named `alert-` and the kind's word, with the value `on` or `off`, and a row Sniffer can't read as `on` or `off` reads as off.
 `StorageOnly::alert_settings()` reads the saved `AlertSettings`, and `alerts::switch_of` and `alerts::switch_word` turn an `on` or `off` word into a `bool` and back.

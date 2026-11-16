@@ -1,8 +1,9 @@
 use std::fmt::Display;
 use std::io;
 
+use sniffer_engine::VariantArray;
 use sniffer_engine::recorder::{RecordingError, RecordingFailure};
-use sniffer_engine::recording::{LONGEST_LINE, MARKERS, ReadError};
+use sniffer_engine::recording::{LONGEST_LINE, Marker, ReadError};
 
 use super::general::{counted, shown, start_failure, still_running, stopped_text};
 
@@ -22,7 +23,11 @@ pub(crate) fn recording_to(path: &str, datagrams: u64, notes: u64, left_behind: 
         counted(datagrams, "packet", "packets"),
         counted(notes, "note", "notes"),
         leaving(left_behind),
-        MARKERS.join(", ")
+        Marker::VARIANTS
+            .iter()
+            .map(|marker| marker.word())
+            .collect::<Vec<_>>()
+            .join(", ")
     )
 }
 

@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use etherparse::{IpDscp, IpEcn};
 
+use crate::VariantArray;
 use crate::adapter::{AdapterId, Origin};
 use crate::block::AddressBlock;
 use crate::capture::Statistics;
@@ -24,7 +25,7 @@ pub fn first_line() -> String {
     format!("{TITLE} {}", Layout::NUMBER)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 enum Keyword {
     Started,
     Resumed,
@@ -39,19 +40,6 @@ enum Keyword {
 }
 
 impl Keyword {
-    const ALL: [Self; 10] = [
-        Self::Started,
-        Self::Resumed,
-        Self::Paused,
-        Self::Closed,
-        Self::Sent,
-        Self::Received,
-        Self::Syn,
-        Self::Note,
-        Self::Statistics,
-        Self::Ended,
-    ];
-
     const fn word<'word>(self) -> &'word str {
         match self {
             Self::Started => "started",
@@ -68,7 +56,10 @@ impl Keyword {
     }
 
     fn named(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|keyword| keyword.word() == word)
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .find(|keyword| keyword.word() == word)
     }
 }
 
@@ -103,7 +94,7 @@ impl Layout {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Marker {
     Home,
     Joining,
@@ -114,15 +105,6 @@ pub enum Marker {
 }
 
 impl Marker {
-    pub const ALL: [Self; 6] = [
-        Self::Home,
-        Self::Joining,
-        Self::Playing,
-        Self::Idle,
-        Self::PartyOn,
-        Self::PartyOff,
-    ];
-
     #[must_use]
     pub const fn word<'word>(self) -> &'word str {
         match self {
@@ -137,18 +119,12 @@ impl Marker {
 
     #[must_use]
     pub fn named(note: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|marker| marker.word() == note)
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .find(|marker| marker.word() == note)
     }
 }
-
-pub const MARKERS: [&str; 6] = [
-    Marker::Home.word(),
-    Marker::Joining.word(),
-    Marker::Playing.word(),
-    Marker::Idle.word(),
-    Marker::PartyOn.word(),
-    Marker::PartyOff.word(),
-];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note(String);
@@ -900,6 +876,7 @@ mod tests {
         Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Message, Note, Opening, ReadError,
         RunLifecycle, RunStatistics, Runs, entries, first_line,
     };
+    use crate::VariantArray;
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
     use crate::capture::Statistics;
@@ -1287,7 +1264,11 @@ mod tests {
     #[test]
     fn keeps_every_keyword_it_writes_in_the_format() {
         assert_eq!(
-            Keyword::ALL.map(Keyword::word),
+            Keyword::VARIANTS
+                .iter()
+                .copied()
+                .map(Keyword::word)
+                .collect::<Vec<_>>(),
             [
                 "started",
                 "resumed",
@@ -1301,7 +1282,7 @@ mod tests {
                 "ended"
             ]
         );
-        for keyword in Keyword::ALL {
+        for &keyword in Keyword::VARIANTS {
             assert_eq!(Keyword::named(keyword.word()), Some(keyword));
         }
     }

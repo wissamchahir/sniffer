@@ -397,7 +397,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::Duration;
 
-    use sniffer_engine::adapter::{ListFailure, NetmaskProblem, Origin};
+    use sniffer_engine::adapter::{ListFailure, NetmaskProblem, Origin, Sharing};
     use sniffer_engine::capture::{CaptureFailure, NpcapError, Unopened};
     use sniffer_engine::line::{Delay, LineState};
     use sniffer_engine::message::Message;
@@ -549,7 +549,13 @@ mod tests {
     #[test]
     fn names_each_origin_as_windows_settings_does() {
         assert_eq!(
-            Origin::ALL.map(origin),
+            [
+                Origin::ThisComputer,
+                Origin::Console(Sharing::MobileHotspot),
+                Origin::Console(Sharing::InternetConnectionSharing),
+                Origin::Chosen,
+            ]
+            .map(origin),
             [
                 "This PC",
                 "Mobile Hotspot",

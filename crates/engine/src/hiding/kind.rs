@@ -1,11 +1,12 @@
 use super::{Protocol, Target};
 use crate::StaticText;
+use crate::VariantArray;
 use crate::block::AddressBlock;
 use crate::lists::ip_types::IpType;
 use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
 use crate::location::{AsNumber, Country};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, VariantArray)]
 pub enum RuleKind {
     Address,
     Block,
@@ -94,16 +95,6 @@ fn port_of(text: &str) -> Option<(u16, Option<Protocol>)> {
 const COUNTRY_CODE_LEN: usize = 2;
 
 impl RuleKind {
-    pub const ALL: [Self; 7] = [
-        Self::Address,
-        Self::Block,
-        Self::Network,
-        Self::Organization,
-        Self::Type,
-        Self::Country,
-        Self::Port,
-    ];
-
     fn entry(self) -> &'static RuleKindEntry {
         RULE_KINDS
             .iter()
@@ -123,14 +114,18 @@ impl RuleKind {
 
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
+        Self::VARIANTS
+            .iter()
+            .copied()
             .find(|kind| kind.name().eq_ignore_ascii_case(name))
     }
 
     #[must_use]
     pub fn of_option(option: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.option() == option)
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .find(|kind| kind.option() == option)
     }
 }
 
@@ -192,6 +187,7 @@ mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::RuleKind;
+    use crate::VariantArray;
     use crate::block::AddressBlock;
     use crate::hiding::Protocol;
     use crate::hiding::Target;
@@ -200,7 +196,7 @@ mod tests {
 
     #[test]
     fn gives_every_rule_kind_its_own_table_entry() {
-        for kind in RuleKind::ALL {
+        for &kind in RuleKind::VARIANTS {
             assert_eq!(kind.entry().kind, kind);
             assert_eq!(RuleKind::named(kind.name()), Some(kind));
             assert_eq!(RuleKind::of_option(kind.option()), Some(kind));
@@ -235,7 +231,7 @@ mod tests {
             );
         }
         assert_eq!(Target::Network(AsNumber(46_555)).entry(), "network:AS46555");
-        for ip_type in IpType::ALL {
+        for &ip_type in IpType::VARIANTS {
             let target = Target::Type(ip_type);
             assert_eq!(target.entry(), format!("type:{}", ip_type.key()));
             assert_eq!(Target::parse(RuleKind::Type, ip_type.key()), Some(target));
@@ -341,11 +337,11 @@ mod tests {
             .prop_map(Target::Block),
             any::<u32>().prop_map(|number| Target::Network(AsNumber(number))),
             "[a-z][a-z ]{0,10}[a-z]".prop_map(Target::Organization),
-            prop::sample::select(IpType::ALL.to_vec()).prop_map(Target::Type),
+            prop::sample::select(IpType::VARIANTS.to_vec()).prop_map(Target::Type),
             "[A-Z]{2}".prop_map(|code| Target::Country(Country { code })),
             (
                 any::<u16>(),
-                prop::option::of(prop::sample::select(vec![Protocol::Udp, Protocol::Tcp]))
+                prop::option::of(prop::sample::select(Protocol::VARIANTS))
             )
                 .prop_map(|(port, protocol)| Target::Port { port, protocol }),
         ]
@@ -361,7 +357,7 @@ mod tests {
         }
 
         #[test]
-        fn reads_any_rule_text_without_panicking(kind in prop::sample::select(RuleKind::ALL.to_vec()), text in any::<String>()) {
+        fn reads_any_rule_text_without_panicking(kind in prop::sample::select(RuleKind::VARIANTS.to_vec()), text in any::<String>()) {
             let _ = Target::parse(kind, &text);
             let _ = Target::from_entry(&text);
         }

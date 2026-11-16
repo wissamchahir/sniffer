@@ -1,6 +1,7 @@
 use std::fmt::Display;
 use std::time::SystemTime;
 
+use sniffer_engine::VariantArray;
 use sniffer_engine::hiding::{Rule, RuleKind, Target};
 use sniffer_engine::http::{FetchError, HttpsAddress};
 use sniffer_engine::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched};
@@ -70,8 +71,9 @@ pub(crate) fn ip_type(ip_type: IpType) -> &'static str {
 }
 
 pub(crate) fn ip_type_named(name: &str) -> Option<IpType> {
-    IpType::ALL
-        .into_iter()
+    IpType::VARIANTS
+        .iter()
+        .copied()
         .find(|named| ip_type(*named).eq_ignore_ascii_case(name))
 }
 
@@ -123,7 +125,7 @@ pub(crate) fn rule_expects(kind: RuleKind) -> String {
         }
         RuleKind::Type => format!(
             "one of {}",
-            IpType::ALL
+            IpType::VARIANTS
                 .iter()
                 .map(|ip_type| ip_type.key())
                 .collect::<Vec<_>>()
@@ -446,6 +448,7 @@ mod tests {
     };
     use std::net::{IpAddr, Ipv4Addr};
 
+    use sniffer_engine::VariantArray;
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::hiding::{Protocol, Rule, RuleId, RuleKind, Target};
     use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
@@ -950,7 +953,11 @@ mod tests {
     #[test]
     fn names_each_ip_type_and_reads_each_name_back() {
         assert_eq!(
-            IpType::ALL.map(ip_type),
+            IpType::VARIANTS
+                .iter()
+                .copied()
+                .map(ip_type)
+                .collect::<Vec<_>>(),
             [
                 "Local",
                 "Game server",
@@ -964,7 +971,7 @@ mod tests {
                 "Unknown",
             ]
         );
-        for named in IpType::ALL {
+        for &named in IpType::VARIANTS {
             assert_eq!(ip_type_named(ip_type(named)), Some(named));
         }
         assert_eq!(ip_type_named("game SERVER"), Some(IpType::GameServer));
@@ -1023,7 +1030,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            RuleKind::ALL.map(rule_expects),
+            RuleKind::VARIANTS
+                .iter()
+                .copied()
+                .map(rule_expects)
+                .collect::<Vec<_>>(),
             [
                 "an IP address".to_owned(),
                 "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),

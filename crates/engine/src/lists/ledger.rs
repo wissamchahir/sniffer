@@ -312,6 +312,7 @@ mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{Ledger, LedgerProblem, NAME, UnreadLedger, decode, encode, escape, longest};
+    use crate::VariantArray;
     use crate::cache::{Durability, FileName, Shelf};
     use crate::http::{EntityTag, FetchError, LastModified, Validators};
     use crate::lists::month::Month;
@@ -362,7 +363,7 @@ mod tests {
             any::<u32>(),
             a_field_value(),
             a_field_value(),
-            prop::sample::select(FailureKind::ALL.as_slice()),
+            prop::sample::select(FailureKind::VARIANTS),
             a_stamp(),
         )
             .prop_map(

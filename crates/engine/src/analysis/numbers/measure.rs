@@ -1,5 +1,6 @@
 use super::report::{Evidence, MeasuredValue, Outcome, Sample, Source, Unmeasured};
 use super::timeline::{Activity, Span, Timeline, is_in_play, segments};
+use crate::VariantArray;
 use crate::analysis::{Facts, Owner, Packet, Series};
 use crate::datagram::Direction;
 use crate::session::Measurement;
@@ -7,15 +8,13 @@ use crate::session::Measurement;
 impl Series {
     fn is_player(&self, least_each_way: u64) -> bool {
         self.owner == Owner::Unlisted
-            && [Direction::Sent, Direction::Received]
-                .iter()
-                .all(|direction| {
-                    self.packets
-                        .iter()
-                        .filter(|packet| packet.direction == *direction)
-                        .count() as u64
-                        >= least_each_way
-                })
+            && Direction::VARIANTS.iter().all(|direction| {
+                self.packets
+                    .iter()
+                    .filter(|packet| packet.direction == *direction)
+                    .count() as u64
+                    >= least_each_way
+            })
     }
 
     fn is_company(&self) -> bool {
@@ -109,8 +108,9 @@ impl Facts {
         };
         let (within, together) = self.together(&timeline, least_each_way);
         let voice = self.voice(&timeline);
-        Measurement::ALL
-            .into_iter()
+        Measurement::VARIANTS
+            .iter()
+            .copied()
             .map(|name| {
                 let outcome = match name {
                     Measurement::QuietAfter => measured(

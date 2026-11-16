@@ -10,6 +10,7 @@ use super::names::{
 };
 use super::refresh::Index;
 use super::{Lists, Shelved};
+use crate::VariantArray;
 use crate::location::AsNumber;
 use crate::lookups::Family;
 use crate::source::Source;
@@ -17,7 +18,7 @@ use crate::special::PublicAddress;
 
 type CompanyTable<'text> = [(&'text str, &'text [u32])];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
 pub enum IpType {
     Local,
     GameServer,
@@ -32,19 +33,6 @@ pub enum IpType {
 }
 
 impl IpType {
-    pub const ALL: [Self; 10] = [
-        Self::Local,
-        Self::GameServer,
-        Self::Relay,
-        Self::Vpn,
-        Self::Satellite,
-        Self::Hosting,
-        Self::Mobile,
-        Self::Education,
-        Self::Isp,
-        Self::Unknown,
-    ];
-
     #[must_use]
     pub fn key<'key>(self) -> &'key str {
         match self {
@@ -63,8 +51,9 @@ impl IpType {
 
     #[must_use]
     pub fn of(text: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
+        Self::VARIANTS
+            .iter()
+            .copied()
             .find(|ip_type| ip_type.key().eq_ignore_ascii_case(text))
     }
 }
@@ -663,6 +652,7 @@ mod tests {
         Answer, Classification, Evidence, Hostname, IpType, LookupAnswers, Matched, PRECEDENCE,
         Registered, Typing, has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
     };
+    use crate::VariantArray;
     use crate::block::IpRange;
     use crate::lists::Observed;
     use crate::lists::catalogue::tests::EXCERPTS;
@@ -842,7 +832,7 @@ mod tests {
 
     #[test]
     fn gives_every_type_but_unknown_a_row_in_the_precedence_table() {
-        for ip_type in IpType::ALL {
+        for &ip_type in IpType::VARIANTS {
             let key = ip_type.key();
             assert_eq!(IpType::of(key), Some(ip_type));
             if ip_type == IpType::Unknown {
@@ -1066,7 +1056,7 @@ mod tests {
                 "{address}"
             );
         }
-        for ip_type in IpType::ALL {
+        for &ip_type in IpType::VARIANTS {
             let typing = Typing {
                 ip_type,
                 matched: Matched::Nothing,

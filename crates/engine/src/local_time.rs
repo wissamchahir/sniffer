@@ -6,6 +6,7 @@ pub use windows::WindowsZoneClock;
 
 use std::time::SystemTime;
 
+use crate::VariantArray;
 use crate::location::Zone;
 use crate::source::Sourced;
 
@@ -15,7 +16,7 @@ const SECONDS_PER_MINUTE: i64 = 60;
 const MINUTES_PER_HOUR: i64 = 60;
 const SECONDS_PER_HOUR: i64 = SECONDS_PER_MINUTE * MINUTES_PER_HOUR;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Weekday {
     Sunday,
     Monday,
@@ -27,18 +28,8 @@ pub enum Weekday {
 }
 
 impl Weekday {
-    const SUNDAY_FIRST: [Self; 7] = [
-        Self::Sunday,
-        Self::Monday,
-        Self::Tuesday,
-        Self::Wednesday,
-        Self::Thursday,
-        Self::Friday,
-        Self::Saturday,
-    ];
-
     pub(crate) fn after_sunday(days: i64) -> Option<Self> {
-        Self::SUNDAY_FIRST.get(usize::try_from(days).ok()?).copied()
+        Self::VARIANTS.get(usize::try_from(days).ok()?).copied()
     }
 }
 

@@ -118,6 +118,7 @@ mod tests {
 
     use super::super::clock::TICK;
     use super::{EveryAddressUnlisted, SessionService};
+    use crate::VariantArray;
     use crate::adapter::{CaptureAdapter, Origin};
     use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
@@ -140,29 +141,32 @@ mod tests {
     fn computer() -> TestCapture {
         let time = SystemTime::now();
         let packets = move |remote: Ipv4Addr| {
-            [Direction::Sent, Direction::Received].map(|direction| {
-                CaptureEvent::Datagram(Datagram {
-                    remote: IpAddr::V4(remote),
-                    reading: AddressReading::Ipv4Header,
-                    local: THIS_COMPUTER.into(),
-                    hardware: None,
-                    local_hardware: None,
-                    ports: Ports {
-                        local: 6672,
-                        remote: 6672,
-                    },
-                    direction,
-                    bytes: 60,
-                    header: None,
-                    time,
+            Direction::VARIANTS
+                .iter()
+                .map(|&direction| {
+                    CaptureEvent::Datagram(Datagram {
+                        remote: IpAddr::V4(remote),
+                        reading: AddressReading::Ipv4Header,
+                        local: THIS_COMPUTER.into(),
+                        hardware: None,
+                        local_hardware: None,
+                        ports: Ports {
+                            local: 6672,
+                            remote: 6672,
+                        },
+                        direction,
+                        bytes: 60,
+                        header: None,
+                        time,
+                    })
                 })
-            })
+                .collect::<Vec<_>>()
         };
         TestCapture::with(
             vec![wi_fi()],
             Opening::Replays {
                 first: packets(PLAYER).into_iter().chain(packets(OTHER)).collect(),
-                later: packets(PLAYER).into(),
+                later: packets(PLAYER),
             },
         )
     }
@@ -430,7 +434,7 @@ mod tests {
         }
 
         fn packet(&self, remote: Ipv4Addr, time: SystemTime) {
-            for direction in [Direction::Sent, Direction::Received] {
+            for &direction in Direction::VARIANTS {
                 self.send(Feed::Datagram(Datagram {
                     ports: Ports {
                         local: 3072,
@@ -647,7 +651,7 @@ mod tests {
             .expect("the services start");
         assert!(has_started(&sniffer));
         assert!(until(&sniffer, || computer.open_count() > 0));
-        for direction in [Direction::Sent, Direction::Received] {
+        for &direction in Direction::VARIANTS {
             assert!(computer.has_delivered_to_latest(packet(PLAYER, direction, 60)));
         }
         assert!(has_seen(&sniffer, |session| peer(session)

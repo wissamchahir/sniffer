@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
+use crate::VariantArray;
 use crate::adapter::Origin;
 use crate::devices::{Neighbour, Neighbourhood};
 use crate::line::LineState;
@@ -30,7 +31,7 @@ pub const fn switch_word(is_on: bool) -> &'static str {
     if is_on { ON_WORD } else { OFF_WORD }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, VariantArray)]
 pub enum AlertKind {
     NewPeer,
     ListedPeer,
@@ -39,13 +40,6 @@ pub enum AlertKind {
 }
 
 impl AlertKind {
-    pub const ALL: [Self; 4] = [
-        Self::NewPeer,
-        Self::ListedPeer,
-        Self::NewDevice,
-        Self::LineLoss,
-    ];
-
     #[must_use]
     pub const fn word(self) -> &'static str {
         match self {
@@ -58,7 +52,10 @@ impl AlertKind {
 
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.word() == text)
+        Self::VARIANTS
+            .iter()
+            .find(|kind| kind.word() == text)
+            .copied()
     }
 
     const fn bit(self) -> u8 {

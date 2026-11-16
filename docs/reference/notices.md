@@ -99,6 +99,7 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 | <https://crates.io/crates/memmap2>              | 0.9.12  | MIT OR Apache-2.0         | MIT          | Copyright (c) 2020 Yevhenii Reizner, (c) 2015 Dan Burkert    |
 | <https://crates.io/crates/serde>                | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/serde_core>           | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
+| <https://crates.io/crates/strum>                | 0.28.0  | MIT                       | MIT          | Copyright (c) 2019 Peter Glotfelty                            |
 | <https://crates.io/crates/thiserror>            | 2.0.21  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/windows-collections>  | 0.100.0 | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/windows-core>         | 0.100.0 | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |

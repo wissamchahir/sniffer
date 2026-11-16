@@ -4,6 +4,7 @@ use std::io::Write;
 use std::net::IpAddr;
 use std::time::Duration;
 
+use sniffer_engine::VariantArray;
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capturing::Snapshot;
 use sniffer_engine::hiding::{HideError, Refusal, RuleKind, Target};
@@ -177,7 +178,7 @@ fn capture_types(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let mut names = vec![ADAPTER_FLAG, FOR_FLAG, CONFIRM_FLAG];
-    names.extend(RuleKind::ALL.iter().map(|kind| kind.option()));
+    names.extend(RuleKind::VARIANTS.iter().map(|kind| kind.option()));
     let options = options(arguments, &names)?;
     let longest =
         seconds(&options)?.ok_or_else(|| CommandFailure::Usage(wording::no_duration()))?;
@@ -371,6 +372,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
+    use sniffer_engine::VariantArray;
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::hiding::{Protocol, RuleKind, Target};
     use sniffer_engine::http::HttpsAddress;
@@ -2028,11 +2030,11 @@ pub(crate) mod tests {
             )),
             any::<u32>().prop_map(|number| Target::Network(AsNumber(number))),
             "[a-z][a-z ]{0,10}[a-z]".prop_map(Target::Organization),
-            prop::sample::select(IpType::ALL.to_vec()).prop_map(Target::Type),
+            prop::sample::select(IpType::VARIANTS.to_vec()).prop_map(Target::Type),
             "[A-Z]{2}".prop_map(|code| Target::Country(Country { code })),
             (
                 any::<u16>(),
-                prop::option::of(prop::sample::select(vec![Protocol::Udp, Protocol::Tcp]))
+                prop::option::of(prop::sample::select(Protocol::VARIANTS))
             )
                 .prop_map(|(port, protocol)| Target::Port { port, protocol }),
         ]

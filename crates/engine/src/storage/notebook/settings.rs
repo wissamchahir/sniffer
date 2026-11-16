@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 
+use crate::VariantArray;
 use crate::adapter::Choice;
 use crate::alerts::{AlertKind, AlertSettings, switch_of, switch_word};
 use crate::database::{Database, DatabaseError, Value};
@@ -86,19 +87,21 @@ impl Settings {
             &[],
             |row| Ok((row.required_text(0)?, row.required_text(1)?)),
         )?;
-        let alerts = AlertKind::ALL
-            .into_iter()
-            .fold(AlertSettings::default(), |alerts, kind| {
-                let name = alert_name(kind);
-                let is_enabled = alert_rows
-                    .rows
-                    .iter()
-                    .rev()
-                    .find(|(found, _)| *found == name)
-                    .and_then(|(_, text)| switch_of(text))
-                    .unwrap_or(false);
-                alerts.with(kind, is_enabled)
-            });
+        let alerts =
+            AlertKind::VARIANTS
+                .iter()
+                .copied()
+                .fold(AlertSettings::default(), |alerts, kind| {
+                    let name = alert_name(kind);
+                    let is_enabled = alert_rows
+                        .rows
+                        .iter()
+                        .rev()
+                        .find(|(found, _)| *found == name)
+                        .and_then(|(_, text)| switch_of(text))
+                        .unwrap_or(false);
+                    alerts.with(kind, is_enabled)
+                });
         Ok((
             Self {
                 choice,

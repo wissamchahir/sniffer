@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use crate::VariantArray;
 use crate::block::IpRange;
 use crate::location::{AsNumber, Geofeed};
 
@@ -51,7 +52,7 @@ impl Blocks {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub(crate) enum Category {
     Hosting,
     Isp,
@@ -59,24 +60,19 @@ pub(crate) enum Category {
 }
 
 impl Category {
-    const ALL: [(Self, &str); 3] = [
-        (Self::Hosting, "hosting"),
-        (Self::Isp, "isp"),
-        (Self::Education, "education_research"),
-    ];
-
     pub(crate) fn named(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|(_, word)| *word == name)
-            .map(|(category, _)| category)
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .find(|category| category.word() == name)
     }
 
     pub(crate) fn word<'word>(self) -> &'word str {
-        Self::ALL
-            .into_iter()
-            .find(|(category, _)| *category == self)
-            .map_or("", |(_, word)| word)
+        match self {
+            Self::Hosting => "hosting",
+            Self::Isp => "isp",
+            Self::Education => "education_research",
+        }
     }
 
     pub(crate) fn precedence(self) -> u8 {

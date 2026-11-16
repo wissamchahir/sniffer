@@ -4,6 +4,7 @@ mod windows;
 #[cfg(windows)]
 pub(crate) use windows::show;
 
+use sniffer_engine::VariantArray;
 use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::message::Message;
 
@@ -39,7 +40,7 @@ pub(crate) enum Refusal {
 }
 
 pub(crate) fn notices(alerts: &[Alert]) -> Vec<Notice> {
-    AlertKind::ALL
+    AlertKind::VARIANTS
         .iter()
         .filter_map(|&kind| {
             let group: Vec<&Alert> = alerts.iter().filter(|alert| alert.kind() == kind).collect();
