@@ -160,7 +160,7 @@ fn jitter_follows_the_rfc_3550_sequence() {
     assert_eq!(started.state().jitter, Some(Duration::ZERO));
     for (position, expected) in [0_u64, 625_000, 585_937].into_iter().enumerate() {
         started.advance(ECHO_INTERVAL);
-        let sent = u64::try_from(position).map_or(0, |position| position + 2);
+        let sent = u64::try_from(position).map_or(0, |converted_position| converted_position + 2);
         assert!(started.until(|state| {
             state.sent == sent && state.jitter == Some(Duration::from_nanos(expected))
         }));

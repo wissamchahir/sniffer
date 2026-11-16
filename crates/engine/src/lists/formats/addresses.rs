@@ -80,12 +80,12 @@ fn lines<'text>(
 ) -> Result<Vec<Line<'text>>, ParseError> {
     let mut found = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
+        let trimmed_line = line.trim();
+        if trimmed_line.is_empty() || trimmed_line.starts_with('#') {
             continue;
         }
         let refusal = || ParseError::NoAddressBlock { line: index + 1 };
-        let (block, rest) = split(line).ok_or_else(refusal)?;
+        let (block, rest) = split(trimmed_line).ok_or_else(refusal)?;
         let parsed = Subnet::try_from(block).ok().ok_or_else(refusal)?;
         found.push(Line {
             range: range(parsed, block)?,

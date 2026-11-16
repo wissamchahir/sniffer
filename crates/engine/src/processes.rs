@@ -16,8 +16,8 @@ pub struct ProcessName(Arc<str>);
 impl ProcessName {
     #[must_use]
     pub fn new(name: &str) -> Option<Self> {
-        let name = name.trim();
-        (!name.is_empty()).then(|| Self(Arc::from(name)))
+        let trimmed_name = name.trim();
+        (!trimmed_name.is_empty()).then(|| Self(Arc::from(trimmed_name)))
     }
 
     #[must_use]
@@ -28,14 +28,15 @@ impl ProcessName {
     #[must_use]
     pub fn is_named(&self, wanted: &Self) -> bool {
         let name = self.as_str();
-        let wanted = wanted.as_str();
-        name.eq_ignore_ascii_case(wanted)
+        let wanted_text = wanted.as_str();
+        name.eq_ignore_ascii_case(wanted_text)
             || name
                 .len()
                 .checked_sub(PROGRAM_ENDING.len())
                 .and_then(|end| name.split_at_checked(end))
                 .is_some_and(|(stem, ending)| {
-                    ending.eq_ignore_ascii_case(PROGRAM_ENDING) && stem.eq_ignore_ascii_case(wanted)
+                    ending.eq_ignore_ascii_case(PROGRAM_ENDING)
+                        && stem.eq_ignore_ascii_case(wanted_text)
                 })
     }
 }

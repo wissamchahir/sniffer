@@ -404,16 +404,16 @@ fn a_command_goes_before_a_backlog_of_events() {
         Slow { handled }
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
+    let received_sink = sink.recv().expect("a sink");
     for number in 1..=2_000 {
-        assert!(sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number));
     }
     assert!(handle.has_sent(()));
     let position = (0_i32..50_i32)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .position(|number| number == 0);
     assert!(
-        position.is_some_and(|position| position < 50),
+        position.is_some_and(|present_position| present_position < 50),
         "{position:?}"
     );
 }
@@ -540,7 +540,7 @@ fn a_time_that_comes_during_a_flood_wakes_before_its_last_event() {
     let last_event = log.iter().rposition(|word| *word == "event");
     assert!(
         wake.zip(last_event)
-            .is_some_and(|(wake, event)| wake < event),
+            .is_some_and(|(present_wake, event)| present_wake < event),
         "wake at {wake:?}, last event at {last_event:?}"
     );
 }
@@ -591,9 +591,9 @@ fn takes_every_waiting_command_before_the_next_event() {
         }
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
+    let received_sink = sink.recv().expect("a sink");
     for number in 1..=3 {
-        assert!(sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number));
     }
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     assert!(handle.has_sent(100));
@@ -651,8 +651,8 @@ fn heard_after_a_stop(
         }
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
-    assert!(first(&handle, &sink));
+    let received_sink = sink.recv().expect("a sink");
+    assert!(first(&handle, &received_sink));
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     for number in 2..=50 {
         assert!(handle.has_sent(number));
@@ -838,10 +838,10 @@ fn finish_handles_every_waiting_command_and_letter_before_it_ends() {
         Keeping { heard }
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
+    let received_sink = sink.recv().expect("a sink");
     let commands = handle.commands();
     for number in 1..=3 {
-        assert!(sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number));
     }
     assert!(commands.has_sent(10));
     assert!(commands.has_sent(11));
@@ -884,8 +884,8 @@ fn finish_says_when_end_panics() {
         DyingEnd
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
-    assert!(sink.has_delivered(()));
+    let received_sink = sink.recv().expect("a sink");
+    assert!(received_sink.has_delivered(()));
     assert!(handle.has_sent(()));
     assert_eq!(
         handle.finish(),
@@ -906,8 +906,8 @@ fn finish_says_when_a_service_panics_in_its_drop() {
         DyingDrop
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
-    assert!(sink.has_delivered(()));
+    let received_sink = sink.recv().expect("a sink");
+    assert!(received_sink.has_delivered(()));
     assert!(handle.has_sent(()));
     let view = handle.view();
     assert_eq!(
@@ -936,15 +936,15 @@ fn stops_at_once_however_many_letters_wait() {
         Slow { handled }
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
+    let received_sink = sink.recv().expect("a sink");
     for number in 1..=2_000 {
-        assert!(sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number));
     }
     assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
     let view = handle.view();
     drop(handle);
     assert!(has_ended(&changes, &view));
-    assert!(!sink.has_delivered(0));
+    assert!(!received_sink.has_delivered(0));
 }
 
 #[test]
@@ -1238,9 +1238,9 @@ fn counts_the_letters_waiting_before_a_service_hears_them() {
         }
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
+    let received_sink = sink.recv().expect("a sink");
     for number in 1..=3 {
-        assert!(sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number));
     }
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     assert_eq!(handle.backlog(), 2);
@@ -1302,12 +1302,12 @@ fn a_letter_the_sink_accepts_is_seen_by_a_drain_check() {
     };
     let has_seen = Arc::new(AtomicBool::new(false));
     let sink = mailbox.sink_reserving_room(|word: String| word, {
-        let has_seen = Arc::clone(&has_seen);
+        let shared_has_seen = Arc::clone(&has_seen);
         move |_| {
             lifecycle
                 .phase
                 .store(u8::from(ServicePhase::Draining), Ordering::Release);
-            has_seen.store(
+            shared_has_seen.store(
                 pending.load(Ordering::SeqCst) != 0 || backlog.load(Ordering::SeqCst) != 0,
                 Ordering::SeqCst,
             );
@@ -1343,14 +1343,14 @@ fn a_full_mailbox_leaves_the_newest_letter_behind_and_counts_it() {
         }
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
-    assert!(sink.has_delivered(0));
+    let received_sink = sink.recv().expect("a sink");
+    assert!(received_sink.has_delivered(0));
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
     let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
     for number in 1..=ceiling {
-        assert!(sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number));
     }
-    assert!(sink.has_delivered(u32::MAX));
+    assert!(received_sink.has_delivered(u32::MAX));
     assert_eq!(handle.backlog(), u64::from(ceiling));
     assert_eq!(handle.left_behind(), 1);
     for _ in 0..=ceiling {
@@ -1384,12 +1384,12 @@ fn a_letter_left_behind_counts_as_much_as_it_weighs() {
         }
     })
     .expect("it starts");
-    let (sink, weighed) = sink.recv().expect("two sinks");
-    assert!(sink.has_delivered(0));
+    let (received_sink, weighed) = sink.recv().expect("two sinks");
+    assert!(received_sink.has_delivered(0));
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
     let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
     for number in 1..=ceiling {
-        assert!(sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number));
     }
     assert!(weighed.has_delivered(7));
     assert_eq!(handle.left_behind(), 7);
@@ -1464,13 +1464,14 @@ fn finish_hears_a_letter_a_sink_was_still_delivering() {
     let (sinks, sink) = mpsc::channel();
     let (entered, inside) = mpsc::channel();
     let (opener, gate) = mpsc::channel::<()>();
-    let gate = Mutex::new(gate);
+    let gate_slot = Mutex::new(gate);
     let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Plain>| {
         drop(sinks.send(mailbox.sink_weighing(
             |word: String| word,
             move |_| {
                 entered.send(()).unwrap_or_default();
-                gate.lock()
+                gate_slot
+                    .lock()
                     .recovered()
                     .recv_timeout(PATIENCE)
                     .unwrap_or_default();
@@ -1481,8 +1482,8 @@ fn finish_hears_a_letter_a_sink_was_still_delivering() {
         Plain { log, mailbox }
     })
     .expect("it starts");
-    let sink = sink.recv().expect("a sink");
-    let delivery = thread::spawn(move || sink.has_delivered("late".to_owned()));
+    let received_sink = sink.recv().expect("a sink");
+    let delivery = thread::spawn(move || received_sink.has_delivered("late".to_owned()));
     assert_eq!(inside.recv_timeout(PATIENCE), Ok(()));
     let view = handle.view();
     let drain_waits = handle.drain_waits();

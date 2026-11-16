@@ -178,10 +178,10 @@ impl Peers {
     }
 
     fn peer_mut(&mut self, position: u32) -> Option<&mut Peer> {
-        let position = usize::try_from(position).ok()?;
-        match self.chunks.get_mut(position / CHUNK) {
-            Some(chunk) => Arc::make_mut(chunk).get_mut(position % CHUNK),
-            None => self.newest.get_mut(position % CHUNK),
+        let usize_position = usize::try_from(position).ok()?;
+        match self.chunks.get_mut(usize_position / CHUNK) {
+            Some(chunk) => Arc::make_mut(chunk).get_mut(usize_position % CHUNK),
+            None => self.newest.get_mut(usize_position % CHUNK),
         }
     }
 

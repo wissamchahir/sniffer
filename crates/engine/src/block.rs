@@ -20,12 +20,15 @@ impl Subnet {
 
     #[must_use]
     pub fn new(address: impl Into<IpAddr>, prefix_length: u8) -> Option<Self> {
-        let address = address.into();
-        if prefix_length > width(address) {
+        let converted_address = address.into();
+        if prefix_length > width(converted_address) {
             return None;
         }
         Some(Self {
-            first: address_of(address, bits(address) & mask(address, prefix_length)),
+            first: address_of(
+                converted_address,
+                bits(converted_address) & mask(converted_address, prefix_length),
+            ),
             prefix_length,
         })
     }
@@ -47,9 +50,9 @@ impl Subnet {
 
     #[must_use]
     pub fn has_address(self, address: impl Into<IpAddr>) -> bool {
-        let address = address.into();
-        has_one_family(self.first, address)
-            && bits(address) & mask(self.first, self.prefix_length) == bits(self.first)
+        let converted_address = address.into();
+        has_one_family(self.first, converted_address)
+            && bits(converted_address) & mask(self.first, self.prefix_length) == bits(self.first)
     }
 
     #[must_use]
@@ -72,8 +75,8 @@ fn width(address: IpAddr) -> u8 {
 
 fn bits(address: IpAddr) -> u128 {
     match address {
-        IpAddr::V4(address) => u128::from(address.to_bits()),
-        IpAddr::V6(address) => address.to_bits(),
+        IpAddr::V4(ipv4_address) => u128::from(ipv4_address.to_bits()),
+        IpAddr::V6(ipv6_address) => ipv6_address.to_bits(),
     }
 }
 
@@ -117,10 +120,14 @@ pub struct IpRange {
 impl IpRange {
     #[must_use]
     pub fn new(first: impl Into<IpAddr>, last: impl Into<IpAddr>) -> Option<Self> {
-        let first = first.into();
-        let last = last.into();
-        let is_ordered = has_one_family(first, last) && first <= last;
-        is_ordered.then_some(Self { first, last })
+        let first_address = first.into();
+        let last_address = last.into();
+        let is_ordered =
+            has_one_family(first_address, last_address) && first_address <= last_address;
+        is_ordered.then_some(Self {
+            first: first_address,
+            last: last_address,
+        })
     }
 
     #[must_use]
@@ -145,8 +152,10 @@ impl IpRange {
 
     #[must_use]
     pub fn has_address(self, address: impl Into<IpAddr>) -> bool {
-        let address = address.into();
-        has_one_family(self.first, address) && self.first <= address && address <= self.last
+        let converted_address = address.into();
+        has_one_family(self.first, converted_address)
+            && self.first <= converted_address
+            && converted_address <= self.last
     }
 
     #[must_use]
@@ -187,19 +196,21 @@ impl TryFrom<&str> for Subnet {
             Some((address, prefix_length)) => (address, Some(prefix_length)),
             None => (text, None),
         };
-        let address = address.parse::<IpAddr>().ok().ok_or(NotASubnet)?;
-        let prefix_length = match prefix_length {
-            Some(prefix_length) => {
-                if prefix_length.is_empty()
-                    || !prefix_length.bytes().all(|byte| byte.is_ascii_digit())
+        let parsed_address = address.parse::<IpAddr>().ok().ok_or(NotASubnet)?;
+        let checked_prefix_length = match prefix_length {
+            Some(given_prefix_length) => {
+                if given_prefix_length.is_empty()
+                    || !given_prefix_length
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit())
                 {
                     return Err(NotASubnet);
                 }
-                prefix_length.parse::<u8>().ok().ok_or(NotASubnet)?
+                given_prefix_length.parse::<u8>().ok().ok_or(NotASubnet)?
             }
-            None => width(address),
+            None => width(parsed_address),
         };
-        Self::new(address, prefix_length).ok_or(NotASubnet)
+        Self::new(parsed_address, checked_prefix_length).ok_or(NotASubnet)
     }
 }
 
@@ -247,21 +258,21 @@ mod tests {
     fn is_in_prefix(block: Subnet, address: IpAddr) -> bool {
         let prefix_length = block.prefix_length();
         match (block.first_address(), address) {
-            (IpAddr::V4(first), IpAddr::V4(address)) => {
+            (IpAddr::V4(first), IpAddr::V4(ipv4_address)) => {
                 let mask = if prefix_length == 0 {
                     0
                 } else {
                     u32::MAX << (32 - prefix_length)
                 };
-                first.to_bits() & mask == address.to_bits() & mask
+                first.to_bits() & mask == ipv4_address.to_bits() & mask
             }
-            (IpAddr::V6(first), IpAddr::V6(address)) => {
+            (IpAddr::V6(first), IpAddr::V6(ipv6_address)) => {
                 let mask = if prefix_length == 0 {
                     0
                 } else {
                     u128::MAX << (128 - prefix_length)
                 };
-                first.to_bits() & mask == address.to_bits() & mask
+                first.to_bits() & mask == ipv6_address.to_bits() & mask
             }
             (IpAddr::V4(_), IpAddr::V6(_)) | (IpAddr::V6(_), IpAddr::V4(_)) => false,
         }

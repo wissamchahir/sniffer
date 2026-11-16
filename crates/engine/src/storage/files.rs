@@ -340,16 +340,17 @@ pub(crate) fn migrate(
     from: i64,
     application: Option<i64>,
 ) -> Result<(), DatabaseError> {
-    database.transaction(|database| {
-        if let Some(application) = application {
-            database.execute(&format!("PRAGMA application_id = {application}"))?;
+    database.transaction(|transaction_database| {
+        if let Some(present_application) = application {
+            transaction_database
+                .execute(&format!("PRAGMA application_id = {present_application}"))?;
         }
         for (version, layout) in (1..)
             .zip(layouts)
             .skip_while(|(version, _)| *version <= from)
         {
-            database.execute(layout)?;
-            database.execute(&format!("PRAGMA user_version = {version}"))?;
+            transaction_database.execute(layout)?;
+            transaction_database.execute(&format!("PRAGMA user_version = {version}"))?;
         }
         Ok(())
     })

@@ -243,8 +243,8 @@ fn a_commit_replaces_the_old_file() {
 fn a_commit_replaces_the_old_file_on_a_network_share() {
     let scratch = Scratch::new();
     let local = scratch.path().to_string_lossy().into_owned();
-    let local = local.trim_start_matches(r"\\?\");
-    let (drive, rest) = local.split_once(':').expect("a drive path");
+    let trimmed_local = local.trim_start_matches(r"\\?\");
+    let (drive, rest) = trimmed_local.split_once(':').expect("a drive path");
     let share = PathBuf::from(format!(r"\\localhost\{drive}${rest}"));
     fs::create_dir_all(share.join("probe")).expect("the administrative share is reachable");
     let shelf = shelf_under(&share);
@@ -368,11 +368,11 @@ fn two_downloads_of_one_name_commit_their_own_bytes() {
     let mullvad = name("mullvad.json");
     let mut first = shelf.stage(&mullvad).expect("a partial file");
     first.write_all(b"first relays").expect("written");
-    let mut first = first.written().expect("synced");
-    assert_eq!(first.read().expect("a read"), b"first relays");
+    let mut synced_first = first.written().expect("synced");
+    assert_eq!(synced_first.read().expect("a read"), b"first relays");
     let mut second = shelf.stage(&mullvad).expect("a second partial file");
     second.write_all(b"second").expect("written");
-    first.commit().expect("the first download committed");
+    synced_first.commit().expect("the first download committed");
     assert_eq!(
         shelf.read(&mullvad, LONGEST).expect("a read"),
         Some(b"first relays".to_vec())

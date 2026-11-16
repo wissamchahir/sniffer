@@ -37,8 +37,8 @@ fn devices(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, wording::DEVICES_COMMAND.options)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, wording::DEVICES_COMMAND.options)?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {
         let choice = chosen_adapter(sniffer, asked);
@@ -84,15 +84,19 @@ fn neighbour_json(neighbour: &Neighbour) -> Json {
         ),
         (
             "maker",
-            Json::optional(maker, |maker| Json::text(&maker.value)),
+            Json::optional(maker, |present_maker| Json::text(&present_maker.value)),
         ),
         (
             "maker_source",
-            Json::optional(maker, |maker| Json::text(maker.source.origin.to_string())),
+            Json::optional(maker, |present_maker| {
+                Json::text(present_maker.source.origin.to_string())
+            }),
         ),
         (
             "maker_source_date",
-            Json::optional(maker, |maker| Json::Time(maker.source.as_of)),
+            Json::optional(maker, |present_maker| {
+                Json::Time(present_maker.source.as_of)
+            }),
         ),
         (
             "is_neighbour_table",
@@ -238,8 +242,8 @@ mod tests {
     }
 
     fn devices(arguments: &[&str], parts: impl Fn() -> Parts + Send + 'static) -> Outcome {
-        let arguments: Vec<&str> = ["devices"].iter().chain(arguments).copied().collect();
-        run_creating(&arguments, parts, "", recording::create)
+        let full_arguments: Vec<&str> = ["devices"].iter().chain(arguments).copied().collect();
+        run_creating(&full_arguments, parts, "", recording::create)
     }
 
     #[test]

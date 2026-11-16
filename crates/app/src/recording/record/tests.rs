@@ -532,18 +532,22 @@ fn says_when_packets_were_left_behind() {
     let (ended, ending) = mpsc::channel();
     let command = thread::spawn(move || {
         let parts = move || test_support::engine(feeding.clone()).parts();
-        let gate = Mutex::new(Some(gate));
-        let flushed = Mutex::new(Some(flushed));
+        let gate_slot = Mutex::new(Some(gate));
+        let flushed_slot = Mutex::new(Some(flushed));
         let create = move |_path: &str| -> io::Result<Box<dyn Write + Send>> {
             Ok(Box::new(Held {
                 bytes: Arc::clone(&bytes),
                 is_first_flush: true,
-                flushed: flushed
+                flushed: flushed_slot
                     .lock()
                     .expect("the flush")
                     .take()
                     .expect("one flush"),
-                gate: gate.lock().expect("the gate").take().expect("one gate"),
+                gate: gate_slot
+                    .lock()
+                    .expect("the gate")
+                    .take()
+                    .expect("one gate"),
             }))
         };
         let host = test_support::host().assembling(&parts).creating(&create);

@@ -15,8 +15,8 @@ pub(super) fn export(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let (path, rest) = positional(&arguments)
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let (path, rest) = positional(&remaining_arguments)
         .ok_or_else(|| CommandFailure::Usage(wording::NO_EXPORT_FILE.to_owned()))?;
     options(rest, wording::JSON_ONLY)?;
     let export = with_storage(host, |storage| {
@@ -51,19 +51,21 @@ pub(super) fn import(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
     let (given, path) = options_and_one_word(
-        &arguments,
+        &remaining_arguments,
         wording::IMPORT_COMMAND.options,
         wording::MORE_THAN_ONE_IMPORT_FILE,
     )?;
     let is_replace = given.is_given(REPLACE_FLAG);
     let is_check = given.is_given(CHECK_FLAG);
-    let path = path.ok_or_else(|| CommandFailure::Usage(wording::NO_IMPORT_FILE.to_owned()))?;
-    let file = File::open(path)
-        .map_err(|error| CommandFailure::Unable(wording::read_failure(path, error)))?;
-    let notebook = NotebookFile::read_limited(file)
-        .map_err(|refusal| CommandFailure::Unable(wording::notebook_refused(path, &refusal)))?;
+    let import_path =
+        path.ok_or_else(|| CommandFailure::Usage(wording::NO_IMPORT_FILE.to_owned()))?;
+    let file = File::open(import_path)
+        .map_err(|error| CommandFailure::Unable(wording::read_failure(import_path, error)))?;
+    let notebook = NotebookFile::read_limited(file).map_err(|refusal| {
+        CommandFailure::Unable(wording::notebook_refused(import_path, &refusal))
+    })?;
     let report = with_storage(host, |storage| {
         if is_check {
             storage.check_import(&notebook, is_replace)

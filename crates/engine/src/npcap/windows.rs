@@ -49,9 +49,9 @@ pub fn detect() -> Result<NpcapLibrary, Defect> {
         library_version: library.as_ref().and_then(Library::version),
     };
     let npcap = install.check()?;
-    let library = library.ok_or(Defect::Broken)?;
-    let module = library.0;
-    library.keep_loaded();
+    let loaded_library = library.ok_or(Defect::Broken)?;
+    let module = loaded_library.0;
+    loaded_library.keep_loaded();
     Ok(NpcapLibrary { module, npcap })
 }
 

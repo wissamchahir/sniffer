@@ -192,8 +192,10 @@ impl Lookups {
     pub fn answers(&self, address: impl Into<IpAddr>) -> Option<Answers> {
         let found = self.found.get(&address.into())?;
         Some(Answers {
-            registration: self.shown(&found.registration, |found, _| found.clone()),
-            hostname: self.shown(&found.hostname, |found, _| found.clone()),
+            registration: self.shown(&found.registration, |settled_answer, _| {
+                settled_answer.clone()
+            }),
+            hostname: self.shown(&found.hostname, |settled_answer, _| settled_answer.clone()),
         })
     }
 
@@ -201,12 +203,12 @@ impl Lookups {
     pub fn sourced_answers(&self, address: impl Into<IpAddr>) -> Option<SourcedAnswers> {
         let found = self.found.get(&address.into())?;
         Some(SourcedAnswers {
-            registration: self.shown(&found.registration, |found, at| Sourced {
-                value: found.clone(),
+            registration: self.shown(&found.registration, |settled_answer, at| Sourced {
+                value: settled_answer.clone(),
                 source: Source::rdap(at),
             }),
-            hostname: self.shown(&found.hostname, |found, at| Sourced {
-                value: found.clone(),
+            hostname: self.shown(&found.hostname, |settled_answer, at| Sourced {
+                value: settled_answer.clone(),
                 source: Source::reverse_dns(at),
             }),
         })
@@ -242,7 +244,7 @@ impl Lookups {
         if self.is_known(address.address()) {
             return;
         }
-        let address = address.address();
+        let ip_address = address.address();
         let registration = kept.registration.map_or(
             StoredAnswer::Pending(Pending::Queued { host: Host::Open }),
             StoredAnswer::Settled,
@@ -252,7 +254,7 @@ impl Lookups {
             StoredAnswer::Settled,
         );
         self.found.insert(
-            address,
+            ip_address,
             StoredAnswers {
                 registration,
                 hostname,
@@ -340,8 +342,8 @@ impl Lookups {
             addresses
                 .into_iter()
                 .filter_map(|address| {
-                    let address = address.into();
-                    let answers = self.answers(address)?;
+                    let converted_address = address.into();
+                    let answers = self.answers(converted_address)?;
                     let hostname = answer(answers.hostname, |hostname| match hostname {
                         ResolvedHostname::Verified(name) => Named {
                             name,
@@ -355,7 +357,7 @@ impl Lookups {
                     let registered = answer(answers.registration, |registration| {
                         Registered::from(&registration)
                     });
-                    Some((address, (hostname, registered)))
+                    Some((converted_address, (hostname, registered)))
                 })
                 .collect(),
         )

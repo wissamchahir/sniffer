@@ -160,11 +160,11 @@ pub(crate) fn start_courier(
             let Ok((outcome, final_host)) = fetched else {
                 continue;
             };
-            let final_host = final_host.unwrap_or_else(|| job.host().clone());
+            let resolved_host = final_host.unwrap_or_else(|| job.host().clone());
             reply.send(Fetch {
                 job,
                 outcome,
-                final_host,
+                final_host: resolved_host,
             });
         }
     })
@@ -231,7 +231,7 @@ mod tests {
         let base = address("https://rdap.lacnic.net/rdap/");
         let job = Job::registration(&base, IpAddr::V4(Ipv4Addr::new(200, 3, 14, 10)));
         assert_eq!(
-            job.as_ref().map(|job| job.host().text()),
+            job.as_ref().map(|present_job| present_job.host().text()),
             Some("rdap.lacnic.net")
         );
         assert_eq!(
@@ -239,7 +239,8 @@ mod tests {
             Some(IpAddr::V4(Ipv4Addr::new(200, 3, 14, 10)))
         );
         assert_eq!(
-            job.map(|job| job.address().text().to_owned()).as_deref(),
+            job.map(|present_job| present_job.address().text().to_owned())
+                .as_deref(),
             Some("https://rdap.lacnic.net/rdap/ip/200.3.14.10")
         );
         assert_eq!(

@@ -25,10 +25,10 @@ fn exported_functions() -> &'static Functions {
 }
 
 fn capture_with(functions: Functions) -> Capture<Offline> {
-    let functions = Box::leak(Box::new(functions));
+    let leaked_functions = Box::leak(Box::new(functions));
     Capture {
         handle: ptr::null_mut(),
-        functions,
+        functions: leaked_functions,
         _marker: PhantomData,
     }
 }

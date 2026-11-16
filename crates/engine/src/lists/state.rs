@@ -175,12 +175,12 @@ impl Shelved {
         confirmed: Option<SystemTime>,
     ) -> Self {
         let mut shelved = Self::new(entry);
-        if let Some(index) = index {
-            shelved.hold(Arc::new(index));
+        if let Some(held_index) = index {
+            shelved.hold(Arc::new(held_index));
         }
         shelved.upkeep_mut().is_stale = is_stale;
-        if let Some(confirmed) = confirmed {
-            shelved.memory_mut().succeeded(confirmed);
+        if let Some(confirmed_at) = confirmed {
+            shelved.memory_mut().succeeded(confirmed_at);
         }
         shelved
     }
@@ -353,16 +353,16 @@ impl Lists {
 
     #[must_use]
     pub fn located_in(&self, locations: &Locations, address: impl Into<IpAddr>) -> Located {
-        let address = address.into();
+        let ip_address = address.into();
         Located {
-            is_tunnel: locations.is_tunnel(address),
+            is_tunnel: locations.is_tunnel(ip_address),
             country: locations
-                .country(address)
+                .country(ip_address)
                 .and_then(|(country, origin)| self.sourced(country, origin)),
             place: locations
-                .placed(address)
+                .placed(ip_address)
                 .and_then(|(place, origin)| self.sourced(place, origin)),
-            network: locations.locate(address).network.and_then(|network| {
+            network: locations.locate(ip_address).network.and_then(|network| {
                 self.source_of(|kind| matches!(kind, ListKind::Networks))
                     .map(|source| Sourced {
                         value: network,
@@ -445,11 +445,11 @@ impl Lists {
         network: Option<AsNumber>,
         lookups: &dyn LookupAnswers,
     ) -> (Classification<'static>, Option<Source>) {
-        let address = address.into();
-        let public = locations.public(address);
+        let ip_address = address.into();
+        let public = locations.public(ip_address);
         let mut heard: Option<Names> = None;
-        self.settled(address, public, network, lookups, &mut heard)
-            .unwrap_or_else(|| (self.decide(address, lookups, &mut heard), None))
+        self.settled(ip_address, public, network, lookups, &mut heard)
+            .unwrap_or_else(|| (self.decide(ip_address, lookups, &mut heard), None))
     }
 
     fn settled(
@@ -478,34 +478,36 @@ impl Lists {
                 )
             }),
             Check::Mobile => {
-                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
-                (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
-                    let typing = Typing {
-                        ip_type: IpType::Mobile,
-                        matched: if heard.named_mobile == Evidence::Yes {
-                            Matched::Hostname
-                        } else {
-                            Matched::Registration
-                        },
-                        is_stale: false,
-                    };
-                    (heard.decided(typing), None)
-                })
+                let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
+                (heard_names.mobile == Evidence::Yes && heard_names.fixed != Evidence::Yes).then(
+                    || {
+                        let typing = Typing {
+                            ip_type: IpType::Mobile,
+                            matched: if heard_names.named_mobile == Evidence::Yes {
+                                Matched::Hostname
+                            } else {
+                                Matched::Registration
+                            },
+                            is_stale: false,
+                        };
+                        (heard_names.decided(typing), None)
+                    },
+                )
             }
             Check::RegisteredHosting => {
-                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
+                let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
                 self.registered_hosting(network)
-                    .map(|(typing, source)| (heard.decided(typing), source))
+                    .map(|(typing, source)| (heard_names.decided(typing), source))
             }
             Check::RegisteredEducation => {
-                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
+                let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
                 self.registered_education(network)
-                    .map(|(typing, source)| (heard.decided(typing), source))
+                    .map(|(typing, source)| (heard_names.decided(typing), source))
             }
             Check::RegisteredIsp => {
-                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
+                let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
                 self.registered_isp(network)
-                    .map(|(typing, source)| (heard.decided(typing), source))
+                    .map(|(typing, source)| (heard_names.decided(typing), source))
             }
         })
     }
@@ -516,8 +518,8 @@ impl Lists {
         lookups: &dyn LookupAnswers,
         heard: &mut Option<Names>,
     ) -> Classification<'static> {
-        let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
-        heard.decided(Typing {
+        let heard_names = *heard.get_or_insert_with(|| self.names(address, lookups));
+        heard_names.decided(Typing {
             ip_type: IpType::Unknown,
             matched: Matched::Nothing,
             is_stale: self.is_network_list_stale(),
@@ -528,8 +530,8 @@ impl Lists {
         let tables = self.tables();
         let hostname = lookups.hostname(address);
         let named = |says: fn(&NetworkTables, &str) -> bool| {
-            reading(hostname, |hostname| {
-                hostname.is_verified && says(tables, hostname.name)
+            reading(hostname, |answered_hostname| {
+                answered_hostname.is_verified && says(tables, answered_hostname.name)
             })
         };
         let fixed = named(NetworkTables::is_a_fixed_line_name);
@@ -569,10 +571,10 @@ impl Lists {
         network: Option<AsNumber>,
     ) -> Option<(Typing<'static>, Option<Source>)> {
         if wanted == Role::Satellite
-            && network.is_some_and(|network| {
+            && network.is_some_and(|present_network| {
                 !self
                     .tables()
-                    .has_network(NetworkTable::SatelliteFeed, network.number())
+                    .has_network(NetworkTable::SatelliteFeed, present_network.number())
             })
         {
             return None;
@@ -605,13 +607,13 @@ impl Lists {
         table: NetworkTable,
         ip_type: IpType,
     ) -> Option<Typing<'static>> {
-        let network = network?;
-        let name = self.tables().company(table, network.number())?;
+        let present_network = network?;
+        let name = self.tables().company(table, present_network.number())?;
         Some(Typing {
             ip_type,
             matched: Matched::Company {
                 name: Arc::clone(name),
-                network,
+                network: present_network,
             },
             is_stale: self
                 .shelved
@@ -627,17 +629,17 @@ impl Lists {
         &self,
         network: Option<AsNumber>,
     ) -> Option<(Typing<'static>, Option<Source>)> {
-        let network = network?;
-        let facts = self.registered_facts(network);
+        let present_network = network?;
+        let facts = self.registered_facts(present_network);
         let (Category::Hosting, shelved) = facts.category? else {
             return None;
         };
         let (highest, share_shelved) = facts.share?;
-        let highest = highest.unwrap_or_default();
+        let highest_count = highest.unwrap_or_default();
         let is_flagged = facts.flagged.is_some();
         let tables = self.tables();
-        if highest >= tables.hosting_share_cap()
-            && !(is_flagged && highest <= tables.flagged_hosting_share_cap())
+        if highest_count >= tables.hosting_share_cap()
+            && !(is_flagged && highest_count <= tables.flagged_hosting_share_cap())
         {
             return None;
         }
@@ -647,25 +649,31 @@ impl Lists {
             || facts
                 .flagged
                 .is_some_and(|((), flagged_shelved)| flagged_shelved.is_stale());
-        Some(registered(IpType::Hosting, shelved, network, is_stale))
+        Some(registered(
+            IpType::Hosting,
+            shelved,
+            present_network,
+            is_stale,
+        ))
     }
 
     fn registered_education(
         &self,
         network: Option<AsNumber>,
     ) -> Option<(Typing<'static>, Option<Source>)> {
-        let network = network.filter(|network| {
+        let filtered_network = network.filter(|present_network| {
             !self
                 .tables()
-                .has_network(NetworkTable::NotEducation, network.number())
+                .has_network(NetworkTable::NotEducation, present_network.number())
         })?;
-        let (Category::Education, shelved) = self.registered_facts(network).category? else {
+        let (Category::Education, shelved) = self.registered_facts(filtered_network).category?
+        else {
             return None;
         };
         Some(registered(
             IpType::Education,
             shelved,
-            network,
+            filtered_network,
             self.is_network_list_stale() || shelved.is_stale(),
         ))
     }
@@ -674,8 +682,8 @@ impl Lists {
         &self,
         network: Option<AsNumber>,
     ) -> Option<(Typing<'static>, Option<Source>)> {
-        let network = network?;
-        let facts = self.registered_facts(network);
+        let present_network = network?;
+        let facts = self.registered_facts(present_network);
         let ((Some((Some(_), shelved)), _) | (_, Some((Category::Isp, shelved)))) =
             (facts.share, facts.category)
         else {
@@ -684,7 +692,7 @@ impl Lists {
         Some(registered(
             IpType::Isp,
             shelved,
-            network,
+            present_network,
             self.is_network_list_stale() || shelved.is_stale(),
         ))
     }
@@ -721,14 +729,14 @@ impl Lists {
         address: impl Into<IpAddr>,
         lookups: &dyn LookupAnswers,
     ) -> Observed {
-        let address = address.into();
-        let network = locations.network_number(address);
+        let ip_address = address.into();
+        let network = locations.network_number(ip_address);
         let (classification, classification_source) =
-            self.classify_with_source(locations, address, network, lookups);
+            self.classify_with_source(locations, ip_address, network, lookups);
         Observed {
-            address,
+            address: ip_address,
             network,
-            organization: match lookups.registered(address) {
+            organization: match lookups.registered(ip_address) {
                 Answer::Found(registered) => registered.organization().map(str::to_owned),
                 Answer::Waiting | Answer::Offline | Answer::Nothing => None,
             },
@@ -804,11 +812,11 @@ pub(super) fn retiring(
     else {
         return None;
     };
-    let held = held?;
-    if held == stamp {
+    let present_held = held?;
+    if present_held == stamp {
         return None;
     }
-    file_name(entry, Some(held))
+    file_name(entry, Some(present_held))
 }
 
 pub(super) fn record(
@@ -898,7 +906,7 @@ pub(super) fn shelve(
                 .iter()
                 .position(|(key, _)| key == entry.key)
                 .map_or_default(|position| memories.swap_remove(position).1);
-            let (index, memory) = match refresh::load(entry, cache, memory.stamp()) {
+            let (index, loaded_memory) = match refresh::load(entry, cache, memory.stamp()) {
                 Ok(Some(index)) => (Some(index), memory),
                 Ok(None) => (None, memory.without_index()),
                 Err(problem) => {
@@ -907,9 +915,9 @@ pub(super) fn shelve(
                 }
             };
             let mut shelved = Shelved::new(entry);
-            *shelved.memory_mut() = memory;
-            if let Some(index) = index {
-                shelved.hold(Arc::new(index));
+            *shelved.memory_mut() = loaded_memory;
+            if let Some(loaded_index) = index {
+                shelved.hold(Arc::new(loaded_index));
             }
             shelved
         })

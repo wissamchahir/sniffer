@@ -17,8 +17,8 @@ pub(super) fn list(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, wording::LIST_COMMAND.options)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, wording::LIST_COMMAND.options)?;
     let is_check = options.is_given(CHECK_FLAG);
     if options.get(ADD_FLAG).is_some() && options.get(REMOVE_FLAG).is_some() {
         return Err(CommandFailure::Usage(wording::add_and_remove()));
@@ -76,7 +76,7 @@ fn add_from(
     format: Format,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let list = ListName::parse(list)
+    let list_name = ListName::parse(list)
         .map_err(|error| CommandFailure::Unable(wording::edit_error(&error)))?;
     let file = File::open(path)
         .map_err(|error| CommandFailure::Unable(wording::read_failure(path, error)))?;
@@ -88,19 +88,19 @@ fn add_from(
     .map_err(|refusal| CommandFailure::Unable(wording::address_list_refused(path, &refusal)))?;
     let counts = with_storage(host, |storage| {
         if is_check {
-            storage.check_add_to_list(&list, &addresses)
+            storage.check_add_to_list(&list_name, &addresses)
         } else {
-            storage.add_to_list(list.clone(), addresses.clone())
+            storage.add_to_list(list_name.clone(), addresses.clone())
         }
         .map_err(CommandFailure::from)
     })?;
     print(
         output,
         format,
-        || format!("{}\n", wording::added_from(list.text(), &counts)),
+        || format!("{}\n", wording::added_from(list_name.text(), &counts)),
         || {
             Json::Object(vec![
-                ("list", Json::text(list.text())),
+                ("list", Json::text(list_name.text())),
                 ("is_check", Json::Flag(is_check)),
                 ("added", Json::count(counts.added)),
                 ("kept", Json::count(counts.kept)),

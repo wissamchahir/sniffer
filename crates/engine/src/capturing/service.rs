@@ -249,7 +249,9 @@ impl CaptureService {
         };
         self.apply(|capturing| {
             capturing.read_processes(failure);
-            is_running.map_or_else(Vec::new, |is_running| capturing.follow_process(is_running))
+            is_running.map_or_else(Vec::new, |is_process_running| {
+                capturing.follow_process(is_process_running)
+            })
         });
     }
 
@@ -291,7 +293,7 @@ impl CaptureService {
         } else {
             None
         };
-        let owner = datagram.and_then(|datagram| self.owner(&datagram, now));
+        let owner = datagram.and_then(|observed_datagram| self.owner(&observed_datagram, now));
         let admission = self.capturing.update(|capturing| {
             let admission = capturing.captured_from(run, event, owner.as_ref());
             if matches!(admission, Some(Admission::Kept { .. })) {
@@ -299,11 +301,11 @@ impl CaptureService {
             }
             admission
         });
-        if let (Some(datagram), Some(Admission::Kept { is_new })) = (datagram, admission) {
+        if let (Some(kept_datagram), Some(Admission::Kept { is_new })) = (datagram, admission) {
             if is_new {
-                self.announce(datagram.remote);
+                self.announce(kept_datagram.remote);
             }
-            self.feed(&Feed::Datagram(datagram));
+            self.feed(&Feed::Datagram(kept_datagram));
         }
     }
 

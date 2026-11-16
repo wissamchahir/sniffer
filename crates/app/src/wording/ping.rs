@@ -136,11 +136,12 @@ pub(crate) fn echo_reply(reply: &Reply, target: IpAddr, timeout: Duration) -> St
 }
 
 fn percent(part: u32, whole: u32) -> u64 {
-    let part = u64::from(part);
-    let whole = u64::from(whole);
-    part.saturating_mul(HUNDRED)
-        .saturating_add(whole / 2)
-        .checked_div(whole)
+    let wide_part = u64::from(part);
+    let wide_whole = u64::from(whole);
+    wide_part
+        .saturating_mul(HUNDRED)
+        .saturating_add(wide_whole / 2)
+        .checked_div(wide_whole)
         .unwrap_or(0)
 }
 

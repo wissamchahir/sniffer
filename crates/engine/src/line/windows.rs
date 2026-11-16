@@ -57,7 +57,8 @@ impl RequestOptions {
     }
 
     fn pointer(options: Option<&Self>) -> Option<*const IP_OPTION_INFORMATION> {
-        options.map(|options| ptr::from_ref(options).cast::<IP_OPTION_INFORMATION>())
+        options
+            .map(|present_options| ptr::from_ref(present_options).cast::<IP_OPTION_INFORMATION>())
     }
 }
 

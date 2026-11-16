@@ -15,7 +15,7 @@ const FIRST_SECOND: u64 = 1_793_999_000;
 
 #[must_use]
 pub fn locate(address: IpAddr) -> Location {
-    let IpAddr::V4(address) = address else {
+    let IpAddr::V4(ipv4_address) = address else {
         return Location::default();
     };
     let named = |number, name: &str| {
@@ -26,7 +26,7 @@ pub fn locate(address: IpAddr) -> Location {
     };
     Location {
         country: None,
-        network: match address {
+        network: match ipv4_address {
             RELAY => named(46_555, "Rockstar Games"),
             VOICE => named(33_353, "Sony Interactive Entertainment"),
             _ => None,

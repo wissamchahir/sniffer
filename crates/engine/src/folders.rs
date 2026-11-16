@@ -47,8 +47,8 @@ impl Folders {
     }
 
     pub(crate) fn cache(&self, owner: &str) -> Result<Shelf, FolderError> {
-        let owner = FileName::new(owner).ok_or(FolderError::Unnamed)?;
-        Ok(Shelf::open(self, &owner))
+        let owner_name = FileName::new(owner).ok_or(FolderError::Unnamed)?;
+        Ok(Shelf::open(self, &owner_name))
     }
 
     #[cfg(windows)]

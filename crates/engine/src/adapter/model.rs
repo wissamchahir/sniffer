@@ -27,8 +27,13 @@ pub struct AdapterId(String);
 impl AdapterId {
     #[must_use]
     pub fn of(name: &str) -> Self {
-        let name = name.to_uppercase();
-        Self(name.strip_prefix(DEVICE_PREFIX).unwrap_or(&name).to_owned())
+        let uppercase_name = name.to_uppercase();
+        Self(
+            uppercase_name
+                .strip_prefix(DEVICE_PREFIX)
+                .unwrap_or(&uppercase_name)
+                .to_owned(),
+        )
     }
 }
 
@@ -131,10 +136,10 @@ impl Adapter {
         }
         let addresses = reported
             .iter()
-            .filter_map(|reported| {
+            .filter_map(|reported_address| {
                 Some(InterfaceAddress {
-                    address: reported.address,
-                    network: network(*reported)?,
+                    address: reported_address.address,
+                    network: network(*reported_address)?,
                 })
             })
             .collect();
@@ -149,7 +154,7 @@ impl Adapter {
 #[cfg(any(windows, test))]
 fn ipv4(address: IpAddr) -> Option<Ipv4Addr> {
     match address {
-        IpAddr::V4(address) => Some(address),
+        IpAddr::V4(ipv4_address) => Some(ipv4_address),
         IpAddr::V6(_) => None,
     }
 }
@@ -198,13 +203,13 @@ fn console_netmask_problem(
         .map(|reported| (reported.address, reported.netmask))?;
     let problem = match netmask {
         None => Some(NetmaskProblem::Missing),
-        Some(netmask) => {
-            let is_unreadable = ipv4(netmask).is_none_or(|netmask| {
-                netmask.is_unspecified()
-                    || netmask == Ipv4Addr::BROADCAST
-                    || Subnet::from_netmask(host, netmask).is_none()
+        Some(reported_netmask) => {
+            let is_unreadable = ipv4(reported_netmask).is_none_or(|ipv4_netmask| {
+                ipv4_netmask.is_unspecified()
+                    || ipv4_netmask == Ipv4Addr::BROADCAST
+                    || Subnet::from_netmask(host, ipv4_netmask).is_none()
             });
-            is_unreadable.then_some(NetmaskProblem::Unreadable(netmask))
+            is_unreadable.then_some(NetmaskProblem::Unreadable(reported_netmask))
         }
     }?;
     Some((host, problem))

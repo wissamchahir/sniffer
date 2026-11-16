@@ -15,8 +15,8 @@ pub(super) fn status(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, wording::STATUS_COMMAND.options)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, wording::STATUS_COMMAND.options)?;
     with_engine(host, |sniffer| {
         let choice = chosen_adapter(sniffer, adapter_choice(&options));
         waiting::ready(sniffer, host, &[Need::Settled(Some(choice))])?;

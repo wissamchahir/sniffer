@@ -18,8 +18,8 @@ pub(super) fn choose(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, wording::CHOOSE_COMMAND.options)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, wording::CHOOSE_COMMAND.options)?;
     let adapter = options
         .get(ADAPTER_FLAG)
         .filter(|given| has_words(given))

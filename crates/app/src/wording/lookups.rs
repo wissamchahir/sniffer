@@ -45,7 +45,7 @@ pub(crate) fn not_public(address: impl Display) -> String {
 
 pub(crate) fn address_block(first: IpAddr, last: IpAddr, name: Option<&str>) -> String {
     match name {
-        Some(name) => format!("{first} - {last} ({})", shown(name)),
+        Some(present_name) => format!("{first} - {last} ({})", shown(present_name)),
         None => format!("{first} - {last}"),
     }
 }
@@ -77,11 +77,11 @@ pub(crate) fn zone(zone: Zone) -> String {
 pub(crate) fn zone_text(peer_time: Option<&PeerTime>) -> String {
     peer_time.map_or_else(
         || UNKNOWN.to_owned(),
-        |peer_time| {
+        |present_peer_time| {
             format!(
                 "{}, {}",
-                zone(peer_time.zone.value),
-                source(peer_time.zone.source)
+                zone(present_peer_time.zone.value),
+                source(present_peer_time.zone.source)
             )
         },
     )
@@ -106,10 +106,12 @@ pub(crate) fn local_time(time: LocalTime) -> String {
 }
 
 pub(crate) fn local_time_text(peer_time: Option<&PeerTime>) -> String {
-    peer_time.and_then(|peer_time| peer_time.time).map_or_else(
-        || UNKNOWN.to_owned(),
-        |time| format!("{}, {LOCAL_TIME_SOURCE}", local_time(time)),
-    )
+    peer_time
+        .and_then(|present_peer_time| present_peer_time.time)
+        .map_or_else(
+            || UNKNOWN.to_owned(),
+            |time| format!("{}, {LOCAL_TIME_SOURCE}", local_time(time)),
+        )
 }
 
 pub(crate) fn local_time_detail(time: LocalTime) -> String {

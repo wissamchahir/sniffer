@@ -39,9 +39,9 @@ impl WinHttpHandle {
 
     fn set_option(&self, option: i32, bytes: Option<&[u8]>) -> Result<(), String> {
         let (buffer, length) = match bytes {
-            Some(bytes) => (
-                bytes.as_ptr().cast_mut().cast(),
-                u32::try_from(bytes.len()).map_err(|error| error.to_string())?,
+            Some(value_bytes) => (
+                value_bytes.as_ptr().cast_mut().cast(),
+                u32::try_from(value_bytes.len()).map_err(|error| error.to_string())?,
             ),
             None => (ptr::null_mut(), 0),
         };
@@ -169,14 +169,14 @@ struct ExchangeRequest(WinHttpHandle);
 
 impl ExchangeRequest {
     fn send(&self, headers: &[Header]) -> Result<(), String> {
-        let headers: Vec<u16> = headers
+        let encoded_headers: Vec<u16> = headers
             .iter()
             .map(Header::line)
             .collect::<String>()
             .encode_utf16()
             .collect();
-        let headers = (!headers.is_empty()).then_some(headers.as_slice());
-        unsafe { WinHttpSendRequest(self.0.0, headers, None, 0, 0, 0) }
+        let request_headers = (!encoded_headers.is_empty()).then_some(encoded_headers.as_slice());
+        unsafe { WinHttpSendRequest(self.0.0, request_headers, None, 0, 0, 0) }
             .ok()
             .map_err(|error| error.to_string())?;
         unsafe { WinHttpReceiveResponse(self.0.0, ptr::null()) }

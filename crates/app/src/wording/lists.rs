@@ -299,7 +299,7 @@ pub(crate) fn stray_confirmation(given: &str) -> String {
 }
 
 pub(crate) fn unconfirmed(named: &str, networks: &[CompanyNetwork], target: &Target) -> String {
-    let networks: Vec<String> = networks
+    let network_texts: Vec<String> = networks
         .iter()
         .map(|company_network| {
             format!(
@@ -311,7 +311,7 @@ pub(crate) fn unconfirmed(named: &str, networks: &[CompanyNetwork], target: &Tar
         .collect();
     format!(
         "{named} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {} to --confirm.",
-        networks.join(", "),
+        network_texts.join(", "),
         target.entry()
     )
 }
@@ -383,7 +383,7 @@ fn parse_error(error: &ParseError) -> String {
         ParseError::TooDeep { offset, deepest } => {
             format!("nested deeper than {deepest} levels at byte {offset}")
         }
-        ParseError::GeoIp(error) => geoip_error(error),
+        ParseError::GeoIp(geoip_failure) => geoip_error(geoip_failure),
         ParseError::NoMakerColumns => {
             "the registry has no Assignment and Organization Name columns".to_owned()
         }
@@ -474,12 +474,12 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
             format!("Sniffer couldn't start the download: {}", reason.text())
         }
         Failure::Saved { list, reason } => {
-            let reason = match reason {
-                SavedFailure::File(reason) => reason.text().to_owned(),
+            let reason_text = match reason {
+                SavedFailure::File(file_reason) => file_reason.text().to_owned(),
                 SavedFailure::Unparsed(error) => parse_error(error),
                 SavedFailure::Empty => "it holds no records".to_owned(),
             };
-            format!("Sniffer couldn't read the saved {list} list: {reason}")
+            format!("Sniffer couldn't read the saved {list} list: {reason_text}")
         }
         Failure::NotPublished(month) => format!("the file for {month} isn't published yet"),
         Failure::NoTrial(key) => format!(
@@ -511,7 +511,7 @@ pub(crate) fn lists_problem(problem: &ListsProblem) -> String {
             "Sniffer couldn't find its cache folder: {}",
             folder_error(error)
         ),
-        ListsProblem::Ledger(problem) => ledger_problem(problem),
+        ListsProblem::Ledger(ledger_failure) => ledger_problem(ledger_failure),
         ListsProblem::Unreadable(failure) => list_failure(failure),
         ListsProblem::Many(problems) => problems
             .iter()
@@ -523,7 +523,7 @@ pub(crate) fn lists_problem(problem: &ListsProblem) -> String {
 
 fn unread_ledger(reason: &UnreadLedger) -> String {
     match reason {
-        UnreadLedger::File(reason) => shown(reason.text()),
+        UnreadLedger::File(file_reason) => shown(file_reason.text()),
         UnreadLedger::UnknownVersion(version) => {
             format!("version {version} is one this Sniffer doesn't know")
         }

@@ -297,7 +297,7 @@ pub(crate) fn write_failure(path: &str, why: impl Display) -> String {
 
 pub(crate) fn label_saved(peer: IpAddr, text: Option<&str>) -> String {
     match text {
-        Some(text) => format!("Saved {peer}'s label, {}.", shown(text)),
+        Some(present_text) => format!("Saved {peer}'s label, {}.", shown(present_text)),
         None => format!("Cleared {peer}'s label."),
     }
 }
@@ -406,9 +406,8 @@ pub(crate) fn storage_problem(problem: &Problem) -> String {
 
 fn problem_failure(failure: &ProblemFailure) -> String {
     match failure {
-        ProblemFailure::Database(failure) | ProblemFailure::Refused(failure) => {
-            database_failure(failure)
-        }
+        ProblemFailure::Database(underlying_failure)
+        | ProblemFailure::Refused(underlying_failure) => database_failure(underlying_failure),
         ProblemFailure::Unreadable => "a storage file is unreadable".to_owned(),
         ProblemFailure::File(error) => shown(error.reason().text()),
         ProblemFailure::Foreign(name) => format!("{name} holds another program's data"),

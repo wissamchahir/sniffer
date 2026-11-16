@@ -14,8 +14,8 @@ pub(super) fn rules(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, wording::JSON_ONLY)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    options(&remaining_arguments, wording::JSON_ONLY)?;
     let kept = with_engine(host, |sniffer| Ok(sniffer.rules()?))?;
     print(
         output,
@@ -39,16 +39,16 @@ pub(super) fn unhide(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let [kind, given] = arguments.as_slice() else {
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let [kind, given] = remaining_arguments.as_slice() else {
         return Err(CommandFailure::Usage(wording::UNHIDE_ARGUMENTS.to_owned()));
     };
-    let kind = RuleKind::named(kind)
+    let rule_kind = RuleKind::named(kind)
         .ok_or_else(|| CommandFailure::Usage(wording::not_a_rule_kind(kind)))?;
-    let target = parsed_target(kind, given).ok_or_else(|| {
+    let target = parsed_target(rule_kind, given).ok_or_else(|| {
         CommandFailure::Usage(wording::not_an_unhide_rule(
-            kind.name(),
-            &wording::rule_expects(kind),
+            rule_kind.name(),
+            &wording::rule_expects(rule_kind),
             given,
         ))
     })?;

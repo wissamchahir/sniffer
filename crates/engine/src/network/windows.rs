@@ -25,9 +25,9 @@ impl WindowsConnection {
         let heard = Arc::clone(&shared);
         let watch = ConnectivityWatch::start(move |reach| {
             let sinks = {
-                let mut heard = heard.lock().recovered();
-                heard.reach = Some(reach);
-                heard.sinks.clone()
+                let mut locked_heard = heard.lock().recovered();
+                locked_heard.reach = Some(reach);
+                locked_heard.sinks.clone()
             };
             for sink in sinks {
                 sink.has_delivered(reach);
@@ -51,8 +51,8 @@ impl Network for WindowsConnection {
         let reach = heard.reach;
         heard.sinks.push(changes.clone());
         drop(heard);
-        if let Some(reach) = reach {
-            changes.has_delivered(reach);
+        if let Some(current_reach) = reach {
+            changes.has_delivered(current_reach);
         }
         Some(Box::new(Arc::clone(&self.reach)))
     }

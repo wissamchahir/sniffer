@@ -194,11 +194,11 @@ fn answers_the_ip_types_with_what_each_lookup_found() {
     let mut offline = Lookups::default();
     offline.admit(public(FAILED), KeptAnswers::default());
     offline.set_link(Link::Down);
-    let offline = offline.answered([FAILED]);
+    let answered_offline = offline.answered([FAILED]);
     assert_eq!(
         (
-            offline.hostname(IpAddr::V4(FAILED)),
-            offline.registered(IpAddr::V4(FAILED)),
+            answered_offline.hostname(IpAddr::V4(FAILED)),
+            answered_offline.registered(IpAddr::V4(FAILED)),
         ),
         (Answer::Offline, Answer::Offline)
     );

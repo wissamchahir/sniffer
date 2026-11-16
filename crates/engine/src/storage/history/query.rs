@@ -140,13 +140,13 @@ pub(crate) fn sessions_before(
     current: Option<SniffNumber>,
 ) -> Result<u64, DatabaseError> {
     let text = peer.to_string();
-    let current = current.map_or(Value::Null, |number| Value::Integer(number.value()));
+    let current_value = current.map_or(Value::Null, |number| Value::Integer(number.value()));
     let mut count = 0;
     history
         .prepare(
             "SELECT count(DISTINCT sniff) FROM joins WHERE address = ?1 AND (?2 IS NULL OR sniff != ?2)",
         )?
-        .rows(&[Value::Text(&text), current], |row| {
+        .rows(&[Value::Text(&text), current_value], |row| {
             count = counted(row.required_integer(0)?)?;
             Ok(())
         })?;
@@ -211,18 +211,18 @@ pub(crate) fn peer(
     history
         .prepare(&SELECT)?
         .rows(&[Value::Text(&text)], |row| {
-            let row = Selected::of(row);
+            let selected_row = Selected::of(row);
             joins.push(StoredJoin {
-                sniff: SniffNumber::of(row.required_integer(SNIFF)?),
-                first: time(row.required_integer(FIRST)?)?,
-                last: time(row.required_integer(LAST)?)?,
-                sent: traffic(&row, &SENT)?,
-                received: traffic(&row, &RECEIVED)?,
-                sent_peaks: peaks(&row, &SENT_PEAKS)?,
-                received_peaks: peaks(&row, &RECEIVED_PEAKS)?,
-                gaps: stored_gaps(&row, &GAPS)?,
-                remote_ports: ports(&row, &REMOTE_PORTS)?,
-                local_ports: ports(&row, &LOCAL_PORTS)?,
+                sniff: SniffNumber::of(selected_row.required_integer(SNIFF)?),
+                first: time(selected_row.required_integer(FIRST)?)?,
+                last: time(selected_row.required_integer(LAST)?)?,
+                sent: traffic(&selected_row, &SENT)?,
+                received: traffic(&selected_row, &RECEIVED)?,
+                sent_peaks: peaks(&selected_row, &SENT_PEAKS)?,
+                received_peaks: peaks(&selected_row, &RECEIVED_PEAKS)?,
+                gaps: stored_gaps(&selected_row, &GAPS)?,
+                remote_ports: ports(&selected_row, &REMOTE_PORTS)?,
+                local_ports: ports(&selected_row, &LOCAL_PORTS)?,
             });
             Ok(())
         })?;
@@ -286,15 +286,18 @@ fn stored_sizes(
     }
     match (smallest, largest) {
         (None, None) => Ok(None),
-        (Some(smallest), Some(largest)) => {
-            let smallest = packet_size(smallest)?;
-            let largest = packet_size(largest)?;
-            if smallest > largest {
+        (Some(present_smallest), Some(present_largest)) => {
+            let smallest_size = packet_size(present_smallest)?;
+            let largest_size = packet_size(present_largest)?;
+            if smallest_size > largest_size {
                 return Err(DatabaseError::refused(
                     DatabaseRefusal::SmallestAboveLargest,
                 ));
             }
-            Ok(Some(Sizes { smallest, largest }))
+            Ok(Some(Sizes {
+                smallest: smallest_size,
+                largest: largest_size,
+            }))
         }
         _ => Err(DatabaseError::refused(DatabaseRefusal::OneSizeEnd)),
     }
@@ -311,8 +314,14 @@ fn ports(
     let changes = row.integer(columns.changes)?;
     match (first, last, between, more, changes) {
         (None, None, None, None, None) => Ok(None),
-        (Some(first), Some(last), Some(between), Some(more), Some(changes)) => {
-            let ports = between
+        (
+            Some(present_first),
+            Some(present_last),
+            Some(present_between),
+            Some(present_more),
+            Some(present_changes),
+        ) => {
+            let ports = present_between
                 .split_whitespace()
                 .map(|port| {
                     port.parse::<u16>()
@@ -321,11 +330,11 @@ fn ports(
                 })
                 .collect::<Result<Vec<u16>, DatabaseError>>()?;
             let trail = PortTrail::restored(
-                port(first)?,
-                port(last)?,
+                port(present_first)?,
+                port(present_last)?,
                 &ports,
-                bounded_count(more)? > 0,
-                bounded_count(changes)?,
+                bounded_count(present_more)? > 0,
+                bounded_count(present_changes)?,
             )
             .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::PortsOffTrail))?;
             Ok(Some(trail))
@@ -363,39 +372,45 @@ fn stored_gaps(
     ) {
         (None, None, None, None, None, None) => Ok(None),
         (
-            Some(count),
-            Some(smallest),
-            Some(lower_quartile),
-            Some(median),
-            Some(upper_quartile),
-            Some(largest),
+            Some(present_count),
+            Some(present_smallest),
+            Some(present_lower_quartile),
+            Some(present_median),
+            Some(present_upper_quartile),
+            Some(present_largest),
         ) => {
-            let count = usize::try_from(counted(count)?)
+            let counted_total = usize::try_from(counted(present_count)?)
                 .ok()
                 .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::TooManyGaps))?;
-            if count == 0 || count > CAPACITY {
+            if counted_total == 0 || counted_total > CAPACITY {
                 return Err(DatabaseError::refused(DatabaseRefusal::GapCountOutsideRing));
             }
-            let [minimum, lower_quartile, median, upper_quartile, maximum] = [
-                gap_microseconds(smallest)?,
-                gap_microseconds(lower_quartile)?,
-                gap_microseconds(median)?,
-                gap_microseconds(upper_quartile)?,
-                gap_microseconds(largest)?,
+            let [
+                minimum,
+                lower_quartile_gap,
+                median_gap,
+                upper_quartile_gap,
+                maximum,
+            ] = [
+                gap_microseconds(present_smallest)?,
+                gap_microseconds(present_lower_quartile)?,
+                gap_microseconds(present_median)?,
+                gap_microseconds(present_upper_quartile)?,
+                gap_microseconds(present_largest)?,
             ];
-            if !(minimum <= lower_quartile
-                && lower_quartile <= median
-                && median <= upper_quartile
-                && upper_quartile <= maximum)
+            if !(minimum <= lower_quartile_gap
+                && lower_quartile_gap <= median_gap
+                && median_gap <= upper_quartile_gap
+                && upper_quartile_gap <= maximum)
             {
                 return Err(DatabaseError::refused(DatabaseRefusal::GapsOutOfOrder));
             }
             Ok(Some(Spread {
-                count,
+                count: counted_total,
                 minimum,
-                lower_quartile,
-                median,
-                upper_quartile,
+                lower_quartile: lower_quartile_gap,
+                median: median_gap,
+                upper_quartile: upper_quartile_gap,
                 maximum,
             }))
         }

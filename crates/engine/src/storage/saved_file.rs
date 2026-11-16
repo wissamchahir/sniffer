@@ -87,9 +87,9 @@ fn write_through(path: &Path, policy: Policy, disk: &impl Steps, bytes: &[u8]) -
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?;
-    let path = &path::absolute(path)?;
+    let absolute_path = &path::absolute(path)?;
     let part = Part {
-        path: folder_of(path).join(format!(
+        path: folder_of(absolute_path).join(format!(
             "{}.part.{}-{}",
             name.to_string_lossy(),
             process::id(),
@@ -107,7 +107,7 @@ fn write_through(path: &Path, policy: Policy, disk: &impl Steps, bytes: &[u8]) -
     disk.write(&mut file, bytes)?;
     file.flush()?;
     file.sync_all()?;
-    let published = disk.publish(&part.path, path, policy);
+    let published = disk.publish(&part.path, absolute_path, policy);
     drop(file);
     published
 }

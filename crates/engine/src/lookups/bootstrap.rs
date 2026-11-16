@@ -21,7 +21,7 @@ impl Bootstrap {
             let [blocks, bases] = service.items() else {
                 continue;
             };
-            let Some(blocks) = blocks.known_items(|text| Subnet::try_from(text).ok()) else {
+            let Some(known_blocks) = blocks.known_items(|text| Subnet::try_from(text).ok()) else {
                 continue;
             };
             let texts: Vec<&str> = bases.items().iter().filter_map(Json::text).collect();
@@ -29,9 +29,9 @@ impl Bootstrap {
                 .iter()
                 .filter_map(|text| registry::base(text).ok())
                 .find(|base| registry::rdap(base, IpAddr::V4(Ipv4Addr::UNSPECIFIED)).is_some());
-            let Some(base) = base else {
+            let Some(known_base) = base else {
                 if let Some(refusal) = texts.iter().find_map(|text| registry::base(text).err()) {
-                    for block in blocks {
+                    for block in known_blocks {
                         if !refusals.iter().any(|(known, _)| *known == block) {
                             refusals.push((block, refusal));
                         }
@@ -39,9 +39,9 @@ impl Bootstrap {
                 }
                 continue;
             };
-            for block in blocks {
+            for block in known_blocks {
                 if !prefixes.iter().any(|(known, _)| *known == block) {
-                    prefixes.push((block, base.clone()));
+                    prefixes.push((block, known_base.clone()));
                 }
             }
         }
@@ -94,7 +94,7 @@ pub(crate) mod tests {
     use crate::json::{Json, parse};
 
     pub(crate) fn file(services: &[(&[&str], &[&str])]) -> Json {
-        let services = services
+        let service_list = services
             .iter()
             .map(|(blocks, bases)| {
                 Json::List(vec![
@@ -105,7 +105,7 @@ pub(crate) mod tests {
             .collect();
         object(vec![
             ("version", text("1.0")),
-            ("services", Json::List(services)),
+            ("services", Json::List(service_list)),
         ])
     }
 
@@ -256,8 +256,8 @@ pub(crate) mod tests {
             (&["193.0.0.0/8"], &["https://rdap.db.ripe.net/"]),
         ]));
         let refusal = |address: IpAddr| {
-            let bootstrap = bootstrap.as_ref()?;
-            bootstrap.refusal(address)
+            let present_bootstrap = bootstrap.as_ref()?;
+            present_bootstrap.refusal(address)
         };
         assert_eq!(
             refusal(ipv4([8, 8, 8, 8])),
@@ -341,8 +341,8 @@ pub(crate) mod tests {
                 .to_string();
             let mut bases = vec!["https://rdap.arin.net/registry/".to_owned()];
             bases.extend(extra_bases);
-            let bases: Vec<&str> = bases.iter().map(String::as_str).collect();
-            let bootstrap = Bootstrap::read(&file(&[(&[first.as_str()], &bases)]));
+            let base_texts: Vec<&str> = bases.iter().map(String::as_str).collect();
+            let bootstrap = Bootstrap::read(&file(&[(&[first.as_str()], &base_texts)]));
             prop_assert_eq!(
                 base(bootstrap.as_ref(), IpAddr::V4(Ipv4Addr::from_bits(bits))),
                 Some("https://rdap.arin.net/registry/")

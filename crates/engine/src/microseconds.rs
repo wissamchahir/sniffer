@@ -53,14 +53,14 @@ pub(crate) fn millionths(text: &str) -> Option<u64> {
     if digits > DECIMALS || (text.contains('.') && digits == 0) {
         return None;
     }
-    let fraction = if fraction.is_empty() {
+    let fraction_number = if fraction.is_empty() {
         0
     } else {
         whole(fraction)?
     };
     whole(whole_part)?
         .checked_mul(MILLIONTHS_PER_WHOLE)?
-        .checked_add(fraction.checked_mul(10_u64.pow(DECIMALS - digits))?)
+        .checked_add(fraction_number.checked_mul(10_u64.pow(DECIMALS - digits))?)
 }
 
 #[cfg(test)]

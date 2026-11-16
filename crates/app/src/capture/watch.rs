@@ -14,8 +14,8 @@ pub(super) fn watch(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, wording::WATCH_COMMAND.options)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, wording::WATCH_COMMAND.options)?;
     let duration = seconds(&options)?;
     let process = process_choice(&options)?;
     let choice = adapter_choice(&options);

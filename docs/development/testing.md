@@ -158,6 +158,7 @@ Every lint below is on as a warning in `Cargo.toml`, and each group says what it
 - Numbers and conversions: `decimal_literal_representation`, `modulo_arithmetic`, `as_conversions`
 - Ignored errors: `unused_result_ok`, `map_err_ignore`
 - Other: `needless_pass_by_ref_mut`, `large_include_file`, `cognitive_complexity`, `iter_over_hash_type`, `collection_is_never_read`, `wildcard_enum_match_arm`, `non_ascii_literal`
+- Shadowing: `shadow_reuse`
 
 The `multiple_crate_versions` lint lists `syn` as an allowed duplicate in `clippy.toml`, since `strum_macros` asks for `syn` 2 while `serde_derive` and `thiserror-impl` ask for `syn` 3, and Sniffer owns neither crate.
 

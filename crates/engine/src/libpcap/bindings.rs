@@ -208,11 +208,11 @@ unsafe fn devices_from(mut current: *mut PcapInterface) -> Result<Vec<Device>, E
 }
 
 fn ipv4(address: *mut Sockaddr) -> Option<Ipv4Addr> {
-    let address = unsafe { address.as_ref() }?;
-    if address.family != ADDRESS_FAMILY_INTERNET {
+    let address_reference = unsafe { address.as_ref() }?;
+    if address_reference.family != ADDRESS_FAMILY_INTERNET {
         return None;
     }
-    let address_in = unsafe { &*ptr::from_ref(address).cast::<SockaddrIn>() };
+    let address_in = unsafe { &*ptr::from_ref(address_reference).cast::<SockaddrIn>() };
     Some(Ipv4Addr::from(address_in.address))
 }
 
@@ -374,11 +374,11 @@ fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline
 
 #[cfg(all(not(windows), test))]
 fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
-    let path = CString::new(path.to_string_lossy().as_bytes())
+    let path_c_string = CString::new(path.to_string_lossy().as_bytes())
         .ok()
         .ok_or(Error::InvalidInputString)?;
     let mut error = [0; ERROR_BUFFER_BYTES];
-    let handle = unsafe { (functions.open_offline)(path.as_ptr(), error.as_mut_ptr()) };
+    let handle = unsafe { (functions.open_offline)(path_c_string.as_ptr(), error.as_mut_ptr()) };
     if handle.is_null() {
         return Err(Error::PcapError(text(error.as_mut_ptr())));
     }
@@ -391,7 +391,7 @@ fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline
 
 impl<T: Activated> Capture<T> {
     pub(crate) fn filter(&mut self, expression: &str) -> Result<(), Error> {
-        let expression = CString::new(expression)
+        let expression_c_string = CString::new(expression)
             .ok()
             .ok_or(Error::InvalidInputString)?;
         let mut program = BpfProgram {
@@ -402,7 +402,7 @@ impl<T: Activated> Capture<T> {
             (self.functions.compile)(
                 self.handle,
                 &raw mut program,
-                expression.as_ptr(),
+                expression_c_string.as_ptr(),
                 OPTIMIZE_FILTER,
                 0,
             )
@@ -451,15 +451,20 @@ unsafe fn packet_from<'frame>(
     header: *mut PacketHeader,
     data: *const u8,
 ) -> Result<Packet<'frame>, Error> {
-    let header = unsafe { header.as_ref() }.ok_or(Error::NoHeader)?;
-    if header.caplen == 0 {
-        return Ok(Packet { header, data: &[] });
+    let header_reference = unsafe { header.as_ref() }.ok_or(Error::NoHeader)?;
+    if header_reference.caplen == 0 {
+        return Ok(Packet {
+            header: header_reference,
+            data: &[],
+        });
     }
-    let data = NonNull::new(data.cast_mut()).ok_or(Error::NoData)?;
-    let length = usize::try_from(header.caplen).ok().ok_or(Error::NoData)?;
+    let data_pointer = NonNull::new(data.cast_mut()).ok_or(Error::NoData)?;
+    let length = usize::try_from(header_reference.caplen)
+        .ok()
+        .ok_or(Error::NoData)?;
     Ok(Packet {
-        header,
-        data: unsafe { slice::from_raw_parts(data.as_ptr(), length) },
+        header: header_reference,
+        data: unsafe { slice::from_raw_parts(data_pointer.as_ptr(), length) },
     })
 }
 

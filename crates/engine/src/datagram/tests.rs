@@ -226,11 +226,11 @@ proptest! {
     ) {
         let mut frame = frame_of(&datagram_specification);
         for (place, byte) in changes {
-            let place = place.index(frame.len());
-            frame[place] = byte;
+            let frame_index = place.index(frame.len());
+            frame[frame_index] = byte;
         }
-        if let Some(kept) = kept {
-            frame.truncate(kept.index(frame.len() + 1));
+        if let Some(present_kept) = kept {
+            frame.truncate(present_kept.index(frame.len() + 1));
         }
         let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
         let network = Subnet::new(Ipv4Addr::from(first), prefix_length).expect("a block");
@@ -286,11 +286,11 @@ proptest! {
     ) {
         let mut frame = hostile_frame_seeds().swap_remove(seed);
         for (place, byte) in changes {
-            let place = place.index(frame.len());
-            frame[place] = byte;
+            let place_index = place.index(frame.len());
+            frame[place_index] = byte;
         }
-        if let Some(kept) = kept {
-            frame.truncate(kept.index(frame.len() + 1));
+        if let Some(kept_index) = kept {
+            frame.truncate(kept_index.index(frame.len() + 1));
         }
         let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
         let special = Registry::built_in();

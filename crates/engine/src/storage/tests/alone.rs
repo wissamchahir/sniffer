@@ -18,9 +18,11 @@ use crate::test_support::FRIEND;
 #[expect(clippy::print_stdout, reason = "the test reports by printing")]
 fn writes_and_waits_to_be_killed() {
     let folder = env::var_os(KILLED_FOLDER).expect("the folder of the parent test");
-    let folder = PathBuf::from(folder);
-    let notebook = File::Notebook.open(&folder).expect("the notebook opens");
-    let history = File::History.open(&folder).expect("history opens");
+    let folder_path = PathBuf::from(folder);
+    let notebook = File::Notebook
+        .open(&folder_path)
+        .expect("the notebook opens");
+    let history = File::History.open(&folder_path).expect("history opens");
     for edit in [
         Edit::Label {
             peer: IpAddr::from(FRIEND),

@@ -28,9 +28,9 @@ fn version_value(data: &[u8], label: &str) -> String {
         found.as_bool(),
         "{label} is missing from the version resource"
     );
-    let length = usize::try_from(length).unwrap_or_default();
-    assert!(length > 0, "{label} is empty");
-    let words = unsafe { slice::from_raw_parts(value.cast::<u16>(), length) };
+    let word_count = usize::try_from(length).unwrap_or_default();
+    assert!(word_count > 0, "{label} is empty");
+    let words = unsafe { slice::from_raw_parts(value.cast::<u16>(), word_count) };
     String::from_utf16_lossy(words)
         .trim_end_matches('\0')
         .to_owned()

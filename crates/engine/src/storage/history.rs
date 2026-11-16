@@ -289,11 +289,11 @@ impl HistoryRecorder {
         let Some(run) = self.open_mut() else {
             return;
         };
-        let (joins, is_join_start) = match run.joins.entry(remote) {
+        let (joins, is_join_start_in_run) = match run.joins.entry(remote) {
             Entry::Occupied(occupied) => (occupied.into_mut(), is_join_start),
             Entry::Vacant(vacant) => (vacant.insert(Joins::starting(&datagram)), false),
         };
-        if is_join_start {
+        if is_join_start_in_run {
             let started = OpenJoin::rejoining(&datagram);
             joins.earlier.push(mem::replace(&mut joins.latest, started));
         }
@@ -322,7 +322,9 @@ impl HistoryRecorder {
             let run = match &mut pending {
                 Pending::Open(run) | Pending::Closed(run) => run,
             };
-            match history.transaction(|history| write_run(history, run, now.wall)) {
+            match history
+                .transaction(|transaction_history| write_run(transaction_history, run, now.wall))
+            {
                 Ok(written) => {
                     run.number = Some(written.number);
                     for saved in &written.joins {

@@ -49,10 +49,15 @@ fn resolve(question: &Question, sink: Sink<DnsReply>) {
             | DNS_QUERY_TREAT_AS_FQDN)
             .cast_unsigned(),
     );
-    let question = question.clone();
-    query(&question.name(), question_type, options, move |outcome| {
-        sink.has_delivered(answer(&outcome, &question));
-    });
+    let owned_question = question.clone();
+    query(
+        &owned_question.name(),
+        question_type,
+        options,
+        move |outcome| {
+            sink.has_delivered(answer(&outcome, &owned_question));
+        },
+    );
 }
 
 fn answer(outcome: &DnsOutcome<'_>, question: &Question) -> DnsReply {
@@ -150,10 +155,10 @@ mod tests {
     use crate::test_support::PATIENCE;
 
     fn flags(section: i32, charset: i32) -> DNS_RECORDA_0 {
-        let section = u32::try_from(section).expect("a small section");
-        let charset = u32::try_from(charset).expect("a small charset");
+        let section_bits = u32::try_from(section).expect("a small section");
+        let charset_bits = u32::try_from(charset).expect("a small charset");
         DNS_RECORDA_0 {
-            DW: (charset << super::DNS_CHARACTER_SET_SHIFT) | section,
+            DW: (charset_bits << super::DNS_CHARACTER_SET_SHIFT) | section_bits,
         }
     }
 

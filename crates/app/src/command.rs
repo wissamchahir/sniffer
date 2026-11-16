@@ -350,10 +350,10 @@ pub(crate) fn main(
     errors: &mut dyn Write,
     host: &Host<'_>,
 ) -> u8 {
-    let arguments: Vec<OsString> = arguments.into_iter().collect();
-    let format = failure_format(&arguments);
+    let collected_arguments: Vec<OsString> = arguments.into_iter().collect();
+    let format = failure_format(&collected_arguments);
     let mut texts = Vec::new();
-    for (position, argument) in arguments.into_iter().enumerate() {
+    for (position, argument) in collected_arguments.into_iter().enumerate() {
         match argument.into_string() {
             Ok(text) => texts.push(text),
             Err(_) => {
@@ -615,8 +615,8 @@ fn help(
     output: &mut dyn Write,
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    if let Some((name, rest)) = positional(&arguments) {
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    if let Some((name, rest)) = positional(&remaining_arguments) {
         options(rest, wording::JSON_ONLY)?;
         let command = find(name)?;
         print(
@@ -636,7 +636,7 @@ fn help(
             || command_json(command),
         )
     } else {
-        options(&arguments, wording::JSON_ONLY)?;
+        options(&remaining_arguments, wording::JSON_ONLY)?;
         print(
             output,
             format,
@@ -684,8 +684,8 @@ fn about(
     output: &mut dyn Write,
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, wording::JSON_ONLY)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    options(&remaining_arguments, wording::JSON_ONLY)?;
     let version = env!("CARGO_PKG_VERSION");
     print(
         output,

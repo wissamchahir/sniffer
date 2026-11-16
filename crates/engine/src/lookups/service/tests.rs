@@ -98,11 +98,11 @@ impl Fake {
         wait: Option<&str>,
     ) {
         let page = Page::answering(status, body);
-        let page = match wait {
-            Some(wait) => page.with_retry_after(wait),
+        let waited_page = match wait {
+            Some(retry_after_text) => page.with_retry_after(retry_after_text),
             None => page,
         };
-        self.network.pages().serve(address, page);
+        self.network.pages().serve(address, waited_page);
     }
 
     pub(crate) fn serve_redirecting(&self, address: &str, to: &str) {
@@ -194,7 +194,7 @@ pub(crate) fn run_enabled(
         .enabled(is_enabled)
     })
     .expect("the lookups service starts");
-    let peers = peers
+    let built_peers = peers
         .lock()
         .recovered()
         .take()
@@ -202,7 +202,7 @@ pub(crate) fn run_enabled(
     LookupRun {
         changes,
         handle,
-        peers,
+        peers: built_peers,
     }
 }
 
@@ -300,17 +300,21 @@ fn waits_rather_than_saying_offline_before_windows_reports_the_network() {
 #[test]
 fn counts_no_failure_when_the_network_went_away_mid_lookup() {
     let fake = Fake::default();
-    let fake = Fake {
+    let configured_fake = Fake {
         lookups: ScriptedSystem::default().going_offline_on("8.8.8.8.in-addr.arpa", &fake.network),
         ..fake
     };
-    let running = run(&fake);
-    fake.set_reach(Reach::Internet);
+    let running = run(&configured_fake);
+    configured_fake.set_reach(Reach::Internet);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(running.has_settled(GOOGLE, |answers| answers.hostname == Lookup::Offline));
-    assert_eq!(fake.lookups.asked(), ["8.8.8.8.in-addr.arpa"]);
-    fake.set_reach(Reach::Internet);
-    assert!(until(&running.changes, || fake.lookups.asked().len() == 2));
+    assert_eq!(configured_fake.lookups.asked(), ["8.8.8.8.in-addr.arpa"]);
+    configured_fake.set_reach(Reach::Internet);
+    assert!(until(&running.changes, || configured_fake
+        .lookups
+        .asked()
+        .len()
+        == 2));
 }
 
 #[test]
@@ -331,11 +335,11 @@ fn a_reach_that_changes_nothing_does_not_wake_the_screen() {
 #[test]
 fn shows_a_failure_and_looks_up_without_a_connectivity_watch() {
     let fake = Fake::default();
-    let fake = Fake {
+    let watchless_fake = Fake {
         network: fake.network.clone().without_watch(),
         ..fake
     };
-    let running = run(&fake);
+    let running = run(&watchless_fake);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(running.has_settled(GOOGLE, |answers| answers.hostname
         == Lookup::Pending(Pending::Retrying {
@@ -353,12 +357,12 @@ fn shows_a_failure_and_looks_up_without_a_connectivity_watch() {
 #[test]
 fn says_why_when_windows_http_stack_cannot_open() {
     let fake = Fake::default();
-    let fake = Fake {
+    let refusing_fake = Fake {
         network: fake.network.clone().refusing_exchange("WinHTTP is missing"),
         ..fake
     };
-    let running = run(&fake);
-    fake.set_reach(Reach::Internet);
+    let running = run(&refusing_fake);
+    refusing_fake.set_reach(Reach::Internet);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(running.has_settled(GOOGLE, |answers| answers.registration
         == Lookup::Failed(LookupFailure::Fetch(FetchError::Stack(Message::new(

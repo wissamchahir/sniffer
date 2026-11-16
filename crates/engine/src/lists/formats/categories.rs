@@ -75,8 +75,8 @@ pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
 }
 
 fn complete(entry: Option<Entry>) -> Option<(AsNumber, Category)> {
-    let entry = entry?;
-    entry.network.zip(entry.category)
+    let present_entry = entry?;
+    present_entry.network.zip(present_entry.category)
 }
 
 pub(crate) fn kept_categories(categories: &Categories) -> Vec<u8> {

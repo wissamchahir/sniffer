@@ -158,10 +158,10 @@ fn table(luid: InterfaceLuid) -> Result<Vec<NeighbourRow>, Message> {
     let first = unsafe { head.as_ref().Table.as_ptr() };
     let mut rows = Vec::new();
     for index in 0..count {
-        let Ok(index) = usize::try_from(index) else {
+        let Ok(usize_index) = usize::try_from(index) else {
             continue;
         };
-        let row_pointer = unsafe { first.add(index) };
+        let row_pointer = unsafe { first.add(usize_index) };
         let row: &MIB_IPNET_ROW2 = unsafe { &*row_pointer };
         if InterfaceLuid(unsafe { row.InterfaceLuid.Value }) != luid {
             continue;
@@ -268,7 +268,7 @@ fn named_client(client: &NetworkOperatorTetheringClient) -> Option<NeighbourRow>
         for name in names {
             for text in [name.DisplayName().ok(), name.CanonicalName().ok()] {
                 let Some(found) =
-                    text.and_then(|text| text.to_string_lossy().parse::<IpAddr>().ok())
+                    text.and_then(|name_text| name_text.to_string_lossy().parse::<IpAddr>().ok())
                 else {
                     continue;
                 };

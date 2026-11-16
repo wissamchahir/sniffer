@@ -264,20 +264,20 @@ fn follows_the_capture_feed_and_wakes_for_each_timer() {
         [State::Active, State::Quiet, State::Left]
     );
     assert_eq!(
-        session.read(|session| state_of(session, OTHER)),
+        session.read(|read_session| state_of(read_session, OTHER)),
         Some(State::Left)
     );
     computer.unplug();
     assert!(has_seen(&sniffer, |current| current.phase() == Phase::Paused));
     assert_eq!(
-        session.read(|session| state_of(session, OTHER)),
+        session.read(|read_session| state_of(read_session, OTHER)),
         Some(State::Left)
     );
     computer.plug();
     assert!(has_seen(&sniffer, |current| current.phase() == Phase::Live
         && state_of(current, PLAYER) == Some(State::Active)));
     assert_eq!(
-        session.read(|session| state_of(session, OTHER)),
+        session.read(|read_session| state_of(read_session, OTHER)),
         Some(State::Left)
     );
     assert!(sniffer.stop_capture());
@@ -569,11 +569,11 @@ fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
         )));
     let found = Mutex::new(None);
     assert!(until(&sniffer, || {
-        let mut found = found.lock().recovered();
-        *found = sniffer.history(PLAYER.into()).expect("history answers");
-        found
-            .as_ref()
-            .is_some_and(|found| found.summary.join_count == 1 && found.joins.len() == 1)
+        let mut locked_found = found.lock().recovered();
+        *locked_found = sniffer.history(PLAYER.into()).expect("history answers");
+        locked_found.as_ref().is_some_and(|present_found| {
+            present_found.summary.join_count == 1 && present_found.joins.len() == 1
+        })
     }));
     assert_eq!(sniffer.stop(), Ok(()));
 }
@@ -604,21 +604,21 @@ fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
         .is_some_and(|peer| peer.times.rejoins == 1)));
     let found = Mutex::new(None);
     assert!(until(&sniffer, || {
-        let mut found = found.lock().recovered();
-        *found = sniffer.history(PLAYER.into()).expect("history answers");
-        found
+        let mut locked_found = found.lock().recovered();
+        *locked_found = sniffer.history(PLAYER.into()).expect("history answers");
+        locked_found
             .as_ref()
-            .is_some_and(|found| found.summary.join_count == 2)
+            .is_some_and(|present_found| present_found.summary.join_count == 2)
     }));
-    let found = found
+    let final_found = found
         .into_inner()
         .recovered()
         .expect("the peer is in history");
     assert_eq!(
         (
-            found.summary.sniffs,
-            found.summary.join_count,
-            found.summary.rejoins()
+            final_found.summary.sniffs,
+            final_found.summary.join_count,
+            final_found.summary.rejoins()
         ),
         (1, 2, 1)
     );
@@ -696,29 +696,29 @@ fn a_rejoin_reaches_history_before_the_packets_after_it() {
         .is_some_and(|peer| peer.times.rejoins == 1)));
     let found = Mutex::new(None);
     assert!(until(&sniffer, || {
-        let mut found = found.lock().recovered();
-        *found = sniffer.history(PLAYER.into()).expect("history answers");
-        found.as_ref().is_some_and(|found| {
-            found.summary.join_count == 2
-                && found
+        let mut locked_found = found.lock().recovered();
+        *locked_found = sniffer.history(PLAYER.into()).expect("history answers");
+        locked_found.as_ref().is_some_and(|present_found| {
+            present_found.summary.join_count == 2
+                && present_found
                     .joins
                     .last()
                     .is_some_and(|join| join.received.packets == 2)
         })
     }));
-    let found = found
+    let final_found = found
         .into_inner()
         .recovered()
         .expect("the peer is in history");
     assert_eq!(
         (
-            found.summary.sniffs,
-            found.summary.join_count,
-            found.summary.rejoins()
+            final_found.summary.sniffs,
+            final_found.summary.join_count,
+            final_found.summary.rejoins()
         ),
         (1, 2, 1)
     );
-    let joins: Vec<(SystemTime, SystemTime, u64, u64)> = found
+    let joins: Vec<(SystemTime, SystemTime, u64, u64)> = final_found
         .joins
         .iter()
         .map(|join| {
@@ -782,7 +782,7 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
         )
     })
     .expect("the service starts");
-    let sink = sink.recv().expect("a sink");
+    let received_sink = sink.recv().expect("a sink");
     let last = Ipv4Addr::from(FIRST_HOST.wrapping_add((burst - 1) % PEERS));
     let expected = burst.div_ceil(PEERS);
     for count in 0..burst {
@@ -798,7 +798,7 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
                 + Duration::from_millis(u64::from(count / 1_000)),
             ..Datagram::sample(Ipv4Addr::from(FIRST_HOST.wrapping_add(count % PEERS)).into())
         };
-        assert!(sink.has_delivered(datagram));
+        assert!(received_sink.has_delivered(datagram));
     }
     assert!(
         until(&changes, || handle.backlog() == 0

@@ -408,10 +408,10 @@ impl Sniffer {
                 .map(|run| run.adapter.clone())
                 .filter(|adapter| adapter.origin != Origin::ThisComputer)
         });
-        let Some(adapter) = adapter else {
+        let Some(present_adapter) = adapter else {
             return Vec::new();
         };
-        let neighbourhood = self.neighbours(&adapter);
+        let neighbourhood = self.neighbours(&present_adapter);
         tracker
             .new_devices(&neighbourhood)
             .into_iter()
@@ -482,7 +482,8 @@ impl Sniffer {
         devices: &Devices,
     ) -> Sightings {
         let (answered, hostnames, registrations) = self.answered(addresses);
-        let (mut observed_peers, mut located, devices) = self.listed(addresses, &answered, devices);
+        let (mut observed_peers, mut located, listed_devices) =
+            self.listed(addresses, &answered, devices);
         for peer in &mut observed_peers {
             peer.country = located.country_code(peer.address);
             peer.ports = peers
@@ -525,27 +526,31 @@ impl Sniffer {
                         received_gaps: peer.flow.received_gaps.spread(),
                         last_packet: peer.last_packet,
                     }),
-                    country_source: country.as_ref().map(|country| country.source),
-                    country: country.map(|country| country.value),
-                    place_source: place.as_ref().map(|place| place.source),
-                    place: place.map(|place| place.value),
-                    network_source: network.as_ref().map(|network| network.source),
-                    network: network.map(|network| network.value),
+                    country_source: country
+                        .as_ref()
+                        .map(|present_country| present_country.source),
+                    country: country.map(|present_country| present_country.value),
+                    place_source: place.as_ref().map(|present_place| present_place.source),
+                    place: place.map(|present_place| present_place.value),
+                    network_source: network
+                        .as_ref()
+                        .map(|present_network| present_network.source),
+                    network: network.map(|present_network| present_network.value),
                     classification: observed.classification,
                     classification_source,
                     is_tunnel,
                     owner: self.owner_of(address),
                     organization,
                     organization_source,
-                    hostname: hostname.map(|hostname| hostname.value.clone()),
-                    hostname_source: hostname.map(|hostname| hostname.source),
+                    hostname: hostname.map(|present_hostname| present_hostname.value.clone()),
+                    hostname_source: hostname.map(|present_hostname| present_hostname.source),
                     label: labels.get(&address).cloned(),
                     note: notes.get(&address).cloned(),
                     seen_before: None,
                     hidden_by: hidden_by.cloned(),
                     session: session
                         .as_ref()
-                        .and_then(|session| session.get(&address))
+                        .and_then(|present_session| present_session.get(&address))
                         .copied(),
                     process: peers.process(address).cloned(),
                     rate_factors: None,
@@ -555,7 +560,7 @@ impl Sniffer {
         give_rate_factors(&mut rows, self.now().wall);
         Sightings {
             rows,
-            devices,
+            devices: listed_devices,
             is_measured: session.is_some(),
             problems,
         }
@@ -677,7 +682,7 @@ impl Sniffer {
             },
             &wiring,
         );
-        let lookups = lookups?;
+        let started_lookups = lookups?;
         let lists = start_lists(
             &changes,
             &capture,
@@ -687,7 +692,7 @@ impl Sniffer {
             Arc::clone(&special),
             &wiring,
         );
-        let lists = lists?;
+        let started_lists = lists?;
         let session = numbers
             .map(|loaded| {
                 start_session(
@@ -704,8 +709,8 @@ impl Sniffer {
             changes,
             capture,
             storage,
-            lookups,
-            lists,
+            lookups: started_lookups,
+            lists: started_lists,
             line,
             session,
             neighbours,
@@ -749,8 +754,10 @@ impl Sniffer {
             .instant
             .checked_add(CAPTURE_PATIENCE);
         match (deadline, patience) {
-            (Some(deadline), Some(patience)) => Some(deadline.min(patience)),
-            (deadline, patience) => deadline.or(patience),
+            (Some(present_deadline), Some(present_patience)) => {
+                Some(present_deadline.min(present_patience))
+            }
+            (remaining_deadline, remaining_patience) => remaining_deadline.or(remaining_patience),
         }
     }
 
@@ -777,8 +784,9 @@ impl Sniffer {
     }
 
     fn start(&self, choice: Option<&Choice>, wait: &Wait<'_>) -> Readiness {
-        if let Some(choice) = choice {
-            self.capture.has_sent(Command::Choose(choice.clone()));
+        if let Some(present_choice) = choice {
+            self.capture
+                .has_sent(Command::Choose(present_choice.clone()));
         }
         self.ask(
             &self.capture,
@@ -844,7 +852,7 @@ impl Sniffer {
             wait.deadline,
             wait.is_interrupted,
         ) {
-            Waited::Ready(answer) if answer != *lost => Ok(answer),
+            Waited::Ready(ready_answer) if ready_answer != *lost => Ok(ready_answer),
             Waited::Ready(_) | Waited::Stopped(_) => {
                 Err(self.until(wait, || ended(service).unwrap_or(Check::Waiting)))
             }
@@ -862,7 +870,8 @@ impl Sniffer {
         }
         let (is_settled, feeds, runs) = self.capture.read(|capturing: &Capturing| {
             (
-                capturing.is_settled() && choice.is_none_or(|choice| capturing.choice() == choice),
+                capturing.is_settled()
+                    && choice.is_none_or(|present_choice| capturing.choice() == present_choice),
                 capturing.feeds_sent(),
                 capturing.runs_sent(),
             )
@@ -881,14 +890,14 @@ impl Sniffer {
 
     fn until(&self, wait: &Wait<'_>, check: impl Fn() -> Check) -> Readiness {
         loop {
-            let check = check();
-            if matches!(check, Check::Met) {
+            let current_check = check();
+            if matches!(current_check, Check::Met) {
                 return Readiness::Ready;
             }
             if (wait.is_interrupted)() {
                 return Readiness::Interrupted;
             }
-            if let Check::Stopped(why) = check {
+            if let Check::Stopped(why) = current_check {
                 return Readiness::Stopped(why);
             }
             let now = self.changes.clock().now().instant;
@@ -989,7 +998,7 @@ fn stop_error(
     match (saved, still_running, stopped) {
         (Some(problem), _, _) => Err(StopError::Save(problem)),
         (None, Some(thread), _) => Err(StopError::StillRunning(thread)),
-        (None, None, Some(stopped)) => Err(StopError::Service(stopped)),
+        (None, None, Some(present_stopped)) => Err(StopError::Service(present_stopped)),
         (None, None, None) => Ok(()),
     }
 }
@@ -1005,8 +1014,10 @@ impl StorageOnly {
         let storage = start(Stored::default(), &changes, move |publisher, _mailbox| {
             StorageService::new(publisher, folders)
         });
-        let storage = storage?;
-        Ok(Self { storage })
+        let started_storage = storage?;
+        Ok(Self {
+            storage: started_storage,
+        })
     }
 
     pub fn edit(&self, edit: Edit) -> Result<(), Problem> {

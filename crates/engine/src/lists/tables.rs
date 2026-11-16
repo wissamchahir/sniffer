@@ -192,15 +192,15 @@ impl NetworkTables {
     }
 
     pub(crate) fn is_a_fixed_line_name(&self, hostname: &str) -> bool {
-        let hostname = hostname.to_ascii_lowercase();
+        let lowercase_hostname = hostname.to_ascii_lowercase();
         self.words(WordTable::HostnameFixedWord)
-            .any(|word| hostname.contains(word))
+            .any(|word| lowercase_hostname.contains(word))
     }
 
     pub(crate) fn is_a_mobile_line_name(&self, hostname: &str) -> bool {
-        let hostname = hostname.to_ascii_lowercase();
-        let hostname = hostname.trim_end_matches('.');
-        let has_a_mobile_part = hostname
+        let lowercase_hostname = hostname.to_ascii_lowercase();
+        let trimmed_hostname = lowercase_hostname.trim_end_matches('.');
+        let has_a_mobile_part = trimmed_hostname
             .split(|character: char| {
                 matches!(character, '.' | '-' | '_') || character.is_ascii_digit()
             })
@@ -209,8 +209,8 @@ impl NetworkTables {
                     .any(|word| word == part)
             });
         let is_in_a_mobile_domain = self.words(WordTable::HostnameMobileDomain).any(|domain| {
-            hostname == domain
-                || hostname
+            trimmed_hostname == domain
+                || trimmed_hostname
                     .strip_suffix(domain)
                     .is_some_and(|rest| rest.ends_with('.'))
         });
@@ -218,13 +218,15 @@ impl NetworkTables {
     }
 
     pub(crate) fn has_a_mobile_network(&self, text: &str) -> bool {
-        let text = text.to_ascii_uppercase();
+        let uppercase_text = text.to_ascii_uppercase();
         let cleared = self
             .words(WordTable::RegistryNotMobileWord)
-            .fold(text.clone(), |cleared, word| cleared.replace(word, " "));
+            .fold(uppercase_text.clone(), |cleared, word| {
+                cleared.replace(word, " ")
+            });
         self.words(WordTable::RegistryMobileWord)
             .any(|word| cleared.contains(word))
-            || text
+            || uppercase_text
                 .split(|character: char| !character.is_ascii_alphanumeric())
                 .any(|part| {
                     self.words(WordTable::RegistryMobileWholeWord)

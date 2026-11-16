@@ -512,9 +512,9 @@ impl Capturing {
     }
 
     pub(super) fn sent_runs(&mut self, count: usize) {
-        let count = u64::try_from(count).unwrap_or(u64::MAX);
-        self.feeds_sent = self.feeds_sent.saturating_add(count);
-        self.runs_sent = self.runs_sent.saturating_add(count);
+        let run_count = u64::try_from(count).unwrap_or(u64::MAX);
+        self.feeds_sent = self.feeds_sent.saturating_add(run_count);
+        self.runs_sent = self.runs_sent.saturating_add(run_count);
     }
 
     #[must_use]
@@ -729,7 +729,7 @@ impl Capturing {
             return (ResumeAnswer::NotPaused, Vec::new());
         };
         let adapter = match listing {
-            Some(Ok(listing)) => match listing.find(&run.adapter) {
+            Some(Ok(adapter_listing)) => match adapter_listing.find(&run.adapter) {
                 Some(adapter) => adapter,
                 None => return (ResumeAnswer::NoAdapter, Vec::new()),
             },
@@ -746,26 +746,26 @@ impl Capturing {
     }
 
     pub(crate) fn listed(&mut self, listing: Result<Listing, ListFailure>) -> Vec<Transition> {
-        let Some(listing) = self.discovery.listed(listing) else {
+        let Some(current_listing) = self.discovery.listed(listing) else {
             return Vec::new();
         };
         let mut transitions = Vec::new();
         match &self.state {
-            CaptureState::Capturing { run, .. } if !listing.is_holding(&run.adapter) => {
-                let found = listing.find(&run.adapter);
+            CaptureState::Capturing { run, .. } if !current_listing.is_holding(&run.adapter) => {
+                let found = current_listing.find(&run.adapter);
                 transitions.extend(self.pause_for(PauseReason::Adapter));
                 if let Some(adapter) = found {
                     transitions.push(self.open(adapter, RunList::Same));
                 }
             }
-            CaptureState::Failed { run, reason } if !listing.is_holding(&run.adapter) => {
+            CaptureState::Failed { run, reason } if !current_listing.is_holding(&run.adapter) => {
                 let list =
                     if matches!(reason, Fault::Unopened(_)) && self.runs.began_list(run.number) {
                         RunList::New
                     } else {
                         RunList::Same
                     };
-                match listing.find(&run.adapter) {
+                match current_listing.find(&run.adapter) {
                     Some(adapter) => transitions.push(self.open(adapter, list)),
                     None if list == RunList::New => {}
                     None => {
@@ -778,7 +778,7 @@ impl Capturing {
             }
             CaptureState::Paused { run, reason } => {
                 if *reason == PauseReason::Adapter
-                    && let Some(adapter) = listing.find(&run.adapter)
+                    && let Some(adapter) = current_listing.find(&run.adapter)
                 {
                     transitions.push(self.open(adapter, RunList::Same));
                 }
@@ -816,15 +816,17 @@ impl Capturing {
                     DeviceMatch::Counted => {
                         if let Some(chosen) = &self.process_choice
                             && run.adapter.origin == Origin::ThisComputer
-                            && !owner.is_some_and(|owner| owner.is_named(chosen))
+                            && !owner.is_some_and(|process_owner| process_owner.is_named(chosen))
                         {
                             self.tally.other_processes =
                                 self.tally.other_processes.saturating_add(1);
                             return None;
                         }
                         let admission = self.tally.roster.record(*datagram);
-                        if let (Some(owner), Admission::Kept { .. }) = (owner, admission) {
-                            self.tally.roster.name_process(datagram.remote, owner);
+                        if let (Some(process_owner), Admission::Kept { .. }) = (owner, admission) {
+                            self.tally
+                                .roster
+                                .name_process(datagram.remote, process_owner);
                         }
                         Some(admission)
                     }
@@ -899,8 +901,8 @@ impl Capturing {
         } else {
             Transition::Paused(closing)
         }];
-        if let Some(listing) = listing {
-            transitions.extend(self.listed(listing));
+        if let Some(listing_result) = listing {
+            transitions.extend(self.listed(listing_result));
         }
         transitions
     }

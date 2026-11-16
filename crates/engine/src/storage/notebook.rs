@@ -233,20 +233,26 @@ pub(crate) fn load(database: &Database) -> Result<Loaded, DatabaseError> {
 }
 
 pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditError> {
-    database.transaction(|database| match edit {
-        Edit::Label { peer, text } => {
-            notes::write_label(database, *peer, text.as_ref().map(NonEmptyText::text))
-                .map(Change::Note)
+    database.transaction(|transaction_database| match edit {
+        Edit::Label { peer, text } => notes::write_label(
+            transaction_database,
+            *peer,
+            text.as_ref().map(NonEmptyText::text),
+        )
+        .map(Change::Note),
+        Edit::Note { peer, text } => notes::write_note(
+            transaction_database,
+            *peer,
+            text.as_ref().map(NonEmptyText::text),
+        )
+        .map(Change::Note),
+        Edit::AddToList { list, peer } => {
+            peer_lists::add(transaction_database, list, *peer).map(Change::List)
         }
-        Edit::Note { peer, text } => {
-            notes::write_note(database, *peer, text.as_ref().map(NonEmptyText::text))
-                .map(Change::Note)
-        }
-        Edit::AddToList { list, peer } => peer_lists::add(database, list, *peer).map(Change::List),
         Edit::RemoveFromList { list, peer } => {
-            peer_lists::remove(database, list, *peer).map(Change::List)
+            peer_lists::remove(transaction_database, list, *peer).map(Change::List)
         }
-        Edit::Set(values) => settings::write(database, values).map(Change::Set),
+        Edit::Set(values) => settings::write(transaction_database, values).map(Change::Set),
     })
 }
 
@@ -269,7 +275,9 @@ pub(crate) fn import(
     file: &NotebookFile,
     is_replace: bool,
 ) -> Result<Changed<ImportReport>, EditError> {
-    database.transaction(|database| merge::import(database, file, is_replace)?.write(database))
+    database.transaction(|transaction_database| {
+        merge::import(transaction_database, file, is_replace)?.write(transaction_database)
+    })
 }
 
 pub(crate) fn check_import(
@@ -293,7 +301,9 @@ pub(crate) fn add_to_list(
     list: &ListName,
     addresses: &AddressList,
 ) -> Result<Changed<Counts>, EditError> {
-    database.transaction(|database| merge::add_to_list(database, list, addresses)?.write(database))
+    database.transaction(|transaction_database| {
+        merge::add_to_list(transaction_database, list, addresses)?.write(transaction_database)
+    })
 }
 
 pub(crate) fn checked(
@@ -302,7 +312,9 @@ pub(crate) fn checked(
     kind: TextKind,
 ) -> Result<Option<&str>, EditError> {
     match text {
-        Some(text) if text.len() > longest => Err(EditError::TooLong { kind, longest }),
+        Some(present_text) if present_text.len() > longest => {
+            Err(EditError::TooLong { kind, longest })
+        }
         other => Ok(other),
     }
 }
@@ -311,7 +323,7 @@ pub(crate) fn hide(
     database: &Database,
     steps: Vec<Step>,
 ) -> Result<Changed<Vec<Outcome>>, EditError> {
-    database.transaction(|database| {
+    database.transaction(|transaction_database| {
         let mut hidden = Changed {
             value: Vec::with_capacity(steps.len()),
             changes: Vec::with_capacity(steps.len()),
@@ -320,11 +332,11 @@ pub(crate) fn hide(
             let (outcome, change) = match step {
                 Step::Keep(id) => (Outcome::AlreadyOn(id), None),
                 Step::TurnOn(id) => {
-                    let rule = rules::change(database, id, true)?;
+                    let rule = rules::change(transaction_database, id, true)?;
                     (Outcome::TurnedOn(rule.id), Some(Change::ChangedRule(rule)))
                 }
                 Step::Add(target) => {
-                    let rule = rules::add(database, &target)?;
+                    let rule = rules::add(transaction_database, &target)?;
                     (Outcome::Added(rule.id), Some(Change::AddedRule(rule)))
                 }
             };
@@ -366,7 +378,7 @@ fn read<T>(
     let mut found = Read::new();
     database.prepare(sql)?.rows(values, |row| {
         match parse(row) {
-            Ok(row) => found.rows.push(row),
+            Ok(read_row) => found.rows.push(read_row),
             Err(_) => found.skipped += 1,
         }
         Ok(())

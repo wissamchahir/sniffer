@@ -295,8 +295,8 @@ fn run(
                 Ok(statistics) => statistics,
                 Err(failure) => return Conclusion::Failed(failure),
             };
-            if let Some(statistics) = statistics
-                && !send(Observation::Statistics(statistics))
+            if let Some(present_statistics) = statistics
+                && !send(Observation::Statistics(present_statistics))
             {
                 return Conclusion::Stopped;
             }

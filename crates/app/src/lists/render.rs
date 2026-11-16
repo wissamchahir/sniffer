@@ -41,8 +41,8 @@ fn notices(
         write!(text, "\n{}\n", wording::lists_problem(problem)).unwrap_or_default();
     }
     match (trial, asked) {
-        (Some(trial), _) => {
-            write!(text, "\n{}\n", wording::tried(trial)).unwrap_or_default();
+        (Some(present_trial), _) => {
+            write!(text, "\n{}\n", wording::tried(present_trial)).unwrap_or_default();
         }
         (None, Some((key, from))) => {
             write!(text, "\n{}\n", wording::unfinished_trial(key, from)).unwrap_or_default();
@@ -70,19 +70,19 @@ pub(super) fn lists_json(report: &Report, trial: Option<&Trial>) -> Json {
         ),
         (
             "trial",
-            Json::optional(trial, |trial| {
+            Json::optional(trial, |present_trial| {
                 Json::Object(vec![
-                    ("key", Json::text(&trial.key)),
-                    ("from", Json::text(trial.from.text())),
+                    ("key", Json::text(&present_trial.key)),
+                    ("from", Json::text(present_trial.from.text())),
                     (
                         "records",
-                        Json::optional(trial.outcome.as_ref().ok(), |&records| {
+                        Json::optional(present_trial.outcome.as_ref().ok(), |&records| {
                             Json::count(records)
                         }),
                     ),
                     (
                         "error",
-                        Json::optional(trial.outcome.as_ref().err(), |failure| {
+                        Json::optional(present_trial.outcome.as_ref().err(), |failure| {
                             Json::text(wording::list_failure(failure))
                         }),
                     ),

@@ -148,10 +148,10 @@ mod tests {
         let flood: Vec<String> = (0_i32..500_i32)
             .map(|number| format!("h{number:03}.attacker.example"))
             .collect();
-        let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
+        let flood_names: Vec<&str> = flood.iter().map(String::as_str).collect();
         let fake = Fake::resolving(
             ScriptedSystem::default()
-                .pointing(ipv4([1, 1, 1, 1]), &flood)
+                .pointing(ipv4([1, 1, 1, 1]), &flood_names)
                 .pointing(GOOGLE, &["dns.google"])
                 .addressing("dns.google", &[GOOGLE]),
         );
@@ -171,7 +171,7 @@ mod tests {
             .filter(|name| name.ends_with(".attacker.example"))
             .count();
         assert!(
-            next_peer < flood.len(),
+            next_peer < flood_names.len(),
             "the next peer waited behind {next_peer} queries, {forwards} forward queries for one peer"
         );
     }
@@ -209,11 +209,11 @@ mod tests {
         let hostile: Vec<String> = (0_i32..64_i32)
             .map(|index| format!("h{index}.attacker.example"))
             .collect();
-        let hostile: Vec<&str> = hostile.iter().map(String::as_str).collect();
+        let hostile_names: Vec<&str> = hostile.iter().map(String::as_str).collect();
         let other = ipv4([1, 1, 1, 1]);
         let fake = Fake::resolving(
             ScriptedSystem::default()
-                .pointing(GOOGLE, &hostile)
+                .pointing(GOOGLE, &hostile_names)
                 .pointing(ipv4([1, 1, 1, 1]), &["one.one.one.one"])
                 .addressing("one.one.one.one", &[other]),
         );
@@ -229,7 +229,7 @@ mod tests {
             .position(|name| name == "1.1.1.1.in-addr.arpa")
             .expect("the second peer was asked");
         assert!(
-            waited < hostile.len(),
+            waited < hostile_names.len(),
             "the second peer waited behind {waited} questions, each up to 10 seconds"
         );
     }
@@ -242,10 +242,10 @@ mod tests {
             .collect();
         pointer.push("dns.google".to_owned());
         pointer.extend((0_i32..32_i32).map(|index| format!("z{index:02}.attacker.example")));
-        let pointer: Vec<&str> = pointer.iter().map(String::as_str).collect();
+        let pointer_names: Vec<&str> = pointer.iter().map(String::as_str).collect();
         let fake = Fake::resolving(
             ScriptedSystem::default()
-                .pointing(GOOGLE, &pointer)
+                .pointing(GOOGLE, &pointer_names)
                 .pointing(ipv4([1, 1, 1, 1]), &["one.one.one.one"])
                 .addressing("one.one.one.one", &[other])
                 .addressing("dns.google", &[GOOGLE]),
@@ -274,8 +274,8 @@ mod tests {
             let flood: Vec<String> = (0_i32..500_i32)
                 .map(|number| format!("{letter}{number:03}.attacker.example"))
                 .collect();
-            let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
-            lookups = lookups.pointing(address, &flood);
+            let flood_names: Vec<&str> = flood.iter().map(String::as_str).collect();
+            lookups = lookups.pointing(address, &flood_names);
         }
         let fake = Fake::resolving(lookups);
         let running = run(&fake);

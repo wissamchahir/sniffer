@@ -97,7 +97,7 @@ impl Target {
             ),
             Self::Country(country) => peer.country.as_ref() == Some(&country.code),
             Self::Port { port, protocol } => {
-                protocol.is_none_or(|protocol| protocol == Protocol::SEEN)
+                protocol.is_none_or(|present_protocol| present_protocol == Protocol::SEEN)
                     && peer.ports.contains(port)
             }
         }
@@ -126,7 +126,7 @@ impl Target {
             Self::Type(ip_type) => ip_type.key().to_owned(),
             Self::Country(country) => country.code.clone(),
             Self::Port { port, protocol } => match protocol {
-                Some(protocol) => format!("{port}/{}", protocol.name()),
+                Some(present_protocol) => format!("{port}/{}", present_protocol.name()),
                 None => port.to_string(),
             },
         }
@@ -249,12 +249,12 @@ impl RuleBook {
 
     #[must_use]
     pub fn sort(&self, peers: impl IntoIterator<Item = Observed>) -> SortedPeers<'_> {
-        let peers = peers.into_iter();
+        let peer_iterator = peers.into_iter();
         let mut sorted = SortedPeers {
-            shown: Vec::with_capacity(peers.size_hint().0),
+            shown: Vec::with_capacity(peer_iterator.size_hint().0),
             hidden: Vec::new(),
         };
-        for peer in peers {
+        for peer in peer_iterator {
             match self
                 .rules
                 .iter()

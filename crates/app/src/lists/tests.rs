@@ -67,18 +67,21 @@ fn released_when_waiting_for_the_lists(
 ) -> (impl Fn() -> bool + Send + Sync + 'static, Seen) {
     let seen = Seen::default();
     let record = Arc::clone(&seen);
-    let opened = Arc::clone(opened);
-    let entered = Mutex::new(entered);
-    let release = Mutex::new(Some(release));
+    let shared_opened = Arc::clone(opened);
+    let entered_slot = Mutex::new(entered);
+    let release_slot = Mutex::new(Some(release));
     let is_interrupted = move || {
         if waiting_for() == Some(Need::Lists)
-            && let Some(release) = release.lock().expect("the release").take()
+            && let Some(taken_release) = release_slot.lock().expect("the release").take()
         {
             record.lock().expect("the record").push((
-                entered.lock().expect("the entry").recv_timeout(PATIENCE),
-                opened.lock().expect("the opening").try_recv(),
+                entered_slot
+                    .lock()
+                    .expect("the entry")
+                    .recv_timeout(PATIENCE),
+                shared_opened.lock().expect("the opening").try_recv(),
             ));
-            release.send(()).unwrap_or_default();
+            taken_release.send(()).unwrap_or_default();
         }
         false
     };
@@ -90,7 +93,7 @@ fn types_waits_for_the_lists_before_it_starts_capturing() {
     let root = fresh();
     let (held, entered, release) = held_root();
     let (opened_sender, opened) = mpsc::channel();
-    let opened = Arc::new(Mutex::new(opened));
+    let shared_opened = Arc::new(Mutex::new(opened));
     let parts = move || {
         test_support::stepped()
             .keeping(&root)
@@ -101,7 +104,8 @@ fn types_waits_for_the_lists_before_it_starts_capturing() {
             })
             .parts()
     };
-    let (is_interrupted, seen) = released_when_waiting_for_the_lists(entered, release, &opened);
+    let (is_interrupted, seen) =
+        released_when_waiting_for_the_lists(entered, release, &shared_opened);
     let outcome = run_creating_with(
         &["types", "--for", "1", "--hide-address", "9.9.9.9"],
         parts,
@@ -116,7 +120,7 @@ fn types_waits_for_the_lists_before_it_starts_capturing() {
         "the lists start was held and the capture hadn't opened when types waited for the lists"
     );
     assert_eq!(
-        opened.lock().expect("the opening").try_recv(),
+        shared_opened.lock().expect("the opening").try_recv(),
         Ok(()),
         "the capture starts after the lists start"
     );
@@ -159,7 +163,7 @@ fn watch_reads_the_cached_lists_before_its_first_frame() {
     );
     let (held, entered, release) = held_root();
     let (opened_sender, opened) = mpsc::channel();
-    let opened = Arc::new(Mutex::new(opened));
+    let shared_opened = Arc::new(Mutex::new(opened));
     let parts = move || {
         test_support::stepped()
             .keeping(&root)
@@ -170,7 +174,8 @@ fn watch_reads_the_cached_lists_before_its_first_frame() {
             })
             .parts()
     };
-    let (is_interrupted, seen) = released_when_waiting_for_the_lists(entered, release, &opened);
+    let (is_interrupted, seen) =
+        released_when_waiting_for_the_lists(entered, release, &shared_opened);
     let outcome = run_creating_with(
         &["watch", "--for", "1"],
         parts,
@@ -568,12 +573,12 @@ fn says_when_the_capture_service_stops_like_watch() {
 #[test]
 fn says_when_the_capture_stops_after_it_starts() {
     let (release, gate) = mpsc::channel();
-    let gate = Arc::new(Mutex::new(gate));
+    let shared_gate = Arc::new(Mutex::new(gate));
     let (opened_sender, opened) = mpsc::channel();
     let parts = move || {
         test_support::engine(TestCapture {
             opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
-            opening_gate: Some(Arc::clone(&gate)),
+            opening_gate: Some(Arc::clone(&shared_gate)),
             ..TestCapture::with(vec![wi_fi()], Opening::Panics)
         })
         .parts()
@@ -1479,10 +1484,10 @@ fn a_lists_service_that_loaded_and_then_stopped_still_stops_a_command() {
     .expect("the Sniffer starts");
     let readiness = || sniffer.ready(&[Need::Lists], None, &test_support::is_never_interrupted);
     assert!(test_support::until_true(&sniffer, || readiness() != Readiness::Ready));
-    let readiness = readiness();
+    let current_readiness = readiness();
     assert!(
         matches!(
-            &readiness,
+            &current_readiness,
             Readiness::Stopped(Why::Service(stopped))
                 if stopped.thread == "lists"
                     && stopped.cause
@@ -1490,10 +1495,10 @@ fn a_lists_service_that_loaded_and_then_stopped_still_stops_a_command() {
                         "the lists service died after it loaded",
                     ))
         ),
-        "{readiness:?}"
+        "{current_readiness:?}"
     );
     assert_eq!(
-        waiting::answer(readiness),
+        waiting::answer(current_readiness),
         Err(CommandFailure::ServiceStopped(
             "Sniffer's lists service stopped: the lists service died after it loaded".to_owned()
         ))
@@ -1681,7 +1686,8 @@ fn a_confirmation_entry() -> impl Strategy<Value = String> {
         ("[A-Za-z0-9 .]{0,8}", unknown_kind, "[a-z0-9]{0,4}")
             .prop_map(|(before, word, after)| format!("{before},{word}:{after}")),
     ];
-    (kind, value).prop_map(|(kind, value)| format!("{kind}:{value}"))
+    (kind, value)
+        .prop_map(|(generated_kind, generated_value)| format!("{generated_kind}:{generated_value}"))
 }
 
 #[test]

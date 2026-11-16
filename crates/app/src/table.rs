@@ -9,14 +9,14 @@ where
 }
 
 pub(crate) fn headed(headings: &[&str], rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
-    let headings = headings.iter().map(|&heading| heading.to_owned()).collect();
-    lines(iter::once(headings).chain(rows))
+    let owned_headings = headings.iter().map(|&heading| heading.to_owned()).collect();
+    lines(iter::once(owned_headings).chain(rows))
 }
 
 pub(crate) fn lines(rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
-    let rows: Vec<Vec<String>> = rows.collect();
+    let collected_rows: Vec<Vec<String>> = rows.collect();
     let mut widths: Vec<usize> = Vec::new();
-    for row in &rows {
+    for row in &collected_rows {
         for (column, cell) in row.iter().enumerate() {
             let width = cell.chars().count();
             match widths.get_mut(column) {
@@ -25,7 +25,8 @@ pub(crate) fn lines(rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
             }
         }
     }
-    rows.iter()
+    collected_rows
+        .iter()
         .map(|row| {
             let cells: Vec<String> = row
                 .iter()

@@ -132,8 +132,10 @@ pub(crate) fn organization_of(
     registration: Option<&Sourced<Registration>>,
 ) -> (Option<String>, Option<Source>) {
     (
-        registration.and_then(|registration| registration.value.organization().map(str::to_owned)),
-        registration.map(|registration| registration.source),
+        registration.and_then(|present_registration| {
+            present_registration.value.organization().map(str::to_owned)
+        }),
+        registration.map(|present_registration| present_registration.source),
     )
 }
 
@@ -173,14 +175,14 @@ pub(crate) fn listings(
         .map(|address| lists.observe_in(&locations, *address, answered))
         .collect();
     let located = located(lists, &locations, addresses);
-    let devices: Vec<DeviceSighting> = devices
+    let device_sightings: Vec<DeviceSighting> = devices
         .iter()
         .map(|device| DeviceSighting {
             device: *device,
             maker: lists.sourced_maker(device.hardware),
         })
         .collect();
-    (observed, located, devices)
+    (observed, located, device_sightings)
 }
 
 pub(crate) fn located(lists: &Lists, locations: &Locations, addresses: &[IpAddr]) -> Placings {
@@ -262,7 +264,7 @@ mod tests {
         assert_eq!(
             observed
                 .iter()
-                .map(|observed| observed.address)
+                .map(|observed_peer| observed_peer.address)
                 .collect::<Vec<_>>(),
             addresses
         );
@@ -378,7 +380,7 @@ mod tests {
                 source: registration_source,
             },
         )]);
-        let observed = Observed {
+        let registered_observed = Observed {
             classification: Classification::Known(Typing {
                 ip_type: IpType::Mobile,
                 matched: Matched::Registration,
@@ -387,7 +389,7 @@ mod tests {
             ..observed
         };
         assert_eq!(
-            classification_source(&observed, &HashMap::new(), &registrations),
+            classification_source(&registered_observed, &HashMap::new(), &registrations),
             Some(registration_source)
         );
     }

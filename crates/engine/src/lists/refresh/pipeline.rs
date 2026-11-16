@@ -478,13 +478,13 @@ impl<W: Write> Write for Unpacking<'_, W> {
         if head.len() < GZIP_MAGIC.len() {
             return Ok(take);
         }
-        let head = mem::take(head);
-        if head == GZIP_MAGIC {
+        let taken_head = mem::take(head);
+        if taken_head == GZIP_MAGIC {
             self.form = Form::Gzip;
-            self.decoder.write_all(&head)?;
+            self.decoder.write_all(&taken_head)?;
         } else {
             self.form = Form::Plain;
-            self.decoder.get_mut().write_all(&head)?;
+            self.decoder.get_mut().write_all(&taken_head)?;
         }
         Ok(take)
     }

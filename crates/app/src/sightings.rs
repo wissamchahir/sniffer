@@ -33,14 +33,14 @@ pub(crate) fn render(
     watching: Option<&str>,
 ) -> String {
     let mut lines = display::capture_lines(capture, sightings.rows.len());
-    if let Some(watching) = watching {
-        lines.extend(watching.lines().map(str::to_owned));
+    if let Some(present_watching) = watching {
+        lines.extend(present_watching.lines().map(str::to_owned));
     }
     if !capture.is_npcap_ready() {
         return table::text(&lines);
     }
-    if let Some(line) = line {
-        lines.push(wording::line(line));
+    if let Some(present_line) = line {
+        lines.push(wording::line(present_line));
     }
     lines.extend(
         sightings
@@ -118,15 +118,15 @@ pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) ->
             sighting.place.as_ref().map(wording::place),
             sighting.place_source,
         ),
-        peer_time.and_then(|peer_time| {
+        peer_time.and_then(|present_peer_time| {
             detail(
                 wording::ZONE_LABEL,
-                Some(wording::zone(peer_time.zone.value)),
-                Some(peer_time.zone.source),
+                Some(wording::zone(present_peer_time.zone.value)),
+                Some(present_peer_time.zone.source),
             )
         }),
         peer_time
-            .and_then(|peer_time| peer_time.time)
+            .and_then(|present_peer_time| present_peer_time.time)
             .map(wording::local_time_detail),
         detail(
             network,
@@ -394,7 +394,10 @@ fn traffic(traffic: Option<Traffic>) -> String {
 }
 
 fn rate(rates: Option<Rates>, now: SystemTime) -> String {
-    rates.map_or_else(|| UNKNOWN.to_owned(), |rates| wording::rate(rates.at(now)))
+    rates.map_or_else(
+        || UNKNOWN.to_owned(),
+        |present_rates| wording::rate(present_rates.at(now)),
+    )
 }
 
 fn factor(sighting: &Sighting) -> String {
@@ -407,7 +410,7 @@ fn factor(sighting: &Sighting) -> String {
 fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
     last_packet.map_or_else(
         || UNKNOWN.to_owned(),
-        |last_packet| wording::ago(now, last_packet),
+        |present_last_packet| wording::ago(now, present_last_packet),
     )
 }
 

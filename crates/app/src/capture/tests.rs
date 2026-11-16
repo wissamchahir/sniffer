@@ -138,9 +138,9 @@ fn fails_when_windows_cannot_list_the_adapters() {
 }
 
 fn status(arguments: &[&str], computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
-    let arguments: Vec<&str> = ["status"].iter().chain(arguments).copied().collect();
+    let full_arguments: Vec<&str> = ["status"].iter().chain(arguments).copied().collect();
     run_creating(
-        &arguments,
+        &full_arguments,
         move || test_support::engine(computer()).parts(),
         "",
         recording::create,
@@ -244,9 +244,9 @@ fn watch_typed(
     computer: impl Fn() -> TestCapture + Send + 'static,
     typed: &str,
 ) -> Outcome {
-    let arguments: Vec<&str> = ["watch"].iter().chain(arguments).copied().collect();
+    let full_arguments: Vec<&str> = ["watch"].iter().chain(arguments).copied().collect();
     run_creating(
-        &arguments,
+        &full_arguments,
         move || test_support::engine(computer()).parts(),
         typed,
         recording::create,
@@ -772,12 +772,12 @@ impl Pinger for HeldPinger {
 
 fn held_until_settling() -> (HeldPinger, impl Fn() -> bool + Send + Sync + 'static) {
     let (release, released) = mpsc::channel();
-    let release = Mutex::new(Some(release));
+    let release_slot = Mutex::new(Some(release));
     let is_interrupted = move || {
         if waiting_for() == Some(Need::Settled(None))
-            && let Some(release) = release.lock().recovered().take()
+            && let Some(taken_release) = release_slot.lock().recovered().take()
         {
-            release.send(()).unwrap_or_default();
+            taken_release.send(()).unwrap_or_default();
         }
         false
     };
@@ -787,7 +787,7 @@ fn held_until_settling() -> (HeldPinger, impl Fn() -> bool + Send + Sync + 'stat
 #[test]
 fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
     let (pinger, is_interrupted) = held_until_settling();
-    let pinger = Mutex::new(Some(pinger));
+    let pinger_slot = Mutex::new(Some(pinger));
     let outcome = run_creating_with(
         &["watch", "--for", "0"],
         move || {
@@ -797,7 +797,7 @@ fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
                     "The adapter refused Npcap",
                 )))),
             ))
-            .pinging(pinger.lock().recovered().take().expect("one engine"))
+            .pinging(pinger_slot.lock().recovered().take().expect("one engine"))
             .parts()
         },
         "",
@@ -881,7 +881,7 @@ fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
 #[test]
 fn waits_for_the_lines_first_echo_before_the_first_frame() {
     let (pinger, is_interrupted) = held_until_settling();
-    let pinger = Mutex::new(Some(pinger));
+    let pinger_slot = Mutex::new(Some(pinger));
     let outcome = run_creating_with(
         &["watch", "--for", "0"],
         move || {
@@ -889,7 +889,7 @@ fn waits_for_the_lines_first_echo_before_the_first_frame() {
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
-            .pinging(pinger.lock().recovered().take().expect("one engine"))
+            .pinging(pinger_slot.lock().recovered().take().expect("one engine"))
             .parts()
         },
         "",
@@ -960,10 +960,10 @@ fn saves_the_shown_rows_as_csv_in_the_frames_order() {
     );
     let saved = fs::read_to_string(&path);
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
-    let saved = saved.expect("the table is saved");
-    assert!(saved.starts_with("address,"), "{saved}");
-    assert!(saved.ends_with("\r\n"), "{saved}");
-    let addresses: Vec<&str> = saved
+    let saved_text = saved.expect("the table is saved");
+    assert!(saved_text.starts_with("address,"), "{saved_text}");
+    assert!(saved_text.ends_with("\r\n"), "{saved_text}");
+    let addresses: Vec<&str> = saved_text
         .lines()
         .skip(1)
         .filter_map(|line| line.split(',').next())
@@ -995,10 +995,13 @@ fn saves_the_shown_rows_as_json_when_the_name_ends_in_json() {
     );
     let saved = fs::read_to_string(&path);
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
-    let saved = saved.expect("the table is saved");
-    assert!(saved.starts_with("[{"), "{saved}");
-    assert!(saved.contains("\"address\":\"74.125.250.129\""), "{saved}");
-    assert!(saved.ends_with("}]"), "{saved}");
+    let saved_text = saved.expect("the table is saved");
+    assert!(saved_text.starts_with("[{"), "{saved_text}");
+    assert!(
+        saved_text.contains("\"address\":\"74.125.250.129\""),
+        "{saved_text}"
+    );
+    assert!(saved_text.ends_with("}]"), "{saved_text}");
 }
 
 #[test]
@@ -1456,10 +1459,10 @@ fn follows_the_choice_the_engine_already_has() {
         None,
     );
     assert_eq!(outcome, Ok(()));
-    let output = String::from_utf8(output).expect("the output is text");
+    let output_text = String::from_utf8(output).expect("the output is text");
     assert!(
-        output.contains("Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice"),
-        "{output}"
+        output_text.contains("Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice"),
+        "{output_text}"
     );
     assert_eq!(sniffer.stop(), Ok(()));
 }

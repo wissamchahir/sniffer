@@ -151,7 +151,7 @@ pub(crate) const LAYOUTS: &[&str] = &[
 
 pub(crate) fn add_missing_gap_columns(history: &Database) -> Result<(), DatabaseError> {
     if read_integer(history, HAS_GAP_COLUMNS)? == 0 {
-        history.transaction(|history| history.execute(GAP_COLUMNS))?;
+        history.transaction(|transaction_history| transaction_history.execute(GAP_COLUMNS))?;
     }
     Ok(())
 }
@@ -305,13 +305,19 @@ fn peaks_values(columns: &PeaksColumns, peaks: Peaks) -> [(&'static str, Value<'
 
 fn peak_values(columns: &PeakColumns, peak: Option<Peak>) -> [(&'static str, Value<'static>); 3] {
     match peak {
-        Some(peak) => [
+        Some(present_peak) => [
             (
                 columns.packets,
-                Value::Integer(i64::from(peak.rate.packets)),
+                Value::Integer(i64::from(present_peak.rate.packets)),
             ),
-            (columns.bytes, Value::Integer(stored(peak.rate.bytes))),
-            (columns.start, Value::Integer(milliseconds(peak.start))),
+            (
+                columns.bytes,
+                Value::Integer(stored(present_peak.rate.bytes)),
+            ),
+            (
+                columns.start,
+                Value::Integer(milliseconds(present_peak.start)),
+            ),
         ],
         None => [
             (columns.packets, Value::Null),

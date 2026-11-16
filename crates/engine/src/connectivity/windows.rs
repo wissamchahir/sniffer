@@ -101,14 +101,14 @@ mod tests {
     #[test]
     fn returns_from_a_drop_inside_its_own_callback_then_releases_it() {
         let (watch_sender, watch_receiver) = mpsc::channel::<ConnectivityWatch>();
-        let watch_receiver = Mutex::new(watch_receiver);
+        let shared_watch_receiver = Mutex::new(watch_receiver);
         let (sender, receiver) = mpsc::channel();
         let watch = ConnectivityWatch::start(move |_| {
-            let own_watch = watch_receiver
+            let own_watch = shared_watch_receiver
                 .lock()
-                .map(|watch_receiver| watch_receiver.recv_timeout(PATIENCE));
-            if let Ok(Ok(own_watch)) = own_watch {
-                drop(own_watch);
+                .map(|locked_watch_receiver| locked_watch_receiver.recv_timeout(PATIENCE));
+            if let Ok(Ok(received_watch)) = own_watch {
+                drop(received_watch);
                 sender.send(()).unwrap_or_default();
             }
         })

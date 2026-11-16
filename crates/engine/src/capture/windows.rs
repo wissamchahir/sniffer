@@ -55,12 +55,20 @@ fn start_on(
 ) -> Result<(), Unopened> {
     thread
         .spawn(move || {
-            Reporter::new(send).report(|send| {
+            Reporter::new(send).report(|report_send| {
                 opened(&loaded, &adapter, mirroring)
                     .and_then(|capture| filtered(capture, network))
                     .map_or_else(
                         |error| Conclusion::Failed(Fault::Npcap(NpcapError::from(error))),
-                        |mut live| run(&mut live, network, &special, STATISTICS_INTERVAL, send),
+                        |mut live| {
+                            run(
+                                &mut live,
+                                network,
+                                &special,
+                                STATISTICS_INTERVAL,
+                                report_send,
+                            )
+                        },
                     )
             });
         })

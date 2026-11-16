@@ -355,7 +355,8 @@ impl ListsService {
             .lists
             .read(|lists| lists.row(key)?.memory().stamp().cloned());
         let entry = self.lists.read(|lists| lists.row(key).map(Shelved::entry));
-        let retiring = entry.and_then(|entry| retiring(entry, held.as_ref(), &result));
+        let retiring =
+            entry.and_then(|present_entry| retiring(present_entry, held.as_ref(), &result));
         let special = &self.special;
         self.lists.update(|lists| {
             lists.is_idle = false;
@@ -408,7 +409,7 @@ impl ListsService {
         let spawned = self.mailbox.spawn(
             "lists-trial",
             self.stack,
-            |(number, trial): (u64, Trial)| Event(Happening::Tried(number, trial)),
+            |(trial_number, trial): (u64, Trial)| Event(Happening::Tried(trial_number, trial)),
             (number, lost.clone()),
             move |stop| {
                 let outcome = match (held, exchange) {
@@ -416,14 +417,14 @@ impl ListsService {
                     (Some(_), Err(reason)) => {
                         Err(Failure::Fetch(FetchError::Stack(Message::new(reason))))
                     }
-                    (Some((entry, shelved)), Ok(exchange)) => {
+                    (Some((entry, shelved)), Ok(received_exchange)) => {
                         let existing = shelved.existing();
                         refresh::trial(
                             entry,
                             &from,
                             &existing,
                             stop.flag(),
-                            &mut Http::new(exchange),
+                            &mut Http::new(received_exchange),
                         )
                     }
                 };
@@ -470,13 +471,16 @@ impl ListsService {
         self.lists.update(|published| {
             published.shelved = shelved
                 .into_iter()
-                .map(|mut shelved| {
-                    if let Some(index) = shelved.index() {
+                .map(|mut shelved_entry| {
+                    if let Some(index) = shelved_entry.index() {
                         install_special(special, index);
                     }
-                    let is_stale = shelved.entry().every.is_stale(shelved.memory(), now.wall);
-                    shelved.upkeep_mut().is_stale = is_stale;
-                    shelved
+                    let is_stale = shelved_entry
+                        .entry()
+                        .every
+                        .is_stale(shelved_entry.memory(), now.wall);
+                    shelved_entry.upkeep_mut().is_stale = is_stale;
+                    shelved_entry
                 })
                 .collect();
         });
@@ -487,14 +491,16 @@ impl ListsService {
 
     pub(super) fn publish_problem(&mut self, problem: Option<ListsProblem>) {
         let watch = matches!(self.watching, Watching::Unwatched).then_some(ListsProblem::Unwatched);
-        let problem = match (watch, problem) {
-            (Some(watch), Some(problem)) => Some(ListsProblem::Many(vec![watch, problem])),
-            (Some(watch), None) => Some(watch),
-            (None, problem) => problem,
+        let merged_problem = match (watch, problem) {
+            (Some(present_watch), Some(present_problem)) => {
+                Some(ListsProblem::Many(vec![present_watch, present_problem]))
+            }
+            (Some(present_watch), None) => Some(present_watch),
+            (None, remaining_problem) => remaining_problem,
         };
         let _ignored = self.lists.update_if(
-            |lists| lists.problem != problem,
-            |lists| lists.problem.clone_from(&problem),
+            |lists| lists.problem != merged_problem,
+            |lists| lists.problem.clone_from(&merged_problem),
         );
     }
 }
@@ -512,8 +518,8 @@ impl Service for ListsService {
             self.mailbox
                 .sink(|reach| Event(Happening::Link(Link::from_reach(reach)))),
         );
-        self.watching = if let Some(watch) = watch {
-            Watching::Reach(watch)
+        self.watching = if let Some(reach_watch) = watch {
+            Watching::Reach(reach_watch)
         } else {
             self.link = Link::Up;
             Watching::Unwatched
@@ -523,9 +529,9 @@ impl Service for ListsService {
             Err(error) => Err(error.clone()),
         };
         match place {
-            Ok(mut place) => {
-                self.load(&mut place, now);
-                self.place = Some(place);
+            Ok(mut opened_place) => {
+                self.load(&mut opened_place, now);
+                self.place = Some(opened_place);
                 self.pump(now);
             }
             Err(reason) => {
@@ -546,14 +552,14 @@ impl Service for ListsService {
         match happening {
             Happening::Finished { key, result } => self.accept(key, result, now),
             Happening::Link(link) => {
-                let link = if link == Link::Unsure {
+                let settled_link = if link == Link::Unsure {
                     Link::Down
                 } else {
                     link
                 };
                 let was_down = self.link == Link::Down;
-                self.link = link;
-                if link == Link::Up && was_down {
+                self.link = settled_link;
+                if settled_link == Link::Up && was_down {
                     self.clear_retries();
                 }
                 self.pump(now);
@@ -591,8 +597,8 @@ impl Service for ListsService {
                 now.wall,
             )
         });
-        Some(wake.map_or(self.next_check, |wake| {
-            let wait = wake.duration_since(now.wall).unwrap_or_default();
+        Some(wake.map_or(self.next_check, |next_wake| {
+            let wait = next_wake.duration_since(now.wall).unwrap_or_default();
             (now.instant + wait).min(self.next_check)
         }))
     }

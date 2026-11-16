@@ -175,10 +175,10 @@ fn reads_a_header_windows_sizes_then_fills() {
         unsafe { *length = bytes };
         match buffer {
             None => is_sized.store(true, Ordering::Relaxed),
-            Some(buffer) => {
+            Some(output_buffer) => {
                 is_filled.store(true, Ordering::Relaxed);
                 unsafe {
-                    ptr::copy_nonoverlapping(header.as_ptr(), buffer.cast(), header.len());
+                    ptr::copy_nonoverlapping(header.as_ptr(), output_buffer.cast(), header.len());
                 }
             }
         }

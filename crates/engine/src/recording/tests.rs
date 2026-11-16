@@ -1231,9 +1231,9 @@ proptest! {
             text.extend_from_slice(&changed);
             text.push(b'\n');
             let read: Vec<_> = entries(text.as_slice()).collect();
-            if let [Ok(read)] = read.as_slice() {
-                let changed = str::from_utf8(&changed).expect("a line the reader accepts");
-                prop_assert_eq!(read.to_string(), changed, "byte {}", place);
+            if let [Ok(read_entry)] = read.as_slice() {
+                let changed_text = str::from_utf8(&changed).expect("a line the reader accepts");
+                prop_assert_eq!(read_entry.to_string(), changed_text, "byte {}", place);
             }
         }
     }

@@ -21,8 +21,8 @@ pub(super) fn analyse(
     output: &mut dyn Write,
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let (path, rest) = super::first_path(&arguments, wording::NO_RECORDING_TO_ANALYSE)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let (path, rest) = super::first_path(&remaining_arguments, wording::NO_RECORDING_TO_ANALYSE)?;
     let options = options(rest, wording::ANALYSE_COMMAND.options)?;
     let unable = |reason: &dyn Display| CommandFailure::Unable(wording::unanalysable(path, reason));
     let file = File::open(path).map_err(|error| unable(&error))?;
@@ -187,12 +187,12 @@ mod tests {
         let json = run_without_engine(&["analyse", recording.path(), "--json"]);
         assert_eq!((json.code, json.errors.as_str()), (0, ""));
         let report = outcome.output.strip_suffix(&saved).unwrap_or_default();
-        let report = report.strip_suffix('\n').unwrap_or_default();
+        let trimmed_report = report.strip_suffix('\n').unwrap_or_default();
         for part in [
             format!("{{\"recording\":{},", export::json_text(&name)),
             "\"observed_seconds\":2,\"runs\":1,\"packets\":2,\"ending\":\"ended\",\"kernel\":[],\"notes\":[{\"at_seconds\":1,\"text\":\"home\"}],".to_owned(),
             "\"peers\":[{\"address\":\"81.2.0.1\",\"country\":\"RU\",\"network_number\":12389,\"network_name\":\"PJSC Rostelecom\",\"owner\":\"unlisted\",\"sent_packets\":1,\"sent_bytes\":60,\"received_packets\":1,\"received_bytes\":60}],".to_owned(),
-            format!("\"report\":{},", export::json_text(report)),
+            format!("\"report\":{},", export::json_text(trimmed_report)),
             format!("\"numbers\":{}}}\n", export::json_text(&saved)),
         ] {
             assert!(json.output.contains(&part), "{part}\n{}", json.output);

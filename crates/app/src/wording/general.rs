@@ -27,7 +27,7 @@ pub(crate) fn http_stack_failure(reason: &Message) -> String {
 
 pub(crate) fn unreached(reason: &Unreached) -> String {
     match reason {
-        Unreached::Said(reason) => reason.text().to_owned(),
+        Unreached::Said(said_reason) => said_reason.text().to_owned(),
         Unreached::NoStatusCode => "WinHTTP gave no status code".to_owned(),
         Unreached::NoNetwork => "Sniffer looks nothing up without a network".to_owned(),
     }
@@ -65,15 +65,23 @@ impl Counted for usize {
 }
 
 pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> String {
-    let count = count.number();
-    let unit = if count == 1 { singular } else { plural };
-    format!("{count} {unit}")
+    let counted_number = count.number();
+    let unit = if counted_number == 1 {
+        singular
+    } else {
+        plural
+    };
+    format!("{counted_number} {unit}")
 }
 
 pub(crate) fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
-    let count = count.number();
-    let unit = if count == 1 { singular } else { plural };
-    format!("{} {unit}", text::grouped(count))
+    let counted_number = count.number();
+    let unit = if counted_number == 1 {
+        singular
+    } else {
+        plural
+    };
+    format!("{} {unit}", text::grouped(counted_number))
 }
 
 pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {

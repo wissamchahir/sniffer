@@ -46,9 +46,9 @@ fn check_with(
     neighbours: ScriptedNeighbours,
     computer: impl Fn() -> TestCapture + Send + 'static,
 ) -> Outcome {
-    let arguments: Vec<&str> = ["check"].iter().chain(arguments).copied().collect();
+    let full_arguments: Vec<&str> = ["check"].iter().chain(arguments).copied().collect();
     run_creating(
-        &arguments,
+        &full_arguments,
         move || {
             test_support::engine(computer())
                 .naming(neighbours.clone())
@@ -64,8 +64,8 @@ fn check(arguments: &[&str], computer: impl Fn() -> TestCapture + Send + 'static
 }
 
 fn check_kept(arguments: &[&str], parts: impl Fn() -> Parts + Send + 'static) -> Outcome {
-    let arguments: Vec<&str> = ["check"].iter().chain(arguments).copied().collect();
-    run_creating(&arguments, parts, "", recording::create)
+    let full_arguments: Vec<&str> = ["check"].iter().chain(arguments).copied().collect();
+    run_creating(&full_arguments, parts, "", recording::create)
 }
 
 fn problem(number: usize, title: &str, why: &str, remedy: &str) -> String {

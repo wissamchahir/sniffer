@@ -212,8 +212,8 @@ impl Database {
         let code =
             unsafe { sqlite3_open_v2(file.as_ptr(), &raw mut connection, flags, ptr::null()) };
         let database = NonNull::new(connection)
-            .map(|connection| Self {
-                connection,
+            .map(|non_null_connection| Self {
+                connection: non_null_connection,
                 state: Cell::new(TransactionState::Idle),
             })
             .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoConnection))?;
@@ -279,8 +279,8 @@ impl Database {
             )
         };
         if code == OK {
-            Ok(NonNull::new(prepared).map(|prepared| Statement {
-                prepared,
+            Ok(NonNull::new(prepared).map(|non_null_prepared| Statement {
+                prepared: non_null_prepared,
                 database: self,
             }))
         } else {
@@ -416,10 +416,11 @@ impl Statement<'_> {
         }
         let mut positions = Vec::with_capacity(values.len());
         for (name, bound) in values {
-            let name = CString::new(format!(":{name}"))
+            let parameter_name = CString::new(format!(":{name}"))
                 .ok()
                 .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
-            let position = unsafe { sqlite3_bind_parameter_index(prepared, name.as_ptr()) };
+            let position =
+                unsafe { sqlite3_bind_parameter_index(prepared, parameter_name.as_ptr()) };
             if position == 0_i32 {
                 return Err(DatabaseError::refused(DatabaseRefusal::UnknownValueName));
             }
@@ -466,16 +467,17 @@ pub(crate) struct Row<'statement> {
 impl Row<'_> {
     pub(crate) fn integer(&self, column: usize) -> Result<Option<i64>, DatabaseError> {
         let (prepared, index) = self.column(column, INTEGER_TYPE)?;
-        Ok(index.map(|index| unsafe { sqlite3_column_int64(prepared, index) }))
+        Ok(index.map(|column_index| unsafe { sqlite3_column_int64(prepared, column_index) }))
     }
 
     pub(crate) fn text(&self, column: usize) -> Result<Option<String>, DatabaseError> {
         let (prepared, index) = self.column(column, TEXT_TYPE)?;
         index
-            .map(|index| {
-                let pointer = unsafe { sqlite3_column_text(prepared, index) };
-                let bytes = usize::try_from(unsafe { sqlite3_column_bytes(prepared, index) })
-                    .unwrap_or_default();
+            .map(|column_index| {
+                let pointer = unsafe { sqlite3_column_text(prepared, column_index) };
+                let bytes =
+                    usize::try_from(unsafe { sqlite3_column_bytes(prepared, column_index) })
+                        .unwrap_or_default();
                 let text =
                     (!pointer.is_null()).then(|| unsafe { slice::from_raw_parts(pointer, bytes) });
                 text_from(text)
@@ -513,8 +515,8 @@ impl Row<'_> {
 }
 
 fn text_from(text: Option<&[u8]>) -> Result<String, DatabaseError> {
-    let text = text.ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoText))?;
-    String::from_utf8(text.to_vec())
+    let present_text = text.ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoText))?;
+    String::from_utf8(present_text.to_vec())
         .ok()
         .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NotUtf8))
 }

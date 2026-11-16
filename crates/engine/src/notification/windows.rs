@@ -44,13 +44,16 @@ impl<Callback: Send + Sync + 'static> CallbackRegistration<Callback> {
         callback: Callback,
         register: impl FnOnce(*const Callback, &mut HANDLE) -> NTSTATUS,
     ) -> Option<Self> {
-        let callback = Box::into_raw(Box::new(callback));
+        let callback_pointer = Box::into_raw(Box::new(callback));
         let mut handle = HANDLE::default();
-        if register(callback.cast_const(), &mut handle).0 != NO_ERROR {
-            drop(unsafe { Box::from_raw(callback) });
+        if register(callback_pointer.cast_const(), &mut handle).0 != NO_ERROR {
+            drop(unsafe { Box::from_raw(callback_pointer) });
             return None;
         }
-        Some(Self { handle, callback })
+        Some(Self {
+            handle,
+            callback: callback_pointer,
+        })
     }
 
     unsafe fn deliver(context: *const c_void, notify: impl FnOnce(&Callback)) {
@@ -114,15 +117,16 @@ impl AddressChanges {
                 on_failure(cause_of(payload.as_ref()));
             }
         });
-        let registration = CallbackRegistration::start(callback, |callback, handle| unsafe {
-            NotifyUnicastIpAddressChange(
-                ADDRESS_FAMILY(as_u16::AF_INET),
-                Some(address_changed),
-                Some(callback.cast()),
-                true,
-                handle,
-            )
-        })?;
+        let registration =
+            CallbackRegistration::start(callback, |registered_callback, handle| unsafe {
+                NotifyUnicastIpAddressChange(
+                    ADDRESS_FAMILY(as_u16::AF_INET),
+                    Some(address_changed),
+                    Some(registered_callback.cast()),
+                    true,
+                    handle,
+                )
+            })?;
         Some(Self {
             _registration: registration,
         })
@@ -156,14 +160,15 @@ impl ConnectivityChanges {
         on_change: impl Fn(NL_NETWORK_CONNECTIVITY_HINT) + Send + Sync + 'static,
     ) -> Option<Self> {
         let callback: ConnectivityCallback = Box::new(on_change);
-        let registration = CallbackRegistration::start(callback, |callback, handle| unsafe {
-            NotifyNetworkConnectivityHintChange(
-                Some(connectivity_changed),
-                Some(callback.cast()),
-                true,
-                handle,
-            )
-        })?;
+        let registration =
+            CallbackRegistration::start(callback, |registered_callback, handle| unsafe {
+                NotifyNetworkConnectivityHintChange(
+                    Some(connectivity_changed),
+                    Some(registered_callback.cast()),
+                    true,
+                    handle,
+                )
+            })?;
         Some(Self {
             _registration: registration,
         })
@@ -258,8 +263,8 @@ impl Deadlines {
 
     fn forget(&self, query: &DnsQuery) {
         let deadline = query.deadline.lock().recovered().take();
-        if let Some(deadline) = deadline {
-            self.waiting().queries.remove(&deadline);
+        if let Some(pending_deadline) = deadline {
+            self.waiting().queries.remove(&pending_deadline);
         }
     }
 
@@ -290,14 +295,16 @@ impl Deadlines {
 impl DnsQuery {
     fn stop(&self, outcome: DnsOutcome<'_>) {
         let answer = self.answer.lock().recovered().take();
-        let Some(answer) = answer else {
+        let Some(pending_answer) = answer else {
             return;
         };
         let cancel = self.cancel.lock().recovered();
-        if let Some(cancel) = cancel.as_ref() {
-            let _ignored = unsafe { DnsCancelQueryRaw(&raw const **cancel) };
+        if let Some(cancel_pointer) = cancel.as_ref() {
+            let _ignored = unsafe { DnsCancelQueryRaw(&raw const **cancel_pointer) };
         }
-        drop(panic::catch_unwind(AssertUnwindSafe(|| answer(outcome))));
+        drop(panic::catch_unwind(AssertUnwindSafe(|| {
+            pending_answer(outcome);
+        })));
     }
 }
 
@@ -342,12 +349,14 @@ unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_Q
     let query = unsafe { Arc::from_raw(context.cast::<DnsQuery>()) };
     DEADLINES.forget(&query);
     let answer = query.answer.lock().recovered().take();
-    if let Some(answer) = answer {
+    if let Some(pending_answer) = answer {
         let outcome = match unsafe { results.as_ref() } {
             Some(result) => DnsOutcome::Answered(result),
             None => DnsOutcome::Missing,
         };
-        drop(panic::catch_unwind(AssertUnwindSafe(|| answer(outcome))));
+        drop(panic::catch_unwind(AssertUnwindSafe(|| {
+            pending_answer(outcome);
+        })));
     }
     if !results.is_null() {
         unsafe { DnsQueryRawResultFree(results.cast_mut()) };
@@ -402,9 +411,9 @@ mod tests {
             return None;
         }
         let description = unsafe { GetThreadDescription(thread) }.ok();
-        let text = description.and_then(|description| {
-            let text = unsafe { description.to_string() }.ok();
-            unsafe { LocalFree(HANDLE(description.0.cast())) };
+        let text = description.and_then(|thread_description| {
+            let text = unsafe { thread_description.to_string() }.ok();
+            unsafe { LocalFree(HANDLE(thread_description.0.cast())) };
             text
         });
         let _ignored = unsafe { CloseHandle(thread) };
@@ -503,16 +512,24 @@ mod tests {
     )]
     fn reports_the_cause_of_an_address_change_that_panics_and_keeps_delivering() {
         let (failures, failed) = mpsc::channel();
-        let failures = Mutex::new(failures);
+        let shared_failures = Mutex::new(failures);
         let (changes, change_heard) = mpsc::channel();
-        let changes = Mutex::new(changes);
+        let shared_changes = Mutex::new(changes);
         let watch = AddressChanges::start(
             move || {
-                drop(changes.lock().map(|changes| changes.send(())));
+                drop(
+                    shared_changes
+                        .lock()
+                        .map(|locked_changes| locked_changes.send(())),
+                );
                 panic!("an address change that panics");
             },
             move |cause| {
-                drop(failures.lock().map(|failures| failures.send(cause)));
+                drop(
+                    shared_failures
+                        .lock()
+                        .map(|locked_failures| locked_failures.send(cause)),
+                );
             },
         )
         .expect("Windows accepts the address watch");

@@ -110,9 +110,9 @@ impl Shelf {
         }
         let mut names = Vec::new();
         for entry in fs::read_dir(&self.folder)? {
-            let entry = entry?;
-            if entry.file_type()?.is_file()
-                && let Some(name) = entry.file_name().to_str().and_then(FileName::new)
+            let directory_entry = entry?;
+            if directory_entry.file_type()?.is_file()
+                && let Some(name) = directory_entry.file_name().to_str().and_then(FileName::new)
             {
                 names.push(name);
             }

@@ -51,11 +51,15 @@ fn pinged_until(
     pinger: &ScriptedPinger,
     is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Outcome {
-    let pinger = pinger.clone();
-    let arguments: Vec<&str> = ["ping"].iter().chain(arguments).copied().collect();
+    let cloned_pinger = pinger.clone();
+    let full_arguments: Vec<&str> = ["ping"].iter().chain(arguments).copied().collect();
     run_creating_with(
-        &arguments,
-        move || test_support::stepped().pinging(pinger.clone()).parts(),
+        &full_arguments,
+        move || {
+            test_support::stepped()
+                .pinging(cloned_pinger.clone())
+                .parts()
+        },
         "",
         recording::create,
         is_interrupted,
@@ -339,15 +343,15 @@ fn pinged_peer_until(
     pinger: &ScriptedPinger,
     is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Outcome {
-    let root = root.clone();
-    let pinger = pinger.clone();
-    let arguments: Vec<&str> = ["ping"].iter().chain(arguments).copied().collect();
+    let cloned_root = root.clone();
+    let cloned_pinger = pinger.clone();
+    let full_arguments: Vec<&str> = ["ping"].iter().chain(arguments).copied().collect();
     run_creating_with(
-        &arguments,
+        &full_arguments,
         move || {
             test_support::stepped()
-                .keeping(&root)
-                .pinging(pinger.clone())
+                .keeping(&cloned_root)
+                .pinging(cloned_pinger.clone())
                 .parts()
         },
         "",

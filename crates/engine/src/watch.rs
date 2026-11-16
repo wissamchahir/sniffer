@@ -86,7 +86,7 @@ impl Watcher {
             DeviceChoice::AllDevices => None,
         };
         let recording_progress =
-            recording.map(|recording| RecordingProgress::of(recording, sniffer));
+            recording.map(|present_recording| RecordingProgress::of(present_recording, sniffer));
         let arp_warnings = sniffer
             .arp_warnings()
             .into_iter()
@@ -247,14 +247,14 @@ impl Shown {
             }),
             DeviceChoice::AllDevices => None,
         };
-        let capture = if capture.is_npcap_ready() {
+        let capture_view = if capture.is_npcap_ready() {
             ShownCapture::Ready(Box::new(shown_capture(capture)), Table::of(view))
         } else {
             ShownCapture::Checking(capture.npcap)
         };
         Self {
             watched,
-            capture,
+            capture: capture_view,
             recording: view.recording.as_ref().map(|recording| ShownRecording {
                 datagrams: recording.progress.datagrams,
                 notes: recording.progress.notes,
@@ -271,9 +271,9 @@ fn shown_capture(capture: &Snapshot) -> Snapshot {
     let state = match &capture.state {
         CaptureState::Capturing { run, statistics } => CaptureState::Capturing {
             run: run.clone(),
-            statistics: statistics.map(|statistics| Statistics {
+            statistics: statistics.map(|present_statistics| Statistics {
                 received: 0,
-                dropped: statistics.dropped,
+                dropped: present_statistics.dropped,
             }),
         },
         state @ (CaptureState::Stopped
@@ -377,10 +377,19 @@ impl Row {
             country: country.clone(),
             place: place.clone(),
             network: network.clone(),
-            sent: traffic.map(|traffic| (traffic.sent, traffic.sent_rates.at(view.now))),
-            received: traffic
-                .map(|traffic| (traffic.received, traffic.received_rates.at(view.now))),
-            last_packet: traffic.map(|traffic| traffic.last_packet),
+            sent: traffic.map(|present_traffic| {
+                (
+                    present_traffic.sent,
+                    present_traffic.sent_rates.at(view.now),
+                )
+            }),
+            received: traffic.map(|present_traffic| {
+                (
+                    present_traffic.received,
+                    present_traffic.received_rates.at(view.now),
+                )
+            }),
+            last_packet: traffic.map(|present_traffic| present_traffic.last_packet),
             classification: classification.clone(),
             is_tunnel: *is_tunnel,
             owner: *owner,
@@ -389,7 +398,7 @@ impl Row {
             label: label.clone(),
             note: note.clone(),
             seen_before: *seen_before,
-            session: session.map(|session| ShownSession::of(&session)),
+            session: session.map(|present_session| ShownSession::of(&present_session)),
             process: process.clone(),
             rate_factors: *rate_factors,
         }))

@@ -912,11 +912,11 @@ fn saves_a_note_queued_just_before_it_finishes() {
         .expect("the recording finishes");
     assert_eq!(progress.notes, 1);
     let saved = lock(&bytes).clone();
-    let saved = entries(saved.as_slice())
+    let saved_entries = entries(saved.as_slice())
         .map_while(Result::ok)
         .collect::<Vec<Entry>>();
-    assert_eq!(kinds(&saved), ["note", "ended"]);
-    assert!(saved.iter().any(
+    assert_eq!(kinds(&saved_entries), ["note", "ended"]);
+    assert!(saved_entries.iter().any(
         |entry| matches!(entry, Entry::Note { note, .. } if note.to_string() == "friend left")
     ));
 }

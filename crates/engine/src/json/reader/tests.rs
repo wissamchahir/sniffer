@@ -11,14 +11,14 @@ fn scalars(text: &str) -> Result<Vec<(String, Scalar<'_>)>, JsonError> {
 fn scalars_to(text: &str, deepest: usize) -> Result<Vec<(String, Scalar<'_>)>, JsonError> {
     let mut found = Vec::new();
     visit(text, deepest, &mut |path, scalar| {
-        let path: Vec<String> = path
+        let path_names: Vec<String> = path
             .iter()
             .map(|step| match step {
                 Step::Key(key) => key.to_string(),
                 Step::Index(index) => index.to_string(),
             })
             .collect();
-        found.push((path.join("."), scalar));
+        found.push((path_names.join("."), scalar));
     })?;
     Ok(found)
 }
@@ -281,14 +281,14 @@ fn scalars_along<'text>(
 ) -> Result<Vec<(String, Scalar<'text>)>, JsonError> {
     let mut found = Vec::new();
     visit_along(text, DEEPEST, patterns, &mut |path, scalar| {
-        let path: Vec<String> = path
+        let path_names: Vec<String> = path
             .iter()
             .map(|step| match step {
                 Step::Key(key) => key.to_string(),
                 Step::Index(index) => index.to_string(),
             })
             .collect();
-        found.push((path.join("."), scalar));
+        found.push((path_names.join("."), scalar));
     })?;
     Ok(found)
 }

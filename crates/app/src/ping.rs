@@ -123,9 +123,9 @@ fn ping(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let Some((given, rest)) = positional(&arguments) else {
-        return ping_peer(&arguments, output, format, host);
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let Some((given, rest)) = positional(&remaining_arguments) else {
+        return ping_peer(&remaining_arguments, output, format, host);
     };
     let target = echo_address(given)?;
     let options = options(rest, wording::PING_ADDRESS_OPTIONS)?;

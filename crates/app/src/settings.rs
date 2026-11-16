@@ -28,8 +28,8 @@ fn settings(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, wording::JSON_ONLY)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    options(&remaining_arguments, wording::JSON_ONLY)?;
     with_storage(host, |storage| {
         let values: Vec<(Setting, String, String)> = Setting::VARIANTS
             .iter()
@@ -76,8 +76,8 @@ fn set(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let [name, given] = arguments.as_slice() else {
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let [name, given] = remaining_arguments.as_slice() else {
         return Err(CommandFailure::Usage(wording::SET_ARGUMENTS.to_owned()));
     };
     let setting =

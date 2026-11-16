@@ -59,9 +59,9 @@ impl Log {
     pub(crate) fn beside(folders: &Result<Folders, FolderError>, clock: Clock) -> Self {
         folders.as_ref().map_or_else(
             |_| Self::default(),
-            |folders| {
+            |present_folders| {
                 Self(Some(Arc::new(Mutex::new(Written {
-                    path: path_in(folders),
+                    path: path_in(present_folders),
                     clock,
                 }))))
             },
@@ -70,9 +70,9 @@ impl Log {
 
     pub(crate) fn write(&self, entry: LogEntry<'_>) {
         if let Some(written) = &self.0 {
-            let written = written.lock().recovered();
-            let line = format!("{} {entry}\n", rfc3339(written.clock.now().wall));
-            drop(append(&written.path, line.as_bytes()));
+            let locked_written = written.lock().recovered();
+            let line = format!("{} {entry}\n", rfc3339(locked_written.clock.now().wall));
+            drop(append(&locked_written.path, line.as_bytes()));
         }
     }
 }
@@ -145,7 +145,7 @@ impl Reader {
     pub fn open(folders: Result<Folders, FolderError>, clock: Clock) -> Self {
         Self {
             changes: Changes::with_clock(clock),
-            path: folders.map(|folders| path_in(&folders)),
+            path: folders.map(|opened_folders| path_in(&opened_folders)),
         }
     }
 

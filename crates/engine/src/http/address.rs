@@ -58,10 +58,10 @@ impl HttpsAddress {
             return Err(AddressError::NotHttps);
         }
         let (host, port) = split_port(authority).ok_or(AddressError::NotHttps)?;
-        let host = HostName::parse(host).ok_or(AddressError::NotHttps)?;
+        let host_name = HostName::parse(host).ok_or(AddressError::NotHttps)?;
         Ok(Self {
             text: text.to_owned(),
-            host,
+            host: host_name,
             port,
             object: origin_form(object),
         })

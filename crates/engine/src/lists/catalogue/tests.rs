@@ -266,8 +266,8 @@ fn reads_each_address_list_from_an_excerpt_of_its_real_feed() {
             .find(|(key, _, _)| *key == entry.key)
             .unwrap_or_else(|| panic!("{} has an excerpt", entry.key));
         let blocks = addresses(format, excerpt.as_bytes()).expect("the excerpt reads");
-        let inside: IpAddr = inside.parse().expect("an address");
-        assert!(blocks.has_address(inside), "{}", entry.key);
+        let inside_address: IpAddr = inside.parse().expect("an address");
+        assert!(blocks.has_address(inside_address), "{}", entry.key);
     }
 }
 
@@ -282,8 +282,8 @@ fn reads_the_ipv6_ranges_of_each_feed_that_publishes_them() {
             panic!("{key} is a list of addresses");
         };
         let blocks = addresses(format, excerpt.as_bytes()).expect("the excerpt reads");
-        let inside: IpAddr = inside.parse().expect("an address");
-        assert!(blocks.has_address(inside), "{key}");
+        let inside_address: IpAddr = inside.parse().expect("an address");
+        assert!(blocks.has_address(inside_address), "{key}");
     }
 }
 

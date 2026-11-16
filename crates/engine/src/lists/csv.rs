@@ -241,9 +241,9 @@ mod tests {
     #[test]
     fn tells_a_blank_row_of_bytes_from_one_that_carries_a_field() {
         let blank = |fields: &[&'static [u8]]| {
-            let fields: Vec<Cow<'_, [u8]>> =
+            let cow_fields: Vec<Cow<'_, [u8]>> =
                 fields.iter().map(|field| Cow::Borrowed(*field)).collect();
-            is_blank(&fields)
+            is_blank(&cow_fields)
         };
         assert!(blank(&[b" \t"]));
         assert!(blank(&[b""]));

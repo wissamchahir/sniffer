@@ -42,7 +42,7 @@ fn value_source() -> ValueSource {
 }
 
 fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
-    let organization = organization.map(str::to_owned);
+    let owned_organization = organization.map(str::to_owned);
     let source = value_source();
     Sighting {
         address: IpAddr::V4(Ipv4Addr::from(address)),
@@ -81,8 +81,8 @@ fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
         classification_source: Some(source),
         owner: Owner::Unlisted,
         is_tunnel: false,
-        organization_source: organization.as_ref().map(|_| source),
-        organization,
+        organization_source: owned_organization.as_ref().map(|_| source),
+        organization: owned_organization,
         hostname: Some(ResolvedHostname::Verified("dns.google".to_owned())),
         hostname_source: Some(source),
         label: None,

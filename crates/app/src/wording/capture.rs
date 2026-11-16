@@ -98,7 +98,7 @@ pub(crate) const MIRRORING_ON: &str =
 
 pub(crate) fn watching(chosen: DeviceChoice, maker: Option<&str>) -> String {
     match maker {
-        Some(maker) => format!("Watching {chosen}, {}", shown(maker)),
+        Some(present_maker) => format!("Watching {chosen}, {}", shown(present_maker)),
         None => format!("Watching {chosen}"),
     }
 }
@@ -254,10 +254,10 @@ pub(crate) fn capture_state(state: &CaptureState, process: Option<&ProcessName>)
         return match state.pause_reason() {
             Some(PauseReason::You) => format!("Paused by you, run {}", run.number),
             Some(PauseReason::Process) => match process {
-                Some(process) => format!(
+                Some(present_process) => format!(
                     "Paused, run {}: {} isn't running, and Sniffer goes on when it starts",
                     run.number,
-                    shown(process.as_str())
+                    shown(present_process.as_str())
                 ),
                 None => format!("Paused, run {}: the process isn't running", run.number),
             },

@@ -158,7 +158,7 @@ where
             probe: inbox.probe.clone(),
         },
     );
-    let commands = Commands {
+    let command_handle = Commands {
         letters: inbox.sender.clone(),
         outbox: commands,
         lifecycle: Arc::clone(&lifecycle),
@@ -179,10 +179,10 @@ where
             log.write(LogEntry::Started(S::THREAD));
             drive(service, &inbox, &running.lifecycle, &clock, &log);
         })
-        .map(|thread| Handle {
-            commands,
+        .map(|spawned_thread| Handle {
+            commands: command_handle,
             view,
-            thread: Some(thread),
+            thread: Some(spawned_thread),
             ending: Mutex::new(ending),
             backlog,
             left_behind,
@@ -216,28 +216,29 @@ where
             }
             let now = clock.now();
             let due = service.due(now);
-            let wait = due.map_or(Some(Duration::MAX), |due| {
-                due.checked_duration_since(now.instant)
+            let wait = due.map_or(Some(Duration::MAX), |present_due| {
+                present_due
+                    .checked_duration_since(now.instant)
                     .filter(|wait| !wait.is_zero())
             });
-            let letter = wait.and_then(|wait| {
+            let letter = wait.and_then(|present_wait| {
                 let is_quiet = inbox.probe.has_no_errands();
                 inbox.try_receive().or_else(|| {
                     if is_quiet {
                         askers.answer_idle();
                     }
-                    inbox.receive(wait)
+                    inbox.receive(present_wait)
                 })
             });
             if letter.is_none() {
                 let woken_at = clock.now();
-                if due.is_some_and(|due| woken_at.instant >= due) {
+                if due.is_some_and(|present_due| woken_at.instant >= present_due) {
                     service.wake(woken_at);
                 }
             }
-            let mut letter = letter.or_else(|| inbox.try_receive());
+            let mut awaited_letter = letter.or_else(|| inbox.try_receive());
             let batch_started = Instant::now();
-            while let Some(next) = letter {
+            while let Some(next) = awaited_letter {
                 if let Letter::Event(event, _) = next {
                     service.event(event, clock.now());
                 } else if askers.has_answered_flush(next) {
@@ -247,8 +248,9 @@ where
                     service.command(command, clock.now());
                 }
                 let at = Instant::now();
-                let has_due_passed = due.is_some_and(|due| due > now.instant && at >= due);
-                let has_batch_ticked = due.is_none_or(|due| due <= now.instant)
+                let has_due_passed =
+                    due.is_some_and(|present_due| present_due > now.instant && at >= present_due);
+                let has_batch_ticked = due.is_none_or(|present_due| present_due <= now.instant)
                     && at.saturating_duration_since(batch_started) >= STATISTICS_INTERVAL;
                 if lifecycle.is_stopping()
                     || lifecycle.is_ended()
@@ -257,7 +259,7 @@ where
                 {
                     break;
                 }
-                letter = inbox.try_receive();
+                awaited_letter = inbox.try_receive();
             }
         }
     }));
@@ -268,8 +270,8 @@ where
         .map(|payload| cause_of(payload.as_ref()))
         .or_else(|| ended.err().map(|payload| cause_of(payload.as_ref())));
     let entry = match cause {
-        Some(cause) => {
-            lifecycle.die(cause);
+        Some(present_cause) => {
+            lifecycle.die(present_cause);
             LogEntry::Failed(S::THREAD)
         }
         None => LogEntry::Stopped(S::THREAD),

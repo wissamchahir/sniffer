@@ -316,11 +316,11 @@ fn keeps_a_line_whose_retry_time_it_cannot_write() {
         remembered.stamp().cloned(),
     );
     let decoded = decode(&encode([("mullvad", &memory)])).expect("a ledger");
-    let [(key, decoded)] = <[(String, Memory); 1]>::try_from(decoded).expect("one list");
+    let [(key, decoded_memory)] = <[(String, Memory); 1]>::try_from(decoded).expect("one list");
     assert_eq!(key, "mullvad");
-    assert_eq!(decoded.retry(), None);
-    assert_eq!(decoded.error(), remembered.error());
-    assert_eq!(decoded.stamp(), remembered.stamp());
+    assert_eq!(decoded_memory.retry(), None);
+    assert_eq!(decoded_memory.error(), remembered.error());
+    assert_eq!(decoded_memory.stamp(), remembered.stamp());
 }
 
 #[test]

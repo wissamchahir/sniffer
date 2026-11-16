@@ -227,9 +227,9 @@ pub const STEADY_DELAY: Duration = Duration::from_millis(14);
 
 #[must_use]
 pub fn reply_after(target: IpAddr, delay: Option<Duration>) -> Reply {
-    delay.map_or(Reply::TimedOut, |delay| Reply::Answered {
+    delay.map_or(Reply::TimedOut, |present_delay| Reply::Answered {
         from: target,
-        delay,
+        delay: present_delay,
     })
 }
 
@@ -529,12 +529,12 @@ pub struct HeldCapture {
 pub fn hold_capture_at_its_next_feed(sniffer: &Sniffer) -> Option<HeldCapture> {
     let (entered, has_entered) = mpsc::channel();
     let (release, gate) = mpsc::channel();
-    let gate = Mutex::new(gate);
+    let gate_slot = Mutex::new(gate);
     let is_first = AtomicBool::new(true);
     let sink = Sink::new(move |_: Feed| {
         if is_first.swap(false, Ordering::AcqRel) {
             entered.send(()).unwrap_or_default();
-            gate.lock().recovered().recv().unwrap_or_default();
+            gate_slot.lock().recovered().recv().unwrap_or_default();
         }
         true
     });
@@ -896,7 +896,7 @@ impl ServedPages {
             Matched::Whole => address == page.text,
             Matched::Part => address.contains(&page.text),
         });
-        let answer = served.map(|served| &served.answer);
+        let answer = served.map(|present_served| &present_served.answer);
         gives_up_when(matches!(answer, Some(Answer::Panic)), "the fetch gave up");
         match answer {
             Some(Answer::Page(page)) => Ok(page.clone()),
@@ -1384,8 +1384,8 @@ impl CaptureSystem for TestCapture {
             "the adapter list can't be read",
         );
         let probe = self.shared.probe.lock().recovered().clone();
-        if let Some(probe) = probe {
-            probe();
+        if let Some(present_probe) = probe {
+            present_probe();
         }
         let adapters = self.shared.adapters.lock().recovered().clone();
         if let Some(doorbell) = &self.doorbell {
@@ -1409,8 +1409,8 @@ impl CaptureSystem for TestCapture {
         Some(Box::new(DropGuard::new(
             Arc::downgrade(&self.shared),
             |shared: Weak<Shared>| {
-                if let Some(shared) = shared.upgrade() {
-                    *shared.watch.lock().recovered() = None;
+                if let Some(upgraded_shared) = shared.upgrade() {
+                    *upgraded_shared.watch.lock().recovered() = None;
                 }
             },
         )))
@@ -1621,15 +1621,15 @@ impl Computer {
 
     pub(crate) fn network(&self) -> ScriptedNetwork {
         let network = ScriptedNetwork::serving(self.served_pages()).reporting(self.reports);
-        let network = if self.can_exchange {
+        let exchange_network = if self.can_exchange {
             network
         } else {
             network.refusing_exchange("WinHTTP didn't open")
         };
         if self.has_no_watch {
-            network.without_watch()
+            exchange_network.without_watch()
         } else {
-            network
+            exchange_network
         }
     }
 

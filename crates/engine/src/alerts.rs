@@ -12,10 +12,10 @@ pub const OFF_WORD: &str = "off";
 
 #[must_use]
 pub fn switch_of(text: &str) -> Option<bool> {
-    let text = text.trim();
-    if text.eq_ignore_ascii_case(ON_WORD) {
+    let trimmed_text = text.trim();
+    if trimmed_text.eq_ignore_ascii_case(ON_WORD) {
         Some(true)
-    } else if text.eq_ignore_ascii_case(OFF_WORD) {
+    } else if trimmed_text.eq_ignore_ascii_case(OFF_WORD) {
         Some(false)
     } else {
         None

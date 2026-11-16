@@ -41,10 +41,10 @@ fn holds(format: &AddressFormat, download: &str, inside: [u8; 4], outside: [u8; 
 
 fn holds_ipv6(format: &AddressFormat, download: &str, inside: &str, outside: &str) -> usize {
     let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
-    let inside: Ipv6Addr = inside.parse().expect("an IPv6 address");
-    let outside: Ipv6Addr = outside.parse().expect("an IPv6 address");
-    assert!(blocks.has_address(inside), "{inside}");
-    assert!(!blocks.has_address(outside), "{outside}");
+    let inside_address: Ipv6Addr = inside.parse().expect("an IPv6 address");
+    let outside_address: Ipv6Addr = outside.parse().expect("an IPv6 address");
+    assert!(blocks.has_address(inside_address), "{inside_address}");
+    assert!(!blocks.has_address(outside_address), "{outside_address}");
     blocks.records()
 }
 

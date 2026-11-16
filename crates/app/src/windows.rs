@@ -85,10 +85,10 @@ fn install() {
 }
 
 unsafe extern "system" fn handler(event: u32) -> BOOL {
-    let event = event.cast_signed();
-    if should_stop_on(event) {
+    let signed_event = event.cast_signed();
+    if should_stop_on(signed_event) {
         interrupt::request();
-        if event == CTRL_CLOSE_EVENT {
+        if signed_event == CTRL_CLOSE_EVENT {
             FINISH.wait();
         }
         BOOL(1)
@@ -140,12 +140,12 @@ mod tests {
             .recv_timeout(PATIENCE)
             .expect("the handler thread starts");
         let state = FINISH.state.lock().expect("the finish state");
-        let (state, waited) = FINISH
+        let (waited_state, waited) = FINISH
             .changed
-            .wait_timeout_while(state, PATIENCE, |state| state.waiting == 0)
+            .wait_timeout_while(state, PATIENCE, |guarded_state| guarded_state.waiting == 0)
             .expect("the finish state");
         assert!(!waited.timed_out(), "the close handler never waited");
-        drop(state);
+        drop(waited_state);
         assert_eq!(
             receiver.try_recv(),
             Err(TryRecvError::Empty),

@@ -190,28 +190,28 @@ impl LookupService {
     }
 
     fn want(&mut self, address: IpAddr, now: Moment) -> LookUpAnswer {
-        let Some(address) = PublicAddress::parse(&self.special, address) else {
+        let Some(public_address) = PublicAddress::parse(&self.special, address) else {
             return LookUpAnswer::Refused(LookUpRefusal::NotPublic);
         };
         if self
             .lookups
-            .read(|lookups| lookups.is_known(address.address()))
+            .read(|lookups| lookups.is_known(public_address.address()))
         {
             return LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown);
         }
-        self.admit(address, now);
+        self.admit(public_address, now);
         LookUpAnswer::Queued
     }
 
     fn peer(&mut self, address: IpAddr, now: Moment) {
-        let Some(address) = PublicAddress::parse(&self.special, address) else {
+        let Some(public_address) = PublicAddress::parse(&self.special, address) else {
             return;
         };
         if !self
             .lookups
-            .read(|lookups| lookups.is_known(address.address()))
+            .read(|lookups| lookups.is_known(public_address.address()))
         {
-            self.admit(address, now);
+            self.admit(public_address, now);
         }
     }
 
@@ -336,13 +336,13 @@ impl LookupService {
                 lifetime,
             } => {
                 self.hostnames.succeed(peer);
-                let hostname = hostname.map_or(Settled::Nothing, Settled::Found);
+                let settled_hostname = hostname.map_or(Settled::Nothing, Settled::Found);
                 if let Some(kept) = self.shelving.kept() {
-                    kept.keep_hostname(peer, &hostname, lifetime, now.wall);
+                    kept.keep_hostname(peer, &settled_hostname, lifetime, now.wall);
                 }
                 let problem = self.kept_problem();
                 self.lookups.update(|lookups| {
-                    lookups.settle_hostname(peer, hostname, now.wall);
+                    lookups.settle_hostname(peer, settled_hostname, now.wall);
                     lookups.set_problem(problem);
                 });
                 self.resolve_next(now);
@@ -390,15 +390,15 @@ impl LookupService {
             None if self.registrations.is_empty() => None,
             None => self.next_registration(now),
         };
-        let Some(job) = job else {
+        let Some(present_job) = job else {
             return;
         };
-        let peer = job.peer();
-        let host = self.hosts.of(job.host());
+        let peer = present_job.peer();
+        let host = self.hosts.of(present_job.host());
         let is_sent = self
             .courier
             .running()
-            .is_some_and(|courier| courier.has_sent(job, self.mailbox.errand()));
+            .is_some_and(|courier| courier.has_sent(present_job, self.mailbox.errand()));
         if is_sent && let Some(address) = peer {
             self.lookups.update(|lookups| {
                 lookups.work_registration(address, Pending::InFlight { host });
@@ -422,8 +422,8 @@ impl LookupService {
                 .bootstrap
                 .base(address)
                 .and_then(|base| Job::registration(base, address));
-            if let Some(job) = job {
-                return Some(job);
+            if let Some(present_job) = job {
+                return Some(present_job);
             }
             let reason = match self.bootstrap.refusal(address) {
                 Some(refusal) => LookupFailure::BootstrapRefused(refusal),

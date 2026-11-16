@@ -399,9 +399,9 @@ fn names_each_vpn_company_from_real_rows_of_its_list() {
             .find(|(listed, _, _)| *listed == key)
             .expect("an excerpt of the real list");
         let lists = shelves(vec![(key, excerpt(key, rows))], &[]);
-        let inside: IpAddr = inside.parse().expect("an address");
+        let inside_address: IpAddr = inside.parse().expect("an address");
         assert_eq!(
-            lists.classify_on(inside, None, &SILENT),
+            lists.classify_on(inside_address, None, &SILENT),
             known(IpType::Vpn, Matched::List(owner)),
             "{key}"
         );
@@ -436,14 +436,14 @@ fn says_a_mobile_or_relay_type_shares_one_address_across_a_wide_area() {
         ("2606:4700::1", false),
         ("8.8.8.8", false),
     ] {
-        let address: IpAddr = address.parse().expect("an address");
+        let parsed_address: IpAddr = address.parse().expect("an address");
         assert_eq!(
             lists
-                .classify_on(address, None, &SILENT)
+                .classify_on(parsed_address, None, &SILENT)
                 .typing()
                 .is_location_unreliable(),
             is_unreliable,
-            "{address}"
+            "{parsed_address}"
         );
     }
     for &ip_type in IpType::VARIANTS {
@@ -521,11 +521,11 @@ fn reads_an_egress_row_as_a_relay_named_by_apple_before_cloudflare() {
         ),
         ("104.28.0.5", known(IpType::Unknown, Matched::Nothing)),
     ] {
-        let address: IpAddr = address.parse().expect("an address");
+        let parsed_address: IpAddr = address.parse().expect("an address");
         assert_eq!(
-            lists.classify_on(address, None, &SILENT),
+            lists.classify_on(parsed_address, None, &SILENT),
             expected,
-            "{address}"
+            "{parsed_address}"
         );
     }
 }
@@ -579,11 +579,11 @@ fn reads_a_starlink_row_as_satellite_only_on_a_network_starlink_announces() {
             known(IpType::Unknown, Matched::Nothing),
         ),
     ] {
-        let address: IpAddr = address.parse().expect("an address");
+        let parsed_address: IpAddr = address.parse().expect("an address");
         assert_eq!(
-            lists.classify_on(address, network, &SILENT),
+            lists.classify_on(parsed_address, network, &SILENT),
             expected,
-            "{address} on {network:?}"
+            "{parsed_address} on {network:?}"
         );
     }
 }
@@ -830,9 +830,9 @@ fn reads_comcast_networks_ipverse_files_as_hosting_as_isp() {
         &[],
     );
     for (network, address) in ANNOUNCED_ON_RIPESTAT {
-        let address: Ipv6Addr = address.parse().expect("an IPv6 address");
+        let parsed_address: Ipv6Addr = address.parse().expect("an IPv6 address");
         assert_eq!(
-            lists.classify_on(address, Some(network), &SILENT),
+            lists.classify_on(parsed_address, Some(network), &SILENT),
             known(
                 IpType::Isp,
                 Matched::Company {

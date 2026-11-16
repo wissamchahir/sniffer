@@ -144,8 +144,8 @@ impl Note {
     #[must_use]
     pub fn new(text: &str) -> Option<Self> {
         let line = one_line(text);
-        let line = line.trim();
-        (!line.is_empty()).then(|| Self(cut(line, LONGEST_NOTE).to_owned()))
+        let trimmed_line = line.trim();
+        (!trimmed_line.is_empty()).then(|| Self(cut(trimmed_line, LONGEST_NOTE).to_owned()))
     }
 }
 
@@ -474,43 +474,45 @@ fn written(entry: &Entry, layout: Layout) -> String {
 
 fn parse(line: &str, layout: Layout) -> Option<Entry> {
     let (time, rest) = line.split_once(' ')?;
-    let time = moment(time)?;
+    let parsed_time = moment(time)?;
     let (kind, fields) = rest.split_once(' ').unwrap_or((rest, ""));
     let keyword = Keyword::named(kind)?;
     match keyword {
         Keyword::Started => Some(Entry::Started {
-            time,
+            time: parsed_time,
             opening: opening(fields)?,
         }),
         Keyword::Resumed => Some(Entry::Resumed {
-            time,
+            time: parsed_time,
             opening: opening(fields)?,
         }),
         Keyword::Paused => Some(Entry::Paused {
-            time,
+            time: parsed_time,
             run: fields.parse().ok()?,
         }),
         Keyword::Closed => Some(Entry::Closed {
-            time,
+            time: parsed_time,
             run: fields.parse().ok()?,
         }),
-        Keyword::Sent => datagram(time, Direction::Sent, fields, layout).map(Entry::Datagram),
+        Keyword::Sent => {
+            datagram(parsed_time, Direction::Sent, fields, layout).map(Entry::Datagram)
+        }
         Keyword::Received => {
-            datagram(time, Direction::Received, fields, layout).map(Entry::Datagram)
+            datagram(parsed_time, Direction::Received, fields, layout).map(Entry::Datagram)
         }
         Keyword::Syn => layout
             .has_syn()
-            .then(|| syn(time, fields))
+            .then(|| syn(parsed_time, fields))
             .flatten()
             .map(Entry::Syn),
         Keyword::Note => Some(Entry::Note {
-            time,
+            time: parsed_time,
             note: Note::new(fields)?,
         }),
         Keyword::Statistics => {
             let [run, received, dropped] = exactly(fields, ' ')?;
             Some(Entry::Statistics {
-                time,
+                time: parsed_time,
                 statistics: RunStatistics {
                     run: run.parse().ok()?,
                     statistics: Statistics {
@@ -520,7 +522,9 @@ fn parse(line: &str, layout: Layout) -> Option<Entry> {
                 },
             })
         }
-        Keyword::Ended => fields.is_empty().then_some(Entry::Ended { time }),
+        Keyword::Ended => fields
+            .is_empty()
+            .then_some(Entry::Ended { time: parsed_time }),
     }
 }
 
@@ -592,33 +596,33 @@ fn datagram(
         ABSENT => None,
         text => Some(hardware(text)?),
     };
-    let (local, remote) = endpoints(local, remote)?;
-    if !layout.has_ipv6() && (local.is_ipv6() || remote.is_ipv6()) {
+    let (local_endpoint, remote_endpoint) = endpoints(local, remote)?;
+    if !layout.has_ipv6() && (local_endpoint.is_ipv6() || remote_endpoint.is_ipv6()) {
         return None;
     }
     let header = match header_fields {
         None | Some([ABSENT, ABSENT, ABSENT, ABSENT]) => None,
-        Some(header_fields) => Some(header_of(
-            header_fields,
-            local.is_ipv4() && remote.is_ipv4(),
+        Some(present_header_fields) => Some(header_of(
+            present_header_fields,
+            local_endpoint.is_ipv4() && remote_endpoint.is_ipv4(),
         )?),
     };
     Some(Datagram {
-        remote: remote.ip(),
-        reading: if remote.is_ipv4() && local.is_ipv4() {
+        remote: remote_endpoint.ip(),
+        reading: if remote_endpoint.is_ipv4() && local_endpoint.is_ipv4() {
             AddressReading::Ipv4Header
         } else {
             AddressReading::Ipv6Header
         },
-        local: local.ip(),
+        local: local_endpoint.ip(),
         sender_hardware: hardware,
         local_hardware: match direction {
             Direction::Sent => hardware,
             Direction::Received => None,
         },
         ports: Ports {
-            local: local.port(),
-            remote: remote.port(),
+            local: local_endpoint.port(),
+            remote: remote_endpoint.port(),
         },
         direction,
         bytes: bytes.parse().ok()?,
@@ -629,19 +633,19 @@ fn datagram(
 
 fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
     let [local, remote, address] = exactly(fields, ' ')?;
-    let (local, remote) = endpoints(local, remote)?;
+    let (local_endpoint, remote_endpoint) = endpoints(local, remote)?;
     let hardware = match address {
         ABSENT => None,
         text => Some(hardware(text)?),
     };
     Some(Syn {
-        remote: remote.ip(),
-        local: local.ip(),
+        remote: remote_endpoint.ip(),
+        local: local_endpoint.ip(),
         sender_hardware: hardware,
         local_hardware: None,
         ports: Ports {
-            local: local.port(),
-            remote: remote.port(),
+            local: local_endpoint.port(),
+            remote: remote_endpoint.port(),
         },
         time,
     })

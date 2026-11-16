@@ -48,8 +48,8 @@ impl Recording {
                     .as_bytes()
                     .chunks(2)
                     .map(|pair| {
-                        let pair = str::from_utf8(pair).expect("hex digits");
-                        u8::from_str_radix(pair, 16).expect("a hex byte")
+                        let hex_digits = str::from_utf8(pair).expect("hex digits");
+                        u8::from_str_radix(hex_digits, 16).expect("a hex byte")
                     })
                     .collect();
                 (

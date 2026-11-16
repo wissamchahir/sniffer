@@ -166,11 +166,11 @@ impl Shape {
             Self::NewPeers => (count, true),
             Self::KnownPeers => (count % limit, count < limit || count.is_multiple_of(2)),
         };
-        let host = Ipv4Addr::from(FIRST_PUBLIC_HOST.wrapping_add(host)).octets();
+        let host_octets = Ipv4Addr::from(FIRST_PUBLIC_HOST.wrapping_add(host)).octets();
         let (source, destination) = if is_sent {
-            (CONSOLE, host)
+            (CONSOLE, host_octets)
         } else {
-            (host, CONSOLE)
+            (host_octets, CONSOLE)
         };
         let (source_field, destination_field) = frame[12..20].split_at_mut(4);
         source_field.copy_from_slice(&source);
@@ -514,13 +514,13 @@ fn start_blasters(target: SocketAddr) -> (Arc<AtomicU64>, Arc<AtomicBool>, Vec<J
     let is_blasting = Arc::new(AtomicBool::new(true));
     let blasters = (0..BLASTERS)
         .map(|_| {
-            let sent = Arc::clone(&sent);
-            let is_blasting = Arc::clone(&is_blasting);
+            let shared_sent = Arc::clone(&sent);
+            let shared_is_blasting = Arc::clone(&is_blasting);
             thread::spawn(move || {
                 let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a sending socket");
-                while is_blasting.load(Ordering::Relaxed) {
+                while shared_is_blasting.load(Ordering::Relaxed) {
                     if socket.send_to(&[0; 64], target).is_ok() {
-                        sent.fetch_add(1, Ordering::Relaxed);
+                        shared_sent.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             })
@@ -569,20 +569,20 @@ fn flood(shape: Shape) {
         let handled = sniffer.handled().total();
         let peers = capture.peer_count;
         let read = delivered.load(Ordering::Relaxed);
-        let statistics = statistics.unwrap_or_default();
+        let reported_statistics = statistics.unwrap_or_default();
         let backlogs = Queues::backlogs(&sniffer, &recorder);
         let left_behind = Queues::left_behind(&sniffer, &recorder);
         largest.note(&backlogs);
         left.note(&left_behind);
         if second == FLOOD_SECONDS + 1 {
             sent_at_blast_end = sent.load(Ordering::Relaxed);
-            dropped_at_blast_end = statistics.dropped;
+            dropped_at_blast_end = reported_statistics.dropped;
         }
         println!(
             "{second}, {}, {}, {}, {read}, {handled}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {peers}, {}",
             sent.load(Ordering::Relaxed),
-            statistics.received,
-            statistics.dropped,
+            reported_statistics.received,
+            reported_statistics.dropped,
             backlogs.capture,
             backlogs.storage,
             backlogs.lookups,

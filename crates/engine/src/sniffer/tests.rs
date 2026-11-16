@@ -147,7 +147,8 @@ fn reads_the_local_time_of_two_peers_in_two_zones_and_none_for_a_city_without_a_
     assert_eq!(denver.zone.value, mountain);
     assert_eq!(denver.time, zones.read(mountain, now));
     assert_eq!(
-        [dallas.time, denver.time].map(|time| time.map(|time| time.utc_offset_minutes)),
+        [dallas.time, denver.time]
+            .map(|time| time.map(|present_time| present_time.utc_offset_minutes)),
         [Some(-360_i32), Some(-420_i32)]
     );
     assert_eq!(sniffer.local_time(HELSINKI), None);

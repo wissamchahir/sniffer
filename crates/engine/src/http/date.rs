@@ -166,10 +166,12 @@ where
 fn seconds_of_day(clock: &str) -> Option<i64> {
     match clock.split(':').collect::<Vec<_>>().as_slice() {
         [hour, minute, second] => {
-            let (hour, minute, second): (i64, i64, i64) =
+            let (hour_number, minute_number, second_number): (i64, i64, i64) =
                 (digits(hour, 2)?, digits(minute, 2)?, digits(second, 2)?);
-            (hour <= 23 && minute <= 59 && second <= 60).then_some(
-                hour * time::SECONDS_PER_HOUR + minute * time::SECONDS_PER_MINUTE + second,
+            (hour_number <= 23 && minute_number <= 59 && second_number <= 60).then_some(
+                hour_number * time::SECONDS_PER_HOUR
+                    + minute_number * time::SECONDS_PER_MINUTE
+                    + second_number,
             )
         }
         _ => None,
@@ -187,6 +189,11 @@ fn days_in_month(year: i64, month: u8) -> Option<i64> {
 }
 
 fn seconds_since_epoch(year: i64, month: u8, day: u8, clock: i64) -> i64 {
-    let month = month.saturating_add(1);
-    time::days_of_date(time::Date { year, month, day }) * time::SECONDS_PER_DAY + clock
+    let one_based_month = month.saturating_add(1);
+    time::days_of_date(time::Date {
+        year,
+        month: one_based_month,
+        day,
+    }) * time::SECONDS_PER_DAY
+        + clock
 }

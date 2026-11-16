@@ -446,16 +446,16 @@ impl Session {
         if before == after {
             return;
         }
-        if let Some(before) = before
-            && let Some(count) = self.deadlines.get_mut(&before)
+        if let Some(present_before) = before
+            && let Some(count) = self.deadlines.get_mut(&present_before)
         {
             *count = count.saturating_sub(1);
             if *count == 0 {
-                self.deadlines.remove(&before);
+                self.deadlines.remove(&present_before);
             }
         }
-        if let Some(after) = after {
-            let count = self.deadlines.entry(after).or_insert(0);
+        if let Some(present_after) = after {
+            let count = self.deadlines.entry(present_after).or_insert(0);
             *count = count.saturating_add(1);
         }
     }
@@ -528,7 +528,9 @@ impl Session {
             let starts: Vec<RelayStart> = self
                 .relay_starts
                 .iter()
-                .filter(|start| heard.is_some_and(|heard| distance(heard, start.at) <= within))
+                .filter(|start| {
+                    heard.is_some_and(|present_heard| distance(present_heard, start.at) <= within)
+                })
                 .copied()
                 .collect();
             for start in starts {

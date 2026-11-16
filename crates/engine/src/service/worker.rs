@@ -27,14 +27,16 @@ impl Worker {
         let stop = Arc::new(AtomicBool::new(false));
         let given = Stop(Arc::clone(&stop));
         let thread = thread::Builder::new().name(name.to_owned());
-        let thread = match stack {
+        let configured_thread = match stack {
             Some(size) => thread.stack_size(size),
             None => thread,
         };
-        thread.spawn(move || work(&given)).map(|thread| Self {
-            stop,
-            thread: Some(thread),
-        })
+        configured_thread
+            .spawn(move || work(&given))
+            .map(|spawned_thread| Self {
+                stop,
+                thread: Some(spawned_thread),
+            })
     }
 
     pub fn stop(&self) {

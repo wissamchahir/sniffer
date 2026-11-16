@@ -346,17 +346,17 @@ impl AddressList {
         let text = String::from_utf8(bytes)
             .ok()
             .ok_or(AddressListFailure::NotText)?;
-        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let unmarked_text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut addresses = Vec::new();
         let mut refused_lines = Vec::new();
-        for (position, line) in text.lines().enumerate() {
+        for (position, line) in unmarked_text.lines().enumerate() {
             let number = position.saturating_add(1);
-            let line = line.trim();
-            if line.is_empty() {
+            let trimmed_line = line.trim();
+            if trimmed_line.is_empty() {
                 continue;
             }
-            let Some(peer) = (line.len() <= LONGEST_ADDRESS_LINE)
-                .then(|| line.parse().ok())
+            let Some(peer) = (trimmed_line.len() <= LONGEST_ADDRESS_LINE)
+                .then(|| trimmed_line.parse().ok())
                 .flatten()
             else {
                 if is_checking {

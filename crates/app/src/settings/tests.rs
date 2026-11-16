@@ -246,15 +246,15 @@ fn run_with_a_peer(
     pages: &ServedPages,
 ) -> Outcome {
     let folders = scratch.folders();
-    let lookups = lookups.clone();
-    let pages = pages.clone();
+    let cloned_lookups = lookups.clone();
+    let cloned_pages = pages.clone();
     run_creating(
         arguments,
         move || {
             test_support::stepped()
                 .with_folders(Ok(folders.clone()))
-                .watching(ScriptedNetwork::serving(pages.clone()))
-                .resolving(lookups.clone())
+                .watching(ScriptedNetwork::serving(cloned_pages.clone()))
+                .resolving(cloned_lookups.clone())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(vec![Observation::Datagram(Datagram::sample(

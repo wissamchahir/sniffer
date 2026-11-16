@@ -268,8 +268,8 @@ impl Network for ScriptedNetwork {
             script.watchers.push(changes.clone());
             script.reach
         };
-        if let Some(reach) = reach {
-            changes.has_delivered(reach);
+        if let Some(current_reach) = reach {
+            changes.has_delivered(current_reach);
         }
         Some(Box::new(()))
     }

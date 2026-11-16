@@ -340,26 +340,26 @@ pub(crate) fn run_notifying(
     is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
     notify: impl Fn(&Notice) -> Result<(), Refusal> + Send + Sync + 'static,
 ) -> Outcome {
-    let arguments: Vec<String> = arguments
+    let owned_arguments: Vec<String> = arguments
         .iter()
         .map(|&argument| argument.to_owned())
         .collect();
     let (sender, receiver) = mpsc::channel();
-    let typed = typed.to_owned();
+    let owned_typed = typed.to_owned();
     thread::spawn(move || {
         let (mut output, mut errors) = (Vec::new(), Vec::new());
-        let typed = TypedLines::new(&typed);
+        let typed_lines = TypedLines::new(&owned_typed);
         let is_interrupted_once_read = || {
-            typed.wait_once_taken();
+            typed_lines.wait_once_taken();
             is_interrupted()
         };
         let host = host()
             .assembling(&parts)
-            .typing(&typed.typed)
+            .typing(&typed_lines.typed)
             .creating(&create)
             .interrupted_by(&is_interrupted_once_read)
             .notifying(&notify);
-        let code = command::run(&arguments, &mut output, &mut errors, &host);
+        let code = command::run(&owned_arguments, &mut output, &mut errors, &host);
         drop(sender.send(Outcome {
             code,
             output: String::from_utf8(output).expect("the output is text"),

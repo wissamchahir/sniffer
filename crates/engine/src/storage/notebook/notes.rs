@@ -98,10 +98,13 @@ pub(crate) fn write_label(
     peer: IpAddr,
     text: Option<&str>,
 ) -> Result<Change, EditError> {
-    let text = checked(text, LONGEST_LABEL, TextKind::Label)?;
-    save_text(database, "label", peer, text)?;
-    let text = text.map(str::to_owned);
-    Ok(Change::Label { peer, text })
+    let checked_text = checked(text, LONGEST_LABEL, TextKind::Label)?;
+    save_text(database, "label", peer, checked_text)?;
+    let owned_text = checked_text.map(str::to_owned);
+    Ok(Change::Label {
+        peer,
+        text: owned_text,
+    })
 }
 
 pub(crate) fn write_note(
@@ -109,10 +112,13 @@ pub(crate) fn write_note(
     peer: IpAddr,
     text: Option<&str>,
 ) -> Result<Change, EditError> {
-    let text = checked(text, LONGEST_NOTE, TextKind::Note)?;
-    save_text(database, "note", peer, text)?;
-    let text = text.map(str::to_owned);
-    Ok(Change::Note { peer, text })
+    let checked_text = checked(text, LONGEST_NOTE, TextKind::Note)?;
+    save_text(database, "note", peer, checked_text)?;
+    let owned_text = checked_text.map(str::to_owned);
+    Ok(Change::Note {
+        peer,
+        text: owned_text,
+    })
 }
 
 fn save_text(

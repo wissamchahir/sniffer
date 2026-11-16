@@ -171,8 +171,8 @@ impl Resolution {
                         lifetime: shortest,
                     };
                 }
-                let fallback = answer_fallback(fallback, name, shortest);
-                continue_names(peer, lifetime, remaining, fallback)
+                let answered_fallback = answer_fallback(fallback, name, shortest);
+                continue_names(peer, lifetime, remaining, answered_fallback)
             }
             (
                 Self::Address {
@@ -185,8 +185,8 @@ impl Resolution {
                 DnsReply::Missing { lifetime: forward },
             ) => {
                 let shortest = lifetime.min(forward);
-                let fallback = answer_fallback(fallback, name, shortest);
-                continue_names(peer, lifetime, remaining, fallback)
+                let answered_fallback = answer_fallback(fallback, name, shortest);
+                continue_names(peer, lifetime, remaining, answered_fallback)
             }
             (
                 Self::Address {
@@ -198,8 +198,8 @@ impl Resolution {
                 },
                 DnsReply::Failed(reason),
             ) => {
-                let fallback = failed_fallback(fallback, reason);
-                continue_names(peer, lifetime, remaining, fallback)
+                let reasoned_fallback = failed_fallback(fallback, reason);
+                continue_names(peer, lifetime, remaining, reasoned_fallback)
             }
             (Self::Pointer { peer }, DnsReply::Addresses { .. })
             | (Self::Address { peer, .. }, DnsReply::Names { .. }) => LookupProgress::Failed {
@@ -237,7 +237,7 @@ fn start_names(peer: IpAddr, lifetime: Duration, names: &[String]) -> LookupProg
 
 fn answer_fallback(fallback: Option<Fallback>, name: String, lifetime: Duration) -> Fallback {
     match fallback {
-        Some(fallback @ Fallback::Unverified { .. }) => fallback,
+        Some(unverified_fallback @ Fallback::Unverified { .. }) => unverified_fallback,
         Some(Fallback::Failed(_)) | None => Fallback::Unverified { name, lifetime },
     }
 }
@@ -281,13 +281,13 @@ fn continue_names(
 }
 
 fn valid_names(names: &[String]) -> VecDeque<String> {
-    let mut names: Vec<String> = names
+    let mut hostname_texts: Vec<String> = names
         .iter()
         .filter_map(|name| hostname_text(name))
         .collect();
-    names.sort();
-    names.dedup();
-    names.into()
+    hostname_texts.sort();
+    hostname_texts.dedup();
+    hostname_texts.into()
 }
 
 #[cfg(any(windows, test))]
@@ -461,9 +461,9 @@ pub(crate) fn reads_answer(bytes: &[u8]) -> usize {
 }
 
 fn hostname_text(name: &str) -> Option<String> {
-    let name = name.strip_suffix('.').unwrap_or(name);
-    let is_hostname = name.len() <= LONGEST_NAME && name.split('.').all(is_label);
-    is_hostname.then(|| name.to_ascii_lowercase())
+    let unrooted_name = name.strip_suffix('.').unwrap_or(name);
+    let is_hostname = unrooted_name.len() <= LONGEST_NAME && unrooted_name.split('.').all(is_label);
+    is_hostname.then(|| unrooted_name.to_ascii_lowercase())
 }
 
 fn is_label(label: &str) -> bool {

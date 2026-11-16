@@ -72,12 +72,12 @@ where
     let count = table
         .first_chunk::<{ size_of::<u32>() }>()
         .map_or(0, |count| u32::from_ne_bytes(*count));
-    let count = usize::try_from(count).unwrap_or(usize::MAX);
+    let usize_count = usize::try_from(count).unwrap_or(usize::MAX);
     table
         .get(first..)
         .unwrap_or_default()
         .chunks_exact(size_of::<Row>())
-        .take(count)
+        .take(usize_count)
         .map(|bytes| endpoint(unsafe { bytes.as_ptr().cast::<Row>().read_unaligned() }))
         .collect()
 }
@@ -113,10 +113,10 @@ fn processes() -> Result<Vec<Process>, Message> {
             .get(..length)
             .map(String::from_utf16_lossy)
             .and_then(|name| ProcessName::new(&name));
-        if let Some(name) = name {
+        if let Some(process_name) = name {
             processes.push(Process {
                 id: entry.th32ProcessID,
-                name,
+                name: process_name,
             });
         }
         found = unsafe { Process32NextW(snapshot.0, &raw mut entry) };

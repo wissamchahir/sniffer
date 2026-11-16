@@ -14,13 +14,13 @@ use crate::libpcap;
 use crate::npcap;
 
 fn adapter(name: &str, description: &str, address: [u8; 4], prefix_length: u8) -> Adapter {
-    let address = Ipv4Addr::from(address);
+    let ipv4_address = Ipv4Addr::from(address);
     Adapter {
         name: name.to_owned(),
         description: description.to_owned(),
         addresses: vec![InterfaceAddress {
-            address,
-            network: Subnet::new(address, prefix_length).expect("a block"),
+            address: ipv4_address,
+            network: Subnet::new(ipv4_address, prefix_length).expect("a block"),
         }],
     }
 }
@@ -84,7 +84,7 @@ fn wifi_address() -> IpAddr {
 fn reported(address: [u8; 4], netmask: Option<[u8; 4]>) -> ReportedAddress {
     ReportedAddress {
         address: Ipv4Addr::from(address),
-        netmask: netmask.map(|netmask| IpAddr::V4(Ipv4Addr::from(netmask))),
+        netmask: netmask.map(|netmask_octets| IpAddr::V4(Ipv4Addr::from(netmask_octets))),
     }
 }
 

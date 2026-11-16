@@ -49,8 +49,12 @@ fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
         let ranges = (0..records)
             .map(|index| {
                 let address = u32::try_from(index).expect("a small index");
-                let address = address.saturating_mul(2);
-                IpRange::new(Ipv4Addr::from(address), Ipv4Addr::from(address)).expect("a range")
+                let doubled_address = address.saturating_mul(2);
+                IpRange::new(
+                    Ipv4Addr::from(doubled_address),
+                    Ipv4Addr::from(doubled_address),
+                )
+                .expect("a range")
             })
             .collect();
         Index::Blocks(Blocks::new(ranges))
@@ -87,10 +91,10 @@ fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
         ),
         (
             database(),
-            held(0, built.map(|built| built + Duration::from_secs(1))),
+            held(0, built.map(|built_at| built_at + Duration::from_secs(1))),
             Err(Failure::Older {
                 built,
-                held: built.map(|built| built + Duration::from_secs(1)),
+                held: built.map(|built_at| built_at + Duration::from_secs(1)),
             }),
         ),
         (database(), held(0, built), Ok(())),
@@ -505,10 +509,10 @@ fn keeps_last_months_city_file_until_this_months_is_published() {
     let cities = catalogue_entry("dbip-city-lite");
     let mut packed = GzEncoder::new(Vec::new(), Compression::default());
     io::Write::write_all(&mut packed, CITIES).expect("the fixture packs");
-    let packed = packed.finish().expect("the fixture packs");
+    let packed_bytes = packed.finish().expect("the fixture packs");
     let (mut http, _) = serving(vec![
         ("2026-11", answer(404, b"")),
-        ("2026-10", answer(200, &packed)),
+        ("2026-10", answer(200, &packed_bytes)),
     ]);
     let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
     let (latest_stamp, _) = kept(refreshed).expect("last month's file is kept");
@@ -524,7 +528,7 @@ fn keeps_last_months_city_file_until_this_months_is_published() {
     held.held.stamp = Some(&last);
     let (mut held_http, _) = serving(vec![
         ("2026-11", answer(404, b"")),
-        ("2026-10", answer(200, &packed)),
+        ("2026-10", answer(200, &packed_bytes)),
     ]);
     assert_eq!(
         refresh(&held, &mut held_http, &shelf).err(),
@@ -535,12 +539,14 @@ fn keeps_last_months_city_file_until_this_months_is_published() {
     older.held.stamp = Some(&older_stamp);
     let (mut older_http, _) = serving(vec![
         ("2026-11", answer(404, b"")),
-        ("2026-10", answer(200, &packed)),
+        ("2026-10", answer(200, &packed_bytes)),
     ]);
     let (stamp, _) =
         kept(refresh(&older, &mut older_http, &shelf)).expect("last month's file is kept");
     assert_eq!(stamp, Some(month("2026-10")));
-    let cut = packed.get(..packed.len() - 9).expect("a long file");
+    let cut = packed_bytes
+        .get(..packed_bytes.len() - 9)
+        .expect("a long file");
     let (mut cut_http, _) = serving(vec![("2026-11", answer(200, cut))]);
     assert!(matches!(
         refresh(&held, &mut cut_http, &shelf),
@@ -548,8 +554,8 @@ fn keeps_last_months_city_file_until_this_months_is_published() {
     ));
     let mut countries = GzEncoder::new(Vec::new(), Compression::default());
     io::Write::write_all(&mut countries, COUNTRIES).expect("the fixture packs");
-    let countries = countries.finish().expect("the fixture packs");
-    let (mut countries_http, _) = serving(vec![("2026-11", answer(200, &countries))]);
+    let countries_bytes = countries.finish().expect("the fixture packs");
+    let (mut countries_http, _) = serving(vec![("2026-11", answer(200, &countries_bytes))]);
     assert!(matches!(
         refresh(&held, &mut countries_http, &shelf),
         Err(Failure::Unparsed(_))

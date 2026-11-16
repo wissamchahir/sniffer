@@ -14,8 +14,8 @@ pub(super) fn peer(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, wording::PEER_COMMAND.options)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, wording::PEER_COMMAND.options)?;
     let peer = resolve(&options, host)?;
     let text = with_engine(host, |sniffer| {
         let notes = sniffer.notes(peer)?;
@@ -53,8 +53,8 @@ pub(super) fn history(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, wording::JSON_ONLY)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    options(&remaining_arguments, wording::JSON_ONLY)?;
     let text = with_storage(host, |storage| {
         let found = storage.everyone()?;
         Ok(rendered(

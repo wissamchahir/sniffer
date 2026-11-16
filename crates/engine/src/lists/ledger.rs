@@ -181,18 +181,20 @@ pub(crate) fn encode<'memory>(
 }
 
 fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, UnreadLedger> {
-    let ledger = String::from_utf8_lossy(ledger);
-    match version(&ledger)? {
+    let ledger_text = String::from_utf8_lossy(ledger);
+    match version(&ledger_text)? {
         Some(CURRENT_VERSION) => Ok(memories(
-            ledger.lines().skip(1),
+            ledger_text.lines().skip(1),
             Encoding::Escaped,
             FailureKind::of,
         )),
-        Some(OLDEST_ESCAPED_VERSION..CURRENT_VERSION) => {
-            Ok(memories(ledger.lines().skip(1), Encoding::Escaped, unknown))
-        }
+        Some(OLDEST_ESCAPED_VERSION..CURRENT_VERSION) => Ok(memories(
+            ledger_text.lines().skip(1),
+            Encoding::Escaped,
+            unknown,
+        )),
         Some(version) => Err(UnreadLedger::UnknownVersion(version)),
-        None => Ok(memories(ledger.lines(), Encoding::Plain, unknown)),
+        None => Ok(memories(ledger_text.lines(), Encoding::Plain, unknown)),
     }
 }
 
@@ -267,7 +269,9 @@ fn memory(
         Memory::new(
             confirmed,
             Validators::parse(entity_tag, last_modified),
-            error.map(|error| Trouble::new(error, retry(streak, not_before, is_told))),
+            error.map(|recorded_error| {
+                Trouble::new(recorded_error, retry(streak, not_before, is_told))
+            }),
             stamp,
         ),
     ))
@@ -275,7 +279,9 @@ fn memory(
 
 fn retry(streak: Option<u32>, not_before: Option<SystemTime>, is_told: bool) -> Option<Retry> {
     match (streak, not_before) {
-        (Some(streak), Some(not_before)) => Some(Retry::new(not_before, streak, is_told)),
+        (Some(known_streak), Some(known_not_before)) => {
+            Some(Retry::new(known_not_before, known_streak, is_told))
+        }
         _ => None,
     }
 }

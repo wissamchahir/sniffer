@@ -44,11 +44,11 @@ struct Bench {
 impl Bench {
     fn start(capture: TestCapture) -> Self {
         let changes = Changes::default();
-        let capture = TestCapture {
+        let doorbell_capture = TestCapture {
             doorbell: Some(changes.doorbell()),
             ..capture
         };
-        let system = capture.clone();
+        let system = doorbell_capture.clone();
         let handle = start(Capturing::default(), &changes, move |publisher, mailbox| {
             CaptureService::new(
                 publisher,
@@ -59,7 +59,7 @@ impl Bench {
         })
         .expect("the capture service starts");
         let bench = Self {
-            capture,
+            capture: doorbell_capture,
             changes,
             handle,
         };
@@ -624,10 +624,10 @@ fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
     assert!(
         bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
     );
-    let read = read.lock().recovered().clone();
+    let read_states = read.lock().recovered().clone();
     assert!(
-        matches!(read.as_slice(), [CaptureState::Capturing { .. }]),
-        "{read:?}"
+        matches!(read_states.as_slice(), [CaptureState::Capturing { .. }]),
+        "{read_states:?}"
     );
 }
 
@@ -883,7 +883,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
     ))));
     let (entered, entering) = mpsc::channel();
     let (release, gate) = mpsc::channel::<()>();
-    let gate = Mutex::new(gate);
+    let gate_slot = Mutex::new(gate);
     let is_holding = AtomicBool::new(true);
     assert!(
         bench
@@ -891,7 +891,8 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
             .has_subscribed(Subscription::Feed(Sink::new(move |feed| {
                 if matches!(feed, Feed::Datagram(_)) && is_holding.swap(false, Ordering::AcqRel) {
                     entered.send(()).unwrap_or_default();
-                    gate.lock()
+                    gate_slot
+                        .lock()
                         .recovered()
                         .recv_timeout(PATIENCE)
                         .unwrap_or_default();

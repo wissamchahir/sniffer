@@ -14,8 +14,8 @@ pub(super) fn wait_for_answer<T>(
         if is_interrupted() {
             return Waited::Interrupted;
         }
-        let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
-            deadline
+        let wait = deadline.map_or(STATISTICS_INTERVAL, |present_deadline| {
+            present_deadline
                 .saturating_duration_since(clock.now().instant)
                 .min(STATISTICS_INTERVAL)
         });
@@ -26,7 +26,8 @@ pub(super) fn wait_for_answer<T>(
         match answered {
             Ok(answer) => break Waited::Ready(answer),
             Err(RecvTimeoutError::Timeout) => {
-                if deadline.is_some_and(|deadline| clock.now().instant >= deadline) {
+                if deadline.is_some_and(|present_deadline| clock.now().instant >= present_deadline)
+                {
                     break Waited::Late;
                 }
             }

@@ -72,10 +72,14 @@ mod tests {
     #[test]
     fn reports_the_current_addresses_as_soon_as_it_starts() {
         let (sender, receiver) = mpsc::channel();
-        let sender = Mutex::new(sender);
+        let shared_sender = Mutex::new(sender);
         let watch = AddressWatch::start(
             move || {
-                drop(sender.lock().map(|sender| sender.send(())));
+                drop(
+                    shared_sender
+                        .lock()
+                        .map(|locked_sender| locked_sender.send(())),
+                );
             },
             |_| {},
         )
@@ -87,10 +91,14 @@ mod tests {
     #[test]
     fn releases_its_callback_once_stopped() {
         let (sender, receiver) = mpsc::channel();
-        let sender = Mutex::new(sender);
+        let shared_sender = Mutex::new(sender);
         let watch = AddressWatch::start(
             move || {
-                drop(sender.lock().map(|sender| sender.send(())));
+                drop(
+                    shared_sender
+                        .lock()
+                        .map(|locked_sender| locked_sender.send(())),
+                );
             },
             |_| {},
         )

@@ -83,8 +83,10 @@ impl Facts {
         });
         let left = self.silences(|first, second| {
             let (from, to) = (timeline.segment(first), timeline.segment(second));
-            from.zip(to).is_some_and(|(from, to)| {
-                from.region == to.region && is_in_play(from.activity) && is_in_play(to.activity)
+            from.zip(to).is_some_and(|(from_segment, to_segment)| {
+                from_segment.region == to_segment.region
+                    && is_in_play(from_segment.activity)
+                    && is_in_play(to_segment.activity)
             })
         });
         let stream_gap = self.stream_gap(&timeline);
@@ -225,7 +227,7 @@ impl Facts {
     }
 
     fn stream_lasts(&self, timeline: &Timeline, stream_gap: Option<u64>) -> Outcome {
-        let Some(stream_gap) = stream_gap else {
+        let Some(known_stream_gap) = stream_gap else {
             return Outcome::NotMeasured(Unmeasured::NoStreamGap);
         };
         let mut longest = Longest::new();
@@ -244,7 +246,7 @@ impl Facts {
             for (first, second) in at_home.iter().zip(at_home.iter().skip(1)) {
                 let is_steady = first.run == second.run
                     && timeline.run(first.time) == timeline.run(second.time)
-                    && second.time.saturating_sub(first.time) <= stream_gap;
+                    && second.time.saturating_sub(first.time) <= known_stream_gap;
                 if is_steady {
                     let began = *start.get_or_insert(first.time);
                     bursts.push(second.time.saturating_sub(began));
@@ -309,14 +311,14 @@ impl Facts {
             if !distances.is_empty() {
                 joins += 1;
                 let count = u64::try_from(distances.len()).unwrap_or(u64::MAX);
-                fewest = Some(fewest.map_or(count, |fewest| fewest.min(count)));
+                fewest = Some(fewest.map_or(count, |present_fewest| present_fewest.min(count)));
                 within.add_all(distances.into_iter());
             }
         }
         let together = fewest.map_or_else(
             || Outcome::NotMeasured(Unmeasured::NoRelayedJoin),
-            |fewest| Outcome::Measured {
-                value: MeasuredValue::Peers(fewest),
+            |present_fewest| Outcome::Measured {
+                value: MeasuredValue::Peers(present_fewest),
                 count: joins,
                 evidence: Evidence::Joins,
             },
@@ -337,12 +339,13 @@ impl Facts {
             .map(|series| (series.packets.iter().filter(is_voice).count(), series))
             .filter(|(count, _)| *count > 0)
             .max_by_key(|(count, _)| *count);
-        let Some((count, host)) = host else {
+        let Some((count, chat_host)) = host else {
             let why = Outcome::NotMeasured(Unmeasured::NoPartyChat);
             return (why, why);
         };
         let sizes = || {
-            host.packets
+            chat_host
+                .packets
                 .iter()
                 .filter(is_voice)
                 .map(|packet| u64::from(packet.bytes))

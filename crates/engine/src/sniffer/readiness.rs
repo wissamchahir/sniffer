@@ -464,12 +464,14 @@ mod tests {
         }));
         sniffer.doorbell().ring();
         let asked = Need::Started(Some(Choice::Automatic));
-        let release = Mutex::new(Some(release));
+        let release_slot = Mutex::new(Some(release));
         let released_when_waiting = || {
             if waiting_for().as_ref() == Some(&asked)
-                && let Some(release) = release.lock().expect("the release").take()
+                && let Some(taken_release) = release_slot.lock().expect("the release").take()
             {
-                release.send(()).expect("the second Npcap check continues");
+                taken_release
+                    .send(())
+                    .expect("the second Npcap check continues");
             }
             false
         };
@@ -478,7 +480,7 @@ mod tests {
             Readiness::Ready
         );
         assert_eq!(
-            release.lock().expect("the release").as_ref().map(drop),
+            release_slot.lock().expect("the release").as_ref().map(drop),
             None,
             "the start was waiting when the second Npcap check was released"
         );

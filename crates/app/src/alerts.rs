@@ -31,8 +31,8 @@ fn alerts(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, wording::ALERTS_COMMAND.options)?;
+    let (format, remaining_arguments) = chosen_format(arguments)?;
+    let options = options(&remaining_arguments, wording::ALERTS_COMMAND.options)?;
     let mut switches = Vec::new();
     for &kind in AlertKind::VARIANTS {
         let flag = flag(kind);

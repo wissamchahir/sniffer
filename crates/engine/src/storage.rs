@@ -194,8 +194,8 @@ impl Stored {
 
     pub(crate) fn apply(&mut self, change: Change) {
         match change {
-            Change::Note(change) => self.notes.apply(change),
-            Change::List(change) => self.lists.apply(change),
+            Change::Note(note_change) => self.notes.apply(note_change),
+            Change::List(list_change) => self.lists.apply(list_change),
             Change::AddedRule(rule) => self.rules.insert(rule),
             Change::ChangedRule(rule) => self.rules.update(&rule),
             Change::RemovedRule(id) => self.rules.remove(id),
@@ -210,18 +210,18 @@ impl Stored {
 
 #[cfg(any(test, feature = "testing"))]
 pub fn refuse_rule(folders: &Folders, pattern: &str) -> Result<(), Problem> {
-    let pattern = pattern.replace('\'', "''");
+    let escaped_pattern = pattern.replace('\'', "''");
     File::Notebook.open(folders.local())?.execute(&format!(
-        "CREATE TRIGGER refuse BEFORE INSERT ON rules WHEN new.value = '{pattern}' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;"
+        "CREATE TRIGGER refuse BEFORE INSERT ON rules WHEN new.value = '{escaped_pattern}' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;"
     ))?;
     Ok(())
 }
 
 #[cfg(any(test, feature = "testing"))]
 pub fn refuse_setting(folders: &Folders, name: &str) -> Result<(), Problem> {
-    let name = name.replace('\'', "''");
+    let escaped_name = name.replace('\'', "''");
     File::Notebook.open(folders.local())?.execute(&format!(
-        "CREATE TRIGGER refuse_setting BEFORE INSERT ON settings WHEN new.name = '{name}' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;"
+        "CREATE TRIGGER refuse_setting BEFORE INSERT ON settings WHEN new.name = '{escaped_name}' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;"
     ))?;
     Ok(())
 }

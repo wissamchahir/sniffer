@@ -95,15 +95,15 @@ pub(crate) fn date_of_days(days_since_epoch: i64) -> Date {
 #[must_use]
 pub(crate) fn days_of_date(date: Date) -> i64 {
     let Date { year, month, day } = date;
-    let month = i64::from(month);
-    let day = i64::from(day);
-    let shifted_year = year - i64::from(month <= 2);
+    let month_number = i64::from(month);
+    let day_number = i64::from(day);
+    let shifted_year = year - i64::from(month_number <= 2);
     let era = shifted_year.div_euclid(YEARS_PER_ERA);
     let year_of_era = shifted_year - era * YEARS_PER_ERA;
-    let month_from_march = (month + MONTHS_PER_YEAR - MARCH).rem_euclid(MONTHS_PER_YEAR);
+    let month_from_march = (month_number + MONTHS_PER_YEAR - MARCH).rem_euclid(MONTHS_PER_YEAR);
     let day_of_year = (DAYS_PER_MARCH_GROUP * month_from_march + MARCH_GROUP_OFFSET)
         / MONTHS_PER_MARCH_GROUP
-        + day
+        + day_number
         - 1;
     let day_of_era = year_of_era * DAYS_PER_YEAR + year_of_era / YEARS_PER_LEAP_DAY
         - year_of_era / YEARS_PER_CENTURY

@@ -569,9 +569,10 @@ mod tests {
         let bytes = (way != "mapped").then(|| fs::read(&path).expect("the file reads"));
         let read = started.elapsed();
         let opening = Instant::now();
-        if let Some(layout) = layout {
-            let database = MaxMindDatabase::open(bytes.expect("a daily file is loaded"), layout)
-                .expect("the file opens");
+        if let Some(known_layout) = layout {
+            let database =
+                MaxMindDatabase::open(bytes.expect("a daily file is loaded"), known_layout)
+                    .expect("the file opens");
             let records = (way == "walked").then(|| database.records());
             println!(
                 "way={way} read_ms={:.4} open_ms={:.4} working_set_after_open={} records={}",
@@ -583,7 +584,7 @@ mod tests {
             return;
         }
         let cities = match bytes {
-            Some(bytes) => Cities::open(bytes),
+            Some(file_bytes) => Cities::open(file_bytes),
             None => Cities::mapped(&path),
         }
         .expect("the file opens");

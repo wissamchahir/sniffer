@@ -332,7 +332,7 @@ impl Read for Guarded<'_> {
 }
 
 fn is_overdue(deadline: Option<Instant>) -> bool {
-    deadline.is_some_and(|deadline| Instant::now() >= deadline)
+    deadline.is_some_and(|present_deadline| Instant::now() >= present_deadline)
 }
 
 pub(super) enum Saving<'sink> {
@@ -356,7 +356,7 @@ impl Write for Saving<'_> {
             Self::Failed => return Err(io::Error::from(io::ErrorKind::WriteZero)),
         };
         match written {
-            Ok(written) if written > 0 => Ok(written),
+            Ok(written_length) if written_length > 0 => Ok(written_length),
             Ok(_) => {
                 *self = Self::Failed;
                 Ok(0)

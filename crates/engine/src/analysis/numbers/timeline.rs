@@ -18,8 +18,8 @@ pub(super) struct Segment {
 }
 
 pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
-    let mut notes: Vec<_> = notes.iter().collect();
-    notes.sort_by_key(|(time, _)| *time);
+    let mut sorted_notes: Vec<_> = notes.iter().collect();
+    sorted_notes.sort_by_key(|(time, _)| *time);
     let mut current = Segment {
         start: 0,
         activity: None,
@@ -28,7 +28,7 @@ pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
         run: 0,
     };
     let mut segments = vec![current];
-    for (time, note) in notes {
+    for (time, note) in sorted_notes {
         let previous = current;
         match Marker::named(note) {
             Some(Marker::Home) => current.activity = Some(Activity::Home),

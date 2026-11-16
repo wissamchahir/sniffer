@@ -85,18 +85,18 @@ pub(crate) fn alert(alert: &Alert) -> String {
             addresses,
             maker,
         } => {
-            let hardware = DeviceChoice::Device(*hardware);
+            let device_choice = DeviceChoice::Device(*hardware);
             let place = if addresses.is_empty() {
                 "with no address yet".to_owned()
             } else {
                 format!("at {}", addresses_text(addresses))
             };
             match maker {
-                Some(maker) => format!(
-                    "Alert: new device {hardware} {place}, made by {}.",
-                    shown(maker)
+                Some(present_maker) => format!(
+                    "Alert: new device {device_choice} {place}, made by {}.",
+                    shown(present_maker)
                 ),
-                None => format!("Alert: new device {hardware} {place}."),
+                None => format!("Alert: new device {device_choice} {place}."),
             }
         }
         Alert::LineLoss {
@@ -154,9 +154,9 @@ fn notice_line(alert: &Alert) -> String {
                 line.push_str(" at ");
                 line.push_str(&addresses_text(addresses));
             }
-            if let Some(maker) = maker {
+            if let Some(present_maker) = maker {
                 line.push_str(", ");
-                line.push_str(&shown(maker));
+                line.push_str(&shown(present_maker));
             }
             line
         }

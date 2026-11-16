@@ -214,13 +214,13 @@ impl<'report> Lines<'report> {
         else {
             return Err(unreadable());
         };
-        let length = seconds(length);
-        let packets = amount(packets, PACKETS_SUFFIX);
-        match (name.trim().is_empty(), length, packets) {
-            (false, Some(length), Some(packets)) => Ok(RecordingFacts {
+        let parsed_length = seconds(length);
+        let parsed_packets = amount(packets, PACKETS_SUFFIX);
+        match (name.trim().is_empty(), parsed_length, parsed_packets) {
+            (false, Some(present_length), Some(present_packets)) => Ok(RecordingFacts {
                 name: name.to_owned(),
-                length,
-                packets,
+                length: present_length,
+                packets: present_packets,
             }),
             _ => Err(unreadable()),
         }
@@ -256,14 +256,14 @@ impl<'report> Lines<'report> {
                     .is_some_and(|(what, how)| !what.trim().is_empty() && !how.trim().is_empty())
             })
             .ok_or_else(unreadable)?;
-        let samples = whole(samples).ok_or_else(unreadable)?;
+        let whole_samples = whole(samples).ok_or_else(unreadable)?;
         let amount = read(shown).ok_or_else(unreadable)?;
-        if samples == 0 {
+        if whole_samples == 0 {
             return Err(Refusal::NoSamples(number));
         }
         Ok(Measured {
             amount,
-            samples,
+            samples: whole_samples,
             how: evidence.to_owned(),
         })
     }
@@ -282,7 +282,7 @@ impl<'report> Lines<'report> {
 
 fn seconds(text: &str) -> Option<Duration> {
     text.strip_suffix(SECONDS_SUFFIX)
-        .and_then(|text| text.parse().ok())
+        .and_then(|present_text| present_text.parse().ok())
         .map(Microseconds::as_duration)
 }
 
@@ -322,7 +322,10 @@ impl Numbers {
             lines.measured(Measurement::VoiceLargest, |text| amount(text, BYTES_SUFFIX))?;
         let relaying_above = lines.measured(Measurement::RelayingAbove, times)?;
         let voice = match (smallest, largest) {
-            (Some(smallest), Some(largest)) => Some(Voice { smallest, largest }),
+            (Some(present_smallest), Some(present_largest)) => Some(Voice {
+                smallest: present_smallest,
+                largest: present_largest,
+            }),
             (None, None) => None,
             (Some(_), None) | (None, Some(_)) => {
                 return Err(Refusal::Contradicts(Contradiction::HalfTheVoice));

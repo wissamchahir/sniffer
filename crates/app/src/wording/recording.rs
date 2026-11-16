@@ -99,11 +99,11 @@ pub(crate) fn recording_error(error: &RecordingError) -> String {
         RecordingError::Create { path, reason } => {
             format!("Sniffer couldn't create {path}: {}", reason.text())
         }
-        RecordingError::Start(error) => {
+        RecordingError::Start(start_error) => {
             format!(
                 "Sniffer couldn't start its {} thread: {}",
-                error.thread,
-                start_failure(&error.failure)
+                start_error.thread,
+                start_failure(&start_error.failure)
             )
         }
         RecordingError::Stopped(stopped) => stopped_text(stopped),

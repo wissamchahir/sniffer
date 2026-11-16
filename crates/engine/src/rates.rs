@@ -433,12 +433,12 @@ mod tests {
     }
 
     fn written(found: Option<Factors>) -> Option<(Option<String>, Option<String>)> {
-        found.map(|found| {
+        found.map(|present_found| {
             (
-                found
+                present_found
                     .packets
                     .map(|factor| format!("{}.{}", factor.whole, factor.tenths)),
-                found
+                present_found
                     .bytes
                     .map(|factor| format!("{}.{}", factor.whole, factor.tenths)),
             )
@@ -499,7 +499,11 @@ mod tests {
     fn gives_no_byte_factor_when_every_packet_was_empty() {
         let found = factors(&[rate(3, 0), rate(1, 0)]);
         assert_eq!(
-            found.first().copied().flatten().map(|found| found.bytes),
+            found
+                .first()
+                .copied()
+                .flatten()
+                .map(|present_found| present_found.bytes),
             Some(None)
         );
     }

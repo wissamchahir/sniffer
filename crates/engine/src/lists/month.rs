@@ -46,11 +46,13 @@ impl Month {
         if !(is_digits(year, 4) && is_digits(month, 2)) {
             return None;
         }
-        let month: u8 = month.parse().ok()?;
-        (1..=MONTHS_PER_YEAR).contains(&month).then_some(Self {
-            year: year.parse().ok()?,
-            month,
-        })
+        let month_number: u8 = month.parse().ok()?;
+        (1..=MONTHS_PER_YEAR)
+            .contains(&month_number)
+            .then_some(Self {
+                year: year.parse().ok()?,
+                month: month_number,
+            })
     }
 
     pub(crate) fn count(self) -> i64 {
