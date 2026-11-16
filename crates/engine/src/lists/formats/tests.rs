@@ -400,8 +400,8 @@ fn reads_a_published_sha256() {
     let digest = "9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc";
     let published =
         checksum(format!("{digest}  origin-asn.mmdb\n").as_bytes()).expect("a checksum file");
-    assert_eq!(published.first(), Some(&0x9e));
-    assert_eq!(published.last(), Some(&0xcc));
+    assert_eq!(published.first(), Some(&0x9E));
+    assert_eq!(published.last(), Some(&0xCC));
     for text in ["", "9eaee397", &digest.replace('9', "g"), "\u{feff}"] {
         assert_eq!(
             checksum(text.as_bytes()),

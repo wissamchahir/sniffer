@@ -67,7 +67,7 @@ fn falls_back_to_a_dual_stack_socket_and_never_to_another_address() {
     let owners = owners(&[(other, 3_074, 9_300), (any_ipv6, 3_478, 7_120)]);
     assert_eq!(owners.owner(PC, 3_074), None);
     assert_eq!(owners.owner(PC, 3_478), Some(&name("cs2.exe")));
-    let ipv6 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1));
+    let ipv6 = IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 1));
     assert_eq!(owners.owner(ipv6, 3_478), Some(&name("cs2.exe")));
     let unnamed = PortOwners::of(Reading {
         processes: Vec::new(),

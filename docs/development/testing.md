@@ -113,6 +113,12 @@ Each check is one command anyone can run from the repository's root.
 | Mutation testing | `cargo mutants --workspace -- --locked` on Windows 11 with Npcap            | By hand, once per milestone                         |
 | The audit        | `cargo deny --locked check`, with cargo-deny 0.20.2, for licenses, sources, yanked crates and security advisories | By hand, before each release |
 
+`rustfmt.toml` writes hex digits in upper case, ends lines with Unix newlines and shortens a field set from a same-named variable.
+
+`.gitattributes` keeps every text file on Unix newlines in a checkout and marks the fuzz seeds, the databases and the gzip and recording files as binary.
+
+`.editorconfig` tells an editor the same UTF-8, Unix newlines and final newline, four-space Rust and two-space Markdown, TOML and JSON.
+
 The Windows-only tests never run on macOS or Linux, so `cargo test --workspace --locked` on Windows 11 with Npcap is the step before a merge that runs them.
 
 How to run the benchmark, and when, is under [The benchmark](#the-benchmark).
@@ -160,6 +166,20 @@ Every lint below is on as a warning in `Cargo.toml`, and each group says what it
 - Other: `needless_pass_by_ref_mut`, `large_include_file`, `cognitive_complexity`, `iter_over_hash_type`, `collection_is_never_read`, `wildcard_enum_match_arm`, `non_ascii_literal`
 - Shadowing: `shadow_reuse`
 - Item order: `arbitrary_source_item_ordering`, which `clippy.toml` limits to the order of module items (modules, imports, constants, types and impls, functions) and leaves field, variant and method order alone, since alphabetical order would reorder derived comparisons
+
+These lints from the code-smells list stay off, each for a reason:
+
+| Lint off                          | Why                                                                                                        |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `unused_results`                  | 429 hits, all ignored returns of `insert`, `remove` and `feed`, and a `drop()` on each adds noise only      |
+| `integer_division`                | 69 hits, all flooring divisions of unsigned values, where `div_ceil` or `checked_div` would change the result |
+| `renamed_function_params`         | 79 hits, since the trait's own names are `buf`, `f`, `ptr` and `args`, which break the whole-word rule      |
+| `variant_size_differences`        | One hit, and no boxing satisfies it, because the catalogue is a `const` table                              |
+| `field_scoped_visibility_modifiers` | 271 hits, and each fix is accessors for the type or a wider `pub` field, one design call per type        |
+| `missing_trait_methods`           | 601 hits, all std `Write`, `Read` and `Iterator` default methods that a forward would only repeat          |
+| `redundant_pub_crate`             | It says the opposite of `unreachable_pub`                                                                  |
+| `undocumented_unsafe_blocks`      | It asks for a comment, and Sniffer has none                                                                |
+| `unsafe_code`                     | The Windows APIs are called through `unsafe`                                                               |
 
 The `multiple_crate_versions` lint lists `syn` as an allowed duplicate in `clippy.toml`, since `strum_macros` asks for `syn` 2 while `serde_derive` and `thiserror-impl` ask for `syn` 3, and Sniffer owns neither crate.
 

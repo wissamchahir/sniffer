@@ -133,7 +133,7 @@ fn peer_datagram() -> Observation {
             remote: 6672,
         },
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
-        sender_hardware: Some([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]),
+        sender_hardware: Some([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]),
         time: now(),
         ..Datagram::sample(Ipv4Addr::new(1, 2, 3, 4).into())
     })
@@ -469,7 +469,7 @@ fn shows_each_peers_city_and_each_local_devices_maker() {
             vec![
                 from(
                     [192, 168, 137, 23],
-                    [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03],
+                    [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03],
                     [1, 2, 3, 4],
                 ),
                 from(

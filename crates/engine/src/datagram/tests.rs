@@ -21,21 +21,21 @@ use crate::location::Locations;
 use crate::special::{self, Registry};
 
 const NOT_GLOBALLY_REACHABLE: [(u32, u32); 8] = [
-    (0x0a00_0000, 8),
+    (0x0A00_0000, 8),
     (0x6440_0000, 10),
-    (0x7f00_0000, 8),
-    (0xa9fe_0000, 16),
-    (0xac10_0000, 12),
-    (0xc0a8_0000, 16),
-    (0xe000_0000, 4),
-    (0xf000_0000, 4),
+    (0x7F00_0000, 8),
+    (0xA9FE_0000, 16),
+    (0xAC10_0000, 12),
+    (0xC0A8_0000, 16),
+    (0xE000_0000, 4),
+    (0xF000_0000, 4),
 ];
 
 const CONSOLE: [u8; 4] = [192, 168, 137, 23];
 const PLAYER: [u8; 4] = [81, 12, 40, 7];
 
-pub(crate) const CONSOLE_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
-const THIS_COMPUTER_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01];
+pub(crate) const CONSOLE_V6: [u8; 16] = [0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
+const THIS_COMPUTER_V6: [u8; 16] = [0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01];
 pub(crate) const PLAYER_V6: [u8; 16] = [
     0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
 ];
@@ -66,7 +66,7 @@ pub(crate) struct DatagramSpecification {
 }
 
 fn address(local: Ipv4Addr) -> impl Strategy<Value = Ipv4Addr> {
-    let local_network = local.to_bits() & 0xffff_ff00;
+    let local_network = local.to_bits() & 0xFFFF_FF00;
     prop_oneof![
         3 => any::<u8>().prop_map(move |host| Ipv4Addr::from(local_network | u32::from(host))),
         3 => any::<u32>().prop_map(Ipv4Addr::from),
@@ -456,7 +456,7 @@ fn reads_a_public_ipv6_peer_in_either_direction() {
         .write(&mut tcp, &[0; 10])
         .expect("the frame is built");
     assert_eq!(read(&tcp), None);
-    let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
+    let multicast = [0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFB];
     assert_eq!(
         read(&ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10)),
         None
@@ -469,11 +469,11 @@ fn reads_a_public_ipv6_peer_in_either_direction() {
 #[test]
 fn leaves_a_peer_of_a_link_local_or_unique_local_address_out() {
     let mut link_local = [0_u8; 16];
-    link_local[0] = 0xfe;
+    link_local[0] = 0xFE;
     link_local[1] = 0x80;
     link_local[15] = 2;
     let mut unique_local = [0_u8; 16];
-    unique_local[0] = 0xfd;
+    unique_local[0] = 0xFD;
     unique_local[15] = 2;
     for (peer, direction) in [
         (link_local, true),
@@ -538,7 +538,7 @@ fn drops_the_ipv6_domain_name_time_and_multicast_traffic_it_should_not_count() {
         };
         assert_eq!(read_unread(&frame, LinkLayer::Ethernet, network()), None);
     }
-    let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
+    let multicast = [0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFB];
     assert_eq!(
         read_unread(
             &ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10),
@@ -702,9 +702,9 @@ fn names_no_peer_when_a_stranger_writes_its_own_address_as_the_teredo_server() {
 #[test]
 fn counts_no_peer_in_the_router_solicitation_that_keeps_the_tunnel_open() {
     let link_local: [u8; 16] = [
-        0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x80, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe,
+        0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0x80, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE,
     ];
-    let all_routers: [u8; 16] = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02];
+    let all_routers: [u8; 16] = [0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02];
     let mut solicitation = Vec::new();
     PacketBuilder::ipv6(link_local, all_routers, 255)
         .icmpv6_raw(133, 0, [0; 4])
@@ -722,7 +722,7 @@ fn counts_no_peer_in_the_router_solicitation_that_keeps_the_tunnel_open() {
 #[test]
 fn counts_a_received_native_teredo_packet_with_an_origin_as_unread() {
     let console = teredo_address(SERVER, CONSOLE, 50_000);
-    let mut payload = vec![0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb];
+    let mut payload = vec![0x00, 0x00, 0xFE, 0xAE, 0xFE, 0xFD, 0xFC, 0xFB];
     payload.extend(ipv6_packet(PLAYER_V6, console, (6672, 6672), 16));
     let received = teredo(SERVER, CONSOLE, (3544, 50_001), &payload);
     assert_eq!(read(&received), None);
@@ -798,7 +798,7 @@ fn counts_only_the_teredo_packets_it_cannot_read() {
 
 #[test]
 fn reads_a_game_datagram_from_a_peer_whose_port_is_3544() {
-    let frame = teredo(PLAYER, CONSOLE, (3544, 3074), &[0xff; 100]);
+    let frame = teredo(PLAYER, CONSOLE, (3544, 3074), &[0xFF; 100]);
     assert_eq!(
         read(&frame).map(|datagram| datagram.remote),
         Some(IpAddr::V4(Ipv4Addr::from(PLAYER))),

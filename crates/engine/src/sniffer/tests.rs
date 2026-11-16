@@ -513,7 +513,7 @@ fn reads_a_saved_mirroring_choice_and_sends_a_new_one_to_the_capture() {
 #[test]
 fn reads_a_saved_device_choice_and_sends_a_new_one_to_the_capture() {
     let scratch = Scratch::new();
-    let saved = DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]);
+    let saved = DeviceChoice::Device([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]);
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
     assert_eq!(
         storage.edit(Edit::from(SettingValue::Device(saved))),
@@ -573,7 +573,7 @@ fn reads_a_saved_adapter_choice_and_sends_a_new_one_to_the_capture() {
 
 #[test]
 fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
-    let console = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let console = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let captured_address = Ipv4Addr::new(192, 168, 1, 17);
     let table_address = Ipv4Addr::new(192, 168, 1, 18);
     let datagram = Datagram {

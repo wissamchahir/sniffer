@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.gz binary
+*.mmdb binary
+*.recording binary
+*.sqlite binary
+fuzz/corpus/** binary

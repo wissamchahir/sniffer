@@ -95,7 +95,7 @@ fn keeps_every_kind_of_change_across_a_reopen() {
             "\\Device\\NPF_{D2C4A6E8-1B3D}",
         )))),
         Edit::from(SettingValue::Device(DeviceChoice::Device([
-            0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03,
+            0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03,
         ]))),
         Edit::from(SettingValue::Mirroring(Mirroring::On)),
         Edit::from(SettingValue::Alert {
@@ -145,7 +145,7 @@ fn keeps_every_kind_of_change_across_a_reopen() {
     );
     assert_eq!(
         loaded.settings.device(),
-        DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03])
+        DeviceChoice::Device([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03])
     );
     assert_eq!(loaded.settings.mirroring(), Mirroring::On);
     assert_eq!(

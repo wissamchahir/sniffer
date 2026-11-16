@@ -27,7 +27,7 @@ use crate::message::Message;
 
 const BUDGET: Duration = Duration::from_hours(1);
 
-const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+const GZIP_MAGIC: [u8; 2] = [0x1F, 0x8B];
 
 pub(crate) struct Order<'order> {
     pub(crate) entry: &'order CatalogueEntry,

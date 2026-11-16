@@ -29,8 +29,8 @@ const NONE_ON: &str = "Alert        State  Tells you when\n\
     new-device   off    a new device appears on the console's network\n\
     line-loss    off    your line starts losing packets\n";
 
-const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
-const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
+const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
+const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
 const PHONE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 31);
 
 fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {

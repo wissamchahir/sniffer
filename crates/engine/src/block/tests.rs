@@ -65,15 +65,15 @@ fn reads_an_address_or_a_block_of_either_family() {
     assert_eq!(
         range("2600:3c00::/32"),
         (
-            v6(0x2600_3c00_0000_0000_0000_0000_0000_0000),
+            v6(0x2600_3C00_0000_0000_0000_0000_0000_0000),
             v6(0x2600_3C00_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF)
         )
     );
     assert_eq!(
         range("2a04:4e40::1"),
         (
-            v6(0x2a04_4e40_0000_0000_0000_0000_0000_0001),
-            v6(0x2a04_4e40_0000_0000_0000_0000_0000_0001)
+            v6(0x2A04_4E40_0000_0000_0000_0000_0000_0001),
+            v6(0x2A04_4E40_0000_0000_0000_0000_0000_0001)
         )
     );
     assert_eq!(range("::/0"), (v6(0), v6(u128::MAX)));
@@ -211,7 +211,7 @@ fn tells_ipv4_blocks_from_ipv6_ones() {
     );
     assert_eq!(
         block("fc00::/7").first_address(),
-        IpAddr::V6(Ipv6Addr::from(0xfc00_u128 << 112_i32))
+        IpAddr::V6(Ipv6Addr::from(0xFC00_u128 << 112_i32))
     );
 }
 

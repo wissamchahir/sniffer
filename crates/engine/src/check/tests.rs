@@ -24,7 +24,7 @@ use crate::test_support::{
 use crate::watching::DeviceChoice;
 
 const NOWHERE: &str = "{00000000-0000-0000-0000-000000000000}";
-const CONSOLE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+const CONSOLE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 const OTHER_DEVICE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
 fn connected() -> ScriptedNeighbours {

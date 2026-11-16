@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn reads_a_hardware_address_with_hexadecimal_digits_only() {
-        let sony = Some(HardwareAddress([0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03]));
+        let sony = Some(HardwareAddress([0xA4, 0xFC, 0x77, 0x01, 0x02, 0x03]));
         assert_eq!(HardwareAddress::parse("A4:FC:77:01:02:03"), sony);
         assert_eq!(HardwareAddress::parse("a4-fc-77-01-02-03"), sony);
         for refused in [

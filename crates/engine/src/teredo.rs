@@ -111,15 +111,15 @@ mod tests {
 
     const SERVER: Ipv4Addr = Ipv4Addr::new(65, 54, 227, 120);
     const CONSOLE: [u8; 16] = [
-        0x20, 0x01, 0x00, 0x00, 0x41, 0x36, 0xe3, 0x78, 0x80, 0x00, 0x3c, 0xaf, 0x3f, 0x57, 0x76,
-        0xe8,
+        0x20, 0x01, 0x00, 0x00, 0x41, 0x36, 0xE3, 0x78, 0x80, 0x00, 0x3C, 0xAF, 0x3F, 0x57, 0x76,
+        0xE8,
     ];
     const PLAYER: [u8; 16] = [
-        0x20, 0x01, 0x00, 0x00, 0x41, 0x36, 0xe3, 0x78, 0x80, 0x00, 0x63, 0xbf, 0xae, 0xf3, 0xd7,
-        0xf8,
+        0x20, 0x01, 0x00, 0x00, 0x41, 0x36, 0xE3, 0x78, 0x80, 0x00, 0x63, 0xBF, 0xAE, 0xF3, 0xD7,
+        0xF8,
     ];
     const NATIVE: [u8; 16] = [
-        0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
+        0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
     ];
 
     fn peer(payload: &[u8], outer: Ipv4Addr, direction: Direction) -> Option<TeredoPeer> {
@@ -171,7 +171,7 @@ mod tests {
     #[test]
     fn tells_no_tunnel_from_a_tunnel_that_names_no_peer() {
         assert_eq!(
-            read(&[0xff; 40], SERVER, Direction::Sent),
+            read(&[0xFF; 40], SERVER, Direction::Sent),
             TunnelReading::NotTunnel
         );
         assert_eq!(
@@ -203,7 +203,7 @@ mod tests {
             address: NATIVE.into(),
             endpoint: None,
         });
-        let mut payload = vec![0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb];
+        let mut payload = vec![0x00, 0x00, 0xFE, 0xAE, 0xFE, 0xFD, 0xFC, 0xFB];
         payload.extend(packet(NATIVE, CONSOLE));
         assert_eq!(peer(&payload, SERVER, Direction::Received), native);
         assert_eq!(
@@ -221,7 +221,7 @@ mod tests {
     fn reads_past_an_authentication_header_and_an_origin_to_the_packet() {
         let mut payload = vec![0x00, 0x01, 0x02, 0x03];
         payload.extend([0; 2 + 3 + 8 + 1]);
-        payload.extend([0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb]);
+        payload.extend([0x00, 0x00, 0xFE, 0xAE, 0xFE, 0xFD, 0xFC, 0xFB]);
         payload.extend(packet(NATIVE, CONSOLE));
         assert_eq!(
             peer(&payload, SERVER, Direction::Received).map(|peer| (peer.address, peer.endpoint)),
@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(peer(&[0x00, 0x00, 0x01], SERVER, Direction::Sent), None);
         assert_eq!(peer(&[0x00, 0x01, 0x00], SERVER, Direction::Received), None);
         assert_eq!(
-            peer(&[0x00, 0x01, 0xff, 0xff, 0], SERVER, Direction::Received),
+            peer(&[0x00, 0x01, 0xFF, 0xFF, 0], SERVER, Direction::Received),
             None
         );
         assert_eq!(
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(
             peer(
                 &packet(
-                    [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+                    [0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
                     CONSOLE
                 ),
                 SERVER,

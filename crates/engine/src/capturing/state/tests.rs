@@ -339,7 +339,7 @@ fn keeps_each_device_on_this_side_that_sends() {
     capturing.start();
     let console = Ipv4Addr::new(192, 168, 137, 23);
     let phone = Ipv4Addr::new(192, 168, 137, 50);
-    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     for (local, hardware, direction) in [
         (console, sony, Direction::Sent),
@@ -390,7 +390,7 @@ fn counts_only_the_chosen_devices_packets_in_both_directions() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     let console = Ipv4Addr::new(192, 168, 137, 23);
     let phone = Ipv4Addr::new(192, 168, 137, 50);
-    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     capturing.choose_device(DeviceChoice::Device(sony));
     capturing.start();
@@ -447,7 +447,7 @@ fn changes_the_device_without_clearing_the_table() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     let console = Ipv4Addr::new(192, 168, 137, 23);
     let phone = Ipv4Addr::new(192, 168, 137, 50);
-    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     capturing.start();
     assert_eq!(
@@ -491,7 +491,7 @@ fn changes_the_device_without_clearing_the_table() {
 fn admits_a_syn_only_from_a_peer_of_the_open_run_on_the_chosen_device() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     let console = Ipv4Addr::new(192, 168, 137, 23);
-    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     let peer = Ipv4Addr::from(PLAYER);
     let stranger = Ipv4Addr::new(74, 125, 250, 130);
@@ -525,7 +525,7 @@ fn starts_the_other_device_count_again_with_a_new_run() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     let console = Ipv4Addr::new(192, 168, 137, 23);
     let phone = Ipv4Addr::new(192, 168, 137, 50);
-    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     capturing.choose_device(DeviceChoice::Device(sony));
     capturing.start();
@@ -560,7 +560,7 @@ fn starts_the_other_process_count_and_the_hardware_check_again_with_a_new_run() 
         capturing.captured_from(RunNumber(1), &datagram(Direction::Sent), None),
         None
     );
-    capturing.choose_device(DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]));
+    capturing.choose_device(DeviceChoice::Device([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]));
     assert_eq!(
         capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
         None

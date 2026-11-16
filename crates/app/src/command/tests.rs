@@ -244,7 +244,7 @@ fn runs_help_when_no_command_is_given() {
 #[cfg(unix)]
 fn unreadable_argument() -> OsString {
     use std::os::unix::ffi::OsStringExt as _;
-    OsString::from_vec(vec![0xff])
+    OsString::from_vec(vec![0xFF])
 }
 
 #[cfg(windows)]

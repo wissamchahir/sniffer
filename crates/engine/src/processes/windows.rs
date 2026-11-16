@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn reads_the_port_in_network_order_from_the_low_bytes() {
-        assert_eq!(port(u32::from_ne_bytes([0x0b, 0xb8, 0xff, 0xff])), 3_000);
+        assert_eq!(port(u32::from_ne_bytes([0x0B, 0xB8, 0xFF, 0xFF])), 3_000);
     }
 
     #[test]

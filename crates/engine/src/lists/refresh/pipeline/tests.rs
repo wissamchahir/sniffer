@@ -596,7 +596,7 @@ fn maps_the_city_file_and_keeps_answering_while_it_is_replaced_and_removed() {
     let (_scratch, shelf, stop, validators) = ready();
     let cities = catalogue_entry("dbip-city-lite");
     let helsinki = Ipv4Addr::new(1, 2, 3, 4);
-    let frankfurt = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
+    let frankfurt = Ipv6Addr::new(0x2A00, 0x1450, 0x4001, 0x082F, 0, 0, 0, 0x200E);
     let (mut http, _) = serving(vec![
         ("2026-11", answer(404, b"")),
         ("2026-10", answer(200, CITIES)),
@@ -692,10 +692,10 @@ fn unpacks_a_city_file_that_arrives_one_byte_at_a_time() {
 fn keeps_a_body_too_short_to_tell_whether_it_is_packed() {
     let mut unpacked = Vec::new();
     let mut unpacking = Unpacking::new(&mut unpacked, u64::MAX);
-    io::Write::write_all(&mut unpacking, &[0x1f]).expect("the byte writes");
+    io::Write::write_all(&mut unpacking, &[0x1F]).expect("the byte writes");
     io::Write::flush(&mut unpacking).expect("the byte flushes");
     unpacking.finish().expect("the body is kept");
-    assert_eq!(unpacked, [0x1f]);
+    assert_eq!(unpacked, [0x1F]);
 }
 
 #[test]

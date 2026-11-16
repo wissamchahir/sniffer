@@ -31,7 +31,7 @@ use crate::test_support::{self, Opening, TestCapture, wi_fi};
 use crate::test_support::{Outcome, run_creating};
 use crate::{recording, wording};
 
-const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+const SONY: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
 const OLDER_PEER: &str = "74.125.250.129";

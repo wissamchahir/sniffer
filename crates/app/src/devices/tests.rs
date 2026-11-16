@@ -12,7 +12,7 @@ use crate::recording;
 use crate::test_support::{self, Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
 use crate::test_support::{Outcome, run_creating};
 
-const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+const SONY: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 
 #[derive(Clone, Debug)]
 struct Naming {

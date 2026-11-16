@@ -55,8 +55,8 @@ const WI_FI_LINE: &str = "Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.1
 
 const ROUTER: [u8; 4] = [192, 168, 137, 1];
 const PHONE: [u8; 4] = [192, 168, 137, 31];
-const ROUTER_HARDWARE: [u8; 6] = [0x2c, 0x30, 0x33, 0x01, 0x02, 0x03];
-const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
+const ROUTER_HARDWARE: [u8; 6] = [0x2C, 0x30, 0x33, 0x01, 0x02, 0x03];
+const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
 
 const REPORT: &str = "## Session numbers\n\n\
     - Recording: synthetic.recording, 60 s, 900 packets\n\

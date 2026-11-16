@@ -1804,7 +1804,7 @@ pub struct ICMP_ECHO_REPLY32 {
 windows_core::imp::define_interface!(
     IConnectionProfile,
     IConnectionProfile_Vtbl,
-    0x71ba143c_598e_49d0_84eb_8febaedcc195
+    0x71BA143C_598E_49D0_84EB_8FEBAEDCC195
 );
 impl windows_core::RuntimeType for IConnectionProfile {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -1820,7 +1820,7 @@ pub struct IConnectionProfile_Vtbl {
 windows_core::imp::define_interface!(
     IConnectionProfileFilter,
     IConnectionProfileFilter_Vtbl,
-    0x204c7cc8_bd2d_4e8d_a4b3_455ec337388a
+    0x204C7CC8_BD2D_4E8D_A4B3_455EC337388A
 );
 impl windows_core::RuntimeType for IConnectionProfileFilter {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -1842,7 +1842,7 @@ pub type IF_OPER_STATUS = i32;
 windows_core::imp::define_interface!(
     IHostName,
     IHostName_Vtbl,
-    0xbf8ecaad_ed96_49a7_9084_d416cae88dcb
+    0xBF8ECAAD_ED96_49A7_9084_D416CAE88DCB
 );
 impl windows_core::RuntimeType for IHostName {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -1867,7 +1867,7 @@ pub struct IHostName_Vtbl {
 windows_core::imp::define_interface!(
     IHostNameFactory,
     IHostNameFactory_Vtbl,
-    0x458c23ed_712f_4576_adf1_c20b2c643558
+    0x458C23ED_712F_4576_ADF1_C20B2C643558
 );
 impl windows_core::RuntimeType for IHostNameFactory {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -1887,7 +1887,7 @@ pub struct IHostNameFactory_Vtbl {
 windows_core::imp::define_interface!(
     IHostNameStatics,
     IHostNameStatics_Vtbl,
-    0xf68cd4bf_a388_4e8b_91ea_54dd6dd901c0
+    0xF68CD4BF_A388_4E8B_91EA_54DD6DD901C0
 );
 impl windows_core::RuntimeType for IHostNameStatics {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -1969,7 +1969,7 @@ pub struct IN_ADDR_0_1 {
 windows_core::imp::define_interface!(
     INetworkAdapter,
     INetworkAdapter_Vtbl,
-    0x3b542e03_5388_496c_a8a3_affd39aec2e6
+    0x3B542E03_5388_496C_A8A3_AFFD39AEC2E6
 );
 impl windows_core::RuntimeType for INetworkAdapter {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -1985,7 +1985,7 @@ pub struct INetworkAdapter_Vtbl {
 windows_core::imp::define_interface!(
     INetworkInformationStatics,
     INetworkInformationStatics_Vtbl,
-    0x5074f851_950d_4165_9c15_365619481eea
+    0x5074F851_950D_4165_9C15_365619481EEA
 );
 impl windows_core::RuntimeType for INetworkInformationStatics {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2006,7 +2006,7 @@ pub struct INetworkInformationStatics_Vtbl {
 windows_core::imp::define_interface!(
     INetworkInformationStatics2,
     INetworkInformationStatics2_Vtbl,
-    0x459ced14_2832_49b6_ba6e_e265f04786a8
+    0x459CED14_2832_49B6_BA6E_E265F04786A8
 );
 impl windows_core::RuntimeType for INetworkInformationStatics2 {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2022,7 +2022,7 @@ pub struct INetworkInformationStatics2_Vtbl {
 windows_core::imp::define_interface!(
     INetworkOperatorTetheringClient,
     INetworkOperatorTetheringClient_Vtbl,
-    0x709d254c_595f_4847_bb30_646935542918
+    0x709D254C_595F_4847_BB30_646935542918
 );
 impl windows_core::RuntimeType for INetworkOperatorTetheringClient {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2046,7 +2046,7 @@ pub struct INetworkOperatorTetheringClient_Vtbl {
 windows_core::imp::define_interface!(
     INetworkOperatorTetheringClientManager,
     INetworkOperatorTetheringClientManager_Vtbl,
-    0x91b14016_8dca_4225_bbed_eef8b8d718d7
+    0x91B14016_8DCA_4225_BBED_EEF8B8D718D7
 );
 impl windows_core::RuntimeType for INetworkOperatorTetheringClientManager {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2066,7 +2066,7 @@ pub struct INetworkOperatorTetheringClientManager_Vtbl {
 windows_core::imp::define_interface!(
     INetworkOperatorTetheringManager,
     INetworkOperatorTetheringManager_Vtbl,
-    0xd45a8da0_0e86_4d98_8ba4_dd70d4b764d3
+    0xD45A8DA0_0E86_4D98_8BA4_DD70D4B764D3
 );
 impl windows_core::RuntimeType for INetworkOperatorTetheringManager {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2088,7 +2088,7 @@ pub struct INetworkOperatorTetheringManager_Vtbl {
 windows_core::imp::define_interface!(
     INetworkOperatorTetheringManagerStatics,
     INetworkOperatorTetheringManagerStatics_Vtbl,
-    0x3ebcbacc_f8c3_405c_9964_70a1eeabe194
+    0x3EBCBACC_F8C3_405C_9964_70A1EEABE194
 );
 impl windows_core::RuntimeType for INetworkOperatorTetheringManagerStatics {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2114,7 +2114,7 @@ pub struct INetworkOperatorTetheringManagerStatics_Vtbl {
 windows_core::imp::define_interface!(
     INetworkOperatorTetheringManagerStatics2,
     INetworkOperatorTetheringManagerStatics2_Vtbl,
-    0x5b235412_35f0_49e7_9b08_16d278fbaa42
+    0x5B235412_35F0_49E7_9B08_16D278FBAA42
 );
 impl windows_core::RuntimeType for INetworkOperatorTetheringManagerStatics2 {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2136,7 +2136,7 @@ pub struct INetworkOperatorTetheringManagerStatics2_Vtbl {
 windows_core::imp::define_interface!(
     INetworkOperatorTetheringManagerStatics3,
     INetworkOperatorTetheringManagerStatics3_Vtbl,
-    0x8fdaadb6_4af9_4f21_9b58_d53e9f24231e
+    0x8FDAADB6_4AF9_4F21_9B58_D53E9F24231E
 );
 impl windows_core::RuntimeType for INetworkOperatorTetheringManagerStatics3 {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2159,7 +2159,7 @@ pub struct INetworkOperatorTetheringManagerStatics3_Vtbl {
 windows_core::imp::define_interface!(
     INetworkOperatorTetheringManagerStatics4,
     INetworkOperatorTetheringManagerStatics4_Vtbl,
-    0xb3b9f9d0_ebff_46a4_a847_d663d8b0977e
+    0xB3B9F9D0_EBFF_46A4_A847_D663D8B0977E
 );
 impl windows_core::RuntimeType for INetworkOperatorTetheringManagerStatics4 {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2650,7 +2650,7 @@ pub const IP_TTL_EXPIRED_TRANSIT: i32 = 11013;
 windows_core::imp::define_interface!(
     IStorageFile,
     IStorageFile_Vtbl,
-    0xfa3f6186_4214_428c_a64c_14c9ac7315ea
+    0xFA3F6186_4214_428C_A64C_14C9AC7315EA
 );
 impl windows_core::RuntimeType for IStorageFile {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2673,7 +2673,7 @@ pub struct IStorageFile_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotification,
     IToastNotification_Vtbl,
-    0x997e2675_059e_4e60_8b06_1760917c8b80
+    0x997E2675_059E_4E60_8B06_1760917C8B80
 );
 impl windows_core::RuntimeType for IToastNotification {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2692,7 +2692,7 @@ pub struct IToastNotification_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotification3,
     IToastNotification3_Vtbl,
-    0x31e8aed8_8141_4f99_bc0a_c4ed21297d77
+    0x31E8AED8_8141_4F99_BC0A_C4ED21297D77
 );
 impl windows_core::RuntimeType for IToastNotification3 {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2715,7 +2715,7 @@ pub struct IToastNotification3_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotificationFactory,
     IToastNotificationFactory_Vtbl,
-    0x04124b20_82c6_4229_b109_fd9ed4662b53
+    0x04124B20_82C6_4229_B109_FD9ED4662B53
 );
 impl windows_core::RuntimeType for IToastNotificationFactory {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2736,7 +2736,7 @@ pub struct IToastNotificationFactory_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotificationHistory,
     IToastNotificationHistory_Vtbl,
-    0x5caddc63_01d3_4c97_986f_0533483fee14
+    0x5CADDC63_01D3_4C97_986F_0533483FEE14
 );
 impl windows_core::RuntimeType for IToastNotificationHistory {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2752,7 +2752,7 @@ pub struct IToastNotificationHistory_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotificationManagerForUser,
     IToastNotificationManagerForUser_Vtbl,
-    0x79ab57f6_43fe_487b_8a7f_99567200ae94
+    0x79AB57F6_43FE_487B_8A7F_99567200AE94
 );
 impl windows_core::RuntimeType for IToastNotificationManagerForUser {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2768,7 +2768,7 @@ pub struct IToastNotificationManagerForUser_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotificationManagerStatics,
     IToastNotificationManagerStatics_Vtbl,
-    0x50ac103f_d235_4598_bbef_98fe4d1a3ad4
+    0x50AC103F_D235_4598_BBEF_98FE4D1A3AD4
 );
 impl windows_core::RuntimeType for IToastNotificationManagerStatics {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2790,7 +2790,7 @@ pub struct IToastNotificationManagerStatics_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotificationManagerStatics2,
     IToastNotificationManagerStatics2_Vtbl,
-    0x7ab93c52_0e48_4750_ba9d_1a4113981847
+    0x7AB93C52_0E48_4750_BA9D_1A4113981847
 );
 impl windows_core::RuntimeType for IToastNotificationManagerStatics2 {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2806,7 +2806,7 @@ pub struct IToastNotificationManagerStatics2_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotificationManagerStatics4,
     IToastNotificationManagerStatics4_Vtbl,
-    0x8f993fd3_e516_45fb_8130_398e93fa52c3
+    0x8F993FD3_E516_45FB_8130_398E93FA52C3
 );
 impl windows_core::RuntimeType for IToastNotificationManagerStatics4 {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2822,7 +2822,7 @@ pub struct IToastNotificationManagerStatics4_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotificationManagerStatics5,
     IToastNotificationManagerStatics5_Vtbl,
-    0xd6f5f569_d40d_407c_8989_88cab42cfd14
+    0xD6F5F569_D40D_407C_8989_88CAB42CFD14
 );
 impl windows_core::RuntimeType for IToastNotificationManagerStatics5 {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2838,7 +2838,7 @@ pub struct IToastNotificationManagerStatics5_Vtbl {
 windows_core::imp::define_interface!(
     IToastNotifier,
     IToastNotifier_Vtbl,
-    0x75927b93_03f3_41ec_91d3_6e5bac1b38e7
+    0x75927B93_03F3_41EC_91D3_6E5BAC1B38E7
 );
 impl windows_core::RuntimeType for IToastNotifier {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2862,7 +2862,7 @@ pub struct IToastNotifier_Vtbl {
 windows_core::imp::define_interface!(
     IUriEscapeStatics,
     IUriEscapeStatics_Vtbl,
-    0xc1d432ba_c824_4452_a7fd_512bc3bbe9a1
+    0xC1D432BA_C824_4452_A7FD_512BC3BBE9A1
 );
 impl windows_core::RuntimeType for IUriEscapeStatics {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2887,7 +2887,7 @@ pub struct IUriEscapeStatics_Vtbl {
 windows_core::imp::define_interface!(
     IUriRuntimeClass,
     IUriRuntimeClass_Vtbl,
-    0x9e365e57_48b2_4160_956f_c7385120bbfc
+    0x9E365E57_48B2_4160_956F_C7385120BBFC
 );
 impl windows_core::RuntimeType for IUriRuntimeClass {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2902,7 +2902,7 @@ pub struct IUriRuntimeClass_Vtbl {
 windows_core::imp::define_interface!(
     IUriRuntimeClassFactory,
     IUriRuntimeClassFactory_Vtbl,
-    0x44a9796f_723e_4fdf_a218_033e75b0c084
+    0x44A9796F_723E_4FDF_A218_033E75B0C084
 );
 impl windows_core::RuntimeType for IUriRuntimeClassFactory {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2925,7 +2925,7 @@ pub struct IUriRuntimeClassFactory_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(IUser, IUser_Vtbl, 0xdf9a26c6_e746_4bcd_b5d4_120103c4209b);
+windows_core::imp::define_interface!(IUser, IUser_Vtbl, 0xDF9A26C6_E746_4BCD_B5D4_120103C4209B);
 impl windows_core::RuntimeType for IUser {
     const SIGNATURE: windows_core::imp::ConstBuffer =
         windows_core::imp::ConstBuffer::for_interface::<Self>();
@@ -2939,7 +2939,7 @@ pub struct IUser_Vtbl {
 windows_core::imp::define_interface!(
     IUserStatics,
     IUserStatics_Vtbl,
-    0x155eb23b_242a_45e0_a2e9_3171fc6a7fdd
+    0x155EB23B_242A_45E0_A2E9_3171FC6A7FDD
 );
 impl windows_core::RuntimeType for IUserStatics {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2966,7 +2966,7 @@ pub struct IUserStatics_Vtbl {
 windows_core::imp::define_interface!(
     IUserStatics2,
     IUserStatics2_Vtbl,
-    0x74a37e11_2eb5_4487_b0d5_2c6790e013e9
+    0x74A37E11_2EB5_4487_B0D5_2C6790E013E9
 );
 impl windows_core::RuntimeType for IUserStatics2 {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -2985,7 +2985,7 @@ pub struct IUserStatics2_Vtbl {
 windows_core::imp::define_interface!(
     IUserWatcher,
     IUserWatcher_Vtbl,
-    0x155eb23b_242a_45e0_a2e9_3171fc6a7fbb
+    0x155EB23B_242A_45E0_A2E9_3171FC6A7FBB
 );
 impl windows_core::RuntimeType for IUserWatcher {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -3000,7 +3000,7 @@ pub struct IUserWatcher_Vtbl {
 windows_core::imp::define_interface!(
     IXmlDocument,
     IXmlDocument_Vtbl,
-    0xf7f3a506_1e87_42d6_bcfb_b8c809fa5494
+    0xF7F3A506_1E87_42D6_BCFB_B8C809FA5494
 );
 impl windows_core::RuntimeType for IXmlDocument {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -3015,7 +3015,7 @@ pub struct IXmlDocument_Vtbl {
 windows_core::imp::define_interface!(
     IXmlDocumentIO,
     IXmlDocumentIO_Vtbl,
-    0x6cd0e74e_ee65_4489_9ebf_ca43e87ba637
+    0x6CD0E74E_EE65_4489_9EBF_CA43E87BA637
 );
 impl windows_core::RuntimeType for IXmlDocumentIO {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -3034,7 +3034,7 @@ pub struct IXmlDocumentIO_Vtbl {
 windows_core::imp::define_interface!(
     IXmlDocumentStatics,
     IXmlDocumentStatics_Vtbl,
-    0x5543d254_d757_4b79_9539_232b18f50bf1
+    0x5543D254_D757_4B79_9539_232B18F50BF1
 );
 impl windows_core::RuntimeType for IXmlDocumentStatics {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -3049,7 +3049,7 @@ pub struct IXmlDocumentStatics_Vtbl {
 windows_core::imp::define_interface!(
     IXmlLoadSettings,
     IXmlLoadSettings_Vtbl,
-    0x58aa07a8_fed6_46f7_b4c5_fb1ba72108d6
+    0x58AA07A8_FED6_46F7_B4C5_FB1BA72108D6
 );
 impl windows_core::RuntimeType for IXmlLoadSettings {
     const SIGNATURE: windows_core::imp::ConstBuffer =
@@ -3064,7 +3064,7 @@ pub struct IXmlLoadSettings_Vtbl {
 windows_core::imp::define_interface!(
     IXmlNodeSerializer,
     IXmlNodeSerializer_Vtbl,
-    0x5cc5b382_e6dd_4991_abef_06d8d2e7bd0c
+    0x5CC5B382_E6DD_4991_ABEF_06D8D2E7BD0C
 );
 impl windows_core::RuntimeType for IXmlNodeSerializer {
     const SIGNATURE: windows_core::imp::ConstBuffer =

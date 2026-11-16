@@ -23,7 +23,7 @@ use crate::capture::Statistics;
 use crate::capturing::RunNumber;
 use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
 
-const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+const SONY: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 
 const RECORDING: &str = "sniffer-recording 2\n\
         1793999534.000000 started 1 this-pc 192.168.1.0/24 {D2C4A6E8}\n\

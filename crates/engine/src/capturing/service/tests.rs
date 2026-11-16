@@ -348,7 +348,7 @@ fn from_device(remote: Ipv4Addr, local_hardware: [u8; 6], direction: Direction) 
 fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     let heard = subscribed(&bench);
-    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     let other = Ipv4Addr::new(203, 0, 113, 9);
     assert!(

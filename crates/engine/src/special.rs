@@ -15,7 +15,7 @@ const BUILT_IN_REGISTRY_V6: &str = include_str!("special/iana-ipv6-special-regis
 const ADDRESS_BLOCK: &str = "Address Block";
 const GLOBALLY_REACHABLE: &str = "Globally Reachable";
 const SIX_TO_FOUR_PREFIX: u16 = 0x2002;
-const NAT64_PREFIX_SEGMENTS: [u16; 6] = [0x64, 0xff9b, 0, 0, 0, 0];
+const NAT64_PREFIX_SEGMENTS: [u16; 6] = [0x64, 0xFF9B, 0, 0, 0, 0];
 
 static BUILT_IN: LazyLock<SpecialBlocks> = LazyLock::new(|| SpecialBlocks {
     ipv4: family_blocks(BUILT_IN_REGISTRY, Family::Ipv4),

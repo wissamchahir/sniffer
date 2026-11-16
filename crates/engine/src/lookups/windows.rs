@@ -264,7 +264,7 @@ mod tests {
                 120,
             ),
             address(Ipv4Addr::new(1, 2, 3, 4), 300),
-            ipv6_address(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), 180),
+            ipv6_address(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 1), 180),
             authority(517, 3600),
             other(DnsSectionQuestion, 86400),
             pointer(flags(DnsSectionAnswer, DnsCharSetUnicode), PSTR::null(), 30),
@@ -292,7 +292,7 @@ mod tests {
                 ),
                 DnsRecord::new(
                     Section::Answer,
-                    Data::Address(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1))),
+                    Data::Address(IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 1))),
                     seconds(180)
                 ),
                 DnsRecord::new(

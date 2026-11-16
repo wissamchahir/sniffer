@@ -677,7 +677,7 @@ fn reports_a_kept_answer_that_is_not_text() {
     let scratch = Scratch::new();
     let folder = folder(&scratch);
     fs::create_dir_all(&folder).expect("the shelf folder is made");
-    fs::write(folder.join("hostname-8.8.8.8"), [0xff]).expect("the bytes are written");
+    fs::write(folder.join("hostname-8.8.8.8"), [0xFF]).expect("the bytes are written");
     let mut kept = Kept::new(shelf(&scratch), at(NOW));
     assert_eq!(kept.hostname_answer(GOOGLE, at(NOW)), None);
     assert!(matches!(kept.problem(), Some(LookupProblem::KeptText(_))));

@@ -127,9 +127,9 @@ pub(crate) mod tests {
     pub(crate) const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
     pub(crate) const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 20);
     pub(crate) const PHONE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 31);
-    pub(crate) const ROUTER_HARDWARE: [u8; 6] = [0x2c, 0x30, 0x33, 0x01, 0x02, 0x03];
-    pub(crate) const CONSOLE_HARDWARE: [u8; 6] = [0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03];
-    pub(crate) const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
+    pub(crate) const ROUTER_HARDWARE: [u8; 6] = [0x2C, 0x30, 0x33, 0x01, 0x02, 0x03];
+    pub(crate) const CONSOLE_HARDWARE: [u8; 6] = [0xA4, 0xFC, 0x77, 0x01, 0x02, 0x03];
+    pub(crate) const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
 
     pub(crate) fn arp_frame(
         operation: ArpOperation,
@@ -147,7 +147,7 @@ pub(crate) mod tests {
         )
         .expect("the packet is built");
         let mut frame = Vec::new();
-        PacketBuilder::ethernet2(hardware, [0xff; 6])
+        PacketBuilder::ethernet2(hardware, [0xFF; 6])
             .arp(packet)
             .write(&mut frame)
             .expect("the frame is built");
@@ -219,7 +219,7 @@ pub(crate) mod tests {
             None
         );
         let mut udp = Vec::new();
-        PacketBuilder::ethernet2(ROUTER_HARDWARE, [0xff; 6])
+        PacketBuilder::ethernet2(ROUTER_HARDWARE, [0xFF; 6])
             .ipv4([192, 168, 137, 1], [192, 168, 137, 20], 64)
             .udp(1, 2)
             .write(&mut udp, &[0; 4])
@@ -232,7 +232,7 @@ pub(crate) mod tests {
     fn reads_no_claim_from_a_wrong_hardware_or_protocol_type_or_length() {
         let frame = arp_frame(ArpOperation::REPLY, ROUTER_HARDWARE, ROUTER);
         let start = frame.len() - 28;
-        for (offset, value) in [(1, 6), (3, 0xdd), (4, 8), (5, 16)] {
+        for (offset, value) in [(1, 6), (3, 0xDD), (4, 8), (5, 16)] {
             let mut changed = frame.clone();
             changed[start + offset] = value;
             assert_eq!(read_claim(&changed, LinkLayer::Ethernet), None, "{offset}");
@@ -271,7 +271,7 @@ pub(crate) mod tests {
 
     #[test]
     fn reads_no_claim_from_a_sender_that_cannot_own_an_address() {
-        for hardware in [[0; 6], [0xff; 6], [0x01, 0, 0x5e, 0, 0, 1]] {
+        for hardware in [[0; 6], [0xFF; 6], [0x01, 0, 0x5E, 0, 0, 1]] {
             assert_eq!(Claim::new(ROUTER, hardware), None);
         }
         assert_eq!(Claim::new(Ipv4Addr::UNSPECIFIED, ROUTER_HARDWARE), None);
@@ -352,7 +352,7 @@ pub(crate) mod tests {
     fn numbered(index: u32) -> Claim {
         let [_, high, middle, low] = index.to_be_bytes();
         claim(
-            Ipv4Addr::from(0x0a00_0000_u32.saturating_add(index)),
+            Ipv4Addr::from(0x0A00_0000_u32.saturating_add(index)),
             [0x02, 0, high, middle, low, 1],
         )
     }
@@ -378,7 +378,7 @@ pub(crate) mod tests {
         let mut watch = Watch::default();
         for index in 0..u32::try_from(PEER_LIMIT + 5).expect("a small number") {
             watch.record(claim(
-                Ipv4Addr::from(0x0a00_0000_u32.saturating_add(index)),
+                Ipv4Addr::from(0x0A00_0000_u32.saturating_add(index)),
                 hardware,
             ));
         }

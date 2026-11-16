@@ -255,7 +255,7 @@ fn parts_with(scratch: Scratch, events: Vec<Observation>) -> impl Fn() -> Parts 
 #[test]
 fn records_only_the_chosen_devices_packets() {
     let scratch = Scratch::new();
-    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let phone = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     let chosen = run_creating(
         &["choose", "--device", "28:6F:B9:01:02:03"],

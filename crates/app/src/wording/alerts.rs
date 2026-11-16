@@ -210,7 +210,7 @@ mod tests {
     use crate::toast::{Blocker, Notice, Refusal, Step};
 
     const PHONE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 137, 31));
-    const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
+    const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
 
     #[test]
     fn words_each_alert_with_the_facts_it_carries() {
@@ -272,7 +272,7 @@ mod tests {
             maker: Some("Apple, Inc.".to_owned()),
         };
         let second = Alert::NewDevice {
-            hardware: [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03],
+            hardware: [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03],
             addresses: Vec::new(),
             maker: None,
         };
