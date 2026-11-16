@@ -51,6 +51,19 @@ impl Json {
     }
 
     #[must_use]
+    pub(crate) fn known<Kind>(&self, read: impl FnOnce(&str) -> Option<Kind>) -> Option<Kind> {
+        read(self.text()?)
+    }
+
+    #[must_use]
+    pub(crate) fn known_items<Kind>(
+        &self,
+        read: impl Fn(&str) -> Option<Kind>,
+    ) -> Option<Vec<Kind>> {
+        self.items().iter().map(|item| item.known(&read)).collect()
+    }
+
+    #[must_use]
     pub(crate) fn items(&self) -> &[Self] {
         match self {
             Self::List(items) => items,
@@ -280,6 +293,31 @@ pub(crate) mod tests {
         let answer = object(vec![("name", text("GOGL"))]);
         assert_eq!(answer.members(), [("name".to_owned(), text("GOGL"))]);
         assert_eq!(text("name").members(), &[] as &[(String, Json)]);
+    }
+
+    #[test]
+    fn reads_a_value_only_when_it_is_text_the_reader_knows() {
+        let read = |word: &str| (word == "org").then_some(word.len());
+        assert_eq!(text("org").known(read), Some(3));
+        assert_eq!(text("group").known(read), None);
+        assert_eq!(Json::Number(3.0).known(read), None);
+        assert_eq!(Json::Null.known(read), None);
+    }
+
+    #[test]
+    fn reads_a_list_only_when_every_item_is_known() {
+        let read = |word: &str| (word != "later").then(|| word.to_owned());
+        let list = |words: &[&str]| Json::List(words.iter().map(|word| text(word)).collect());
+        assert_eq!(
+            list(&["a", "b"]).known_items(read),
+            Some(vec!["a".to_owned(), "b".to_owned()])
+        );
+        assert_eq!(list(&[]).known_items(read), Some(vec![]));
+        assert_eq!(list(&["a", "later"]).known_items(read), None);
+        assert_eq!(
+            Json::List(vec![text("a"), Json::Bool(true)]).known_items(read),
+            None
+        );
     }
 
     #[test]

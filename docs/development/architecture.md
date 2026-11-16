@@ -31,6 +31,7 @@ Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so
 
 Small helpers over std sit at the engine's root, and the program uses the same ones rather than writing its own.
 `lock::Recovered` in `crates/engine/src/lock.rs` gives a lock's guard whether or not another thread panicked while holding it, so one `recovered()` call takes a poisoned lock, and no file outside it names `PoisonError`.
+Every JSON reader skips a key it doesn't know and refuses the whole item for a value it doesn't know in a field it needs, so a kind added later never reads as an old one: `Json::known` and `Json::known_items` in `crates/engine/src/json.rs` hold the rule for a parsed document, and the lists' streaming readers for addresses and categories follow it.
 
 ## Stack
 

@@ -403,6 +403,35 @@ fn reads_the_addresses_at_a_json_lists_paths() {
 }
 
 #[test]
+fn skips_a_key_it_does_not_know_and_refuses_an_address_it_does_not_know() {
+    let known = r#"{"values":[{"properties":{"addressPrefixes":["4.145.74.52/30"]}}]}"#;
+    let with_extra = r#"{"later":[1],"values":[{"id":"x","properties":{"region":"","addressPrefixes":["4.145.74.52/30"],"later":{"a":null}}}]}"#;
+    assert_eq!(holds(&AZURE, known, [4, 145, 74, 55], [4, 145, 74, 56]), 1);
+    assert_eq!(
+        holds(&AZURE, with_extra, [4, 145, 74, 55], [4, 145, 74, 56]),
+        1
+    );
+    let later_kind = known.replace("4.145.74.52/30", "later:4.145.74.52");
+    assert_eq!(
+        addresses(&AZURE, later_kind.as_bytes()),
+        Err(ParseError::NotAnAddress("later:4.145.74.52".to_owned()))
+    );
+}
+
+#[test]
+fn skips_a_key_it_does_not_know_and_refuses_a_network_with_a_category_it_does_not_know() {
+    let networks = r#"[{"asn":7,"name":"later","metadata":{"category":"isp","source":"x"},"stats":{"ipv4":3}},{"asn":8,"metadata":{"category":"government"}},{"asn":9,"metadata":{"category":"hosting"}}]"#;
+    let categories = categories(networks.as_bytes()).expect("the sample is ipverse's list");
+    assert_eq!(categories.records(), 2);
+    assert_eq!(categories.of(&AsNumber(7)).copied(), Some(Category::Isp));
+    assert_eq!(categories.of(&AsNumber(8)).copied(), None);
+    assert_eq!(
+        categories.of(&AsNumber(9)).copied(),
+        Some(Category::Hosting)
+    );
+}
+
+#[test]
 fn reads_a_pia_shaped_feed_with_an_object_off_its_path() {
     let pia =
         r#"{"regions":[{"servers":{"wg":[{"ip":"158.173.25.24","meta":{"cn":"newyork434"}}]}}]}"#;

@@ -141,6 +141,23 @@ fn refuses_a_wrong_format_a_wrong_version_and_a_newer_one() {
 }
 
 #[test]
+fn skips_a_key_it_does_not_know_and_refuses_a_value_it_does_not_know() {
+    let known = r#"{"format":"sniffer-notebook","version":1,"labels":{"8.8.8.8":"DNS"},"notes":{},"lists":{}}"#;
+    let with_extra = r#"{"future":{"a":[1,2]},"format":"sniffer-notebook","version":1,"labels":{"8.8.8.8":"DNS"},"notes":{},"lists":{},"tags":[]}"#;
+    assert_eq!(read(with_extra), read(known));
+    assert_eq!(read(known).map(|file| file.labels.len()), Ok(1));
+    assert!(read(&known.replace(r#""sniffer-notebook""#, r#""later-notebook""#)).is_err());
+    assert!(read(&known.replace(r#""version":1"#, r#""version":{"kind":"later"}"#)).is_err());
+    assert_eq!(
+        read(&known.replace(r#""DNS""#, r#"{"text":"DNS"}"#)),
+        Err(ImportFailure::Entry {
+            address: Message::new("8.8.8.8"),
+            problem: EntryProblem::NotText(Section::Labels),
+        })
+    );
+}
+
+#[test]
 fn names_each_bad_entry_and_the_section_it_is_in() {
     let cases = [
         (

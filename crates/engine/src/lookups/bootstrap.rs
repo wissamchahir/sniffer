@@ -21,6 +21,9 @@ impl Bootstrap {
             let [blocks, bases] = service.items() else {
                 continue;
             };
+            let Some(blocks) = blocks.known_items(|text| AddressBlock::try_from(text).ok()) else {
+                continue;
+            };
             let texts: Vec<&str> = bases.items().iter().filter_map(Json::text).collect();
             let base = texts
                 .iter()
@@ -28,12 +31,7 @@ impl Bootstrap {
                 .find(|base| registry::rdap(base, IpAddr::V4(Ipv4Addr::UNSPECIFIED)).is_some());
             let Some(base) = base else {
                 if let Some(refusal) = texts.iter().find_map(|text| registry::base(text).err()) {
-                    for block in blocks
-                        .items()
-                        .iter()
-                        .filter_map(Json::text)
-                        .filter_map(|text| AddressBlock::try_from(text).ok())
-                    {
+                    for block in blocks {
                         if !refusals.iter().any(|(known, _)| *known == block) {
                             refusals.push((block, refusal));
                         }
@@ -41,12 +39,7 @@ impl Bootstrap {
                 }
                 continue;
             };
-            for block in blocks
-                .items()
-                .iter()
-                .filter_map(Json::text)
-                .filter_map(|text| AddressBlock::try_from(text).ok())
-            {
+            for block in blocks {
                 if !prefixes.iter().any(|(known, _)| *known == block) {
                     prefixes.push((block, base.clone()));
                 }
@@ -284,6 +277,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn skips_a_key_it_does_not_know_and_refuses_a_service_with_a_block_it_does_not_know() {
+        let known = file(&[
+            (&["8.0.0.0/8"], &["https://rdap.arin.net/registry/"]),
+            (&["193.0.0.0/8"], &["https://rdap.db.ripe.net/"]),
+        ]);
+        let mut later = known.clone();
+        if let Json::Object(members) = &mut later {
+            members.push(("laterKey".to_owned(), object(vec![])));
+        }
+        assert_eq!(Bootstrap::read(&later), Bootstrap::read(&known));
+        assert_eq!(
+            base(Bootstrap::read(&later).as_ref(), ipv4([8, 8, 8, 8])),
+            Some("https://rdap.arin.net/registry/")
+        );
+        let odd_block = file(&[
+            (
+                &["8.0.0.0/8", "a block of a later kind"],
+                &["https://rdap.arin.net/registry/"],
+            ),
+            (&["193.0.0.0/8"], &["https://rdap.db.ripe.net/"]),
+        ]);
+        let bootstrap = Bootstrap::read(&odd_block);
+        assert_eq!(base(bootstrap.as_ref(), ipv4([8, 8, 8, 8])), None);
+        assert_eq!(
+            base(bootstrap.as_ref(), ipv4([193, 0, 6, 139])),
+            Some("https://rdap.db.ripe.net/")
+        );
+    }
+
+    #[test]
     fn counts_a_prefix_listed_twice_once() {
         let repeated = Bootstrap::read(&file(&[
             (
@@ -320,18 +343,14 @@ pub(crate) mod tests {
                     .expect("a block")
                     .to_string()
             }),
-            extra_blocks in prop::collection::vec(any::<String>(), 0..3),
             extra_bases in prop::collection::vec(any::<String>(), 0..2),
             ipv4 in any::<u32>(),
             ipv6 in any::<u128>(),
         ) {
-            let mut blocks = vec![first];
-            blocks.extend(extra_blocks);
             let mut bases = vec!["https://rdap.arin.net/registry/".to_owned()];
             bases.extend(extra_bases);
-            let blocks: Vec<&str> = blocks.iter().map(String::as_str).collect();
             let bases: Vec<&str> = bases.iter().map(String::as_str).collect();
-            let bootstrap = Bootstrap::read(&file(&[(&blocks, &bases)])).expect("a bootstrap");
+            let bootstrap = Bootstrap::read(&file(&[(&[first.as_str()], &bases)])).expect("a bootstrap");
             for address in [
                 IpAddr::V4(Ipv4Addr::from_bits(ipv4)),
                 IpAddr::V6(Ipv6Addr::from_bits(ipv6)),

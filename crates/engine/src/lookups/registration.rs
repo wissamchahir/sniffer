@@ -63,8 +63,12 @@ impl Default for Registration {
 impl Registration {
     #[must_use]
     pub(crate) fn read(answer: &Json, address: IpAddr) -> Option<Self> {
-        let first: IpAddr = answer.member("startAddress")?.text()?.parse().ok()?;
-        let last: IpAddr = answer.member("endAddress")?.text()?.parse().ok()?;
+        let first: IpAddr = answer
+            .member("startAddress")?
+            .known(|text| text.parse().ok())?;
+        let last: IpAddr = answer
+            .member("endAddress")?
+            .known(|text| text.parse().ok())?;
         if first.is_ipv4() != last.is_ipv4() || !(first..=last).contains(&address) {
             return None;
         }
@@ -209,6 +213,36 @@ pub(crate) mod tests {
         let mut all = vec![("startAddress", text(first)), ("endAddress", text(last))];
         all.extend(members);
         object(all)
+    }
+
+    #[test]
+    fn skips_a_key_it_does_not_know_and_refuses_an_address_it_does_not_know() {
+        let known = answer("8.8.8.0", "8.8.8.255", vec![("name", text("GOGL"))]);
+        let with_extra = answer(
+            "8.8.8.0",
+            "8.8.8.255",
+            vec![
+                ("name", text("GOGL")),
+                ("laterKey", object(vec![("deeper", Json::Bool(true))])),
+            ],
+        );
+        assert!(Registration::read(&known, GOOGLE).is_some());
+        assert_eq!(
+            Registration::read(&with_extra, GOOGLE),
+            Registration::read(&known, GOOGLE)
+        );
+        for (first, last) in [("8.8.8.0", "later"), ("later", "8.8.8.255")] {
+            assert_eq!(
+                Registration::read(&answer(first, last, vec![]), GOOGLE),
+                None,
+                "{first} {last}"
+            );
+        }
+        let number = object(vec![
+            ("startAddress", Json::Number(8.0)),
+            ("endAddress", text("8.8.8.255")),
+        ]);
+        assert_eq!(Registration::read(&number, GOOGLE), None);
     }
 
     #[test]
