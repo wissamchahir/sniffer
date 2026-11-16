@@ -28,7 +28,7 @@ impl Zone {
         self.0
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub const fn named(name: &'static str) -> Self {
         Self(name)

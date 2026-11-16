@@ -1,9 +1,9 @@
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 mod scripted;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub use scripted::{Hold, NO_SERVER, ScriptedNetwork};
 
 #[cfg(windows)]

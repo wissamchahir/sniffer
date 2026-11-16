@@ -250,7 +250,7 @@ impl<'frame> Parsed<'frame> {
 }
 
 impl Datagram {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn sample(remote: IpAddr) -> Self {
         Self {
@@ -285,7 +285,7 @@ pub struct Syn {
 }
 
 impl Syn {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn sample(remote: IpAddr) -> Self {
         Self {

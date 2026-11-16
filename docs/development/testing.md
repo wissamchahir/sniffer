@@ -152,12 +152,14 @@ Every lint below is on as a warning in `Cargo.toml`, and each group says what it
 - Unused code: `absolute_paths_not_starting_with_crate`, `elided_lifetimes_in_paths`, `macro_use_extern_crate`, `single_use_lifetimes`, `unused_crate_dependencies`, `unused_import_braces`, `unused_lifetimes`, `unused_macro_rules`
 - Hidden text: `non_ascii_idents`, `nonstandard_style`, `disallowed_script_idents`
 - Names and style: `derive_partial_eq_without_eq`, `empty_drop`, `empty_enum_variants_with_brackets`, `empty_structs_with_brackets`, `error_impl_error`, `redundant_test_prefix`, `same_name_method`, `single_char_lifetime_names`, `try_err`, `unnecessary_self_imports`, `min_ident_chars`
-- Package metadata: `cargo_common_metadata`, `negative_feature_names`, `wildcard_dependencies`
+- Package metadata: `cargo_common_metadata`, `multiple_crate_versions`, `negative_feature_names`, `redundant_feature_names`, `wildcard_dependencies`
 - Imports: `absolute_paths`
 - Modules and types: `module_name_repetitions`, `unnameable_types`, `inline_modules`, `definition_in_module_root`, `partial_pub_fields`, `missing_copy_implementations`, `missing_debug_implementations`, `multiple_inherent_impl`
 - Numbers and conversions: `decimal_literal_representation`, `modulo_arithmetic`, `as_conversions`
 - Ignored errors: `unused_result_ok`, `map_err_ignore`
 - Other: `needless_pass_by_ref_mut`, `large_include_file`, `cognitive_complexity`, `iter_over_hash_type`, `collection_is_never_read`, `wildcard_enum_match_arm`, `non_ascii_literal`
+
+The `multiple_crate_versions` lint lists `syn` as an allowed duplicate in `clippy.toml`, since `strum_macros` asks for `syn` 2 while `serde_derive` and `thiserror-impl` ask for `syn` 3, and Sniffer owns neither crate.
 
 ## Fuzzing
 

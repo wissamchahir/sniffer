@@ -1,15 +1,15 @@
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 use std::sync::mpsc::SyncSender;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 use super::Service;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 use super::mailbox::Letter;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 use super::stepping::{self, Stepping};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub struct Moment {
 #[derive(Clone)]
 pub struct Clock {
     read: Arc<dyn Fn() -> Moment + Send + Sync>,
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     stepping: Option<Arc<Stepping>>,
 }
 
@@ -39,12 +39,12 @@ impl Clock {
                 instant: Instant::now(),
                 wall: SystemTime::now(),
             }),
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(any(test, feature = "testing"))]
             stepping: None,
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn from(source: impl Fn() -> Moment + Send + Sync + 'static) -> Self {
         Self {
             read: Arc::new(source),
@@ -52,7 +52,7 @@ impl Clock {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn stepped(
         source: impl Fn() -> Moment + Send + Sync + 'static,
         stepping: Arc<Stepping>,
@@ -72,14 +72,14 @@ impl Clock {
         from: &Receiver<T>,
         longest: Duration,
     ) -> Result<T, RecvTimeoutError> {
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(any(test, feature = "testing"))]
         if let Some(stepping) = &self.stepping {
             return stepping.receive(from, longest);
         }
         from.recv_timeout(longest)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     pub(super) fn follow<S>(
         &self,
         letters: SyncSender<Letter<S>>,

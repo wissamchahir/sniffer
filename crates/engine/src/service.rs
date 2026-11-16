@@ -12,13 +12,13 @@ use crate::message::Message;
 mod clock;
 mod lifecycle;
 mod mailbox;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 mod probe;
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(any(test, feature = "testing")))]
 #[path = "service/unprobed.rs"]
 mod probe;
 mod publisher;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 mod stepping;
 mod worker;
 
@@ -40,9 +40,9 @@ pub use publisher::{Changes, Doorbell};
 pub use publisher::{Publisher, View};
 pub use worker::{Stop, Worker};
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) use stepping::Stepping;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub use stepping::waiting_outside;
 
 pub(crate) use probe::Errand;

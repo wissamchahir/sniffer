@@ -19,7 +19,7 @@ use crate::watching::DeviceChoice;
 pub use crate::database::{DatabaseFailure, DatabaseRefusal};
 use crate::folders::Folders;
 use crate::hiding::{Rule, RuleBook};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) use files::File;
 pub use files::FileFailure;
 #[cfg(test)]
@@ -208,7 +208,7 @@ impl Stored {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub fn refuse_rule(folders: &Folders, pattern: &str) -> Result<(), Problem> {
     let pattern = pattern.replace('\'', "''");
     File::Notebook.open(folders.local())?.execute(&format!(
@@ -217,7 +217,7 @@ pub fn refuse_rule(folders: &Folders, pattern: &str) -> Result<(), Problem> {
     Ok(())
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub fn refuse_setting(folders: &Folders, name: &str) -> Result<(), Problem> {
     let name = name.replace('\'', "''");
     File::Notebook.open(folders.local())?.execute(&format!(

@@ -1,4 +1,4 @@
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 use std::cell::RefCell;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -62,28 +62,28 @@ pub(super) enum Check {
     Stopped(Why),
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 thread_local! {
     static WAITING_FOR: RefCell<Option<Need>> = const { RefCell::new(None) };
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 #[must_use]
 pub fn waiting_for() -> Option<Need> {
     WAITING_FOR.with(|waiting| waiting.borrow().clone())
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub(super) struct Waiting(Option<Need>);
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 impl Waiting {
     pub(super) fn on(need: &Need) -> Self {
         Self(WAITING_FOR.with(|waiting| waiting.replace(Some(need.clone()))))
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 impl Drop for Waiting {
     fn drop(&mut self) {
         let earlier = self.0.take();
@@ -91,10 +91,10 @@ impl Drop for Waiting {
     }
 }
 
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(any(test, feature = "testing")))]
 pub(super) struct Waiting;
 
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(any(test, feature = "testing")))]
 impl Waiting {
     pub(super) fn on(_need: &Need) -> Self {
         Self

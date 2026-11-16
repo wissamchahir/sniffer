@@ -3,7 +3,7 @@ mod hostname;
 mod kept;
 mod registration;
 mod registry;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 mod scripted;
 pub(crate) mod service;
 #[cfg(windows)]
@@ -34,7 +34,7 @@ pub(crate) fn reads_dns_answer(bytes: &[u8]) -> usize {
 }
 pub use registration::Registration;
 pub use registry::{Fetch, Job};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub use scripted::ScriptedSystem;
 pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 #[cfg(windows)]

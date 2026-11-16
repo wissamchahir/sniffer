@@ -61,7 +61,7 @@ use assemble::{
 };
 use waiting::wait_for_answer;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub use readiness::waiting_for;
 pub use readiness::{CAPTURE_PATIENCE, Need, Readiness, Why};
 use readiness::{Check, Wait, Waiting, ended, has_caught_up, is_looked_up, met};
@@ -963,7 +963,7 @@ impl Sniffer {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 impl Rings for Sniffer {
     fn has_rung_within(&self, longest: Duration) -> bool {
         self.changes.has_woken_within(longest)

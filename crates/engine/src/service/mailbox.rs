@@ -1,7 +1,7 @@
 use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 use std::sync::mpsc::Sender;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::time::Duration;
@@ -25,7 +25,7 @@ pub(super) enum Letter<S: Service> {
     Ring,
     #[cfg(test)]
     Barrier(Sender<()>),
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     Idle(Sender<()>),
 }
 
@@ -64,7 +64,7 @@ pub struct Commands<S: Service> {
 }
 
 impl<S: Service> Commands<S> {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn is_accepting(&self) -> bool {
         self.lifecycle.is_accepting_letters()

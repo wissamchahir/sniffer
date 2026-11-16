@@ -7,7 +7,7 @@ mod failure;
 mod formats;
 mod index;
 pub mod ip_types;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 mod known_digests;
 mod ledger;
 mod month;
@@ -61,7 +61,7 @@ pub use windows::WindowsHasher;
 
 pub use self::failure::{Failure, FailureKind, SavedFailure};
 pub use self::formats::ParseError;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub use self::known_digests::KnownDigests;
 pub use self::ledger::{LedgerProblem, UnreadLedger};
 pub use self::observed::Observed;

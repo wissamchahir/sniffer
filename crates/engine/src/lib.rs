@@ -56,7 +56,7 @@ pub mod source;
 pub mod special;
 pub mod storage;
 mod teredo;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "testing"))]
 pub mod test_support;
 pub mod text;
 mod time;

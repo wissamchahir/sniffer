@@ -1,3 +1,4 @@
+allowed-duplicate-crates = ["syn"]
 allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-panic-in-tests = true
