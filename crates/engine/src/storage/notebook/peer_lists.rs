@@ -56,6 +56,12 @@ impl PeerLists {
         self.members.get(&peer).cloned().unwrap_or_default()
     }
 
+    pub(crate) fn has(&self, peer: IpAddr, list: &str) -> bool {
+        self.members
+            .get(&peer)
+            .is_some_and(|lists| lists.contains(list))
+    }
+
     pub(crate) fn members(&self) -> &BTreeMap<IpAddr, BTreeSet<String>> {
         &self.members
     }

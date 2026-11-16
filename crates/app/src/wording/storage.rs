@@ -12,17 +12,17 @@ use sniffer_engine::storage::{
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, DEVICE_FLAG, FROM_FLAG, MIRROR_FLAG, PEER_FLAG, REMOVE_FLAG,
-    REPLACE_FLAG,
+    ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandOption, DEVICE_FLAG, FROM_FLAG, MIRROR_FLAG,
+    PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, TEXT_FLAG,
 };
 
-use super::general::{counted, shown};
+use super::general::{counted, given_twice, shown};
 
 pub(crate) const LABEL_USAGE: &str = "sniffer label --peer ADDRESS [--text TEXT]";
 pub(crate) const LABEL_SUMMARY: &str = "Saves a peer's label, or clears it without --text";
 pub(crate) const NOTE_USAGE: &str = "sniffer note --peer ADDRESS [--text TEXT]";
 pub(crate) const NOTE_SUMMARY: &str = "Saves a peer's note, or clears it without --text";
-pub(crate) const LIST_USAGE: &str = "sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE)";
+pub(crate) const LIST_USAGE: &str = "sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check])";
 pub(crate) const LIST_SUMMARY: &str =
     "Adds a peer to one of your lists, takes it off, or adds every address in a file";
 pub(crate) const CHOOSE_USAGE: &str =
@@ -35,10 +35,120 @@ pub(crate) const HISTORY_SUMMARY: &str =
     "Lists every peer in your history, with its sniffs and joins";
 pub(crate) const EXPORT_USAGE: &str = "sniffer export FILE";
 pub(crate) const EXPORT_SUMMARY: &str = "Writes your labels, notes and lists to one new file";
-pub(crate) const IMPORT_USAGE: &str = "sniffer import FILE [--replace]";
+pub(crate) const IMPORT_USAGE: &str = "sniffer import FILE [--replace] [--check]";
 pub(crate) const IMPORT_SUMMARY: &str =
     "Merges a notebook file into yours, or lets the file win with --replace";
 
+const CHECK_OPTION: CommandOption = CommandOption::new(
+    CHECK_FLAG,
+    None,
+    None,
+    "Reads the file as the real command would, prints what it would do and every refused line, and changes nothing",
+);
+
+const PEER_OPTION: CommandOption = CommandOption::new(
+    PEER_FLAG,
+    Some("ADDRESS"),
+    None,
+    "Names the peer, an IPv4 or IPv6 address",
+);
+pub(crate) const LABEL_OPTIONS: &[CommandOption] = &[
+    PEER_OPTION,
+    CommandOption::new(
+        TEXT_FLAG,
+        Some("TEXT"),
+        None,
+        "Saves this text as the label, and clears the label without it",
+    ),
+];
+pub(crate) const LABEL_EXAMPLES: &[&str] = &[
+    "sniffer label --peer 203.0.113.7 --text \"Friend from GTA\"",
+    "sniffer label --peer 203.0.113.7",
+];
+pub(crate) const NOTE_OPTIONS: &[CommandOption] = &[
+    PEER_OPTION,
+    CommandOption::new(
+        TEXT_FLAG,
+        Some("TEXT"),
+        None,
+        "Saves this text as the note, and clears the note without it",
+    ),
+];
+pub(crate) const NOTE_EXAMPLES: &[&str] = &[
+    "sniffer note --peer 203.0.113.7 --text \"Met in a heist\"",
+    "sniffer note --peer 203.0.113.7",
+];
+pub(crate) const LIST_OPTIONS: &[CommandOption] = &[
+    PEER_OPTION,
+    CommandOption::new(
+        ADD_FLAG,
+        Some("LIST"),
+        None,
+        "Adds the peer, or every address in the --from file, to this list",
+    ),
+    CommandOption::new(
+        REMOVE_FLAG,
+        Some("LIST"),
+        None,
+        "Takes the peer off this list",
+    ),
+    CommandOption::new(
+        FROM_FLAG,
+        Some("FILE"),
+        None,
+        "Reads one IPv4 or IPv6 address per line from this text file, to add to the --add list",
+    ),
+    CHECK_OPTION,
+];
+pub(crate) const LIST_EXAMPLES: &[&str] = &[
+    "sniffer list --peer 203.0.113.7 --add Friends",
+    "sniffer list --peer 203.0.113.7 --remove Friends",
+    "sniffer list --add Friends --from addresses.txt",
+    "sniffer list --add Friends --from addresses.txt --check",
+];
+pub(crate) const CHOOSE_OPTIONS: &[CommandOption] = &[
+    CommandOption::new(
+        ADAPTER_FLAG,
+        Some("ID"),
+        Some("Automatic"),
+        "Remembers this adapter, an ID from sniffer adapters in any case, or automatic",
+    ),
+    CommandOption::new(
+        DEVICE_FLAG,
+        Some("HARDWARE"),
+        Some("all"),
+        "Counts only this device's packets, a hardware address in any common form, or all for every device",
+    ),
+    CommandOption::new(
+        MIRROR_FLAG,
+        Some("on or off"),
+        Some("off"),
+        "Opens the adapter in promiscuous mode, to hear what a switch mirrors to it",
+    ),
+];
+pub(crate) const CHOOSE_EXAMPLES: &[&str] = &[
+    "sniffer choose --adapter automatic",
+    "sniffer choose --device A4:FC:77:01:02:03",
+    "sniffer choose --mirror on",
+];
+pub(crate) const PEER_OPTIONS: &[CommandOption] = &[PEER_OPTION];
+pub(crate) const PEER_EXAMPLES: &[&str] = &["sniffer peer --peer 203.0.113.7"];
+pub(crate) const HISTORY_EXAMPLES: &[&str] = &["sniffer history"];
+pub(crate) const EXPORT_EXAMPLES: &[&str] = &["sniffer export notebook.json"];
+pub(crate) const IMPORT_OPTIONS: &[CommandOption] = &[
+    CommandOption::new(
+        REPLACE_FLAG,
+        None,
+        None,
+        "Lets the file's label, note or list entry win where both hold one and they differ",
+    ),
+    CHECK_OPTION,
+];
+pub(crate) const IMPORT_EXAMPLES: &[&str] = &[
+    "sniffer import notebook.json",
+    "sniffer import notebook.json --replace",
+    "sniffer import notebook.json --check",
+];
 pub(crate) const NO_EXPORT_FILE: &str = "Give the file to export to.";
 pub(crate) const NO_IMPORT_FILE: &str = "Give the file to import.";
 pub(crate) const MORE_THAN_ONE_IMPORT_FILE: &str = "Give one file to import.";
@@ -67,8 +177,16 @@ pub(crate) fn from_with_peer() -> String {
     format!("Give {FROM_FLAG} with {ADD_FLAG}, not {PEER_FLAG}.")
 }
 
+pub(crate) fn check_without_from() -> String {
+    format!("{CHECK_FLAG} needs {ADD_FLAG} LIST {FROM_FLAG} FILE.")
+}
+
 pub(crate) fn replace_twice() -> String {
-    format!("{REPLACE_FLAG} is given twice.")
+    given_twice(REPLACE_FLAG)
+}
+
+pub(crate) fn check_twice() -> String {
+    given_twice(CHECK_FLAG)
 }
 
 pub(crate) fn not_a_hardware_address(given: &str) -> String {

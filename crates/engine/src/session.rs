@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::VariantArray;
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
 use crate::recording::RunLifecycle;
@@ -16,7 +17,7 @@ use clock::{Clock, TICK};
 pub use numbers::{Contradiction, HEADING, Measured, Measurement, Numbers, Ratio, Refusal, Voice};
 pub use service::{EveryAddressUnlisted, SessionService};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Owner {
     Unlisted,
     Company,
@@ -27,7 +28,7 @@ pub trait Owners: Send + 'static {
     fn owner(&self, address: IpAddr) -> Owner;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Kind {
     Unconfirmed,
     Player,
@@ -609,6 +610,7 @@ mod tests {
     use super::clock::TICK;
     use super::numbers::tests::report_with;
     use super::{Kind, Numbers, Owner, Phase, Session, State};
+    use crate::VariantArray;
     use crate::datagram::{Datagram, Direction, Ports};
 
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
@@ -1237,7 +1239,7 @@ mod tests {
 
     #[test]
     fn a_one_way_stream_never_makes_a_relay() {
-        for direction in [Direction::Sent, Direction::Received] {
+        for &direction in Direction::VARIANTS {
             let mut session = session();
             for moment in (0..6_000).step_by(100) {
                 packet(&mut session, RELAY, direction, moment, Owner::Company);

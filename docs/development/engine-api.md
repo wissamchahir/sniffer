@@ -676,7 +676,7 @@ Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::
 
 ### Alert switches
 
-`alerts::AlertKind` names the four alerts, `NewPeer`, `ListedPeer`, `NewDevice` and `LineLoss`, and `AlertKind::ALL` lists them in that order, each with a `word()` such as `new-peer`, which `AlertKind::parse` reads back.
+`alerts::AlertKind` names the four alerts, `NewPeer`, `ListedPeer`, `NewDevice` and `LineLoss`, and `AlertKind::VARIANTS` lists them in that order, each with a `word()` such as `new-peer`, which `AlertKind::parse` reads back.
 `alerts::AlertSettings` says which are on: `is_enabled(kind)`, `has_any()` and `with(kind, is_enabled)`, and every alert is off in a notebook that has never saved one.
 `Edit::SetAlert { kind, is_enabled }` saves one switch the moment it is made, as a `settings` row named `alert-` and the kind's word, with the value `on` or `off`, and a row Sniffer can't read as `on` or `off` reads as off.
 `StorageOnly::alert_settings()` reads the saved `AlertSettings`, and `alerts::switch_of` and `alerts::switch_word` turn an `on` or `off` word into a `bool` and back.
@@ -698,9 +698,10 @@ A file is JSON with `format` `sniffer-notebook` and `version` 1, then `labels`, 
 An import's file is untrusted: `NotebookFile::read_limited(reader)` bounds its size, and `NotebookFile::read(reader)` reads one back.
 Both name the entry they refuse, and `NotebookFile::write()` prints it.
 An import is one transaction, it never removes an entry, and `is_replace` makes the file win where both hold one and they differ, while an identical value, and a list entry already present, counts as kept.
-`storage::AddressList::read(reader)` reads one IPv4 or IPv6 address per line, skips blank lines and names the line it refuses.
+`storage::AddressList::read(reader)` reads one IPv4 or IPv6 address per line, skips blank lines and names the line it refuses, while `AddressList::check(reader)` keeps reading and collects every refused line number in `refused_lines()`.
 `storage::ListName::parse(list)` answers the same `EditError` the notebook would, so a front end refuses a bad list name before it reads a file.
 `StorageOnly::add_to_list(list, addresses)` adds every address of an `AddressList` to that list in one transaction, counts an address named twice once, and answers a `storage::Counts` of the addresses added and the ones already on the list.
+`StorageOnly::check_import(&file, is_replace)` and `StorageOnly::check_add_to_list(&list, &addresses)` answer the same `ImportReport` and `Counts` from the published `Stored` snapshot without changing the notebook.
 
 ```rust
 use std::fs::File;
@@ -727,7 +728,7 @@ let counts = storage.add_to_list(friends, addresses).map_err(|problem| problem.t
 | `storage::ImportReport`  | `labels`, `notes` and `lists`, each a `storage::Counts`                                                                                                                                                                               |
 | `storage::Counts`        | `added`, `kept` and `replaced`                                                                                                                                                                                                        |
 | `storage::ImportFailure` | why a file is refused: `TooBig`, `Unreadable`, `NotJson`, `Missing`, `NotObject`, `WrongFormat`, `WrongVersion`, `Newer` or `Entry`, which names the address and what is wrong with it; the app words it in `wording::import_failure` |
-| `storage::AddressList`   | `read` and `addresses`; `storage::AddressListFailure` is `TooBig`, `Unreadable`, `NotText`, `Line`, which names the line, or `TooMany`; the app words it in `wording::address_list_failure`                                           |
+| `storage::AddressList`   | `read`, `check`, `addresses` and `refused_lines`; `storage::AddressListFailure` is `TooBig`, `Unreadable`, `NotText`, `Line`, which names the line, or `TooMany`; the app words it in `wording::address_list_failure`                   |
 
 `PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
 `PeerHistory::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
@@ -762,7 +763,7 @@ It writes every `Feed` item, the kernel's statistics when they change and once m
 Its published state is `recorder::Progress { datagrams, notes, closed, failure }`.
 It publishes that state on the statistics tick, on a note, on a failure, when a run closes and when the recording ends.
 `Progress::failure` is a `recorder::RecordingFailure`: `Write(Message)`, the file could not be written, or `Read(Message)`, a note could not be read.
-`Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
+`Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words of `recording::Marker`'s variants, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
 `Recording::note(text)` takes one note a front end read itself, as `Note::new` folds it, and says whether the recorder took it: an empty line or a finished recording takes none.
 A read error ends the notes and publishes `Read(Message)`, whose message is the reader's own text.
 `Sniffer::left_behind()` counts the letters the capture service left behind when its queue was full, and a front end adds it to `Recording::left_behind()` to say how many packets a recording missed.

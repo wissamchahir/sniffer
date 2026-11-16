@@ -7,7 +7,7 @@ use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_TIMEOUT, NotOneHost, PingReque
 use sniffer_engine::storage::{PeerHistory, PeerNotes, Query};
 
 use crate::command::{
-    COUNT_FLAG, CommandFailure, Host, Options, PEER_FLAG, Subcommand, TIMEOUT_FLAG, options,
+    COUNT_FLAG, CommandFailure, Host, Options, PEER_FLAG, Subcommand, TIMEOUT_FLAG, flags, options,
     positional, unwritable, with_pinging, with_storage,
 };
 use crate::storage::{address, histories};
@@ -17,6 +17,8 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "ping",
     usage: wording::PING_USAGE,
     summary: wording::PING_SUMMARY,
+    options: wording::PING_OPTIONS,
+    examples: wording::PING_EXAMPLES,
     run: ping,
 }];
 
@@ -103,7 +105,7 @@ fn ping_peer(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[PEER_FLAG, COUNT_FLAG, TIMEOUT_FLAG])?;
+    let options = options(arguments, &flags(wording::PING_OPTIONS))?;
     if options.get(PEER_FLAG).is_none() {
         return Err(CommandFailure::Usage(wording::PING_ARGUMENTS.to_owned()));
     }

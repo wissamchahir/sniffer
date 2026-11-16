@@ -1,6 +1,8 @@
 use std::fmt;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+use crate::VariantArray;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray)]
 pub enum Mirroring {
     #[default]
     Off,
@@ -41,6 +43,7 @@ impl fmt::Display for Mirroring {
 #[cfg(test)]
 mod tests {
     use super::Mirroring;
+    use crate::VariantArray;
 
     #[test]
     fn reads_on_and_off_in_any_case_and_nothing_else() {
@@ -53,7 +56,7 @@ mod tests {
 
     #[test]
     fn writes_the_word_it_reads() {
-        for mirroring in [Mirroring::On, Mirroring::Off] {
+        for &mirroring in Mirroring::VARIANTS {
             assert_eq!(Mirroring::parse(&mirroring.to_string()), Some(mirroring));
         }
     }

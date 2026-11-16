@@ -33,6 +33,7 @@ mod tests {
     use std::io::Cursor;
     use std::net::Ipv4Addr;
 
+    use crate::VariantArray;
     use crate::adapter::{AdapterId, Origin};
     use crate::analysis;
     use crate::block::AddressBlock;
@@ -65,7 +66,7 @@ mod tests {
         milliseconds
             .step_by(100)
             .flat_map(|moment| {
-                [Direction::Sent, Direction::Received].map(|direction| {
+                Direction::VARIANTS.iter().map(move |&direction| {
                     Entry::Datagram(Datagram {
                         ports: Ports {
                             local: 6672,

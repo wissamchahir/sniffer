@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::registry::ANSWER_CEILING;
 use super::{LookupProblem, Registration, ResolvedHostname, Settled, SettledAnswer};
+use crate::VariantArray;
 use crate::cache::{Durability, FileName, Shelf};
 use crate::message::Message;
 
@@ -10,7 +11,7 @@ const KEPT_LIFETIME: Duration = Duration::from_hours(24);
 const UNTIL: &str = "until ";
 const KEPT: &str = "kept ";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 enum Key {
     First,
     Last,
@@ -22,16 +23,6 @@ enum Key {
 }
 
 impl Key {
-    const ALL: [Self; 7] = [
-        Self::First,
-        Self::Last,
-        Self::Name,
-        Self::Organization,
-        Self::Country,
-        Self::Abuse,
-        Self::Remark,
-    ];
-
     const fn word<'word>(self) -> &'word str {
         match self {
             Self::First => "first",
@@ -45,11 +36,14 @@ impl Key {
     }
 
     fn named(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|key| key.word() == word)
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .find(|key| key.word() == word)
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 enum KeptAnswer {
     Nothing,
     Verified,
@@ -57,8 +51,6 @@ enum KeptAnswer {
 }
 
 impl KeptAnswer {
-    const ALL: [Self; 3] = [Self::Nothing, Self::Verified, Self::Unverified];
-
     const fn word<'word>(self) -> &'word str {
         match self {
             Self::Nothing => "nothing",
@@ -68,7 +60,10 @@ impl KeptAnswer {
     }
 
     fn named(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|answer| answer.word() == word)
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .find(|answer| answer.word() == word)
     }
 }
 
@@ -414,6 +409,7 @@ pub(crate) mod tests {
     use super::{
         KEPT_LIFETIME, Kept, KeptAnswer, Key, UNTIL, found_lines, lines, read_registration,
     };
+    use crate::VariantArray;
     use crate::cache::{Durability, FileName, Shelf};
     use crate::lookups::{LookupProblem, Registration, ResolvedHostname, Settled};
     use crate::test_support::{GOOGLE as GOOGLE_IPV4, Scratch};
@@ -661,7 +657,11 @@ pub(crate) mod tests {
     #[test]
     fn keeps_every_word_it_writes_in_a_kept_file() {
         assert_eq!(
-            Key::ALL.map(Key::word),
+            Key::VARIANTS
+                .iter()
+                .copied()
+                .map(Key::word)
+                .collect::<Vec<_>>(),
             [
                 "first",
                 "last",
@@ -672,14 +672,18 @@ pub(crate) mod tests {
                 "remark"
             ]
         );
-        for key in Key::ALL {
+        for &key in Key::VARIANTS {
             assert_eq!(Key::named(key.word()), Some(key));
         }
         assert_eq!(
-            KeptAnswer::ALL.map(KeptAnswer::word),
+            KeptAnswer::VARIANTS
+                .iter()
+                .copied()
+                .map(KeptAnswer::word)
+                .collect::<Vec<_>>(),
             ["nothing", "verified", "unverified"]
         );
-        for answer in KeptAnswer::ALL {
+        for &answer in KeptAnswer::VARIANTS {
             assert_eq!(KeptAnswer::named(answer.word()), Some(answer));
         }
         assert_eq!(UNTIL, "until ");

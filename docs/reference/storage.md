@@ -71,7 +71,7 @@ A start also removes the kept answers whose `until` has passed.
 
 ## Moving a notebook
 
-`sniffer export FILE` writes your labels, notes and lists to one new JSON file, and `sniffer import FILE [--replace]` merges one back.
+`sniffer export FILE` writes your labels, notes and lists to one new JSON file, and `sniffer import FILE [--replace] [--check]` merges one back or checks it without changing your notebook.
 Its `format` is `sniffer-notebook` and its `version` is 1, then `labels`, `notes` and `lists` keyed by each address as text.
 Hide rules, the adapter choice, the device choice, the mirroring choice and the alert switches stay out, since they belong to one PC.
 An import merges and never removes: an address with no label, note or list entry gets the file's own, and where both exist the PC's own stays, while `--replace` lets the file win.
@@ -79,7 +79,7 @@ An import reports an identical label or note, and a list entry already present, 
 An import is one transaction, so a file with an invalid entry changes nothing and names the entry.
 An export or import file is at most 67,108,864 bytes, a label and a list name are at most 256 bytes, and a note is at most 16,384 bytes; the notebook refuses a longer one when you type it, and an import or export refuses a file that holds one.
 An import file also holds at most 2,097,152 values, so the tree it parses into takes no more memory than the file.
-`sniffer list --add LIST --from FILE` reads a plain text list, one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number; it holds at most 20,000 addresses.
+`sniffer list --add LIST --from FILE [--check]` reads a plain text list, one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number, or with `--check` lists every refused line and changes nothing; it holds at most 20,000 addresses.
 
 ## Format
 

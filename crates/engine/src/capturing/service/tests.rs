@@ -7,6 +7,7 @@ use crate::capturing::fixture::ready;
 #[cfg(windows)]
 use crate::peers::PEER_LIMIT;
 
+use crate::VariantArray;
 use crate::adapter::{Absence, Adapter};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
@@ -265,7 +266,7 @@ fn opens_the_adapter_promiscuously_only_when_mirroring_is_on() {
     assert!(bench.has_opened(2));
     assert_eq!(
         bench.capture.opened_mirroring(),
-        [Mirroring::Off, Mirroring::On]
+        Mirroring::VARIANTS.to_vec()
     );
     assert!(
         bench

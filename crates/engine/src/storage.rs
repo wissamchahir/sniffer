@@ -6,6 +6,7 @@ mod notebook_file;
 mod reply;
 mod service;
 
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -146,6 +147,59 @@ impl Stored {
         })
     }
 
+    pub fn check_import(
+        &self,
+        file: &NotebookFile,
+        is_replace: bool,
+    ) -> Result<ImportReport, Problem> {
+        self.readable()?;
+        let mut report = ImportReport::default();
+        for (peer, text) in &file.labels {
+            count_text(
+                self.notes.label(*peer).map(|stamped| stamped.text.as_str()),
+                text,
+                is_replace,
+                &mut report.labels,
+            );
+        }
+        for (peer, text) in &file.notes {
+            count_text(
+                self.notes.note(*peer).map(|stamped| stamped.text.as_str()),
+                text,
+                is_replace,
+                &mut report.notes,
+            );
+        }
+        for (peer, lists) in &file.lists {
+            for list in lists {
+                if self.lists.has(*peer, list) {
+                    report.lists.keep();
+                } else {
+                    report.lists.add();
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    pub fn check_add_to_list(
+        &self,
+        list: &ListName,
+        addresses: &AddressList,
+    ) -> Result<Counts, Problem> {
+        self.readable()?;
+        let mut counts = Counts::default();
+        let peers: BTreeSet<IpAddr> = addresses.addresses().iter().copied().collect();
+        for peer in peers {
+            if self.lists.has(peer, list.text()) {
+                counts.keep();
+            } else {
+                counts.add();
+            }
+        }
+        Ok(counts)
+    }
+
     pub(crate) fn apply(&mut self, change: Change) {
         match change {
             Change::Note(change) => self.notes.apply(change),
@@ -159,6 +213,14 @@ impl Stored {
             Change::ChoseTarget(target) => self.settings.apply_line_target(target),
             Change::SetAlert { kind, is_enabled } => self.settings.apply_alert(kind, is_enabled),
         }
+    }
+}
+
+fn count_text(current: Option<&str>, given: &str, is_replace: bool, counts: &mut Counts) {
+    match current.filter(|text| has_words(text)) {
+        None => counts.add(),
+        Some(current) if is_replace && current != given => counts.replace(),
+        Some(_) => counts.keep(),
     }
 }
 
@@ -1014,6 +1076,76 @@ pub(crate) mod tests {
             Err(ImportFailure::Entry {
                 address: Message::new("203.0.113.7.8"),
                 problem: super::EntryProblem::NotAnAddress
+            })
+        );
+        assert_eq!(read_back(&storage), before);
+        assert_eq!(storage.stop(), Ok(()));
+    }
+
+    #[test]
+    fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_saving() {
+        let scratch = Scratch::new();
+        let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+        storage.edit(label("Own")).expect("the edit is saved");
+        storage
+            .edit(Edit::AddToList {
+                list: "Friends".to_owned(),
+                peer: FRIEND.into(),
+            })
+            .expect("the peer is on the list");
+        let before = read_back(&storage);
+        assert_eq!(
+            storage.check_import(&import_file("File"), false),
+            Ok(super::ImportReport {
+                labels: Counts {
+                    added: 1,
+                    kept: 1,
+                    replaced: 0,
+                },
+                notes: Counts {
+                    added: 1,
+                    kept: 0,
+                    replaced: 0,
+                },
+                lists: Counts {
+                    added: 1,
+                    kept: 1,
+                    replaced: 0,
+                },
+            })
+        );
+        assert_eq!(
+            storage.check_import(&import_file("File"), true),
+            Ok(super::ImportReport {
+                labels: Counts {
+                    added: 1,
+                    kept: 0,
+                    replaced: 1,
+                },
+                notes: Counts {
+                    added: 1,
+                    kept: 0,
+                    replaced: 0,
+                },
+                lists: Counts {
+                    added: 1,
+                    kept: 1,
+                    replaced: 0,
+                },
+            })
+        );
+        let checked = AddressList::check(Cursor::new(
+            "203.0.113.7\nnot-an-address\n198.51.100.20\nstill-bad\n",
+        ))
+        .expect("the list checks");
+        assert_eq!(checked.refused_lines(), [2, 4]);
+        let friends = ListName::parse("Friends").expect("a list name");
+        assert_eq!(
+            storage.check_add_to_list(&friends, &checked),
+            Ok(Counts {
+                added: 1,
+                kept: 1,
+                replaced: 0,
             })
         );
         assert_eq!(read_back(&storage), before);

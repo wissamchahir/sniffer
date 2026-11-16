@@ -13,8 +13,8 @@ use sniffer_engine::sniffer::{Need, Readiness, Sniffer};
 
 use crate::capture::stopped;
 use crate::command::{
-    ADAPTER_FLAG, CONFIRM_FLAG, CommandFailure, FOR_FLAG, FROM_FLAG, Host, Options, Subcommand,
-    TRY_FLAG, adapter_choice, deadline_at, options, seconds, unwritable, with_engine,
+    CONFIRM_FLAG, CommandFailure, FROM_FLAG, Host, Options, Subcommand, TRY_FLAG, adapter_choice,
+    deadline_at, flags, options, seconds, unwritable, with_engine,
 };
 use crate::sightings::{self, SightingsLayout};
 use crate::waiting;
@@ -25,30 +25,40 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "lists",
         usage: wording::LISTS_USAGE,
         summary: wording::LISTS_SUMMARY,
+        options: wording::LISTS_OPTIONS,
+        examples: wording::LISTS_EXAMPLES,
         run: lists,
     },
     Subcommand {
         name: "type",
         usage: wording::TYPE_USAGE,
         summary: wording::TYPE_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::TYPE_EXAMPLES,
         run: classify,
     },
     Subcommand {
         name: "types",
         usage: wording::TYPES_USAGE,
         summary: wording::TYPES_SUMMARY,
+        options: wording::TYPES_OPTIONS,
+        examples: wording::TYPES_EXAMPLES,
         run: capture_types,
     },
     Subcommand {
         name: "rules",
         usage: wording::RULES_USAGE,
         summary: wording::RULES_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::RULES_EXAMPLES,
         run: rules,
     },
     Subcommand {
         name: "unhide",
         usage: wording::UNHIDE_USAGE,
         summary: wording::UNHIDE_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::UNHIDE_EXAMPLES,
         run: unhide,
     },
 ];
@@ -58,7 +68,7 @@ fn lists(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[FOR_FLAG, TRY_FLAG, FROM_FLAG])?;
+    let options = options(arguments, &flags(wording::LISTS_OPTIONS))?;
     let longest = seconds(&options)?;
     let asked = match (options.get(TRY_FLAG), options.get(FROM_FLAG)) {
         (Some(key), Some(from)) => Some((
@@ -176,9 +186,7 @@ fn capture_types(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let mut names = vec![ADAPTER_FLAG, FOR_FLAG, CONFIRM_FLAG];
-    names.extend(RuleKind::ALL.iter().map(|kind| kind.option()));
-    let options = options(arguments, &names)?;
+    let options = options(arguments, &flags(wording::TYPES_OPTIONS))?;
     let longest =
         seconds(&options)?.ok_or_else(|| CommandFailure::Usage(wording::no_duration()))?;
     let approvals = approvals(&options)?;
@@ -371,6 +379,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
+    use sniffer_engine::VariantArray;
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::hiding::{Protocol, RuleKind, Target};
     use sniffer_engine::http::HttpsAddress;
@@ -2028,11 +2037,11 @@ pub(crate) mod tests {
             )),
             any::<u32>().prop_map(|number| Target::Network(AsNumber(number))),
             "[a-z][a-z ]{0,10}[a-z]".prop_map(Target::Organization),
-            prop::sample::select(IpType::ALL.to_vec()).prop_map(Target::Type),
+            prop::sample::select(IpType::VARIANTS.to_vec()).prop_map(Target::Type),
             "[A-Z]{2}".prop_map(|code| Target::Country(Country { code })),
             (
                 any::<u16>(),
-                prop::option::of(prop::sample::select(vec![Protocol::Udp, Protocol::Tcp]))
+                prop::option::of(prop::sample::select(Protocol::VARIANTS))
             )
                 .prop_map(|(port, protocol)| Target::Port { port, protocol }),
         ]

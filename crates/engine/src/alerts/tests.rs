@@ -2,6 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{Alert, AlertKind, AlertSettings, OFF_WORD, ON_WORD, Tracker, switch_of, switch_word};
+use crate::VariantArray;
 use crate::capture::CaptureEvent;
 use crate::datagram::Datagram;
 use crate::devices::{Neighbour, NeighbourRow, NeighbourState, Neighbourhood, SeenBy};
@@ -38,12 +39,12 @@ fn writes_the_word_it_reads() {
 
 #[test]
 fn names_each_kind_by_a_word_that_parses_back_to_it() {
-    let words: Vec<&str> = AlertKind::ALL.iter().map(|kind| kind.word()).collect();
+    let words: Vec<&str> = AlertKind::VARIANTS.iter().map(|kind| kind.word()).collect();
     assert_eq!(
         words,
         ["new-peer", "listed-peer", "new-device", "line-loss"]
     );
-    for kind in AlertKind::ALL {
+    for &kind in AlertKind::VARIANTS {
         assert_eq!(AlertKind::parse(kind.word()), Some(kind));
     }
     assert_eq!(AlertKind::parse("New-Peer"), None);
@@ -54,12 +55,12 @@ fn names_each_kind_by_a_word_that_parses_back_to_it() {
 fn starts_with_every_kind_off_and_switches_one_without_touching_the_rest() {
     let off = AlertSettings::default();
     assert!(!off.has_any());
-    for kind in AlertKind::ALL {
+    for &kind in AlertKind::VARIANTS {
         assert!(!off.is_enabled(kind));
     }
     let one = off.with(AlertKind::NewDevice, true);
     assert!(one.has_any());
-    for kind in AlertKind::ALL {
+    for &kind in AlertKind::VARIANTS {
         assert_eq!(
             one.is_enabled(kind),
             kind == AlertKind::NewDevice,

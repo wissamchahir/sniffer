@@ -5,8 +5,8 @@ use std::num::NonZeroU8;
 use sniffer_engine::ping::{DEFAULT_MAXIMUM_HOPS, Ending, Step, TraceRequest};
 
 use crate::command::{
-    CommandFailure, HOPS_FLAG, Host, Options, Subcommand, TIMEOUT_FLAG, options, positional,
-    unwritable, with_pinging,
+    CommandFailure, HOPS_FLAG, Host, Options, Subcommand, flags, options, positional, unwritable,
+    with_pinging,
 };
 use crate::ping::{echo_address, not_one_host, timeout};
 use crate::wording;
@@ -15,6 +15,8 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "traceroute",
     usage: wording::TRACEROUTE_USAGE,
     summary: wording::TRACEROUTE_SUMMARY,
+    options: wording::TRACEROUTE_OPTIONS,
+    examples: wording::TRACEROUTE_EXAMPLES,
     run: traceroute,
 }];
 
@@ -44,7 +46,7 @@ fn traceroute(
         ));
     };
     let target: IpAddr = echo_address(given)?;
-    let options = options(rest, &[HOPS_FLAG, TIMEOUT_FLAG])?;
+    let options = options(rest, &flags(wording::TRACEROUTE_OPTIONS))?;
     let request = TraceRequest {
         target,
         maximum_hops: hops(&options)?,

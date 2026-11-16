@@ -1,5 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 
+use crate::VariantArray;
 use crate::adapter::{CaptureAdapter, Choice, Origin};
 use crate::block::AddressBlock;
 use crate::capture::NpcapError;
@@ -387,7 +388,7 @@ fn counts_only_the_chosen_devices_packets_in_both_directions() {
         Some(Admission::Kept { is_new: false })
     );
     let other = Ipv4Addr::new(74, 125, 250, 130);
-    for direction in [Direction::Sent, Direction::Received] {
+    for &direction in Direction::VARIANTS {
         assert_eq!(
             capturing.captured(
                 RunNumber(1),

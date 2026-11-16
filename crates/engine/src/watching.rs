@@ -107,6 +107,7 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use super::{DeviceChoice, DeviceMatch};
+    use crate::VariantArray;
     use crate::datagram::{Datagram, Direction};
 
     const SONY: [u8; 6] = [0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03];
@@ -188,7 +189,7 @@ mod tests {
     #[test]
     fn counts_only_the_chosen_device_in_either_direction() {
         let choice = DeviceChoice::Device(SONY);
-        for direction in [Direction::Sent, Direction::Received] {
+        for &direction in Direction::VARIANTS {
             assert_eq!(
                 choice.admit(&datagram(direction, Some(SONY))),
                 DeviceMatch::Counted

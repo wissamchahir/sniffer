@@ -9,14 +9,15 @@ use sniffer_engine::hiding::Rule;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::sniffer::{Need, Sniffer, StorageOnly};
 use sniffer_engine::storage::{
-    AddressList, Edit, ListName, NonEmptyText, NotebookFile, PeerHistory, Query, has_words,
+    AddressList, AddressListFailure, Edit, ListName, NonEmptyText, NotebookFile, PeerHistory,
+    Query, has_words,
 };
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, CommandFailure, DEVICE_FLAG, FLAG_PREFIX, FROM_FLAG, Host, MIRROR_FLAG,
-    Options, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options, positional,
-    unwritable, with_engine, with_storage,
+    ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandFailure, CommandOption, DEVICE_FLAG, FLAG_PREFIX,
+    FROM_FLAG, Host, MIRROR_FLAG, Options, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, Subcommand,
+    TEXT_FLAG, flags, options, positional, unwritable, with_engine, with_storage,
 };
 use crate::wording;
 
@@ -25,48 +26,64 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "label",
         usage: wording::LABEL_USAGE,
         summary: wording::LABEL_SUMMARY,
+        options: wording::LABEL_OPTIONS,
+        examples: wording::LABEL_EXAMPLES,
         run: label,
     },
     Subcommand {
         name: "note",
         usage: wording::NOTE_USAGE,
         summary: wording::NOTE_SUMMARY,
+        options: wording::NOTE_OPTIONS,
+        examples: wording::NOTE_EXAMPLES,
         run: note,
     },
     Subcommand {
         name: "list",
         usage: wording::LIST_USAGE,
         summary: wording::LIST_SUMMARY,
+        options: wording::LIST_OPTIONS,
+        examples: wording::LIST_EXAMPLES,
         run: list,
     },
     Subcommand {
         name: "choose",
         usage: wording::CHOOSE_USAGE,
         summary: wording::CHOOSE_SUMMARY,
+        options: wording::CHOOSE_OPTIONS,
+        examples: wording::CHOOSE_EXAMPLES,
         run: choose,
     },
     Subcommand {
         name: "peer",
         usage: wording::PEER_USAGE,
         summary: wording::PEER_SUMMARY,
+        options: wording::PEER_OPTIONS,
+        examples: wording::PEER_EXAMPLES,
         run: peer,
     },
     Subcommand {
         name: "history",
         usage: wording::HISTORY_USAGE,
         summary: wording::HISTORY_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::HISTORY_EXAMPLES,
         run: history,
     },
     Subcommand {
         name: "export",
         usage: wording::EXPORT_USAGE,
         summary: wording::EXPORT_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::EXPORT_EXAMPLES,
         run: export,
     },
     Subcommand {
         name: "import",
         usage: wording::IMPORT_USAGE,
         summary: wording::IMPORT_SUMMARY,
+        options: wording::IMPORT_OPTIONS,
+        examples: wording::IMPORT_EXAMPLES,
         run: import,
     },
 ];
@@ -118,6 +135,13 @@ impl TextKind {
         }
     }
 
+    fn options(self) -> &'static [CommandOption] {
+        match self {
+            Self::Label => wording::LABEL_OPTIONS,
+            Self::Note => wording::NOTE_OPTIONS,
+        }
+    }
+
     fn done(self, peer: IpAddr, text: Option<&str>) -> String {
         match self {
             Self::Label => wording::label_saved(peer, text),
@@ -132,7 +156,7 @@ fn text(
     host: &Host<'_>,
     kind: TextKind,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[PEER_FLAG, TEXT_FLAG])?;
+    let options = options(arguments, &flags(kind.options()))?;
     let peer = address(&options)?;
     let text = text_of(&options);
     let done = kind.done(peer, text.as_ref().map(NonEmptyText::text));
@@ -160,7 +184,19 @@ fn list(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[PEER_FLAG, ADD_FLAG, REMOVE_FLAG, FROM_FLAG])?;
+    let mut rest = Vec::with_capacity(arguments.len());
+    let mut is_check = false;
+    for argument in arguments {
+        if argument == CHECK_FLAG {
+            if is_check {
+                return Err(CommandFailure::Usage(wording::check_twice()));
+            }
+            is_check = true;
+        } else {
+            rest.push(argument.clone());
+        }
+    }
+    let options = options(&rest, &flags(wording::LIST_OPTIONS))?;
     if options.get(ADD_FLAG).is_some() && options.get(REMOVE_FLAG).is_some() {
         return Err(CommandFailure::Usage(wording::add_and_remove()));
     }
@@ -171,7 +207,10 @@ fn list(
         if options.get(PEER_FLAG).is_some() {
             return Err(CommandFailure::Usage(wording::from_with_peer()));
         }
-        return add_from(path, list, output, host);
+        return add_from(path, list, is_check, output, host);
+    }
+    if is_check {
+        return Err(CommandFailure::Usage(wording::check_without_from()));
     }
     let peer = address(&options)?;
     let (list, is_add) = match (options.get(ADD_FLAG), options.get(REMOVE_FLAG)) {
@@ -204,6 +243,7 @@ fn list(
 fn add_from(
     path: &str,
     list: &str,
+    is_check: bool,
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
@@ -211,15 +251,33 @@ fn add_from(
         .map_err(|error| CommandFailure::Unable(wording::edit_error(&error)))?;
     let file = File::open(path)
         .map_err(|error| CommandFailure::Unable(wording::read_failure(path, error)))?;
-    let addresses = AddressList::read(file)
-        .map_err(|refusal| CommandFailure::Unable(wording::address_list_refused(path, &refusal)))?;
+    let addresses = if is_check {
+        AddressList::check(file)
+    } else {
+        AddressList::read(file)
+    }
+    .map_err(|refusal| CommandFailure::Unable(wording::address_list_refused(path, &refusal)))?;
     let counts = with_storage(host, |storage| {
-        storage
-            .add_to_list(list.clone(), addresses)
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
+        if is_check {
+            storage.check_add_to_list(&list, &addresses)
+        } else {
+            storage.add_to_list(list.clone(), addresses.clone())
+        }
+        .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
     })?;
     writeln!(output, "{}", wording::added_from(list.text(), &counts))
-        .map_err(|error| unwritable(&error))
+        .map_err(|error| unwritable(&error))?;
+    if !addresses.refused_lines().is_empty() {
+        let lines: Vec<String> = addresses
+            .refused_lines()
+            .iter()
+            .map(|&number| {
+                wording::address_list_refused(path, &AddressListFailure::Line { number })
+            })
+            .collect();
+        return Err(CommandFailure::Unable(lines.join("\n")));
+    }
+    Ok(())
 }
 
 fn export(
@@ -252,11 +310,16 @@ fn import(
 ) -> Result<(), CommandFailure> {
     let mut path = None;
     let mut is_replace = false;
+    let mut is_check = false;
     for argument in arguments {
         match argument.as_str() {
             REPLACE_FLAG if !is_replace => is_replace = true,
             REPLACE_FLAG => {
                 return Err(CommandFailure::Usage(wording::replace_twice()));
+            }
+            CHECK_FLAG if !is_check => is_check = true,
+            CHECK_FLAG => {
+                return Err(CommandFailure::Usage(wording::check_twice()));
             }
             given if given.starts_with(FLAG_PREFIX) => {
                 return Err(CommandFailure::Usage(wording::unknown_option(given)));
@@ -277,9 +340,12 @@ fn import(
     let notebook = NotebookFile::read_limited(file)
         .map_err(|refusal| CommandFailure::Unable(wording::notebook_refused(path, &refusal)))?;
     let report = with_storage(host, |storage| {
-        storage
-            .import(notebook, is_replace)
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
+        if is_check {
+            storage.check_import(&notebook, is_replace)
+        } else {
+            storage.import(notebook, is_replace)
+        }
+        .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
     })?;
     writeln!(output, "{}", wording::imported(&report)).map_err(|error| unwritable(&error))
 }
@@ -289,7 +355,7 @@ fn choose(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[ADAPTER_FLAG, DEVICE_FLAG, MIRROR_FLAG])?;
+    let options = options(arguments, &flags(wording::CHOOSE_OPTIONS))?;
     let adapter = options
         .get(ADAPTER_FLAG)
         .filter(|given| has_words(given))
@@ -358,7 +424,7 @@ fn peer(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[PEER_FLAG])?;
+    let options = options(arguments, &flags(wording::PEER_OPTIONS))?;
     let peer = address(&options)?;
     let text = with_engine(host, |sniffer| {
         let notes = sniffer
@@ -810,6 +876,90 @@ mod tests {
         );
     }
 
+    #[test]
+    fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_without_changing_the_notebook()
+     {
+        let scratch = Scratch::new();
+        for arguments in [
+            &["label", "--peer", "203.0.113.7", "--text", "Own"][..],
+            &["note", "--peer", "203.0.113.7", "--text", "Own note"],
+            &["list", "--peer", "203.0.113.7", "--add", "Friends"],
+        ] {
+            assert_eq!(run(&scratch, arguments).code, 0);
+        }
+        let notebook = scratch.path().join("notebook.json");
+        std::fs::write(
+            &notebook,
+            r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"File","198.51.100.20":"New"},"notes":{"203.0.113.7":"File note"},"lists":{"203.0.113.7":["Friends","Watch"]}}"#,
+        )
+        .expect("a notebook file");
+        let notebook = notebook.to_str().expect("a text path");
+        assert_eq!(
+            said(&run(&scratch, &["import", notebook, "--check"])),
+            (
+                0,
+                "Labels: 1 added, 1 kept, 0 replaced.\nNotes: 0 added, 1 kept, 0 replaced.\nList entries: 1 added, 1 kept, 0 replaced.\n",
+                ""
+            )
+        );
+        assert_eq!(
+            said(&run(
+                &scratch,
+                &["import", notebook, "--replace", "--check"]
+            )),
+            (
+                0,
+                "Labels: 1 added, 0 kept, 1 replaced.\nNotes: 0 added, 0 kept, 1 replaced.\nList entries: 1 added, 1 kept, 0 replaced.\n",
+                ""
+            )
+        );
+        let addresses = scratch.path().join("addresses.txt");
+        std::fs::write(&addresses, "203.0.113.7\n198.51.100.20\n").expect("an address list");
+        let addresses = addresses.to_str().expect("a text path");
+        assert_eq!(
+            said(&run(
+                &scratch,
+                &["list", "--add", "Friends", "--from", addresses, "--check"]
+            )),
+            (0, "Added to Friends: 1 added, 1 kept, 0 replaced.\n", "")
+        );
+        std::fs::write(
+            addresses,
+            "203.0.113.7\nnot-an-address\n198.51.100.20\nstill-bad\n",
+        )
+        .expect("a list with bad lines");
+        assert_eq!(
+            said(&run(
+                &scratch,
+                &["list", "--add", "Friends", "--from", addresses, "--check"]
+            )),
+            (
+                1,
+                "Added to Friends: 1 added, 1 kept, 0 replaced.\n",
+                format!(
+                    "Sniffer couldn't read {addresses}: line 2 isn't an IPv4 or IPv6 address\n\
+                     Sniffer couldn't read {addresses}: line 4 isn't an IPv4 or IPv6 address\n"
+                )
+                .as_str()
+            )
+        );
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
+            "203.0.113.7",
+            &[
+                "Label: Own",
+                "Note: Own note",
+                "Lists: Friends",
+                "Never seen.",
+            ],
+        );
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "198.51.100.20"]),
+            "198.51.100.20",
+            &["Label: none", "Note: none", "Lists: none", "Never seen."],
+        );
+    }
+
     struct Unwritable;
 
     impl Write for Unwritable {
@@ -907,6 +1057,10 @@ mod tests {
                 &["import", "a.json", "--replace", "--replace"],
                 "--replace is given twice.",
             ),
+            (
+                &["import", "a.json", "--check", "--check"],
+                "--check is given twice.",
+            ),
             (&["import", "a.json", "--nope"], "Unknown option --nope."),
             (&["export"], "Give the file to export to."),
             (&["list", "--from", addresses], "--from needs --add LIST."),
@@ -925,6 +1079,23 @@ mod tests {
             (
                 &["list", "--peer", "203.0.113.7"],
                 "Give --add or --remove.",
+            ),
+            (
+                &[
+                    "list",
+                    "--peer",
+                    "203.0.113.7",
+                    "--add",
+                    "Friends",
+                    "--check",
+                ],
+                "--check needs --add LIST --from FILE.",
+            ),
+            (
+                &[
+                    "list", "--add", "Friends", "--from", addresses, "--check", "--check",
+                ],
+                "--check is given twice.",
             ),
         ] {
             let outcome = run(&scratch, arguments);
@@ -1018,7 +1189,7 @@ mod tests {
             (
                 2,
                 "",
-                "Give --add or --remove, not both.\nUsage: sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE)\n"
+                "Give --add or --remove, not both.\nUsage: sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check])\n"
             )
         );
         assert_eq!(

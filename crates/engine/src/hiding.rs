@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 
+use crate::VariantArray;
 use crate::block::AddressBlock;
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, CompanyNetwork, IpType};
@@ -27,7 +28,7 @@ pub enum Target {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Protocol {
     Udp,
     Tcp,
@@ -46,8 +47,9 @@ impl Protocol {
 
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
-        [Self::Udp, Self::Tcp]
-            .into_iter()
+        Self::VARIANTS
+            .iter()
+            .copied()
             .find(|protocol| protocol.name().eq_ignore_ascii_case(name))
     }
 }

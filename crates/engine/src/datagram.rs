@@ -6,6 +6,7 @@ use etherparse::{
     SlicedPacket, TransportSlice, UdpHeader, UdpHeaderSlice,
 };
 
+use crate::VariantArray;
 use crate::block::AddressBlock;
 use crate::libpcap;
 use crate::special::Registry;
@@ -17,7 +18,7 @@ pub(crate) const LEFT_OUT_PORTS: [u16; 2] = [DOMAIN_NAME_PORT, NETWORK_TIME_PORT
 const TEREDO_PORT: u16 = 3544;
 const RAW_IP: libpcap::Linktype = libpcap::Linktype(12);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum LinkLayer {
     Ethernet,
     Ip,
@@ -34,7 +35,7 @@ impl LinkLayer {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Direction {
     Sent,
     Received,
@@ -537,6 +538,7 @@ pub(crate) mod tests {
     use super::{
         AddressReading, Datagram, Direction, Fragmentation, Header, LinkLayer, Ports, Syn, Unread,
     };
+    use crate::VariantArray;
     use crate::block::AddressBlock;
     use crate::libpcap;
     use crate::special::{self, Registry};
@@ -804,7 +806,7 @@ pub(crate) mod tests {
             frame in prop::collection::vec(any::<u8>(), 0..2048),
         ) {
             let special = Registry::built_in();
-            for link in [LinkLayer::Ethernet, LinkLayer::Ip] {
+            for &link in LinkLayer::VARIANTS {
                 let read = Datagram::read(&frame, link, network(), time(), &special);
                 prop_assert!(read.is_none_or(|datagram| special::is_public(datagram.remote)));
                 let syn = Syn::read(&frame, link, network(), time(), &special);

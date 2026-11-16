@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasured};
 use std::fmt::Display;
 
+use sniffer_engine::VariantArray;
 use sniffer_engine::analysis::{Counted, Ending, Facts, Series, Spread};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::microseconds::Microseconds;
@@ -78,7 +79,7 @@ fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> Stri
             since(last.time)
         );
     }
-    for direction in [Direction::Sent, Direction::Received] {
+    for &direction in Direction::VARIANTS {
         let flow = series.flow(direction);
         let _ = writeln!(
             text,
@@ -90,7 +91,7 @@ fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> Stri
             flow.gaps.map_or_else(|| "none".to_owned(), seconds),
         );
     }
-    for direction in [Direction::Sent, Direction::Received] {
+    for &direction in Direction::VARIANTS {
         let counts = series.counts(direction);
         let word = direction_word(direction);
         let _ = writeln!(

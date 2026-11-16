@@ -17,6 +17,8 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "details",
     usage: wording::DETAILS_USAGE,
     summary: wording::DETAILS_SUMMARY,
+    options: wording::NO_OPTIONS,
+    examples: wording::DETAILS_EXAMPLES,
     run: details,
 }];
 
