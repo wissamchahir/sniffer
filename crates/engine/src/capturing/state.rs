@@ -25,11 +25,17 @@ struct Runs {
     list_start: Option<RunNumber>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RunList {
+    New,
+    Same,
+}
+
 impl Runs {
-    fn next(&mut self, is_new_list: bool) -> RunNumber {
+    fn next(&mut self, list: RunList) -> RunNumber {
         self.last = self.last.saturating_add(1);
         let number = RunNumber(self.last);
-        if is_new_list {
+        if list == RunList::New {
             self.list_start = Some(number);
         }
         number
@@ -199,7 +205,7 @@ impl Feed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Transition {
-    Opened { run: Run, is_new_list: bool },
+    Opened { run: Run, list: RunList },
     Paused(Closing),
     Closed(Closing),
 }
@@ -209,11 +215,11 @@ impl Transition {
         match self {
             Self::Opened {
                 run,
-                is_new_list: true,
+                list: RunList::New,
             } => Feed::Started(run.clone()),
             Self::Opened {
                 run,
-                is_new_list: false,
+                list: RunList::Same,
             } => Feed::Resumed(run.clone()),
             Self::Paused(closing) => Feed::Paused(closing.clone()),
             Self::Closed(closing) => Feed::Closed(closing.clone()),
@@ -224,7 +230,7 @@ impl Transition {
         match self {
             Self::Opened {
                 run,
-                is_new_list: true,
+                list: RunList::New,
             } => LogEntry::Run(run.number, RunLifecycle::Started),
             Self::Opened { run, .. } => LogEntry::Run(run.number, RunLifecycle::Resumed),
             Self::Paused(closing) => LogEntry::Run(closing.run, RunLifecycle::Paused),
@@ -625,7 +631,7 @@ impl Capturing {
                 reason: PauseReason::Process,
             } if is_running => {
                 let adapter = run.adapter.clone();
-                vec![self.open(adapter, false)]
+                vec![self.open(adapter, RunList::Same)]
             }
             CaptureState::Capturing { .. }
             | CaptureState::Paused { .. }
@@ -683,10 +689,10 @@ impl Capturing {
         };
         let mut transitions = self.close();
         self.tally = RunTally::default();
-        let run = self.capture_on(adapter, true);
+        let run = self.capture_on(adapter, RunList::New);
         transitions.push(Transition::Opened {
             run: run.clone(),
-            is_new_list: true,
+            list: RunList::New,
         });
         (StartAnswer::Started(run), transitions)
     }
@@ -737,12 +743,12 @@ impl Capturing {
             },
             Some(Err(_)) | None => held.adapter.clone(),
         };
-        let run = self.capture_on(adapter, false);
+        let run = self.capture_on(adapter, RunList::Same);
         (
             ResumeAnswer::Resumed(run.clone()),
             vec![Transition::Opened {
                 run,
-                is_new_list: false,
+                list: RunList::Same,
             }],
         )
     }
@@ -757,16 +763,21 @@ impl Capturing {
                 let found = listing.find(&run.adapter);
                 transitions.extend(self.pause_for(PauseReason::Adapter));
                 if let Some(adapter) = found {
-                    transitions.push(self.open(adapter, false));
+                    transitions.push(self.open(adapter, RunList::Same));
                 }
             }
             CaptureState::Failed { run, reason } if !listing.is_holding(&run.adapter) => {
                 let held = run.clone();
-                let is_new_list = matches!(reason, CaptureFailure::Unopened(_))
-                    && self.runs.began_list(held.number);
+                let list = if matches!(reason, CaptureFailure::Unopened(_))
+                    && self.runs.began_list(held.number)
+                {
+                    RunList::New
+                } else {
+                    RunList::Same
+                };
                 match listing.find(&held.adapter) {
-                    Some(adapter) => transitions.push(self.open(adapter, is_new_list)),
-                    None if is_new_list => {}
+                    Some(adapter) => transitions.push(self.open(adapter, list)),
+                    None if list == RunList::New => {}
                     None => {
                         self.state = CaptureState::Paused {
                             run: held,
@@ -780,7 +791,7 @@ impl Capturing {
                 if *reason == PauseReason::Adapter
                     && let Some(adapter) = listing.find(&held.adapter)
                 {
-                    transitions.push(self.open(adapter, false));
+                    transitions.push(self.open(adapter, RunList::Same));
                 }
             }
             CaptureState::Capturing { .. }
@@ -910,16 +921,16 @@ impl Capturing {
         transitions
     }
 
-    fn open(&mut self, adapter: CaptureAdapter, is_new_list: bool) -> Transition {
+    fn open(&mut self, adapter: CaptureAdapter, list: RunList) -> Transition {
         Transition::Opened {
-            run: self.capture_on(adapter, is_new_list),
-            is_new_list,
+            run: self.capture_on(adapter, list),
+            list,
         }
     }
 
-    fn capture_on(&mut self, adapter: CaptureAdapter, is_new_list: bool) -> Run {
+    fn capture_on(&mut self, adapter: CaptureAdapter, list: RunList) -> Run {
         let run = Run {
-            number: self.runs.next(is_new_list),
+            number: self.runs.next(list),
             adapter,
         };
         self.state = CaptureState::Capturing {

@@ -388,10 +388,13 @@ impl ListCache {
 impl ListsService {
     pub(super) fn load(&mut self, place: &mut ListCache, now: Moment) {
         let mut problems = Vec::new();
-        let (mut memories, is_read) = load_ledger(place, &mut problems);
-        if is_read {
-            sweep(place, &memories);
-        }
+        let mut memories = match load_ledger(place, &mut problems) {
+            Some(memories) => {
+                sweep(place, &memories);
+                memories
+            }
+            None => Vec::new(),
+        };
         let lists = shelve(place, &mut memories, &mut problems);
         self.publish(lists, now, &problems);
     }
@@ -488,13 +491,13 @@ pub(super) fn problem(problems: &[ListsProblem]) -> Option<ListsProblem> {
 fn load_ledger(
     place: &mut ListCache,
     problems: &mut Vec<ListsProblem>,
-) -> (Vec<(String, Memory)>, bool) {
+) -> Option<Vec<(String, Memory)>> {
     let cache = &place.shelf;
     match place.ledger.load(cache) {
-        Ok(memories) => (memories, true),
+        Ok(memories) => Some(memories),
         Err(problem) => {
             problems.push(ListsProblem::Ledger(problem));
-            (Vec::new(), false)
+            None
         }
     }
 }

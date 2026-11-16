@@ -49,14 +49,14 @@ impl HttpsAddress {
         Self::parse_with(text, is_plain_final_address)
     }
 
-    fn parse_with(text: &str, is_allowed: fn(&str) -> bool) -> Result<Self, AddressError> {
-        if !(has_https_scheme(text) && is_allowed(text)) {
-            return Err(AddressError::NotHttps);
-        }
-        let after_scheme = text.get(SCHEME.len()..).unwrap_or_default();
+    fn parse_with(text: &str, is_allowed: fn(&str, &str) -> bool) -> Result<Self, AddressError> {
+        let after_scheme = after_https_scheme(text).ok_or(AddressError::NotHttps)?;
         let (authority, object) = after_scheme
             .find(['/', '?'])
             .map_or((after_scheme, ""), |start| after_scheme.split_at(start));
+        if !is_allowed(authority, object) {
+            return Err(AddressError::NotHttps);
+        }
         let (host, port) = split_port(authority).ok_or(AddressError::NotHttps)?;
         let host = HostName::parse(host).ok_or(AddressError::NotHttps)?;
         Ok(Self {
@@ -126,9 +126,9 @@ fn origin_form(object: &str) -> String {
     }
 }
 
-fn has_https_scheme(text: &str) -> bool {
-    text.get(..SCHEME.len())
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
+fn after_https_scheme(text: &str) -> Option<&str> {
+    let (scheme, rest) = (text.get(..SCHEME.len())?, text.get(SCHEME.len()..)?);
+    scheme.eq_ignore_ascii_case(SCHEME).then_some(rest)
 }
 
 const ESCAPED_SPACE: &str = "%20";
@@ -138,26 +138,15 @@ fn is_plain_text(text: &str) -> bool {
         .all(|byte| byte.is_ascii_graphic() && byte != b'#' && byte != b'%')
 }
 
-fn is_plain_address(text: &str) -> bool {
-    let after_scheme = text.get(SCHEME.len()..).unwrap_or_default();
-    let start = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
-    let is_authority_plain = after_scheme.get(..start).is_some_and(is_plain_text);
-    let is_object_plain = after_scheme
-        .get(start..)
-        .is_some_and(|object| object.split(ESCAPED_SPACE).all(is_plain_text));
-    is_authority_plain && is_object_plain
+fn is_plain_address(authority: &str, object: &str) -> bool {
+    is_plain_text(authority) && object.split(ESCAPED_SPACE).all(is_plain_text)
 }
 
-fn is_plain_final_address(text: &str) -> bool {
-    let after_scheme = text.get(SCHEME.len()..).unwrap_or_default();
-    let start = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
-    let is_authority_plain = after_scheme.get(..start).is_some_and(is_plain_text);
-    let is_object_plain = after_scheme.get(start..).is_some_and(|object| {
-        object
+fn is_plain_final_address(authority: &str, object: &str) -> bool {
+    is_plain_text(authority)
+        && object
             .bytes()
             .all(|byte| byte.is_ascii_graphic() && byte != b'#')
-    });
-    is_authority_plain && is_object_plain
 }
 
 fn has_a_public_address(text: &str) -> bool {

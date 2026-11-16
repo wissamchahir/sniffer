@@ -129,14 +129,9 @@ impl File {
         if found > known {
             return Err(Unopened::Newer { found, known });
         }
-        let is_marked = self.check(&database, found)?;
+        let application_to_stamp = self.application_to_stamp(&database, found)?;
         database.execute(self.settings())?;
-        migrate(
-            &database,
-            layouts,
-            found,
-            (!is_marked).then_some(self.application()),
-        )?;
+        migrate(&database, layouts, found, application_to_stamp)?;
         if let Some(repair) = self.filing().repair {
             repair(&database)?;
         }
@@ -144,15 +139,19 @@ impl File {
         Ok(database)
     }
 
-    fn check(self, database: &Database, version: i64) -> Result<bool, Unopened> {
+    fn application_to_stamp(
+        self,
+        database: &Database,
+        version: i64,
+    ) -> Result<Option<i64>, Unopened> {
         let application = read_integer(database, "PRAGMA application_id")?;
         if application == self.application() {
-            return Ok(true);
+            return Ok(None);
         }
         if application != 0 || !self.has_own_tables(database, version)? {
             return Err(self.other_programs_file());
         }
-        Ok(false)
+        Ok(Some(self.application()))
     }
 
     fn has_own_tables(self, database: &Database, version: i64) -> Result<bool, DatabaseError> {
