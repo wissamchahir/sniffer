@@ -188,8 +188,9 @@ fn start_capturing(
     system: Box<dyn CaptureSystem>,
     special: Arc<Registry>,
 ) -> Result<Handle<CaptureService>, StartError> {
+    let log = changes.log();
     start(Capturing::default(), changes, move |publisher, mailbox| {
-        CaptureService::new(publisher, system, mailbox, special)
+        CaptureService::new(publisher, system, mailbox, special).logging(log)
     })
 }
 
@@ -302,7 +303,7 @@ impl Sniffer {
             zones,
             clock,
         } = parts;
-        let changes = Changes::with_clock(clock);
+        let changes = Changes::with_clock(clock).logging(&folders);
         let wiring = Arc::new(Wiring::default());
         let special = Arc::new(Registry::built_in());
         let capture = start_capturing(&changes, capture_system, Arc::clone(&special))?;
@@ -747,7 +748,7 @@ pub struct StorageOnly {
 
 impl StorageOnly {
     pub fn open(folders: Result<Folders, FolderError>) -> Result<Self, StartError> {
-        let changes = Changes::default();
+        let changes = Changes::default().logging(&folders);
         let storage = start(Stored::default(), &changes, move |publisher, _mailbox| {
             StorageService::new(publisher, folders)
         });

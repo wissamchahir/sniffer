@@ -186,6 +186,39 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_recording_one_version_newer_and_leaves_its_bytes() {
+        let recording = Recording::new();
+        let known: u64 = first_line()
+            .rsplit(' ')
+            .next()
+            .and_then(|number| number.parse().ok())
+            .expect("a version");
+        let text = evening().replacen(
+            &first_line(),
+            &format!("sniffer-recording {}", known + 1),
+            1,
+        );
+        fs::write(&recording.file, &text).expect("the recording is written");
+        let outcome = run_without_engine(&["analyse", recording.path()]);
+        assert_eq!(
+            (outcome.code, outcome.output.as_str(), outcome.errors),
+            (
+                1,
+                "",
+                format!(
+                    "Sniffer couldn't analyse {}: This recording is in version {}, and this Sniffer reads up to version {known}.\n",
+                    recording.path(),
+                    known + 1
+                )
+            )
+        );
+        assert_eq!(
+            fs::read_to_string(&recording.file).expect("the recording"),
+            text
+        );
+    }
+
+    #[test]
     fn says_when_a_run_line_names_another_run() {
         let recording = Recording::new();
         fs::write(&recording.file, evening().replace("closed 1", "closed 2"))

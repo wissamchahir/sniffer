@@ -10,6 +10,7 @@ Nothing here ever leaves the PC.
 | Labels, lists, notes, hide rules and settings  | `%LOCALAPPDATA%\Sniffer\Sniffer.sqlite` | Your own words, gone |
 | Peer history, one entry per join               | `%LOCALAPPDATA%\Sniffer\History.sqlite` | Past sessions, gone  |
 | Downloaded lists, RDAP and reverse DNS answers | `%LOCALAPPDATA%\Sniffer\Cache\`         | Fetched again        |
+| The log of Sniffer's services and captures     | `%LOCALAPPDATA%\Sniffer\Sniffer.log`    | Started again        |
 
 An earlier version kept the notebook in `%APPDATA%\Sniffer`, and the first run of this version moves it to the local folder once, so your labels, lists, notes and hide rules survive.
 If an older Sniffer still holds that notebook, the first run says another Sniffer is using your storage, and a later start moves it once the older one closes.
@@ -69,6 +70,23 @@ The ledger and the list files it names are synced to the disk, so a power cut do
 An answer kept for a lookup is written whole but not synced, because Sniffer can look it up again.
 A start also removes the kept answers whose `until` has passed.
 
+## Log
+
+`Sniffer.log` is plain text, one line for each time a service starts, stops or fails, and each time a capture run starts, resumes, pauses or closes.
+Each line is a time in RFC 3339 UTC, then `service` and the service's thread name, such as `capturing`, with `started`, `stopped` or `failed`, or `capture` and the run's number with `started`, `resumed`, `paused` or `closed`:
+
+```text
+2026-11-16T10:00:00.25Z service capturing started
+2026-11-16T10:00:00.31Z capture 1 started
+2026-11-16T10:01:00.4Z capture 1 closed
+2026-11-16T10:01:00.42Z service capturing stopped
+```
+
+It never holds a peer's address, label or note, an adapter's name, or the words a failure left, since those words can hold anything.
+It holds at most 1,048,576 bytes, and when a line would pass that, Sniffer keeps only the newest half first, from a whole line.
+Every command that starts a service writes to it, and `sniffer logs` prints it.
+A log Sniffer can't write is left as it is, and never stops a command.
+
 ## Moving a notebook
 
 `sniffer export FILE` writes your labels, notes and lists to one new JSON file, and `sniffer import FILE [--replace] [--check]` merges one back or checks it without changing your notebook.
@@ -86,6 +104,7 @@ An import file also holds at most 2,097,152 values, so the tree it parses into t
 Both databases are SQLite, the copy that comes with Windows.
 Each file carries Sniffer's own SQLite application ID, and Sniffer refuses a SQLite file another program made instead of creating its tables inside it.
 A corrupt file, or one that isn't a SQLite database, is kept beside it with `.corrupt` added to its name, then `.corrupt2` and so on for each later one, and a new one starts, with the problem shown in `watch`.
+A file that carries a version newer than this Sniffer knows, whether a database, a recording, a notebook export or the lists' ledger, is refused with a sentence naming the newer version, and is never migrated or overwritten.
 
 | File             | Mode             | Survives                                                                              |
 | ---------------- | ---------------- | ------------------------------------------------------------------------------------- |

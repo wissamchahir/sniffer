@@ -3,6 +3,7 @@ use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::folders::FolderError;
+use sniffer_engine::log::LogProblem;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::storage::{
     AddressListFailure, Contents, Counts, DatabaseFailure, DatabaseRefusal, EditError,
@@ -12,8 +13,8 @@ use sniffer_engine::storage::{
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandOption, DEVICE_FLAG, FROM_FLAG, MIRROR_FLAG,
-    PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, TEXT_FLAG,
+    ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandOption, DEVICE_FLAG, FOLLOW_FLAG, FROM_FLAG,
+    MIRROR_FLAG, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, TEXT_FLAG,
 };
 
 use super::general::{counted, given_twice, shown};
@@ -35,6 +36,28 @@ pub(crate) const HISTORY_SUMMARY: &str =
     "Lists every peer in your history, with its sniffs and joins";
 pub(crate) const EXPORT_USAGE: &str = "sniffer export FILE";
 pub(crate) const EXPORT_SUMMARY: &str = "Writes your labels, notes and lists to one new file";
+pub(crate) const LOGS_USAGE: &str = "sniffer logs [--follow]";
+pub(crate) const LOGS_SUMMARY: &str = "Prints Sniffer's log of when its parts started, stopped or failed, and keeps printing new lines with --follow until Ctrl+C";
+
+pub(crate) const LOGS_OPTIONS: &[CommandOption] = &[CommandOption::new(
+    FOLLOW_FLAG,
+    None,
+    None,
+    "Keeps reading the log each second and prints each new line until Ctrl+C",
+)];
+pub(crate) const LOGS_EXAMPLES: &[&str] = &["sniffer logs", "sniffer logs --follow"];
+
+pub(crate) fn log_problem(problem: &LogProblem) -> String {
+    match problem {
+        LogProblem::Folder(error) => format!(
+            "Sniffer couldn't find your AppData folders: {}",
+            super::general::folder_error(error)
+        ),
+        LogProblem::Unreadable(why) => format!("Sniffer couldn't read its log: {}", why.text()),
+        LogProblem::Unwritable(error) => super::unwritable(error),
+    }
+}
+
 pub(crate) const IMPORT_USAGE: &str = "sniffer import FILE [--replace] [--check]";
 pub(crate) const IMPORT_SUMMARY: &str =
     "Merges a notebook file into yours, or lets the file win with --replace";

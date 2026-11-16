@@ -422,23 +422,32 @@ fn adds_the_gap_columns_an_earlier_layout_six_left_out() {
 }
 
 #[test]
-fn refuses_a_layout_newer_than_it_knows() {
-    let scratch = Scratch::new();
-    let future = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
-    future
-        .execute("PRAGMA user_version = 9; CREATE TABLE later(number INTEGER);")
-        .expect("a newer layout");
-    drop(future);
-    let before = std::fs::read(scratch.path().join("History.sqlite")).expect("its bytes");
-    assert_eq!(
-        File::History.open(scratch.path()).err(),
-        Some(Unopened::Newer { found: 9, known: 7 })
-    );
-    assert_eq!(
-        std::fs::read(scratch.path().join("History.sqlite")).ok(),
-        Some(before)
-    );
-    assert!(!scratch.path().join("History.sqlite-wal").exists());
+fn refuses_a_layout_one_newer_than_it_knows_in_each_database_and_leaves_its_bytes() {
+    for file in [File::Notebook, File::History] {
+        let scratch = Scratch::new();
+        let known = i64::try_from(file.layouts().len()).expect("a count");
+        let path = scratch.path().join(file.name());
+        let future = Database::open(&path).expect("a file");
+        future
+            .execute(&format!(
+                "PRAGMA user_version = {}; CREATE TABLE later(number INTEGER);",
+                known + 1
+            ))
+            .expect("a newer layout");
+        drop(future);
+        let before = std::fs::read(&path).expect("its bytes");
+        assert_eq!(
+            file.open(scratch.path()).err(),
+            Some(Unopened::Newer {
+                found: known + 1,
+                known
+            }),
+            "{}",
+            file.name()
+        );
+        assert_eq!(std::fs::read(&path).ok(), Some(before), "{}", file.name());
+        assert!(!scratch.path().join(format!("{}-wal", file.name())).exists());
+    }
 }
 
 #[test]

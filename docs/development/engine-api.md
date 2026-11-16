@@ -606,6 +606,12 @@ let ending = loop {
 A hop ends the trace as `Reached` when any of its probes was answered by the target, as `Unreachable` when a router says the destination can't be reached, and as `Failed` when Windows could send none of its probes.
 A hop is sent as three probes whatever the first one gets, and an interrupt cuts a hop short, so its `replies` can hold fewer than 3.
 
+## The log
+
+`log::LogOnly` reads `Sniffer.log`, which the engine writes, and starts no service, so it reads while another Sniffer holds the storage.
+`LogOnly::open(folders, clock)` takes the `folders` and `clock` of the `Parts` a command builds, `LogOnly::read()` gives every whole line, at most `log::LOG_CEILING` bytes, and `LogOnly::follow(show, is_interrupted)` hands `show` each new run of lines, reading again every `log::FOLLOW_INTERVAL` until `is_interrupted` answers true or `LogOnly::doorbell()` rings.
+Both answer a `log::LogProblem`: `Folder` when there are no folders, `Unreadable` with Windows' words, or `Unwritable` when `show` failed.
+
 ## Storage
 
 Storage keeps `Sniffer.sqlite` and `History.sqlite` in `%LOCALAPPDATA%\Sniffer`, through Windows' own `winsqlite3.dll`.

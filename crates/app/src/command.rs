@@ -14,7 +14,8 @@ use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOn
 use crate::interrupt;
 use crate::toast::{Notice, Refusal};
 use crate::{
-    alerts, capture, check, devices, lists, lookups, ping, recording, storage, traceroute, wording,
+    alerts, capture, check, devices, lists, logs, lookups, ping, recording, storage, traceroute,
+    wording,
 };
 
 type StaticText<'text> = &'text str;
@@ -109,6 +110,7 @@ pub(crate) const NEW_PEER_FLAG: &str = "--new-peer";
 pub(crate) const LISTED_PEER_FLAG: &str = "--listed-peer";
 pub(crate) const NEW_DEVICE_FLAG: &str = "--new-device";
 pub(crate) const LINE_LOSS_FLAG: &str = "--line-loss";
+pub(crate) const FOLLOW_FLAG: &str = "--follow";
 #[cfg(test)]
 pub(crate) const ALL_FLAGS: [&str; 21] = [
     ADAPTER_FLAG,
@@ -146,6 +148,7 @@ const GROUPS: &[&[Subcommand]] = &[
     lists::COMMANDS,
     ping::COMMANDS,
     traceroute::COMMANDS,
+    logs::COMMANDS,
 ];
 
 const COMMANDS: &[Subcommand] = &[

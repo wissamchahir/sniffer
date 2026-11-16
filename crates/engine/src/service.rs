@@ -9,7 +9,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::capture::STATISTICS_INTERVAL;
+use crate::folders::{FolderError, Folders};
 use crate::lock::Recovered;
+use crate::log::{Log, LogEntry};
 use crate::message::Message;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -452,10 +454,14 @@ pub(crate) fn start_on<S: Service>(
         ended,
     };
     let clock = changes.clock();
+    let log = changes.log();
     #[cfg(any(test, feature = "test-support"))]
     clock.follow(inbox.sender.clone(), Arc::clone(&inbox.presence));
     thread
-        .spawn(move || drive(service, &inbox, &running.lifecycle, &clock))
+        .spawn(move || {
+            log.write(LogEntry::Started(S::THREAD));
+            drive(service, &inbox, &running.lifecycle, &clock, &log);
+        })
         .map(|thread| Handle {
             commands,
             view,
@@ -472,7 +478,13 @@ pub(crate) fn start_on<S: Service>(
         })
 }
 
-fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, clock: &Clock) {
+fn drive<S: Service>(
+    mut service: S,
+    inbox: &Inbox<S>,
+    lifecycle: &Lifecycle,
+    clock: &Clock,
+    log: &Log,
+) {
     #[cfg(any(test, feature = "test-support"))]
     let here = stepping::enter_service(&inbox.presence);
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -557,9 +569,14 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
         .err()
         .map(|payload| cause_of(payload.as_ref()))
         .or_else(|| ended.err().map(|payload| cause_of(payload.as_ref())));
-    if let Some(cause) = cause {
-        lifecycle.die(cause);
-    }
+    let entry = match cause {
+        Some(cause) => {
+            lifecycle.die(cause);
+            LogEntry::Failed(S::THREAD)
+        }
+        None => LogEntry::Stopped(S::THREAD),
+    };
+    log.write(entry);
 }
 
 fn next_command<S: Service>(inbox: &Inbox<S>, lifecycle: &Lifecycle) -> Option<S::Command> {
@@ -977,6 +994,7 @@ pub struct Changes {
     doorbell: SyncSender<()>,
     deaths: Arc<AtomicU64>,
     clock: Clock,
+    log: Log,
 }
 
 impl Default for Changes {
@@ -993,11 +1011,21 @@ impl Changes {
             doorbell,
             deaths: Arc::new(AtomicU64::new(0)),
             clock,
+            log: Log::default(),
         }
+    }
+
+    pub(crate) fn logging(mut self, folders: &Result<Folders, FolderError>) -> Self {
+        self.log = Log::beside(folders, self.clock());
+        self
     }
 
     pub(crate) fn clock(&self) -> Clock {
         self.clock.clone()
+    }
+
+    pub(crate) fn log(&self) -> Log {
+        self.log.clone()
     }
 
     #[must_use]

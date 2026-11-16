@@ -19,6 +19,8 @@ mod interrupt;
 #[cfg(any(windows, test))]
 mod lists;
 #[cfg(any(windows, test))]
+mod logs;
+#[cfg(any(windows, test))]
 mod lookups;
 #[cfg(any(windows, test))]
 mod ping;
@@ -65,7 +67,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 53] = [
+    const SOURCES: [(&str, &str); 54] = [
         ("alerts.rs", include_str!("alerts.rs")),
         ("capture.rs", include_str!("capture.rs")),
         ("capture/tests.rs", include_str!("capture/tests.rs")),
@@ -80,6 +82,7 @@ mod tests {
         ("lists.rs", include_str!("lists.rs")),
         ("lists/render.rs", include_str!("lists/render.rs")),
         ("lists/tests.rs", include_str!("lists/tests.rs")),
+        ("logs.rs", include_str!("logs.rs")),
         ("lookups.rs", include_str!("lookups.rs")),
         ("lookups/tests.rs", include_str!("lookups/tests.rs")),
         ("main.rs", include_str!("main.rs")),

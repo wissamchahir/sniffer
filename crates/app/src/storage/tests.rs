@@ -10,6 +10,7 @@ use proptest::test_runner::RngSeed;
 use sniffer_engine::capture::CaptureEvent;
 use sniffer_engine::datagram::{Datagram, Direction};
 use sniffer_engine::hiding::RuleId;
+use sniffer_engine::storage::VERSION;
 
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
@@ -340,6 +341,42 @@ fn a_file_with_one_bad_entry_is_refused_and_changes_nothing() {
             .as_str()
         )
     );
+    assert_peer(
+        &run(&scratch, &["peer", "--peer", "198.51.100.20"]),
+        "198.51.100.20",
+        &["Label: none", "Note: none", "Lists: none", "Never seen."],
+    );
+}
+
+#[test]
+fn a_notebook_file_one_version_newer_is_refused_and_changes_nothing() {
+    let scratch = Scratch::new();
+    let path = scratch.path().join("notebook.json");
+    let text = format!(
+        r#"{{"format":"sniffer-notebook","version":{},"labels":{{"198.51.100.20":"Good"}},"notes":{{}},"lists":{{}}}}"#,
+        VERSION + 1
+    );
+    std::fs::write(&path, &text).expect("a notebook file");
+    let path = path.to_str().expect("a text path");
+    for arguments in [
+        &["import", path][..],
+        &["import", path, "--replace"],
+        &["import", path, "--check"],
+    ] {
+        assert_eq!(
+            said(&run(&scratch, arguments)),
+            (
+                1,
+                "",
+                format!(
+                    "Sniffer couldn't read {path}: its version {} is newer than {VERSION}\n",
+                    VERSION + 1
+                )
+                .as_str()
+            )
+        );
+    }
+    assert_eq!(std::fs::read_to_string(path).ok(), Some(text));
     assert_peer(
         &run(&scratch, &["peer", "--peer", "198.51.100.20"]),
         "198.51.100.20",

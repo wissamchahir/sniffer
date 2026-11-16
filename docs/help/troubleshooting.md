@@ -3,6 +3,9 @@
 What each message from `sniffer.exe` means, and what fixes it.
 Every command and its exit codes are in [command-line.md](../reference/command-line.md).
 
+When you report a problem, send `%LOCALAPPDATA%\Sniffer\Sniffer.log` with it, or what `sniffer logs` prints.
+It says when each part of Sniffer started, stopped or failed, and holds no address, label or note, as [storage.md](../reference/storage.md#log) says.
+
 ## Npcap
 
 | Message                                                          | Means                                                   | Fix                                                                              |
@@ -139,6 +142,7 @@ When the lists thread ends by surprise, every command that reads the lists stops
 | `A newer Sniffer saved this storage, in layout 5; this one knows up to layout 4, so it leaves the file as it is.` | Use the newer Sniffer                                                                                       |
 | `Sniffer couldn't find your AppData folders: REASON`                                                              | Windows couldn't name your AppData folders, and REASON says why                                             |
 | `Sniffer couldn't use its storage: REASON`                                                                        | Sniffer couldn't read or write its storage, and REASON says why; check the disk, then run the command again |
+| `Sniffer couldn't read its log: REASON`                                                                           | Windows refused to read `Sniffer.log`, and REASON says why; check the file, then run `sniffer logs` again   |
 
 ## Services
 
