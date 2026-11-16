@@ -394,7 +394,7 @@ impl Write for Shown {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.bytes
             .lock()
-            .expect("the output")
+            .map_err(|_| io::Error::other("the output is poisoned"))?
             .extend_from_slice(bytes);
         self.doorbell.ring();
         Ok(bytes.len())
@@ -422,7 +422,7 @@ impl Write for Held {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.bytes
             .lock()
-            .expect("the recording")
+            .map_err(|_| io::Error::other("the recording is poisoned"))?
             .extend_from_slice(bytes);
         Ok(bytes.len())
     }
@@ -605,7 +605,9 @@ struct Panicking {
 impl Write for Panicking {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.writes += 1;
-        assert!(self.writes <= 1, "the disk vanished");
+        if self.writes > 1 {
+            std::panic::panic_any("the disk vanished");
+        }
         Ok(bytes.len())
     }
 

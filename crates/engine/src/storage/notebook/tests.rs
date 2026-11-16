@@ -39,7 +39,7 @@ fn add_rule(database: &Database, target: &Target) -> Result<RuleId, EditError> {
         .as_slice()
     {
         [Outcome::Added(id)] => Ok(*id),
-        outcomes => panic!("one rule is added, not {outcomes:?}"),
+        _ => Err(EditError::RuleNotReturned),
     }
 }
 

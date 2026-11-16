@@ -150,16 +150,14 @@ impl<S: Service> Follower for Followed<S> {
             Asked::Outside => return true,
             Asked::Waiting(asker) => asker,
         };
-        let is_running = self.letters.send(Letter::Idle(answered)).is_ok()
-            && match answer.recv_timeout(PATIENCE) {
-                Ok(()) => true,
-                Err(RecvTimeoutError::Disconnected) => false,
-                Err(RecvTimeoutError::Timeout) => {
-                    unreachable!(
-                        "a service on a stepped clock stayed busy past the tests' patience"
-                    )
-                }
-            };
+        let is_running = self.letters.send(Letter::Idle(answered)).is_ok() && {
+            let heard = answer.recv_timeout(PATIENCE);
+            crate::test_support::gives_up_when(
+                heard == Err(RecvTimeoutError::Timeout),
+                "a service on a stepped clock stayed busy past the tests' patience",
+            );
+            heard.is_ok()
+        };
         self.presence.forget(asker);
         is_running
     }

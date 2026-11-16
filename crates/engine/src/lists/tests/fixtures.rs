@@ -6,7 +6,7 @@ use crate::capturing::Feed;
 use crate::http::HttpsAddress;
 use crate::lists::{
     Command as ListsCommand, Failure, ListStatus, Lists, ListsService, ListsSystem, Settings,
-    Sources, TrialAnswer,
+    Sources, Trial, TrialAnswer,
 };
 use crate::network::{Network, ScriptedNetwork};
 use crate::service::{Changes, Handle, Reply, Sink, start};
@@ -100,6 +100,10 @@ pub(super) fn shelf_files(computer: &Computer) -> Vec<String> {
 }
 
 pub(super) fn tried(refresher: &Refresher, key: &str, from: &str) -> Result<usize, Failure> {
+    settled_trial(refresher, key, from).outcome
+}
+
+fn settled_trial(refresher: &Refresher, key: &str, from: &str) -> Trial {
     let (reply, _) = Reply::channel(TrialAnswer::Stopped);
     assert!(refresher.handle.has_sent(ListsCommand::Try {
         key: key.to_owned(),
@@ -113,6 +117,6 @@ pub(super) fn tried(refresher: &Refresher, key: &str, from: &str) -> Result<usiz
     }));
     refresher
         .handle
-        .read(|lists| lists.trial().map(|trial| trial.outcome.clone()))
+        .read(|lists| lists.trial().cloned())
         .expect("a trial")
 }

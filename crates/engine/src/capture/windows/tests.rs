@@ -13,7 +13,7 @@ use crate::block::AddressBlock;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL};
 use crate::libpcap;
 use crate::mirroring::Mirroring;
-use crate::npcap::detect;
+use crate::npcap::{NpcapLibrary, detect};
 use crate::recorder;
 use crate::session::numbers::tests::REPORT;
 use crate::session::{EveryAddressUnlisted, Numbers};
@@ -23,8 +23,12 @@ use crate::test_support::{PATIENCE, Scratch, TestEngine};
 use sniffer_bindings::GetCurrentProcess;
 use sniffer_bindings::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 
+fn loaded_npcap() -> NpcapLibrary {
+    detect().expect("Npcap loads")
+}
+
 pub(in crate::capture) fn open_recording(path: &Path) -> libpcap::Capture<libpcap::Offline> {
-    let loaded = detect().expect("Npcap loads");
+    let loaded = loaded_npcap();
     libpcap::Capture::from_file(&loaded, path).expect("the recording opens")
 }
 
@@ -285,7 +289,7 @@ impl crate::capturing::CaptureSystem for Flood {
         let shape = self.shape;
         match self.load {
             Load::Loopback => {
-                let loaded = detect().expect("Npcap loads");
+                let loaded = loaded_npcap();
                 let live = opened(&loaded, &adapter.name, mirroring)
                     .and_then(|capture| crate::capture::filtered(capture, network))
                     .map_err(|error| {
@@ -310,13 +314,8 @@ impl crate::capturing::CaptureSystem for Flood {
                 });
             }
             Load::Memory { total } => {
-                let mut frame = Vec::new();
-                etherparse::PacketBuilder::ipv4(CONSOLE, CONSOLE, 64)
-                    .udp(50_000, 3478)
-                    .write(&mut frame, &[0; 64])
-                    .expect("the frame is built");
                 let mut frames = Endless {
-                    frame,
+                    frame: memory_frame(),
                     count: 0,
                     total,
                     shape,
@@ -334,6 +333,15 @@ impl crate::capturing::CaptureSystem for Flood {
         }
         Ok(())
     }
+}
+
+fn memory_frame() -> Vec<u8> {
+    let mut frame = Vec::new();
+    etherparse::PacketBuilder::ipv4(CONSOLE, CONSOLE, 64)
+        .udp(50_000, 3478)
+        .write(&mut frame, &[0; 64])
+        .expect("the frame is built");
+    frame
 }
 
 fn flood_system(load: Load, shape: Shape, delivered: &Arc<AtomicU64>) -> Flood {

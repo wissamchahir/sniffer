@@ -152,11 +152,15 @@ pub(crate) mod tests {
         frame
     }
 
+    fn hotspot_block() -> AddressBlock {
+        AddressBlock::new(Ipv4Addr::new(192, 168, 137, 0), 24).expect("a block")
+    }
+
     fn read_claim(frame: &[u8], link: LinkLayer) -> Option<Claim> {
         match FrameReading::of(
             frame,
             link,
-            AddressBlock::new(Ipv4Addr::new(192, 168, 137, 0), 24).expect("a block"),
+            hotspot_block(),
             SystemTime::UNIX_EPOCH,
             &Registry::built_in(),
         )? {

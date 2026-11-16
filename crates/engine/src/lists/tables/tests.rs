@@ -64,9 +64,13 @@ fn is_a_date(text: &str) -> bool {
         && number(2, 2).is_some_and(|day| (1..=31).contains(&day))
 }
 
-fn edited(from: &str, to: &str) -> Result<NetworkTables, ParseError> {
+fn replaced(from: &str, to: &str) -> String {
     assert!(BUILT_IN.contains(from), "{from}");
-    NetworkTables::parse(BUILT_IN.replacen(from, to, 1).as_bytes())
+    BUILT_IN.replacen(from, to, 1)
+}
+
+fn edited(from: &str, to: &str) -> Result<NetworkTables, ParseError> {
+    NetworkTables::parse(replaced(from, to).as_bytes())
 }
 
 #[test]

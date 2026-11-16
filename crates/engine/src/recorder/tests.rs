@@ -157,7 +157,7 @@ impl Write for Panicking {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        panic!("the disk vanished")
+        std::panic::panic_any("the disk vanished")
     }
 }
 

@@ -82,10 +82,12 @@ impl KnownDigests {
 }
 
 fn digest_of(bytes: &[u8]) -> Digest {
-    KNOWN.iter().find(|(input, _)| *input == bytes).map_or_else(
-        || unreachable!("a test hashed bytes whose SHA-256 KnownDigests doesn't hold"),
-        |(_, digest)| *digest,
-    )
+    let known = KNOWN.iter().find(|(input, _)| *input == bytes);
+    crate::test_support::gives_up_when(
+        known.is_none(),
+        "a test hashed bytes whose SHA-256 KnownDigests doesn't hold",
+    );
+    known.map_or_default(|(_, digest)| *digest)
 }
 
 impl ListsSystem for KnownDigests {
