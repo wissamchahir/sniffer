@@ -11,36 +11,32 @@ use sniffer_bindings::{
 
 use crate::message::Message;
 
-use super::{Endpoint, Process, ProcessName, Processes, Reading};
+use super::{Endpoint, Process, ProcessName, Reading};
 
-pub struct WindowsProcesses;
-
-impl Processes for WindowsProcesses {
-    fn read(&self) -> Result<Reading, Message> {
-        let processes = processes()?;
-        let mut endpoints = rows(
-            &udp_table(AF_INET.cast_unsigned())?,
-            offset_of!(MIB_UDPTABLE_OWNER_PID, table),
-            |row: MIB_UDPROW_OWNER_PID| Endpoint {
-                address: IpAddr::V4(Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes())),
-                port: port(row.dwLocalPort),
-                process: row.dwOwningPid,
-            },
-        );
-        endpoints.extend(rows(
-            &udp_table(AF_INET6.cast_unsigned())?,
-            offset_of!(MIB_UDP6TABLE_OWNER_PID, table),
-            |row: MIB_UDP6ROW_OWNER_PID| Endpoint {
-                address: IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
-                port: port(row.dwLocalPort),
-                process: row.dwOwningPid,
-            },
-        ));
-        Ok(Reading {
-            processes,
-            endpoints,
-        })
-    }
+pub fn read() -> Result<Reading, Message> {
+    let processes = processes()?;
+    let mut endpoints = rows(
+        &udp_table(AF_INET.cast_unsigned())?,
+        offset_of!(MIB_UDPTABLE_OWNER_PID, table),
+        |row: MIB_UDPROW_OWNER_PID| Endpoint {
+            address: IpAddr::V4(Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes())),
+            port: port(row.dwLocalPort),
+            process: row.dwOwningPid,
+        },
+    );
+    endpoints.extend(rows(
+        &udp_table(AF_INET6.cast_unsigned())?,
+        offset_of!(MIB_UDP6TABLE_OWNER_PID, table),
+        |row: MIB_UDP6ROW_OWNER_PID| Endpoint {
+            address: IpAddr::V6(Ipv6Addr::from(row.ucLocalAddr)),
+            port: port(row.dwLocalPort),
+            process: row.dwOwningPid,
+        },
+    ));
+    Ok(Reading {
+        processes,
+        endpoints,
+    })
 }
 
 fn port(local_port: u32) -> u16 {
@@ -137,8 +133,8 @@ fn processes() -> Result<Vec<Process>, Message> {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
-    use super::{WindowsProcesses, port};
-    use crate::processes::{PortOwners, ProcessName, Processes};
+    use super::{port, read};
+    use crate::processes::{PortOwners, ProcessName};
 
     #[test]
     fn reads_the_port_in_network_order_from_the_low_bytes() {
@@ -149,9 +145,7 @@ mod tests {
     fn names_this_test_process_as_the_owner_of_a_socket_it_binds() {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket on loopback");
         let bound = socket.local_addr().expect("the bound address").port();
-        let reading = WindowsProcesses
-            .read()
-            .expect("Windows lists the UDP endpoints");
+        let reading = read().expect("Windows lists the UDP endpoints");
         let this = std::process::id();
         let own = reading
             .processes

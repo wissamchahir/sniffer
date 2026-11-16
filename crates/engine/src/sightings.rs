@@ -228,14 +228,14 @@ impl Sniffer {
                 .iter()
                 .filter_map(|address| {
                     let label = stored.label(*address)?;
-                    Some((*address, label.text.clone()))
+                    Some((*address, label.to_owned()))
                 })
                 .collect();
             let notes: HashMap<IpAddr, String> = addresses
                 .iter()
                 .filter_map(|address| {
                     let note = stored.note(*address)?;
-                    Some((*address, note.text.clone()))
+                    Some((*address, note.to_owned()))
                 })
                 .collect();
             let problems: Vec<Problem> = stored
@@ -262,7 +262,7 @@ impl Sniffer {
                             SessionSighting {
                                 kind: peer.kind,
                                 state: peer.state,
-                                rejoins: peer.rejoins,
+                                rejoins: u32::try_from(times.rejoins).unwrap_or(u32::MAX),
                                 first_seen: times.first_seen,
                                 last_seen: times.last_seen,
                                 last_rejoin: times.last_rejoin,

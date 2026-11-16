@@ -5,7 +5,6 @@ use sniffer_engine::capturing::Snapshot;
 use sniffer_engine::hiding::Rule;
 use sniffer_engine::line::LineState;
 use sniffer_engine::local_time::PeerTime;
-use sniffer_engine::location::Locations;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::rates::Rates;
@@ -29,7 +28,6 @@ pub(crate) fn render(
     capture: &Snapshot,
     sightings: &Sightings,
     now: SystemTime,
-    locations: &Locations,
     layout: SightingsLayout,
     line: Option<&LineState>,
     watching: Option<&str>,
@@ -61,9 +59,9 @@ pub(crate) fn render(
         lines.extend(table::lines(
             iter::once(header(layout))
                 .chain(
-                    shown.iter().map(|sighting| {
-                        row(sighting, now, locations, layout, sightings.is_measured)
-                    }),
+                    shown
+                        .iter()
+                        .map(|sighting| row(sighting, now, layout, sightings.is_measured)),
                 )
                 .zip(
                     iter::once(wording::PROCESS_HEADING.to_owned()).chain(shown.iter().map(
@@ -229,12 +227,10 @@ fn header(layout: SightingsLayout) -> Vec<String> {
 fn row(
     sighting: &Sighting,
     now: SystemTime,
-    locations: &Locations,
     layout: SightingsLayout,
     is_measured: bool,
 ) -> Vec<String> {
-    let location = locations.locate(sighting.address);
-    let mut cells = vec![location.country.map_or_else(
+    let mut cells = vec![sighting.country.as_ref().map_or_else(
         || UNKNOWN.to_owned(),
         |country| wording::shown(&country.code),
     )];
@@ -243,7 +239,7 @@ fn row(
     }
     cells.extend([
         sighting.address.to_string(),
-        location
+        sighting
             .network
             .as_ref()
             .map_or_else(|| UNKNOWN.to_owned(), wording::network_name),

@@ -3,14 +3,15 @@ use std::time::SystemTime;
 
 use etherparse::{
     IpNumber, Ipv4HeaderSlice, Ipv4Slice, Ipv6HeaderSlice, Ipv6Slice, LinkSlice, NetSlice,
-    SlicedPacket, TransportSlice, UdpHeader, UdpHeaderSlice,
+    SlicedPacket, TcpSlice, TransportSlice, UdpHeader, UdpHeaderSlice,
 };
 
 use crate::VariantArray;
+use crate::arp::Claim;
 use crate::block::AddressBlock;
 use crate::libpcap;
 use crate::special::Registry;
-use crate::teredo;
+use crate::teredo::{self, TunnelReading};
 
 const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;
@@ -75,66 +76,46 @@ pub enum Unread {
     Teredo,
 }
 
-impl Unread {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameReading {
+    Datagram(Datagram),
+    Unread(Unread),
+    Arp(Claim),
+    Syn(Syn),
+}
+
+impl FrameReading {
     #[must_use]
-    pub fn of(frame: &[u8], link: LinkLayer, network: AddressBlock) -> Option<Self> {
+    pub fn of(
+        frame: &[u8],
+        link: LinkLayer,
+        network: AddressBlock,
+        time: SystemTime,
+        special: &Registry,
+    ) -> Option<Self> {
         let packet = match link {
             LinkLayer::Ethernet => SlicedPacket::from_ethernet(frame),
             LinkLayer::Ip => SlicedPacket::from_ip(frame),
         }
         .ok()?;
+        if let Some(NetSlice::Arp(arp)) = &packet.net {
+            return Claim::of(arp).map(Self::Arp);
+        }
         if !packet.link_exts.is_empty() {
             return None;
         }
-        match &packet.net {
-            Some(NetSlice::Ipv6(ipv6)) => {
-                let header = ipv6.header();
-                let (source, destination) = (header.source_addr(), header.destination_addr());
-                let has_local = is_local_ipv6(source) || is_local_ipv6(destination);
-                match &packet.transport {
-                    Some(TransportSlice::Udp(udp))
-                        if header.next_header() == IpNumber::UDP
-                            && !destination.is_multicast()
-                            && !has_local =>
-                    {
-                        is_kept_port(udp.source_port(), udp.destination_port())
-                            .then_some(Self::Ipv6)
-                    }
-                    _ => None,
-                }
+        let read = Read {
+            hardware: EthernetAddresses::of(&packet),
+            time,
+            special,
+        };
+        match (&packet.net, &packet.transport) {
+            (Some(net), Some(TransportSlice::Tcp(tcp))) => {
+                read.syn(net, tcp, network).map(Self::Syn)
             }
-            Some(NetSlice::Ipv4(ipv4)) => {
-                let header = ipv4.header();
-                if header.protocol() != IpNumber::UDP {
-                    return None;
-                }
-                let ports = match &packet.transport {
-                    Some(TransportSlice::Udp(udp)) => [udp.source_port(), udp.destination_port()],
-                    _ => first_fragment(&header, ipv4.payload().payload)?,
-                };
-                if !ports.contains(&TEREDO_PORT) {
-                    return None;
-                }
-                let (source, destination) = (header.source_addr(), header.destination_addr());
-                let direction = match (
-                    network.has_address(source),
-                    network.has_address(destination),
-                ) {
-                    (true, false) => Direction::Sent,
-                    (false, true) => Direction::Received,
-                    (true, true) | (false, false) => return None,
-                };
-                let outer = direction.pick(destination, source);
-                match teredo::read(udp_payload(&packet, ipv4)?, outer, direction) {
-                    teredo::TunnelReading::Peer(peer) if peer.endpoint.is_none() => {
-                        Some(Self::Teredo)
-                    }
-                    teredo::TunnelReading::Peer(_)
-                    | teredo::TunnelReading::NoPeer
-                    | teredo::TunnelReading::NotTunnel => None,
-                }
-            }
-            Some(NetSlice::Arp(_)) | None => None,
+            (Some(NetSlice::Ipv4(ipv4)), _) => read.ipv4(&packet, ipv4, network),
+            (Some(NetSlice::Ipv6(ipv6)), _) => read.ipv6(&packet, ipv6),
+            _ => None,
         }
     }
 }
@@ -202,6 +183,22 @@ struct EthernetAddresses {
     destination: [u8; 6],
 }
 
+impl EthernetAddresses {
+    fn of(packet: &SlicedPacket<'_>) -> Option<Self> {
+        match &packet.link {
+            Some(LinkSlice::Ethernet2(ethernet)) => Some(Self {
+                source: ethernet.source(),
+                destination: ethernet.destination(),
+            }),
+            _ => None,
+        }
+    }
+
+    fn local(self, direction: Direction) -> [u8; 6] {
+        direction.pick(self.source, self.destination)
+    }
+}
+
 struct Parsed<'frame> {
     source: Ipv4Addr,
     destination: Ipv4Addr,
@@ -242,33 +239,12 @@ impl<'frame> Parsed<'frame> {
         }
     }
 
-    fn remote(
-        &self,
-        special: &Registry,
-        direction: Direction,
-    ) -> Option<(Ipv4Addr, u16, AddressReading)> {
-        if self.ports.contains(&TEREDO_PORT) {
-            let outer = direction.pick(self.destination, self.source);
-            match teredo::read(self.payload, outer, direction) {
-                teredo::TunnelReading::Peer(peer) => {
-                    let endpoint = peer.endpoint?;
-                    return special.is_public(endpoint.address).then_some((
-                        endpoint.address,
-                        endpoint.port,
-                        endpoint.reading,
-                    ));
-                }
-                teredo::TunnelReading::NoPeer => return None,
-                teredo::TunnelReading::NotTunnel => {}
-            }
+    fn tunnel(&self, direction: Direction) -> TunnelReading {
+        if !self.ports.contains(&TEREDO_PORT) {
+            return TunnelReading::NotTunnel;
         }
-        let (remote, remote_port) = direction.pick(
-            (self.destination, self.ports[1]),
-            (self.source, self.ports[0]),
-        );
-        special
-            .is_public(remote)
-            .then_some((remote, remote_port, AddressReading::Ipv4Header))
+        let outer = direction.pick(self.destination, self.source);
+        teredo::read(self.payload, outer, direction)
     }
 }
 
@@ -294,123 +270,6 @@ impl Datagram {
             header: None,
             time: SystemTime::UNIX_EPOCH,
         }
-    }
-
-    #[must_use]
-    pub fn read(
-        frame: &[u8],
-        link: LinkLayer,
-        network: AddressBlock,
-        time: SystemTime,
-        special: &Registry,
-    ) -> Option<Self> {
-        let packet = match link {
-            LinkLayer::Ethernet => SlicedPacket::from_ethernet(frame),
-            LinkLayer::Ip => SlicedPacket::from_ip(frame),
-        }
-        .ok()?;
-        let hardware = match &packet.link {
-            Some(LinkSlice::Ethernet2(ethernet)) => Some(EthernetAddresses {
-                source: ethernet.source(),
-                destination: ethernet.destination(),
-            }),
-            _ => None,
-        };
-        if !packet.link_exts.is_empty() {
-            return None;
-        }
-        match &packet.net {
-            Some(NetSlice::Ipv4(ipv4)) => {
-                Self::read_ipv4(&packet, ipv4, network, time, special, hardware)
-            }
-            Some(NetSlice::Ipv6(ipv6)) => Self::read_ipv6(ipv6, time, special, hardware),
-            Some(NetSlice::Arp(_)) | None => None,
-        }
-    }
-
-    fn read_ipv4(
-        packet: &SlicedPacket<'_>,
-        ipv4: &Ipv4Slice<'_>,
-        network: AddressBlock,
-        time: SystemTime,
-        special: &Registry,
-        hardware: Option<EthernetAddresses>,
-    ) -> Option<Self> {
-        let parsed = Parsed::of(packet, ipv4)?;
-        let [source_port, destination_port] = parsed.ports;
-        if !is_kept_port(source_port, destination_port) {
-            return None;
-        }
-        let (local, direction) = parsed.sides(network)?;
-        let (remote, remote_port, reading) = parsed.remote(special, direction)?;
-        Some(Self {
-            remote: IpAddr::V4(remote),
-            reading,
-            local: IpAddr::V4(local),
-            sender_hardware: hardware.map(|addresses| addresses.source),
-            local_hardware: hardware
-                .map(|addresses| direction.pick(addresses.source, addresses.destination)),
-            ports: Ports {
-                local: direction.pick(source_port, destination_port),
-                remote: remote_port,
-            },
-            direction,
-            bytes: parsed.bytes,
-            header: Some(parsed.header),
-            time,
-        })
-    }
-
-    fn read_ipv6(
-        ipv6: &Ipv6Slice<'_>,
-        time: SystemTime,
-        special: &Registry,
-        hardware: Option<EthernetAddresses>,
-    ) -> Option<Self> {
-        let header = ipv6.header();
-        if header.next_header() != IpNumber::UDP {
-            return None;
-        }
-        if header.destination_addr().is_multicast() {
-            return None;
-        }
-        let payload = ipv6.payload().payload;
-        let udp = UdpHeaderSlice::from_slice(payload).ok()?;
-        if usize::from(udp.length()) < payload.len() {
-            return None;
-        }
-        let (source_port, destination_port) = (udp.source_port(), udp.destination_port());
-        if !is_kept_port(source_port, destination_port) {
-            return None;
-        }
-        let (source, destination) = (header.source_addr(), header.destination_addr());
-        let (remote, local, direction) = match (is_local_ipv6(source), is_local_ipv6(destination)) {
-            (true, false) => (destination, source, Direction::Sent),
-            (false, true) => (source, destination, Direction::Received),
-            (true, true) | (false, false) => return None,
-        };
-        special.is_public(remote).then_some(Self {
-            remote: IpAddr::V6(remote),
-            reading: AddressReading::Ipv6Header,
-            local: IpAddr::V6(local),
-            sender_hardware: hardware.map(|addresses| addresses.source),
-            local_hardware: hardware
-                .map(|addresses| direction.pick(addresses.source, addresses.destination)),
-            ports: direction.pick(
-                Ports {
-                    local: source_port,
-                    remote: destination_port,
-                },
-                Ports {
-                    local: destination_port,
-                    remote: source_port,
-                },
-            ),
-            direction,
-            bytes: header.payload_length().saturating_add(40),
-            header: Some(Header::of_ipv6(&header)),
-            time,
-        })
     }
 }
 
@@ -440,66 +299,155 @@ impl Syn {
             time: SystemTime::UNIX_EPOCH,
         }
     }
+}
 
-    #[must_use]
-    pub fn read(
-        frame: &[u8],
-        link: LinkLayer,
-        network: AddressBlock,
-        time: SystemTime,
-        special: &Registry,
-    ) -> Option<Self> {
-        let packet = match link {
-            LinkLayer::Ethernet => SlicedPacket::from_ethernet(frame),
-            LinkLayer::Ip => SlicedPacket::from_ip(frame),
-        }
-        .ok()?;
-        if !packet.link_exts.is_empty() {
-            return None;
-        }
-        let Some(TransportSlice::Tcp(tcp)) = &packet.transport else {
-            return None;
-        };
+struct Read<'special> {
+    hardware: Option<EthernetAddresses>,
+    time: SystemTime,
+    special: &'special Registry,
+}
+
+impl Read<'_> {
+    fn syn(&self, net: &NetSlice<'_>, tcp: &TcpSlice<'_>, network: AddressBlock) -> Option<Syn> {
         if !tcp.syn() || tcp.ack() {
             return None;
         }
-        let (remote, local) = match &packet.net {
-            Some(NetSlice::Ipv4(ipv4)) => {
+        let (remote, local) = match net {
+            NetSlice::Ipv4(ipv4) => {
                 let header = ipv4.header();
                 let (source, destination) = (header.source_addr(), header.destination_addr());
                 (network.has_address(destination)
                     && !network.has_address(source)
-                    && special.is_public(source))
+                    && self.special.is_public(source))
                 .then_some((IpAddr::V4(source), IpAddr::V4(destination)))?
             }
-            Some(NetSlice::Ipv6(ipv6)) => {
+            NetSlice::Ipv6(ipv6) => {
                 let header = ipv6.header();
                 let (source, destination) = (header.source_addr(), header.destination_addr());
                 (header.next_header() == IpNumber::TCP
                     && is_local_ipv6(destination)
                     && !is_local_ipv6(source)
-                    && special.is_public(source))
+                    && self.special.is_public(source))
                 .then_some((IpAddr::V6(source), IpAddr::V6(destination)))?
             }
-            Some(NetSlice::Arp(_)) | None => return None,
+            NetSlice::Arp(_) => return None,
         };
-        let hardware = match &packet.link {
-            Some(LinkSlice::Ethernet2(ethernet)) => {
-                Some((ethernet.source(), ethernet.destination()))
-            }
-            _ => None,
-        };
-        Some(Self {
+        Some(Syn {
             remote,
             local,
-            sender_hardware: hardware.map(|(source, _)| source),
-            local_hardware: hardware.map(|(_, destination)| destination),
+            sender_hardware: self.hardware.map(|addresses| addresses.source),
+            local_hardware: self
+                .hardware
+                .map(|addresses| addresses.local(Direction::Received)),
             ports: Ports {
                 local: tcp.destination_port(),
                 remote: tcp.source_port(),
             },
-            time,
+            time: self.time,
         })
+    }
+
+    fn ipv4(
+        &self,
+        packet: &SlicedPacket<'_>,
+        ipv4: &Ipv4Slice<'_>,
+        network: AddressBlock,
+    ) -> Option<FrameReading> {
+        let parsed = Parsed::of(packet, ipv4)?;
+        let (local, direction) = parsed.sides(network)?;
+        let [source_port, destination_port] = parsed.ports;
+        let (remote, remote_port, reading) = match parsed.tunnel(direction) {
+            TunnelReading::Peer(peer) => {
+                let Some(endpoint) = peer.endpoint else {
+                    return Some(FrameReading::Unread(Unread::Teredo));
+                };
+                (endpoint.address, endpoint.port, endpoint.reading)
+            }
+            TunnelReading::NoPeer => return None,
+            TunnelReading::NotTunnel => {
+                let (remote, remote_port) = direction.pick(
+                    (parsed.destination, destination_port),
+                    (parsed.source, source_port),
+                );
+                (remote, remote_port, AddressReading::Ipv4Header)
+            }
+        };
+        if !is_kept_port(source_port, destination_port) || !self.special.is_public(remote) {
+            return None;
+        }
+        Some(FrameReading::Datagram(Datagram {
+            remote: IpAddr::V4(remote),
+            reading,
+            local: IpAddr::V4(local),
+            sender_hardware: self.hardware.map(|addresses| addresses.source),
+            local_hardware: self.hardware.map(|addresses| addresses.local(direction)),
+            ports: Ports {
+                local: direction.pick(source_port, destination_port),
+                remote: remote_port,
+            },
+            direction,
+            bytes: parsed.bytes,
+            header: Some(parsed.header),
+            time: self.time,
+        }))
+    }
+
+    fn ipv6(&self, packet: &SlicedPacket<'_>, ipv6: &Ipv6Slice<'_>) -> Option<FrameReading> {
+        let header = ipv6.header();
+        if header.next_header() != IpNumber::UDP {
+            return None;
+        }
+        let (source, destination) = (header.source_addr(), header.destination_addr());
+        if destination.is_multicast() {
+            return None;
+        }
+        let (remote, local, direction) = match (is_local_ipv6(source), is_local_ipv6(destination)) {
+            (true, false) => (destination, source, Direction::Sent),
+            (false, true) => (source, destination, Direction::Received),
+            (false, false) => return unread_ipv6(packet),
+            (true, true) => return None,
+        };
+        let payload = ipv6.payload().payload;
+        let udp = UdpHeaderSlice::from_slice(payload).ok()?;
+        if usize::from(udp.length()) < payload.len() {
+            return None;
+        }
+        let (source_port, destination_port) = (udp.source_port(), udp.destination_port());
+        if !is_kept_port(source_port, destination_port) || !self.special.is_public(remote) {
+            return None;
+        }
+        Some(FrameReading::Datagram(Datagram {
+            remote: IpAddr::V6(remote),
+            reading: AddressReading::Ipv6Header,
+            local: IpAddr::V6(local),
+            sender_hardware: self.hardware.map(|addresses| addresses.source),
+            local_hardware: self.hardware.map(|addresses| addresses.local(direction)),
+            ports: direction.pick(
+                Ports {
+                    local: source_port,
+                    remote: destination_port,
+                },
+                Ports {
+                    local: destination_port,
+                    remote: source_port,
+                },
+            ),
+            direction,
+            bytes: header.payload_length().saturating_add(40),
+            header: Some(Header::of_ipv6(&header)),
+            time: self.time,
+        }))
+    }
+}
+
+fn unread_ipv6(packet: &SlicedPacket<'_>) -> Option<FrameReading> {
+    match &packet.transport {
+        Some(TransportSlice::Udp(udp))
+            if is_kept_port(udp.source_port(), udp.destination_port()) =>
+        {
+            Some(FrameReading::Unread(Unread::Ipv6))
+        }
+        _ => None,
     }
 }
 

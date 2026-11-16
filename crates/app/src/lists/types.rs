@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capturing::Snapshot;
-use sniffer_engine::location::Locations;
 use sniffer_engine::sniffer::{Need, Readiness, Sniffer};
 
 use super::hiding::{approvals, confirmations, hide};
@@ -79,7 +78,6 @@ pub(crate) fn collect(
 fn report(
     sniffer: &Sniffer,
     capture: &Snapshot,
-    locations: &Locations,
     output: &mut dyn Write,
     format: Format,
 ) -> Result<(), CommandFailure> {
@@ -88,17 +86,7 @@ fn report(
     print(
         output,
         format,
-        || {
-            sightings::render(
-                capture,
-                &sightings,
-                now,
-                locations,
-                SightingsLayout::Types,
-                None,
-                None,
-            )
-        },
+        || sightings::render(capture, &sightings, now, SightingsLayout::Types, None, None),
         || {
             Json::Object(vec![
                 (
@@ -125,10 +113,9 @@ pub(super) fn capture_types(
     let choice = adapter_choice(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
         waiting::ready(sniffer, host, &[Need::Notebook, Need::Lists])?;
-        let locations = sniffer.locations();
         hide(sniffer, &approvals, &confirmations)?;
         let capture = collect(sniffer, &choice, longest, host)?;
-        report(sniffer, &capture, &locations, output, format)?;
+        report(sniffer, &capture, output, format)?;
         if capture.state.is_over() {
             Err(CommandFailure::Reported)
         } else {

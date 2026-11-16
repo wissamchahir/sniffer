@@ -377,44 +377,31 @@ impl CaptureService {
 
     fn join(&mut self, subscription: Subscription) {
         match subscription {
-            Subscription::Feed(subscriber) => self.subscribe_feed(subscriber),
-            Subscription::Runs(subscriber) => self.subscribe_runs(subscriber),
-            Subscription::History(history) => self.route_history(history),
-            Subscription::Peers(subscriber) => self.subscribe_peers(subscriber),
+            Subscription::Feed(subscriber) => {
+                if self.has_caught_up(|run| subscriber.has_delivered(Feed::Resumed(run))) {
+                    self.subscribers.push(subscriber);
+                }
+            }
+            Subscription::Runs(subscriber) => {
+                if self.has_caught_up(|run| subscriber.has_delivered(Feed::Resumed(run))) {
+                    self.run_subscribers.push(subscriber);
+                }
+            }
+            Subscription::History(history) => {
+                self.send_heard();
+                if self.has_caught_up(|run| history.has_delivered(vec![Feed::Resumed(run)])) {
+                    self.history = Some(history);
+                }
+            }
+            Subscription::Peers(subscriber) => self.peer_subscribers.push(subscriber),
             Subscription::Syns(subscriber) => self.syn_subscribers.push(subscriber),
         }
     }
 
-    fn subscribe_feed(&mut self, subscriber: Sink<Feed>) {
-        let live = self
-            .capturing
-            .read(|capturing| capturing.state().live_run().cloned());
-        if live.is_none_or(|run| subscriber.has_delivered(Feed::Resumed(run))) {
-            self.subscribers.push(subscriber);
-        }
-    }
-
-    fn subscribe_runs(&mut self, subscriber: Sink<Feed>) {
-        let live = self
-            .capturing
-            .read(|capturing| capturing.state().live_run().cloned());
-        if live.is_none_or(|run| subscriber.has_delivered(Feed::Resumed(run))) {
-            self.run_subscribers.push(subscriber);
-        }
-    }
-
-    fn subscribe_peers(&mut self, subscriber: Sink<IpAddr>) {
-        self.peer_subscribers.push(subscriber);
-    }
-
-    fn route_history(&mut self, history: Sink<Vec<Feed>>) {
-        self.send_heard();
-        let live = self
-            .capturing
-            .read(|capturing| capturing.state().live_run().cloned());
-        if live.is_none_or(|run| history.has_delivered(vec![Feed::Resumed(run)])) {
-            self.history = Some(history);
-        }
+    fn has_caught_up(&self, deliver: impl FnOnce(Run) -> bool) -> bool {
+        self.capturing
+            .read(|capturing| capturing.state().live_run().cloned())
+            .is_none_or(deliver)
     }
 }
 

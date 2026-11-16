@@ -56,12 +56,8 @@ pub struct Parts {
     pub line: Box<dyn Pinger>,
     pub neighbours: Box<dyn Neighbours>,
     pub zones: Box<dyn ZoneClock>,
+    pub owners: Arc<dyn Owners>,
     pub clock: Clock,
-}
-
-pub struct SessionParts {
-    pub numbers: Numbers,
-    pub owners: Box<dyn Owners>,
 }
 
 impl Parts {
@@ -76,6 +72,7 @@ impl Parts {
             line: Box::new(NoPinger),
             neighbours: Box::new(NoNeighbours),
             zones: Box::new(NoZoneClock),
+            owners: Arc::new(NetworkOwners::built_in()),
             clock: Clock::system(),
         }
     }
@@ -118,6 +115,7 @@ impl Parts {
             line: Box::new(crate::line::WindowsPinger),
             neighbours: Box::new(crate::devices::WindowsNeighbours),
             zones: Box::new(crate::local_time::WindowsZoneClock::default()),
+            owners: Arc::new(NetworkOwners::built_in()),
             clock: Clock::system(),
         }
     }
@@ -135,13 +133,13 @@ fn history_sink<S: Service>(
 }
 
 fn start_session(
-    parts: SessionParts,
+    numbers: Numbers,
+    owners: Arc<dyn Owners>,
     events: Option<Mailbox<StorageService>>,
     capture: Commands<CaptureService>,
     changes: &Changes,
     wiring: Arc<Wiring>,
 ) -> Result<Handle<SessionService>, StartError> {
-    let SessionParts { numbers, owners } = parts;
     start(Session::new(numbers), changes, move |publisher, mailbox| {
         let fallback = Sink::new(|_: Event| false);
         let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
@@ -294,7 +292,7 @@ fn start_line(
 }
 
 impl Sniffer {
-    pub fn assemble(parts: Parts, session: Option<SessionParts>) -> Result<Self, StartError> {
+    pub fn assemble(parts: Parts, session: Option<Numbers>) -> Result<Self, StartError> {
         let Parts {
             capture: capture_system,
             folders,
@@ -304,6 +302,7 @@ impl Sniffer {
             line: line_system,
             neighbours,
             zones,
+            owners,
             clock,
         } = parts;
         let changes = Changes::with_clock(clock).logging(&folders);
@@ -345,9 +344,10 @@ impl Sniffer {
         );
         let lists = lists?;
         let session = session
-            .map(|session| {
+            .map(|numbers| {
                 start_session(
-                    session,
+                    numbers,
+                    Arc::clone(&owners),
                     events,
                     capture.commands(),
                     &changes,
@@ -365,7 +365,7 @@ impl Sniffer {
             line,
             session,
             neighbours,
-            owners: NetworkOwners::built_in(),
+            owners,
             zones,
             alerts: Mutex::default(),
         })

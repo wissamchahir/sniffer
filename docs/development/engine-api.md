@@ -60,10 +60,11 @@ When more than one applies, `stop` reports `Save` first, then `StillRunning`, th
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `StorageOnly::edit(Edit)` saves one edit, `StorageOnly::history(Query)` reads history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
-`Parts::windows()` exists only on Windows, and its nine fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line`, `neighbours`, `zones` and `clock`, are public, so tests and previews can build fake ones.
-`Parts::offline(capture)` runs the engine on the capture it is given and nothing else: no folder, no network, no lookups, no list downloads, no echoes, no neighbours and no zones, on the system clock, as the benchmark replays a recording.
+`Parts::windows()` exists only on Windows, and its ten fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line`, `neighbours`, `zones`, `owners` and `clock`, are public, so tests and previews can build fake ones.
+`Parts::offline(capture)` runs the engine on the capture it is given and nothing else: no folder, no network, no lookups, no list downloads, no echoes, no neighbours and no zones, with the built-in owners, on the system clock, as the benchmark replays a recording.
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
-`assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
+`Parts.owners` is the one `session::Owners` the whole Sniffer asks, so the session's peer kind, each sighting's owner and `Answered.owner` always agree; both `Parts::windows()` and `Parts::offline` give `analysis::NetworkOwners::built_in()`.
+`assemble` takes a second argument, `Some(numbers)` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
 `assemble` fails with `service::StartError { thread, failure }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
 `StartFailure` is `Thread(Message)`, the text Windows gave when it couldn't start the thread, `StoppedBefore(Step)`, the step the service stopped before, or `FeedRefused`, when the capture feed refused a recorder's subscription.
@@ -261,7 +262,7 @@ A new choice applies to the packets after it and never clears the table, and a n
 
 `processes::ProcessName` holds a program's file name, such as `cs2.exe`; `ProcessName::new(text)` trims it and refuses an empty one, and `is_named(wanted)` matches the whole name or the name without `.exe`, in any case.
 `CaptureSystem::read_processes()` answers `Result<processes::Reading, Message>`: every running `Process { id, name }` and every UDP `Endpoint { address, port, process }`.
-`processes::WindowsProcesses` reads them from `GetExtendedUdpTable` with `UDP_TABLE_OWNER_PID` for IPv4 and IPv6, and from a Toolhelp process snapshot, `CreateToolhelp32Snapshot` with `TH32CS_SNAPPROCESS`, which names every process without opening it.
+`processes::read()` reads them from `GetExtendedUdpTable` with `UDP_TABLE_OWNER_PID` for IPv4 and IPv6, and from a Toolhelp process snapshot, `CreateToolhelp32Snapshot` with `TH32CS_SNAPPROCESS`, which names every process without opening it.
 The capturing service reads them once a second, the statistics interval, while a run on `Origin::ThisComputer` is open or paused, and at once when a datagram this PC sent leaves from a port the last reading lacked, at most once per port per reading.
 A datagram's owner is the endpoint on its local port bound to its local address, else to the unspecified address of its family, else to `::`, a dual-stack socket.
 `Peers::process(address)` and `Sighting.process` name the owner of a kept peer's latest packet that had one, kept beside the peer table rather than in each `Peer`, so a console capture's peers hold no extra bytes.
@@ -308,7 +309,8 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | `analysis::Counts`         | `lengths`, `source_ports`, `destination_ports`, `hop_limits`, `differentiated_services` and `congestion`, each an `analysis::Counted`, a map from a value to the packets that had it, then `fragmentation: FragmentationCounts`, and `with_header` and `without_header`, the packets that carry the IP header fields or lack them; one direction of a peer's packets, from `Series::counts(direction)` |
 | `analysis::FragmentationCounts` | `forbidden`, `allowed`, `zero_identification` and `nonzero_identification`, the IPv4 packets that set Don't Fragment, clear it, or had an identification of zero or not |
 | `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `sender_hardware: Option<[u8; 6]>`, the frame's sender, `local_hardware: Option<[u8; 6]>`, the local device's address, the source for `Sent` and the destination for `Received`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `header: Option<Header>`, `None` for a packet read from a recording older than version 4, `time` |
-| `datagram::Syn`            | `remote: IpAddr`, `local: IpAddr`, `sender_hardware` and `local_hardware: Option<[u8; 6]>`, `ports: Ports { local, remote }`, the console's port the peer tried and the peer's own, and `time`, a TCP SYN with no ACK that a peer sent to the console, from `Syn::read` |
+| `datagram::Syn`            | `remote: IpAddr`, `local: IpAddr`, `sender_hardware` and `local_hardware: Option<[u8; 6]>`, `ports: Ports { local, remote }`, the console's port the peer tried and the peer's own, and `time`, a TCP SYN with no ACK that a peer sent to the console, from `FrameReading::of` |
+| `datagram::FrameReading` | `Datagram(Datagram)`, `Unread(Unread)`, `Arp(Claim)` or `Syn(Syn)`, what `FrameReading::of` reads one frame as, or `None` for a frame Sniffer leaves out |
 | `datagram::Header`         | `hop_limit: u8`, `differentiated_services: u8`, `congestion: u8` and `fragmentation: Option<Fragmentation>`, the fields of the IP header a recording keeps, read from an IPv4 or IPv6 packet |
 | `datagram::Fragmentation`  | `is_forbidden: bool`, the Don't Fragment flag, and `has_zero_identification: bool`, in an IPv4 packet only |
 | `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                                                                                                                                             |
@@ -414,7 +416,7 @@ A device's line is not a peer row.
 `Devices::count()` is how many it keeps, and a snapshot shares the devices, so a packet from a known device copies nothing.
 `sniffer.neighbours(&adapter)` adds what Windows already knows without capturing: the neighbour table rows of that adapter's interface, and the Mobile Hotspot clients while a hotspot runs.
 It merges the three sources by hardware address, keeps every address a source named without duplicates, and says which sources named each device.
-`arp::Claim::of(frame, link)` reads the sender of an ARP request or reply, and `Claim::sent_by(&datagram)` reads the sender of a datagram the PC's side sent; the capture reports the first as `capture::CaptureEvent::Arp`.
+`datagram::FrameReading::of(frame, link, network, time, special)` reads each frame once, and an ARP request or reply as `FrameReading::Arp`, a `Claim` of its sender, which the capture reports as `capture::CaptureEvent::Arp`; `Claim::sent_by(&datagram)` reads the sender of a datagram the PC's side sent.
 `arp::Watch`, which `capturing::Capturing` resets with each run, remembers each address's hardware address and each hardware address's address, and `sniffer.arp_warnings()` lists its `arp::Warning`s in the order they came: `AddressMoved { address, was, now }`, an address that changed hardware address, and `HardwareHoldsTwo { hardware, was, now }`, a hardware address that changed address.
 It reads the neighbour table and the client list, and never sends an ARP request, ping or scan.
 It works while no capture runs, since the capture service lists the adapters and keeps an empty device list.
@@ -647,8 +649,7 @@ let choice = sniffer.choice();                     // the remembered adapter Cho
 
 | Type                      | Fields                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `storage::PeerNotes`      | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                                                                                                 |
-| `storage::Stamped`        | `text`                                                                                                                                                                                                                                                                                                                                                       |
+| `storage::PeerNotes`      | `label: Option<String>`, `note: Option<String>`, `lists: BTreeSet<String>`                                                                                                                                                                                                                                                                                   |
 | `storage::Problem`        | `NoFolders(FolderError)`, Windows named no AppData folder or a cache file had no name; `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(ProblemFailure)`; `Stopped`; the app words it in `wording::storage_problem` |
 | `storage::ProblemFailure` | `Database(DatabaseFailure)`, a SQLite failure; `Unreadable`, a file SQLite can't read; `File(FileFailure)`, a file error's kind and its `reason()`; `Foreign(String)`, another program's file; or `Refused(DatabaseFailure)`, an edit the storage refused                                                                                                                    |
 | `storage::EditError`      | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, `TooLong { kind, longest }`, `RuleNotReturned`, a stored rule SQLite didn't hand back, or `Failed(DatabaseFailure)` for a storage failure; the app words it in `wording::edit_error`                                                                                                                    |
@@ -814,20 +815,12 @@ The session model says who each peer is and what it is doing, from numbers measu
 It starts only when given numbers, so without a report every peer is unmeasured.
 
 ```rust
-use sniffer_engine::analysis::NetworkOwners;
 use sniffer_engine::session::Numbers;
-use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
+use sniffer_engine::sniffer::{Parts, Sniffer};
 
 let text = std::fs::read_to_string(report_path).map_err(|error| error.to_string())?;
 let numbers = Numbers::read(&text).map_err(|refusal| refusal.to_string())?;
-let sniffer = Sniffer::assemble(
-    Parts::windows(),
-    Some(SessionParts {
-        numbers,
-        owners: Box::new(NetworkOwners::built_in()),
-    }),
-)
-.map_err(word_start_error)?;
+let sniffer = Sniffer::assemble(Parts::windows(), Some(numbers)).map_err(word_start_error)?;
 ```
 
 `Need::Settled` waits until the session model has recorded every feed item the capture had delivered, so a reader that waits for it reads the session the frame's feed made.
@@ -847,7 +840,7 @@ for row in &sightings.rows {
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session::Kind`              | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                                                                                                                                                                     |
 | `session::State`             | `Active`, `Quiet`, `BehindRelay(IpAddr)`, `Left`, `Paused`                                                                                                                                                                                                                                      |
-| `session::PeerSession`       | `address`, `kind`, `state`, `rejoins`, `times: Times`, `latest: Join`, `earlier: &[Join]`                                                                                                                                                                                                       |
+| `session::PeerSession`       | `address`, `kind`, `state`, `times: Times` with its `rejoins`, `latest: Join`, `earlier: &[Join]`                                                                                                                                                                                               |
 | `session::Join`              | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                                                                                                                                                                             |
 | `sightings::SessionSighting` | `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                    |
 | `times::Times`               | `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                                     |
@@ -1037,13 +1030,13 @@ for alert in sniffer.alerts(&sightings) {
 
 ## The watch view
 
-`watch::Watcher::look(&sniffer, recording)` reads one `watch::WatchView`, everything `sniffer watch` shows: `now`, the capture's `Snapshot`, the `Sightings`, the `Locations`, the `line` once an echo was sent, the watched device's `maker`, and, given a `Recording`, its `RecordingProgress`, the recording's `Progress` and the datagrams left behind.
+`watch::Watcher::look(&sniffer, recording)` reads one `watch::WatchView`, everything `sniffer watch` shows: `now`, the capture's `Snapshot`, the `Sightings`, whose rows carry each peer's country and network, the `line` once an echo was sent, the watched device's `maker`, and, given a `Recording`, its `RecordingProgress`, the recording's `Progress` and the datagrams left behind.
 `RecordingProgress::of(&recording, &sniffer)` counts those datagrams once, the recorder's and the capture's together, for the watch view and for `sniffer record`'s last line.
 `arp_warnings` holds the ARP warnings this `Watcher` has not handed over yet, so each one reaches a view once, and the revision moves when one arrives.
 `alerts` holds the `alerts::Alert`s that `Sniffer::alerts` answered for this look, which are the ones that happened since the last look, so each reaches a view once, and the revision moves when one arrives even when nothing else on the screen changed.
 Each view carries a `watch::Revision`, which moves exactly when what the view shows changes, so a front end renders a view only when its revision moved since the one it last showed.
-The revision compares what the watch shows, not the state behind it: kernel drops but not the packets the kernel received, the line's delay in whole milliseconds and its jitter in tenths of one, `line::tenths_of_a_millisecond`, its sent count only once an echo was lost, a hidden peer's address, type and rule but not its traffic, a peer's note and seen-before count, and each rate at the view's `now`.
-`Watcher` reads `Sniffer::sessions_before` once for each address the first time a view shows it, and fills the row's `seen_before`, so the count stays at the sessions before this run while the current run saves.
+The revision compares what the watch shows, not the state behind it: kernel drops but not the packets the kernel received, the line's delay in whole milliseconds and its jitter in tenths of one, `line::tenths_of_a_millisecond`, its sent count only once an echo was lost, a hidden peer's address, type, tunnel flag and rule but not its traffic, a peer's tunnel flag, owner, note and seen-before count, and each rate at the view's `now`.
+`Watcher` reads `Sniffer::sessions_before` for each address the first time a view shows it, and fills the row's `seen_before`, so the count stays at the sessions before this run while the current run saves; when the notebook can't answer, the row has no mark and the next view asks again, so a notebook held for a moment hides the mark for one view, not for the whole watch.
 A peer's last packet is a time, so `now` moving on alone, which changes only how long ago it reads, keeps the revision; until Npcap is ready, only Npcap's state, the watched device and the recording count, as nothing else shows.
 Each `Watcher` counts its own revisions, so two front ends that watch at once each keep their own.
 

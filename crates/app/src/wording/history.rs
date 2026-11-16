@@ -44,14 +44,14 @@ pub(crate) fn peer_notes(notes: &PeerNotes) -> [String; 3] {
             notes
                 .label
                 .as_ref()
-                .map_or_else(|| "none".to_owned(), |label| shown(&label.text))
+                .map_or_else(|| "none".to_owned(), |label| shown(label))
         ),
         format!(
             "Note: {}",
             notes
                 .note
                 .as_ref()
-                .map_or_else(|| "none".to_owned(), |note| shown(&note.text))
+                .map_or_else(|| "none".to_owned(), |note| shown(note))
         ),
         format!(
             "Lists: {}",

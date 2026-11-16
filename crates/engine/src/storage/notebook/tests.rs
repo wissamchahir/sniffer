@@ -6,8 +6,8 @@ use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::{
-    Edit, EditError, Loaded, NonEmptyText, PeerNotes, SettingValue, Stamped, apply, change_rule,
-    hide, load, remove_rule,
+    Edit, EditError, Loaded, NonEmptyText, PeerNotes, SettingValue, apply, change_rule, hide, load,
+    remove_rule,
 };
 use crate::adapter::{AdapterId, Choice};
 use crate::block::AddressBlock;
@@ -49,8 +49,8 @@ fn key(kind: RuleKind, pattern: &str) -> Target {
 
 fn notes(loaded: &Loaded, peer: IpAddr) -> PeerNotes {
     PeerNotes {
-        label: loaded.notes.label(peer).cloned(),
-        note: loaded.notes.note(peer).cloned(),
+        label: loaded.notes.label(peer).map(str::to_owned),
+        note: loaded.notes.note(peer).map(str::to_owned),
         lists: loaded.lists.of(peer),
     }
 }
@@ -122,12 +122,8 @@ fn keeps_every_kind_of_change_across_a_reopen() {
     assert_eq!(
         notes(&loaded, FRIEND.into()),
         PeerNotes {
-            label: Some(Stamped {
-                text: "Friend from GTA".to_owned()
-            }),
-            note: Some(Stamped {
-                text: "Plays most evenings".to_owned()
-            }),
+            label: Some("Friend from GTA".to_owned()),
+            note: Some("Plays most evenings".to_owned()),
             lists: BTreeSet::from(["Friends".to_owned()]),
         }
     );
@@ -196,10 +192,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
     let loaded = opened(&database);
     let friend = notes(&loaded, FRIEND.into());
     assert_eq!(friend.label, None);
-    assert_eq!(
-        friend.note.as_ref().map(|note| note.text.as_str()),
-        Some("Kind")
-    );
+    assert_eq!(friend.note.as_deref(), Some("Kind"));
     assert_eq!(friend.lists, BTreeSet::from(["Friends".to_owned()]));
     assert_eq!(notes(&loaded, STRANGER), PeerNotes::default());
     assert_eq!(
@@ -507,9 +500,7 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
     assert_eq!(
         notes(&loaded, FRIEND.into()),
         PeerNotes {
-            label: Some(Stamped {
-                text: "Friend".to_owned(),
-            }),
+            label: Some("Friend".to_owned()),
             note: None,
             lists: BTreeSet::from(["Friends".to_owned()]),
         }
@@ -526,9 +517,7 @@ fn skips_and_counts_a_bad_row_in_every_table() {
     assert_eq!(
         notes(&loaded, FRIEND.into()),
         PeerNotes {
-            label: Some(Stamped {
-                text: "Friend".to_owned(),
-            }),
+            label: Some("Friend".to_owned()),
             note: None,
             lists: BTreeSet::from(["Friends".to_owned()]),
         }

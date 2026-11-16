@@ -9,6 +9,7 @@ use crate::adapter::Choice;
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{Capturing, Command, StartAnswer, StartRefusal};
 use crate::http::HttpsAddress;
+use crate::line::LineState;
 use crate::lists::{Lists, TrialAnswer};
 use crate::lookups::{self, Answers, LookUpAnswer, LookUpRefusal, Lookups};
 use crate::service::{Cause, Handle, Reply, Service, Stopped, Waited};
@@ -258,17 +259,11 @@ impl Sniffer {
                 capturing.runs_sent(),
             )
         });
-        let has_session_drained = self.session.as_ref().is_none_or(|session| {
-            session
-                .read(Session::feeds_seen)
-                .saturating_add(session.left_behind())
-                >= feeds
-        });
-        let has_line_drained = self
-            .line
-            .read(super::super::line::LineState::runs_seen)
-            .saturating_add(self.line.left_behind())
-            >= runs;
+        let has_session_drained = self
+            .session
+            .as_ref()
+            .is_none_or(|session| has_caught_up(session, Session::feeds_seen, feeds));
+        let has_line_drained = has_caught_up(&self.line, LineState::runs_seen, runs);
         met(is_settled && has_session_drained && has_line_drained)
     }
 
@@ -304,6 +299,14 @@ impl Sniffer {
             }
         }
     }
+}
+
+fn has_caught_up<S: Service>(
+    service: &Handle<S>,
+    seen: impl Fn(&S::State) -> u64,
+    sent: u64,
+) -> bool {
+    service.read(seen).saturating_add(service.left_behind()) >= sent
 }
 
 fn met(is_met: bool) -> Check {

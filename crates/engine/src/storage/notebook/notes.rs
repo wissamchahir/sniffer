@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use crate::database::{Database, DatabaseError, Value};
 use crate::storage::columns::address;
 
-use super::{EditError, LONGEST_LABEL, LONGEST_NOTE, Stamped, TextKind, checked, read};
+use super::{EditError, LONGEST_LABEL, LONGEST_NOTE, TextKind, checked, read};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Notes {
@@ -13,14 +13,14 @@ pub(crate) struct Notes {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Entry {
-    label: Option<Stamped>,
-    note: Option<Stamped>,
+    label: Option<String>,
+    note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
-    Label { peer: IpAddr, text: Option<Stamped> },
-    Note { peer: IpAddr, text: Option<Stamped> },
+    Label { peer: IpAddr, text: Option<String> },
+    Note { peer: IpAddr, text: Option<String> },
 }
 
 impl Notes {
@@ -29,13 +29,7 @@ impl Notes {
             database,
             "SELECT address, label, note FROM peers WHERE label IS NOT NULL OR note IS NOT NULL",
             &[],
-            |row| {
-                Ok((
-                    address(&row.required_text(0)?)?,
-                    stamped(row.text(1)?),
-                    stamped(row.text(2)?),
-                ))
-            },
+            |row| Ok((address(&row.required_text(0)?)?, row.text(1)?, row.text(2)?)),
         )?;
         let mut notes = Self::default();
         for (peer, label, note) in peers.rows {
@@ -59,24 +53,24 @@ impl Notes {
         }
     }
 
-    pub(crate) fn label(&self, peer: IpAddr) -> Option<&Stamped> {
-        self.peers.get(&peer)?.label.as_ref()
+    pub(crate) fn label(&self, peer: IpAddr) -> Option<&str> {
+        self.peers.get(&peer)?.label.as_deref()
     }
 
-    pub(crate) fn note(&self, peer: IpAddr) -> Option<&Stamped> {
-        self.peers.get(&peer)?.note.as_ref()
+    pub(crate) fn note(&self, peer: IpAddr) -> Option<&str> {
+        self.peers.get(&peer)?.note.as_deref()
     }
 
-    pub(crate) fn labels(&self) -> impl Iterator<Item = (IpAddr, &Stamped)> {
+    pub(crate) fn labels(&self) -> impl Iterator<Item = (IpAddr, &str)> {
         self.peers
             .iter()
-            .filter_map(|(peer, entry)| entry.label.as_ref().map(|label| (*peer, label)))
+            .filter_map(|(peer, entry)| entry.label.as_deref().map(|label| (*peer, label)))
     }
 
-    pub(crate) fn notes(&self) -> impl Iterator<Item = (IpAddr, &Stamped)> {
+    pub(crate) fn notes(&self) -> impl Iterator<Item = (IpAddr, &str)> {
         self.peers
             .iter()
-            .filter_map(|(peer, entry)| entry.note.as_ref().map(|note| (*peer, note)))
+            .filter_map(|(peer, entry)| entry.note.as_deref().map(|note| (*peer, note)))
     }
 
     #[cfg(test)]
@@ -104,8 +98,9 @@ pub(crate) fn write_label(
     peer: IpAddr,
     text: Option<&str>,
 ) -> Result<Change, EditError> {
-    let text = written(checked(text, LONGEST_LABEL, TextKind::Label)?);
-    save_text(database, "label", peer, text.as_ref())?;
+    let text = checked(text, LONGEST_LABEL, TextKind::Label)?;
+    save_text(database, "label", peer, text)?;
+    let text = text.map(str::to_owned);
     Ok(Change::Label { peer, text })
 }
 
@@ -114,8 +109,9 @@ pub(crate) fn write_note(
     peer: IpAddr,
     text: Option<&str>,
 ) -> Result<Change, EditError> {
-    let text = written(checked(text, LONGEST_NOTE, TextKind::Note)?);
-    save_text(database, "note", peer, text.as_ref())?;
+    let text = checked(text, LONGEST_NOTE, TextKind::Note)?;
+    save_text(database, "note", peer, text)?;
+    let text = text.map(str::to_owned);
     Ok(Change::Note { peer, text })
 }
 
@@ -123,18 +119,13 @@ fn save_text(
     database: &Database,
     column: &str,
     peer: IpAddr,
-    text: Option<&Stamped>,
+    text: Option<&str>,
 ) -> Result<(), EditError> {
     let sql = format!(
         "INSERT INTO peers(address, {column}) VALUES (?, ?) \
          ON CONFLICT(address) DO UPDATE SET {column} = excluded.{column}"
     );
-    set(
-        database,
-        &sql,
-        peer,
-        text.map(|stamped| stamped.text.as_str()),
-    )?;
+    set(database, &sql, peer, text)?;
     Ok(())
 }
 
@@ -149,14 +140,4 @@ fn set(
         text.map_or(Value::Null, Value::Text),
     ])?;
     Ok(())
-}
-
-fn written(text: Option<&str>) -> Option<Stamped> {
-    text.map(|text| Stamped {
-        text: text.to_owned(),
-    })
-}
-
-fn stamped(text: Option<String>) -> Option<Stamped> {
-    text.map(|text| Stamped { text })
 }

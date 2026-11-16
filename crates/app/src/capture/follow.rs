@@ -107,7 +107,6 @@ fn text_frame(
         &view.capture,
         &view.sightings,
         view.now,
-        &view.locations,
         SightingsLayout::Watch,
         view.line.as_ref(),
         watching(view).as_deref(),
@@ -199,41 +198,32 @@ pub(crate) fn follow(
         .map(|duration| deadline_at(sniffer.now().instant, duration))
         .transpose()?;
     let mut watcher = Watcher::default();
-    let mut shown: Option<(Revision, Instant)> = None;
+    let mut frame = |shown: Option<&Shown>| {
+        show(
+            sniffer,
+            &mut watcher,
+            output,
+            host,
+            recorded,
+            shown.map(|shown| shown.revision),
+            &mut frames,
+        )
+    };
+    let mut shown: Option<Shown> = None;
     loop {
-        let is_due = until_frame(shown, sniffer.now().instant).is_zero();
+        let is_due = until_frame(shown.as_ref(), sniffer.now().instant).is_zero();
         if is_due || has_ended || sniffer.died().is_some() {
-            let revision = show(
-                sniffer,
-                &mut watcher,
-                output,
-                host,
-                recorded,
-                shown.map(|(revision, _)| revision),
-                &mut frames,
-            )?;
-            shown = Some((revision, sniffer.now().instant));
+            shown = Some(Shown {
+                revision: frame(shown.as_ref())?,
+                at: sniffer.now().instant,
+            });
         }
         stopped(sniffer)?;
         if has_ended {
             break Err(CommandFailure::Reported);
         }
         if let Some(typed) = &typed {
-            for command in typed.try_iter() {
-                match command {
-                    Typed::Pause => {
-                        let _ = sniffer.pause();
-                    }
-                    Typed::Resume => {
-                        let _ = sniffer.resume();
-                    }
-                    Typed::Note(text) => {
-                        if let Some(recorded) = recorded {
-                            let _ = recorded.recording.note(&text);
-                        }
-                    }
-                }
-            }
+            obey(sniffer, typed, recorded);
         }
         let until_deadline = deadline.map_or(Duration::MAX, |deadline| {
             deadline.saturating_duration_since(sniffer.now().instant)
@@ -243,21 +233,13 @@ pub(crate) fn follow(
             if duration == Some(Duration::ZERO) && !has_ended {
                 break Ok(());
             }
-            show(
-                sniffer,
-                &mut watcher,
-                output,
-                host,
-                recorded,
-                shown.map(|(revision, _)| revision),
-                &mut frames,
-            )?;
+            frame(shown.as_ref())?;
             if has_ended {
                 break Err(CommandFailure::Reported);
             }
             break Ok(());
         }
-        let wait = until_frame(shown, sniffer.now().instant).min(until_deadline);
+        let wait = until_frame(shown.as_ref(), sniffer.now().instant).min(until_deadline);
         sniffer.wait(wait);
         if (host.is_interrupted)() {
             break Ok(());
@@ -266,8 +248,31 @@ pub(crate) fn follow(
     }
 }
 
-fn until_frame(shown: Option<(Revision, Instant)>, now: Instant) -> Duration {
-    shown.map_or(Duration::ZERO, |(_, looked_at)| {
-        STATISTICS_INTERVAL.saturating_sub(now.saturating_duration_since(looked_at))
+struct Shown {
+    revision: Revision,
+    at: Instant,
+}
+
+fn obey(sniffer: &Sniffer, typed: &Receiver<Typed>, recorded: Option<&Recorded<'_>>) {
+    for command in typed.try_iter() {
+        match command {
+            Typed::Pause => {
+                let _ = sniffer.pause();
+            }
+            Typed::Resume => {
+                let _ = sniffer.resume();
+            }
+            Typed::Note(text) => {
+                if let Some(recorded) = recorded {
+                    let _ = recorded.recording.note(&text);
+                }
+            }
+        }
+    }
+}
+
+fn until_frame(shown: Option<&Shown>, now: Instant) -> Duration {
+    shown.map_or(Duration::ZERO, |shown| {
+        STATISTICS_INTERVAL.saturating_sub(now.saturating_duration_since(shown.at))
     })
 }

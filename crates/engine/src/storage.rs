@@ -27,7 +27,7 @@ pub use history::{PeerHistory, SeenCounts, StoredJoin};
 use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
     Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListName, NonEmptyText,
-    PeerNotes, SettingValue, Stamped, TextKind, has_words,
+    PeerNotes, SettingValue, TextKind, has_words,
 };
 pub use notebook_file::{
     AddressList, AddressListFailure, Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT,
@@ -121,8 +121,8 @@ impl Stored {
     pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
         self.readable()?;
         Ok(PeerNotes {
-            label: self.notes.label(peer).cloned(),
-            note: self.notes.note(peer).cloned(),
+            label: self.notes.label(peer).map(str::to_owned),
+            note: self.notes.note(peer).map(str::to_owned),
             lists: self.lists.of(peer),
         })
     }
@@ -133,12 +133,12 @@ impl Stored {
     }
 
     #[must_use]
-    pub fn label(&self, peer: IpAddr) -> Option<&Stamped> {
+    pub fn label(&self, peer: IpAddr) -> Option<&str> {
         self.notes.label(peer)
     }
 
     #[must_use]
-    pub fn note(&self, peer: IpAddr) -> Option<&Stamped> {
+    pub fn note(&self, peer: IpAddr) -> Option<&str> {
         self.notes.note(peer)
     }
 
@@ -147,7 +147,7 @@ impl Stored {
         Ok(self
             .notes
             .labels()
-            .map(|(peer, label)| (peer, label.text.clone()))
+            .map(|(peer, label)| (peer, label.to_owned()))
             .collect())
     }
 
@@ -157,12 +157,12 @@ impl Stored {
             labels: self
                 .notes
                 .labels()
-                .map(|(peer, label)| (peer, label.text.clone()))
+                .map(|(peer, label)| (peer, label.to_owned()))
                 .collect(),
             notes: self
                 .notes
                 .notes()
-                .map(|(peer, note)| (peer, note.text.clone()))
+                .map(|(peer, note)| (peer, note.to_owned()))
                 .collect(),
             lists: self
                 .lists

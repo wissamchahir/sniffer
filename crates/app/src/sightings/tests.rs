@@ -5,9 +5,7 @@ use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
 use sniffer_engine::devices::Device;
 use sniffer_engine::hiding::{Rule, RuleId, Target};
 use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
-use sniffer_engine::location::AsNumber;
-use sniffer_engine::location::Locations;
-use sniffer_engine::location::Place;
+use sniffer_engine::location::{AsNumber, Country, NetworkName, Place};
 use sniffer_engine::lookups::ResolvedHostname;
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
@@ -166,7 +164,6 @@ fn shows_a_peers_rate_factor_in_the_watch_table_and_not_in_the_types_table() {
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Watch,
         None,
         None,
@@ -182,7 +179,6 @@ fn shows_a_peers_rate_factor_in_the_watch_table_and_not_in_the_types_table() {
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Types,
         None,
         None,
@@ -284,7 +280,6 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Watch,
         None,
         None,
@@ -304,7 +299,6 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Types,
         None,
         None,
@@ -329,17 +323,7 @@ fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
         rows,
         ..Sightings::default()
     };
-    let shown = |layout| {
-        render(
-            &capture(),
-            &sightings,
-            now(),
-            &Locations::default(),
-            layout,
-            None,
-            None,
-        )
-    };
+    let shown = |layout| render(&capture(), &sightings, now(), layout, None, None);
     let watch = shown(SightingsLayout::Watch);
     let rows = |heading| {
         column(&watch, heading)
@@ -379,7 +363,6 @@ fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Watch,
         None,
         None,
@@ -396,7 +379,6 @@ fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Types,
         None,
         None,
@@ -472,7 +454,6 @@ fn words_one_frame_from_the_typed_sightings() {
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Watch,
         None,
         None,
@@ -513,7 +494,6 @@ fn words_the_same_organization_in_the_column_and_the_block() {
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Watch,
         None,
         None,
@@ -542,7 +522,6 @@ fn keeps_a_registry_text_on_one_line_in_the_row_and_the_block() {
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Watch,
         None,
         None,
@@ -572,7 +551,6 @@ fn marks_a_tunnel_address_in_the_details_and_the_watch() {
         &capture(),
         &sightings,
         now(),
-        &Locations::built_in(),
         SightingsLayout::Watch,
         None,
         None,
@@ -585,7 +563,6 @@ fn marks_a_tunnel_address_in_the_details_and_the_watch() {
             ..Sightings::default()
         },
         now(),
-        &Locations::built_in(),
         SightingsLayout::Watch,
         None,
         None,
@@ -617,7 +594,6 @@ fn marks_a_mobile_or_relay_peer_as_located_unreliably_in_the_details_and_the_wat
         &capture(),
         &sightings,
         now(),
-        &Locations::built_in(),
         SightingsLayout::Watch,
         None,
         None,
@@ -642,7 +618,6 @@ fn shows_an_ipv6_peer_without_a_country_or_network() {
         &capture(),
         &sightings,
         now(),
-        &Locations::built_in(),
         SightingsLayout::Watch,
         None,
         None,
@@ -682,7 +657,6 @@ fn keeps_a_lists_text_on_one_line() {
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Watch,
         None,
         None,
@@ -708,7 +682,6 @@ fn says_new_for_a_peer_a_measured_session_has_not_seen() {
         &capture(),
         &sightings,
         now(),
-        &Locations::default(),
         SightingsLayout::Watch,
         None,
         None,
@@ -721,39 +694,39 @@ fn says_new_for_a_peer_a_measured_session_has_not_seen() {
 }
 
 #[test]
-fn shows_a_peers_country_and_network_from_the_locations_it_is_given() {
-    let sightings = Sightings {
-        rows: vec![sighting([74, 125, 250, 129], Some("Google LLC"))],
-        ..Sightings::default()
+fn shows_the_country_and_network_its_sighting_carries() {
+    let located = Sighting {
+        country: Some(Country {
+            code: "US".to_owned(),
+        }),
+        network: Some(NetworkName {
+            number: AsNumber(15_169),
+            name: "Google LLC".to_owned(),
+        }),
+        ..sighting([74, 125, 250, 129], Some("Google LLC"))
     };
+    let unlocated = sighting([74, 125, 250, 130], Some("Google LLC"));
     let text = render(
         &capture(),
-        &sightings,
+        &Sightings {
+            rows: vec![located, unlocated],
+            ..Sightings::default()
+        },
         now(),
-        &Locations::built_in(),
         SightingsLayout::Watch,
         None,
         None,
     );
-    let row = text
-        .lines()
-        .find(|line| line.contains("74.125.250.129"))
-        .expect("a peer row");
-    assert!(row.starts_with("US"), "{row}");
-    assert!(row.contains("Google LLC (AS15169)"), "{row}");
-    let unknown = render(
-        &capture(),
-        &sightings,
-        now(),
-        &Locations::default(),
-        SightingsLayout::Watch,
-        None,
-        None,
-    );
-    let row = unknown
-        .lines()
-        .find(|line| line.contains("74.125.250.129"))
-        .expect("a peer row");
-    assert!(row.starts_with("Unknown"), "{row}");
-    assert!(!row.contains("AS15169"), "{row}");
+    let row = |address: &str| {
+        text.lines()
+            .find(|line| line.contains(address))
+            .expect("a peer row")
+            .to_owned()
+    };
+    let located = row("74.125.250.129");
+    assert!(located.starts_with("US"), "{located}");
+    assert!(located.contains("Google LLC (AS15169)"), "{located}");
+    let unlocated = row("74.125.250.130");
+    assert!(unlocated.starts_with("Unknown"), "{unlocated}");
+    assert!(!unlocated.contains("AS15169"), "{unlocated}");
 }

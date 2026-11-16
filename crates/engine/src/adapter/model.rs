@@ -1,15 +1,23 @@
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 
-use super::origin::Origin;
+use super::origin::{Origin, Sharing};
 use crate::block::AddressBlock;
 use crate::capture::NpcapError;
 #[cfg(any(windows, test))]
 use crate::libpcap;
 
-pub(super) const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
-pub(super) const HOTSPOT_DESCRIPTION: &str = "Microsoft Wi-Fi Direct Virtual Adapter";
+const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
+const HOTSPOT_DESCRIPTION: &str = "Microsoft Wi-Fi Direct Virtual Adapter";
 const DEVICE_PREFIX: &str = "\\DEVICE\\NPF_";
+
+pub(super) fn console_sharing(description: &str, address: Ipv4Addr) -> Option<Sharing> {
+    if description.starts_with(HOTSPOT_DESCRIPTION) {
+        (!address.is_link_local()).then_some(Sharing::MobileHotspot)
+    } else {
+        (address == SHARING_ADDRESS).then_some(Sharing::InternetConnectionSharing)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AdapterId(String);
@@ -25,6 +33,14 @@ impl AdapterId {
 impl fmt::Display for AdapterId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
+    }
+}
+
+fn shown_name(name: &str, description: &str) -> String {
+    if description.is_empty() {
+        AdapterId::of(name).to_string()
+    } else {
+        description.to_owned()
     }
 }
 
@@ -60,11 +76,7 @@ impl Adapter {
 
     #[must_use]
     pub fn name(&self) -> String {
-        if self.description.is_empty() {
-            self.id().to_string()
-        } else {
-            self.description.clone()
-        }
+        shown_name(&self.name, &self.description)
     }
 
     #[must_use]
@@ -149,12 +161,10 @@ fn console_netmask_problem(
     description: &str,
     addresses: &[ReportedAddress],
 ) -> Option<(Ipv4Addr, NetmaskProblem)> {
-    let is_hotspot = description.starts_with(HOTSPOT_DESCRIPTION);
-    let (host, netmask) = addresses.iter().find_map(|reported| {
-        let is_console = (is_hotspot && !reported.address.is_link_local())
-            || reported.address == SHARING_ADDRESS;
-        is_console.then_some((reported.address, reported.netmask))
-    })?;
+    let (host, netmask) = addresses
+        .iter()
+        .find(|reported| console_sharing(description, reported.address).is_some())
+        .map(|reported| (reported.address, reported.netmask))?;
     let problem = match netmask {
         None => Some(NetmaskProblem::Missing),
         Some(netmask) => {
@@ -239,11 +249,7 @@ impl CaptureAdapter {
 
     #[must_use]
     pub fn name(&self) -> String {
-        if self.description.is_empty() {
-            self.id().to_string()
-        } else {
-            self.description.clone()
-        }
+        shown_name(&self.name, &self.description)
     }
 
     #[must_use]

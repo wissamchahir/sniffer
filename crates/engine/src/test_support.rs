@@ -13,12 +13,13 @@ use std::{env, fs, process};
 #[cfg(test)]
 use self::fixtures::{CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS};
 use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
+use crate::analysis::NetworkOwners;
 use crate::block::AddressBlock;
 #[cfg(test)]
 use crate::cache::Shelf;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
 use crate::capturing::{CaptureSystem, Feed, Subscription};
-use crate::datagram::{Datagram, LinkLayer};
+use crate::datagram::{Datagram, FrameReading, LinkLayer};
 use crate::devices::{
     Hotspot, NeighbourRow, Neighbours, NoNeighbours, Reading as NeighbourReading,
 };
@@ -43,7 +44,7 @@ use crate::processes::Reading;
 use crate::service::Doorbell;
 use crate::service::{Cause, Clock, Moment, Sink, StartError, Stepping};
 use crate::session::{Numbers, Owners};
-use crate::sniffer::{Need, Parts, Readiness, SessionParts, Sniffer};
+use crate::sniffer::{Need, Parts, Readiness, Sniffer};
 use crate::special::Registry;
 use crate::storage::{Command as StorageCommand, PeerHistory, Problem, Query, StorageReply};
 
@@ -329,7 +330,8 @@ pub struct TestEngine {
     line: Box<dyn Pinger>,
     neighbours: Box<dyn Neighbours>,
     zones: Box<dyn ZoneClock>,
-    session: Option<SessionParts>,
+    owners: Arc<dyn Owners>,
+    session: Option<Numbers>,
     clock: ManualClock,
 }
 
@@ -346,6 +348,7 @@ impl Default for TestEngine {
             line: Box::new(SteadyPinger),
             neighbours: Box::new(NoNeighbours),
             zones: Box::new(NoZoneClock),
+            owners: Arc::new(NetworkOwners::built_in()),
             session: None,
             clock: ManualClock::default(),
         }
@@ -414,12 +417,15 @@ impl TestEngine {
     }
 
     #[must_use]
-    pub fn with_session(mut self, numbers: Numbers, owners: impl Owners + 'static) -> Self {
-        self.session = Some(SessionParts {
-            numbers,
-            owners: Box::new(owners),
-        });
+    pub fn owning(mut self, owners: impl Owners) -> Self {
+        self.owners = Arc::new(owners);
         self
+    }
+
+    #[must_use]
+    pub fn with_session(mut self, numbers: Numbers, owners: impl Owners) -> Self {
+        self.session = Some(numbers);
+        self.owning(owners)
     }
 
     #[must_use]
@@ -433,6 +439,7 @@ impl TestEngine {
             line: self.line,
             neighbours: self.neighbours,
             zones: self.zones,
+            owners: self.owners,
             clock: self.clock.clock(),
         }
     }
@@ -560,13 +567,11 @@ pub fn recorded_computer() -> Option<Vec<Datagram>> {
             .chunks(2)
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
             .collect::<Option<Vec<u8>>>()?;
-        datagrams.extend(Datagram::read(
-            &bytes,
-            LinkLayer::Ethernet,
-            network,
-            time,
-            &special,
-        ));
+        if let Some(FrameReading::Datagram(datagram)) =
+            FrameReading::of(&bytes, LinkLayer::Ethernet, network, time, &special)
+        {
+            datagrams.push(datagram);
+        }
     }
     Some(datagrams)
 }

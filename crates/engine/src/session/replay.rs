@@ -264,7 +264,7 @@ mod tests {
                     peer.address,
                     peer.kind,
                     peer.state,
-                    peer.rejoins,
+                    peer.times.rejoins,
                     peer.latest.sent.packets,
                     peer.latest.received.bytes,
                 )

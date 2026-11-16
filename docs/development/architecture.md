@@ -213,7 +213,7 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 3. On this PC's own traffic, `capturing` names the process that owns the datagram's local port from Windows' UDP table, and with `--process` drops every other process's datagram.
 4. `capturing` counts packets from addresses before your console sent to them, with their distinct addresses, packets left out once the table holds 20,000 peers, and the IPv6 and Teredo packets it can't name as peers, and records the rest in the peer table.
 5. It rings `Changes`, announces each peer's address once when the table first keeps it, and sends each datagram it kept on its feed.
-6. `sniffer watch` reads the engine's watch view each second, with each peer's country and network from the data built into the .exe, and renders and prints a frame only when the view's revision moved.
+6. `sniffer watch` reads the engine's watch view each second, with each peer's country and network from the lists the lists service holds, carried on its sighting, and renders and prints a frame only when the view's revision moved.
 
 ## Where the engine keeps state
 

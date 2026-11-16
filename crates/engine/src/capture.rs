@@ -15,7 +15,7 @@ use crate::block::AddressBlock;
 use crate::datagram::LEFT_OUT_PORTS;
 #[cfg(any(windows, test))]
 use crate::datagram::LinkLayer;
-use crate::datagram::{Datagram, Syn, Unread};
+use crate::datagram::{Datagram, FrameReading, Syn, Unread};
 #[cfg(any(windows, test))]
 use crate::libpcap;
 use crate::message::Message;
@@ -113,6 +113,17 @@ pub enum CaptureEvent {
     Statistics(Statistics),
     Idle,
     Ended(CaptureEnd),
+}
+
+impl From<FrameReading> for CaptureEvent {
+    fn from(reading: FrameReading) -> Self {
+        match reading {
+            FrameReading::Datagram(datagram) => Self::Datagram(datagram),
+            FrameReading::Unread(unread) => Self::Unread(unread),
+            FrameReading::Arp(claim) => Self::Arp(claim),
+            FrameReading::Syn(syn) => Self::Syn(syn),
+        }
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -257,15 +268,8 @@ fn run(
     loop {
         match frames.next_frame() {
             Next::Frame { time, bytes } => {
-                let reading = Datagram::read(bytes, link, network, time, special)
-                    .map(CaptureEvent::Datagram)
-                    .or_else(|| Unread::of(bytes, link, network).map(CaptureEvent::Unread))
-                    .or_else(|| Claim::of(bytes, link).map(CaptureEvent::Arp))
-                    .or_else(|| {
-                        Syn::read(bytes, link, network, time, special).map(CaptureEvent::Syn)
-                    });
-                if let Some(reading) = reading
-                    && !send(reading)
+                if let Some(reading) = FrameReading::of(bytes, link, network, time, special)
+                    && !send(CaptureEvent::from(reading))
                 {
                     return CaptureEnd::Stopped;
                 }

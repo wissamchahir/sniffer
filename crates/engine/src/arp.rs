@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 
-use etherparse::{ArpHardwareId, ArpOperation, EtherType, NetSlice, SlicedPacket};
+use etherparse::{ArpHardwareId, ArpOperation, ArpPacketSlice, EtherType};
 
-use crate::datagram::{Datagram, Direction, LinkLayer};
+use crate::datagram::{Datagram, Direction};
 use crate::peers::PEER_LIMIT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,15 +13,7 @@ pub struct Claim {
 }
 
 impl Claim {
-    #[must_use]
-    pub fn of(frame: &[u8], link: LinkLayer) -> Option<Self> {
-        if link != LinkLayer::Ethernet {
-            return None;
-        }
-        let packet = SlicedPacket::from_ethernet(frame).ok()?;
-        let Some(NetSlice::Arp(arp)) = &packet.net else {
-            return None;
-        };
+    pub(crate) fn of(arp: &ArpPacketSlice<'_>) -> Option<Self> {
         if arp.hw_addr_type() != ArpHardwareId::ETHERNET
             || arp.proto_addr_type() != EtherType::IPV4
             || ![ArpOperation::REQUEST, ArpOperation::REPLY].contains(&arp.operation())
@@ -120,13 +112,15 @@ impl Watch {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::time::SystemTime;
 
     use etherparse::{ArpHardwareId, ArpOperation, ArpPacket, EtherType, PacketBuilder};
     use proptest::prelude::*;
 
     use super::{Claim, PEER_LIMIT, Warning, Watch};
-    use crate::datagram::LinkLayer;
-    use crate::datagram::{Datagram, Direction};
+    use crate::block::AddressBlock;
+    use crate::datagram::{Datagram, Direction, FrameReading, LinkLayer};
+    use crate::special::Registry;
 
     pub(crate) const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
     pub(crate) const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 20);
@@ -158,6 +152,19 @@ pub(crate) mod tests {
         frame
     }
 
+    fn read_claim(frame: &[u8], link: LinkLayer) -> Option<Claim> {
+        match FrameReading::of(
+            frame,
+            link,
+            AddressBlock::new(Ipv4Addr::new(192, 168, 137, 0), 24).expect("a block"),
+            SystemTime::UNIX_EPOCH,
+            &Registry::built_in(),
+        )? {
+            FrameReading::Arp(claim) => Some(claim),
+            FrameReading::Datagram(_) | FrameReading::Unread(_) | FrameReading::Syn(_) => None,
+        }
+    }
+
     pub(crate) fn claim(address: Ipv4Addr, hardware: [u8; 6]) -> Claim {
         Claim { address, hardware }
     }
@@ -174,7 +181,7 @@ pub(crate) mod tests {
     fn reads_the_sender_of_an_arp_request_and_of_an_arp_reply() {
         for operation in [ArpOperation::REQUEST, ArpOperation::REPLY] {
             assert_eq!(
-                Claim::of(
+                read_claim(
                     &arp_frame(operation, ROUTER_HARDWARE, ROUTER),
                     LinkLayer::Ethernet
                 ),
@@ -186,16 +193,16 @@ pub(crate) mod tests {
     #[test]
     fn reads_no_claim_from_a_frame_that_is_not_a_plain_ipv4_arp_claim() {
         let frame = arp_frame(ArpOperation::REPLY, ROUTER_HARDWARE, ROUTER);
-        assert_eq!(Claim::of(&frame, LinkLayer::Ip), None);
+        assert_eq!(read_claim(&frame, LinkLayer::Ip), None);
         assert_eq!(
-            Claim::of(
+            read_claim(
                 &arp_frame(ArpOperation(3), ROUTER_HARDWARE, ROUTER),
                 LinkLayer::Ethernet
             ),
             None
         );
         assert_eq!(
-            Claim::of(
+            read_claim(
                 &arp_frame(
                     ArpOperation::REQUEST,
                     ROUTER_HARDWARE,
@@ -211,8 +218,8 @@ pub(crate) mod tests {
             .udp(1, 2)
             .write(&mut udp, &[0; 4])
             .expect("the frame is built");
-        assert_eq!(Claim::of(&udp, LinkLayer::Ethernet), None);
-        assert_eq!(Claim::of(&frame[..20], LinkLayer::Ethernet), None);
+        assert_eq!(read_claim(&udp, LinkLayer::Ethernet), None);
+        assert_eq!(read_claim(&frame[..20], LinkLayer::Ethernet), None);
     }
 
     #[test]
@@ -222,7 +229,7 @@ pub(crate) mod tests {
         for (offset, value) in [(1, 6), (3, 0xdd), (4, 8), (5, 16)] {
             let mut changed = frame.clone();
             changed[start + offset] = value;
-            assert_eq!(Claim::of(&changed, LinkLayer::Ethernet), None, "{offset}");
+            assert_eq!(read_claim(&changed, LinkLayer::Ethernet), None, "{offset}");
         }
     }
 
@@ -374,7 +381,7 @@ pub(crate) mod tests {
 
         #[test]
         fn reads_any_bytes_without_panicking(frame in proptest::collection::vec(any::<u8>(), 0..80)) {
-            let _ = Claim::of(&frame, LinkLayer::Ethernet);
+            let _ = read_claim(&frame, LinkLayer::Ethernet);
         }
     }
 }

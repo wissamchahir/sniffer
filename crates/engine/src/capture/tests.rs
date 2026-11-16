@@ -1052,3 +1052,98 @@ fn refuses_an_adapter_whose_packets_it_cannot_read() {
         CaptureEnd::Failed(CaptureFailure::UnreadableLink(113))
     );
 }
+
+fn tagged(frame: &[u8]) -> Vec<u8> {
+    let (addresses, rest) = frame.split_at(12);
+    [addresses, &[0x81, 0x00, 0x00, 0x05], rest].concat()
+}
+
+fn kind(event: &CaptureEvent) -> &'static str {
+    match event {
+        CaptureEvent::Datagram(_) => "datagram",
+        CaptureEvent::Unread(Unread::Ipv6) => "unread ipv6",
+        CaptureEvent::Unread(Unread::Teredo) => "unread teredo",
+        CaptureEvent::Arp(_) => "arp",
+        CaptureEvent::Syn(_) => "syn",
+        CaptureEvent::Statistics(_) => "statistics",
+        CaptureEvent::Idle => "idle",
+        CaptureEvent::Ended(_) => "ended",
+    }
+}
+
+#[test]
+fn reads_each_frame_as_the_one_event_it_carries() {
+    use crate::arp::tests::{ROUTER, ROUTER_HARDWARE, arp_frame};
+    use etherparse::ArpOperation;
+
+    const PEER_V6: [u8; 16] = [
+        0x2a, 0x00, 0x14, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x09,
+    ];
+    let game = udp([192, 168, 1, 17], [74, 125, 250, 129], (50_000, 3478), 20);
+    let mut tunnel_to_a_left_out_port = unread_teredo_packet();
+    if let Some(port) = tunnel_to_a_left_out_port.get_mut(36..38) {
+        port.copy_from_slice(&53_u16.to_be_bytes());
+    }
+    let frames = [
+        arp_frame(ArpOperation::REPLY, ROUTER_HARDWARE, ROUTER),
+        tagged(&arp_frame(ArpOperation::REPLY, ROUTER_HARDWARE, ROUTER)),
+        game.clone(),
+        tagged(&game),
+        udp([192, 168, 1, 17], [74, 125, 250, 129], (50_000, 53), 20),
+        unread_teredo_packet(),
+        tunnel_to_a_left_out_port,
+        ipv6_udp(PLAYER_V6, PEER_V6, (6672, 6672), 10),
+        ipv6_udp(
+            CONSOLE_V6,
+            [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            (6672, 6672),
+            10,
+        ),
+        ipv6_udp(PLAYER_V6, CONSOLE_V6, (6672, 6672), 10),
+        tcp_frame(
+            [162, 159, 207, 0],
+            [192, 168, 1, 17],
+            (50_000, 3074),
+            etherparse::PacketBuilderStep::syn,
+        ),
+        tcp_frame(
+            [192, 168, 1, 17],
+            [162, 159, 207, 0],
+            (3074, 50_000),
+            etherparse::PacketBuilderStep::syn,
+        ),
+    ];
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_535);
+    let kinds = frames
+        .into_iter()
+        .map(|bytes| {
+            let mut script = Script {
+                link_type: libpcap::Linktype::ETHERNET,
+                frames: vec![Next::Frame {
+                    time,
+                    bytes: bytes.leak(),
+                }],
+                statistics: Ok(None),
+            };
+            let (events, _) = replay(&mut script);
+            events.iter().map(kind).collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        [
+            vec!["arp"],
+            vec!["arp"],
+            vec!["datagram"],
+            vec![],
+            vec![],
+            vec!["unread teredo"],
+            vec!["unread teredo"],
+            vec!["unread ipv6"],
+            vec![],
+            vec!["datagram"],
+            vec!["syn"],
+            vec![],
+        ]
+    );
+}

@@ -76,11 +76,11 @@ pub(super) fn peer_json(peer: IpAddr, found: &Found<'_>) -> Json {
         ("address", Json::address(peer)),
         (
             "label",
-            Json::optional(found.notes.label.as_ref(), |label| Json::text(&label.text)),
+            Json::optional(found.notes.label.as_ref(), Json::text),
         ),
         (
             "note",
-            Json::optional(found.notes.note.as_ref(), |note| Json::text(&note.text)),
+            Json::optional(found.notes.note.as_ref(), Json::text),
         ),
         ("lists", Json::list(&found.notes.lists, Json::text)),
         (

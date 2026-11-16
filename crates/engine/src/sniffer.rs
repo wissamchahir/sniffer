@@ -1,10 +1,9 @@
 use std::net::IpAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::adapter::{CaptureAdapter, Choice};
 use crate::alerts::{AlertSettings, Tracker};
-use crate::analysis::NetworkOwners;
 use crate::arp;
 use crate::capturing::{
     Adapters, CaptureService, Capturing, Command, Handled, PauseAnswer, ResumeAnswer, Snapshot,
@@ -37,9 +36,9 @@ mod assemble;
 mod readiness;
 mod waiting;
 
+pub use assemble::Parts;
 #[cfg(test)]
 use assemble::Wiring;
-pub use assemble::{Parts, SessionParts};
 use waiting::wait_for_answer;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -63,7 +62,7 @@ pub struct Sniffer {
     line: Handle<LineService>,
     session: Option<Handle<SessionService>>,
     neighbours: Box<dyn Neighbours>,
-    owners: NetworkOwners,
+    owners: Arc<dyn Owners>,
     zones: Box<dyn ZoneClock>,
     alerts: Mutex<Tracker>,
 }
@@ -334,20 +333,10 @@ impl Sniffer {
         outcomes.push(self.lists.finish_within(longest));
         outcomes.push(self.line.finish_within(longest));
         outcomes.push(self.storage.finish_within(longest));
-        let saved = storage.read(|stored| stored.final_save_problem.clone());
-        let still_running = outcomes.iter().find_map(|outcome| match outcome {
-            Err(FinishError::StillRunning(thread)) => Some(thread.clone()),
-            _ => None,
-        });
-        let stopped = outcomes
-            .into_iter()
-            .filter_map(Result::err)
-            .filter_map(|error| match error {
-                FinishError::Stopped(stopped) => Some(stopped),
-                FinishError::StillRunning(_) => None,
-            })
-            .min_by_key(|stopped| stopped.order);
-        stop_error(saved, still_running, stopped)
+        stop_error(
+            storage.read(|stored| stored.final_save_problem.clone()),
+            outcomes,
+        )
     }
 }
 
@@ -411,10 +400,21 @@ impl crate::test_support::Rings for Sniffer {
 
 fn stop_error(
     saved: Option<Problem>,
-    still_running: Option<String>,
-    outcome: Option<Stopped>,
+    outcomes: Vec<Result<(), FinishError>>,
 ) -> Result<(), StopError> {
-    match (saved, still_running, outcome) {
+    let still_running = outcomes.iter().find_map(|outcome| match outcome {
+        Err(FinishError::StillRunning(thread)) => Some(thread.clone()),
+        _ => None,
+    });
+    let stopped = outcomes
+        .into_iter()
+        .filter_map(Result::err)
+        .filter_map(|error| match error {
+            FinishError::Stopped(stopped) => Some(stopped),
+            FinishError::StillRunning(_) => None,
+        })
+        .min_by_key(|stopped| stopped.order);
+    match (saved, still_running, stopped) {
         (Some(problem), _, _) => Err(StopError::Save(problem)),
         (None, Some(thread), _) => Err(StopError::StillRunning(thread)),
         (None, None, Some(stopped)) => Err(StopError::Service(stopped)),
@@ -506,16 +506,10 @@ impl StorageOnly {
 
     pub fn stop(self) -> Result<(), StopError> {
         let saved = self.storage.view();
-        let outcome = self.storage.finish().err();
-        let (still_running, stopped) = match outcome {
-            Some(FinishError::Stopped(stopped)) => (None, Some(stopped)),
-            Some(FinishError::StillRunning(thread)) => (Some(thread), None),
-            None => (None, None),
-        };
+        let outcome = self.storage.finish();
         stop_error(
             saved.read(|stored| stored.final_save_problem.clone()),
-            still_running,
-            stopped,
+            vec![outcome],
         )
     }
 }
