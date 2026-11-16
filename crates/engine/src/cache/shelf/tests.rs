@@ -1,4 +1,4 @@
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
@@ -704,7 +704,7 @@ fn holds_a_file_against_a_second_holder_until_it_is_dropped() {
     let first = shelf.hold(&held).expect("the first holder");
     assert_eq!(
         shelf.hold(&held).err().map(|error| error.kind()),
-        Some(std::io::ErrorKind::WouldBlock)
+        Some(ErrorKind::WouldBlock)
     );
     drop(first);
     let _second = shelf

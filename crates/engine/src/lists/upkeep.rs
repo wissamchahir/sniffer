@@ -136,7 +136,8 @@ impl Memory {
     }
 
     pub(crate) fn retry(&self) -> Option<Retry> {
-        self.trouble.as_ref().and_then(|trouble| trouble.retry)
+        let trouble = self.trouble.as_ref()?;
+        trouble.retry
     }
 
     pub(crate) fn error(&self) -> Option<&Failure> {

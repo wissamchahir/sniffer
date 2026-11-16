@@ -256,9 +256,8 @@ pub(crate) mod tests {
             (&["193.0.0.0/8"], &["https://rdap.db.ripe.net/"]),
         ]));
         let refusal = |address: IpAddr| {
-            bootstrap
-                .as_ref()
-                .and_then(|bootstrap| bootstrap.refusal(address))
+            let bootstrap = bootstrap.as_ref()?;
+            bootstrap.refusal(address)
         };
         assert_eq!(
             refusal(ipv4([8, 8, 8, 8])),
@@ -327,7 +326,7 @@ pub(crate) mod tests {
         #[test]
         fn reads_any_json_document_without_panicking(document in any::<String>()) {
             if let Some(file) = parse(document.as_bytes()) {
-                let _ = Bootstrap::read(&file);
+                drop(Bootstrap::read(&file));
             }
         }
 

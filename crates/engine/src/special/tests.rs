@@ -352,7 +352,7 @@ fn counts_an_ipv6_address_as_public_only_inside_the_global_unicast_block() {
          e000::/4,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
          f000::/5,Reserved by IETF,[RFC 3513]; [RFC 4291],\n\
          f800::/6,Reserved by IETF,[RFC 3513]; [RFC 4291],\n";
-    let mut checked = 0;
+    let mut checked = 0_i32;
     for row in rows(address_space).skip(1) {
         let [prefix, allocation, ..] = row.fields.as_slice() else {
             panic!("a short row");
@@ -371,9 +371,9 @@ fn counts_an_ipv6_address_as_public_only_inside_the_global_unicast_block() {
         if !is_global {
             assert!(!is_public(IpAddr::V6(last)), "{last} in {block}");
         }
-        checked += 1;
+        checked += 1_i32;
     }
-    assert_eq!(checked, 15);
+    assert_eq!(checked, 15_i32);
     assert!(is_public(ipv6("2000::1")));
 }
 

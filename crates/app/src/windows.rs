@@ -81,7 +81,7 @@ pub(crate) fn main() -> ExitCode {
 }
 
 fn install() {
-    let _ = unsafe { SetConsoleCtrlHandler(Some(handler), true) };
+    let _ignored = unsafe { SetConsoleCtrlHandler(Some(handler), true) };
 }
 
 unsafe extern "system" fn handler(event: u32) -> BOOL {
@@ -132,9 +132,9 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         let (started_sender, started) = mpsc::channel();
         let handler_thread = thread::spawn(move || {
-            let _ = started_sender.send(());
+            started_sender.send(()).unwrap_or_default();
             let answer = unsafe { handler(CTRL_CLOSE_EVENT.cast_unsigned()) };
-            let _ = sender.send(answer.as_bool());
+            sender.send(answer.as_bool()).unwrap_or_default();
         });
         started
             .recv_timeout(PATIENCE)

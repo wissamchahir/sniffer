@@ -106,7 +106,7 @@ impl Service for Plain {
     const THREAD: &str = "plain";
 
     fn command(&mut self, word: String, _now: Moment) {
-        let _ = self
+        let _ignored = self
             .mailbox
             .sink(|spoken: String| format!("{spoken} again"))
             .has_delivered(word);
@@ -131,7 +131,7 @@ impl Service for Once {
     const THREAD: &str = "once";
 
     fn command(&mut self, word: String, _now: Moment) {
-        let _ = self
+        let _ignored = self
             .mailbox
             .sink(|spoken: String| format!("{spoken} again"))
             .has_delivered(word);
@@ -161,16 +161,16 @@ impl Service for Slow {
     const THREAD: &str = "slow";
 
     fn command(&mut self, (): (), _now: Moment) {
-        let _ = self.handled.send(0);
+        self.handled.send(0).unwrap_or_default();
     }
 
     fn event(&mut self, number: u32, _now: Moment) {
         thread::sleep(Duration::from_millis(2));
-        let _ = self.handled.send(number);
+        self.handled.send(number).unwrap_or_default();
     }
 
     fn end(&mut self, _now: Moment) {
-        let _ = self.handled.send(u32::MAX);
+        self.handled.send(u32::MAX).unwrap_or_default();
     }
 }
 
@@ -270,7 +270,7 @@ fn alarmed(events: u32, units: u32) -> (Changes, Handle<Alarmed>) {
         move |log, mailbox: Mailbox<Alarmed>| {
             let sink = mailbox.sink(|word: String| word);
             for _ in 0..events {
-                let _ = sink.has_delivered("event".to_owned());
+                let _ignored = sink.has_delivered("event".to_owned());
             }
             Alarmed {
                 log,
@@ -332,7 +332,7 @@ fn asks_for_the_time_once_for_each_batch_of_letters() {
         &changes,
         move |log, mailbox: Mailbox<Counting>| {
             let sink = mailbox.sink(|word: String| word);
-            for _ in 0..3 {
+            for _ in 0_i32..3_i32 {
                 assert!(sink.has_delivered("event".to_owned()));
             }
             Counting {
@@ -387,7 +387,7 @@ fn a_command_goes_before_a_backlog_of_events() {
     let (handled, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Slow>| {
-        let _ = sinks.send(mailbox.sink(|number: u32| number));
+        drop(sinks.send(mailbox.sink(|number: u32| number)));
         Slow { handled }
     })
     .expect("it starts");
@@ -396,7 +396,7 @@ fn a_command_goes_before_a_backlog_of_events() {
         assert!(sink.has_delivered(number));
     }
     assert!(handle.has_sent(()));
-    let position = (0..50)
+    let position = (0_i32..50_i32)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .position(|number| number == 0);
     assert!(
@@ -436,8 +436,8 @@ impl Service for Flood {
     }
 
     fn due(&self, _now: Moment) -> Option<Instant> {
-        self.first_event
-            .and_then(|first| first.checked_add(Duration::from_millis(20)))
+        let first = self.first_event?;
+        first.checked_add(Duration::from_millis(20))
     }
 
     fn wake(&mut self, _now: Moment) {
@@ -450,7 +450,7 @@ fn a_flood_wakes_each_interval_before_its_last_event() {
     let changes = Changes::default();
     let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Flood>| {
         let sink = mailbox.sink(|_event: ()| ());
-        for _ in 0..2_000 {
+        for _ in 0_i32..2_000_i32 {
             assert!(sink.has_delivered(()));
         }
         Flood {
@@ -512,7 +512,7 @@ fn a_time_that_comes_during_a_flood_wakes_before_its_last_event() {
     let changes = Changes::default();
     let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Timed>| {
         let sink = mailbox.sink(|_event: ()| ());
-        for _ in 0..1_000 {
+        for _ in 0_i32..1_000_i32 {
             assert!(sink.has_delivered(()));
         }
         Timed { log, alarm: None }
@@ -540,9 +540,9 @@ struct Gated {
 
 impl Gated {
     fn pass(&self, number: u32) {
-        let _ = self.started.send(number);
-        let _ = self.gate.recv_timeout(PATIENCE);
-        let _ = self.heard.send(number);
+        self.started.send(number).unwrap_or_default();
+        self.gate.recv_timeout(PATIENCE).unwrap_or_default();
+        self.heard.send(number).unwrap_or_default();
     }
 }
 
@@ -570,7 +570,7 @@ fn takes_every_waiting_command_before_the_next_event() {
     let (heard, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        let _ = sinks.send(mailbox.sink(|number: u32| number));
+        drop(sinks.send(mailbox.sink(|number: u32| number)));
         Gated {
             started,
             gate,
@@ -585,10 +585,10 @@ fn takes_every_waiting_command_before_the_next_event() {
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     assert!(handle.has_sent(100));
     assert!(handle.has_sent(101));
-    for _ in 1..=5 {
+    for _ in 1_i32..=5_i32 {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let order: Vec<u32> = (0..5)
+    let order: Vec<u32> = (0_i32..5_i32)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .collect();
     assert_eq!(order, [1, 100, 101, 2, 3]);
@@ -613,7 +613,7 @@ fn a_flush_answers_after_every_letter_before_it() {
     let flushing = Arc::clone(&handle);
     let (flushed, flush) = mpsc::channel();
     thread::spawn(move || {
-        let _ = flushed.send(flushing.has_flushed());
+        flushed.send(flushing.has_flushed()).unwrap_or_default();
     });
     assert_eq!(flush.try_recv(), Err(TryRecvError::Empty));
     assert_eq!(opener.send(()), Ok(()));
@@ -630,7 +630,7 @@ fn heard_after_a_stop(
     let (heard, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        let _ = sinks.send(mailbox.sink(|number: u32| number));
+        drop(sinks.send(mailbox.sink(|number: u32| number)));
         Gated {
             started,
             gate,
@@ -741,15 +741,15 @@ impl Service for Keeping {
     const THREAD: &str = "keeping";
 
     fn command(&mut self, number: u32, _now: Moment) {
-        let _ = self.heard.send(number);
+        self.heard.send(number).unwrap_or_default();
     }
 
     fn event(&mut self, number: u32, _now: Moment) {
-        let _ = self.heard.send(number);
+        self.heard.send(number).unwrap_or_default();
     }
 
     fn end(&mut self, _now: Moment) {
-        let _ = self.heard.send(u32::MAX);
+        self.heard.send(u32::MAX).unwrap_or_default();
     }
 }
 
@@ -773,7 +773,7 @@ impl Service for Dying {
     }
 
     fn end(&mut self, _now: Moment) {
-        let _ = self.heard.send(u32::MAX);
+        self.heard.send(u32::MAX).unwrap_or_default();
     }
 }
 
@@ -821,7 +821,7 @@ fn finish_handles_every_waiting_command_and_letter_before_it_ends() {
     let (heard, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Keeping>| {
-        let _ = sinks.send(mailbox.sink(|number: u32| number));
+        drop(sinks.send(mailbox.sink(|number: u32| number)));
         Keeping { heard }
     })
     .expect("it starts");
@@ -867,7 +867,7 @@ fn finish_says_when_end_panics() {
     let changes = Changes::default();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<DyingEnd>| {
-        let _ = sinks.send(mailbox.sink(|()| ()));
+        drop(sinks.send(mailbox.sink(|()| ())));
         DyingEnd
     })
     .expect("it starts");
@@ -889,7 +889,7 @@ fn finish_says_when_a_service_panics_in_its_drop() {
     let changes = Changes::default();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<DyingDrop>| {
-        let _ = sinks.send(mailbox.sink(|()| ()));
+        drop(sinks.send(mailbox.sink(|()| ())));
         DyingDrop
     })
     .expect("it starts");
@@ -919,7 +919,7 @@ fn stops_at_once_however_many_letters_wait() {
     let (handled, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Slow>| {
-        let _ = sinks.send(mailbox.sink(|number: u32| number));
+        drop(sinks.send(mailbox.sink(|number: u32| number)));
         Slow { handled }
     })
     .expect("it starts");
@@ -970,8 +970,8 @@ fn a_slow_reader_never_holds_up_the_service() {
     let (release, released) = mpsc::channel::<()>();
     let reader = thread::spawn(move || {
         view.read(|tally| {
-            let _ = entered.send(());
-            let _ = released.recv_timeout(PATIENCE);
+            entered.send(()).unwrap_or_default();
+            released.recv_timeout(PATIENCE).unwrap_or_default();
             tally.added
         })
     });
@@ -1004,7 +1004,7 @@ impl Service for Spawner {
     const THREAD: &str = "spawner";
 
     fn command(&mut self, work: Work, _now: Moment) {
-        let stack = matches!(work, Work::Unstartable).then_some(1 << 50);
+        let stack = matches!(work, Work::Unstartable).then_some(1 << 50_i32);
         let spawned = self.mailbox.spawn(
             "spawner-worker",
             stack,
@@ -1217,7 +1217,7 @@ fn counts_the_letters_waiting_before_a_service_hears_them() {
     let (heard, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        let _ = sinks.send(mailbox.sink(|number: u32| number));
+        drop(sinks.send(mailbox.sink(|number: u32| number)));
         Gated {
             started,
             gate,
@@ -1231,10 +1231,10 @@ fn counts_the_letters_waiting_before_a_service_hears_them() {
     }
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     assert_eq!(handle.backlog(), 2);
-    for _ in 1..=4 {
+    for _ in 1_i32..=4_i32 {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let heard_numbers: Vec<u32> = (0..3)
+    let heard_numbers: Vec<u32> = (0_i32..3_i32)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .collect();
     assert_eq!(heard_numbers, [1, 2, 3]);
@@ -1322,7 +1322,7 @@ fn a_full_mailbox_leaves_the_newest_letter_behind_and_counts_it() {
     let (heard, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        let _ = sinks.send(mailbox.sink(|number: u32| number));
+        drop(sinks.send(mailbox.sink(|number: u32| number)));
         Gated {
             started,
             gate,
@@ -1360,10 +1360,10 @@ fn a_letter_left_behind_counts_as_much_as_it_weighs() {
     let (heard, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        let _ = sinks.send((
+        drop(sinks.send((
             mailbox.sink(|number: u32| number),
             mailbox.sink_weighing(|number: u32| number, |_| true, |number| u64::from(*number)),
-        ));
+        )));
         Gated {
             started,
             gate,
@@ -1398,11 +1398,11 @@ fn a_letter_that_weighs_past_the_ceiling_is_left_behind_in_an_empty_queue() {
     let (heard, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        let _ = sinks.send(mailbox.sink_weighing(
+        drop(sinks.send(mailbox.sink_weighing(
             |number: u32| number,
             |_| false,
             |number| u64::from(*number),
-        ));
+        )));
         Gated {
             started,
             gate,
@@ -1431,8 +1431,11 @@ fn a_letter_that_weighs_the_whole_ceiling_is_delivered_to_an_empty_queue() {
     let changes = Changes::default();
     let (sinks, sink) = mpsc::channel();
     let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Plain>| {
-        let _ =
-            sinks.send(mailbox.sink_weighing(|word: String| word, |_| false, |_| DATAGRAM_CEILING));
+        drop(sinks.send(mailbox.sink_weighing(
+            |word: String| word,
+            |_| false,
+            |_| DATAGRAM_CEILING,
+        )));
         Plain { log, mailbox }
     })
     .expect("it starts");
@@ -1450,15 +1453,18 @@ fn finish_hears_a_letter_a_sink_was_still_delivering() {
     let (opener, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(gate);
     let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Plain>| {
-        let _ = sinks.send(mailbox.sink_weighing(
+        drop(sinks.send(mailbox.sink_weighing(
             |word: String| word,
             move |_| {
-                let _ = entered.send(());
-                let _ = gate.lock().recovered().recv_timeout(PATIENCE);
+                entered.send(()).unwrap_or_default();
+                gate.lock()
+                    .recovered()
+                    .recv_timeout(PATIENCE)
+                    .unwrap_or_default();
                 true
             },
             |_| 1,
-        ));
+        )));
         Plain { log, mailbox }
     })
     .expect("it starts");
@@ -1487,10 +1493,10 @@ fn a_full_queue_keeps_room_for_a_run_letter() {
     let (heard, numbers) = mpsc::channel();
     let (sinks, sink) = mpsc::channel();
     let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        let _ = sinks.send((
+        drop(sinks.send((
             mailbox.sink_reserving_room(|number: u32| number, |_| false),
             mailbox.sink(|number: u32| number),
-        ));
+        )));
         Gated {
             started,
             gate,
@@ -1623,8 +1629,8 @@ impl Service for Held {
     const THREAD: &str = "held";
 
     fn command(&mut self, (): (), _now: Moment) {
-        let _ = self.started.send(());
-        let _ = self.gate.recv();
+        self.started.send(()).unwrap_or_default();
+        self.gate.recv().unwrap_or_default();
     }
 
     fn event(&mut self, (): (), _now: Moment) {}

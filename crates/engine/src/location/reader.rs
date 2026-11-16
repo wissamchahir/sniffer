@@ -260,15 +260,15 @@ pub(crate) struct Cities {
 
 impl Cities {
     pub(crate) fn open(download: Vec<u8>) -> Result<Self, GeoIpError> {
-        Reader::from_source(download)
-            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
-            .and_then(|reader| Self::checked(CityReader::Loaded(reader)))
+        let reader = Reader::from_source(download)
+            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
+        Self::checked(CityReader::Loaded(reader))
     }
 
     pub(crate) fn mapped(path: &Path) -> Result<Self, GeoIpError> {
-        unsafe { Reader::open_mmap(path) }
-            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
-            .and_then(|reader| Self::checked(CityReader::Mapped(reader)))
+        let reader = unsafe { Reader::open_mmap(path) }
+            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
+        Self::checked(CityReader::Mapped(reader))
     }
 
     fn checked(reader: CityReader) -> Result<Self, GeoIpError> {
@@ -564,8 +564,8 @@ mod tests {
             let records = (way == "walked").then(|| database.records());
             println!(
                 "way={way} read_ms={:.4} open_ms={:.4} working_set_after_open={} records={}",
-                read.as_secs_f64() * 1_000.0,
-                opening.elapsed().as_secs_f64() * 1_000.0,
+                read.as_secs_f64() * 1_000.0_f64,
+                opening.elapsed().as_secs_f64() * 1_000.0_f64,
                 working_set(),
                 records.map_or_else(|| "not walked".to_owned(), |count| count.to_string())
             );
@@ -590,10 +590,10 @@ mod tests {
         let looked = looking.elapsed();
         println!(
             "way={way} read_ms={:.4} open_ms={:.4} working_set_after_open={after_open} working_set_after_lookups={} found={found} lookups_per_second={:.0} records={}",
-            read.as_secs_f64() * 1_000.0,
-            open.as_secs_f64() * 1_000.0,
+            read.as_secs_f64() * 1_000.0_f64,
+            open.as_secs_f64() * 1_000.0_f64,
             working_set(),
-            100_000.0 / looked.as_secs_f64(),
+            100_000.0_f64 / looked.as_secs_f64(),
             records.map_or_else(|| "not walked".to_owned(), |count| count.to_string())
         );
     }

@@ -339,8 +339,8 @@ mod tests {
 
         #[test]
         fn reads_any_rule_text_without_panicking(kind in prop::sample::select(RuleKind::VARIANTS.to_vec()), text in any::<String>()) {
-            let _ = Target::parse(kind, &text);
-            let _ = Target::from_entry(&text);
+            drop(Target::parse(kind, &text));
+            drop(Target::from_entry(&text));
         }
     }
 }

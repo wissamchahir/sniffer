@@ -1658,8 +1658,8 @@ fn a_reply_never_sent_answers_that_the_service_stopped() {
     assert_eq!(answer.recv(), Ok(Err(Problem::Stopped)));
     let (sender, heard) = mpsc::channel();
     let sunk_reply = StorageReply::to(Sink::new(move |value| sender.send(value).is_ok()));
-    sunk_reply.send(Ok(7));
-    assert_eq!(heard.try_iter().collect::<Vec<_>>(), [Ok(7)]);
+    sunk_reply.send(Ok(7_i32));
+    assert_eq!(heard.try_iter().collect::<Vec<_>>(), [Ok(7_i32)]);
 }
 
 #[test]

@@ -151,7 +151,7 @@ fn reads_the_local_time_of_two_peers_in_two_zones_and_none_for_a_city_without_a_
     assert_eq!(denver.time, zones.read(mountain, now));
     assert_eq!(
         [dallas.time, denver.time].map(|time| time.map(|time| time.utc_offset_minutes)),
-        [Some(-360), Some(-420)]
+        [Some(-360_i32), Some(-420_i32)]
     );
     assert_eq!(sniffer.local_time(HELSINKI), None);
     assert_eq!(
@@ -273,10 +273,10 @@ fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service
 #[test]
 fn a_wait_for_an_answer_says_ready_stopped_late_or_interrupted() {
     let (sender, answers) = mpsc::channel();
-    sender.send(7).expect("an answer");
+    sender.send(7_i32).expect("an answer");
     assert_eq!(
         wait_for_answer(&answers, &Clock::system(), None, &|| false),
-        Waited::Ready(7)
+        Waited::Ready(7_i32)
     );
 
     let (closed_sender, closed_answers) = mpsc::channel::<u32>();
@@ -316,12 +316,12 @@ fn a_wait_for_an_answer_keeps_waiting_until_its_deadline() {
             clock.advance(patience.checked_sub(Duration::from_nanos(1)).unwrap());
             false
         }
-        1 => sender.send(7).is_err(),
+        1 => sender.send(7_i32).is_err(),
         _ => true,
     };
     assert_eq!(
         wait_for_answer(&answers, &clock.clock(), deadline, &step),
-        Waited::Ready(7)
+        Waited::Ready(7_i32)
     );
     assert_eq!(looks.load(Ordering::SeqCst), 2);
 }
@@ -957,8 +957,8 @@ struct HeldPinger {
 
 impl Pinger for HeldPinger {
     fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        let _ = self.started.send(());
-        let _ = self.gate.lock().recovered().recv();
+        self.started.send(()).unwrap_or_default();
+        self.gate.lock().recovered().recv().unwrap_or_default();
         Reply::TimedOut
     }
 }

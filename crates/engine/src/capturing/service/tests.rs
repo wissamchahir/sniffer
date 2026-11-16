@@ -410,7 +410,7 @@ fn announces_each_new_peer_once_however_many_packets_it_sends() {
     );
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
-    for _ in 0..3 {
+    for _ in 0_i32..3_i32 {
         assert!(bench.has_captured(0, datagram(Direction::Sent)));
     }
     let other = Ipv4Addr::new(203, 0, 113, 9);
@@ -550,7 +550,7 @@ fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
     );
     assert!(bench.handle.has_sent(Command::Stop));
     assert!(bench.has_settled(|capturing| capturing.state() == &CaptureState::Stopped));
-    let delivered: Vec<Feed> = (0..4)
+    let delivered: Vec<Feed> = (0_i32..4_i32)
         .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
         .collect();
     assert!(
@@ -672,7 +672,7 @@ fn the_same_hotspot_loss_announces_the_same_in_either_order() {
             bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
         );
         feeds.push(
-            (0..2)
+            (0_i32..2_i32)
                 .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
                 .collect::<Vec<_>>(),
         );
@@ -743,7 +743,7 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
             matches!(capturing.state(), CaptureState::Capturing { .. })
         }));
         feeds.push(
-            (0..3)
+            (0_i32..3_i32)
                 .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
                 .collect::<Vec<_>>(),
         );
@@ -895,8 +895,11 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
                 if matches!(feed, Feed::Datagram(_))
                     && is_holding.swap(false, std::sync::atomic::Ordering::AcqRel)
                 {
-                    let _ = entered.send(());
-                    let _ = gate.lock().recovered().recv_timeout(PATIENCE);
+                    entered.send(()).unwrap_or_default();
+                    gate.lock()
+                        .recovered()
+                        .recv_timeout(PATIENCE)
+                        .unwrap_or_default();
                 }
                 true
             })))
@@ -913,7 +916,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
         assert!(bench.has_captured(0, datagram(Direction::Received)));
     }
     assert_eq!(release.send(()), Ok(()));
-    let delivered_letters: Vec<Vec<Feed>> = (0..2)
+    let delivered_letters: Vec<Vec<Feed>> = (0_i32..2_i32)
         .map_while(|_| heard.recv_timeout(PATIENCE).ok())
         .collect();
     assert_eq!(
@@ -969,9 +972,9 @@ impl Service for Held {
     fn event(&mut self, feed: Feed, _now: Moment) {
         if self.is_blocked {
             self.is_blocked = false;
-            let _ = self.gate.recv_timeout(PATIENCE);
+            self.gate.recv_timeout(PATIENCE).unwrap_or_default();
         }
-        let _ = self.heard.send(feed);
+        drop(self.heard.send(feed));
     }
 }
 
@@ -996,7 +999,7 @@ fn a_full_feed_queue_still_hears_a_pause() {
     let held_changes = Changes::default();
     let held = start((), &held_changes, move |_, mailbox: Mailbox<Held>| {
         let sink = mailbox.sink_reserving_room(|feed| feed, Feed::is_run_letter);
-        let _ = sink_sender.send(sink);
+        drop(sink_sender.send(sink));
         Held {
             heard: feeds,
             gate,
@@ -1121,7 +1124,7 @@ mod snapshot_benchmark {
         let changes = Changes::default();
         let (sender, receiver) = mpsc::channel();
         let handle = start(initial, &changes, move |publisher, _mailbox| {
-            let _ = sender.send(publisher);
+            drop(sender.send(publisher));
             Quiet(PhantomData)
         })
         .expect("the quiet service starts");
@@ -1166,7 +1169,7 @@ mod snapshot_benchmark {
         let alone_started = Instant::now();
         for _ in 0..UPDATES {
             publisher.update(|state| {
-                let _ = state.captured(RunNumber(1), &from(player, Direction::Sent));
+                let _ignored = state.captured(RunNumber(1), &from(player, Direction::Sent));
             });
         }
         let alone = alone_started.elapsed();
@@ -1182,7 +1185,7 @@ mod snapshot_benchmark {
                 copied += view.read(|state| {
                     if !announced {
                         announced = true;
-                        let _ = begins.send(());
+                        begins.send(()).unwrap_or_default();
                     }
                     state.peers().iter().count()
                 });
@@ -1196,7 +1199,7 @@ mod snapshot_benchmark {
         let shared_started = Instant::now();
         for _ in 0..UPDATES {
             publisher.update(|state| {
-                let _ = state.captured(RunNumber(1), &from(player, Direction::Sent));
+                let _ignored = state.captured(RunNumber(1), &from(player, Direction::Sent));
             });
         }
         let shared = shared_started.elapsed();
@@ -1204,7 +1207,7 @@ mod snapshot_benchmark {
         let (reads, copied) = reader.join().expect("the reader ends");
 
         let updates = u32::try_from(UPDATES).expect("the count fits");
-        let milliseconds = |duration: Duration| duration.as_secs_f64() * 1_000.0;
+        let milliseconds = |duration: Duration| duration.as_secs_f64() * 1_000.0_f64;
         println!(
             "snapshot benchmark: {PEER_LIMIT} peers, one copy {:.4} ms, one snapshot read {:.4} ms, {UPDATES} updates alone {:.4} ms ({:.4} ms each), {UPDATES} updates with a reader taking {reads} snapshots {:.4} ms ({:.4} ms each), {copied} peers copied",
             milliseconds(copy_time),

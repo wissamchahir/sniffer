@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn refuses_an_option_it_does_not_take() {
-        let outcome = devices(&["--for", "10"], crate::test_support::no_engine);
+        let outcome = devices(&["--for", "10"], test_support::no_engine);
         assert_eq!(outcome.code, 2);
         assert_eq!(
             outcome.errors,

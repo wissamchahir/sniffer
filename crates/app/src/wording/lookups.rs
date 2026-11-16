@@ -132,7 +132,7 @@ fn weekday(weekday: Weekday) -> &'static str {
 }
 
 fn utc_offset(minutes: i32) -> String {
-    let sign = if minutes < 0 { '-' } else { '+' };
+    let sign = if minutes < 0_i32 { '-' } else { '+' };
     let total = minutes.unsigned_abs();
     let (hours, rest) = (total / MINUTES_PER_HOUR, total % MINUTES_PER_HOUR);
     match (total, rest) {

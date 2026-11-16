@@ -52,7 +52,7 @@ impl WinHttpHandle {
 
 impl Drop for WinHttpHandle {
     fn drop(&mut self) {
-        let _ = unsafe { WinHttpCloseHandle(self.0) };
+        let _ignored = unsafe { WinHttpCloseHandle(self.0) };
     }
 }
 

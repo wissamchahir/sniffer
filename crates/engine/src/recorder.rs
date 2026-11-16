@@ -141,7 +141,7 @@ impl Drop for Output {
             if let OutputState::Writing(writer) = &mut self.state {
                 *writer = BufWriter::new(Box::new(io::sink()));
             }
-            let _ = fs::remove_file(&self.path);
+            drop(fs::remove_file(&self.path));
         }
     }
 }
@@ -235,7 +235,7 @@ fn attach_on(
     if has_joined {
         return Ok(handle);
     }
-    let _ = handle.stop();
+    drop(handle.stop());
     Err(StartError {
         thread: Recorder::THREAD.to_owned(),
         failure: StartFailure::FeedRefused,
@@ -272,7 +272,9 @@ impl Recording {
                     settled.send(()).is_ok()
                 })));
         if is_settling {
-            let _ = is_settled.recv_timeout(STATISTICS_INTERVAL);
+            is_settled
+                .recv_timeout(STATISTICS_INTERVAL)
+                .unwrap_or_default();
         }
         let view = self.recorder.view();
         let finished = self.recorder.finish();

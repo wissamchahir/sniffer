@@ -297,8 +297,8 @@ fn reads_the_captured_length_and_never_the_wire_length() {
     assert_eq!(packet.header.caplen, 4);
     assert_eq!(packet.header.len, 1_000);
     assert_eq!(packet.data, [1, 2, 3, 4]);
-    assert_eq!(packet.header.ts.tv_sec, 1_793_999_534);
-    assert_eq!(packet.header.ts.tv_usec, 137_643);
+    assert_eq!(packet.header.ts.tv_sec, FOUR_BYTES.ts.tv_sec);
+    assert_eq!(packet.header.ts.tv_usec, FOUR_BYTES.ts.tv_usec);
 }
 
 #[test]

@@ -40,7 +40,7 @@ fn carries_on_when_a_download_thread_stops() {
             && status("user-country").is_some_and(|country| country.records == Some(1))
     }));
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -62,13 +62,13 @@ fn says_when_sniffers_own_http_stack_will_not_open() {
         ))))
     );
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
 fn says_when_a_download_thread_will_not_start() {
     let computer = Computer::new();
-    let refresher = Refresher::start(&computer, unsubscribed(), Some(1 << 50));
+    let refresher = Refresher::start(&computer, unsubscribed(), Some(1 << 50_i32));
     assert!(settle(&refresher.changes, &refresher.handle, |lists| {
         lists.is_idle()
             && lists
@@ -82,7 +82,7 @@ fn says_when_a_download_thread_will_not_start() {
         .expect("the failed download says why");
     assert!(matches!(error, Failure::Unstarted(_)), "{error:?}");
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn says_when_the_pc_cannot_hash_a_download() {
         );
     }
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn says_when_the_lists_ledger_cannot_be_saved() {
         "{problem:?}"
     );
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn waits_for_the_retry_after_a_list_server_sends() {
         "{not_before:?}"
     );
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn asks_whether_a_list_due_again_changed_and_keeps_it_when_it_did_not() {
             ))
     }));
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn retires_the_old_list_once_the_ledger_names_the_new_one() {
         .expect("the ledger names the list");
     assert_eq!(line.split('\t').nth(7), Some(stamp), "{line}");
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn keeps_the_old_list_until_the_ledger_names_the_new_one() {
     assert!(later_names.contains(&old.to_owned()), "{later_names:?}");
     assert!(!later_names.contains(&new), "{later_names:?}");
     assert_eq!(again.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn tries_a_list_from_another_address_without_keeping_it() {
         ))))
     );
     assert_eq!(unreachable.handle.stop(), Ok(()));
-    let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50));
+    let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50_i32));
     assert!(settle(
         &stackless.changes,
         &stackless.handle,
@@ -381,7 +381,7 @@ fn tries_a_list_from_another_address_without_keeping_it() {
             .is_err_and(|reason| matches!(reason, Failure::Unstarted(_)))
     );
     assert_eq!(stackless.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -429,7 +429,7 @@ fn answers_each_trial_with_its_own_result() {
         }))
     );
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -476,7 +476,7 @@ fn keeps_the_wait_a_server_asked_for_across_a_launch() {
         "asked again within the hour the server told Sniffer to wait: {newest:?}"
     );
     assert_eq!(again.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -510,7 +510,7 @@ fn asks_again_when_the_network_returns_after_a_zero_retry_after() {
         computer.asked()[asked..].to_vec()
     );
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 const PROBES: [&str; 6] = [
@@ -650,7 +650,7 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
         };
         assert_eq!(records(&after.0), records(&before.0), "{name}");
     }
-    let _ = fs::remove_dir_all(good.root.path());
+    drop(fs::remove_dir_all(good.root.path()));
 }
 
 fn has_asked(refresher: &Refresher, computer: &Computer, fragment: &str) -> bool {
@@ -680,7 +680,7 @@ fn joins_a_download_before_it_finishes() {
     let refresher = Refresher::start(&computer, unsubscribed(), None);
     assert!(has_asked(&refresher, &computer, "cloudflare"));
     finishes_and_joins(refresher, &computer);
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -701,5 +701,5 @@ fn joins_a_trial_before_it_finishes() {
     }));
     assert!(has_asked(&refresher, &computer, "example.com/slow"));
     finishes_and_joins(refresher, &computer);
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }

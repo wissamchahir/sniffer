@@ -294,14 +294,14 @@ fn moves_when_a_peers_tunnel_flag_or_owner_changes_alone() {
 fn asks_again_for_a_peers_earlier_sessions_after_the_notebook_failed_to_answer() {
     let mut watcher = Watcher::default();
     let address = IpAddr::V4(GOOGLE);
-    let asked = std::cell::Cell::new(0);
+    let asked = std::cell::Cell::new(0_i32);
     let seen = |subject: &mut Watcher, answer: Result<u64, Problem>| {
         let mut sightings = Sightings {
             rows: vec![peer(address, 1)],
             ..Sightings::default()
         };
         subject.remember_seen(&mut sightings, |_| {
-            asked.set(asked.get() + 1);
+            asked.set(asked.get() + 1_i32);
             answer.clone()
         });
         sightings
@@ -321,7 +321,7 @@ fn asks_again_for_a_peers_earlier_sessions_after_the_notebook_failed_to_answer()
         [Some(3)],
         "a count once read is kept"
     );
-    assert_eq!(asked.get(), 2);
+    assert_eq!(asked.get(), 2_i32);
 }
 
 #[test]

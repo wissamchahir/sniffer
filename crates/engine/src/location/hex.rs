@@ -35,7 +35,7 @@ pub(crate) fn decode(text: &str) -> Result<Vec<u8>, HexProblem> {
     let mut bytes = Vec::with_capacity(digits.len() / 2);
     for pair in digits.as_chunks::<2>().0 {
         let [first, second] = *pair;
-        bytes.push(nibble(first) << 4 | nibble(second));
+        bytes.push(nibble(first) << 4_i32 | nibble(second));
     }
     Ok(bytes)
 }

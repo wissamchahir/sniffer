@@ -107,7 +107,7 @@ impl Error for BenchmarkFailure {
 
 #[cfg(test)]
 mod tests {
-    use std::error::Error;
+    use std::error::Error as _;
     use std::ffi::OsString;
     use std::io::ErrorKind;
 

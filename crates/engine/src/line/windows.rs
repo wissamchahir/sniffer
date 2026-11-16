@@ -179,7 +179,7 @@ fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         )
     };
     let error = last_error();
-    let _ = unsafe { IcmpCloseHandle(handle) };
+    let _ignored = unsafe { IcmpCloseHandle(handle) };
     reply_from(&Heard {
         replies,
         error,
@@ -222,7 +222,7 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         )
     };
     let error = last_error();
-    let _ = unsafe { IcmpCloseHandle(handle) };
+    let _ignored = unsafe { IcmpCloseHandle(handle) };
     let words = reply.reply.Address.sin6_addr;
     reply_from(&Heard {
         replies,
@@ -265,7 +265,8 @@ mod tests {
 
     #[test]
     fn pings_cloudflares_public_resolver_over_the_internet() {
-        let answered = (0..3).find_map(|_| WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT));
+        let answered =
+            (0_i32..3_i32).find_map(|_| WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT));
         answered.expect("1.1.1.1 answers an echo within a second, three times");
     }
 
@@ -321,7 +322,7 @@ mod tests {
 
     #[test]
     fn a_hop_limit_of_one_is_answered_by_a_router_before_the_target_over_the_internet() {
-        let router = (0..3)
+        let router = (0_i32..3_i32)
             .find_map(
                 |_| match WindowsPinger.echo(DEFAULT_TARGET, ECHO_TIMEOUT, Some(1)) {
                     Reply::HopLimitExceeded { from, .. } => Some(from),
@@ -337,7 +338,7 @@ mod tests {
 
     #[test]
     fn the_largest_hop_limit_still_reaches_the_target_over_the_internet() {
-        let from = (0..3)
+        let from = (0_i32..3_i32)
             .find_map(
                 |_| match WindowsPinger.echo(DEFAULT_TARGET, ECHO_TIMEOUT, Some(u8::MAX)) {
                     Reply::Answered { from, .. } => Some(from),

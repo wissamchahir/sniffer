@@ -83,7 +83,7 @@ fn opens_a_database_whose_tree_loops_and_refuses_it_when_counted() {
         let address = IpAddr::from(Ipv6Addr::new(
             0x2a00, 0x1450, 0x4001, 0x82f, 0, 0, 0, 0x200e,
         ));
-        let _ = opened.send((
+        drop(opened.send((
             (networks.is_empty(), networks.records(), networks.walked()),
             (cities.is_empty(), cities.records(), cities.walked()),
             (networks.network(address), cities.place(address)),
@@ -91,7 +91,7 @@ fn opens_a_database_whose_tree_loops_and_refuses_it_when_counted() {
                 networks.network(IpAddr::from(INTERNET_PEER)),
                 cities.place(IpAddr::from(INTERNET_PEER)),
             ),
-        ));
+        )));
     });
     let loops = || Err(GeoIpError::Loops);
     assert_eq!(

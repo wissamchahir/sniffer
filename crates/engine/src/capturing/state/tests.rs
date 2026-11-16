@@ -114,10 +114,10 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
     capturing.start();
     capturing.hold_peers(1);
     let run = run_of(&capturing);
-    for _ in 0..5 {
+    for _ in 0_i32..5_i32 {
         capturing.captured(run, &CaptureEvent::Unread(Unread::Ipv6));
     }
-    for _ in 0..6 {
+    for _ in 0_i32..6_i32 {
         capturing.captured(run, &CaptureEvent::Unread(Unread::Teredo));
     }
     capturing.captured(run, &datagram(Direction::Received));
@@ -127,7 +127,7 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
         &from(Ipv4Addr::new(74, 125, 250, 131), Direction::Received),
     );
     capturing.captured(run, &datagram(Direction::Sent));
-    for _ in 0..4 {
+    for _ in 0_i32..4_i32 {
         capturing.captured(
             run,
             &from(Ipv4Addr::new(74, 125, 250, 130), Direction::Sent),
@@ -181,7 +181,7 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
 fn counts_the_packets_and_addresses_from_before_the_console_sends() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();
-    for _ in 0..3 {
+    for _ in 0_i32..3_i32 {
         assert_eq!(
             capturing.captured(RunNumber(1), &datagram(Direction::Received)),
             Some(Admission::Unanswered)
@@ -1497,7 +1497,7 @@ fn warns_of_an_arp_spoofer_and_forgets_the_warning_when_a_new_run_starts() {
 #[test]
 fn reads_the_arp_claim_of_each_datagram_the_console_sends_even_one_of_another_device() {
     use crate::arp::Warning;
-    use crate::arp::tests::{CONSOLE, CONSOLE_HARDWARE, PHONE, PHONE_HARDWARE};
+    use crate::arp::tests::{CONSOLE, CONSOLE_HARDWARE, PHONE_HARDWARE};
 
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();
@@ -1525,5 +1525,4 @@ fn reads_the_arp_claim_of_each_datagram_the_console_sends_even_one_of_another_de
             now: PHONE_HARDWARE,
         }]
     );
-    let _ = PHONE;
 }

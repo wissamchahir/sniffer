@@ -778,18 +778,18 @@ fn notices_nobody_listens_while_no_packet_or_statistics_arrive() {
         frames: vec![Next::Idle, Next::Idle, Next::Idle],
         statistics: Ok(None),
     };
-    let mut sends = 0;
+    let mut sends = 0_i32;
     let end = run(
         &mut script,
         this_computer(),
         &special(),
         Duration::ZERO,
         &mut |_| {
-            sends += 1;
+            sends += 1_i32;
             false
         },
     );
-    assert_eq!((end, sends), (CaptureEnd::Stopped, 1));
+    assert_eq!((end, sends), (CaptureEnd::Stopped, 1_i32));
 }
 
 #[test]

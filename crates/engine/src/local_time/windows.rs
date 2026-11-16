@@ -55,7 +55,7 @@ impl Icu {
         (!module.0.is_null()).then_some(())?;
         let resolved = unsafe { Self::resolve(module) };
         if resolved.is_none() {
-            let _ = unsafe { FreeLibrary(module) };
+            let _ignored = unsafe { FreeLibrary(module) };
         }
         resolved
     }

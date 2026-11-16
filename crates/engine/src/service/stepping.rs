@@ -85,7 +85,7 @@ impl Presence {
         let mut whereabouts = self.whereabouts();
         whereabouts.is_outside = true;
         for (_, asker) in whereabouts.askers.drain(..) {
-            let _ = asker.send(());
+            asker.send(()).unwrap_or_default();
         }
     }
 

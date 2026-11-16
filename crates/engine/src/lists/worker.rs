@@ -127,7 +127,7 @@ impl ListsService {
             && let Some(place) = &self.place
             && let Some(old) = retiring
         {
-            let _ = place.shelf.remove(&old);
+            drop(place.shelf.remove(&old));
         }
         self.pump(now);
     }

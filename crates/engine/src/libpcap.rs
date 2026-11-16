@@ -59,14 +59,9 @@ mod bindings {
     pub(crate) struct PacketHeader {
         pub ts: Timeval,
         pub caplen: u32,
-        #[allow(dead_code, reason = "the captured length is the length Sniffer reads")]
         pub len: u32,
     }
 
-    #[allow(
-        dead_code,
-        reason = "Npcap writes the whole Windows pcap_stat, which is longer than the three counts Sniffer reads"
-    )]
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
     struct PcapStat {
@@ -85,11 +80,10 @@ mod bindings {
     pub struct Stat {
         pub received: u32,
         pub dropped: u32,
-        #[allow(dead_code, reason = "kept as Npcap reports it, and read by the test")]
         pub if_dropped: u32,
     }
 
-    #[allow(
+    #[expect(
         clippy::enum_variant_names,
         reason = "libpcap's own name for the error"
     )]
@@ -191,7 +185,7 @@ mod bindings {
     fn list_with(functions: &Functions) -> Result<Vec<Device>, Error> {
         let mut head = ptr::null_mut();
         let mut error = [0; ERROR_BUFFER_BYTES];
-        if unsafe { (functions.find_devices)(&raw mut head, error.as_mut_ptr()) } != 0 {
+        if unsafe { (functions.find_devices)(&raw mut head, error.as_mut_ptr()) } != 0_i32 {
             return Err(Error::PcapError(text(error.as_mut_ptr())));
         }
         let listed = unsafe { devices_from(head) };
@@ -303,7 +297,7 @@ mod bindings {
         }
 
         pub(crate) fn open(mut self) -> Result<Capture<Active>, Error> {
-            if unsafe { (self.functions.activate)(self.handle) } != 0 {
+            if unsafe { (self.functions.activate)(self.handle) } != 0_i32 {
                 let handle = mem::replace(&mut self.handle, ptr::null_mut());
                 let error = error_of(self.functions, handle);
                 unsafe { (self.functions.close)(handle) };
@@ -423,13 +417,13 @@ mod bindings {
                     OPTIMIZE_FILTER,
                     0,
                 )
-            } != 0
+            } != 0_i32
             {
                 return Err(error_of(self.functions, self.handle));
             }
             let applied = unsafe { (self.functions.set_filter)(self.handle, &raw mut program) };
             unsafe { (self.functions.free_compiled)(&raw mut program) };
-            if applied != 0 {
+            if applied != 0_i32 {
                 return Err(error_of(self.functions, self.handle));
             }
             Ok(())
@@ -454,7 +448,7 @@ mod bindings {
 
         pub(crate) fn stats(&mut self) -> Result<Stat, Error> {
             let mut statistics = PcapStat::default();
-            if unsafe { (self.functions.statistics)(self.handle, &raw mut statistics) } != 0 {
+            if unsafe { (self.functions.statistics)(self.handle, &raw mut statistics) } != 0_i32 {
                 return Err(error_of(self.functions, self.handle));
             }
             Ok(Stat {
@@ -641,10 +635,6 @@ mod bindings {
 #[cfg(windows)]
 pub(crate) use bindings::Active;
 #[cfg(test)]
-#[allow(
-    unused_imports,
-    reason = "the capture tests name the offline link type"
-)]
 pub(crate) use bindings::Offline;
 #[cfg(any(windows, test))]
 pub(crate) use bindings::{Activated, Capture, Device, Error, PacketHeader, Stat};

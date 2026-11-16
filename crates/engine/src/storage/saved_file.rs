@@ -125,7 +125,7 @@ fn sweep_parts(path: &Path) {
             && let Ok(part) = fs::File::open(entry.path())
             && part.try_lock().is_ok()
         {
-            let _ = fs::remove_file(entry.path());
+            drop(fs::remove_file(entry.path()));
             drop(part);
         }
     }
@@ -156,7 +156,7 @@ struct Part {
 
 impl Drop for Part {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        drop(fs::remove_file(&self.path));
     }
 }
 

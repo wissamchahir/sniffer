@@ -132,7 +132,7 @@ mod tests {
         let path = scratch.path().join("sweep.csv");
         let part = part_of(&path);
         fs::write(&part, "half").expect("a leftover part");
-        let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
+        drop(Save::new(&path.to_string_lossy()).expect("a CSV save"));
         assert!(!part.exists());
     }
 }

@@ -176,8 +176,8 @@ impl Scratch {
     pub fn new() -> Self {
         let number = NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed);
         let folder = env::temp_dir().join(format!("sniffer-test-{}-{number}", process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        let _ = fs::create_dir_all(&folder);
+        drop(fs::remove_dir_all(&folder));
+        drop(fs::create_dir_all(&folder));
         Self(Arc::new(ScratchFolder(folder)))
     }
 
@@ -209,7 +209,7 @@ impl Scratch {
 
 impl Drop for ScratchFolder {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        drop(fs::remove_dir_all(&self.0));
     }
 }
 
@@ -488,15 +488,15 @@ pub fn hold_storage_until_asked_to_stop(sniffer: &Sniffer) -> HeldStorage {
     let (started, has_started) = mpsc::channel();
     let (finished, has_finished) = mpsc::channel();
     let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerSummary>, Problem>| {
-        let _ = started.send(());
+        started.send(()).unwrap_or_default();
         let deadline = Instant::now() + PATIENCE;
         while storage.is_accepting() && Instant::now() < deadline {
             thread::yield_now();
         }
-        let _ = finished.send(());
+        finished.send(()).unwrap_or_default();
         true
     }));
-    let _ = sniffer
+    let _ignored = sniffer
         .storage_handle()
         .has_sent(StorageCommand::Everyone(busy));
     HeldStorage {
@@ -518,8 +518,8 @@ pub fn hold_capture_at_its_next_feed(sniffer: &Sniffer) -> Option<HeldCapture> {
     let is_first = AtomicBool::new(true);
     let sink = Sink::new(move |_: Feed| {
         if is_first.swap(false, Ordering::AcqRel) {
-            let _ = entered.send(());
-            let _ = gate.lock().recovered().recv();
+            entered.send(()).unwrap_or_default();
+            gate.lock().recovered().recv().unwrap_or_default();
         }
         true
     });
@@ -1372,7 +1372,7 @@ impl CaptureSystem for TestCapture {
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
         self.touched.store(true, Ordering::Release);
         if let Some(gate) = &self.gate {
-            let _ = waiting_outside(|| gate.lock().recovered().recv());
+            waiting_outside(|| gate.lock().recovered().recv()).unwrap_or_default();
         }
         gives_up_when(
             self.should_panic_on_detection,
@@ -1429,10 +1429,10 @@ impl CaptureSystem for TestCapture {
         _special: Arc<Registry>,
     ) -> Result<(), Unopened> {
         if let Some(reporter) = &self.opening_reporter {
-            let _ = reporter.lock().recovered().send(());
+            reporter.lock().recovered().send(()).unwrap_or_default();
         }
         if let Some(gate) = &self.opening_gate {
-            let _ = waiting_outside(|| gate.lock().recovered().recv());
+            waiting_outside(|| gate.lock().recovered().recv()).unwrap_or_default();
         }
         if let Some(reason) = self.shared.refusal.lock().recovered().clone() {
             return Err(reason);
@@ -1468,7 +1468,7 @@ impl CaptureSystem for TestCapture {
             Opening::DeliversWhen(release, delivered) => {
                 let gated = events.clone();
                 later(move || {
-                    let _ = release.lock().recovered().recv();
+                    release.lock().recovered().recv().unwrap_or_default();
                     deliver(&gated, delivered);
                 })?;
                 false

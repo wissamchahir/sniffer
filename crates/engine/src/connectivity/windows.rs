@@ -56,7 +56,9 @@ mod tests {
     fn reports_the_level_windows_reports_as_soon_as_it_starts() {
         let (level_sender, level_receiver) = mpsc::channel();
         let changes = ConnectivityChanges::start(move |hint| {
-            let _ = level_sender.send(hint.ConnectivityLevel);
+            level_sender
+                .send(hint.ConnectivityLevel)
+                .unwrap_or_default();
         })
         .expect("Windows accepts the connectivity changes");
         let level = level_receiver
@@ -64,7 +66,7 @@ mod tests {
             .expect("Windows reports its level");
         let (sender, receiver) = mpsc::channel();
         let watch = ConnectivityWatch::start(move |reach| {
-            let _ = sender.send(reach);
+            sender.send(reach).unwrap_or_default();
         })
         .expect("Windows accepts the connectivity watch");
         assert_eq!(
@@ -79,7 +81,7 @@ mod tests {
     fn releases_its_callback_once_stopped() {
         let (sender, receiver) = mpsc::channel();
         let watch = ConnectivityWatch::start(move |reach| {
-            let _ = sender.send(reach);
+            sender.send(reach).unwrap_or_default();
         })
         .expect("Windows accepts the connectivity watch");
         receiver
@@ -105,7 +107,7 @@ mod tests {
                 .map(|watch_receiver| watch_receiver.recv_timeout(crate::test_support::PATIENCE));
             if let Ok(Ok(own_watch)) = own_watch {
                 drop(own_watch);
-                let _ = sender.send(());
+                sender.send(()).unwrap_or_default();
             }
         })
         .expect("Windows accepts the connectivity watch");
@@ -124,7 +126,7 @@ mod tests {
     fn keeps_sniffer_running_over_the_internet_when_its_callback_panics() {
         let (sender, receiver) = mpsc::channel();
         let watch = ConnectivityWatch::start(move |reach| {
-            let _ = sender.send(reach);
+            sender.send(reach).unwrap_or_default();
             panic!("a callback that panics");
         })
         .expect("Windows accepts the connectivity watch");

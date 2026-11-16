@@ -55,7 +55,7 @@ fn shown(format: Format, lines: &[u8]) -> Vec<u8> {
                     ("time", Json::text(time)),
                     ("event", Json::text(event)),
                 ]);
-                let _ = writeln!(shown, "{json}");
+                drop(writeln!(shown, "{json}"));
             }
             shown
         }

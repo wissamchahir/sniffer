@@ -143,8 +143,8 @@ impl Write for Gated {
     fn flush(&mut self) -> io::Result<()> {
         if self.is_first_flush {
             self.is_first_flush = false;
-            let _ = self.flushed.send(());
-            let _ = self.gate.recv_timeout(PATIENCE);
+            self.flushed.send(()).unwrap_or_default();
+            self.gate.recv_timeout(PATIENCE).unwrap_or_default();
         }
         Ok(())
     }
@@ -815,8 +815,8 @@ fn the_first_line_reaches_the_disk_before_the_first_wake() {
         format!("{}\n", first_line())
     );
     assert_eq!(recording.progress().failure, None);
-    let _ = opener.send(());
-    let _ = recording.finish();
+    opener.send(()).unwrap_or_default();
+    drop(recording.finish());
 }
 
 #[test]
@@ -909,7 +909,7 @@ fn saves_a_note_queued_just_before_it_finishes() {
         );
         thread::sleep(Duration::from_millis(1));
     }
-    let _ = opener.send(());
+    opener.send(()).unwrap_or_default();
     let progress = finished
         .join()
         .expect("the finish thread answers")

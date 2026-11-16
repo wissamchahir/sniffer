@@ -227,7 +227,7 @@ impl ListsService {
     }
 
     fn rest(&mut self) {
-        let _ = self
+        let _ignored = self
             .lists
             .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
     }

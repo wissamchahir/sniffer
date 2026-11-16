@@ -137,10 +137,22 @@ Clippy's `pedantic` group is on as warnings, and four of its lints are allowed, 
 | `duration_suboptimal_units` | A time since the Unix epoch reads best in seconds, as `Duration::from_secs(1_794_000_000)`         |
 
 `clippy.toml` bans the standard library's UDP sends and TCP connects, since Sniffer's lookups go through WinHTTP and the DNS API and its capture only listens.
+`.cargo/config.toml` sets `CLIPPY_CONF_DIR` to the repository's root, so Clippy reads this `clippy.toml` even when a caller points it at another folder.
 Npcap's own send functions can't be banned that way, because Windows loads them by name and they are never Rust items, so a test reads the capture's source for them instead.
 The `unreachable_pub` rule in `[workspace.lints.rust]` makes every `pub` item that no other crate can reach `pub(crate)`.
 
 Cargo itself refuses a dependency that no target uses, through the `[workspace.lints.cargo]` table in `Cargo.toml`, which every crate inherits.
+
+Every lint below is on as a warning in `Cargo.toml`, and each group says what it keeps out of the code.
+
+- Redundant code: `unused_qualifications`, `unused_trait_names`, `redundant_clone`, `return_and_then`
+- Silenced lints: `allow_attributes`
+- Ignored results: `let_underscore_drop`, `let_underscore_must_use`, `let_underscore_untyped`
+- Number literals: `default_numeric_fallback`
+- Unused code: `absolute_paths_not_starting_with_crate`, `elided_lifetimes_in_paths`, `macro_use_extern_crate`, `single_use_lifetimes`, `unused_crate_dependencies`, `unused_import_braces`, `unused_lifetimes`, `unused_macro_rules`
+- Hidden text: `non_ascii_idents`, `nonstandard_style`, `disallowed_script_idents`
+- Names and style: `derive_partial_eq_without_eq`, `empty_drop`, `empty_enum_variants_with_brackets`, `empty_structs_with_brackets`, `error_impl_error`, `redundant_test_prefix`, `same_name_method`, `single_char_lifetime_names`, `try_err`, `unnecessary_self_imports`, `min_ident_chars`
+- Package metadata: `cargo_common_metadata`, `negative_feature_names`, `wildcard_dependencies`
 
 ## Fuzzing
 

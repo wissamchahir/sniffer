@@ -72,7 +72,7 @@ impl Ledger {
     }
 
     pub(crate) fn load(&mut self, cache: &Shelf) -> Result<Vec<(String, Memory)>, LedgerProblem> {
-        let _ = self.claim(cache);
+        drop(self.claim(cache));
         let memories = match cache.read(&self.name, longest()) {
             Ok(Some(ledger)) => decode(&ledger),
             Ok(None) => Ok(Vec::new()),
@@ -152,7 +152,7 @@ pub(crate) fn encode<'memory>(
             told,
         } = retry.unwrap_or_default();
         let stamp = memory.stamp().map(Stamp::name);
-        let _ = writeln!(
+        writeln!(
             ledger,
             "{key}\t{}\t{}\t{}\t{streak}\t{not_before}\t{}\t{}\t{told}",
             seconds(memory.confirmed()),
@@ -172,7 +172,8 @@ pub(crate) fn encode<'memory>(
             ),
             error.unwrap_or_default(),
             escape(stamp.as_deref().unwrap_or_default()),
-        );
+        )
+        .unwrap_or_default();
     }
     ledger.into_bytes()
 }

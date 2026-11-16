@@ -83,12 +83,12 @@ impl<S: Service> Commands<S> {
 
     pub(super) fn stop(&self) {
         self.lifecycle.ask_to_stop();
-        let _ = self.letters.try_send(Letter::Ring);
+        drop(self.letters.try_send(Letter::Ring));
     }
 
     pub(super) fn finish(&self) {
         self.lifecycle.ask_to_finish();
-        let _ = self.letters.try_send(Letter::Ring);
+        drop(self.letters.try_send(Letter::Ring));
     }
 }
 

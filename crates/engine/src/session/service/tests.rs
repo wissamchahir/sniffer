@@ -298,7 +298,7 @@ impl Running {
             Session::new(numbers),
             &changes,
             move |publisher, mailbox| {
-                let _ = sinks.send(mailbox.sink(|feed| vec![feed]));
+                drop(sinks.send(mailbox.sink(|feed| vec![feed])));
                 SessionService::new(
                     publisher,
                     Arc::new(EveryAddressUnlisted),
@@ -650,7 +650,7 @@ impl Owners for Gate {
         if visit == self.held_at
             && let Some(release) = self.release.lock().recovered().take()
         {
-            let _ = release.recv();
+            release.recv().unwrap_or_default();
         }
         Owner::Unlisted
     }
@@ -772,7 +772,7 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
     let changes = Changes::default();
     let (sinks, sink) = mpsc::channel();
     let handle = start(initial, &changes, move |publisher, mailbox| {
-        let _ = sinks.send(mailbox.sink(|datagram| vec![Feed::Datagram(datagram)]));
+        drop(sinks.send(mailbox.sink(|datagram| vec![Feed::Datagram(datagram)])));
         SessionService::new(
             publisher,
             Arc::new(EveryAddressUnlisted),

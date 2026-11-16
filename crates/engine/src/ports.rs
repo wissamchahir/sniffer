@@ -254,7 +254,7 @@ pub(crate) mod tests {
         for port in 2..=10 {
             trail.add(port);
         }
-        for _ in 0..50 {
+        for _ in 0_i32..50_i32 {
             trail.add(11);
             trail.add(10);
         }

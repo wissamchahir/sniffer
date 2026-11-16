@@ -57,7 +57,7 @@ impl Changes {
     }
 
     pub fn wait(&self, longest: Duration) {
-        let _ = self.clock.receive(&self.wakes, longest);
+        self.clock.receive(&self.wakes, longest).unwrap_or_default();
     }
 
     pub(crate) fn has_woken_within(&self, longest: Duration) -> bool {
@@ -73,7 +73,7 @@ pub struct Doorbell {
 
 impl Doorbell {
     pub fn ring(&self) {
-        let _ = self.rings.try_send(());
+        self.rings.try_send(()).unwrap_or_default();
     }
 
     pub(super) fn deaths(&self) -> Arc<AtomicU64> {

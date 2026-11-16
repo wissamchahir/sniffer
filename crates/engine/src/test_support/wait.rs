@@ -47,7 +47,7 @@ fn until_deadline(rings: &impl Rings, deadline: Instant, is_done: impl Fn() -> b
         if left.is_zero() {
             return false;
         }
-        let _ = rings.has_rung_within(left);
+        let _ignored = rings.has_rung_within(left);
     }
 }
 

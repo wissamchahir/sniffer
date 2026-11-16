@@ -434,8 +434,8 @@ impl Write for Held {
     fn flush(&mut self) -> io::Result<()> {
         if self.is_first_flush {
             self.is_first_flush = false;
-            let _ = self.flushed.send(());
-            let _ = waiting_outside(|| self.gate.recv_timeout(PATIENCE));
+            self.flushed.send(()).unwrap_or_default();
+            waiting_outside(|| self.gate.recv_timeout(PATIENCE)).unwrap_or_default();
         }
         Ok(())
     }
@@ -554,10 +554,10 @@ fn says_when_packets_were_left_behind() {
         let mut output = console;
         let mut errors = Vec::new();
         let code = run(&arguments, &mut output, &mut errors, &host);
-        let _ = ended.send((
+        drop(ended.send((
             code,
             String::from_utf8(errors).expect("the errors are text"),
-        ));
+        )));
     });
     assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
     assert_eq!(is_reported.recv_timeout(PATIENCE), Ok(()));

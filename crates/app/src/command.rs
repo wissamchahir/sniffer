@@ -41,7 +41,7 @@ impl Host<'_> {
     fn stop_pending(&self) {
         let mut pending = self.pending_stop.lock().recovered();
         if let Some(sniffer) = pending.take() {
-            let _ = sniffer.stop();
+            drop(sniffer.stop());
             self.listener.stop_listening();
         }
     }
@@ -401,11 +401,11 @@ where
 fn write_failure(failure: &CommandFailure, errors: &mut dyn Write, format: Format) -> u8 {
     match format {
         Format::Json => {
-            let _ = writeln!(errors, "{}", failure.json());
+            drop(writeln!(errors, "{}", failure.json()));
         }
         Format::Text => {
             if let Some(message) = failure.message() {
-                let _ = writeln!(errors, "{message}");
+                drop(writeln!(errors, "{message}"));
             }
         }
     }
@@ -601,7 +601,7 @@ pub(crate) fn adapter_choice(options: &Options<'_>) -> Option<Choice> {
 pub(crate) fn chosen_adapter(sniffer: &Sniffer, asked: Option<Choice>) -> Choice {
     match asked {
         Some(choice) => {
-            let _ = sniffer.choose(choice.clone());
+            let _ignored = sniffer.choose(choice.clone());
             choice
         }
         None => sniffer.choice(),

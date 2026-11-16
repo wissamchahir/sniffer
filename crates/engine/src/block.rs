@@ -387,7 +387,7 @@ mod tests {
         let broadcast = block("255.255.255.255/32");
         assert!(broadcast.has_address(Ipv4Addr::BROADCAST));
         assert!(!broadcast.has_address(Ipv4Addr::new(255, 255, 255, 254)));
-        assert!(block("::/0").has_address(Ipv6Addr::from(0x2001_4860_u128 << 96)));
+        assert!(block("::/0").has_address(Ipv6Addr::from(0x2001_4860_u128 << 96_i32)));
         let one = block("2001:db8::1/128");
         assert!(one.has_address(block("2001:db8::1/128").first_address()));
         assert!(!one.has_address(block("2001:db8::2/128").first_address()));
@@ -439,7 +439,7 @@ mod tests {
         );
         assert_eq!(
             block("fc00::/7").first_address(),
-            IpAddr::V6(Ipv6Addr::from(0xfc00_u128 << 112))
+            IpAddr::V6(Ipv6Addr::from(0xfc00_u128 << 112_i32))
         );
     }
 

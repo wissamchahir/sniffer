@@ -24,7 +24,7 @@ impl CaptureSystem for WindowsCapture {
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
         let loaded = npcap::detect()?;
         let npcap = loaded.npcap();
-        let _ = self.loaded.set(loaded);
+        self.loaded.set(loaded).unwrap_or_default();
         Ok(npcap)
     }
 

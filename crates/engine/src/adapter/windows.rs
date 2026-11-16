@@ -74,7 +74,7 @@ mod tests {
         let sender = Mutex::new(sender);
         let watch = AddressWatch::start(
             move || {
-                let _ = sender.lock().map(|sender| sender.send(()));
+                drop(sender.lock().map(|sender| sender.send(())));
             },
             |_| {},
         )
@@ -89,7 +89,7 @@ mod tests {
         let sender = Mutex::new(sender);
         let watch = AddressWatch::start(
             move || {
-                let _ = sender.lock().map(|sender| sender.send(()));
+                drop(sender.lock().map(|sender| sender.send(())));
             },
             |_| {},
         )

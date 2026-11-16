@@ -204,9 +204,9 @@ fn reports_a_missing_header_as_an_error() {
 
 #[test]
 fn times_each_http_stage_within_the_request_budget_over_the_internet() {
-    assert_eq!(milliseconds(Duration::from_millis(250)), 250);
-    assert_eq!(milliseconds(Duration::from_hours(1)), 30_000);
-    assert_eq!(milliseconds(Duration::ZERO), 1);
+    assert_eq!(milliseconds(Duration::from_millis(250)), 250_i32);
+    assert_eq!(milliseconds(Duration::from_hours(1)), 30_000_i32);
+    assert_eq!(milliseconds(Duration::ZERO), 1_i32);
     let http = WinHttp::open().expect("WinHTTP opens");
     let exchanged = http
         .send(&Outgoing {
@@ -276,7 +276,7 @@ fn settles_a_registration_after_two_redirects_over_the_internet() {
 #[test]
 fn refuses_to_follow_a_redirect_away_from_https() {
     let http = WinHttp::open().expect("WinHTTP opens");
-    let mut policy = 0;
+    let mut policy = 0_i32;
     let mut length = u32::try_from(size_of::<u32>()).expect("a small size");
     unsafe {
         WinHttpQueryOption(
@@ -525,7 +525,7 @@ fn keeps_the_windows_logon_off_each_request() {
     let page = address(BOOTSTRAP);
     let connection = http.session.connect(&page).expect("WinHTTP connects");
     let request = connection.get(&page).expect("WinHTTP opens a request");
-    let mut policy = 0;
+    let mut policy = 0_i32;
     let mut length = u32::try_from(size_of::<u32>()).expect("a small size");
     unsafe {
         WinHttpQueryOption(
@@ -553,7 +553,7 @@ fn refuses_an_ntlm_challenge_without_the_windows_logon() {
         stream
             .set_read_timeout(Some(PATIENCE))
             .expect("the local test server sets a read timeout");
-        let _ = streams.send(stream.try_clone());
+        drop(streams.send(stream.try_clone()));
         let mut requests = Vec::new();
         while let Some(head) = read_request_head(&mut stream) {
             let is_authorized = head.to_ascii_lowercase().contains("\r\nauthorization:");

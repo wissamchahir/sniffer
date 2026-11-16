@@ -74,7 +74,7 @@ fn released_when_waiting_for_the_lists(
                 entered.lock().expect("the entry").recv_timeout(PATIENCE),
                 opened.lock().expect("the opening").try_recv(),
             ));
-            let _ = release.send(());
+            release.send(()).unwrap_or_default();
         }
         false
     };
@@ -1406,7 +1406,7 @@ fn an_interrupt_ends_the_wait_for_a_trial_answer() {
         ),
         Readiness::Interrupted
     );
-    let _ = sniffer.stop();
+    drop(sniffer.stop());
 }
 
 #[test]
@@ -1456,7 +1456,7 @@ fn a_trial_does_not_read_an_earlier_trials_answer() {
             .is_some_and(|trial| trial.key == "cloudflare"),
         "the earlier trial is still kept, which the lists command must not show"
     );
-    let _ = sniffer.stop();
+    drop(sniffer.stop());
 }
 
 #[test]
@@ -1533,7 +1533,7 @@ fn a_lists_service_that_loaded_and_then_stopped_still_stops_a_command() {
             "Sniffer's lists service stopped: the lists service died after it loaded".to_owned()
         ))
     );
-    let _ = sniffer.stop();
+    drop(sniffer.stop());
 }
 
 #[test]

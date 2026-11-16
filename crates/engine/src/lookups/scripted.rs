@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::LookupSystem;
 use super::hostname::{DnsReply, Family, HostnameFailure, Question};
 use crate::connectivity::Reach;
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::network::ScriptedNetwork;
 use crate::service::Sink;
 
@@ -147,7 +147,7 @@ mod tests {
 
     use super::ScriptedLookups;
     use crate::lookups::hostname::{Data, DnsRecord, Section, Status, reply};
-    use crate::lookups::{DnsReply, Family, HostnameFailure, LookupSystem, Question};
+    use crate::lookups::{DnsReply, Family, HostnameFailure, LookupSystem as _, Question};
     use crate::service::Sink;
 
     const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));

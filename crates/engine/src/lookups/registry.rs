@@ -366,7 +366,7 @@ mod tests {
                     IpAddr::V4(Ipv4Addr::from_bits(ipv4)),
                     IpAddr::V6(Ipv6Addr::from_bits(ipv6)),
                 ] {
-                    let _ = rdap(&base, address);
+                    drop(rdap(&base, address));
                 }
             }
         }

@@ -1,6 +1,6 @@
 use sniffer_engine::adapter::Adapter;
 use sniffer_engine::capture::CaptureEvent;
-use sniffer_engine::lock::Recovered;
+use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::lookups::ScriptedLookups;
 use sniffer_engine::network::ScriptedNetwork;
 use sniffer_engine::sniffer::Parts;
@@ -47,7 +47,7 @@ pub(crate) fn recording_of(peers: &[std::net::Ipv4Addr]) -> String {
 }
 
 pub(crate) fn classes_analysed(recording: &str) -> Vec<(String, String)> {
-    let scratch = sniffer_engine::test_support::Scratch::new();
+    let scratch = Scratch::new();
     let path = scratch.path().join("classes.recording");
     std::fs::write(&path, recording).expect("the recording is written");
     let analysed = run_without_engine(&["analyse", &path.to_string_lossy()]);
@@ -96,12 +96,10 @@ pub(crate) fn until_true(
     sniffer_engine::test_support::until(sniffer, is_done)
 }
 
-pub(crate) fn engine(
-    capture: sniffer_engine::test_support::TestCapture,
-) -> sniffer_engine::test_support::TestEngine {
+pub(crate) fn engine(capture: TestCapture) -> sniffer_engine::test_support::TestEngine {
     stepped()
         .capturing(capture)
-        .with_folders(Ok(sniffer_engine::test_support::Scratch::new().folders()))
+        .with_folders(Ok(Scratch::new().folders()))
         .watching(sniffer_engine::network::UnpluggedNetwork)
 }
 
@@ -164,7 +162,7 @@ type Typed = std::sync::Mutex<Option<Box<dyn std::io::BufRead + Send>>>;
 
 static NOTHING_TYPED: Typed = std::sync::Mutex::new(None);
 
-pub(crate) fn no_engine() -> sniffer_engine::sniffer::Parts {
+pub(crate) fn no_engine() -> Parts {
     panic!("this test assembles no engine")
 }
 
@@ -205,7 +203,7 @@ pub(crate) fn is_never_interrupted() -> bool {
     clippy::unnecessary_wraps,
     reason = "the host's notifier answers with a Result"
 )]
-pub(crate) fn accepts_notice(_: &crate::toast::Notice) -> Result<(), crate::toast::Refusal> {
+pub(crate) fn accepts_notice(_: &Notice) -> Result<(), Refusal> {
     Ok(())
 }
 
@@ -255,10 +253,7 @@ pub(crate) fn host() -> crate::command::Host<'static> {
 }
 
 impl<'host> crate::command::Host<'host> {
-    pub(crate) fn assembling(
-        mut self,
-        parts: &'host dyn Fn() -> sniffer_engine::sniffer::Parts,
-    ) -> Self {
+    pub(crate) fn assembling(mut self, parts: &'host dyn Fn() -> Parts) -> Self {
         self.parts = parts;
         self
     }
@@ -291,7 +286,7 @@ impl<'host> crate::command::Host<'host> {
 
     pub(crate) fn notifying(
         mut self,
-        notify: &'host (dyn Fn(&crate::toast::Notice) -> Result<(), crate::toast::Refusal> + Sync),
+        notify: &'host (dyn Fn(&Notice) -> Result<(), Refusal> + Sync),
     ) -> Self {
         self.notify = notify;
         self
@@ -358,11 +353,11 @@ pub(crate) fn run_notifying(
             .interrupted_by(&is_interrupted_once_read)
             .notifying(&notify);
         let code = crate::command::run(&arguments, &mut output, &mut errors, &host);
-        let _ = sender.send(Outcome {
+        drop(sender.send(Outcome {
             code,
             output: String::from_utf8(output).expect("the output is text"),
             errors: String::from_utf8(errors).expect("the errors are text"),
-        });
+        }));
     });
     receiver
         .recv_timeout(sniffer_engine::test_support::PATIENCE)
@@ -466,12 +461,12 @@ pub(crate) fn fixed(cases: u32) -> proptest::test_runner::Config {
 
 pub(crate) struct Recording {
     pub(crate) file: std::path::PathBuf,
-    _scratch: sniffer_engine::test_support::Scratch,
+    _scratch: Scratch,
 }
 
 impl Recording {
     pub(crate) fn new() -> Self {
-        let scratch = sniffer_engine::test_support::Scratch::new();
+        let scratch = Scratch::new();
         Self {
             file: scratch.path().join("test.recording"),
             _scratch: scratch,

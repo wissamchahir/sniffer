@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn keeps_one_peers_flood_of_pointer_names_from_stalling_the_next_peer() {
         let hostile = ipv4([1, 1, 1, 1]);
-        let flood: Vec<String> = (0..500)
+        let flood: Vec<String> = (0_i32..500_i32)
             .map(|number| format!("h{number:03}.attacker.example"))
             .collect();
         let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
@@ -299,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_peer_with_many_pointer_names_does_not_hold_every_other_lookup_behind_its_walk() {
-        let hostile: Vec<String> = (0..64)
+        let hostile: Vec<String> = (0_i32..64_i32)
             .map(|index| format!("h{index}.attacker.example"))
             .collect();
         let hostile: Vec<&str> = hostile.iter().map(String::as_str).collect();
@@ -330,11 +330,11 @@ mod tests {
     #[test]
     fn verifies_a_valid_name_after_a_walk_yields_between_forward_queries() {
         let other = ipv4([1, 1, 1, 1]);
-        let mut pointer: Vec<String> = (0..32)
+        let mut pointer: Vec<String> = (0_i32..32_i32)
             .map(|index| format!("a{index:02}.attacker.example"))
             .collect();
         pointer.push("dns.google".to_owned());
-        pointer.extend((0..32).map(|index| format!("z{index:02}.attacker.example")));
+        pointer.extend((0_i32..32_i32).map(|index| format!("z{index:02}.attacker.example")));
         let pointer: Vec<&str> = pointer.iter().map(String::as_str).collect();
         let fake = Fake::resolving(
             ScriptedLookups::default()
@@ -364,7 +364,7 @@ mod tests {
             .pointing(GOOGLE, &["dns.google"])
             .addressing("dns.google", &[GOOGLE]);
         for (address, letter) in floods {
-            let flood: Vec<String> = (0..500)
+            let flood: Vec<String> = (0_i32..500_i32)
                 .map(|number| format!("{letter}{number:03}.attacker.example"))
                 .collect();
             let flood: Vec<&str> = flood.iter().map(String::as_str).collect();

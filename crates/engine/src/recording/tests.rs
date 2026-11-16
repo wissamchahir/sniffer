@@ -227,7 +227,7 @@ fn writes_and_reads_a_syn_of_either_family() {
 
 #[test]
 fn refuses_a_syn_line_in_a_version_before_four() {
-    for version in 1..=3 {
+    for version in 1_i32..=3_i32 {
         let text = format!(
             "sniffer-recording {version}\n\
                  1793999534.137643 syn 192.168.1.17:6672 162.159.207.0:50000 -\n"
@@ -680,13 +680,13 @@ fn reads_a_version_one_packet_without_a_hardware_address() {
 fn keeps_a_version_one_or_two_recording_to_ipv4() {
     for (version, ipv4, ipv6, mixed) in [
         (
-            1,
+            1_i32,
             "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48",
             "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48",
             "1793999534.137643 sent [fd00::17]:57365 162.159.207.0:3478 48",
         ),
         (
-            2,
+            2_i32,
             "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -",
             "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -",
             "1793999534.137643 sent [fd00::17]:57365 162.159.207.0:3478 48 -",

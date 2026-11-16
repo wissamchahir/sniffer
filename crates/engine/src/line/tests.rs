@@ -41,7 +41,7 @@ impl Started {
         let (sinks, sink) = mpsc::channel();
         let given = pinger.clone();
         let handle = start(LineState::new(target), &changes, move |state, mailbox| {
-            let _ = sinks.send(mailbox.sink(|feed| feed));
+            drop(sinks.send(mailbox.sink(|feed| feed)));
             LineService::new(state, Box::new(given))
         })
         .expect("the line service starts");

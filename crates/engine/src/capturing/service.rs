@@ -462,7 +462,7 @@ impl Service for CaptureService {
             }
             Command::Stop => self.apply(Capturing::stop),
             Command::Settle(settled) => {
-                let _ = settled.has_delivered(());
+                let _ignored = settled.has_delivered(());
             }
             Command::CheckNpcap => self.check_npcap(),
             Command::Subscribe(subscription) => self.join(subscription),
