@@ -174,6 +174,16 @@ The program, not the engine, raises each notification: `crates/app/src/toast.rs`
 - A stopping lists service asks its `lists-download` and every `lists-trial` to stop before it joins any of them, so their last reads end together.
 - Windows can't cut short a synchronous WinHTTP read, which can take up to 30 seconds, so a worker ends at its next read and `finish` can wait that long.
 
+### The HTTP client
+
+`crates/engine/src/http.rs` only names the modules of `crates/engine/src/http/` and re-exports their interfaces, so callers say `http::HttpsAddress` whichever file holds it:
+
+- `address.rs` holds `HttpsAddress`, `HostName` and `AddressError`, and the rules that refuse an address with a public IP address in it.
+- `validators.rs` holds `EntityTag`, `LastModified`, `RetryAfter` and `Validators`, the values a server's answer lets a later request be conditional on.
+- `headers.rs` holds the `Header`s a request sends and the `Headers` an answer is read into.
+- `client.rs` holds `Http` and the `Request` it fetches, the `Exchange` seam a platform implements, the `Fetched` and `FetchError` answers, and the guards on the body that enforce the ceiling, the budget and the stop.
+- `date.rs` reads an HTTP date, and `windows.rs` is the `Exchange` for WinHTTP.
+
 ### Threads
 
 | Thread           | Started by                         | Does                                                                                                        |

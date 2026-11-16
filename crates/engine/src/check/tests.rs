@@ -6,7 +6,7 @@ use super::{
 };
 use crate::adapter::{Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, Sharing};
 use crate::capture::{CaptureEvent, CaptureFailure};
-use crate::capturing::{Adapters, CaptureState, Capturing, PauseReason, Run, RunNumber};
+use crate::capturing::{Adapters, CaptureState, Capturing, PauseReason, Run, RunNumber, Snapshot};
 use crate::datagram::{Datagram, Unread};
 use crate::devices::{
     Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState, Neighbours, Reading,
@@ -80,7 +80,16 @@ fn checked(capture: TestCapture, choice: Option<Choice>) -> Check {
     checked_with(capture, choice, connected())
 }
 
-fn captured(capture: TestCapture, reading: Reading, scratch: &Scratch) -> (Sniffer, Check) {
+fn has_seen(sniffer: &Sniffer, is_seen: impl Fn(&Snapshot) -> bool) {
+    assert!(until(sniffer, || is_seen(&sniffer.capture())));
+}
+
+fn captured(
+    capture: TestCapture,
+    reading: Reading,
+    scratch: &Scratch,
+    is_seen: impl Fn(&Snapshot) -> bool,
+) -> (Sniffer, Check) {
     let sniffer = engine(capture, reading, scratch);
     assert_eq!(
         sniffer.ready(
@@ -90,6 +99,7 @@ fn captured(capture: TestCapture, reading: Reading, scratch: &Scratch) -> (Sniff
         ),
         Readiness::Ready
     );
+    has_seen(&sniffer, is_seen);
     let check = sniffer.check();
     (sniffer, check)
 }
@@ -279,6 +289,7 @@ fn says_no_console_sent_a_packet_it_keeps_while_it_captured() {
         delivering(vec![wi_fi(), hotspot()], Vec::new()),
         reading(Vec::new()),
         &scratch,
+        |_| true,
     );
     let [Finding::NoConsoleSeen(none)] = check.findings.as_slice() else {
         panic!("one finding about the console: {:?}", check.findings);
@@ -295,6 +306,7 @@ fn lists_the_devices_windows_names_when_none_of_them_sent() {
         delivering(vec![wi_fi(), hotspot()], Vec::new()),
         connected(),
         &scratch,
+        |_| true,
     );
     let [Finding::NoConsoleSeen(none)] = check.findings.as_slice() else {
         panic!("one finding about the console: {:?}", check.findings);
@@ -318,6 +330,7 @@ fn counts_the_packets_that_came_for_a_device_before_it_sent() {
         delivering(vec![wi_fi(), hotspot()], vec![received]),
         reading(Vec::new()),
         &scratch,
+        |capture| capture.packets_before_console_sent == 1,
     );
     let [Finding::NoConsoleSeen(none)] = check.findings.as_slice() else {
         panic!("one finding about the console: {:?}", check.findings);
@@ -339,6 +352,7 @@ fn sees_the_console_once_it_sends_and_finds_nothing_wrong() {
         ),
         connected(),
         &scratch,
+        |capture| capture.peer_count == 2,
     );
     assert_eq!(check.findings, Vec::<Finding>::new());
     assert_eq!(check.players, Players::Shown(2));
@@ -359,6 +373,7 @@ fn says_how_many_teredo_and_ipv6_packets_it_cannot_turn_into_a_peer() {
         ),
         reading(Vec::new()),
         &scratch,
+        |capture| capture.unread_teredo == 1 && capture.unread_ipv6 == 2,
     );
     assert_eq!(
         check.findings,
@@ -385,6 +400,7 @@ fn says_when_a_chosen_device_leaves_out_the_packets_of_every_other_device() {
         ),
         Readiness::Ready
     );
+    has_seen(&sniffer, |capture| capture.other_devices == 1);
     let check = sniffer.check();
     assert_eq!(
         check.findings,
@@ -411,6 +427,7 @@ fn says_when_a_chosen_device_matches_nothing_because_packets_carry_no_hardware_a
         ),
         Readiness::Ready
     );
+    has_seen(&sniffer, |capture| !capture.can_tell_devices_apart);
     let check = sniffer.check();
     assert_eq!(
         check.findings,
@@ -459,6 +476,7 @@ fn says_which_rules_hide_every_peer() {
         sniffer.ready(&[Need::Started(None)], None, &|| false),
         Readiness::Ready
     );
+    has_seen(&sniffer, |capture| capture.peer_count == 3);
     let check = sniffer.check();
     let rule = |number: u64, address: Ipv4Addr| HidingRule {
         rule: Rule {
@@ -504,6 +522,7 @@ fn counts_the_peers_one_rule_hides() {
         sniffer.ready(&[Need::Started(None)], None, &|| false),
         Readiness::Ready
     );
+    has_seen(&sniffer, |capture| capture.peer_count == 2);
     let check = sniffer.check();
     let [Finding::EveryPeerHidden(rules)] = check.findings.as_slice() else {
         panic!("one finding about the rules: {:?}", check.findings);
@@ -540,6 +559,7 @@ fn finds_nothing_wrong_while_a_peer_a_rule_leaves_shown_is_not_a_server() {
         sniffer.ready(&[Need::Started(None)], None, &|| false),
         Readiness::Ready
     );
+    has_seen(&sniffer, |capture| capture.peer_count == 2);
     let check = sniffer.check();
     assert_eq!(check.findings, Vec::<Finding>::new());
     assert_eq!(check.players, Players::Shown(1));
