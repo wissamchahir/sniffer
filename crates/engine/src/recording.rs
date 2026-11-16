@@ -21,6 +21,7 @@ const TITLE: &str = "sniffer-recording";
 
 pub const LONGEST_LINE: usize = 16_384;
 const LONGEST_NOTE: usize = LONGEST_LINE - 33;
+const LONGEST_LINE_WITH_ENDING: u64 = LONGEST_LINE as u64 + 2;
 
 #[must_use]
 pub fn first_line() -> String {
@@ -758,13 +759,10 @@ impl<R: BufRead> Entries<R> {
 
     fn next_line(&mut self) -> Option<Result<Line<'_>, ReadError>> {
         self.bytes.clear();
-        let limit = u64::try_from(LONGEST_LINE)
-            .unwrap_or(u64::MAX)
-            .saturating_add(2);
         let read = self
             .input
             .by_ref()
-            .take(limit)
+            .take(LONGEST_LINE_WITH_ENDING)
             .read_until(b'\n', &mut self.bytes);
         match read {
             Ok(0) => None,

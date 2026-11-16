@@ -180,7 +180,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             &mut bytes,
         )?;
         let text = formats::text(&bytes).map_err(Failure::Unparsed)?;
-        let found = formats::link(text, link.starts, link.ends).map_err(Failure::Unparsed)?;
+        let found = formats::link(text, link).map_err(Failure::Unparsed)?;
         let name = named(self.order.entry.key)?;
         self.whole(&address(found)?, file, &name)
     }

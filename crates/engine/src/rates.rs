@@ -1,5 +1,7 @@
 use std::time::{Duration, SystemTime};
 
+use crate::sizes::TENTHS_PER_WHOLE;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rate {
     pub packets: u32,
@@ -162,10 +164,10 @@ impl Factor {
         if total == 0 {
             return None;
         }
-        let tenths = u128::from(own) * active * 10 / total;
+        let tenths = u128::from(own) * active * TENTHS_PER_WHOLE / total;
         Some(Self {
-            whole: u64::try_from(tenths / 10).unwrap_or(u64::MAX),
-            tenths: u8::try_from(tenths % 10).unwrap_or_default(),
+            whole: u64::try_from(tenths / TENTHS_PER_WHOLE).unwrap_or(u64::MAX),
+            tenths: u8::try_from(tenths % TENTHS_PER_WHOLE).unwrap_or_default(),
         })
     }
 }

@@ -19,6 +19,8 @@ impl Sizes {
     }
 }
 
+pub(crate) const TENTHS_PER_WHOLE: u128 = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Average {
     pub whole: u64,
@@ -31,10 +33,11 @@ impl Average {
         if packets == 0 {
             return None;
         }
-        let tenths = u128::from(bytes) * 10 / u128::from(packets);
+        let remainder = u128::from(bytes % packets);
+        let tenths = remainder * TENTHS_PER_WHOLE / u128::from(packets);
         Some(Self {
-            whole: u64::try_from(tenths / 10).unwrap_or(u64::MAX),
-            tenths: u8::try_from(tenths % 10).unwrap_or_default(),
+            whole: bytes / packets,
+            tenths: u8::try_from(tenths).ok()?,
         })
     }
 }

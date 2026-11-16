@@ -395,9 +395,10 @@ pub fn gather(
         }
     }
     tally.facts.can_hold_syns = entries.can_hold_syns();
-    let last = tally.facts.last.unwrap_or_default();
-    let closed = tally.run_counter.close(last);
-    tally.close(closed);
+    if let Some(last) = tally.facts.last {
+        let closed = tally.run_counter.close(last);
+        tally.close(closed);
+    }
     for series in &mut tally.facts.series {
         series
             .packets
