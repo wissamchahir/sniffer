@@ -4,7 +4,7 @@ use sniffer_engine::analysis::Spread;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::ports::PortTrail;
 use sniffer_engine::rates::{Peak, Peaks};
-use sniffer_engine::storage::{PeerHistory, PeerNotes, SeenCounts, StoredJoin};
+use sniffer_engine::storage::{PeerNotes, PeerSummary, SeenCounts, StoredJoin};
 use sniffer_engine::text;
 use sniffer_engine::times::PeerTimes;
 
@@ -14,7 +14,7 @@ use super::{UNKNOWN, duration, shown, traffic, utc};
 pub(crate) const NEVER_SEEN: &str = "Never seen.";
 pub(crate) const EMPTY_HISTORY: &str = "Your history is empty.";
 
-pub(crate) fn peer_summary(found: &PeerHistory) -> String {
+pub(crate) fn peer_summary(found: &PeerSummary) -> String {
     format!(
         "Seen in {}, {}, {}, first {}, last {}",
         counted(found.sniffs, "sniff", "sniffs"),
@@ -233,7 +233,7 @@ mod tests {
     use sniffer_engine::peers::Traffic;
     use sniffer_engine::ports::PortTrail;
     use sniffer_engine::rates::{Peak, Rate};
-    use sniffer_engine::storage::{PeerHistory, SeenCounts};
+    use sniffer_engine::storage::{PeerSummary, SeenCounts};
     use sniffer_engine::test_support::Sizes;
 
     use super::{
@@ -290,12 +290,11 @@ mod tests {
     fn words_a_peer_history_with_its_counts_and_dates() {
         let first = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_527_385);
         let last = first + Duration::from_secs(3_600);
-        let found = PeerHistory {
+        let found = PeerSummary {
             address: IpAddr::V4(Ipv4Addr::new(74, 125, 250, 129)),
             first_seen: first,
             last_seen: last,
             sniffs: 1,
-            joins: Vec::new(),
             join_count: 3,
             seen: SeenCounts::default(),
         };

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::{
     AddressList, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
     FileFailure, ImportFailure, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, LastSave, ListName,
-    NonEmptyText, NotebookFile, Problem, ProblemFailure, Query, SettingValue, StorageReply,
+    NonEmptyText, NotebookFile, Problem, ProblemFailure, SettingValue, StorageReply,
     StorageService, Stored, TextKind, ask, refuse_rule,
 };
 use crate::VariantArray;
@@ -1338,9 +1338,7 @@ fn sets_aside_a_history_whose_tables_are_corrupt_and_starts_a_new_one() {
     }
     std::fs::write(&path, bytes).expect("a history with corrupt tables");
     let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
-    let asked = ask(opened.storage_handle(), |reply| {
-        Command::History(Query::Everyone, reply)
-    });
+    let asked = ask(opened.storage_handle(), Command::Everyone);
     let warnings = opened.storage_handle().read(|stored| stored.warnings.len());
     assert_eq!((asked, warnings), (Ok(Vec::new()), 1));
     assert!(folders.local().join("History.sqlite.corrupt").is_file());
@@ -1387,10 +1385,7 @@ fn a_held_storage_is_a_problem_and_the_capture_still_runs() {
         Err(Problem::Held)
     );
     assert_eq!(
-        ask(second.storage_handle(), |reply| Command::History(
-            Query::Everyone,
-            reply
-        )),
+        ask(second.storage_handle(), Command::Everyone),
         Err(Problem::Held)
     );
     assert!(has_started(&second));
@@ -1633,23 +1628,17 @@ fn records_the_capture_feed_saves_it_after_five_seconds_and_again_at_the_end() {
     ));
     assert!(is_saved_after(Duration::from_nanos(1)));
     let found = ask(watching.storage_handle(), |reply| {
-        Command::History(Query::Peer(FRIEND.into()), reply)
+        Command::History(FRIEND.into(), reply)
     })
     .expect("history answers");
     assert_eq!(
-        found
-            .iter()
-            .map(|found| (found.address, found.sniffs))
-            .collect::<Vec<_>>(),
-        [(IpAddr::from(FRIEND), 1)]
+        found.map(|found| (found.summary.address, found.summary.sniffs)),
+        Some((IpAddr::from(FRIEND), 1))
     );
     assert!(watching.stop_capture());
     assert_eq!(watching.stop(), Ok(()));
     let again = sniffer(Ok(scratch.folders()), TestCapture::opened());
-    let everyone = ask(again.storage_handle(), |reply| {
-        Command::History(Query::Everyone, reply)
-    })
-    .expect("history answers");
+    let everyone = ask(again.storage_handle(), Command::Everyone).expect("history answers");
     assert_eq!(
         everyone
             .iter()
@@ -1802,11 +1791,7 @@ fn stop_saves_every_packet_the_capture_already_fed() {
     let busy = StorageReply::to(Sink::new(move |_| {
         gate.lock().is_ok_and(|gate| gate.recv().is_ok())
     }));
-    assert!(
-        watching
-            .storage_handle()
-            .has_sent(Command::History(Query::Everyone, busy))
-    );
+    assert!(watching.storage_handle().has_sent(Command::Everyone(busy)));
     assert!(has_started(&watching));
     assert!(until(&watching, || watching.capture().peer_count
         == crate::peers::PEER_LIMIT));
@@ -1820,10 +1805,7 @@ fn stop_saves_every_packet_the_capture_already_fed() {
         .expect("the release thread ends")
         .expect("the capture still waits for the release");
     let again = sniffer(Ok(scratch.folders()), TestCapture::opened());
-    let everyone = ask(again.storage_handle(), |reply| {
-        Command::History(Query::Everyone, reply)
-    })
-    .expect("history answers");
+    let everyone = ask(again.storage_handle(), Command::Everyone).expect("history answers");
     assert_eq!(everyone.len(), crate::peers::PEER_LIMIT);
 }
 

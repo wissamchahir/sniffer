@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use sniffer_engine::export::{join_json, json_row};
 use sniffer_engine::local_time::PeerTime;
 use sniffer_engine::sightings::Sighting;
-use sniffer_engine::storage::{PeerHistory, PeerNotes};
+use sniffer_engine::storage::{PeerHistory, PeerNotes, PeerSummary};
 use sniffer_engine::times::PeerTimes;
 
 use crate::json::Json;
@@ -28,7 +28,10 @@ fn history_of(found: Option<&PeerHistory>) -> Vec<String> {
     match found {
         None => vec![wording::NEVER_SEEN.to_owned()],
         Some(found) => {
-            let mut lines = vec![wording::peer_summary(found), wording::seen(found.seen)];
+            let mut lines = vec![
+                wording::peer_summary(&found.summary),
+                wording::seen(found.summary.seen),
+            ];
             lines.extend(table::lines(
                 wording::times_rows(PeerTimes::of_history(found)).into_iter(),
             ));
@@ -38,7 +41,7 @@ fn history_of(found: Option<&PeerHistory>) -> Vec<String> {
     }
 }
 
-pub(super) fn history(found: &[PeerHistory]) -> String {
+pub(super) fn history(found: &[PeerSummary]) -> String {
     let lines = if found.is_empty() {
         vec![wording::EMPTY_HISTORY.to_owned()]
     } else {
@@ -101,7 +104,7 @@ pub(super) fn peer_json(peer: IpAddr, found: &Found<'_>) -> Json {
     ])
 }
 
-pub(super) fn history_list_json(found: &[PeerHistory]) -> Json {
+pub(super) fn history_list_json(found: &[PeerSummary]) -> Json {
     Json::Object(vec![(
         "peers",
         Json::list(found.iter().enumerate(), |(index, found)| {
@@ -115,7 +118,7 @@ pub(super) fn history_list_json(found: &[PeerHistory]) -> Json {
     )])
 }
 
-fn summary(found: &PeerHistory) -> Vec<(&'static str, Json)> {
+fn summary(found: &PeerSummary) -> Vec<(&'static str, Json)> {
     vec![
         ("first_seen", Json::Time(found.first_seen)),
         ("last_seen", Json::Time(found.last_seen)),
@@ -126,13 +129,14 @@ fn summary(found: &PeerHistory) -> Vec<(&'static str, Json)> {
 }
 
 fn history_json(found: &PeerHistory) -> Json {
-    let mut members = summary(found);
+    let mut members = summary(&found.summary);
+    let seen = found.summary.seen;
     members.extend([
-        ("seen_day", Json::count(found.seen.day)),
-        ("seen_week", Json::count(found.seen.week)),
-        ("seen_month", Json::count(found.seen.month)),
-        ("seen_year", Json::count(found.seen.year)),
-        ("seen_all_time", Json::count(found.seen.all_time)),
+        ("seen_day", Json::count(seen.day)),
+        ("seen_week", Json::count(seen.week)),
+        ("seen_month", Json::count(seen.month)),
+        ("seen_year", Json::count(seen.year)),
+        ("seen_all_time", Json::count(seen.all_time)),
         (
             "sessions",
             Json::list(&found.joins, |join| Json::Written(join_json(join))),

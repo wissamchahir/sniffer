@@ -1,7 +1,6 @@
 use std::io::Write;
 
 use sniffer_engine::sniffer::Need;
-use sniffer_engine::storage::Query;
 
 use super::render;
 use super::target::resolve;
@@ -20,7 +19,7 @@ pub(super) fn peer(
     let peer = resolve(&options, host)?;
     let text = with_engine(host, |sniffer| {
         let notes = sniffer.notes(peer)?;
-        let found = sniffer.history(Query::Peer(peer))?.pop();
+        let found = sniffer.history(peer)?;
         crate::waiting::ready(sniffer, host, &[Need::Lists, Need::Addresses(vec![peer])])?;
         let sightings = sniffer.sightings_of(&[peer]);
         let peer_time = sniffer.local_time(peer);
@@ -57,7 +56,7 @@ pub(super) fn history(
     let (format, arguments) = chosen_format(arguments)?;
     options(&arguments, wording::JSON_ONLY)?;
     let text = with_storage(host, |storage| {
-        let found = storage.history(Query::Everyone)?;
+        let found = storage.everyone()?;
         Ok(rendered(
             format,
             || render::history(&found),

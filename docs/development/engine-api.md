@@ -59,7 +59,7 @@ When more than one applies, `stop` reports `Save` first, then `StillRunning`, th
 `service::Handle::finish` answers `service::FinishError::Stopped(Stopped)` or `service::FinishError::StillRunning(thread)`.
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
-`StorageOnly::edit(Edit)` saves one edit, `StorageOnly::history(Query)` reads history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
+`StorageOnly::edit(Edit)` saves one edit, `StorageOnly::everyone()` reads every peer's summary, `StorageOnly::history(peer)` reads one peer's history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
 `Parts::windows()` exists only on Windows, and its ten fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line`, `neighbours`, `zones`, `owners` and `clock`, are public, so tests and previews can build fake ones.
 `Parts::offline(capture)` runs the engine on the capture it is given and nothing else: no folder, no network, no lookups, no list downloads, no echoes, no neighbours and no zones, with the built-in owners, on the system clock, as the benchmark replays a recording.
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
@@ -643,7 +643,7 @@ History records itself from the capture feed; a window only reads it.
 ### Reading its state
 
 `Sniffer::choice()` gives the remembered adapter, `Sniffer::device_choice()` the remembered device, `Sniffer::rules()` gives the saved hide rules as a list of `hiding::Rule`, and `Sniffer::notes(peer)` gives one peer's label, note and lists, as `StorageOnly::notes` does.
-`Sniffer::history(Query)` reads history while the other services run, as `StorageOnly::history` reads it alone.
+`Sniffer::everyone()` and `Sniffer::history(peer)` read history while the other services run, as `StorageOnly::everyone` and `StorageOnly::history` read it alone.
 A notebook that didn't open answers with the `Problem` that says why, never with an empty list.
 
 ```rust
@@ -667,9 +667,10 @@ Every edit is saved the moment it is made.
 | Method                                                    | Answer                                             |
 | --------------------------------------------------------- | -------------------------------------------------- |
 | `StorageOnly::edit(Edit)`                                 | `Ok(())`, or the `Problem`                         |
-| `StorageOnly::history(Query)`                             | every peer, or one, with its joins and seen counts |
+| `StorageOnly::everyone()`                                 | every peer's summary and seen counts               |
+| `StorageOnly::history(peer)`                              | one peer with its joins and seen counts            |
 | `StorageOnly::notes(peer)`                                | one peer's label, note and lists                   |
-| `Sniffer::history(Query)`                                 | the same history while the other services run      |
+| `Sniffer::everyone()`, `Sniffer::history(peer)`           | the same history while the other services run      |
 | `Sniffer::sessions_before(peer)`                          | how many sessions it appeared in before this run, or the `Problem` |
 | `Sniffer::notes(peer)`                                    | the same label, note and lists                     |
 | `Sniffer::rules()`                                        | the saved rules, or the `Problem`                  |
@@ -682,20 +683,21 @@ Every edit is saved the moment it is made.
 A rule is added or turned on only through `Sniffer::hide`, and turned off or removed only through `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
 
 ```rust
-use sniffer_engine::storage::{Edit, Query};
+use sniffer_engine::storage::Edit;
 
 storage.edit(Edit::Label { peer: address, text: Some("Sam".to_owned()) })
     .map_err(|problem| problem.to_string())?;
-let everyone = storage.history(Query::Everyone)
+let everyone = storage.everyone()
     .map_err(|problem| problem.to_string())?;
 ```
 
-`StorageOnly::edit` and `history` block until storage answers, so a window calls them off its own thread.
+`StorageOnly::edit`, `everyone` and `history` block until storage answers, so a window calls them off its own thread.
 A request dropped unanswered reads as `Problem::Stopped`.
 
 | Type                   | Fields                                                                                                                                                                                                                                             |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()`, `last_rejoin()`, `stayed()`, `latest_session()`; `seen: SeenCounts`, its sessions in each rolling period |
+| `storage::PeerSummary` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `join_count`; `rejoins()`; `seen: SeenCounts`, its sessions in each rolling period |
+| `storage::PeerHistory` | `summary: PeerSummary`; `joins: Vec<StoredJoin>`; `last_rejoin()`, `stayed()`, `latest_session()` |
 | `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`, `gaps: Option<Spread>`, `remote_ports: Option<PortTrail>`, `local_ports: Option<PortTrail>`                                          |
 | `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period; the app words them in `wording::seen`                                                                                                               |
 
@@ -758,8 +760,8 @@ let counts = storage.add_to_list(friends, addresses).map_err(|problem| problem.t
 | `storage::ImportFailure` | why a file is refused: `TooBig`, `Unreadable`, `NotJson`, `Missing`, `NotObject`, `WrongFormat`, `WrongVersion`, `Newer` or `Entry`, which names the address and what is wrong with it; the app words it in `wording::import_failure` |
 | `storage::AddressList`   | `read`, `check`, `addresses` and `refused_lines`; `storage::AddressListFailure` is `TooBig`, `Unreadable`, `NotText`, `Line`, which names the line, or `TooMany`; the app words it in `wording::address_list_failure`                   |
 
-`PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
-`PeerHistory::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
+`PeerSummary::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
+`PeerSummary::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
 `last_rejoin()` gives the first packet of the latest stay after a leave, `stayed()` adds each stay's last packet minus its first, and `latest_session()` gives the peer's newest sniff's `Times`.
 `PeerTimes::of_history(&PeerHistory)` puts the peer's newest sniff's times in `last_session` and every join's times in `all_time`, so a front end reads both sides from one value.
 A `StoredJoin`'s `sent` and `received` carry the packet sizes saved for that join, and `sizes` is `None` for a join saved before Sniffer kept them.

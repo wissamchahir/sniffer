@@ -8,7 +8,7 @@ use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{Approved, Outcome, RuleId, Step};
 use crate::service::{Moment, Publisher, Service};
-use crate::storage::history::{Health, HistoryRecorder, PeerHistory};
+use crate::storage::history::{Health, HistoryRecorder, PeerHistory, PeerSummary};
 use crate::storage::notebook::{Change, Changed, Edit, EditError, ListName, Loaded};
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 
@@ -17,11 +17,6 @@ use super::{history, notebook};
 use super::Stored;
 use super::files::{File, Unopened};
 use super::reply::{Problem, StorageReply};
-
-pub enum Query {
-    Everyone,
-    Peer(IpAddr),
-}
 
 pub enum Command {
     Edit(Edit, StorageReply<()>),
@@ -38,7 +33,8 @@ pub enum Command {
     Hide(Vec<Approved>, StorageReply<Vec<Outcome>>),
     TurnRuleOff(RuleId, StorageReply<()>),
     RemoveRule(RuleId, StorageReply<()>),
-    History(Query, StorageReply<Vec<PeerHistory>>),
+    Everyone(StorageReply<Vec<PeerSummary>>),
+    History(IpAddr, StorageReply<Option<PeerHistory>>),
     SessionsBefore(IpAddr, StorageReply<u64>),
 }
 
@@ -107,15 +103,16 @@ impl Storage {
         Ok(notebook::load(opened(&self.notebook)?)?)
     }
 
-    fn history(&mut self, query: &Query, now: Moment) -> Result<Vec<PeerHistory>, Problem> {
+    fn everyone(&mut self, now: Moment) -> Result<Vec<PeerSummary>, Problem> {
         let database = opened(&self.history)?;
         self.recorder.save(database, now)?;
-        Ok(match query {
-            Query::Everyone => history::everyone(database, now.wall)?,
-            Query::Peer(address) => history::peer(database, *address, now.wall)?
-                .into_iter()
-                .collect(),
-        })
+        Ok(history::everyone(database, now.wall)?)
+    }
+
+    fn history(&mut self, address: IpAddr, now: Moment) -> Result<Option<PeerHistory>, Problem> {
+        let database = opened(&self.history)?;
+        self.recorder.save(database, now)?;
+        Ok(history::peer(database, address, now.wall)?)
     }
 
     fn sessions_before(&self, peer: IpAddr) -> Result<u64, Problem> {
@@ -293,8 +290,13 @@ impl Service for StorageService {
             Command::RemoveRule(id, reply) => reply.send(self.write(|database| {
                 notebook::remove_rule(database, id).map(|id| Changed::one(Change::RemovedRule(id)))
             })),
-            Command::History(query, reply) => {
-                let found = self.storage.history(&query, now);
+            Command::Everyone(reply) => {
+                let found = self.storage.everyone(now);
+                self.report(&self.storage.health());
+                reply.send(found);
+            }
+            Command::History(address, reply) => {
+                let found = self.storage.history(address, now);
                 self.report(&self.storage.health());
                 reply.send(found);
             }

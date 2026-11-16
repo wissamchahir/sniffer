@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use sniffer_engine::line::{Reply, Unreachable};
 use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_TIMEOUT, NotOneHost, PingRequest, Tally};
-use sniffer_engine::storage::{PeerHistory, PeerNotes, Query};
+use sniffer_engine::storage::{PeerNotes, PeerSummary};
 
 use crate::command::{
     COUNT_FLAG, CommandFailure, Format, Host, Options, PEER_FLAG, Subcommand, TIMEOUT_FLAG,
@@ -47,7 +47,7 @@ pub(crate) fn not_one_host(refused: NotOneHost) -> CommandFailure {
 }
 
 struct Listed {
-    found: PeerHistory,
+    found: PeerSummary,
     notes: PeerNotes,
 }
 
@@ -55,10 +55,12 @@ fn listed(peer: IpAddr, host: &Host<'_>) -> Result<Listed, CommandFailure> {
     with_storage(host, |storage| {
         let notes = storage.notes(peer)?;
         let found = storage
-            .history(Query::Peer(peer))?
-            .pop()
+            .history(peer)?
             .ok_or_else(|| CommandFailure::Usage(wording::not_a_listed_peer(peer)))?;
-        Ok(Listed { found, notes })
+        Ok(Listed {
+            found: found.summary,
+            notes,
+        })
     })
 }
 

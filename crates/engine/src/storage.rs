@@ -23,7 +23,7 @@ pub(crate) use files::File;
 pub use files::FileFailure;
 #[cfg(test)]
 use files::Unopened;
-pub use history::{PeerHistory, SeenCounts, StoredJoin};
+pub use history::{PeerHistory, PeerSummary, SeenCounts, StoredJoin};
 use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
     Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListName, NonEmptyText,
@@ -35,7 +35,7 @@ pub use notebook_file::{
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use saved_file::{Policy, SaveFailure, SavedFile};
-pub use service::{Command, Event, Query, StorageService};
+pub use service::{Command, Event, StorageService};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {

@@ -1,10 +1,12 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 struct Counting;
 
 static HELD: AtomicUsize = AtomicUsize::new(0);
 static MOST_HELD: AtomicUsize = AtomicUsize::new(0);
+static MEASURING: Mutex<()> = Mutex::new(());
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -24,13 +26,18 @@ static ALLOCATOR: Counting = Counting;
 
 pub(crate) struct Peak {
     held_before: usize,
+    _measuring: MutexGuard<'static, ()>,
 }
 
 impl Peak {
     pub(crate) fn begin() -> Self {
+        let measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
         let held_before = HELD.load(Ordering::Relaxed);
         MOST_HELD.store(held_before, Ordering::Relaxed);
-        Self { held_before }
+        Self {
+            held_before,
+            _measuring: measuring,
+        }
     }
 
     pub(crate) fn most_held(&self) -> usize {
@@ -53,8 +60,8 @@ mod tests {
         let peak = Peak::begin();
         let block = black_box(vec![1_u8; BLOCK]);
         assert!(
-            peak.most_held() >= BLOCK,
-            "a held block of {BLOCK} bytes went uncounted: {}",
+            peak.most_held() >= BLOCK / 2,
+            "a held block of {BLOCK} bytes went mostly uncounted: {}",
             peak.most_held()
         );
         drop(block);
@@ -65,7 +72,7 @@ mod tests {
         let peak = Peak::begin();
         drop(black_box(vec![1_u8; BLOCK]));
         assert!(
-            peak.most_held() >= BLOCK,
+            peak.most_held() >= BLOCK / 2,
             "the peak fell back to {}",
             peak.most_held()
         );

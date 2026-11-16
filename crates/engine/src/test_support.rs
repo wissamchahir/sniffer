@@ -46,7 +46,7 @@ use crate::service::{Cause, Clock, Moment, Sink, StartError, Stepping};
 use crate::session::{Numbers, Owners};
 use crate::sniffer::{Need, Parts, Readiness, Sniffer};
 use crate::special::Registry;
-use crate::storage::{Command as StorageCommand, PeerHistory, Problem, Query, StorageReply};
+use crate::storage::{Command as StorageCommand, PeerSummary, Problem, StorageReply};
 
 pub mod recording_text;
 mod source;
@@ -477,7 +477,7 @@ pub fn hold_storage_until_asked_to_stop(sniffer: &Sniffer) -> HeldStorage {
     let storage = sniffer.storage_handle().commands();
     let (started, has_started) = mpsc::channel();
     let (finished, has_finished) = mpsc::channel();
-    let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerHistory>, Problem>| {
+    let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerSummary>, Problem>| {
         let _ = started.send(());
         let deadline = Instant::now() + PATIENCE;
         while storage.is_accepting() && Instant::now() < deadline {
@@ -488,7 +488,7 @@ pub fn hold_storage_until_asked_to_stop(sniffer: &Sniffer) -> HeldStorage {
     }));
     let _ = sniffer
         .storage_handle()
-        .has_sent(StorageCommand::History(Query::Everyone, busy));
+        .has_sent(StorageCommand::Everyone(busy));
     HeldStorage {
         started: has_started,
         finished: has_finished,

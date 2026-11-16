@@ -17,7 +17,7 @@ use crate::service::{Changes, Handle, MAILBOX_CEILING, Waited, start};
 use crate::session::numbers::tests::report_with;
 use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
 use crate::sniffer::Sniffer;
-use crate::storage::{Event as StorageEvent, Query};
+use crate::storage::Event as StorageEvent;
 use crate::test_support::{ManualClock, Opening, TestCapture, wi_fi};
 use crate::test_support::{Scratch, THIS_COMPUTER, TestEngine, WI_FI_DESCRIPTION, WI_FI_ID};
 use crate::test_support::{has_started, until};
@@ -569,13 +569,10 @@ fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
     let found = Mutex::new(None);
     assert!(until(&sniffer, || {
         let mut found = found.lock().recovered();
-        *found = sniffer
-            .history(Query::Peer(PLAYER.into()))
-            .expect("history answers")
-            .pop();
+        *found = sniffer.history(PLAYER.into()).expect("history answers");
         found
             .as_ref()
-            .is_some_and(|found| found.join_count == 1 && found.joins.len() == 1)
+            .is_some_and(|found| found.summary.join_count == 1 && found.joins.len() == 1)
     }));
     assert_eq!(sniffer.stop(), Ok(()));
 }
@@ -607,17 +604,23 @@ fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
     let found = Mutex::new(None);
     assert!(until(&sniffer, || {
         let mut found = found.lock().recovered();
-        *found = sniffer
-            .history(Query::Peer(PLAYER.into()))
-            .expect("history answers")
-            .pop();
-        found.as_ref().is_some_and(|found| found.join_count == 2)
+        *found = sniffer.history(PLAYER.into()).expect("history answers");
+        found
+            .as_ref()
+            .is_some_and(|found| found.summary.join_count == 2)
     }));
     let found = found
         .into_inner()
         .recovered()
         .expect("the peer is in history");
-    assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
+    assert_eq!(
+        (
+            found.summary.sniffs,
+            found.summary.join_count,
+            found.summary.rejoins()
+        ),
+        (1, 2, 1)
+    );
     assert_eq!(sniffer.stop(), Ok(()));
 }
 
@@ -692,12 +695,9 @@ fn a_rejoin_reaches_history_before_the_packets_after_it() {
     let found = Mutex::new(None);
     assert!(until(&sniffer, || {
         let mut found = found.lock().recovered();
-        *found = sniffer
-            .history(Query::Peer(PLAYER.into()))
-            .expect("history answers")
-            .pop();
+        *found = sniffer.history(PLAYER.into()).expect("history answers");
         found.as_ref().is_some_and(|found| {
-            found.join_count == 2
+            found.summary.join_count == 2
                 && found
                     .joins
                     .last()
@@ -708,7 +708,14 @@ fn a_rejoin_reaches_history_before_the_packets_after_it() {
         .into_inner()
         .recovered()
         .expect("the peer is in history");
-    assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
+    assert_eq!(
+        (
+            found.summary.sniffs,
+            found.summary.join_count,
+            found.summary.rejoins()
+        ),
+        (1, 2, 1)
+    );
     let joins: Vec<(SystemTime, SystemTime, u64, u64)> = found
         .joins
         .iter()

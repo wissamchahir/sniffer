@@ -28,7 +28,8 @@ use crate::session::{Owner, Owners, SessionService};
 use crate::setting::Setting;
 use crate::storage::{
     AddressList, Command as StorageCommand, Counts, Edit, Export, ExportFailure, ImportReport,
-    ListName, NotebookFile, PeerHistory, PeerNotes, Problem, Query, StorageService, Stored, ask,
+    ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Problem, StorageService, Stored,
+    ask,
 };
 use crate::watching::DeviceChoice;
 
@@ -241,8 +242,12 @@ impl Sniffer {
         self.storage.read(|stored| stored.choice().clone())
     }
 
-    pub fn history(&self, query: Query) -> Result<Vec<PeerHistory>, Problem> {
-        ask(&self.storage, |reply| StorageCommand::History(query, reply))
+    pub fn everyone(&self) -> Result<Vec<PeerSummary>, Problem> {
+        ask(&self.storage, StorageCommand::Everyone)
+    }
+
+    pub fn history(&self, peer: IpAddr) -> Result<Option<PeerHistory>, Problem> {
+        ask(&self.storage, |reply| StorageCommand::History(peer, reply))
     }
 
     pub fn sessions_before(&self, peer: IpAddr) -> Result<u64, Problem> {
@@ -440,8 +445,12 @@ impl StorageOnly {
         ask(&self.storage, |reply| StorageCommand::Edit(edit, reply))
     }
 
-    pub fn history(&self, query: Query) -> Result<Vec<PeerHistory>, Problem> {
-        ask(&self.storage, |reply| StorageCommand::History(query, reply))
+    pub fn everyone(&self) -> Result<Vec<PeerSummary>, Problem> {
+        ask(&self.storage, StorageCommand::Everyone)
+    }
+
+    pub fn history(&self, peer: IpAddr) -> Result<Option<PeerHistory>, Problem> {
+        ask(&self.storage, |reply| StorageCommand::History(peer, reply))
     }
 
     pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {

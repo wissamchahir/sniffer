@@ -1,8 +1,6 @@
 use std::net::IpAddr;
 use std::num::NonZeroUsize;
 
-use sniffer_engine::storage::Query;
-
 use crate::command::{CommandFailure, Host, Options, PEER_FLAG, with_storage};
 use crate::wording;
 
@@ -33,7 +31,7 @@ pub(crate) fn resolve(options: &Options<'_>, host: &Host<'_>) -> Result<IpAddr, 
         let not_a_peer = || CommandFailure::Usage(wording::not_a_peer(given));
         let row = given.parse::<NonZeroUsize>().map_err(|_| not_a_peer())?;
         storage
-            .history(Query::Everyone)?
+            .everyone()?
             .get(row.get().saturating_sub(1))
             .map(|found| found.address)
             .ok_or_else(not_a_peer)

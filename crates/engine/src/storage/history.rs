@@ -17,7 +17,7 @@ mod table;
 
 use self::query::{JoinNumber, SniffNumber};
 use self::table::write_run;
-pub use query::{PeerHistory, StoredJoin};
+pub use query::{PeerHistory, PeerSummary, StoredJoin};
 pub(crate) use query::{everyone, peer, sessions_before};
 pub use seen::SeenCounts;
 #[cfg(test)]
