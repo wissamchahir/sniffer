@@ -89,9 +89,9 @@ mod tests {
 
     use super::super::Recording;
     use super::record_to;
-    use crate::capture::tests::{Opening, Scratch, TestCapture, wi_fi};
     use crate::command::run;
-    use crate::command::tests::{run_creating, run_without_engine};
+    use crate::test_support::{Opening, Scratch, TestCapture, wi_fi};
+    use crate::test_support::{run_creating, run_without_engine};
     use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
 
     fn datagram() -> Datagram {

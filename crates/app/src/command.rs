@@ -464,12 +464,10 @@ pub(crate) mod tests {
 
     use sniffer_engine::hiding::Target;
     use sniffer_engine::lock::Recovered;
-    use sniffer_engine::sniffer::{Parts, Sniffer};
+    use sniffer_engine::sniffer::Sniffer;
 
     use sniffer_engine::message::Message;
     use sniffer_engine::service::{StartError, StartFailure};
-
-    use crate::toast::{Notice, Refusal};
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
@@ -478,121 +476,9 @@ pub(crate) mod tests {
         ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, commands, deadline_at, main, options,
         positional, run, unable_to_start, with_engine,
     };
-    use crate::capture::tests::{Opening, Scratch, TestCapture, wi_fi};
-    use crate::recording;
-
-    pub(crate) struct Outcome {
-        pub(crate) code: u8,
-        pub(crate) output: String,
-        pub(crate) errors: String,
-    }
+    use crate::test_support::{Opening, Outcome, Scratch, TestCapture, run_without_engine, wi_fi};
 
     const PATIENCE: Duration = sniffer_engine::test_support::PATIENCE;
-
-    pub(crate) use sniffer_engine::test_support::clock as now;
-
-    pub(crate) fn run_creating(
-        arguments: &[&str],
-        parts: impl Fn() -> Parts + Send + 'static,
-        typed: &str,
-        create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
-    ) -> Outcome {
-        run_creating_with(
-            arguments,
-            parts,
-            typed,
-            create,
-            recording::link,
-            crate::test_support::is_never_interrupted,
-        )
-    }
-
-    pub(crate) fn run_creating_with(
-        arguments: &[&str],
-        parts: impl Fn() -> Parts + Send + 'static,
-        typed: &str,
-        create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
-        link: fn(&str, &str) -> io::Result<()>,
-        is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Outcome {
-        run_notifying(
-            arguments,
-            parts,
-            typed,
-            create,
-            link,
-            is_interrupted,
-            crate::test_support::accepts_notice,
-        )
-    }
-
-    pub(crate) fn run_notifying(
-        arguments: &[&str],
-        parts: impl Fn() -> Parts + Send + 'static,
-        typed: &str,
-        create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
-        link: fn(&str, &str) -> io::Result<()>,
-        is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
-        notify: impl Fn(&Notice) -> Result<(), Refusal> + Send + Sync + 'static,
-    ) -> Outcome {
-        let arguments: Vec<String> = arguments
-            .iter()
-            .map(|&argument| argument.to_owned())
-            .collect();
-        let (sender, receiver) = mpsc::channel();
-        let typed = typed.to_owned();
-        thread::spawn(move || {
-            let (mut output, mut errors) = (Vec::new(), Vec::new());
-            let typed = crate::test_support::TypedLines::new(&typed);
-            let is_interrupted_once_read = || {
-                typed.wait_once_taken();
-                is_interrupted()
-            };
-            let host = crate::test_support::host()
-                .assembling(&parts)
-                .typing(&typed.typed)
-                .creating(&create)
-                .linking(&link)
-                .interrupted_by(&is_interrupted_once_read)
-                .notifying(&notify);
-            let code = run(&arguments, &mut output, &mut errors, &host);
-            let _ = sender.send(Outcome {
-                code,
-                output: String::from_utf8(output).expect("the output is text"),
-                errors: String::from_utf8(errors).expect("the errors are text"),
-            });
-        });
-        receiver
-            .recv_timeout(PATIENCE)
-            .expect("the command ends in time")
-    }
-
-    pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
-        run_creating(arguments, || unreachable!(), "", recording::create)
-    }
-
-    pub(crate) fn run_without_engine_creating(
-        arguments: &[&str],
-        create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
-    ) -> Outcome {
-        let parts = || -> Parts { unreachable!("no engine") };
-        run_creating(arguments, parts, "", create)
-    }
-
-    pub(crate) fn run_without_engine_linking(
-        arguments: &[&str],
-        link: fn(&str, &str) -> io::Result<()>,
-    ) -> Outcome {
-        let parts = || -> Parts { unreachable!("no engine") };
-        run_creating_with(
-            arguments,
-            parts,
-            "",
-            recording::create,
-            link,
-            crate::test_support::is_never_interrupted,
-        )
-    }
 
     const HELP_LINE: &str = "  sniffer help";
 

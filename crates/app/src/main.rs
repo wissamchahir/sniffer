@@ -65,9 +65,10 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 40] = [
+    const SOURCES: [(&str, &str); 44] = [
         ("alerts.rs", include_str!("alerts.rs")),
         ("capture.rs", include_str!("capture.rs")),
+        ("capture/tests.rs", include_str!("capture/tests.rs")),
         ("check.rs", include_str!("check.rs")),
         ("command.rs", include_str!("command.rs")),
         ("devices.rs", include_str!("devices.rs")),
@@ -76,6 +77,7 @@ mod tests {
         ("interrupt.rs", include_str!("interrupt.rs")),
         ("lists.rs", include_str!("lists.rs")),
         ("lists/render.rs", include_str!("lists/render.rs")),
+        ("lists/tests.rs", include_str!("lists/tests.rs")),
         ("lookups.rs", include_str!("lookups.rs")),
         ("main.rs", include_str!("main.rs")),
         ("ping.rs", include_str!("ping.rs")),
@@ -84,8 +86,10 @@ mod tests {
         ("recording/record.rs", include_str!("recording/record.rs")),
         ("session.rs", include_str!("session.rs")),
         ("sightings.rs", include_str!("sightings.rs")),
+        ("sightings/tests.rs", include_str!("sightings/tests.rs")),
         ("storage.rs", include_str!("storage.rs")),
         ("storage/render.rs", include_str!("storage/render.rs")),
+        ("storage/tests.rs", include_str!("storage/tests.rs")),
         ("table.rs", include_str!("table.rs")),
         ("toast.rs", include_str!("toast.rs")),
         ("toast/windows.rs", include_str!("toast/windows.rs")),

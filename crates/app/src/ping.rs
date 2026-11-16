@@ -174,13 +174,10 @@ mod tests {
     use sniffer_engine::test_support::{Asked, Scratch, ScriptedPinger};
 
     use super::ping;
-    use crate::capture::tests::wi_fi;
-    use crate::command::{
-        CommandFailure,
-        tests::{Outcome, run_creating, run_creating_with, run_without_engine},
+    use crate::command::CommandFailure;
+    use crate::test_support::{
+        ClosesAt, Outcome, kept, run_creating, run_creating_with, run_without_engine, wi_fi,
     };
-    use crate::lists::tests::kept;
-    use crate::test_support::ClosesAt;
 
     const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
     const ROUTER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));

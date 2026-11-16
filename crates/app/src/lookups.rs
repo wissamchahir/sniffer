@@ -131,10 +131,10 @@ mod tests {
     use sniffer_engine::source::{Origin, Source, Sourced};
 
     use super::{look_up, render};
-    use crate::capture::tests::{Opening, TestCapture};
     use crate::command::CommandFailure;
-    use crate::command::tests::{run_creating, run_creating_with};
     use crate::test_support::{CLASSED_PEERS, classes_analysed, recording_of};
+    use crate::test_support::{Opening, TestCapture};
+    use crate::test_support::{run_creating, run_creating_with};
     use sniffer_engine::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages};
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);

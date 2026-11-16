@@ -1,6 +1,21 @@
+use sniffer_engine::adapter::Adapter;
+use sniffer_engine::capture::CaptureEvent;
 use sniffer_engine::lock::Recovered;
+use sniffer_engine::lookups::ScriptedLookups;
+use sniffer_engine::network::ScriptedNetwork;
+use sniffer_engine::sniffer::Parts;
+use sniffer_engine::test_support::fixtures::{CLOUDFLARE, COUNTRIES};
+use sniffer_engine::test_support::{Page, ServedPages};
+
+use crate::toast::{Notice, Refusal};
 
 pub(crate) use sniffer_engine::test_support::UnpluggedPinger;
+#[cfg(test)]
+pub(crate) use sniffer_engine::test_support::clock as now;
+#[cfg(test)]
+pub(crate) use sniffer_engine::test_support::{
+    Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi,
+};
 
 #[cfg(test)]
 pub(crate) fn until(
@@ -48,7 +63,7 @@ pub(crate) fn classes_analysed(recording: &str) -> Vec<(String, String)> {
     let scratch = sniffer_engine::test_support::Scratch::new();
     let path = scratch.path().join("classes.recording");
     std::fs::write(&path, recording).expect("the recording is written");
-    let analysed = crate::command::tests::run_without_engine(&["analyse", &path.to_string_lossy()]);
+    let analysed = run_without_engine(&["analyse", &path.to_string_lossy()]);
     assert_eq!(analysed.code, 0, "{}", analysed.errors);
     analysed
         .output
@@ -282,5 +297,215 @@ impl<'host> crate::command::Host<'host> {
     ) -> Self {
         self.notify = notify;
         self
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct Outcome {
+    pub(crate) code: u8,
+    pub(crate) output: String,
+    pub(crate) errors: String,
+}
+
+#[cfg(test)]
+pub(crate) fn run_creating(
+    arguments: &[&str],
+    parts: impl Fn() -> Parts + Send + 'static,
+    typed: &str,
+    create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+) -> Outcome {
+    run_creating_with(
+        arguments,
+        parts,
+        typed,
+        create,
+        crate::recording::link,
+        is_never_interrupted,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn run_creating_with(
+    arguments: &[&str],
+    parts: impl Fn() -> Parts + Send + 'static,
+    typed: &str,
+    create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+    link: fn(&str, &str) -> std::io::Result<()>,
+    is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
+) -> Outcome {
+    run_notifying(
+        arguments,
+        parts,
+        typed,
+        create,
+        link,
+        is_interrupted,
+        accepts_notice,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn run_notifying(
+    arguments: &[&str],
+    parts: impl Fn() -> Parts + Send + 'static,
+    typed: &str,
+    create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+    link: fn(&str, &str) -> std::io::Result<()>,
+    is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
+    notify: impl Fn(&Notice) -> Result<(), Refusal> + Send + Sync + 'static,
+) -> Outcome {
+    let arguments: Vec<String> = arguments
+        .iter()
+        .map(|&argument| argument.to_owned())
+        .collect();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let typed = typed.to_owned();
+    std::thread::spawn(move || {
+        let (mut output, mut errors) = (Vec::new(), Vec::new());
+        let typed = TypedLines::new(&typed);
+        let is_interrupted_once_read = || {
+            typed.wait_once_taken();
+            is_interrupted()
+        };
+        let host = host()
+            .assembling(&parts)
+            .typing(&typed.typed)
+            .creating(&create)
+            .linking(&link)
+            .interrupted_by(&is_interrupted_once_read)
+            .notifying(&notify);
+        let code = crate::command::run(&arguments, &mut output, &mut errors, &host);
+        let _ = sender.send(Outcome {
+            code,
+            output: String::from_utf8(output).expect("the output is text"),
+            errors: String::from_utf8(errors).expect("the errors are text"),
+        });
+    });
+    receiver
+        .recv_timeout(sniffer_engine::test_support::PATIENCE)
+        .expect("the command ends in time")
+}
+
+#[cfg(test)]
+pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
+    run_creating(arguments, || unreachable!(), "", crate::recording::create)
+}
+
+#[cfg(test)]
+pub(crate) fn run_without_engine_creating(
+    arguments: &[&str],
+    create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+) -> Outcome {
+    let parts = || -> Parts { unreachable!("no engine") };
+    run_creating(arguments, parts, "", create)
+}
+
+#[cfg(test)]
+pub(crate) fn run_without_engine_linking(
+    arguments: &[&str],
+    link: fn(&str, &str) -> std::io::Result<()>,
+) -> Outcome {
+    let parts = || -> Parts { unreachable!("no engine") };
+    run_creating_with(
+        arguments,
+        parts,
+        "",
+        crate::recording::create,
+        link,
+        is_never_interrupted,
+    )
+}
+
+#[cfg(test)]
+const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
+
+#[cfg(test)]
+pub(crate) const ZONED_CITIES: &[u8] = include_bytes!("../tests/cities-zones.mmdb.gz");
+
+#[cfg(test)]
+const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
+
+#[cfg(test)]
+const COUNTRIES_CHECKSUM: &[u8] =
+    b"96f60dfbe497b04691503e3544431c368ebdbcac30f3d90ee382bdab3be3e898  user-country.mmdb\n";
+
+#[cfg(test)]
+const ORIGIN_ASN_CHECKSUM: &[u8] =
+    b"9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc  origin-asn.mmdb\n";
+
+#[cfg(test)]
+const BOOTSTRAP: &[u8] =
+    b"{\"services\":[[[\"8.0.0.0/8\",\"173.245.48.0/20\"],[\"https://rdap.arin.net/registry/\"]]]}";
+
+#[cfg(test)]
+pub(crate) fn served_network() -> ScriptedNetwork {
+    ScriptedNetwork::serving(pages())
+}
+
+#[cfg(test)]
+fn pages() -> ServedPages {
+    pages_serving(CITIES)
+}
+
+#[cfg(test)]
+pub(crate) fn pages_serving(cities: &'static [u8]) -> ServedPages {
+    let pages = ServedPages::default();
+    pages.panics_on("example.com/panic");
+    pages.serve_containing("client/v4/ips", Page::answering(200, CLOUDFLARE));
+    pages.serve_containing("dbip-city-lite", Page::answering(200, cities));
+    pages.serve_containing("oui.csv", Page::answering(200, REGISTRY));
+    pages.serve_containing("rdap/ipv4.json", Page::answering(200, BOOTSTRAP));
+    pages.serve(
+        "https://github.com/sapics/ip-location-db/releases/download/checksum/user-country.mmdb.sha256",
+        Page::answering(200, COUNTRIES_CHECKSUM),
+    );
+    pages.serve(
+        "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
+        Page::answering(200, COUNTRIES),
+    );
+    pages.serve(
+        "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn.mmdb.sha256",
+        Page::answering(200, ORIGIN_ASN_CHECKSUM),
+    );
+    pages.serve(
+        "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb",
+        Page::answering(200, b"not a database"),
+    );
+    pages.serve_containing("example.com/slow", Page::answering(200, b"").slowing());
+    pages.serve_containing("example.com", Page::answering(200, b"<html>"));
+    pages
+}
+
+#[cfg(test)]
+pub(crate) fn fresh() -> Scratch {
+    Scratch::new()
+}
+
+#[cfg(test)]
+pub(crate) fn kept(
+    root: Scratch,
+    adapters: Vec<Adapter>,
+    events: Vec<CaptureEvent>,
+) -> impl Fn() -> Parts + Send + 'static {
+    kept_with(root, adapters, events, ScriptedLookups::default())
+}
+
+#[cfg(test)]
+pub(crate) fn kept_with(
+    root: Scratch,
+    adapters: Vec<Adapter>,
+    events: Vec<CaptureEvent>,
+    lookups: ScriptedLookups,
+) -> impl Fn() -> Parts + Send + 'static {
+    move || {
+        stepped()
+            .keeping(&root)
+            .watching(served_network())
+            .resolving(lookups.clone())
+            .capturing(TestCapture::with(
+                adapters.clone(),
+                Opening::Delivers(events.clone()),
+            ))
+            .parts()
     }
 }

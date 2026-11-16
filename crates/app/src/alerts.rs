@@ -98,8 +98,8 @@ mod tests {
         CONSOLE, FRIEND, GOOGLE, STEADY_DELAY, ScriptedNeighbours, ScriptedPinger, reply_after,
     };
 
-    use crate::capture::tests::{Opening, Scratch, TestCapture, hotspot, wi_fi};
-    use crate::command::tests::{Outcome, run_creating, run_notifying};
+    use crate::test_support::{Opening, Scratch, TestCapture, hotspot, wi_fi};
+    use crate::test_support::{Outcome, run_creating, run_notifying};
     use crate::toast::{Blocker, Notice, Refusal, Step};
 
     fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {

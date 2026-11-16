@@ -67,9 +67,9 @@ mod tests {
     use sniffer_engine::sniffer::Parts;
     use sniffer_engine::test_support::{INTERNET_PEER, outdated_npcap};
 
-    use crate::capture::tests::{Opening, TestCapture, WI_FI_ID, hotspot, wi_fi};
-    use crate::command::tests::{Outcome, now, run_creating};
-    use crate::lists::tests::{fresh, kept};
+    use crate::test_support::{Opening, TestCapture, WI_FI_ID, hotspot, wi_fi};
+    use crate::test_support::{Outcome, now, run_creating};
+    use crate::test_support::{fresh, kept};
 
     const HEADING: &str = "Checked Npcap, the adapters and console sharing.\n";
     const CAPTURED: &str =

@@ -98,7 +98,7 @@ mod tests {
     use sniffer_engine::recording::first_line;
 
     use super::super::Recording;
-    use crate::command::tests::{
+    use crate::test_support::{
         run_without_engine, run_without_engine_creating, run_without_engine_linking,
     };
 

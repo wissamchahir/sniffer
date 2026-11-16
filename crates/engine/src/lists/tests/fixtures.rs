@@ -1,24 +1,20 @@
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::capturing::Feed;
-use crate::connectivity::Reach;
-use crate::folders::{FolderError, Folders};
-use crate::http::{Header, HttpsAddress};
+use crate::http::HttpsAddress;
 use crate::lists::catalogue::{CATALOGUE, CatalogueEntry};
 use crate::lists::{
-    Command as ListsCommand, Failure, KnownDigests, ListStatus, Lists, ListsService, ListsSystem,
-    Settings, Sources, TrialAnswer,
+    Command as ListsCommand, Failure, ListStatus, Lists, ListsService, ListsSystem, Settings,
+    Sources, TrialAnswer,
 };
 use crate::network::{Network, ScriptedNetwork};
 use crate::service::{Changes, Handle, Reply, Sink, start};
 use crate::special::Registry;
-use crate::test_support::fixtures::{
-    CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS,
-};
-use crate::test_support::{Page, Scratch, ServedPages, settle};
+use crate::test_support::settle;
+
+pub(super) use crate::test_support::{Computer, MULLVAD, TAG};
 
 pub(super) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
@@ -27,127 +23,6 @@ pub(super) fn entry(key: &str) -> &'static CatalogueEntry {
         .iter()
         .find(|entry| entry.key == key)
         .expect("a catalogue entry")
-}
-
-pub(super) const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
-pub(super) const IANA_V6: &[u8] = b"Address Block,Globally Reachable\n2001:db8::/32,False\n";
-pub(super) const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
-pub(super) const TAG: &str = "\"seven\"";
-
-#[derive(Clone)]
-pub(crate) struct Computer {
-    pub(super) root: Scratch,
-    pub(super) trickles: String,
-    pub(super) slows: String,
-    pub(super) panics_on: Option<String>,
-    pub(super) pages: ServedPages,
-    pub(super) reports: Option<Reach>,
-    pub(super) has_no_watch: bool,
-    pub(super) hashing: KnownDigests,
-    pub(super) can_exchange: bool,
-    pub(super) has_folders: bool,
-    pub(super) folders_problem: Option<String>,
-    pub(super) retry_after: Option<(String, String)>,
-}
-
-impl Computer {
-    pub(crate) fn new() -> Self {
-        Self {
-            root: Scratch::new(),
-            trickles: "nothing trickles".to_owned(),
-            slows: "nothing slows".to_owned(),
-            panics_on: None,
-            pages: ServedPages::default(),
-            reports: Some(Reach::Internet),
-            has_no_watch: false,
-            hashing: KnownDigests::default(),
-            can_exchange: true,
-            has_folders: true,
-            folders_problem: None,
-            retry_after: None,
-        }
-    }
-
-    pub(super) fn asked(&self) -> Vec<(String, Vec<Header>)> {
-        self.pages.asked()
-    }
-
-    pub(super) fn served_pages(&self) -> ServedPages {
-        let pages = self.pages.clone();
-        if let Some((key, wait)) = &self.retry_after {
-            pages.serve_containing(key, Page::empty(429).with_retry_after(wait));
-        }
-        if let Some(fragment) = &self.panics_on {
-            pages.panics_on(fragment);
-        }
-        pages.panics_on("example.com/panic");
-        pages.serve_containing(&self.trickles, Page::empty(200).trickling());
-        pages.serve_containing(&self.slows, Page::empty(200).slowing());
-        pages.serve_containing("client/v4/ips", Page::answering(200, CLOUDFLARE));
-        pages.serve_containing(
-            "example.com/one",
-            Page::answering(200, CLOUDFLARE_ONE_NETWORK),
-        );
-        pages.serve_containing(
-            "example.com/hostile",
-            Page::answering(200, br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#),
-        );
-        pages.serve_containing("example.com/none", Page::answering(200, b"# nothing\n"));
-        pages.serve_containing(
-            "example.com/no-ranges",
-            Page::answering(200, CLOUDFLARE_NONE),
-        );
-        pages.serve_containing("iana-ipv4-special", Page::answering(200, IANA));
-        pages.serve_containing("iana-ipv6-special", Page::answering(200, IANA_V6));
-        pages.serve_containing(
-            "mullvad",
-            Page::answering(200, MULLVAD).with_entity_tag(TAG),
-        );
-        pages.serve_containing(
-            "checksum/user-country.mmdb.sha256",
-            Page::answering(200, KnownDigests::published(COUNTRIES)),
-        );
-        pages.serve_containing("latest/user-country", Page::answering(200, COUNTRIES));
-        pages.serve_containing(
-            "checksum/origin-asn.mmdb.sha256",
-            Page::answering(200, KnownDigests::published(NETWORKS)),
-        );
-        pages.serve_containing("latest/origin-asn", Page::answering(200, NETWORKS));
-        pages
-    }
-
-    pub(crate) fn network(&self) -> ScriptedNetwork {
-        let network = ScriptedNetwork::serving(self.served_pages()).reporting(self.reports);
-        let network = if self.can_exchange {
-            network
-        } else {
-            network.refusing_exchange("WinHTTP didn't open")
-        };
-        if self.has_no_watch {
-            network.without_watch()
-        } else {
-            network
-        }
-    }
-
-    pub(super) fn shelf(&self) -> PathBuf {
-        self.root.shelf_folder("lists")
-    }
-
-    pub(super) fn folders(&self) -> Result<Folders, FolderError> {
-        if let Some(problem) = &self.folders_problem {
-            return Err(FolderError::Windows(crate::message::Message::new(
-                problem.clone(),
-            )));
-        }
-        if self.has_folders {
-            Ok(self.root.folders())
-        } else {
-            Err(FolderError::Windows(crate::message::Message::new(
-                "Windows knows no local application data folder",
-            )))
-        }
-    }
 }
 
 pub(super) struct Refresher {

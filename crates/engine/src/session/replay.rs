@@ -44,11 +44,11 @@ mod tests {
     use crate::message::Message;
     use crate::recording::{self, Entry, Note, Opening, ReadError, RunStatistics};
     use crate::session::numbers::tests::{REPORT, report_with};
-    use crate::session::tests::at;
     use crate::session::{
         EveryAddressUnlisted, Kind, Measurement, Numbers, Phase, Refusal, Session, State,
     };
     use crate::test_support::INTERNET_PEER;
+    use crate::test_support::at;
 
     const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.recording");
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
