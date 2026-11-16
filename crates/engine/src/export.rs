@@ -6,7 +6,7 @@ use crate::StaticText;
 use crate::analysis::Spread;
 use crate::json;
 use crate::lists::ip_types::{Classification, Matched};
-use crate::location::NetworkName;
+use crate::location::{AsNumber, NetworkName};
 use crate::lookups::ResolvedHostname;
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
@@ -126,7 +126,9 @@ const TRAILING_COLUMNS: &[Column] = &[
         name: "matched_network",
         cell: |sighting, _| {
             matched_network(&sighting.classification.typing().matched)
-                .map_or(Cell::Unknown, |network| Cell::Number(u64::from(network)))
+                .map_or(Cell::Unknown, |network| {
+                    Cell::Number(u64::from(network.number()))
+                })
         },
     },
     Column {
@@ -692,11 +694,9 @@ fn matched_name<'matched>(matched: &'matched Matched<'_>) -> Option<&'matched st
     }
 }
 
-fn matched_network(matched: &Matched<'_>) -> Option<u32> {
+fn matched_network(matched: &Matched<'_>) -> Option<AsNumber> {
     match matched {
-        Matched::Company { network, .. } | Matched::Network { network, .. } => {
-            Some(network.number())
-        }
+        Matched::Company { network, .. } | Matched::Network { network, .. } => Some(*network),
         Matched::List(_) | Matched::Hostname | Matched::Registration | Matched::Nothing => None,
     }
 }

@@ -64,7 +64,13 @@ pub(crate) fn import<'file>(
     }
     for (&peer, lists) in &file.lists {
         for list in lists {
-            join(current, peer, list, &mut report.lists, &mut writes)?;
+            match join(current, peer, list)? {
+                Some(write) => {
+                    writes.push(write);
+                    report.lists.add();
+                }
+                None => report.lists.keep(),
+            }
         }
     }
     Ok(Merge { report, writes })
@@ -79,7 +85,13 @@ pub(crate) fn add_to_list<'list>(
     let mut writes = Vec::new();
     let peers: BTreeSet<IpAddr> = addresses.addresses().iter().copied().collect();
     for peer in peers {
-        join(current, peer, list.text(), &mut counts, &mut writes)?;
+        match join(current, peer, list.text())? {
+            Some(write) => {
+                writes.push(write);
+                counts.add();
+            }
+            None => counts.keep(),
+        }
     }
     Ok(Merge {
         report: counts,
@@ -91,16 +103,8 @@ fn join<'file>(
     current: &impl Current,
     peer: IpAddr,
     list: &'file str,
-    counts: &mut Counts,
-    writes: &mut Vec<Write<'file>>,
-) -> Result<(), DatabaseError> {
-    if current.is_listed(peer, list)? {
-        counts.keep();
-    } else {
-        writes.push(Write::Join { peer, list });
-        counts.add();
-    }
-    Ok(())
+) -> Result<Option<Write<'file>>, DatabaseError> {
+    Ok((!current.is_listed(peer, list)?).then_some(Write::Join { peer, list }))
 }
 
 impl<Report> Merge<'_, Report> {

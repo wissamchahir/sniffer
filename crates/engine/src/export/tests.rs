@@ -661,7 +661,11 @@ fn names_every_match_kind_and_every_session_word() {
     for (matched, kind, name, network) in matches {
         assert_eq!(matched_kind(&matched), kind);
         assert_eq!(matched_name(&matched), name, "{kind}");
-        assert_eq!(matched_network(&matched), network, "{kind}");
+        assert_eq!(
+            matched_network(&matched).map(AsNumber::number),
+            network,
+            "{kind}"
+        );
     }
     assert_eq!(
         Kind::VARIANTS

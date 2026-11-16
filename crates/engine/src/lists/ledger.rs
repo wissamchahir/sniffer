@@ -12,7 +12,9 @@ use crate::time;
 
 pub(crate) const NAME: &str = "ledger.tsv";
 pub(crate) const LOCK: &str = "ledger.lock";
-const VERSION: &str = "ledger 3";
+const VERSION_PREFIX: &str = "ledger ";
+const CURRENT_VERSION: u64 = 3;
+const OLDEST_ESCAPED_VERSION: u64 = 1;
 const TOLD: &str = "told";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,7 +134,7 @@ struct RetryColumns {
 pub(crate) fn encode<'memory>(
     memories: impl IntoIterator<Item = (&'memory str, &'memory Memory)>,
 ) -> Vec<u8> {
-    let mut ledger = String::from(VERSION);
+    let mut ledger = format!("{VERSION_PREFIX}{CURRENT_VERSION}");
     ledger.push('\n');
     for (key, memory) in memories {
         let error = memory.error().map(|error| error.kind().word());
@@ -178,12 +180,14 @@ pub(crate) fn encode<'memory>(
 fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, UnreadLedger> {
     let ledger = String::from_utf8_lossy(ledger);
     match version(&ledger)? {
-        Some(3) => Ok(memories(
+        Some(CURRENT_VERSION) => Ok(memories(
             ledger.lines().skip(1),
             Encoding::Escaped,
             FailureKind::of,
         )),
-        Some(1 | 2) => Ok(memories(ledger.lines().skip(1), Encoding::Escaped, unknown)),
+        Some(OLDEST_ESCAPED_VERSION..CURRENT_VERSION) => {
+            Ok(memories(ledger.lines().skip(1), Encoding::Escaped, unknown))
+        }
         Some(version) => Err(UnreadLedger::UnknownVersion(version)),
         None => Ok(memories(ledger.lines(), Encoding::Plain, unknown)),
     }
@@ -200,7 +204,7 @@ fn version(ledger: &str) -> Result<Option<u64>, UnreadLedger> {
     let Some(version) = ledger
         .lines()
         .next()
-        .and_then(|line| line.strip_prefix("ledger "))
+        .and_then(|line| line.strip_prefix(VERSION_PREFIX))
     else {
         return Ok(None);
     };

@@ -226,11 +226,11 @@ impl<'report> Lines<'report> {
         }
     }
 
-    fn measured<T>(
+    fn required<T>(
         &self,
         number: Measurement,
         read: impl Fn(&str) -> Option<T>,
-    ) -> Result<Option<Measured<T>>, Refusal> {
+    ) -> Result<Measured<T>, Refusal> {
         let line = *self.numbers.get(&number).ok_or(Refusal::Missing(number))?;
         let unreadable = || {
             Refusal::Unreadable(Message::new(format!(
@@ -241,14 +241,10 @@ impl<'report> Lines<'report> {
             if why.trim().is_empty() {
                 return Err(unreadable());
             }
-            return if number.is_required() {
-                Err(Refusal::NotMeasured {
-                    number,
-                    why: Message::new(why),
-                })
-            } else {
-                Ok(None)
-            };
+            return Err(Refusal::NotMeasured {
+                number,
+                why: Message::new(why),
+            });
         }
         let (shown, evidence) = line.split_once(EVIDENCE_SEPARATOR).ok_or_else(unreadable)?;
         let (samples, _) = evidence
@@ -265,19 +261,22 @@ impl<'report> Lines<'report> {
         if samples == 0 {
             return Err(Refusal::NoSamples(number));
         }
-        Ok(Some(Measured {
+        Ok(Measured {
             amount,
             samples,
             how: evidence.to_owned(),
-        }))
+        })
     }
 
-    fn required<T>(
+    fn measured<T>(
         &self,
         number: Measurement,
         read: impl Fn(&str) -> Option<T>,
-    ) -> Result<Measured<T>, Refusal> {
-        self.measured(number, read)?.ok_or(Refusal::Missing(number))
+    ) -> Result<Option<Measured<T>>, Refusal> {
+        match self.required(number, read) {
+            Err(Refusal::NotMeasured { .. }) if !number.is_required() => Ok(None),
+            other => other.map(Some),
+        }
     }
 }
 
