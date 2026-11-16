@@ -105,15 +105,9 @@ fn players_line(players: Players) -> String {
     }
 }
 
-pub(crate) fn check_problems(check: &Check) -> Vec<[String; 3]> {
-    check
-        .findings
-        .iter()
-        .map(|finding| {
-            let Problem { title, why, remedy } = problem(finding);
-            [title, why, remedy]
-        })
-        .collect()
+pub(crate) fn check_problem(finding: &Finding) -> [String; 3] {
+    let Problem { title, why, remedy } = problem(finding);
+    [title, why, remedy]
 }
 
 fn numbered(number: usize, problem: &Problem) -> String {

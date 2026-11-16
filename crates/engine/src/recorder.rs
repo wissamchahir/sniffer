@@ -167,7 +167,7 @@ pub struct Recorder {
     capture: View<Capturing>,
     open_run: Option<OpenRun>,
     next_save: Option<Instant>,
-    is_joined: Arc<AtomicBool>,
+    has_joined: bool,
 }
 
 pub struct Recording {
@@ -281,16 +281,14 @@ impl Recorder {
         output: Output,
         capture: &Commands<CaptureService>,
         view: View<Capturing>,
-        is_joined: &Arc<AtomicBool>,
+        is_joined: &AtomicBool,
     ) -> Self {
-        is_joined.store(
-            capture.has_subscribed(Subscription::Feed(
-                mailbox.sink_reserving_room(Event::Feed, Feed::is_run_letter),
-            )) && capture.has_subscribed(Subscription::Syns(
-                mailbox.sink_reserving_room(Event::Syn, |_: &Syn| false),
-            )),
-            Ordering::Release,
-        );
+        let has_joined = capture.has_subscribed(Subscription::Feed(
+            mailbox.sink_reserving_room(Event::Feed, Feed::is_run_letter),
+        )) && capture.has_subscribed(Subscription::Syns(
+            mailbox.sink_reserving_room(Event::Syn, |_: &Syn| false),
+        ));
+        is_joined.store(has_joined, Ordering::Release);
         Self {
             progress,
             written: Written::default(),
@@ -298,7 +296,7 @@ impl Recorder {
             capture: view,
             open_run: None,
             next_save: None,
-            is_joined: Arc::clone(is_joined),
+            has_joined,
         }
     }
 
@@ -380,7 +378,7 @@ impl Service for Recorder {
     fn begin(&mut self, now: Moment) {
         self.write(&first_line());
         self.flush();
-        if self.is_joined.load(Ordering::Acquire) {
+        if self.has_joined {
             self.output.keep();
         }
         self.next_save = now.instant.checked_add(STATISTICS_INTERVAL);

@@ -67,8 +67,8 @@ fn check_json(check: &Check, seconds: Option<u64>) -> Json {
     let problems = check
         .findings
         .iter()
-        .zip(wording::check_problems(check))
-        .map(|(finding, [title, why, remedy])| {
+        .map(|finding| {
+            let [title, why, remedy] = wording::check_problem(finding);
             Json::Object(vec![
                 ("kind", Json::text(kind(finding))),
                 ("title", Json::Text(title)),

@@ -170,6 +170,7 @@ The program, not the engine, raises each notification: `crates/app/src/toast.rs`
 - `Changes` carries the log, `log::Log`, which `Sniffer::assemble` and `StorageOnly::open` point at `Sniffer.log` beside the databases: the service thread writes its own start, stop or failure, without the failure's words, and `CaptureService::apply_with` writes each run transition, so no line can hold an address.
 - A service that panics still runs `end`, and when a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
 - Every worker thread is a `service::Worker`, which names the thread and gives the worker a `Stop`, and dropping it asks the worker to stop and joins it, so a service's workers end before its `finish` returns.
+- `dns-timeout` is the one thread outside it: one timer for the whole process, which every waiting DNS query shares, starts with the first query that waits and ends when none waits, so no service owns it or joins it.
 - `Mailbox::spawn` starts a worker that delivers exactly one answer, or the `lost` answer it was given when the worker panics; `lookups-fetch` answers many jobs, so it sends one `Reply` per job instead.
 - A stopping lists service asks its `lists-download` and every `lists-trial` to stop before it joins any of them, so their last reads end together.
 - Windows can't cut short a synchronous WinHTTP read, which can take up to 30 seconds, so a worker ends at its next read and `finish` can wait that long.

@@ -253,6 +253,7 @@ let resumed = matches!(sniffer.resume(), Waited::Ready(ResumeAnswer::Resumed(_))
 `DeviceChoice::parse(text)` takes `all` in any case, six pairs of hexadecimal digits separated by `:` or `-`, three groups of four separated by `.`, or twelve digits with no separator, in any case.
 `Display` writes `all` or the address in capitals with colons, such as `A4:FC:77:01:02:03`.
 `text::HardwareAddress([u8; 6])` writes that form, the one a recording, a device choice and `sniffer devices` share.
+`HardwareAddress::parse(text)` reads the hardware forms `DeviceChoice::parse` takes, with hexadecimal digits only, for a device choice and for the hotspot clients Windows lists.
 
 With a device chosen, a datagram is kept only when `Datagram.local_hardware` equals it, in either direction.
 A datagram with `local_hardware` `None` is left out, and `Snapshot::can_tell_devices_apart` turns false, so the frame can say the adapter can't tell devices apart.

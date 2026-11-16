@@ -462,19 +462,8 @@ impl fmt::Display for HeaderFields {
     }
 }
 
-struct WrittenReport<'entry> {
-    entry: &'entry Entry,
-    layout: Layout,
-}
-
-impl fmt::Display for WrittenReport<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.entry.write(formatter, self.layout)
-    }
-}
-
 fn written(entry: &Entry, layout: Layout) -> String {
-    WrittenReport { entry, layout }.to_string()
+    fmt::from_fn(|formatter| entry.write(formatter, layout)).to_string()
 }
 
 fn parse(line: &str, layout: Layout) -> Option<Entry> {

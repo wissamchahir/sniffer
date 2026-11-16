@@ -26,7 +26,7 @@ impl DeviceChoice {
         if text.eq_ignore_ascii_case(Self::ALL_WORD) {
             return Some(Self::AllDevices);
         }
-        hardware(text).map(Self::Device)
+        HardwareAddress::parse(text).map(|address| Self::Device(address.0))
     }
 
     pub(crate) fn admit(self, datagram: &Datagram) -> DeviceMatch {
@@ -52,49 +52,6 @@ impl fmt::Display for DeviceChoice {
             Self::Device(address) => HardwareAddress(*address).fmt(formatter),
         }
     }
-}
-
-fn hardware(text: &str) -> Option<[u8; 6]> {
-    let mut digits = Vec::with_capacity(12);
-    if text.contains(':') || text.contains('-') {
-        let pieces: Vec<&str> = text.split([':', '-']).collect();
-        if pieces.len() != 6 {
-            return None;
-        }
-        for piece in pieces {
-            if piece.is_empty() || piece.len() > 2 {
-                return None;
-            }
-            if piece.len() == 1 {
-                digits.push(b'0');
-            }
-            digits.extend_from_slice(piece.as_bytes());
-        }
-    } else if text.contains('.') {
-        let groups: Vec<&str> = text.split('.').collect();
-        if groups.len() != 3 || groups.iter().any(|group| group.len() != 4) {
-            return None;
-        }
-        for group in groups {
-            for pair in group.as_bytes().as_chunks::<2>().0 {
-                digits.extend_from_slice(pair);
-            }
-        }
-    } else {
-        if text.len() != 12 {
-            return None;
-        }
-        digits.extend_from_slice(text.as_bytes());
-    }
-    let mut address = [0; 6];
-    for (place, pair) in address.iter_mut().zip(digits.as_chunks::<2>().0) {
-        let piece = std::str::from_utf8(pair).ok()?;
-        if !piece.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        *place = u8::from_str_radix(piece, 16).ok()?;
-    }
-    Some(address)
 }
 
 #[cfg(test)]

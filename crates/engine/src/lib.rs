@@ -215,7 +215,6 @@ mod tests {
                 "RunNumber",
                 "SniffNumber",
                 "Time",
-                "WrittenReport",
             ]
         );
     }

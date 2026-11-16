@@ -24,6 +24,7 @@ use sniffer_bindings::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
 use crate::adapter::CaptureAdapter;
 use crate::message::Message;
+use crate::text::HardwareAddress;
 
 use super::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
 
@@ -250,7 +251,7 @@ fn clients() -> Hotspot {
 
 fn named_client(client: &NetworkOperatorTetheringClient) -> Option<NeighbourRow> {
     let mac_address = client.MacAddress().ok()?;
-    let hardware = parse_hardware(&mac_address.to_string_lossy())?;
+    let hardware = HardwareAddress::parse(&mac_address.to_string_lossy())?.0;
     let mut addresses = Vec::new();
     if let Ok(names) = client.HostNames() {
         for name in names {
@@ -273,15 +274,6 @@ fn named_client(client: &NetworkOperatorTetheringClient) -> Option<NeighbourRow>
     })
 }
 
-fn parse_hardware(text: &str) -> Option<[u8; 6]> {
-    let mut bytes = [0_u8; 6];
-    let mut parts = text.split([':', '-']);
-    for byte in &mut bytes {
-        *byte = u8::from_str_radix(parts.next()?, 16).ok()?;
-    }
-    parts.next().is_none().then_some(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
@@ -293,8 +285,7 @@ mod tests {
     };
 
     use super::{
-        adapter_list, hotspot_of_profile_error, ip_address, listed, neighbour_status,
-        parse_hardware, state_of,
+        adapter_list, hotspot_of_profile_error, ip_address, listed, neighbour_status, state_of,
     };
     use crate::adapter::{choose, internet_address, list};
     use crate::devices::Hotspot;
@@ -357,26 +348,6 @@ mod tests {
             ip_address(SOCKADDR_INET::from(SocketAddrV6::new(six, 0, 0, 0))),
             Some(IpAddr::V6(six))
         );
-    }
-
-    #[test]
-    fn reads_a_hardware_address_in_each_common_form() {
-        assert_eq!(
-            parse_hardware("A4:FC:77:01:02:03"),
-            Some([0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03])
-        );
-        assert_eq!(
-            parse_hardware("a4-fc-77-01-02-03"),
-            Some([0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03])
-        );
-        for refused in [
-            "A4:FC:77:01:02",
-            "A4:FC:77:01:02:03:04",
-            "A4:FC:77:01:02:GG",
-            "A4:FC:77:01:02:03:",
-        ] {
-            assert_eq!(parse_hardware(refused), None, "{refused}");
-        }
     }
 
     #[test]

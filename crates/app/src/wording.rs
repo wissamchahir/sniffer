@@ -35,7 +35,7 @@ pub(crate) use capture::{
     unlisted, watching, watching_process,
 };
 pub(crate) use check::{
-    CHECK_EXAMPLES, CHECK_OPTIONS, CHECK_SUMMARY, CHECK_USAGE, Captured, check, check_problems,
+    CHECK_EXAMPLES, CHECK_OPTIONS, CHECK_SUMMARY, CHECK_USAGE, Captured, check, check_problem,
 };
 pub(crate) use completion::{
     COMPLETER_HEAD, COMPLETER_TAIL, COMPLETION_ARGUMENTS, COMPLETION_EXAMPLES, COMPLETION_SHELL,

@@ -10,12 +10,6 @@ use crate::VariantArray;
 use crate::location::Zone;
 use crate::source::Sourced;
 
-const DAYS_PER_WEEK: i64 = 7;
-const THURSDAY_AFTER_SUNDAY: i64 = 4;
-const SECONDS_PER_MINUTE: i64 = 60;
-const MINUTES_PER_HOUR: i64 = 60;
-const SECONDS_PER_HOUR: i64 = SECONDS_PER_MINUTE * MINUTES_PER_HOUR;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Weekday {
     Sunday,
@@ -79,7 +73,10 @@ impl ZoneClock for ScriptedZoneClock {
     fn read(&self, zone: Zone, at: SystemTime) -> Option<LocalTime> {
         use std::time::UNIX_EPOCH;
 
-        use crate::time::SECONDS_PER_DAY;
+        use crate::time::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE};
+
+        const DAYS_PER_WEEK: i64 = 7;
+        const THURSDAY_AFTER_SUNDAY: i64 = 4;
 
         let (_, utc_offset_minutes) = self
             .offsets

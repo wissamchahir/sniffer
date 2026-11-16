@@ -2,7 +2,6 @@ use std::fs;
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -632,7 +631,7 @@ fn writes_no_statistics_of_a_run_its_file_has_not_opened_yet() {
         capture: publishing(Capturing::default(), &changes).view(),
         open_run: None,
         next_save: None,
-        is_joined: Arc::new(AtomicBool::new(true)),
+        has_joined: true,
     };
     recorder.begin(now);
     recorder.event(Event::Feed(Feed::Started(run(1))), now);

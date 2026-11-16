@@ -4,6 +4,9 @@ const YEARS_PER_ERA: i64 = 400;
 const DAYS_PER_YEAR: i64 = 365;
 const MONTHS_PER_YEAR: i64 = 12;
 
+pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
+const MINUTES_PER_HOUR: i64 = 60;
+pub(crate) const SECONDS_PER_HOUR: i64 = SECONDS_PER_MINUTE * MINUTES_PER_HOUR;
 pub(crate) const SECONDS_PER_DAY: i64 = 86_400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
