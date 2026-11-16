@@ -1,3 +1,4 @@
+use std::fmt::{self, Debug, Formatter};
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -68,7 +69,7 @@ pub enum Unreached {
     NoNetwork,
 }
 
-pub trait Exchange: std::fmt::Debug + Send {
+pub trait Exchange: Debug + Send {
     fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached>;
 }
 
@@ -113,8 +114,8 @@ pub struct Incoming<'response> {
     pub(super) body: Box<dyn Read + 'response>,
 }
 
-impl std::fmt::Debug for Incoming<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for Incoming<'_> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Incoming").finish_non_exhaustive()
     }
 }

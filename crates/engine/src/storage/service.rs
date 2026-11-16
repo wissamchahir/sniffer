@@ -1,3 +1,4 @@
+use std::mem;
 use std::net::IpAddr;
 use std::path::Path;
 use std::time::Instant;
@@ -175,7 +176,7 @@ impl StorageService {
         let mut storage = Storage::open(folders);
         let loaded = storage.load();
         let history = storage.history_problem();
-        let warnings = std::mem::take(&mut storage.warnings);
+        let warnings = mem::take(&mut storage.warnings);
         stored.update(|stored| {
             stored.history_problem = history;
             stored.warnings = warnings;

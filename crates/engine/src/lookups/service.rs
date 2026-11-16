@@ -7,6 +7,7 @@ mod retries;
 pub(crate) mod tests;
 
 use std::collections::VecDeque;
+use std::fmt::{self, Debug, Formatter};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -141,8 +142,8 @@ pub struct LookupService {
     is_enabled: bool,
 }
 
-impl std::fmt::Debug for LookupService {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for LookupService {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("LookupService")
             .finish_non_exhaustive()

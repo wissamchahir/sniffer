@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::fmt::{self, Debug, Formatter};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 #[cfg(test)]
@@ -178,8 +179,8 @@ pub struct Handle<S: Service> {
     pub(super) drain_waits: Arc<AtomicU64>,
 }
 
-impl<S: Service> std::fmt::Debug for Handle<S> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<S: Service> Debug for Handle<S> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Handle").finish_non_exhaustive()
     }
 }

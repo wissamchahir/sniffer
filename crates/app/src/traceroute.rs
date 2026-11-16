@@ -136,7 +136,9 @@ mod tests {
 
     use super::traceroute;
     use crate::command::CommandFailure;
-    use crate::test_support::{ClosesAt, Outcome, run_creating_with, run_without_engine};
+    use crate::command::tests::reference;
+    use crate::recording;
+    use crate::test_support::{self, ClosesAt, Outcome, run_creating_with, run_without_engine};
 
     const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
     const ROUTER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
@@ -165,7 +167,7 @@ mod tests {
     }
 
     fn traced(arguments: &[&str], pinger: &ScriptedPinger) -> Outcome {
-        traced_until(arguments, pinger, crate::test_support::is_never_interrupted)
+        traced_until(arguments, pinger, test_support::is_never_interrupted)
     }
 
     fn traced_until(
@@ -177,13 +179,9 @@ mod tests {
         let arguments: Vec<&str> = ["traceroute"].iter().chain(arguments).copied().collect();
         run_creating_with(
             &arguments,
-            move || {
-                crate::test_support::stepped()
-                    .pinging(pinger.clone())
-                    .parts()
-            },
+            move || test_support::stepped().pinging(pinger.clone()).parts(),
             "",
-            crate::recording::create,
+            recording::create,
             is_interrupted,
         )
     }
@@ -334,7 +332,7 @@ mod tests {
             outcome.output,
             "{\"kind\":\"start\",\"target\":\"203.0.113.7\",\"hops\":30,\"timeout_seconds\":4}\n{\"kind\":\"hop\",\"hop\":1,\"replies\":[{\"reply\":\"hop_limit_exceeded\",\"from\":\"192.0.2.1\",\"delay_seconds\":0.001,\"unreachable\":null,\"code\":null},{\"reply\":\"hop_limit_exceeded\",\"from\":\"192.0.2.1\",\"delay_seconds\":0.001,\"unreachable\":null,\"code\":null},{\"reply\":\"hop_limit_exceeded\",\"from\":\"192.0.2.1\",\"delay_seconds\":0.001,\"unreachable\":null,\"code\":null}]}\n{\"kind\":\"hop\",\"hop\":2,\"replies\":[{\"reply\":\"unreachable\",\"from\":\"198.51.100.9\",\"delay_seconds\":0.006,\"unreachable\":\"network\",\"code\":null},{\"reply\":\"unreachable\",\"from\":\"198.51.100.9\",\"delay_seconds\":0.006,\"unreachable\":\"network\",\"code\":null},{\"reply\":\"timed_out\",\"from\":null,\"delay_seconds\":null,\"unreachable\":null,\"code\":null}]}\n{\"kind\":\"end\",\"ending\":\"unreachable\",\"last_hop\":2,\"from\":\"198.51.100.9\",\"unreachable\":\"network\",\"code\":null}\n"
         );
-        crate::command::tests::reference::assert_documented("traceroute", &outcome.output);
+        reference::assert_documented("traceroute", &outcome.output);
         let reached_pinger = ScriptedPinger::replying([answered(20)]);
         let reached = traced(&["203.0.113.7", "--hops", "1", "--json"], &reached_pinger);
         assert_eq!((reached.code, reached.errors.as_str()), (0, ""));
@@ -479,12 +477,8 @@ mod tests {
                 answered(5),
                 answered(5),
             ]);
-            let parts = || {
-                crate::test_support::stepped()
-                    .pinging(pinger.clone())
-                    .parts()
-            };
-            let host = crate::test_support::host().assembling(&parts);
+            let parts = || test_support::stepped().pinging(pinger.clone()).parts();
+            let host = test_support::host().assembling(&parts);
             let mut output = ClosesAt::new(at);
             let arguments = vec!["203.0.113.7".to_owned()];
             assert_eq!(

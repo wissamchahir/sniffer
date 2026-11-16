@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use super::{Hasher, SHA_256_BYTES};
+use crate::test_support;
 use crate::test_support::fixtures::{COUNTRIES, NETWORKS};
 
 type Digest = [u8; SHA_256_BYTES];
@@ -83,7 +84,7 @@ impl KnownDigests {
 
 fn digest_of(bytes: &[u8]) -> Digest {
     let known = KNOWN.iter().find(|(input, _)| *input == bytes);
-    crate::test_support::gives_up_when(
+    test_support::gives_up_when(
         known.is_none(),
         "a test hashed bytes whose SHA-256 KnownDigests doesn't hold",
     );

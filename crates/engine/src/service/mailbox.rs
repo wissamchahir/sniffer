@@ -1,10 +1,11 @@
-use std::io;
+use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::mpsc::Sender;
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::time::Duration;
+use std::{fmt, io};
 
 use super::Service;
 use super::lifecycle::Lifecycle;
@@ -208,8 +209,8 @@ impl<S: Service> Mailbox<S> {
 
 pub struct Sink<T>(Arc<dyn Fn(T) -> bool + Send + Sync>);
 
-impl<T> std::fmt::Debug for Sink<T> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<T> Debug for Sink<T> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Sink").finish_non_exhaustive()
     }
 }

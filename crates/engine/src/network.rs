@@ -9,11 +9,13 @@ pub use scripted::{Hold, NO_SERVER, ScriptedNetwork};
 #[cfg(windows)]
 pub use windows::WindowsConnection;
 
+use std::fmt::Debug;
+
 use crate::connectivity::Reach;
 use crate::http::{Exchange, Incoming, Outgoing, Unreached};
 use crate::service::Sink;
 
-pub trait Network: std::fmt::Debug + Send + Sync + 'static {
+pub trait Network: Debug + Send + Sync + 'static {
     fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
 
     fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>>;

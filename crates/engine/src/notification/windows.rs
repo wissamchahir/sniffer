@@ -1,6 +1,8 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::fmt;
+use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
@@ -94,8 +96,8 @@ pub(crate) struct AddressChanges {
     _registration: CallbackRegistration<AddressCallback>,
 }
 
-impl std::fmt::Debug for AddressChanges {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for AddressChanges {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AddressChanges")
             .finish_non_exhaustive()
@@ -141,8 +143,8 @@ pub(crate) struct ConnectivityChanges {
     _registration: CallbackRegistration<ConnectivityCallback>,
 }
 
-impl std::fmt::Debug for ConnectivityChanges {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for ConnectivityChanges {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ConnectivityChanges")
             .finish_non_exhaustive()
@@ -266,7 +268,7 @@ impl Deadlines {
         loop {
             let now = Instant::now();
             let later = waiting.queries.split_off(&(now, u64::MAX));
-            let due = std::mem::replace(&mut waiting.queries, later);
+            let due = mem::replace(&mut waiting.queries, later);
             if !due.is_empty() {
                 drop(waiting);
                 for query in due.into_values().filter_map(|query| query.upgrade()) {
@@ -355,6 +357,7 @@ unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_Q
 #[cfg(test)]
 mod tests {
     use std::ffi::c_void;
+    use std::mem::ManuallyDrop;
     use std::ptr;
     use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
     use std::sync::{Arc, Mutex};
@@ -490,7 +493,7 @@ mod tests {
             address_changed(registration.callback.cast(), ptr::null(), 0);
         }
         assert_eq!(receiver.try_recv(), Ok(()));
-        let _ignored = std::mem::ManuallyDrop::new(registration);
+        let _ignored = ManuallyDrop::new(registration);
     }
 
     #[test]

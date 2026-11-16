@@ -1,6 +1,6 @@
-use std::fmt;
 use std::num::ParseIntError;
 use std::str::FromStr;
+use std::{fmt, mem};
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::arp::{self, Claim};
@@ -925,7 +925,7 @@ impl Capturing {
     }
 
     fn pause_for(&mut self, reason: PauseReason) -> Option<Transition> {
-        match std::mem::replace(&mut self.state, CaptureState::Stopped) {
+        match mem::replace(&mut self.state, CaptureState::Stopped) {
             CaptureState::Capturing { run, statistics } => {
                 let closing = Closing {
                     run: run.number,

@@ -1,5 +1,6 @@
-use std::fs;
+use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
+use std::{fs, slice};
 
 use super::fixtures::{Computer, Refresher, shelf_files, unsubscribed};
 use crate::cache::{FileName, LISTS_SHELF};
@@ -155,7 +156,7 @@ fn replaces_a_saved_list_it_cannot_read() {
         .filter(|name| {
             *name != broken
                 && name.starts_with("origin-asn-")
-                && std::path::Path::new(name)
+                && Path::new(name)
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("mmdb"))
         })
@@ -193,7 +194,7 @@ fn says_when_the_lists_ledger_cannot_be_read_and_leaves_it_alone() {
 fn joins_every_problem_it_is_given() {
     let one = ListsProblem::Unwatched;
     assert_eq!(problem(&[]), None);
-    assert_eq!(problem(std::slice::from_ref(&one)), Some(one.clone()));
+    assert_eq!(problem(slice::from_ref(&one)), Some(one.clone()));
     let many = problem(&[one.clone(), ListsProblem::Folder(FolderError::Unnamed)]);
     assert_eq!(
         many,

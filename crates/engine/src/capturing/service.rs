@@ -1,8 +1,9 @@
 use std::collections::HashSet;
-use std::mem;
+use std::fmt::{Debug, Formatter};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
+use std::{fmt, mem};
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{Conclusion, Fault, Observation, STATISTICS_INTERVAL, Unopened};
@@ -75,7 +76,7 @@ pub enum Event {
     Captured { run: RunNumber, event: Observation },
 }
 
-pub trait CaptureSystem: std::fmt::Debug + Send + 'static {
+pub trait CaptureSystem: Debug + Send + 'static {
     fn detect_npcap(&self) -> Result<Npcap, Defect>;
 
     fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure>;
@@ -115,8 +116,8 @@ pub struct CaptureService {
     log: Log,
 }
 
-impl std::fmt::Debug for CaptureService {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for CaptureService {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CaptureService")
             .finish_non_exhaustive()

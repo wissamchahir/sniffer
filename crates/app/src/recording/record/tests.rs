@@ -3,7 +3,7 @@ use std::net::IpAddr::V4;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
-use std::{fs, thread};
+use std::{fs, panic, thread};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::{Fault, NpcapError, Observation};
@@ -609,7 +609,7 @@ impl Write for Panicking {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.writes += 1;
         if self.writes > 1 {
-            std::panic::panic_any("the disk vanished");
+            panic::panic_any("the disk vanished");
         }
         Ok(bytes.len())
     }

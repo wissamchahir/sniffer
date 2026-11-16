@@ -7,7 +7,7 @@ use super::fixtures::{
 };
 use crate::connectivity::Reach;
 use crate::http::{EntityTag, FetchError, Header, HttpsAddress, Validators};
-use crate::lists::ip_types::Classification;
+use crate::lists::ip_types::{Classification, Matched};
 use crate::lists::ledger::{self, LedgerProblem};
 use crate::lists::upkeep::Memory;
 use crate::lists::{
@@ -575,8 +575,7 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
         before
             .1
             .iter()
-            .any(|(_, classification, _)| classification.typing().matched
-                != crate::lists::ip_types::Matched::Nothing),
+            .any(|(_, classification, _)| classification.typing().matched != Matched::Nothing),
         "{:?}",
         before.1
     );

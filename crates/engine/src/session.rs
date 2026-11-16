@@ -4,6 +4,7 @@ mod replay;
 mod service;
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::Debug;
 use std::iter;
 use std::mem;
 use std::net::IpAddr;
@@ -28,7 +29,7 @@ pub enum Owner {
     PartyHost,
 }
 
-pub trait Owners: std::fmt::Debug + Send + Sync + 'static {
+pub trait Owners: Debug + Send + Sync + 'static {
     fn owner(&self, address: IpAddr) -> Owner;
 }
 

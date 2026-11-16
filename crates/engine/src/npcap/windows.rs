@@ -1,4 +1,5 @@
 use std::ffi::{CStr, c_char};
+use std::mem::{self, ManuallyDrop};
 use std::path::PathBuf;
 use std::ptr;
 
@@ -107,7 +108,7 @@ impl Library {
     fn version(&self) -> Option<String> {
         let symbol = unsafe { GetProcAddress(self.0, s!("pcap_lib_version")) }?;
         let report_version = unsafe {
-            std::mem::transmute::<
+            mem::transmute::<
                 unsafe extern "system" fn() -> isize,
                 unsafe extern "C" fn() -> *const c_char,
             >(symbol)
@@ -124,7 +125,7 @@ impl Library {
     }
 
     fn keep_loaded(self) {
-        let _ignored = std::mem::ManuallyDrop::new(self);
+        let _ignored = ManuallyDrop::new(self);
     }
 }
 

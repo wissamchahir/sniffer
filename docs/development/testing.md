@@ -153,6 +153,11 @@ Every lint below is on as a warning in `Cargo.toml`, and each group says what it
 - Hidden text: `non_ascii_idents`, `nonstandard_style`, `disallowed_script_idents`
 - Names and style: `derive_partial_eq_without_eq`, `empty_drop`, `empty_enum_variants_with_brackets`, `empty_structs_with_brackets`, `error_impl_error`, `redundant_test_prefix`, `same_name_method`, `single_char_lifetime_names`, `try_err`, `unnecessary_self_imports`, `min_ident_chars`
 - Package metadata: `cargo_common_metadata`, `negative_feature_names`, `wildcard_dependencies`
+- Imports: `absolute_paths`
+- Modules and types: `module_name_repetitions`, `unnameable_types`, `inline_modules`, `definition_in_module_root`, `partial_pub_fields`, `missing_copy_implementations`, `missing_debug_implementations`, `multiple_inherent_impl`
+- Numbers and conversions: `decimal_literal_representation`, `modulo_arithmetic`, `as_conversions`
+- Ignored errors: `unused_result_ok`, `map_err_ignore`
+- Other: `needless_pass_by_ref_mut`, `large_include_file`, `cognitive_complexity`, `iter_over_hash_type`, `collection_is_never_read`, `wildcard_enum_match_arm`, `non_ascii_literal`
 
 ## Fuzzing
 

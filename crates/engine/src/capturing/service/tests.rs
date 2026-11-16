@@ -1,6 +1,8 @@
 use crate::capture::NpcapError;
-use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, Mutex};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, mpsc};
 
 #[cfg(windows)]
 use crate::capturing::fixture::ready;
@@ -16,7 +18,7 @@ use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::Defect;
 use crate::service::{
-    Cause, Changes, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, start,
+    Cause, Changes, Handle, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, start,
 };
 use crate::special::Registry;
 use crate::test_support::{Opening, TestCapture, settle, until};
@@ -36,7 +38,7 @@ const LISTINGS_AT_STARTUP: u32 = 2;
 struct Bench {
     capture: TestCapture,
     changes: Changes,
-    handle: crate::service::Handle<CaptureService>,
+    handle: Handle<CaptureService>,
 }
 
 impl Bench {
@@ -363,7 +365,7 @@ fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
             ..
         }))
     ));
-    assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+    assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
     assert!(
         bench
             .handle
@@ -374,7 +376,7 @@ fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
 #[test]
 fn delivers_a_syn_to_its_subscribers_only_from_a_peer_the_console_sent_to() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-    let (sender, heard) = std::sync::mpsc::channel();
+    let (sender, heard) = mpsc::channel();
     assert!(
         bench
             .handle
@@ -401,7 +403,7 @@ fn delivers_a_syn_to_its_subscribers_only_from_a_peer_the_console_sent_to() {
 #[test]
 fn announces_each_new_peer_once_however_many_packets_it_sends() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-    let (peers, announced) = std::sync::mpsc::channel();
+    let (peers, announced) = mpsc::channel();
     assert!(
         bench
             .handle
@@ -417,7 +419,7 @@ fn announces_each_new_peer_once_however_many_packets_it_sends() {
     let other = Ipv4Addr::new(203, 0, 113, 9);
     assert!(bench.has_captured(0, from(other, Direction::Sent)));
     let player = "2606:4700:4700::1111"
-        .parse::<std::net::Ipv6Addr>()
+        .parse::<Ipv6Addr>()
         .expect("an address");
     assert!(bench.has_captured(0, ipv6_datagram(Direction::Sent)));
     assert!(bench.has_settled(|capturing| capturing.peers().count() == 3));
@@ -427,10 +429,7 @@ fn announces_each_new_peer_once_however_many_packets_it_sends() {
     );
     assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V4(other)));
     assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V6(player)));
-    assert_eq!(
-        announced.try_recv(),
-        Err(std::sync::mpsc::TryRecvError::Empty)
-    );
+    assert_eq!(announced.try_recv(), Err(TryRecvError::Empty));
 }
 
 #[test]
@@ -632,8 +631,8 @@ fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
     );
 }
 
-fn subscribed(bench: &Bench) -> std::sync::mpsc::Receiver<Feed> {
-    let (feed, heard) = std::sync::mpsc::channel();
+fn subscribed(bench: &Bench) -> Receiver<Feed> {
+    let (feed, heard) = mpsc::channel();
     assert!(
         bench
             .handle
@@ -843,7 +842,7 @@ fn opens_the_adapter_you_choose() {
 #[test]
 fn a_later_history_sink_takes_the_feed_from_the_one_before() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-    let (first_feed, first) = std::sync::mpsc::channel();
+    let (first_feed, first) = mpsc::channel();
     assert!(bench.handle.has_subscribed(Subscription::History(Sink::new(
         move |items: Vec<Feed>| { items.into_iter().all(|item| first_feed.send(item).is_ok()) }
     ))));
@@ -856,7 +855,7 @@ fn a_later_history_sink_takes_the_feed_from_the_one_before() {
         first.recv_timeout(PATIENCE),
         Ok(Feed::Datagram(Datagram { .. }))
     ));
-    let (second_feed, second) = std::sync::mpsc::channel();
+    let (second_feed, second) = mpsc::channel();
     assert!(bench.handle.has_subscribed(Subscription::History(Sink::new(
         move |items: Vec<Feed>| { items.into_iter().all(|item| second_feed.send(item).is_ok()) }
     ))));
@@ -872,30 +871,25 @@ fn a_later_history_sink_takes_the_feed_from_the_one_before() {
         second.recv_timeout(PATIENCE),
         Ok(Feed::Datagram(Datagram { .. }))
     ));
-    assert_eq!(
-        first.try_recv(),
-        Err(std::sync::mpsc::TryRecvError::Disconnected)
-    );
+    assert_eq!(first.try_recv(), Err(TryRecvError::Disconnected));
 }
 
 #[test]
 fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-    let (letters, heard) = std::sync::mpsc::channel();
+    let (letters, heard) = mpsc::channel();
     assert!(bench.handle.has_subscribed(Subscription::History(Sink::new(
         move |feeds: Vec<Feed>| { letters.send(feeds).is_ok() }
     ))));
-    let (entered, entering) = std::sync::mpsc::channel();
-    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let (entered, entering) = mpsc::channel();
+    let (release, gate) = mpsc::channel::<()>();
     let gate = Mutex::new(gate);
-    let is_holding = std::sync::atomic::AtomicBool::new(true);
+    let is_holding = AtomicBool::new(true);
     assert!(
         bench
             .handle
             .has_subscribed(Subscription::Feed(Sink::new(move |feed| {
-                if matches!(feed, Feed::Datagram(_))
-                    && is_holding.swap(false, std::sync::atomic::Ordering::AcqRel)
-                {
+                if matches!(feed, Feed::Datagram(_)) && is_holding.swap(false, Ordering::AcqRel) {
                     entered.send(()).unwrap_or_default();
                     gate.lock()
                         .recovered()
@@ -930,13 +924,13 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
             .flatten()
             .all(|feed| matches!(feed, Feed::Datagram(_)))
     );
-    assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+    assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
 }
 
 #[test]
 fn a_run_sink_hears_each_run_but_no_datagram() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-    let (feed, heard) = std::sync::mpsc::channel();
+    let (feed, heard) = mpsc::channel();
     assert!(
         bench
             .handle
@@ -949,15 +943,15 @@ fn a_run_sink_hears_each_run_but_no_datagram() {
     assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
     assert!(bench.has_settled(|capturing| capturing.peers().count() == 1));
-    assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+    assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
     assert!(bench.handle.has_sent(Command::Stop));
     assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Closed(_))));
-    assert_eq!(heard.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+    assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
 }
 
 struct Held {
-    heard: std::sync::mpsc::Sender<Feed>,
-    gate: std::sync::mpsc::Receiver<()>,
+    heard: Sender<Feed>,
+    gate: Receiver<()>,
     is_blocked: bool,
 }
 
@@ -994,9 +988,9 @@ fn feed_datagram() -> Feed {
 #[test]
 fn a_full_feed_queue_still_hears_a_pause() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-    let (sink_sender, sink_receiver) = std::sync::mpsc::channel();
-    let (feeds, heard) = std::sync::mpsc::channel();
-    let (release, gate) = std::sync::mpsc::channel();
+    let (sink_sender, sink_receiver) = mpsc::channel();
+    let (feeds, heard) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
     let held_changes = Changes::default();
     let held = start((), &held_changes, move |_, mailbox: Mailbox<Held>| {
         let sink = mailbox.sink_reserving_room(|feed| feed, Feed::is_run_letter);
@@ -1060,13 +1054,13 @@ fn a_full_feed_queue_still_hears_a_pause() {
 fn a_dead_feed_sink_stops_hearing_the_feed() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     let live = subscribed(&bench);
-    let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let visits = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&visits);
     assert!(
         bench
             .handle
             .has_subscribed(Subscription::Feed(Sink::new(move |_| {
-                counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                counter.fetch_add(1, Ordering::AcqRel);
                 false
             })))
     );
@@ -1080,13 +1074,13 @@ fn a_dead_feed_sink_stops_hearing_the_feed() {
         }))
     ));
     assert!(bench.handle.has_flushed());
-    assert_eq!(visits.load(std::sync::atomic::Ordering::Acquire), 1);
+    assert_eq!(visits.load(Ordering::Acquire), 1);
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
     assert!(matches!(
         live.recv_timeout(PATIENCE),
         Ok(Feed::Datagram(Datagram { .. }))
     ));
-    assert_eq!(visits.load(std::sync::atomic::Ordering::Acquire), 1);
+    assert_eq!(visits.load(Ordering::Acquire), 1);
 }
 
 #[cfg(windows)]

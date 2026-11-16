@@ -1,3 +1,5 @@
+use std::fmt::Debug;
+
 pub(crate) mod catalogue;
 pub(crate) mod csv;
 pub mod details;
@@ -69,6 +71,6 @@ pub use self::schedule::{Command, Event, ListsService, Sources, Trial, TrialAnsw
 pub(crate) use self::state::Shelved;
 pub use self::state::{Age, ListStatus, Lists, ListsProblem, Report, credits};
 
-pub trait Hasher: std::fmt::Debug + Send + Sync + 'static {
+pub trait Hasher: Debug + Send + Sync + 'static {
     fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]>;
 }

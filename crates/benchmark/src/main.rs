@@ -10,6 +10,7 @@ mod memory;
 mod replay;
 mod table;
 
+use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
@@ -18,7 +19,7 @@ use std::process::ExitCode;
 use failure::BenchmarkFailure;
 
 fn main() -> ExitCode {
-    match run(std::env::args_os().skip(1)) {
+    match run(env::args_os().skip(1)) {
         Ok(rendered) => {
             print!("{rendered}");
             ExitCode::SUCCESS
@@ -41,7 +42,7 @@ fn run(mut arguments: impl Iterator<Item = OsString>) -> Result<String, Benchmar
 }
 
 fn executable_beside_benchmark() -> Option<u64> {
-    let current = std::env::current_exe().ok()?;
+    let current = env::current_exe().ok()?;
     executable_in(current.parent()?)
 }
 
@@ -55,9 +56,13 @@ fn executable_in(folder: &Path) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::ffi::OsString;
     use std::fs;
+    use std::iter;
+    use std::net::Ipv4Addr;
     use std::path::PathBuf;
+    use std::process;
     use std::time::SystemTime;
 
     use sniffer_engine::adapter::{AdapterId, Origin};
@@ -69,7 +74,7 @@ mod tests {
     use super::{BenchmarkFailure, executable_in, run};
 
     fn folder(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("sniffer-benchmark-{}-{name}", std::process::id()))
+        env::temp_dir().join(format!("sniffer-benchmark-{}-{name}", process::id()))
     }
 
     fn recording() -> String {
@@ -80,9 +85,9 @@ mod tests {
             adapter: AdapterId::of("{00000000-0000-0000-0000-000000000000}"),
         };
         let datagram = Datagram {
-            remote: std::net::Ipv4Addr::new(203, 0, 113, 7).into(),
+            remote: Ipv4Addr::new(203, 0, 113, 7).into(),
             reading: AddressReading::Ipv4Header,
-            local: std::net::Ipv4Addr::new(192, 168, 137, 23).into(),
+            local: Ipv4Addr::new(192, 168, 137, 23).into(),
             sender_hardware: None,
             local_hardware: None,
             ports: Ports {
@@ -107,10 +112,7 @@ mod tests {
 
     #[test]
     fn refuses_an_invocation_without_a_recording() {
-        assert!(matches!(
-            run(std::iter::empty()),
-            Err(BenchmarkFailure::Usage)
-        ));
+        assert!(matches!(run(iter::empty()), Err(BenchmarkFailure::Usage)));
     }
 
     #[test]
@@ -128,7 +130,7 @@ mod tests {
     #[test]
     fn refuses_a_recording_that_is_not_there() {
         let missing = folder("missing").join("nothing.recording");
-        let failure = run(std::iter::once(missing.clone().into_os_string()));
+        let failure = run(iter::once(missing.clone().into_os_string()));
         assert!(
             matches!(&failure, Err(BenchmarkFailure::Unreadable { path, .. }) if path == missing.as_os_str()),
             "{failure:?}"
@@ -147,7 +149,7 @@ mod tests {
             fs::write(&path, recording()).map_err(|error| error.kind()),
             Ok(())
         );
-        let rendered = run(std::iter::once(path.into_os_string()));
+        let rendered = run(iter::once(path.into_os_string()));
         assert!(
             rendered.is_ok_and(|table| table.contains("whole engine")),
             "the table of the recording"

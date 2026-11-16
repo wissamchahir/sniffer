@@ -1,10 +1,10 @@
-use std::fs;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
+use std::{fs, panic};
 
 use super::{
     CaptureLink, Event, Output, Progress, Recorder, Recording, RecordingError, RecordingFailure,
@@ -156,7 +156,7 @@ impl Write for Panicking {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        std::panic::panic_any("the disk vanished")
+        panic::panic_any("the disk vanished")
     }
 }
 

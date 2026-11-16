@@ -1,3 +1,4 @@
+use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::mpsc::SyncSender;
@@ -24,8 +25,8 @@ pub struct Clock {
     stepping: Option<Arc<Stepping>>,
 }
 
-impl std::fmt::Debug for Clock {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for Clock {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Clock").finish_non_exhaustive()
     }
 }

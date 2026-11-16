@@ -1,11 +1,12 @@
-use std::fs;
-use std::io::Write;
+use std::fmt::Arguments;
+use std::io::{BufReader, Cursor, Write};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use std::{fs, io, mem};
 
 use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
 use sniffer_engine::arp::Claim;
@@ -27,11 +28,15 @@ use super::follow::{Frames, Typed, follow, show, typed_lines};
 use super::stopped;
 use crate::command::{CommandFailure, Format};
 use crate::test_support::{
-    CLASSED_PEERS, Outcome, classes_analysed, column, now, recording_of, run_creating,
-    run_creating_with, run_without_engine,
+    self, CLASSED_PEERS, Outcome, TypedLines, UnpluggedPinger, classes_analysed, column, now,
+    recording_of, run_creating, run_creating_with, run_without_engine,
 };
 
-use sniffer_engine::test_support::{INTERNET_PEER, ManualClock, PATIENCE, waiting_for};
+use sniffer_engine::line::{self, Pinger};
+use sniffer_engine::recording::{Entry, entries, first_line};
+use sniffer_engine::test_support::{
+    INTERNET_PEER, ManualClock, PATIENCE, reply_after, waiting_for, waiting_outside,
+};
 
 pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
 
@@ -41,14 +46,17 @@ fn is_interrupted() -> bool {
     IS_INTERRUPTED.load(Ordering::Acquire)
 }
 
+use crate::command::tests::reference;
+use crate::export::Save;
 use crate::test_support::{Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
+use crate::{recording, waiting};
 
 fn adapters(computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
     run_creating(
         &["adapters"],
-        move || crate::test_support::engine(computer()).parts(),
+        move || test_support::engine(computer()).parts(),
         "",
-        crate::recording::create,
+        recording::create,
     )
 }
 
@@ -133,9 +141,9 @@ fn status(arguments: &[&str], computer: impl Fn() -> TestCapture + Send + 'stati
     let arguments: Vec<&str> = ["status"].iter().chain(arguments).copied().collect();
     run_creating(
         &arguments,
-        move || crate::test_support::engine(computer()).parts(),
+        move || test_support::engine(computer()).parts(),
         "",
-        crate::recording::create,
+        recording::create,
     )
 }
 
@@ -239,35 +247,33 @@ fn watch_typed(
     let arguments: Vec<&str> = ["watch"].iter().chain(arguments).copied().collect();
     run_creating(
         &arguments,
-        move || crate::test_support::engine(computer()).parts(),
+        move || test_support::engine(computer()).parts(),
         typed,
-        crate::recording::create,
+        recording::create,
     )
 }
 
 #[test]
 fn reads_pause_resume_and_notes_from_the_lines_you_type() {
-    let lines = typed_lines(Box::new(std::io::Cursor::new(
-        "pause\n resume \nfriend left\n",
-    )));
+    let lines = typed_lines(Box::new(Cursor::new("pause\n resume \nfriend left\n")));
     assert!(matches!(lines.recv_timeout(PATIENCE), Ok(Typed::Pause)));
     assert!(matches!(lines.recv_timeout(PATIENCE), Ok(Typed::Resume)));
     assert!(matches!(
         lines.recv_timeout(PATIENCE),
         Ok(Typed::Note(text)) if text == "friend left"
     ));
-    let unreadable_lines = typed_lines(Box::new(std::io::BufReader::new(Unreadable)));
+    let unreadable_lines = typed_lines(Box::new(BufReader::new(Unreadable)));
     assert!(matches!(
         unreadable_lines.recv_timeout(PATIENCE),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        Err(RecvTimeoutError::Disconnected)
     ));
 }
 
 struct Unreadable;
 
-impl std::io::Read for Unreadable {
-    fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::other("the console is gone"))
+impl io::Read for Unreadable {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("the console is gone"))
     }
 }
 
@@ -613,11 +619,9 @@ fn watch_gives_each_peer_the_class_analyse_gives_for_the_same_packets() {
     let text = recording_of(&CLASSED_PEERS);
     let by_analyse = classes_analysed(&text);
     assert_eq!(by_analyse.len(), CLASSED_PEERS.len(), "{by_analyse:?}");
-    let events: Vec<Observation> = sniffer_engine::recording::entries(std::io::Cursor::new(text))
+    let events: Vec<Observation> = entries(Cursor::new(text))
         .filter_map(|entry| match entry {
-            Ok(sniffer_engine::recording::Entry::Datagram(datagram)) => {
-                Some(Observation::Datagram(datagram))
-            }
+            Ok(Entry::Datagram(datagram)) => Some(Observation::Datagram(datagram)),
             _ => None,
         })
         .collect();
@@ -712,7 +716,7 @@ fn reads_back_the_numbers_analyse_writes_for_a_recording_with_no_time() {
              1793999000.000000 started 1 mobile-hotspot 192.168.137.0/24 {{3C5D6B5A}}\n\
              1793999000.000000 closed 1\n\
              1793999000.000000 ended\n",
-            sniffer_engine::recording::first_line()
+            first_line()
         ),
     )
     .expect("the recording is written");
@@ -740,15 +744,15 @@ fn says_no_answer_and_both_loss_counts_when_the_target_never_answers() {
     let outcome = run_creating(
         &["watch", "--for", "1"],
         || {
-            crate::test_support::engine(TestCapture::with(
+            test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
-            .pinging(crate::test_support::UnpluggedPinger)
+            .pinging(UnpluggedPinger)
             .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     let frame = last_frame(&outcome.output);
@@ -759,21 +763,15 @@ fn says_no_answer_and_both_loss_counts_when_the_target_never_answers() {
 #[derive(Debug)]
 struct HeldPinger(Mutex<Receiver<()>>);
 
-impl sniffer_engine::line::Pinger for HeldPinger {
-    fn echo(
-        &self,
-        target: IpAddr,
-        _timeout: Duration,
-        _hop_limit: Option<u8>,
-    ) -> sniffer_engine::line::Reply {
-        sniffer_engine::test_support::waiting_outside(|| self.0.lock().recovered().recv())
-            .unwrap_or_default();
-        sniffer_engine::test_support::reply_after(target, Some(Duration::from_millis(14)))
+impl Pinger for HeldPinger {
+    fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> line::Reply {
+        waiting_outside(|| self.0.lock().recovered().recv()).unwrap_or_default();
+        reply_after(target, Some(Duration::from_millis(14)))
     }
 }
 
 fn held_until_settling() -> (HeldPinger, impl Fn() -> bool + Send + Sync + 'static) {
-    let (release, released) = std::sync::mpsc::channel();
+    let (release, released) = mpsc::channel();
     let release = Mutex::new(Some(release));
     let is_interrupted = move || {
         if waiting_for() == Some(Need::Settled(None))
@@ -793,7 +791,7 @@ fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
     let outcome = run_creating_with(
         &["watch", "--for", "0"],
         move || {
-            crate::test_support::engine(TestCapture::with(
+            test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Fails(Fault::Npcap(NpcapError::Said(Message::new(
                     "The adapter refused Npcap",
@@ -803,7 +801,7 @@ fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
             .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
         is_interrupted,
     );
     assert_eq!(outcome.code, 1);
@@ -820,14 +818,12 @@ struct FailureAfterTheFirstFrame<'sniffer> {
 }
 
 impl Write for FailureAfterTheFirstFrame<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.written.extend_from_slice(bytes);
         if let Some(release) = self.release.take() {
             release.send(()).unwrap_or_default();
-            if !crate::test_support::until(self.sniffer, |capture| {
-                capture.state.failure().is_some()
-            }) {
-                return Err(std::io::Error::other(
+            if !test_support::until(self.sniffer, |capture| capture.state.failure().is_some()) {
+                return Err(io::Error::other(
                     "the failure is heard before the first frame is written",
                 ));
             }
@@ -835,16 +831,16 @@ impl Write for FailureAfterTheFirstFrame<'_> {
         Ok(bytes.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         self.written.flush()
     }
 }
 
 #[test]
 fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
-    let (release, released) = std::sync::mpsc::channel();
+    let (release, released) = mpsc::channel();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
@@ -857,7 +853,7 @@ fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
         None,
     )
     .expect("the Sniffer starts");
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = FailureAfterTheFirstFrame {
         written: Vec::new(),
         sniffer: &sniffer,
@@ -873,7 +869,7 @@ fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
         None,
     );
     assert_eq!(followed, Err(CommandFailure::Reported));
-    let text = String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
+    let text = String::from_utf8(mem::take(&mut output.written)).expect("the output is text");
     drop(output);
     assert_eq!(sniffer.stop(), Ok(()));
     assert!(
@@ -889,7 +885,7 @@ fn waits_for_the_lines_first_echo_before_the_first_frame() {
     let outcome = run_creating_with(
         &["watch", "--for", "0"],
         move || {
-            crate::test_support::engine(TestCapture::with(
+            test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
@@ -897,7 +893,7 @@ fn waits_for_the_lines_first_echo_before_the_first_frame() {
             .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
         is_interrupted,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
@@ -1031,12 +1027,12 @@ struct Releasing<'sniffer> {
 }
 
 impl Write for Releasing<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.written.extend_from_slice(bytes);
         if let Some(release) = self.release.take() {
             release.send(()).unwrap_or_default();
-            if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
-                return Err(std::io::Error::other(
+            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(io::Error::other(
                     "the packet is heard before the next frame",
                 ));
             }
@@ -1044,16 +1040,16 @@ impl Write for Releasing<'_> {
         Ok(bytes.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         self.written.flush()
     }
 }
 
 #[test]
 fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
-    let (release, released) = std::sync::mpsc::channel();
+    let (release, released) = mpsc::channel();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
@@ -1064,7 +1060,7 @@ fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
         None,
     )
     .expect("the Sniffer starts");
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Releasing {
         written: Vec::new(),
         sniffer: &sniffer,
@@ -1072,7 +1068,7 @@ fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
     };
     let scratch = Scratch::new();
     let path = scratch.path().join("changes.csv");
-    let mut save = crate::export::Save::new(&path.to_string_lossy()).expect("a CSV save");
+    let mut save = Save::new(&path.to_string_lossy()).expect("a CSV save");
     let followed = follow(
         &sniffer,
         Some(&Choice::Automatic),
@@ -1087,7 +1083,7 @@ fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     assert_eq!(output.flush().map_err(|error| error.kind()), Ok(()));
-    let written = std::mem::take(&mut output.written);
+    let written = mem::take(&mut output.written);
     drop(output);
     assert_eq!(sniffer.stop(), Ok(()));
     let text = String::from_utf8(written).expect("the output is text");
@@ -1118,9 +1114,9 @@ fn revision_of(line: &str) -> u64 {
 
 #[test]
 fn streams_one_json_line_for_each_revision_and_none_for_a_frame_that_did_not_change() {
-    let (release, released) = std::sync::mpsc::channel();
+    let (release, released) = mpsc::channel();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
@@ -1131,7 +1127,7 @@ fn streams_one_json_line_for_each_revision_and_none_for_a_frame_that_did_not_cha
         None,
     )
     .expect("the Sniffer starts");
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Releasing {
         written: Vec::new(),
         sniffer: &sniffer,
@@ -1139,7 +1135,7 @@ fn streams_one_json_line_for_each_revision_and_none_for_a_frame_that_did_not_cha
     };
     let scratch = Scratch::new();
     let path = scratch.path().join("stream.json");
-    let mut save = crate::export::Save::new(&path.to_string_lossy()).expect("a JSON save");
+    let mut save = Save::new(&path.to_string_lossy()).expect("a JSON save");
     let followed = follow(
         &sniffer,
         Some(&Choice::Automatic),
@@ -1153,14 +1149,14 @@ fn streams_one_json_line_for_each_revision_and_none_for_a_frame_that_did_not_cha
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
-    let written = std::mem::take(&mut output.written);
+    let written = mem::take(&mut output.written);
     drop(output);
     assert_eq!(sniffer.stop(), Ok(()));
     let text = String::from_utf8(written).expect("the output is text");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 2, "{text}");
     for line in &lines {
-        crate::command::tests::reference::assert_documented_with_rows("watch", line, &["peers"]);
+        reference::assert_documented_with_rows("watch", line, &["peers"]);
     }
     assert!(revision_of(lines[0]) < revision_of(lines[1]), "{text}");
     assert!(lines[0].contains("\"peers\":[]"), "{text}");
@@ -1192,11 +1188,7 @@ fn prints_one_json_line_with_the_state_the_json_flag_names() {
         "{}",
         outcome.output
     );
-    crate::command::tests::reference::assert_documented_with_rows(
-        "watch",
-        &outcome.output,
-        &["peers"],
-    );
+    reference::assert_documented_with_rows("watch", &outcome.output, &["peers"]);
 }
 
 #[test]
@@ -1212,7 +1204,7 @@ fn refuses_the_json_flag_twice_on_watch() {
 
 #[test]
 fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
-    let (release, released) = std::sync::mpsc::channel();
+    let (release, released) = mpsc::channel();
     let clock = ManualClock::stepped_by_waits();
     let base = clock.start();
     let packet = Datagram {
@@ -1226,7 +1218,7 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
         ..Datagram::sample(INTERNET_PEER.into())
     };
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
@@ -1238,7 +1230,7 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
         None,
     )
     .expect("the Sniffer starts");
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Releasing {
         written: Vec::new(),
         sniffer: &sniffer,
@@ -1255,7 +1247,7 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     assert_eq!(output.flush().map_err(|error| error.kind()), Ok(()));
-    let written = std::mem::take(&mut output.written);
+    let written = mem::take(&mut output.written);
     drop(output);
     assert_eq!(sniffer.stop(), Ok(()));
     let text = String::from_utf8(written).expect("the output is text");
@@ -1272,12 +1264,12 @@ struct Delivering<'sniffer> {
 }
 
 impl Write for Delivering<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.written.extend_from_slice(bytes);
         if let Some(release) = self.release.take() {
             release.send(()).unwrap_or_default();
-            if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
-                return Err(std::io::Error::other(
+            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(io::Error::other(
                     "the packet is heard before the frame is written",
                 ));
             }
@@ -1285,16 +1277,16 @@ impl Write for Delivering<'_> {
         Ok(bytes.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         self.written.flush()
     }
 }
 
 #[test]
 fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
-    let (release, released) = std::sync::mpsc::channel();
+    let (release, released) = mpsc::channel();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
@@ -1305,7 +1297,7 @@ fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
         None,
     )
     .expect("the Sniffer starts");
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Delivering {
         written: Vec::new(),
         sniffer: &sniffer,
@@ -1321,7 +1313,7 @@ fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
-    let text = String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
+    let text = String::from_utf8(mem::take(&mut output.written)).expect("the output is text");
     drop(output);
     assert_eq!(sniffer.stop(), Ok(()));
     let frames: Vec<&str> = text.split("\n\n").collect();
@@ -1332,9 +1324,9 @@ fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
 
 #[test]
 fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_first_frame() {
-    let (release, released) = std::sync::mpsc::channel();
+    let (release, released) = mpsc::channel();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
@@ -1345,7 +1337,7 @@ fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_fir
         None,
     )
     .expect("the Sniffer starts");
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Delivering {
         written: Vec::new(),
         sniffer: &sniffer,
@@ -1361,7 +1353,7 @@ fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_fir
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
-    let text = String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
+    let text = String::from_utf8(mem::take(&mut output.written)).expect("the output is text");
     drop(output);
     assert_eq!(sniffer.stop(), Ok(()));
     let frames: Vec<&str> = text.split("\n\n").collect();
@@ -1376,16 +1368,16 @@ struct Timed<'sniffer> {
 }
 
 impl Write for Timed<'_> {
-    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::other("frames arrive whole"))
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::Error::other("frames arrive whole"))
     }
 
-    fn write_all(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+    fn write_all(&mut self, _bytes: &[u8]) -> io::Result<()> {
         self.frames.push(self.sniffer.now().instant);
         if let Some(release) = self.release.take() {
             release.send(()).unwrap_or_default();
-            if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
-                return Err(std::io::Error::other(
+            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(io::Error::other(
                     "the packet is heard before the next frame",
                 ));
             }
@@ -1393,20 +1385,20 @@ impl Write for Timed<'_> {
         Ok(())
     }
 
-    fn write_fmt(&mut self, arguments: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+    fn write_fmt(&mut self, arguments: Arguments<'_>) -> io::Result<()> {
         self.write_all(arguments.to_string().as_bytes())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
 
 #[test]
 fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
-    let (release, released) = std::sync::mpsc::channel();
+    let (release, released) = mpsc::channel();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(released)),
@@ -1417,7 +1409,7 @@ fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
         None,
     )
     .expect("the Sniffer starts");
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Timed {
         frames: Vec::new(),
         sniffer: &sniffer,
@@ -1433,7 +1425,7 @@ fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
-    let frames = std::mem::take(&mut output.frames);
+    let frames = mem::take(&mut output.frames);
     drop(output);
     assert_eq!(sniffer.stop(), Ok(()));
     assert_eq!(frames.len(), 2);
@@ -1443,7 +1435,7 @@ fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
 #[test]
 fn follows_the_choice_the_engine_already_has() {
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![hotspot(), wi_fi()],
             Opening::Delivers(Vec::new()),
         ))
@@ -1452,7 +1444,7 @@ fn follows_the_choice_the_engine_already_has() {
     )
     .expect("the Sniffer starts");
     assert!(sniffer.choose(Choice::Chosen(AdapterId::of(WI_FI_ID))));
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Vec::new();
     let outcome = follow(
         &sniffer,
@@ -1476,7 +1468,7 @@ fn follows_the_choice_the_engine_already_has() {
 fn follow_takes_its_deadline_from_the_clock_it_is_given() {
     let clock = ManualClock::stepped_by_waits();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::Delivers(Vec::new()),
         ))
@@ -1485,7 +1477,7 @@ fn follow_takes_its_deadline_from_the_clock_it_is_given() {
         None,
     )
     .expect("the Sniffer starts");
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Vec::new();
     let started = clock.now().instant;
     let outcome = follow(
@@ -1650,11 +1642,11 @@ struct RefusingOnFirstFrame<'sniffer> {
 }
 
 impl Write for RefusingOnFirstFrame<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if let Some(release) = self.release.take() {
             release.send(()).unwrap_or_default();
-            if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
-                return Err(std::io::Error::other("the peer is heard before the resume"));
+            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(io::Error::other("the peer is heard before the resume"));
             }
             *self.computer.shared.refusal.lock().recovered() =
                 Some(Unopened::Thread(Message::new("the adapter refused Npcap")));
@@ -1663,14 +1655,14 @@ impl Write for RefusingOnFirstFrame<'_> {
         Ok(bytes.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         self.written.flush()
     }
 }
 
 #[test]
 fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
-    let (release, released) = std::sync::mpsc::channel();
+    let (release, released) = mpsc::channel();
     let computer = TestCapture::with(
         vec![wi_fi()],
         Opening::DeliversWhen(
@@ -1678,15 +1670,15 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
             vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
         ),
     );
-    let sniffer = Sniffer::assemble(crate::test_support::engine(computer.clone()).parts(), None)
+    let sniffer = Sniffer::assemble(test_support::engine(computer.clone()).parts(), None)
         .expect("the Sniffer starts");
-    let typed = crate::test_support::TypedLines::new("pause\nresume\n");
+    let typed = TypedLines::new("pause\nresume\n");
     let is_interrupted_once_read = || {
         typed.wait_once_taken();
         false
     };
-    let host = crate::test_support::host()
-        .assembling(&crate::test_support::no_engine)
+    let host = test_support::host()
+        .assembling(&test_support::no_engine)
         .typing(&typed.typed)
         .interrupted_by(&is_interrupted_once_read);
     let mut output = RefusingOnFirstFrame {
@@ -1705,7 +1697,7 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
         None,
     );
     assert_eq!(followed, Err(CommandFailure::Reported));
-    let text = String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
+    let text = String::from_utf8(mem::take(&mut output.written)).expect("the output is text");
     assert!(text.contains("Capturing, run 1"), "{text}");
     let last = last_frame(&text);
     assert!(
@@ -1751,9 +1743,9 @@ fn stops_when_the_capture_service_dies_while_capturing() {
 
 #[test]
 fn stops_when_the_capture_service_dies_while_checking_npcap() {
-    let (release, gate) = std::sync::mpsc::channel();
+    let (release, gate) = mpsc::channel();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture {
+        test_support::engine(TestCapture {
             should_panic_on_detection: true,
             gate: Some(Arc::new(Mutex::new(gate))),
             ..TestCapture::with(vec![wi_fi()], Opening::Panics).unchecked()
@@ -1764,10 +1756,10 @@ fn stops_when_the_capture_service_dies_while_checking_npcap() {
     .expect("the Sniffer starts");
     drop(release);
     assert_eq!(
-        crate::waiting::answer(sniffer.ready(
+        waiting::answer(sniffer.ready(
             &[Need::Settled(None)],
             None,
-            &crate::test_support::is_never_interrupted
+            &test_support::is_never_interrupted
         )),
         Err(CommandFailure::ServiceStopped(
             "Sniffer's capturing service stopped: this PC's Npcap check fails".to_owned()
@@ -1777,9 +1769,9 @@ fn stops_when_the_capture_service_dies_while_checking_npcap() {
 
 #[test]
 fn reports_the_service_that_died_with_its_cause() {
-    let (release, gate) = std::sync::mpsc::channel();
+    let (release, gate) = mpsc::channel();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture {
+        test_support::engine(TestCapture {
             should_panic_on_detection: true,
             gate: Some(Arc::new(Mutex::new(gate))),
             ..TestCapture::with(vec![wi_fi()], Opening::Panics).unchecked()
@@ -1792,7 +1784,7 @@ fn reports_the_service_that_died_with_its_cause() {
     let readiness = sniffer.ready(
         &[Need::Settled(None)],
         None,
-        &crate::test_support::is_never_interrupted,
+        &test_support::is_never_interrupted,
     );
     assert!(
         matches!(
@@ -1813,7 +1805,7 @@ fn start(sniffer: &Sniffer) -> Readiness {
     sniffer.ready(
         &[Need::Started(Some(Choice::Automatic))],
         None,
-        &crate::test_support::is_never_interrupted,
+        &test_support::is_never_interrupted,
     )
 }
 
@@ -1837,16 +1829,16 @@ impl Owners for GatedOwners {
 
 #[test]
 fn settle_waits_for_the_session_to_see_the_feed() {
-    let (opening_release, opening_gate) = std::sync::mpsc::channel();
-    let (owner_release, owner_gate) = std::sync::mpsc::channel();
-    let (reached, owner_reached) = std::sync::mpsc::channel();
+    let (opening_release, opening_gate) = mpsc::channel();
+    let (owner_release, owner_gate) = mpsc::channel();
+    let (reached, owner_reached) = mpsc::channel();
     let owners = GatedOwners {
         reached: Mutex::new(Some(reached)),
         release: Mutex::new(Some(owner_gate)),
     };
     let numbers = Numbers::read(REPORT).expect("the report reads");
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(opening_gate)),
@@ -1867,7 +1859,7 @@ fn settle_waits_for_the_session_to_see_the_feed() {
         sniffer.ready(
             &[Need::Settled(None)],
             Some(sniffer.now().instant),
-            &crate::test_support::is_never_interrupted
+            &test_support::is_never_interrupted
         ),
         Readiness::Late(Need::Settled(None)),
         "the capture settled before the session saw the feed"
@@ -1877,7 +1869,7 @@ fn settle_waits_for_the_session_to_see_the_feed() {
         sniffer.ready(
             &[Need::Settled(None)],
             None,
-            &crate::test_support::is_never_interrupted
+            &test_support::is_never_interrupted
         ),
         Readiness::Ready,
         "the capture did not settle after the session saw the feed"
@@ -1889,7 +1881,7 @@ fn settle_waits_for_the_session_to_see_the_feed() {
 fn settle_keeps_its_place_when_the_capture_starts_again() {
     let numbers = Numbers::read(REPORT).expect("the report reads");
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(vec![wi_fi()], Opening::Holds))
+        test_support::engine(TestCapture::with(vec![wi_fi()], Opening::Holds))
             .owning(EveryAddressUnlisted)
             .parts(),
         Some(numbers),
@@ -1900,7 +1892,7 @@ fn settle_keeps_its_place_when_the_capture_starts_again() {
         sniffer.ready(
             &[Need::Started(None)],
             None,
-            &crate::test_support::is_never_interrupted
+            &test_support::is_never_interrupted
         ),
         Readiness::Ready
     );
@@ -1908,7 +1900,7 @@ fn settle_keeps_its_place_when_the_capture_starts_again() {
         sniffer.ready(
             &[Need::Settled(None)],
             None,
-            &crate::test_support::is_never_interrupted
+            &test_support::is_never_interrupted
         ),
         Readiness::Ready,
         "the capture kept waiting after a new run restarted the session"
@@ -1918,16 +1910,16 @@ fn settle_keeps_its_place_when_the_capture_starts_again() {
 
 #[test]
 fn show_waits_for_the_session_before_it_renders() {
-    let (opening_release, opening_gate) = std::sync::mpsc::channel();
-    let (owner_release, owner_gate) = std::sync::mpsc::channel();
-    let (reached, owner_reached) = std::sync::mpsc::channel();
+    let (opening_release, opening_gate) = mpsc::channel();
+    let (owner_release, owner_gate) = mpsc::channel();
+    let (reached, owner_reached) = mpsc::channel();
     let owners = GatedOwners {
         reached: Mutex::new(Some(reached)),
         release: Mutex::new(Some(owner_gate)),
     };
     let numbers = Numbers::read(REPORT).expect("the report reads");
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(
                 Arc::new(Mutex::new(opening_gate)),
@@ -1945,7 +1937,7 @@ fn show_waits_for_the_session_before_it_renders() {
         .recv_timeout(PATIENCE)
         .expect("the session records the datagram");
     let is_interrupted = || true;
-    let host = crate::test_support::host().interrupted_by(&is_interrupted);
+    let host = test_support::host().interrupted_by(&is_interrupted);
     sniffer.doorbell().ring();
     let mut output = Vec::new();
     assert_eq!(
@@ -1993,7 +1985,7 @@ fn watch_ends_normally_when_the_console_asks_it_to_stop() {
     IS_INTERRUPTED.store(false, Ordering::Release);
     let clock = ManualClock::stepped_by_waits();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::Delivers(Vec::new()),
         ))
@@ -2003,7 +1995,7 @@ fn watch_ends_normally_when_the_console_asks_it_to_stop() {
     )
     .expect("the Sniffer starts");
     let started = clock.now().instant;
-    let host = crate::test_support::host().interrupted_by(&is_interrupted);
+    let host = test_support::host().interrupted_by(&is_interrupted);
     let mut output = Stopping {
         written: Vec::new(),
     };
@@ -2029,13 +2021,13 @@ struct Stopping {
 }
 
 impl Write for Stopping {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         IS_INTERRUPTED.store(true, Ordering::Release);
         self.written.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
@@ -2050,7 +2042,7 @@ fn status_and_adapters_print_the_capture_as_one_json_object() {
         ready.output,
         "{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24\",\"Stopped\",\"0 peers\"]}\n"
     );
-    crate::command::tests::reference::assert_documented("status", &ready.output);
+    reference::assert_documented("status", &ready.output);
     let missing = status(&["--json"], || {
         TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(Defect::Missing)
     });
@@ -2063,23 +2055,20 @@ fn status_and_adapters_print_the_capture_as_one_json_object() {
         missing.errors,
         "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
     );
-    crate::command::tests::reference::assert_documented("status", &missing.output);
+    reference::assert_documented("status", &missing.output);
     let listed = run_creating(
         &["adapters", "--json"],
         || {
-            crate::test_support::engine(TestCapture::with(
-                vec![wi_fi(), hotspot()],
-                Opening::Panics,
-            ))
-            .parts()
+            test_support::engine(TestCapture::with(vec![wi_fi(), hotspot()], Opening::Panics))
+                .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!((listed.code, listed.errors.as_str()), (0, ""));
     assert_eq!(
         listed.output,
         "{\"adapters\":[{\"id\":\"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}\",\"name\":\"Intel(R) Wi-Fi 6 AX201 160MHz\",\"addresses\":[\"192.168.1.17/24\"],\"is_automatic\":false},{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"addresses\":[\"192.168.137.1/24\"],\"is_automatic\":true}],\"automatic\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"capture\":{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24\",\"Stopped\",\"0 peers\"]}}\n"
     );
-    crate::command::tests::reference::assert_documented("adapters", &listed.output);
+    reference::assert_documented("adapters", &listed.output);
 }

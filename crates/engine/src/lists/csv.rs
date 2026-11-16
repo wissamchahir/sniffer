@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::iter;
 
 pub(crate) struct Record<Field> {
     pub(crate) line: usize,
@@ -25,7 +26,7 @@ pub(crate) fn is_blank(fields: &[Cow<'_, [u8]>]) -> bool {
 pub(crate) fn rows(text: &str) -> impl Iterator<Item = Record<Cow<'_, str>>> {
     let mut rows = Rows::new(text.as_bytes());
     let mut fields = Vec::new();
-    std::iter::from_fn(move || {
+    iter::from_fn(move || {
         let line = rows.next_into(&mut fields)?;
         Some(Record {
             line,
@@ -163,6 +164,7 @@ fn append<'input>(field: &mut Cow<'input, [u8]>, piece: &'input [u8]) {
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
+    use std::mem;
 
     use crate::test_support::fixed;
     use proptest::prelude::*;
@@ -282,14 +284,14 @@ mod tests {
                         characters.next();
                     }
                     '"' => is_quoted = !is_quoted,
-                    ',' if !is_quoted => fields.push(std::mem::take(&mut field)),
+                    ',' if !is_quoted => fields.push(mem::take(&mut field)),
                     '\r' if !is_quoted && matches!(characters.peek(), None | Some('\n')) => {}
                     '\n' => {
                         line += 1;
                         if is_quoted {
                             field.push('\n');
                         } else {
-                            fields.push(std::mem::take(&mut field));
+                            fields.push(mem::take(&mut field));
                             is_ended = true;
                             break;
                         }

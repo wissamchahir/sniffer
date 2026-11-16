@@ -1,15 +1,16 @@
 use std::collections::{BTreeSet, VecDeque};
+use std::fmt::{Debug, Formatter};
 use std::io::{self, Cursor, Read};
 use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::str;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, process};
+use std::{fmt, str};
 
 #[cfg(test)]
 use proptest::test_runner::{Config, RngSeed};
@@ -86,8 +87,8 @@ pub struct ManualClock {
     stepping: Option<Arc<Stepping>>,
 }
 
-impl std::fmt::Debug for ManualClock {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for ManualClock {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ManualClock")
             .finish_non_exhaustive()
@@ -800,8 +801,8 @@ pub struct ServedPages {
     clock: Clock,
 }
 
-impl std::fmt::Debug for ServedPages {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for ServedPages {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ServedPages")
             .finish_non_exhaustive()
@@ -1113,8 +1114,8 @@ pub struct Shared {
     pub process_reads: AtomicU32,
 }
 
-impl std::fmt::Debug for Shared {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for Shared {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Shared").finish_non_exhaustive()
     }
 }

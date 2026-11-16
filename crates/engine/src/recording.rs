@@ -1,8 +1,8 @@
-use std::fmt;
 use std::io::{BufRead, Read as _};
 use std::net::SocketAddr;
 use std::str;
 use std::time::SystemTime;
+use std::{array, fmt};
 
 use etherparse::{IpDscp, IpEcn};
 
@@ -532,7 +532,7 @@ fn moment(text: &str) -> Option<SystemTime> {
 fn exactly<const COUNT: usize>(fields: &str, separator: char) -> Option<[&str; COUNT]> {
     let mut pieces = fields.split(separator);
     let mut is_short = false;
-    let array = std::array::from_fn(|_| {
+    let array = array::from_fn(|_| {
         pieces.next().unwrap_or_else(|| {
             is_short = true;
             ""

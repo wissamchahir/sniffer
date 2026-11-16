@@ -1,5 +1,7 @@
+use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
@@ -14,13 +16,20 @@ use sniffer_engine::storage::VERSION;
 
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
-use sniffer_engine::test_support::{Scratch, WI_FI_ID};
+use sniffer_engine::export;
+use sniffer_engine::network::ScriptedNetwork;
+use sniffer_engine::sightings::Sightings;
+use sniffer_engine::test_support::{
+    PATIENCE, Page, Scratch, ServedPages, WI_FI_ID, clock, hold_storage_until_asked_to_stop,
+    json_paths,
+};
 
-use crate::command::{CommandFailure, PEER_FLAG, options, with_engine};
+use crate::command::tests::reference;
+use crate::command::{self, CommandFailure, PEER_FLAG, options, with_engine};
 use crate::storage::address;
-use crate::test_support::{Opening, TestCapture, wi_fi};
+use crate::test_support::{self, Opening, TestCapture, wi_fi};
 use crate::test_support::{Outcome, run_creating};
-use crate::wording;
+use crate::{recording, wording};
 
 fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
     run_on(scratch, arguments, Vec::new())
@@ -29,8 +38,8 @@ fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
 fn parts_of(scratch: &Scratch) -> impl Fn() -> Parts + Send + 'static {
     let folders = scratch.folders();
     move || {
-        crate::test_support::stepped()
-            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+        test_support::stepped()
+            .watching(ScriptedNetwork::offline())
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
@@ -45,8 +54,8 @@ fn run_on(scratch: &Scratch, arguments: &[&str], events: Vec<Observation>) -> Ou
     run_creating(
         arguments,
         move || {
-            crate::test_support::stepped()
-                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            test_support::stepped()
+                .watching(ScriptedNetwork::offline())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(events.clone()),
@@ -55,7 +64,7 @@ fn run_on(scratch: &Scratch, arguments: &[&str], events: Vec<Observation>) -> Ou
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     )
 }
 
@@ -105,8 +114,8 @@ fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> Observa
 fn watch_parts(scratch: &Scratch, events: Vec<Observation>) -> impl Fn() -> Parts + Send + 'static {
     let folders = scratch.folders();
     move || {
-        crate::test_support::stepped()
-            .watching(crate::test_support::served_network())
+        test_support::stepped()
+            .watching(test_support::served_network())
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(events.clone()),
@@ -120,7 +129,7 @@ fn watch_parts(scratch: &Scratch, events: Vec<Observation>) -> impl Fn() -> Part
 fn a_notebook_command_starts_only_the_storage_service() {
     let scratch = Scratch::new();
     let notebook = scratch.path().join("notebook.json");
-    std::fs::write(
+    fs::write(
         &notebook,
         r#"{"format":"sniffer-notebook","version":1,"labels":{},"notes":{},"lists":{}}"#,
     )
@@ -133,7 +142,7 @@ fn a_notebook_command_starts_only_the_storage_service() {
     let parts = move || {
         let mut computer = TestCapture::with(vec![wi_fi()], Opening::Panics);
         computer.touched = Arc::clone(&is_touched);
-        crate::test_support::engine(computer).parts()
+        test_support::engine(computer).parts()
     };
     for arguments in [
         &["label", "--peer", "203.0.113.7", "--text", "Friend"][..],
@@ -143,7 +152,7 @@ fn a_notebook_command_starts_only_the_storage_service() {
         &["export", &exported],
         &["import", &notebook],
     ] {
-        let outcome = run_creating(arguments, parts.clone(), "", crate::recording::create);
+        let outcome = run_creating(arguments, parts.clone(), "", recording::create);
         assert_eq!(outcome.code, 0, "{}{}", outcome.output, outcome.errors);
     }
     assert!(
@@ -244,7 +253,7 @@ fn exports_a_notebook_refuses_an_existing_file_and_reports_what_it_holds() {
             ""
         )
     );
-    assert!(std::path::Path::new(path).is_file());
+    assert!(Path::new(path).is_file());
     let existing = run(&scratch, &["export", path]);
     assert_eq!(existing.code, 1);
     assert_eq!(existing.output, "");
@@ -328,7 +337,7 @@ fn each_notebook_edit_prints_one_json_object_with_json() {
             0,
             format!(
                 "{{\"file\":{},\"labels\":1,\"notes\":0,\"list_entries\":1}}\n",
-                sniffer_engine::export::json_text(path)
+                export::json_text(path)
             )
             .as_str(),
             ""
@@ -346,8 +355,7 @@ fn each_notebook_edit_prints_one_json_object_with_json() {
     );
     assert_documented("import", &imported.output);
     let addresses = scratch.path().join("addresses.txt");
-    std::fs::write(&addresses, "198.51.100.20\nnot-an-address\n203.0.113.7\n")
-        .expect("an address list");
+    fs::write(&addresses, "198.51.100.20\nnot-an-address\n203.0.113.7\n").expect("an address list");
     let addresses = addresses.to_str().expect("a text path");
     let checked = run(
         &scratch,
@@ -362,7 +370,7 @@ fn each_notebook_edit_prints_one_json_object_with_json() {
             "{\"list\":\"Friends\",\"is_check\":true,\"added\":1,\"kept\":1,\"replaced\":0,\"refused_lines\":[2]}\n",
             format!(
                 "{{\"error\":{{\"code\":\"unable\",\"message\":{}}}}}\n",
-                sniffer_engine::export::json_text(&format!(
+                export::json_text(&format!(
                     "Sniffer couldn't read {addresses}: line 2 isn't an IPv4 or IPv6 address"
                 ))
             )
@@ -402,7 +410,7 @@ fn import_prints_added_kept_and_replaced_and_replace_wins() {
         assert_eq!(run(&scratch, arguments).code, 0);
     }
     let path = scratch.path().join("notebook.json");
-    std::fs::write(
+    fs::write(
         &path,
         r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"File","198.51.100.20":"New"},"notes":{"203.0.113.7":"File note"},"lists":{"203.0.113.7":["Friends","Watch"]}}"#,
     )
@@ -455,7 +463,7 @@ fn import_prints_added_kept_and_replaced_and_replace_wins() {
 fn a_file_with_one_bad_entry_is_refused_and_changes_nothing() {
     let scratch = Scratch::new();
     let path = scratch.path().join("notebook.json");
-    std::fs::write(
+    fs::write(
         &path,
         r#"{"format":"sniffer-notebook","version":1,"labels":{"198.51.100.20":"Good","203.0.113.7.8":"Bad"},"notes":{},"lists":{}}"#,
     )
@@ -487,7 +495,7 @@ fn a_notebook_file_one_version_newer_is_refused_and_changes_nothing() {
         r#"{{"format":"sniffer-notebook","version":{},"labels":{{"198.51.100.20":"Good"}},"notes":{{}},"lists":{{}}}}"#,
         VERSION + 1
     );
-    std::fs::write(&path, &text).expect("a notebook file");
+    fs::write(&path, &text).expect("a notebook file");
     let path = path.to_str().expect("a text path");
     for arguments in [
         &["import", path][..],
@@ -507,7 +515,7 @@ fn a_notebook_file_one_version_newer_is_refused_and_changes_nothing() {
             )
         );
     }
-    assert_eq!(std::fs::read_to_string(path).ok(), Some(text));
+    assert_eq!(fs::read_to_string(path).ok(), Some(text));
     assert_peer(
         &run(&scratch, &["peer", "--peer", "198.51.100.20"]),
         "198.51.100.20",
@@ -524,7 +532,7 @@ fn a_refused_notebook_cannot_send_an_escape_sequence_to_the_terminal() {
         r#"{"format":"\u001b[2J\u001b]0;owned\u0007","version":1,"labels":{},"notes":{},"lists":{}}"#,
         r#"{"format":"sniffer-notebook","version":"\u001b[2J","labels":{},"notes":{},"lists":{}}"#,
     ] {
-        std::fs::write(&path, file).expect("a notebook file");
+        fs::write(&path, file).expect("a notebook file");
         let outcome = run(&scratch, &["import", path.to_str().expect("a text path")]);
         assert_eq!(outcome.code, 1);
         assert!(
@@ -542,7 +550,7 @@ fn a_refused_notebook_cannot_send_an_escape_sequence_to_the_terminal() {
 fn list_from_adds_every_address_and_names_a_bad_line() {
     let scratch = Scratch::new();
     let path = scratch.path().join("addresses.txt");
-    std::fs::write(&path, "203.0.113.7\n\n2001:4860:4860::8888\r\n").expect("an address list");
+    fs::write(&path, "203.0.113.7\n\n2001:4860:4860::8888\r\n").expect("an address list");
     let path = path.to_str().expect("a text path");
     assert_eq!(
         said(&run(
@@ -564,7 +572,7 @@ fn list_from_adds_every_address_and_names_a_bad_line() {
             ""
         )
     );
-    std::fs::write(path, "198.51.100.20\nnot-an-address\n").expect("a bad list");
+    fs::write(path, "198.51.100.20\nnot-an-address\n").expect("a bad list");
     assert_eq!(
         said(&run(&scratch, &["list", "--add", "Watch", "--from", path])),
         (
@@ -593,7 +601,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         assert_eq!(run(&scratch, arguments).code, 0);
     }
     let notebook = scratch.path().join("notebook.json");
-    std::fs::write(
+    fs::write(
         &notebook,
         r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"File","198.51.100.20":"New"},"notes":{"203.0.113.7":"File note"},"lists":{"203.0.113.7":["Friends","Watch"]}}"#,
     )
@@ -619,7 +627,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         )
     );
     let addresses = scratch.path().join("addresses.txt");
-    std::fs::write(&addresses, "203.0.113.7\n198.51.100.20\n").expect("an address list");
+    fs::write(&addresses, "203.0.113.7\n198.51.100.20\n").expect("an address list");
     let addresses = addresses.to_str().expect("a text path");
     assert_eq!(
         said(&run(
@@ -628,7 +636,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         )),
         (0, "Added to Friends: 1 added, 1 kept, 0 replaced.\n", "")
     );
-    std::fs::write(
+    fs::write(
         addresses,
         "203.0.113.7\nnot-an-address\n198.51.100.20\nstill-bad\n",
     )
@@ -755,7 +763,7 @@ fn refuses_a_missing_file_and_each_bad_command_line() {
         listed.errors
     );
     let addresses = scratch.path().join("addresses.txt");
-    std::fs::write(&addresses, "203.0.113.7\n").expect("an address list");
+    fs::write(&addresses, "203.0.113.7\n").expect("an address list");
     let addresses = addresses.to_str().expect("a text path");
     for (arguments, sentence) in [
         (&["import"][..], "Give the file to import."),
@@ -814,7 +822,7 @@ fn refuses_a_missing_file_and_each_bad_command_line() {
         );
     }
     let empty = scratch.path().join("empty.txt");
-    std::fs::write(&empty, "203.0.113.7\n").expect("an address list");
+    fs::write(&empty, "203.0.113.7\n").expect("an address list");
     let empty = empty.to_str().expect("a text path");
     assert_eq!(
         said(&run(&scratch, &["list", "--add", " ", "--from", empty])),
@@ -826,7 +834,7 @@ fn refuses_a_missing_file_and_each_bad_command_line() {
 fn reads_check_where_it_stands_like_every_other_option() {
     let scratch = Scratch::new();
     let addresses = scratch.path().join("addresses.txt");
-    std::fs::write(&addresses, "203.0.113.7\n").expect("an address list");
+    fs::write(&addresses, "203.0.113.7\n").expect("an address list");
     let addresses = addresses.to_str().expect("a text path");
     for (arguments, sentence) in [
         (
@@ -1001,14 +1009,14 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
         &["lists"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(prepared.code, 0, "{}", prepared.errors);
     let refused = run_creating(
         &["choose", "--mirror", "maybe"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(
         said(&refused),
@@ -1022,7 +1030,7 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
         &["choose", "--mirror", "on"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(
         said(&chosen),
@@ -1036,7 +1044,7 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
         &["watch", "--for", "1"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(watched.code, 0, "{}", watched.errors);
     assert!(
@@ -1050,7 +1058,7 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
         &["choose", "--mirror", "OFF"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(
         said(&off),
@@ -1064,7 +1072,7 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
         &["watch", "--for", "1"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(quiet_watched.code, 0, "{}", quiet_watched.errors);
     assert!(
@@ -1081,14 +1089,14 @@ fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
         &["lists"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(prepared.code, 0, "{}", prepared.errors);
     let chosen = run_creating(
         &["choose", "--device", "28-6f-b9-01-02-03"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(
         said(&chosen),
@@ -1102,7 +1110,7 @@ fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
         &["watch", "--for", "1"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(watched.code, 0, "{}", watched.errors);
     assert!(
@@ -1116,7 +1124,7 @@ fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
         &["choose", "--device", "ALL"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(
         said(&all),
@@ -1126,7 +1134,7 @@ fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
         &["watch", "--for", "1"],
         watch_parts(&scratch, Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(quiet_watched.code, 0, "{}", quiet_watched.errors);
     assert!(
@@ -1136,16 +1144,16 @@ fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
     );
 }
 
-fn hostile_registry() -> sniffer_engine::network::ScriptedNetwork {
-    let pages = sniffer_engine::test_support::ServedPages::default();
+fn hostile_registry() -> ScriptedNetwork {
+    let pages = ServedPages::default();
     pages.serve_containing(
         "oui.csv",
-        sniffer_engine::test_support::Page::answering(
+        Page::answering(
             200,
             b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,Evil\x1b[2J\x1b]0;owned\x07 Corp,Nowhere\r\n",
         ),
     );
-    sniffer_engine::network::ScriptedNetwork::serving(pages)
+    ScriptedNetwork::serving(pages)
 }
 
 #[test]
@@ -1153,7 +1161,7 @@ fn the_watching_line_cannot_send_an_escape_sequence_to_the_terminal() {
     let scratch = Scratch::new();
     let folders = scratch.folders();
     let parts = move || {
-        crate::test_support::stepped()
+        test_support::stepped()
             .watching(hostile_registry())
             .capturing(TestCapture::with(
                 vec![wi_fi()],
@@ -1162,8 +1170,7 @@ fn the_watching_line_cannot_send_an_escape_sequence_to_the_terminal() {
             .with_folders(Ok(folders.clone()))
             .parts()
     };
-    let run =
-        |arguments: &[&str]| run_creating(arguments, parts.clone(), "", crate::recording::create);
+    let run = |arguments: &[&str]| run_creating(arguments, parts.clone(), "", recording::create);
     assert_eq!(run(&["lists"]).code, 0);
     assert_eq!(run(&["choose", "--device", "28-6f-b9-01-02-03"]).code, 0);
     let watched = run(&["watch", "--for", "1"]);
@@ -1386,7 +1393,7 @@ fn watch_records_history_and_shows_labels() {
             ""
         )
     );
-    crate::command::tests::reference::assert_documented("history", &history.output);
+    reference::assert_documented("history", &history.output);
     let peer_json = run(&scratch, &["peer", "--peer", "74.125.250.129", "--json"]);
     assert_eq!(peer_json.code, 0, "{}", peer_json.errors);
     for part in [
@@ -1404,18 +1411,10 @@ fn watch_records_history_and_shows_labels() {
         );
     }
     assert_eq!(peer_json.output.lines().count(), 1);
-    crate::command::tests::reference::assert_documented_with_rows(
-        "peer",
-        &peer_json.output,
-        &["sighting"],
-    );
-    let columns = sniffer_engine::export::csv(
-        &sniffer_engine::sightings::Sightings::default(),
-        sniffer_engine::test_support::clock(),
-    );
+    reference::assert_documented_with_rows("peer", &peer_json.output, &["sighting"]);
+    let columns = export::csv(&Sightings::default(), clock());
     let columns: Vec<&str> = columns.trim_end().split(',').collect();
-    let paths =
-        sniffer_engine::test_support::json_paths(&peer_json.output).expect("the peer prints JSON");
+    let paths = json_paths(&peer_json.output).expect("the peer prints JSON");
     for key in paths
         .iter()
         .filter_map(|path| path.strip_prefix("history.sessions."))
@@ -1460,7 +1459,7 @@ fn exported(scratch: &Scratch, name: &str) -> String {
     let path = scratch.path().join(name);
     let path = path.to_str().expect("a text path");
     assert_eq!(run(scratch, &["export", path]).code, 0);
-    std::fs::read_to_string(path).expect("an exported notebook")
+    fs::read_to_string(path).expect("an exported notebook")
 }
 
 #[test]
@@ -1594,12 +1593,12 @@ fn says_why_a_label_cannot_be_read_when_the_notebook_is_newer() {
         0
     );
     let file = scratch.folders().local().join("Sniffer.sqlite");
-    let mut bytes = std::fs::read(&file).expect("a notebook");
+    let mut bytes = fs::read(&file).expect("a notebook");
     bytes
         .get_mut(60..64)
         .expect("a header")
         .copy_from_slice(&99_u32.to_be_bytes());
-    std::fs::write(&file, bytes).expect("a newer notebook");
+    fs::write(&file, bytes).expect("a newer notebook");
     let refused = run(&scratch, &["note", "--peer", "friend", "--text", "x"]);
     assert_eq!(refused.code, 1, "{}", refused.errors);
     assert!(refused.errors.contains("newer"), "{}", refused.errors);
@@ -1637,7 +1636,7 @@ fn peer_prints_how_many_sessions_it_shared_in_each_period() {
     let peer = "74.125.250.129";
     let event = Observation::Datagram(Datagram {
         bytes: 48,
-        time: sniffer_engine::test_support::clock() - Duration::from_secs(3_600),
+        time: clock() - Duration::from_secs(3_600),
         ..Datagram::sample(peer.parse().expect("an address"))
     });
     let watched = run_on(&scratch, &["watch", "--for", "1"], vec![event]);
@@ -1657,7 +1656,7 @@ fn peer_prints_how_many_sessions_it_shared_in_each_period() {
 fn peer_prints_last_session_beside_all_time() {
     let scratch = Scratch::new();
     let report = scratch.path().join("report.md");
-    std::fs::write(&report, REPORT).expect("the report is written");
+    fs::write(&report, REPORT).expect("the report is written");
     let address = "74.125.250.129";
     let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
     let event = |seconds: u64, direction| {
@@ -2050,8 +2049,8 @@ fn unhide_removes_the_kept_rule_it_names() {
 fn a_command_that_fails_lets_go_of_the_storage_before_it_returns() {
     let scratch = Scratch::new();
     let parts = || {
-        crate::test_support::stepped()
-            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+        test_support::stepped()
+            .watching(ScriptedNetwork::offline())
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
@@ -2059,11 +2058,11 @@ fn a_command_that_fails_lets_go_of_the_storage_before_it_returns() {
             .with_folders(Ok(scratch.folders()))
             .parts()
     };
-    let host = crate::test_support::host().assembling(&parts);
+    let host = test_support::host().assembling(&parts);
     let outcome = with_engine(&host, |sniffer| {
-        sniffer_engine::test_support::hold_storage_until_asked_to_stop(sniffer)
+        hold_storage_until_asked_to_stop(sniffer)
             .started
-            .recv_timeout(sniffer_engine::test_support::PATIENCE)
+            .recv_timeout(PATIENCE)
             .expect("the storage thread takes the query");
         Err::<(), CommandFailure>(CommandFailure::Unable("the work failed.".to_owned()))
     });
@@ -2084,8 +2083,8 @@ fn types_switches_a_switched_off_rule_back_on_and_keeps_its_number() {
     let added = run(&scratch, &hiding);
     assert_eq!(added.code, 0, "{}", added.errors);
     let sniffer = Sniffer::assemble(
-        crate::test_support::stepped()
-            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+        test_support::stepped()
+            .watching(ScriptedNetwork::offline())
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
@@ -2118,8 +2117,8 @@ fn types_switches_a_switched_off_rule_back_on_and_keeps_its_number() {
 fn says_when_another_sniffer_holds_the_storage() {
     let scratch = Scratch::new();
     let holder = Sniffer::assemble(
-        crate::test_support::stepped()
-            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+        test_support::stepped()
+            .watching(ScriptedNetwork::offline())
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
@@ -2156,16 +2155,16 @@ fn says_when_another_sniffer_holds_the_storage() {
 #[test]
 fn watch_ends_saying_why_when_its_output_closes() {
     let parts = || {
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::Delivers(Vec::new()),
         ))
         .parts()
     };
-    let host = crate::test_support::host().assembling(&parts);
+    let host = test_support::host().assembling(&parts);
     let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
     let arguments = ["watch".to_owned(), "--for".to_owned(), "1".to_owned()];
-    let code = crate::command::run(&arguments, &mut closed, &mut errors, &host);
+    let code = command::run(&arguments, &mut closed, &mut errors, &host);
     assert_eq!(code, 1);
     assert_eq!(
         String::from_utf8(errors).expect("the errors are text"),

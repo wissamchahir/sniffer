@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -294,7 +295,7 @@ fn moves_when_a_peers_tunnel_flag_or_owner_changes_alone() {
 fn asks_again_for_a_peers_earlier_sessions_after_the_notebook_failed_to_answer() {
     let mut watcher = Watcher::default();
     let address = IpAddr::V4(GOOGLE);
-    let asked = std::cell::Cell::new(0_i32);
+    let asked = Cell::new(0_i32);
     let seen = |subject: &mut Watcher, answer: Result<u64, Problem>| {
         let mut sightings = Sightings {
             rows: vec![peer(address, 1)],

@@ -28,6 +28,7 @@ mod tests {
 
     use super::{ConnectivityWatch, Reach};
     use crate::notification::ConnectivityChanges;
+    use crate::test_support::PATIENCE;
 
     #[test]
     fn reads_each_level_as_windows_defines_it() {
@@ -63,7 +64,7 @@ mod tests {
         })
         .expect("Windows accepts the connectivity changes");
         let level = level_receiver
-            .recv_timeout(crate::test_support::PATIENCE)
+            .recv_timeout(PATIENCE)
             .expect("Windows reports its level");
         let (sender, receiver) = mpsc::channel();
         let watch = ConnectivityWatch::start(move |reach| {
@@ -71,7 +72,7 @@ mod tests {
         })
         .expect("Windows accepts the connectivity watch");
         assert_eq!(
-            receiver.recv_timeout(crate::test_support::PATIENCE),
+            receiver.recv_timeout(PATIENCE),
             Ok(Reach::from_level(level))
         );
         drop(watch);
@@ -86,11 +87,11 @@ mod tests {
         })
         .expect("Windows accepts the connectivity watch");
         receiver
-            .recv_timeout(crate::test_support::PATIENCE)
+            .recv_timeout(PATIENCE)
             .expect("the watch reports a reach");
         drop(watch);
         let end = loop {
-            if let Some(error) = receiver.recv_timeout(crate::test_support::PATIENCE).err() {
+            if let Some(error) = receiver.recv_timeout(PATIENCE).err() {
                 break error;
             }
         };
@@ -105,7 +106,7 @@ mod tests {
         let watch = ConnectivityWatch::start(move |_| {
             let own_watch = watch_receiver
                 .lock()
-                .map(|watch_receiver| watch_receiver.recv_timeout(crate::test_support::PATIENCE));
+                .map(|watch_receiver| watch_receiver.recv_timeout(PATIENCE));
             if let Ok(Ok(own_watch)) = own_watch {
                 drop(own_watch);
                 sender.send(()).unwrap_or_default();
@@ -116,9 +117,9 @@ mod tests {
             .send(watch)
             .expect("the callback holds the receiver");
         drop(watch_sender);
-        assert_eq!(receiver.recv_timeout(crate::test_support::PATIENCE), Ok(()));
+        assert_eq!(receiver.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(
-            receiver.recv_timeout(crate::test_support::PATIENCE),
+            receiver.recv_timeout(PATIENCE),
             Err(RecvTimeoutError::Disconnected)
         );
     }
@@ -131,13 +132,10 @@ mod tests {
             panic!("a callback that panics");
         })
         .expect("Windows accepts the connectivity watch");
-        assert_eq!(
-            receiver.recv_timeout(crate::test_support::PATIENCE),
-            Ok(Reach::Internet)
-        );
+        assert_eq!(receiver.recv_timeout(PATIENCE), Ok(Reach::Internet));
         drop(watch);
         let end = loop {
-            if let Some(error) = receiver.recv_timeout(crate::test_support::PATIENCE).err() {
+            if let Some(error) = receiver.recv_timeout(PATIENCE).err() {
                 break error;
             }
         };

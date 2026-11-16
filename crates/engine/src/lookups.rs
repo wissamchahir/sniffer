@@ -11,6 +11,7 @@ mod windows;
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::fmt::Debug;
 use std::net::IpAddr;
 use std::time::{Instant, SystemTime};
 
@@ -39,7 +40,7 @@ pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 #[cfg(windows)]
 pub use windows::WindowsSystem;
 
-pub trait LookupSystem: std::fmt::Debug + Send + 'static {
+pub trait LookupSystem: Debug + Send + 'static {
     fn resolve(&self, question: &Question, reply: Sink<DnsReply>);
 }
 

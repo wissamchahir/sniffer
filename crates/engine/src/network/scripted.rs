@@ -6,9 +6,9 @@ use super::Network;
 use crate::connectivity::Reach;
 use crate::http::Exchange;
 use crate::lock::Recovered as _;
-use crate::service;
 use crate::service::Sink;
 use crate::test_support::ServedPages;
+use crate::{service, test_support};
 
 pub const NO_SERVER: &str = "the tests reach no server";
 
@@ -254,7 +254,7 @@ impl Network for ScriptedNetwork {
             Http::Refusing(reason) => return Err(reason.clone()),
             Http::Dying(reason) => Some(reason.clone()),
         };
-        crate::test_support::gives_up_when(dying.is_some(), &dying.unwrap_or_default());
+        test_support::gives_up_when(dying.is_some(), &dying.unwrap_or_default());
         Ok(Box::new(self.observed()))
     }
 

@@ -129,6 +129,7 @@ mod tests {
     use std::ffi::CString;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ptr;
+    use std::slice;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -144,8 +145,9 @@ mod tests {
     use crate::lookups::hostname::{
         Data, DnsRecord, DnsReply, Family, HostnameFailure, Question, Section,
     };
-    use crate::notification::{DnsOutcome, QUERY_TIMEOUT};
+    use crate::notification::{self, DnsOutcome, QUERY_TIMEOUT};
     use crate::service::Sink;
+    use crate::test_support::PATIENCE;
 
     fn flags(section: i32, charset: i32) -> DNS_RECORDA_0 {
         let section = u32::try_from(section).expect("a small section");
@@ -237,7 +239,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         resolve(question, Sink::new(move |reply| sender.send(reply).is_ok()));
         receiver
-            .recv_timeout(crate::test_support::PATIENCE)
+            .recv_timeout(PATIENCE)
             .expect("Windows answers within its DNS timeout")
     }
 
@@ -392,7 +394,7 @@ mod tests {
 
         for name in ["google.com", "microsoft.com"] {
             let (sender, receiver) = mpsc::channel();
-            crate::notification::query(
+            notification::query(
                 name,
                 as_u16::DNS_TYPE_TEXT,
                 u64::from(DNS_QUERY_WIRE_ONLY.cast_unsigned()),
@@ -420,10 +422,7 @@ mod tests {
                                     .min(12 + prefix);
                                 let source = unsafe { result.queryRawResponse.add(prefix) };
                                 unsafe {
-                                    std::slice::from_raw_parts(
-                                        source,
-                                        length.saturating_sub(prefix),
-                                    )
+                                    slice::from_raw_parts(source, length.saturating_sub(prefix))
                                 }
                                 .to_vec()
                             };
@@ -455,7 +454,7 @@ mod tests {
                 },
             );
             let wire = receiver
-                .recv_timeout(crate::test_support::PATIENCE)
+                .recv_timeout(PATIENCE)
                 .expect("Windows answers within its DNS timeout");
             println!("MEASURED {name} TXT: {}", wire.seen);
             assert_eq!(wire.header_len, 12, "{name} TXT: {}", wire.seen);

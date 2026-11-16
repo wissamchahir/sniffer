@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::fmt::Debug;
 use std::net::IpAddr;
 use std::slice::Iter;
 use std::sync::Arc;
@@ -115,7 +116,7 @@ pub struct Reading {
     pub own_hardware: Vec<[u8; 6]>,
 }
 
-pub trait Neighbours: std::fmt::Debug + Send + Sync + 'static {
+pub trait Neighbours: Debug + Send + Sync + 'static {
     fn read(&self, adapter: &CaptureAdapter) -> Reading;
 }
 

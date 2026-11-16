@@ -175,6 +175,8 @@ impl ZoneCities {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
     use super::{BUILT_IN, Coordinates, Zone, ZoneCities, day_of};
     use crate::source::{Origin, Provider};
     use crate::text;
@@ -351,9 +353,8 @@ mod tests {
     fn reads_the_day_of_a_download_as_midnight_utc() {
         let day = day_of("1970-01-02").expect("a day");
         assert_eq!(
-            day.duration_since(std::time::UNIX_EPOCH)
-                .expect("after the epoch"),
-            std::time::Duration::from_hours(24)
+            day.duration_since(UNIX_EPOCH).expect("after the epoch"),
+            Duration::from_hours(24)
         );
         assert_eq!(day_of("1969-12-31"), None);
     }

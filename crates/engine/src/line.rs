@@ -1,3 +1,4 @@
+use std::fmt::Debug;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -80,7 +81,7 @@ impl Reply {
     }
 }
 
-pub trait Pinger: std::fmt::Debug + Send + 'static {
+pub trait Pinger: Debug + Send + 'static {
     fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply;
 
     fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration> {

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
-use std::io;
+use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use std::{fmt, io};
 
 use super::Hasher;
 use super::catalogue::{CATALOGUE, CatalogueEntry};
@@ -70,8 +71,8 @@ pub(super) enum Watching {
     Unwatched,
 }
 
-impl std::fmt::Debug for Watching {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for Watching {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Watching").finish_non_exhaustive()
     }
 }
