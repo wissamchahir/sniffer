@@ -302,10 +302,12 @@ impl Database {
 
     fn error(&self) -> DatabaseError {
         let connection = self.connection.as_ptr();
+        let code = unsafe { sqlite3_extended_errcode(connection) };
+        let message = unsafe { sqlite3_errmsg(connection) };
         DatabaseError {
-            code: unsafe { sqlite3_extended_errcode(connection) },
+            code,
             failure: DatabaseFailure::Said(Message::new(
-                unsafe { CStr::from_ptr(sqlite3_errmsg(connection)) }.to_string_lossy(),
+                unsafe { CStr::from_ptr(message) }.to_string_lossy(),
             )),
         }
     }
@@ -383,10 +385,8 @@ impl Statement<'_> {
                 }
             }
         });
-        unsafe {
-            sqlite3_reset(prepared);
-            sqlite3_clear_bindings(prepared);
-        }
+        unsafe { sqlite3_reset(prepared) };
+        unsafe { sqlite3_clear_bindings(prepared) };
         outcome
     }
 

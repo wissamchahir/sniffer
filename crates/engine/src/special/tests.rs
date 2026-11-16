@@ -200,12 +200,12 @@ fn reads_a_cell_with_two_blocks_and_a_footnote() {
     assert_eq!(
         cells,
         [
-            ("192.0.0.170/32".to_string(), Reachability::Unreachable),
-            ("192.0.0.171/32".to_string(), Reachability::Unreachable),
-            ("192.0.0.0/24".to_string(), Reachability::Unreachable),
-            ("192.88.99.0/24".to_string(), Reachability::Unreachable),
-            ("2001::/32".to_string(), Reachability::ByCarriedAddress),
-            ("2002::/16".to_string(), Reachability::ByCarriedAddress),
+            ("192.0.0.170/32".to_owned(), Reachability::Unreachable),
+            ("192.0.0.171/32".to_owned(), Reachability::Unreachable),
+            ("192.0.0.0/24".to_owned(), Reachability::Unreachable),
+            ("192.88.99.0/24".to_owned(), Reachability::Unreachable),
+            ("2001::/32".to_owned(), Reachability::ByCarriedAddress),
+            ("2002::/16".to_owned(), Reachability::ByCarriedAddress),
         ]
     );
 }

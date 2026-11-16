@@ -153,7 +153,10 @@ fn month_number(text: &str) -> Option<u8> {
         .find_map(|((name, _), number)| (*name == text).then_some(number))
 }
 
-fn digits<Number: FromStr>(text: &str, width: usize) -> Option<Number> {
+fn digits<Number>(text: &str, width: usize) -> Option<Number>
+where
+    Number: FromStr,
+{
     if text.len() != width || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }

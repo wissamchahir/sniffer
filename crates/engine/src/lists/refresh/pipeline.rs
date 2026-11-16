@@ -368,12 +368,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         Ok(())
     }
 
-    fn keep(
-        &mut self,
-        name: &FileName,
-        written: Written,
-        bytes: Vec<u8>,
-    ) -> Result<Index, Failure> {
+    fn keep(&self, name: &FileName, written: Written, bytes: Vec<u8>) -> Result<Index, Failure> {
         let index = self
             .order
             .entry

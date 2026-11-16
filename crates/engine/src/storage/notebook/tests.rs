@@ -214,9 +214,9 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
         ),
         Ok(())
     );
-    let loaded = opened(&database);
-    assert_eq!(notes(&loaded, FRIEND.into()), PeerNotes::default());
-    assert_eq!(loaded.lists.names().collect::<Vec<_>>(), ["Friends"]);
+    let reloaded = opened(&database);
+    assert_eq!(notes(&reloaded, FRIEND.into()), PeerNotes::default());
+    assert_eq!(reloaded.lists.names().collect::<Vec<_>>(), ["Friends"]);
 }
 
 #[test]

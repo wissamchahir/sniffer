@@ -86,14 +86,18 @@ unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<DnsRecord> {
         };
         let content = match i32::from(record.wType) {
             DNS_TYPE_PTR => {
-                unsafe { text(record.Data.PTR.pNameHost, is_wide) }.map_or(Data::Other, Data::Name)
+                let pointer_record = unsafe { record.Data.PTR };
+                unsafe { text(pointer_record.pNameHost, is_wide) }.map_or(Data::Other, Data::Name)
             }
             DNS_TYPE_A => Data::Address(IpAddr::V4(Ipv4Addr::from(u32::from_be(unsafe {
                 record.Data.A.IpAddress.0
             })))),
-            DNS_TYPE_AAAA => Data::Address(IpAddr::V6(Ipv6Addr::from(unsafe {
-                record.Data.AAAA.Ip6Address.IP6Byte
-            }))),
+            DNS_TYPE_AAAA => {
+                let address_record = unsafe { record.Data.AAAA };
+                Data::Address(IpAddr::V6(Ipv6Addr::from(unsafe {
+                    address_record.Ip6Address.IP6Byte
+                })))
+            }
             DNS_TYPE_SOA => Data::Authority {
                 minimum: Duration::from_secs(u64::from(unsafe { record.Data.SOA.dwDefaultTtl })),
             },
@@ -224,7 +228,8 @@ mod tests {
             } else {
                 unsafe { base.add(index + 1) }
             };
-            unsafe { (*base.add(index)).pNext = next };
+            let record = unsafe { base.add(index) };
+            unsafe { (*record).pNext = next };
         }
     }
 
@@ -413,9 +418,10 @@ mod tests {
                                 let length = usize::try_from(result.queryRawResponseSize)
                                     .expect("a size")
                                     .min(12 + prefix);
+                                let source = unsafe { result.queryRawResponse.add(prefix) };
                                 unsafe {
                                     std::slice::from_raw_parts(
-                                        result.queryRawResponse.add(prefix),
+                                        source,
                                         length.saturating_sub(prefix),
                                     )
                                 }

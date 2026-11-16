@@ -130,7 +130,7 @@ mod tests {
         let missing = folder("missing").join("nothing.recording");
         let failure = run(std::iter::once(missing.clone().into_os_string()));
         assert!(
-            matches!(failure, Err(BenchmarkFailure::Unreadable { ref path, .. }) if *path == missing.as_os_str()),
+            matches!(&failure, Err(BenchmarkFailure::Unreadable { path, .. }) if path == missing.as_os_str()),
             "{failure:?}"
         );
     }

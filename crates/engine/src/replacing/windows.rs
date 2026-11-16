@@ -105,18 +105,18 @@ pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     let information = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     let name_length = length(name_bytes)?;
     let buffer_size = length(size)?;
+    let flags = unsafe { &raw mut (*information).Anonymous.Flags };
     unsafe {
-        (*information).Anonymous.Flags = (FILE_RENAME_REPLACE_IF_EXISTS
-            | FILE_RENAME_POSIX_SEMANTICS
-            | FILE_RENAME_IGNORE_READONLY_ATTRIBUTE)
-            .cast_unsigned();
-        (*information).FileNameLength = name_length;
-        ptr::copy_nonoverlapping(
-            name.as_ptr(),
-            (&raw mut (*information).FileName).cast::<u16>(),
-            name.len(),
+        flags.write(
+            (FILE_RENAME_REPLACE_IF_EXISTS
+                | FILE_RENAME_POSIX_SEMANTICS
+                | FILE_RENAME_IGNORE_READONLY_ATTRIBUTE)
+                .cast_unsigned(),
         );
     }
+    unsafe { (*information).FileNameLength = name_length };
+    let name_target = unsafe { &raw mut (*information).FileName }.cast::<u16>();
+    unsafe { ptr::copy_nonoverlapping(name.as_ptr(), name_target, name.len()) };
     let renamed = set_information(
         HANDLE(partial.as_raw_handle()),
         FileRenameInfoEx,

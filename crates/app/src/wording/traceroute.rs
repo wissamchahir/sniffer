@@ -138,7 +138,7 @@ pub(crate) fn trace_ending(
         ),
         Ending::Interrupted => match last_hop {
             None => "You stopped it before the first hop.".to_owned(),
-            Some(hop) => format!("You stopped it at hop {hop}."),
+            Some(stopped_hop) => format!("You stopped it at hop {stopped_hop}."),
         },
     }
 }

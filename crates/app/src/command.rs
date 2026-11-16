@@ -383,7 +383,10 @@ pub(crate) fn run(
     }
 }
 
-fn failure_format<Argument: AsRef<OsStr>>(arguments: &[Argument]) -> Format {
+fn failure_format<Argument>(arguments: &[Argument]) -> Format
+where
+    Argument: AsRef<OsStr>,
+{
     if arguments
         .iter()
         .any(|argument| argument.as_ref() == JSON_FLAG)

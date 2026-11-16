@@ -178,7 +178,8 @@ fn frees_the_adapter_list_even_when_it_is_empty() {
 unsafe extern "C" fn find_no_adapters(head: *mut *mut PcapInterface, error: *mut c_char) -> i32 {
     unsafe { *head = ptr::null_mut() };
     for (position, byte) in b"no adapters\0".iter().enumerate() {
-        unsafe { *error.add(position) = c_char::from_ne_bytes([*byte]) };
+        let slot = unsafe { error.add(position) };
+        unsafe { *slot = c_char::from_ne_bytes([*byte]) };
     }
     -1
 }

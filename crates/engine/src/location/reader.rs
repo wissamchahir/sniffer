@@ -527,7 +527,8 @@ mod tests {
 
         let mut counters = PROCESS_MEMORY_COUNTERS::default();
         let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).expect("a small size");
-        unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) }
+        let process = unsafe { GetCurrentProcess() };
+        unsafe { GetProcessMemoryInfo(process, &raw mut counters, size) }
             .ok()
             .expect("Windows reports the working set");
         counters.WorkingSetSize

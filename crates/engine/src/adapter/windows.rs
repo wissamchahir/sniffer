@@ -25,9 +25,9 @@ pub fn internet_address() -> Option<IpAddr> {
         )
     };
     found.is_ok().then(|| {
-        IpAddr::V4(Ipv4Addr::from_bits(u32::from_be(unsafe {
-            source.Ipv4.sin_addr.S_un.S_addr
-        })))
+        let ipv4 = unsafe { source.Ipv4 };
+        let bits = unsafe { ipv4.sin_addr.S_un.S_addr };
+        IpAddr::V4(Ipv4Addr::from_bits(u32::from_be(bits)))
     })
 }
 
