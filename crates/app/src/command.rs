@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Write};
 use std::str::FromStr;
 use std::sync::Mutex;
@@ -350,7 +350,7 @@ pub(crate) fn main(
     host: &Host<'_>,
 ) -> u8 {
     let arguments: Vec<OsString> = arguments.into_iter().collect();
-    let is_json = arguments.iter().any(|argument| argument == JSON_FLAG);
+    let format = failure_format(&arguments);
     let mut texts = Vec::new();
     for (position, argument) in arguments.into_iter().enumerate() {
         match argument.into_string() {
@@ -359,7 +359,7 @@ pub(crate) fn main(
                 return write_failure(
                     &CommandFailure::Unable(wording::not_text(position + 1)),
                     errors,
-                    is_json,
+                    format,
                 );
             }
         }
@@ -376,19 +376,34 @@ pub(crate) fn run(
     match dispatch(arguments, output, host) {
         Ok(()) => 0,
         Err(failure) => {
-            let is_json = arguments.iter().any(|argument| argument == JSON_FLAG);
-            let code = write_failure(&failure, errors, is_json);
+            let code = write_failure(&failure, errors, failure_format(arguments));
             host.stop_pending();
             code
         }
     }
 }
 
-fn write_failure(failure: &CommandFailure, errors: &mut dyn Write, is_json: bool) -> u8 {
-    if is_json {
-        let _ = writeln!(errors, "{}", failure.json());
-    } else if let Some(message) = failure.message() {
-        let _ = writeln!(errors, "{message}");
+fn failure_format<Argument: AsRef<OsStr>>(arguments: &[Argument]) -> Format {
+    if arguments
+        .iter()
+        .any(|argument| argument.as_ref() == JSON_FLAG)
+    {
+        Format::Json
+    } else {
+        Format::Text
+    }
+}
+
+fn write_failure(failure: &CommandFailure, errors: &mut dyn Write, format: Format) -> u8 {
+    match format {
+        Format::Json => {
+            let _ = writeln!(errors, "{}", failure.json());
+        }
+        Format::Text => {
+            if let Some(message) = failure.message() {
+                let _ = writeln!(errors, "{message}");
+            }
+        }
     }
     failure.exit_code()
 }

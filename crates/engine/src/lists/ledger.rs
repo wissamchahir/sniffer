@@ -169,10 +169,14 @@ pub(crate) fn encode<'memory>(
 fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, UnreadLedger> {
     let ledger = String::from_utf8_lossy(ledger);
     match version(&ledger)? {
-        Some(3) => Ok(memories(ledger.lines().skip(1), true, FailureKind::of)),
-        Some(1 | 2) => Ok(memories(ledger.lines().skip(1), true, unknown)),
+        Some(3) => Ok(memories(
+            ledger.lines().skip(1),
+            Encoding::Escaped,
+            FailureKind::of,
+        )),
+        Some(1 | 2) => Ok(memories(ledger.lines().skip(1), Encoding::Escaped, unknown)),
         Some(version) => Err(UnreadLedger::UnknownVersion(version)),
-        None => Ok(memories(ledger.lines(), false, unknown)),
+        None => Ok(memories(ledger.lines(), Encoding::Plain, unknown)),
     }
 }
 
@@ -201,25 +205,35 @@ fn unknown(_: &str) -> FailureKind {
     FailureKind::Unknown
 }
 
+#[derive(Clone, Copy)]
+enum Encoding {
+    Escaped,
+    Plain,
+}
+
 fn memories<'ledger>(
     lines: impl Iterator<Item = &'ledger str>,
-    is_escaped: bool,
+    encoding: Encoding,
     kind: fn(&str) -> FailureKind,
 ) -> Vec<(String, Memory)> {
     lines
-        .filter_map(|line| memory(line, is_escaped, kind))
+        .filter_map(|line| memory(line, encoding, kind))
         .collect()
 }
 
-fn memory(line: &str, is_escaped: bool, kind: fn(&str) -> FailureKind) -> Option<(String, Memory)> {
+fn memory(
+    line: &str,
+    encoding: Encoding,
+    kind: fn(&str) -> FailureKind,
+) -> Option<(String, Memory)> {
     let mut fields = line.split('\t');
     let key = fields.next()?;
     if key.is_empty() {
         return None;
     }
     let confirmed = fields.next().and_then(time::parse_seconds_since_epoch);
-    let entity_tag = fields.next().and_then(|field| text(field, is_escaped));
-    let last_modified = fields.next().and_then(|field| text(field, is_escaped));
+    let entity_tag = fields.next().and_then(|field| text(field, encoding));
+    let last_modified = fields.next().and_then(|field| text(field, encoding));
     let streak = fields.next().and_then(|field| field.parse().ok());
     let not_before = fields.next().and_then(time::parse_seconds_since_epoch);
     let error = fields
@@ -228,7 +242,7 @@ fn memory(line: &str, is_escaped: bool, kind: fn(&str) -> FailureKind) -> Option
         .map(|field| Failure::Recorded(kind(field)));
     let stamp = fields
         .next()
-        .and_then(|field| text(field, is_escaped))
+        .and_then(|field| text(field, encoding))
         .and_then(|text| Stamp::parse(&text));
     let is_told = fields.next().is_some_and(|field| field == TOLD);
     Some((
@@ -290,13 +304,10 @@ fn unescape(field: &str) -> String {
     plain
 }
 
-fn text(field: &str, is_escaped: bool) -> Option<String> {
-    (!field.is_empty()).then(|| {
-        if is_escaped {
-            unescape(field)
-        } else {
-            field.to_owned()
-        }
+fn text(field: &str, encoding: Encoding) -> Option<String> {
+    (!field.is_empty()).then(|| match encoding {
+        Encoding::Escaped => unescape(field),
+        Encoding::Plain => field.to_owned(),
     })
 }
 

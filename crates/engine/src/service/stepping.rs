@@ -81,14 +81,16 @@ impl Presence {
         whereabouts.askers.clear();
     }
 
-    fn go_outside(&self, is_outside: bool) {
+    fn go_outside(&self) {
         let mut whereabouts = self.whereabouts();
-        whereabouts.is_outside = is_outside;
-        if is_outside {
-            for (_, asker) in whereabouts.askers.drain(..) {
-                let _ = asker.send(());
-            }
+        whereabouts.is_outside = true;
+        for (_, asker) in whereabouts.askers.drain(..) {
+            let _ = asker.send(());
         }
+    }
+
+    fn come_back_inside(&self) {
+        self.whereabouts().is_outside = false;
     }
 
     fn ask(&self, answered: &Sender<()>) -> Asked {
@@ -123,9 +125,9 @@ pub fn waiting_outside<T>(work: impl FnOnce() -> T) -> T {
             done
         }
         Some(Here::Service(presence)) => {
-            presence.go_outside(true);
+            presence.go_outside();
             let done = work();
-            presence.go_outside(false);
+            presence.come_back_inside();
             done
         }
     }

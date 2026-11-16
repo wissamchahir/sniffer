@@ -23,6 +23,7 @@ mod bindings {
     use std::sync::OnceLock;
 
     const ERROR_BUFFER_BYTES: usize = 256;
+    const OPTIMIZE_FILTER: i32 = 1;
 
     #[cfg(windows)]
     const ADDRESS_FAMILY_INTERNET: u16 = 2;
@@ -402,7 +403,7 @@ mod bindings {
     }
 
     impl<T: Activated> Capture<T> {
-        pub(crate) fn filter(&mut self, expression: &str, is_optimized: bool) -> Result<(), Error> {
+        pub(crate) fn filter(&mut self, expression: &str) -> Result<(), Error> {
             let expression = CString::new(expression).map_err(|_| Error::InvalidInputString)?;
             let mut program = BpfProgram {
                 length: 0,
@@ -413,7 +414,7 @@ mod bindings {
                     self.handle,
                     &raw mut program,
                     expression.as_ptr(),
-                    i32::from(is_optimized),
+                    OPTIMIZE_FILTER,
                     0,
                 )
             } != 0
