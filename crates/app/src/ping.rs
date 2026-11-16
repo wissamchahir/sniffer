@@ -12,7 +12,7 @@ use crate::command::{
     chosen_format, options, positional, print, with_pinging, with_storage,
 };
 use crate::json::Json;
-use crate::storage::{address, histories};
+use crate::storage::address;
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
@@ -58,10 +58,9 @@ struct Listed {
 
 fn listed(peer: IpAddr, host: &Host<'_>) -> Result<Listed, CommandFailure> {
     with_storage(host, |storage| {
-        let notes = storage
-            .notes(peer)
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        let found = histories(storage, Query::Peer(peer))?
+        let notes = storage.notes(peer)?;
+        let found = storage
+            .history(Query::Peer(peer))?
             .pop()
             .ok_or_else(|| CommandFailure::Usage(wording::not_a_listed_peer(peer)))?;
         Ok(Listed { found, notes })

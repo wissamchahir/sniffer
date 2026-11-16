@@ -15,6 +15,7 @@ use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header
 use crate::message::Message;
 use crate::microseconds::Microseconds;
 use crate::text::HardwareAddress;
+use crate::time::microseconds_since_epoch;
 
 const TITLE: &str = "sniffer-recording";
 
@@ -232,14 +233,10 @@ struct Time(SystemTime);
 
 impl fmt::Display for Time {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let since = self
-            .0
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default();
         write!(
             formatter,
             "{}",
-            Microseconds::of(u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
+            Microseconds::of(microseconds_since_epoch(self.0))
         )
     }
 }

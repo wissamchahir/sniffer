@@ -16,7 +16,7 @@ pub(super) fn rules(
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
     options(&arguments, wording::JSON_ONLY)?;
-    let kept = with_engine(host, |sniffer| crate::storage::rules(sniffer))?;
+    let kept = with_engine(host, |sniffer| Ok(sniffer.rules()?))?;
     print(
         output,
         format,
@@ -53,14 +53,13 @@ pub(super) fn unhide(
         ))
     })?;
     with_engine(host, |sniffer| {
-        let id = crate::storage::rules(sniffer)?
+        let id = sniffer
+            .rules()?
             .iter()
             .find(|rule| rule.target == target)
             .map(|rule| rule.id)
             .ok_or_else(|| CommandFailure::Unable(wording::no_rule_hides(&target)))?;
-        sniffer
-            .remove_rule(id)
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
+        sniffer.remove_rule(id)?;
         print(
             output,
             format,
@@ -182,9 +181,7 @@ pub(super) fn hide(
                 .find(|confirmation| confirmation.target == target)
                 .map_or_default(|confirmation| confirmation.given),
         )),
-        Err(HideError::Unsaved(problem)) => {
-            Err(CommandFailure::Unable(wording::storage_problem(&problem)))
-        }
+        Err(HideError::Unsaved(problem)) => Err(problem.into()),
     }
 }
 

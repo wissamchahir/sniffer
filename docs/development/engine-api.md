@@ -338,6 +338,7 @@ Gaps are between packets received from the peer, by each packet's own time, and 
 `Traffic::sizes` holds the smallest and largest `Datagram.bytes` of that direction, and `Traffic::average_size()` answers `sizes::Average { whole, tenths }`, the stored bytes divided by the stored packets with no floating point, or `None` for no packets.
 `text::size(bytes)` writes a size in 1,000-byte units, the ones `wording::traffic` writes a `Traffic` in.
 `text::average_size(average)` writes an `Average` on the same ladder, with one decimal below 1,000 bytes too.
+`text::grouped(number)` writes a count with a comma between each group of three digits, such as `1,234,567`, as the app's counts and the benchmark's table show them.
 
 ## Saving the peer table
 

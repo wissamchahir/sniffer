@@ -86,9 +86,7 @@ fn set(
         .edit(given)
         .ok_or_else(|| CommandFailure::Usage(wording::wrong_setting_value(setting, given)))?;
     with_storage(host, |storage| {
-        storage
-            .edit(edit)
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
+        storage.edit(edit)?;
         let value = storage.setting(setting);
         print(
             output,

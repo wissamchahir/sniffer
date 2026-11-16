@@ -3,8 +3,8 @@ use std::io::Write;
 use sniffer_engine::sniffer::Need;
 use sniffer_engine::storage::Query;
 
+use super::render;
 use super::target::resolve;
-use super::{histories, render};
 use crate::command::{
     CommandFailure, Format, Host, chosen_format, options, unwritable, with_engine, with_storage,
 };
@@ -55,7 +55,7 @@ pub(super) fn history(
     let (format, arguments) = chosen_format(arguments)?;
     options(&arguments, wording::JSON_ONLY)?;
     let text = with_storage(host, |storage| {
-        let found = histories(storage, Query::Everyone)?;
+        let found = storage.history(Query::Everyone)?;
         Ok(match format {
             Format::Text => render::history(&found),
             Format::Json => render::history_list_json(&found).to_string(),

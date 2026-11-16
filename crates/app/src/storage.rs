@@ -9,9 +9,7 @@ mod target;
 use std::io::Write;
 use std::net::IpAddr;
 
-use sniffer_engine::hiding::Rule;
-use sniffer_engine::sniffer::{Sniffer, StorageOnly};
-use sniffer_engine::storage::{Edit, PeerHistory, Problem, Query};
+use sniffer_engine::storage::{Edit, Problem};
 
 use self::choose::choose;
 use self::history::{history, peer};
@@ -73,10 +71,6 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     },
 ];
 
-pub(crate) fn rules(sniffer: &Sniffer) -> Result<Vec<Rule>, CommandFailure> {
-    sniffer.rules().map_err(CommandFailure::from)
-}
-
 pub(crate) fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
     let given = options
         .get(PEER_FLAG)
@@ -98,13 +92,6 @@ pub(super) fn save(
         storage.edit(edit)?;
         print(output, format, || format!("{done}\n"), || json)
     })
-}
-
-pub(crate) fn histories(
-    storage: &StorageOnly,
-    query: Query,
-) -> Result<Vec<PeerHistory>, CommandFailure> {
-    storage.history(query).map_err(CommandFailure::from)
 }
 
 #[cfg(test)]

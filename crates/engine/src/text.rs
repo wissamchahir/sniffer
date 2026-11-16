@@ -15,6 +15,19 @@ pub fn average_size(average: Average) -> String {
         .unwrap_or_else(|| format!("{}.{} B", average.whole, average.tenths))
 }
 
+#[must_use]
+pub fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    for (position, digit) in digits.chars().enumerate() {
+        if position > 0 && (digits.len() - position).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 fn larger_than_bytes(bytes: u64) -> Option<String> {
     match bytes {
         0..1_000 => None,
@@ -163,7 +176,7 @@ fn date_time(time: SystemTime) -> (Date, u64, u64, u64) {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{HardwareAddress, date, rfc3339, shown, size, utc};
+    use super::{HardwareAddress, date, grouped, rfc3339, shown, size, utc};
 
     #[test]
     fn reads_a_hardware_address_with_hexadecimal_digits_only() {
@@ -268,5 +281,14 @@ mod tests {
     fn escapes_a_format_character_that_could_reorder_a_line() {
         assert_eq!(shown("a\u{202e}b"), "a\\u{202e}b");
         assert_eq!(shown("a\u{200d}b"), "a\\u{200d}b");
+    }
+
+    #[test]
+    fn groups_a_number_into_thousands() {
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1_000), "1,000");
+        assert_eq!(grouped(123_456), "123,456");
+        assert_eq!(grouped(1_234_567), "1,234,567");
     }
 }

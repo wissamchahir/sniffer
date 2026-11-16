@@ -1,11 +1,12 @@
 use std::net::IpAddr;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use super::registry::ANSWER_CEILING;
 use super::{LookupProblem, Registration, ResolvedHostname, Settled, SettledAnswer};
 use crate::VariantArray;
 use crate::cache::{Durability, FileName, Shelf};
 use crate::message::Message;
+use crate::time;
 
 const KEPT_LIFETIME: Duration = Duration::from_hours(24);
 const UNTIL: &str = "until ";
@@ -241,7 +242,7 @@ impl Kept {
         let (kept, text) = match rest.strip_prefix(KEPT) {
             Some(line) => {
                 let (seconds, text) = line.split_once('\n')?;
-                let kept = time(seconds)?;
+                let kept = time::parse_seconds_since_epoch(seconds)?;
                 (Some(kept), text.to_owned())
             }
             None => (None, rest.to_owned()),
@@ -262,10 +263,10 @@ impl Kept {
         until: Option<SystemTime>,
         now: SystemTime,
     ) {
-        let Some(until) = until.and_then(seconds_of) else {
+        let Some(until) = until.and_then(time::seconds_since_epoch) else {
             return;
         };
-        let Some(kept) = seconds_of(now) else {
+        let Some(kept) = time::seconds_since_epoch(now) else {
             return;
         };
         let text = format!("{UNTIL}{until}\n{KEPT}{kept}\n{}\n", lines.join("\n"));
@@ -284,18 +285,8 @@ struct Loaded {
     kept: Option<SystemTime>,
 }
 
-fn time(seconds: &str) -> Option<SystemTime> {
-    UNIX_EPOCH.checked_add(Duration::from_secs(seconds.parse().ok()?))
-}
-
-fn seconds_of(time: SystemTime) -> Option<u64> {
-    time.duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|since| since.as_secs())
-}
-
 fn expiry(text: &str) -> Option<SystemTime> {
-    time(text.split_once('\n')?.0.strip_prefix(UNTIL)?)
+    time::parse_seconds_since_epoch(text.split_once('\n')?.0.strip_prefix(UNTIL)?)
 }
 
 fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration>> {

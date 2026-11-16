@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 use std::io::ErrorKind;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use super::catalogue::{CATALOGUE, CatalogueEntry};
 use super::failure::{Failure, FailureKind};
@@ -8,6 +8,7 @@ use super::upkeep::{Memory, Retry, Stamp, Trouble};
 use crate::cache::{Durability, FileName, Held, Shelf};
 use crate::http::{EntityTag, LastModified, Validators};
 use crate::message::Message;
+use crate::time;
 
 pub(crate) const NAME: &str = "ledger.tsv";
 pub(crate) const LOCK: &str = "ledger.lock";
@@ -216,11 +217,11 @@ fn memory(line: &str, is_escaped: bool, kind: fn(&str) -> FailureKind) -> Option
     if key.is_empty() {
         return None;
     }
-    let confirmed = fields.next().and_then(time);
+    let confirmed = fields.next().and_then(time::parse_seconds_since_epoch);
     let entity_tag = fields.next().and_then(|field| text(field, is_escaped));
     let last_modified = fields.next().and_then(|field| text(field, is_escaped));
     let streak = fields.next().and_then(|field| field.parse().ok());
-    let not_before = fields.next().and_then(time);
+    let not_before = fields.next().and_then(time::parse_seconds_since_epoch);
     let error = fields
         .next()
         .filter(|field| !field.is_empty())
@@ -248,13 +249,9 @@ fn retry(streak: Option<u32>, not_before: Option<SystemTime>, is_told: bool) -> 
     }
 }
 
-fn seconds(time: Option<SystemTime>) -> String {
-    time.and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(String::new(), |since| since.as_secs().to_string())
-}
-
-fn time(seconds: &str) -> Option<SystemTime> {
-    UNIX_EPOCH.checked_add(Duration::from_secs(seconds.parse().ok()?))
+fn seconds(at: Option<SystemTime>) -> String {
+    at.and_then(time::seconds_since_epoch)
+        .map_or(String::new(), |seconds| seconds.to_string())
 }
 
 fn escape(field: &str) -> String {

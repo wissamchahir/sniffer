@@ -6,13 +6,13 @@ pub use owners::{NetworkOwners, owner};
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::net::IpAddr;
-use std::time::SystemTime;
 
 use crate::capturing::RunNumber;
 use crate::datagram::{Datagram, Direction, Fragmentation, Header, Ports, Syn};
 use crate::location::Location;
 use crate::recording::{Entry, ReadError, RunLifecycle, RunStatistics, Runs, entries};
 use crate::session::Owner;
+use crate::time::microseconds_since_epoch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Packet {
@@ -236,14 +236,6 @@ impl Facts {
     }
 }
 
-#[must_use]
-fn microseconds(time: SystemTime) -> u64 {
-    time.duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_micros()).unwrap_or(u64::MAX)
-        })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RunCounter {
     Before,
@@ -291,7 +283,7 @@ struct Tally<'locate> {
 impl Tally<'_> {
     fn add(&mut self, entry: Entry) -> Result<(), ReadError> {
         let lifecycle = self.runs.track(&entry)?;
-        let time = microseconds(entry.time());
+        let time = microseconds_since_epoch(entry.time());
         self.facts.first = Some(self.facts.first.map_or(time, |first| first.min(time)));
         self.facts.last = Some(self.facts.last.map_or(time, |last| last.max(time)));
         match lifecycle {
@@ -347,7 +339,7 @@ impl Tally<'_> {
         if let Some(series) = self.series_of(datagram.remote) {
             series.packets.push(Packet {
                 run,
-                time: microseconds(datagram.time),
+                time: microseconds_since_epoch(datagram.time),
                 direction: datagram.direction,
                 bytes: datagram.bytes,
                 ports: datagram.ports,
@@ -358,7 +350,7 @@ impl Tally<'_> {
 
     fn syn(&mut self, syn: &Syn) {
         if let Some(series) = self.series_of(syn.remote) {
-            series.syns.push(microseconds(syn.time));
+            series.syns.push(microseconds_since_epoch(syn.time));
         }
     }
 }

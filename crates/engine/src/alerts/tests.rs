@@ -176,7 +176,7 @@ fn tells_each_new_peer_once_as_it_appears() {
 }
 
 #[test]
-fn tells_nothing_of_a_peer_a_hide_rule_hides_and_never_does_later() {
+fn tells_nothing_of_a_peer_while_a_hide_rule_hides_it() {
     let scratch = Scratch::new();
     switched_on(&scratch, &[AlertKind::NewPeer], &[]);
     let clock = ManualClock::default();
@@ -194,6 +194,33 @@ fn tells_nothing_of_a_peer_a_hide_rule_hides_and_never_does_later() {
     heard(&sniffer, &capture, &clock, INTERNET_PEER, 2);
     assert_eq!(told(&sniffer), [new_peer(GOOGLE)]);
     heard(&sniffer, &capture, &clock, INTERNET_PEER, 2);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn tells_a_hidden_peer_as_new_once_its_hide_rule_goes() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[AlertKind::NewPeer], &[]);
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let sniffer = engine(&scratch, &clock, &capture)
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    assert!(
+        sniffer
+            .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
+            .is_ok()
+    );
+    heard(&sniffer, &capture, &clock, INTERNET_PEER, 1);
+    assert_eq!(told(&sniffer), []);
+    let rules = sniffer.rules().expect("the rules read");
+    let [rule] = rules.as_slice() else {
+        panic!("one rule, not {rules:?}");
+    };
+    assert_eq!(sniffer.remove_rule(rule.id), Ok(()));
+    assert_eq!(told(&sniffer), [new_peer(INTERNET_PEER)]);
     assert_eq!(told(&sniffer), []);
     assert_eq!(sniffer.stop(), Ok(()));
 }

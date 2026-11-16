@@ -49,9 +49,7 @@ fn alerts(
                 .iter()
                 .map(|&(kind, is_enabled)| SettingValue::Alert { kind, is_enabled })
                 .collect();
-            storage
-                .edit(Edit::Set(values))
-                .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
+            storage.edit(Edit::Set(values))?;
         }
         let settings = storage.alert_settings();
         let is_listing = switches.is_empty();
@@ -111,6 +109,8 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::sync::{Arc, Mutex};
 
+    use sniffer_engine::VariantArray;
+    use sniffer_engine::alerts::AlertKind;
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::Datagram;
     use sniffer_engine::devices::{NeighbourRow, NeighbourState};
@@ -147,6 +147,13 @@ mod tests {
         listed-peer  off    a peer on one of your lists joins\n\
         new-device   off    a new device appears on the console's network\n\
         line-loss    off    your line starts losing packets\n";
+
+    #[test]
+    fn names_each_alert_flag_after_the_word_its_kind_saves_under() {
+        for &kind in AlertKind::VARIANTS {
+            assert_eq!(super::flag(kind), format!("--{}", kind.word()));
+        }
+    }
 
     #[test]
     fn lists_every_alert_off_until_you_turn_one_on() {

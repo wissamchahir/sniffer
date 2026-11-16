@@ -65,19 +65,7 @@ pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> Stri
 pub(crate) fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
     let count = count.number();
     let unit = if count == 1 { singular } else { plural };
-    format!("{} {unit}", grouped(count))
-}
-
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
-    for (position, digit) in digits.chars().enumerate() {
-        if position > 0 && (digits.len() - position).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
+    format!("{} {unit}", text::grouped(count))
 }
 
 pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {
