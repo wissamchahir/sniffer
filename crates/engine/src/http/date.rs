@@ -1,3 +1,4 @@
+use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::time;
@@ -5,7 +6,7 @@ use crate::time;
 const FIRST_YEAR: i64 = 1900;
 const LAST_YEAR: i64 = 9999;
 const TWO_DIGIT_YEAR_REACH: i64 = 50;
-const FEBRUARY: usize = 1;
+const FEBRUARY: u8 = 1;
 const MONTHS: [(&str, i64); 12] = [
     ("Jan", 31),
     ("Feb", 28),
@@ -37,8 +38,8 @@ enum Year {
 
 struct DateFields {
     weekday: usize,
-    day: i64,
-    month: usize,
+    day: u8,
+    month: u8,
     year: Year,
     clock: i64,
 }
@@ -103,7 +104,8 @@ pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> 
                 .rev()
                 .filter(|year| year % 100 == last_two_digits)
                 .find(|year| {
-                    days_in_month(*year, fields.month).is_some_and(|days| fields.day <= days)
+                    days_in_month(*year, fields.month)
+                        .is_some_and(|days| i64::from(fields.day) <= days)
                         && seconds_since_epoch(
                             year - TWO_DIGIT_YEAR_REACH,
                             fields.month,
@@ -113,7 +115,10 @@ pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> 
                 })?
         }
     };
-    if year < FIRST_YEAR || fields.day < 1 || fields.day > days_in_month(year, fields.month)? {
+    if year < FIRST_YEAR
+        || fields.day < 1
+        || i64::from(fields.day) > days_in_month(year, fields.month)?
+    {
         return None;
     }
     let midnight = seconds_since_epoch(year, fields.month, fields.day, 0);
@@ -141,11 +146,14 @@ fn long_day(text: &str) -> Option<usize> {
         .position(|(_, long)| *long == text)
 }
 
-fn month_number(text: &str) -> Option<usize> {
-    MONTHS.iter().position(|(name, _)| *name == text)
+fn month_number(text: &str) -> Option<u8> {
+    MONTHS
+        .iter()
+        .zip(0..)
+        .find_map(|((name, _), number)| (*name == text).then_some(number))
 }
 
-fn digits(text: &str, width: usize) -> Option<i64> {
+fn digits<Number: FromStr>(text: &str, width: usize) -> Option<Number> {
     if text.len() != width || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
@@ -155,9 +163,11 @@ fn digits(text: &str, width: usize) -> Option<i64> {
 fn seconds_of_day(clock: &str) -> Option<i64> {
     match clock.split(':').collect::<Vec<_>>().as_slice() {
         [hour, minute, second] => {
-            let (hour, minute, second) = (digits(hour, 2)?, digits(minute, 2)?, digits(second, 2)?);
-            (hour <= 23 && minute <= 59 && second <= 60)
-                .then_some((hour * 60 + minute) * 60 + second)
+            let (hour, minute, second): (i64, i64, i64) =
+                (digits(hour, 2)?, digits(minute, 2)?, digits(second, 2)?);
+            (hour <= 23 && minute <= 59 && second <= 60).then_some(
+                hour * time::SECONDS_PER_HOUR + minute * time::SECONDS_PER_MINUTE + second,
+            )
         }
         _ => None,
     }
@@ -167,14 +177,13 @@ fn is_leap(year: i64) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 }
 
-fn days_in_month(year: i64, month: usize) -> Option<i64> {
+fn days_in_month(year: i64, month: u8) -> Option<i64> {
     MONTHS
-        .get(month)
+        .get(usize::from(month))
         .map(|(_, days)| days + i64::from(month == FEBRUARY && is_leap(year)))
 }
 
-fn seconds_since_epoch(year: i64, month: usize, day: i64, clock: i64) -> i64 {
-    let month = u8::try_from(month.saturating_add(1)).unwrap_or(1);
-    let day = u8::try_from(day).unwrap_or(1);
+fn seconds_since_epoch(year: i64, month: u8, day: u8, clock: i64) -> i64 {
+    let month = month.saturating_add(1);
     time::days_of_date(time::Date { year, month, day }) * time::SECONDS_PER_DAY + clock
 }

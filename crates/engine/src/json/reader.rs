@@ -456,10 +456,10 @@ impl<'text> Reader<'text, '_> {
         word: &str,
         scalar: Scalar<'text>,
         visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
-    ) -> Result<bool, JsonError> {
+    ) -> Result<(), JsonError> {
         self.word(word)?;
         self.emit(visitor, JsonEvent::Scalar(scalar));
-        Ok(true)
+        Ok(())
     }
 
     fn word(&mut self, word: &str) -> Result<(), JsonError> {

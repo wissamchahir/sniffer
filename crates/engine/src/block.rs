@@ -21,9 +21,11 @@ impl AddressBlock {
     #[must_use]
     pub fn new(address: impl Into<IpAddr>, prefix_length: u8) -> Option<Self> {
         let address = address.into();
-        let mask = mask(address, prefix_length)?;
+        if prefix_length > width(address) {
+            return None;
+        }
         Some(Self {
-            first: with_bits(address, bits(address) & mask)?,
+            first: address_of(address, bits(address) & mask(address, prefix_length)),
             prefix_length,
         })
     }
@@ -47,8 +49,7 @@ impl AddressBlock {
     pub fn has_address(self, address: impl Into<IpAddr>) -> bool {
         let address = address.into();
         has_one_family(self.first, address)
-            && mask(self.first, self.prefix_length)
-                .is_some_and(|mask| bits(address) & mask == bits(self.first))
+            && bits(address) & mask(self.first, self.prefix_length) == bits(self.first)
     }
 
     #[must_use]
@@ -76,12 +77,15 @@ fn bits(address: IpAddr) -> u128 {
     }
 }
 
-fn with_bits(family: IpAddr, bits: u128) -> Option<IpAddr> {
+fn address_of(family: IpAddr, bits: u128) -> IpAddr {
     match family {
-        IpAddr::V4(_) => u32::try_from(bits)
-            .ok()
-            .map(|bits| IpAddr::V4(Ipv4Addr::from_bits(bits))),
-        IpAddr::V6(_) => Some(IpAddr::V6(Ipv6Addr::from_bits(bits))),
+        IpAddr::V4(_) => {
+            let [first, second, third, fourth, ..] = bits.to_le_bytes();
+            IpAddr::V4(Ipv4Addr::from_bits(u32::from_le_bytes([
+                first, second, third, fourth,
+            ])))
+        }
+        IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::from_bits(bits)),
     }
 }
 
@@ -92,10 +96,10 @@ fn every_bit(family: IpAddr) -> u128 {
     }
 }
 
-fn mask(family: IpAddr, prefix_length: u8) -> Option<u128> {
-    let host_bits = width(family).checked_sub(prefix_length)?;
+fn mask(family: IpAddr, prefix_length: u8) -> u128 {
+    let host_bits = width(family).saturating_sub(prefix_length);
     let every_bit = every_bit(family);
-    Some(every_bit & every_bit.checked_shl(u32::from(host_bits)).unwrap_or(0))
+    every_bit & every_bit.checked_shl(u32::from(host_bits)).unwrap_or(0)
 }
 
 impl fmt::Display for AddressBlock {
@@ -122,10 +126,10 @@ impl IpRange {
     #[must_use]
     pub fn of(block: AddressBlock) -> Self {
         let first = block.first;
-        let host = mask(first, block.prefix_length).map_or(0, |mask| !mask & every_bit(first));
+        let host = !mask(first, block.prefix_length) & every_bit(first);
         Self {
             first,
-            last: with_bits(first, bits(first) | host).unwrap_or(first),
+            last: address_of(first, bits(first) | host),
         }
     }
 
@@ -168,7 +172,8 @@ fn has_one_family(first: IpAddr, second: IpAddr) -> bool {
 }
 
 fn next(address: IpAddr) -> Option<IpAddr> {
-    with_bits(address, bits(address).checked_add(1)?)
+    let following = bits(address).checked_add(1)?;
+    (following <= every_bit(address)).then(|| address_of(address, following))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,7 +229,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::TestRunner;
 
-    use super::{AddressBlock, IpRange, NotABlock};
+    use super::{AddressBlock, IpRange, NotABlock, next};
 
     fn an_address_and_its_longest_prefix() -> impl Strategy<Value = (IpAddr, u8)> {
         prop_oneof![
@@ -386,6 +391,15 @@ mod tests {
         let one = block("2001:db8::1/128");
         assert!(one.has_address(block("2001:db8::1/128").first_address()));
         assert!(!one.has_address(block("2001:db8::2/128").first_address()));
+    }
+
+    #[test]
+    fn steps_to_the_next_address_until_the_family_ends() {
+        assert_eq!(next(v4(9)), Some(v4(10)));
+        assert_eq!(next(v4(u32::MAX - 1)), Some(v4(u32::MAX)));
+        assert_eq!(next(v4(u32::MAX)), None);
+        assert_eq!(next(v6(u128::from(u32::MAX))), Some(v6(1 << 32)));
+        assert_eq!(next(v6(u128::MAX)), None);
     }
 
     #[test]

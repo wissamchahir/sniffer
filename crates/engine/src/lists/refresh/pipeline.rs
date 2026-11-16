@@ -475,7 +475,7 @@ impl<W: Write> Write for Unpacking<'_, W> {
             Form::Deciding(head) => head,
         };
         let take = GZIP_MAGIC.len().saturating_sub(head.len()).min(bytes.len());
-        head.extend_from_slice(bytes.get(..take).unwrap_or_default());
+        head.extend(bytes.iter().take(take));
         if head.len() < GZIP_MAGIC.len() {
             return Ok(take);
         }

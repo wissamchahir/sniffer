@@ -42,6 +42,21 @@ impl Average {
     }
 }
 
+#[cfg(windows)]
+pub(crate) const fn bytes_of<Type>() -> u32 {
+    assert!(
+        size_of::<Type>() <= u32::MAX as usize,
+        "the type is smaller than four gibibytes"
+    );
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the assertion above checks the range when compiling"
+    )]
+    {
+        size_of::<Type>() as u32
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Average, Sizes};
@@ -82,5 +97,13 @@ mod tests {
         assert_eq!(written(12_345, 10), Some("1.2 kB".to_owned()));
         assert_eq!(written(12_345_678, 10), Some("1.2 MB".to_owned()));
         assert_eq!(written(12_345_678_901, 10), Some("1.2 GB".to_owned()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn counts_the_bytes_of_a_type_as_the_u32_windows_asks_for() {
+        assert_eq!(super::bytes_of::<u32>(), 4);
+        assert_eq!(super::bytes_of::<[u8; 32]>(), 32);
+        assert_eq!(super::bytes_of::<()>(), 0);
     }
 }

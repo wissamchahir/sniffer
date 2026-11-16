@@ -1,20 +1,22 @@
 use sniffer_bindings::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
 use super::{ListsSystem, SHA_256_BYTES};
+use crate::sizes::bytes_of;
+
+const DIGEST_LENGTH: u32 = bytes_of::<[u8; SHA_256_BYTES]>();
 
 pub struct WindowsLists;
 
 impl ListsSystem for WindowsLists {
     fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
         let mut digest = [0; SHA_256_BYTES];
-        let length = u32::try_from(digest.len()).ok()?;
         unsafe {
             BCryptHash(
                 BCRYPT_SHA256_ALG_HANDLE,
                 None,
                 bytes,
                 digest.as_mut_ptr(),
-                length,
+                DIGEST_LENGTH,
             )
         }
         .is_ok()

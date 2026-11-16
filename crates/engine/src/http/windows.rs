@@ -99,11 +99,7 @@ impl HttpSession {
         .map_err(|error| error.to_string())?;
         self.0.set_option(
             WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,
-            Some(
-                &u32::try_from(milliseconds)
-                    .unwrap_or(u32::MAX)
-                    .to_ne_bytes(),
-            ),
+            Some(&milliseconds.cast_unsigned().to_ne_bytes()),
         )
     }
 
