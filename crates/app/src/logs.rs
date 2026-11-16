@@ -197,7 +197,6 @@ mod tests {
             parts_of(&scratch, Vec::new()),
             "",
             crate::recording::create,
-            crate::recording::link,
             move || {
                 let look = looks.fetch_add(1, Ordering::SeqCst);
                 if look == 0 {

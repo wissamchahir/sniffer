@@ -111,7 +111,7 @@ mod tests {
                     remote: (*friend).into(),
                     reading: AddressReading::Ipv4Header,
                     local: COMPUTER.into(),
-                    hardware: None,
+                    sender_hardware: None,
                     local_hardware: None,
                     ports: Ports {
                         local: 3074 + u16::try_from(index).expect("a small index"),

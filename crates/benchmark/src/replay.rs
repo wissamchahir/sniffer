@@ -129,7 +129,7 @@ mod tests {
             remote: Ipv4Addr::new(203, 0, 113, 7).into(),
             reading: AddressReading::Ipv4Header,
             local: COMPUTER.into(),
-            hardware: None,
+            sender_hardware: None,
             local_hardware: None,
             ports: Ports {
                 local: 3074,

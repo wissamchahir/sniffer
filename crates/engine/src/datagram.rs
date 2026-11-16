@@ -187,7 +187,7 @@ pub struct Datagram {
     pub remote: IpAddr,
     pub reading: AddressReading,
     pub local: IpAddr,
-    pub hardware: Option<[u8; 6]>,
+    pub sender_hardware: Option<[u8; 6]>,
     pub local_hardware: Option<[u8; 6]>,
     pub ports: Ports,
     pub direction: Direction,
@@ -283,7 +283,7 @@ impl Datagram {
                 IpAddr::V6(_) => AddressReading::Ipv6Header,
             },
             local: crate::test_support::THIS_COMPUTER.into(),
-            hardware: None,
+            sender_hardware: None,
             local_hardware: None,
             ports: Ports {
                 local: 3074,
@@ -347,7 +347,7 @@ impl Datagram {
             remote: IpAddr::V4(remote),
             reading,
             local: IpAddr::V4(local),
-            hardware: hardware.map(|addresses| addresses.source),
+            sender_hardware: hardware.map(|addresses| addresses.source),
             local_hardware: hardware
                 .map(|addresses| direction.pick(addresses.source, addresses.destination)),
             ports: Ports {
@@ -393,7 +393,7 @@ impl Datagram {
             remote: IpAddr::V6(remote),
             reading: AddressReading::Ipv6Header,
             local: IpAddr::V6(local),
-            hardware: hardware.map(|addresses| addresses.source),
+            sender_hardware: hardware.map(|addresses| addresses.source),
             local_hardware: hardware
                 .map(|addresses| direction.pick(addresses.source, addresses.destination)),
             ports: direction.pick(
@@ -418,7 +418,7 @@ impl Datagram {
 pub struct Syn {
     pub remote: IpAddr,
     pub local: IpAddr,
-    pub hardware: Option<[u8; 6]>,
+    pub sender_hardware: Option<[u8; 6]>,
     pub local_hardware: Option<[u8; 6]>,
     pub ports: Ports,
     pub time: SystemTime,
@@ -431,7 +431,7 @@ impl Syn {
         Self {
             remote,
             local: crate::test_support::THIS_COMPUTER.into(),
-            hardware: None,
+            sender_hardware: None,
             local_hardware: None,
             ports: Ports {
                 local: 3074,
@@ -492,7 +492,7 @@ impl Syn {
         Some(Self {
             remote,
             local,
-            hardware: hardware.map(|(source, _)| source),
+            sender_hardware: hardware.map(|(source, _)| source),
             local_hardware: hardware.map(|(_, destination)| destination),
             ports: Ports {
                 local: tcp.destination_port(),

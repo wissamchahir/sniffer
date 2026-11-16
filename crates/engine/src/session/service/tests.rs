@@ -35,7 +35,7 @@ fn computer() -> TestCapture {
                     remote: IpAddr::V4(remote),
                     reading: AddressReading::Ipv4Header,
                     local: THIS_COMPUTER.into(),
-                    hardware: None,
+                    sender_hardware: None,
                     local_hardware: None,
                     ports: Ports {
                         local: 6672,

@@ -1,9 +1,9 @@
 use std::fmt::Display;
-use std::io;
 
 use sniffer_engine::VariantArray;
 use sniffer_engine::recorder::{RecordingError, RecordingFailure};
 use sniffer_engine::recording::{LONGEST_LINE, Marker, ReadError};
+use sniffer_engine::storage::SaveFailure;
 
 use super::general::{
     ADAPTER_OPTION, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION, counted, shown, start_failure,
@@ -39,8 +39,16 @@ pub(crate) const ANALYSE_EXAMPLES: &[&str] = &[
 ];
 pub(crate) const NO_RECORDING_FILE: &str = "Name a new file to record to.";
 pub(crate) const NO_RECORDING_TO_ANALYSE: &str = "Name the recording to analyse.";
-pub(crate) const DRIVE_CANNOT_HOLD: &str = "this drive cannot hold the save";
-pub(crate) const FILE_EXISTS: &str = "the file already exists";
+const DRIVE_CANNOT_HOLD: &str = "this drive cannot hold the save";
+const FILE_EXISTS: &str = "the file already exists";
+
+pub(crate) fn save_failure(failure: &SaveFailure) -> String {
+    match failure {
+        SaveFailure::DriveCannotHold => DRIVE_CANNOT_HOLD.to_owned(),
+        SaveFailure::AlreadyExists => FILE_EXISTS.to_owned(),
+        SaveFailure::Other(error) => error.to_string(),
+    }
+}
 
 pub(crate) fn recording_to(path: &str, datagrams: u64, notes: u64, left_behind: u64) -> String {
     format!(
@@ -79,8 +87,11 @@ pub(crate) fn unanalysable(path: &str, reason: &dyn Display) -> String {
     format!("Sniffer couldn't analyse {path}: {reason}")
 }
 
-pub(crate) fn numbers_unsaved(saved: &str, error: &io::Error) -> String {
-    format!("Sniffer couldn't save the numbers to {saved}: {error}")
+pub(crate) fn numbers_unsaved(saved: &str, failure: &SaveFailure) -> String {
+    format!(
+        "Sniffer couldn't save the numbers to {saved}: {}",
+        save_failure(failure)
+    )
 }
 
 pub(crate) fn recording_error(error: &RecordingError) -> String {
@@ -145,8 +156,9 @@ mod tests {
     use sniffer_engine::recorder::{RecordingError, RecordingFailure};
     use sniffer_engine::recording::ReadError;
     use sniffer_engine::service::{StartError, StartFailure};
+    use sniffer_engine::storage::SaveFailure;
 
-    use super::{read_error, recording_error, recording_failure};
+    use super::{numbers_unsaved, read_error, recording_error, recording_failure};
 
     #[test]
     fn words_why_a_recording_failed() {
@@ -232,6 +244,27 @@ mod tests {
         ];
         for (error, sentence) in errors {
             assert_eq!(read_error(&error), sentence);
+        }
+    }
+
+    #[test]
+    fn words_each_way_a_save_can_fail() {
+        let failures = [
+            (
+                SaveFailure::DriveCannotHold,
+                "this drive cannot hold the save",
+            ),
+            (SaveFailure::AlreadyExists, "the file already exists"),
+            (
+                SaveFailure::Other(std::io::Error::other("the disk is full")),
+                "the disk is full",
+            ),
+        ];
+        for (failure, reason) in failures {
+            assert_eq!(
+                numbers_unsaved("numbers.md", &failure),
+                format!("Sniffer couldn't save the numbers to numbers.md: {reason}")
+            );
         }
     }
 }

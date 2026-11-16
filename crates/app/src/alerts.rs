@@ -384,7 +384,6 @@ mod tests {
             parts,
             "",
             crate::recording::create,
-            crate::recording::link,
             crate::test_support::is_never_interrupted,
             move |notice: &Notice| {
                 recorded.lock().recovered().push(notice.clone());

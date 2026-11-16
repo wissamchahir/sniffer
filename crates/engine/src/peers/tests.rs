@@ -29,7 +29,7 @@ fn datagram(remote: [u8; 4], direction: Direction, bytes: u16, seconds: u64) -> 
 
 fn from_device(remote: [u8; 4], hardware: [u8; 6], direction: Direction, seconds: u64) -> Datagram {
     Datagram {
-        hardware: Some(hardware),
+        sender_hardware: Some(hardware),
         ..datagram(remote, direction, 48, seconds)
     }
 }

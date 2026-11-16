@@ -25,7 +25,6 @@ pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
     pub(crate) typed: &'host Mutex<Option<Box<dyn BufRead + Send>>>,
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
-    pub(crate) link: &'host dyn Fn(&str, &str) -> io::Result<()>,
     pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
     pub(crate) notify: &'host (dyn Fn(&Notice) -> Result<(), Refusal> + Sync),
     pub(crate) pending_stop: Mutex<Option<Sniffer>>,

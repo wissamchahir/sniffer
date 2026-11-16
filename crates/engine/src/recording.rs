@@ -285,14 +285,14 @@ impl Entry {
                         "{} {keyword} {local} {remote} {} {}",
                         Time(datagram.time),
                         datagram.bytes,
-                        Hardware(datagram.hardware)
+                        Hardware(datagram.sender_hardware)
                     ),
                     Layout::Four => write!(
                         formatter,
                         "{} {keyword} {local} {remote} {} {} {}",
                         Time(datagram.time),
                         datagram.bytes,
-                        Hardware(datagram.hardware),
+                        Hardware(datagram.sender_hardware),
                         HeaderFields(datagram.header)
                     ),
                 }
@@ -303,7 +303,7 @@ impl Entry {
                 Time(syn.time),
                 SocketAddr::new(syn.local, syn.ports.local),
                 SocketAddr::new(syn.remote, syn.ports.remote),
-                Hardware(syn.hardware)
+                Hardware(syn.sender_hardware)
             ),
             Self::Note { time, note } => write!(formatter, "{} {keyword} {note}", Time(*time)),
             Self::Statistics { time, statistics } => write!(
@@ -614,7 +614,7 @@ fn datagram(
             AddressReading::Ipv6Header
         },
         local: local.ip(),
-        hardware,
+        sender_hardware: hardware,
         local_hardware: match direction {
             Direction::Sent => hardware,
             Direction::Received => None,
@@ -644,7 +644,7 @@ fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
     Some(Syn {
         remote: remote.ip(),
         local: local.ip(),
-        hardware,
+        sender_hardware: hardware,
         local_hardware: None,
         ports: Ports {
             local: local.port(),

@@ -21,7 +21,6 @@ use crate::http::{
     Validators,
 };
 use crate::message::Message;
-use crate::replacement::is_at_least_half;
 
 const BUDGET: Duration = Duration::from_hours(1);
 
@@ -65,7 +64,7 @@ fn admit(index: &Index, held: &Existing<'_>) -> Result<(), Failure> {
     if records == 0 {
         return Err(Failure::Empty);
     }
-    if !is_at_least_half(records, held.records) {
+    if records.saturating_mul(2) < held.records {
         return Err(Failure::TooFew {
             records,
             held: held.records,

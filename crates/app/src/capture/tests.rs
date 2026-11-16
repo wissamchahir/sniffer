@@ -803,7 +803,6 @@ fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
         },
         "",
         crate::recording::create,
-        crate::recording::link,
         is_interrupted,
     );
     assert_eq!(outcome.code, 1);
@@ -900,7 +899,6 @@ fn waits_for_the_lines_first_echo_before_the_first_frame() {
         },
         "",
         crate::recording::create,
-        crate::recording::link,
         is_interrupted,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);

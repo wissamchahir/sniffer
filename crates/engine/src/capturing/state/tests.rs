@@ -356,7 +356,7 @@ fn from_device_to(
 ) -> CaptureEvent {
     CaptureEvent::Datagram(Datagram {
         local: IpAddr::V4(local),
-        hardware: Some(hardware),
+        sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
         direction,
         bytes: 48,
@@ -411,7 +411,7 @@ fn counts_only_the_chosen_devices_packets_in_both_directions() {
     );
     let without_hardware = CaptureEvent::Datagram(Datagram {
         local: IpAddr::V4(phone),
-        hardware: None,
+        sender_hardware: None,
         local_hardware: None,
         ..Datagram::sample(other.into())
     });

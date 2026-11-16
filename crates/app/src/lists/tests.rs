@@ -103,7 +103,6 @@ fn types_waits_for_the_lists_before_it_starts_capturing() {
         parts,
         "",
         crate::recording::create,
-        crate::recording::link,
         is_interrupted,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
@@ -126,7 +125,7 @@ fn peer_datagram() -> CaptureEvent {
             remote: 6672,
         },
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
-        hardware: Some([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]),
+        sender_hardware: Some([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]),
         time: now(),
         ..Datagram::sample(Ipv4Addr::new(1, 2, 3, 4).into())
     })
@@ -173,7 +172,6 @@ fn watch_reads_the_cached_lists_before_its_first_frame() {
         parts,
         "",
         crate::recording::create,
-        crate::recording::link,
         is_interrupted,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
@@ -237,7 +235,6 @@ fn details_reads_the_cached_lists_before_it_names_a_place() {
         parts,
         "",
         crate::recording::create,
-        crate::recording::link,
         is_interrupted,
     );
     assert_eq!(
@@ -454,7 +451,7 @@ fn shows_each_peers_city_and_each_local_devices_maker() {
                 remote: 6672,
             },
             local: Ipv4Addr::from(local).into(),
-            hardware: Some(hardware),
+            sender_hardware: Some(hardware),
             time: now(),
             ..Datagram::sample(Ipv4Addr::from(remote).into())
         })

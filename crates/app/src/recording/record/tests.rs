@@ -157,7 +157,7 @@ fn records_a_capture_and_a_typed_note_to_a_new_file() {
 
 fn from_device(remote: &str, hardware: [u8; 6]) -> CaptureEvent {
     CaptureEvent::Datagram(Datagram {
-        hardware: Some(hardware),
+        sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
         time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
         ..Datagram::sample(remote.parse().expect("an address"))

@@ -245,7 +245,6 @@ pub(crate) fn host() -> crate::command::Host<'static> {
         parts: &no_engine,
         typed: &NOTHING_TYPED,
         create: &crate::recording::create,
-        link: &crate::recording::link,
         is_interrupted: &is_never_interrupted,
         notify: &accepts_notice,
         pending_stop: std::sync::Mutex::new(None),
@@ -272,14 +271,6 @@ impl<'host> crate::command::Host<'host> {
         create: &'host dyn Fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
     ) -> Self {
         self.create = create;
-        self
-    }
-
-    pub(crate) fn linking(
-        mut self,
-        link: &'host dyn Fn(&str, &str) -> std::io::Result<()>,
-    ) -> Self {
-        self.link = link;
         self
     }
 
@@ -314,14 +305,7 @@ pub(crate) fn run_creating(
     typed: &str,
     create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
 ) -> Outcome {
-    run_creating_with(
-        arguments,
-        parts,
-        typed,
-        create,
-        crate::recording::link,
-        is_never_interrupted,
-    )
+    run_creating_with(arguments, parts, typed, create, is_never_interrupted)
 }
 
 #[cfg(test)]
@@ -330,7 +314,6 @@ pub(crate) fn run_creating_with(
     parts: impl Fn() -> Parts + Send + 'static,
     typed: &str,
     create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
-    link: fn(&str, &str) -> std::io::Result<()>,
     is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Outcome {
     run_notifying(
@@ -338,7 +321,6 @@ pub(crate) fn run_creating_with(
         parts,
         typed,
         create,
-        link,
         is_interrupted,
         accepts_notice,
     )
@@ -350,7 +332,6 @@ pub(crate) fn run_notifying(
     parts: impl Fn() -> Parts + Send + 'static,
     typed: &str,
     create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
-    link: fn(&str, &str) -> std::io::Result<()>,
     is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
     notify: impl Fn(&Notice) -> Result<(), Refusal> + Send + Sync + 'static,
 ) -> Outcome {
@@ -371,7 +352,6 @@ pub(crate) fn run_notifying(
             .assembling(&parts)
             .typing(&typed.typed)
             .creating(&create)
-            .linking(&link)
             .interrupted_by(&is_interrupted_once_read)
             .notifying(&notify);
         let code = crate::command::run(&arguments, &mut output, &mut errors, &host);
@@ -389,31 +369,6 @@ pub(crate) fn run_notifying(
 #[cfg(test)]
 pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
     run_creating(arguments, || unreachable!(), "", crate::recording::create)
-}
-
-#[cfg(test)]
-pub(crate) fn run_without_engine_creating(
-    arguments: &[&str],
-    create: fn(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
-) -> Outcome {
-    let parts = || -> Parts { unreachable!("no engine") };
-    run_creating(arguments, parts, "", create)
-}
-
-#[cfg(test)]
-pub(crate) fn run_without_engine_linking(
-    arguments: &[&str],
-    link: fn(&str, &str) -> std::io::Result<()>,
-) -> Outcome {
-    let parts = || -> Parts { unreachable!("no engine") };
-    run_creating_with(
-        arguments,
-        parts,
-        "",
-        crate::recording::create,
-        link,
-        is_never_interrupted,
-    )
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 mod analyse;
 mod record;
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Write};
 
 use self::analyse::analyse;
@@ -30,10 +30,6 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
 
 pub(crate) fn create(path: &str) -> io::Result<Box<dyn Write + Send>> {
     Ok(Box::new(File::create_new(path)?))
-}
-
-pub(crate) fn link(part: &str, saved: &str) -> io::Result<()> {
-    fs::hard_link(part, saved)
 }
 
 fn first_path<'file>(

@@ -178,7 +178,7 @@ fn syn(remote: IpAddr, local: IpAddr, hardware: Option<[u8; 6]>) -> Syn {
     Syn {
         remote,
         local,
-        hardware,
+        sender_hardware: hardware,
         local_hardware: None,
         ports: Ports {
             local: 6672,
@@ -617,7 +617,7 @@ fn writes_the_lines_a_reader_of_the_format_expects() {
 }
 
 fn with_hardware(mut datagram: Datagram, hardware: [u8; 6]) -> Datagram {
-    datagram.hardware = Some(hardware);
+    datagram.sender_hardware = Some(hardware);
     if datagram.direction == Direction::Sent {
         datagram.local_hardware = Some(hardware);
     }
@@ -1142,7 +1142,7 @@ fn a_datagram() -> impl Strategy<Value = Datagram> {
                     },
                     remote,
                     local,
-                    hardware,
+                    sender_hardware: hardware,
                     ports: Ports {
                         local: local_port,
                         remote: remote_port,
@@ -1169,7 +1169,7 @@ fn a_syn() -> impl Strategy<Value = Syn> {
             |(remote, local, time, local_port, remote_port, hardware)| Syn {
                 remote,
                 local,
-                hardware,
+                sender_hardware: hardware,
                 local_hardware: None,
                 ports: Ports {
                     local: local_port,

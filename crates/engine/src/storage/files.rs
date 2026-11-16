@@ -1,14 +1,10 @@
 use std::fs;
 use std::io;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use crate::StaticText;
 use crate::database::{Database, DatabaseError};
 use crate::message::Message;
-use crate::replacing::replace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum File {
@@ -309,90 +305,6 @@ fn refuse_a_held_notebook(source: &Path) -> Result<(), Unopened> {
     match read {
         Err(error) if error.is_busy() => Err(error.into()),
         _ => Ok(()),
-    }
-}
-
-static PARTS: AtomicU64 = AtomicU64::new(0);
-
-pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_through(path, |file| file.write_all(bytes))
-}
-
-fn write_through(
-    path: &Path,
-    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
-) -> io::Result<()> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let path = &std::path::absolute(path)?;
-    let folder = folder_of(path);
-    let part = Part {
-        path: folder.join(format!(
-            "{}.part.{}-{}",
-            name.to_string_lossy(),
-            process::id(),
-            PARTS.fetch_add(1, Ordering::Relaxed)
-        )),
-    };
-    let mut file = fs::File::options()
-        .write(true)
-        .create_new(true)
-        .open(&part.path)?;
-    let _ = file.try_lock();
-    write(&mut file)?;
-    file.flush()?;
-    file.sync_all()?;
-    let replaced = replace(&part.path, path);
-    drop(file);
-    replaced
-}
-
-pub fn sweep_parts(path: &Path) {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    let prefix = format!("{}.part.", name.to_string_lossy());
-    for entry in fs::read_dir(folder_of(path))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let candidate = entry.file_name().to_string_lossy().into_owned();
-        if is_a_part(&candidate, &prefix)
-            && let Ok(part) = fs::File::open(entry.path())
-            && part.try_lock().is_ok()
-        {
-            let _ = fs::remove_file(entry.path());
-            drop(part);
-        }
-    }
-}
-
-fn is_a_part(candidate: &str, prefix: &str) -> bool {
-    let Some(tail) = candidate.strip_prefix(prefix) else {
-        return false;
-    };
-    let Some((process, stage)) = tail.split_once('-') else {
-        return false;
-    };
-    !process.is_empty()
-        && !stage.is_empty()
-        && process.bytes().all(|byte| byte.is_ascii_digit())
-        && stage.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn folder_of(path: &Path) -> &Path {
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-}
-
-struct Part {
-    path: PathBuf,
-}
-
-impl Drop for Part {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
     }
 }
 

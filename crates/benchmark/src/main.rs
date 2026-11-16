@@ -104,7 +104,7 @@ mod tests {
             remote: std::net::Ipv4Addr::new(203, 0, 113, 7).into(),
             reading: AddressReading::Ipv4Header,
             local: std::net::Ipv4Addr::new(192, 168, 137, 23).into(),
-            hardware: None,
+            sender_hardware: None,
             local_hardware: None,
             ports: Ports {
                 local: 3074,

@@ -305,7 +305,7 @@ fn feeds_no_datagram_from_an_address_the_console_never_answered() {
 
 fn from_device(remote: Ipv4Addr, local_hardware: [u8; 6], direction: Direction) -> CaptureEvent {
     CaptureEvent::Datagram(Datagram {
-        hardware: Some([2, 0, 0, 0, 0, 1]),
+        sender_hardware: Some([2, 0, 0, 0, 0, 1]),
         local_hardware: Some(local_hardware),
         direction,
         bytes: 48,

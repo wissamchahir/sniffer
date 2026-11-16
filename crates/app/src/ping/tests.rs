@@ -60,7 +60,6 @@ fn pinged_until(
         },
         "",
         crate::recording::create,
-        crate::recording::link,
         is_interrupted,
     )
 }
@@ -357,7 +356,6 @@ fn pinged_peer_until(
         },
         "",
         crate::recording::create,
-        crate::recording::link,
         is_interrupted,
     )
 }

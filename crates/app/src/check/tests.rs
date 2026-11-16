@@ -89,7 +89,7 @@ fn problem(number: usize, title: &str, why: &str, remedy: &str) -> String {
 fn sent(remote: Ipv4Addr, hardware: [u8; 6]) -> CaptureEvent {
     CaptureEvent::Datagram(Datagram {
         local: Ipv4Addr::new(192, 168, 137, 23).into(),
-        hardware: Some(hardware),
+        sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
         time: now(),
         ..Datagram::sample(remote.into())

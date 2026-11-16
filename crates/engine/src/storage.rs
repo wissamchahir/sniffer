@@ -4,6 +4,7 @@ mod history;
 mod notebook;
 mod notebook_file;
 mod reply;
+mod saved_file;
 mod service;
 
 use std::collections::BTreeSet;
@@ -20,9 +21,9 @@ pub use crate::database::{DatabaseFailure, DatabaseRefusal};
 use crate::hiding::{Rule, RuleBook};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use files::File;
+pub use files::FileFailure;
 #[cfg(test)]
 use files::Unopened;
-pub use files::{FileFailure, sweep_parts, write_atomically};
 pub use history::{PeerHistory, SeenCounts, StoredJoin};
 use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
@@ -34,6 +35,7 @@ pub use notebook_file::{
     ImportFailure, ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, Section, VERSION,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
+pub use saved_file::{Policy, SaveFailure, SavedFile};
 pub use service::{Command, Event, Query, StorageService};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

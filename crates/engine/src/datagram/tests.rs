@@ -371,7 +371,7 @@ fn reads_a_public_ipv6_peer_in_either_direction() {
         sent,
         Datagram {
             local: IpAddr::V6(Ipv6Addr::from(CONSOLE_V6)),
-            hardware: Some([2, 0, 0, 0, 0, 1]),
+            sender_hardware: Some([2, 0, 0, 0, 0, 1]),
             local_hardware: Some([2, 0, 0, 0, 0, 1]),
             ports: Ports {
                 local: 50_000,
@@ -399,7 +399,7 @@ fn reads_a_public_ipv6_peer_in_either_direction() {
         )
     );
     assert_eq!(received.bytes, 68);
-    assert_eq!(received.hardware, Some([2, 0, 0, 0, 0, 1]));
+    assert_eq!(received.sender_hardware, Some([2, 0, 0, 0, 0, 1]));
     assert_eq!(received.local_hardware, Some([2, 0, 0, 0, 0, 2]));
     let mut packet = Vec::new();
     PacketBuilder::ipv6(CONSOLE_V6, PLAYER_V6, 64)
@@ -783,7 +783,7 @@ fn reads_a_datagram_the_console_sends() {
         read(&udp(CONSOLE, PLAYER, (6672, 6672), 100)),
         Some(Datagram {
             local: Ipv4Addr::from(CONSOLE).into(),
-            hardware: Some([2, 0, 0, 0, 0, 1]),
+            sender_hardware: Some([2, 0, 0, 0, 0, 1]),
             local_hardware: Some([2, 0, 0, 0, 0, 1]),
             ports: Ports {
                 local: 6672,
@@ -930,7 +930,7 @@ fn reads_a_tcp_syn_a_peer_sends_to_the_console() {
         Some(Syn {
             remote: Ipv4Addr::from(PLAYER).into(),
             local: Ipv4Addr::from(CONSOLE).into(),
-            hardware: Some([2, 0, 0, 0, 0, 1]),
+            sender_hardware: Some([2, 0, 0, 0, 0, 1]),
             local_hardware: Some([2, 0, 0, 0, 0, 2]),
             ports: Ports {
                 local: 6672,
@@ -955,7 +955,7 @@ fn reads_a_tcp_syn_a_public_ipv6_peer_sends_to_the_console() {
         Some(Syn {
             remote: IpAddr::V6(Ipv6Addr::from(PLAYER_V6)),
             local: IpAddr::V6(Ipv6Addr::from(CONSOLE_V6)),
-            hardware: Some([2, 0, 0, 0, 0, 1]),
+            sender_hardware: Some([2, 0, 0, 0, 0, 1]),
             local_hardware: Some([2, 0, 0, 0, 0, 2]),
             ports: Ports {
                 local: 6672,
@@ -1035,7 +1035,7 @@ fn leaves_out_every_tcp_packet_that_is_no_syn_from_a_peer_to_the_console() {
 #[test]
 fn keeps_the_source_hardware_of_an_ethernet_frame_only() {
     assert_eq!(
-        read(&udp(CONSOLE, PLAYER, (6672, 6672), 10)).map(|datagram| datagram.hardware),
+        read(&udp(CONSOLE, PLAYER, (6672, 6672), 10)).map(|datagram| datagram.sender_hardware),
         Some(Some([2, 0, 0, 0, 0, 1]))
     );
     let mut packet = Vec::new();
@@ -1046,7 +1046,7 @@ fn keeps_the_source_hardware_of_an_ethernet_frame_only() {
     let special = Registry::built_in();
     assert_eq!(
         Datagram::read(&packet, LinkLayer::Ip, network(), time(), &special)
-            .map(|datagram| datagram.hardware),
+            .map(|datagram| datagram.sender_hardware),
         Some(None)
     );
 }

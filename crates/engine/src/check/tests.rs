@@ -126,7 +126,7 @@ fn chosen(id: &str) -> Choice {
 
 fn peer(remote: Ipv4Addr, local_hardware: Option<[u8; 6]>) -> CaptureEvent {
     CaptureEvent::Datagram(Datagram {
-        hardware: local_hardware,
+        sender_hardware: local_hardware,
         local_hardware,
         ..Datagram::sample(remote.into())
     })

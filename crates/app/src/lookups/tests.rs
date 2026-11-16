@@ -499,7 +499,6 @@ fn details_stops_with_no_reason_when_interrupted_before_its_answer() {
         || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
         "",
         crate::recording::create,
-        crate::recording::link,
         is_always_interrupted,
     );
     assert_eq!(outcome.code, 1);

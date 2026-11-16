@@ -71,7 +71,6 @@ pub(crate) fn main() -> ExitCode {
             parts: &Parts::windows,
             typed: &Mutex::new(Some(Box::new(io::BufReader::new(io::stdin())))),
             create: &recording::create,
-            link: &crate::recording::link,
             is_interrupted: &interrupt::is_requested,
             notify: &toast::show,
             pending_stop: Mutex::new(None),

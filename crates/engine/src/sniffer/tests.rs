@@ -520,7 +520,7 @@ fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
     let captured_address = Ipv4Addr::new(192, 168, 1, 17);
     let table_address = Ipv4Addr::new(192, 168, 1, 18);
     let datagram = Datagram {
-        hardware: Some(console),
+        sender_hardware: Some(console),
         local: captured_address.into(),
         ..Datagram::sample(GOOGLE.into())
     };
