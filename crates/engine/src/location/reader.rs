@@ -12,8 +12,16 @@ use maxminddb::{Metadata, Mmap, Reader, WithinOptions, geoip2};
 use crate::location::{AsNumber, Coordinates, Country, NetworkName, Place, Zone, ZoneCities};
 use crate::message::Message;
 
+#[expect(
+    clippy::large_include_file,
+    reason = "the country data is shipped inside the .exe so lookups need no download"
+)]
 const BUILT_IN_COUNTRIES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/user-country-ipv4.mmdb"));
+#[expect(
+    clippy::large_include_file,
+    reason = "the network data is shipped inside the .exe so lookups need no download"
+)]
 pub(super) const BUILT_IN_NETWORKS: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/origin-asn-ipv4.mmdb"));
 const CITIES: &str = "DBIP-City-Lite";
@@ -37,6 +45,7 @@ pub enum GeoIpError {
     WrongDatabase { found: Message, expected: Message },
 }
 
+#[derive(Debug)]
 pub(crate) struct MaxMindDatabase {
     reader: Reader<Cow<'static, [u8]>>,
     records: Records,
@@ -207,6 +216,7 @@ where
     Ok(records)
 }
 
+#[derive(Debug)]
 enum CityReader {
     Loaded(Reader<Vec<u8>>),
     Mapped(Reader<Mmap>),
@@ -253,6 +263,7 @@ where
         .ok()?
 }
 
+#[derive(Debug)]
 pub(crate) struct Cities {
     reader: Arc<CityReader>,
     records: Records,

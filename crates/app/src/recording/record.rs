@@ -46,7 +46,7 @@ fn record_to(
         duration,
         output,
         host,
-        Frames::default(),
+        &Frames::default(),
         Some(&Recorded {
             path,
             recording: &recording,

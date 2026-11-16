@@ -63,20 +63,20 @@ pub struct ListStatus {
     pub credit: Option<&'static str>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Upkeep {
     memory: Memory,
     pub(super) is_stale: bool,
     pub(super) is_fetching: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Shelved {
     entry: &'static CatalogueEntry,
     state: ShelvedState,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum ShelvedState {
     Empty(Upkeep),
     Held {
@@ -203,7 +203,7 @@ pub struct Report {
     pub trial: Option<Trial>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Lists {
     pub(super) shelved: Vec<Shelved>,
     built_in: Locations,
@@ -778,6 +778,7 @@ pub(crate) fn list_source(shelved: &Shelved) -> Option<Source> {
     Some(Source::list(shelved.entry(), as_of))
 }
 
+#[derive(Debug)]
 pub(super) struct ListCache {
     pub(super) shelf: Shelf,
     pub(super) ledger: Ledger,

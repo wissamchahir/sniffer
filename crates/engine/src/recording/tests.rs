@@ -73,7 +73,7 @@ fn writes_and_reads_a_version_four_packet_of_either_family() {
         "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 - 56 46 2 -"
     );
     assert_eq!(read(&format!("{}\n{line}\n", first_line())), [Ok(entry)]);
-    let ipv4 = datagram(Direction::Received, 61_455);
+    let ipv4 = datagram(Direction::Received, 0xF00F);
     let datagram_line = Entry::Datagram(ipv4).to_string();
     assert_eq!(
         read(&format!("{}\n{datagram_line}\n", first_line())),
@@ -358,7 +358,7 @@ fn writes_each_kind_of_entry_on_one_line_and_reads_it_back() {
         ),
         (Entry::Datagram(datagram(Direction::Sent, 3478)), "sent"),
         (
-            Entry::Datagram(datagram(Direction::Received, 61_455)),
+            Entry::Datagram(datagram(Direction::Received, 0xF00F)),
             "received",
         ),
         (
@@ -591,7 +591,7 @@ fn writes_the_lines_a_reader_of_the_format_expects() {
         "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 - - - - -"
     );
     assert_eq!(
-        Entry::Datagram(datagram(Direction::Received, 61_455)).to_string(),
+        Entry::Datagram(datagram(Direction::Received, 0xF00F)).to_string(),
         "1793999534.137643 received 192.168.1.17:57365 162.159.207.0:61455 48 - - - - -"
     );
     assert_eq!(
@@ -793,10 +793,10 @@ fn cuts_a_note_at_the_longest_line() {
 
 #[test]
 fn cuts_a_note_between_characters() {
-    let text = "é".repeat(LONGEST_NOTE);
+    let text = "\u{e9}".repeat(LONGEST_NOTE);
     let note = Note::new(&text).expect("a note");
     assert_eq!(note.to_string().len(), LONGEST_NOTE - 1);
-    assert_eq!(note.to_string(), "é".repeat((LONGEST_NOTE - 1) / 2));
+    assert_eq!(note.to_string(), "\u{e9}".repeat((LONGEST_NOTE - 1) / 2));
 }
 
 #[test]

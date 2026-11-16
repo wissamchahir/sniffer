@@ -1094,7 +1094,7 @@ fn keeps_the_hardware_of_the_device_on_this_side_in_either_direction() {
 #[test]
 fn keeps_each_port_on_the_side_it_belongs_to() {
     let sent = read(&udp(CONSOLE, PLAYER, (50_123, 6672), 10)).expect("a datagram");
-    let received = read(&udp(PLAYER, CONSOLE, (61_455, 3074), 10)).expect("a datagram");
+    let received = read(&udp(PLAYER, CONSOLE, (0xF00F, 3074), 10)).expect("a datagram");
     assert_eq!(
         (sent.ports, received.ports),
         (
@@ -1104,7 +1104,7 @@ fn keeps_each_port_on_the_side_it_belongs_to() {
             },
             Ports {
                 local: 3074,
-                remote: 61_455
+                remote: 0xF00F
             }
         )
     );
@@ -1122,7 +1122,7 @@ fn keeps_two_devices_on_the_console_network_apart() {
 
 #[test]
 fn reads_a_datagram_the_console_receives() {
-    let datagram = read(&udp(PLAYER, CONSOLE, (61455, 6672), 20)).expect("a datagram");
+    let datagram = read(&udp(PLAYER, CONSOLE, (0xF00F, 6672), 20)).expect("a datagram");
     assert_eq!(datagram.remote, Ipv4Addr::from(PLAYER));
     assert_eq!(datagram.local, Ipv4Addr::from(CONSOLE));
     assert_eq!(datagram.direction, Direction::Received);
@@ -1131,7 +1131,7 @@ fn reads_a_datagram_the_console_receives() {
 
 #[test]
 fn keeps_every_game_port() {
-    for port in [3074, 3478, 6672, 49152, 65535] {
+    for port in [3074, 3478, 6672, 49152, 0xFFFF] {
         assert_eq!(
             read(&udp(CONSOLE, PLAYER, (port, port), 10)).map(|datagram| datagram.direction),
             Some(Direction::Sent),

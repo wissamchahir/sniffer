@@ -12,6 +12,7 @@ use crate::test_support::ServedPages;
 
 pub const NO_SERVER: &str = "the tests reach no server";
 
+#[derive(Debug)]
 pub struct Hold {
     entered: Sender<()>,
     release: Mutex<Receiver<()>>,
@@ -38,22 +39,26 @@ impl Hold {
     }
 }
 
+#[derive(Debug)]
 enum Http {
     Serving,
     Refusing(String),
     Dying(String),
 }
 
+#[derive(Debug)]
 enum Fault {
     Hold(Hold),
     Death(String),
 }
 
+#[derive(Debug)]
 struct Outage {
     address: String,
     is_back_after_the_first: bool,
 }
 
+#[derive(Debug)]
 struct Script {
     http: Http,
     reach: Option<Reach>,
@@ -63,7 +68,7 @@ struct Script {
     outage: Option<Outage>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ScriptedNetwork {
     script: Arc<Mutex<Script>>,
     pages: ServedPages,

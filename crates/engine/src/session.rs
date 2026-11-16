@@ -28,7 +28,7 @@ pub enum Owner {
     PartyHost,
 }
 
-pub trait Owners: Send + Sync + 'static {
+pub trait Owners: std::fmt::Debug + Send + Sync + 'static {
     fn owner(&self, address: IpAddr) -> Owner;
 }
 
@@ -538,14 +538,17 @@ impl Session {
 
     fn walk(&mut self, now: Duration) -> Vec<IpAddr> {
         let numbers = &self.numbers;
-        let mut turned_quiet = Vec::new();
-        for (address, track) in &mut self.tracks {
-            let is_active_before = matches!(track.presence, Presence::Active);
-            track.presence.settle_to(track.since, now, numbers);
-            if is_active_before && !matches!(track.presence, Presence::Active) {
-                turned_quiet.push(*address);
-            }
-        }
+        let mut turned_quiet: Vec<IpAddr> = self
+            .tracks
+            .iter_mut()
+            .filter_map(|(address, track)| {
+                let is_active_before = matches!(track.presence, Presence::Active);
+                track.presence.settle_to(track.since, now, numbers);
+                (is_active_before && !matches!(track.presence, Presence::Active))
+                    .then_some(*address)
+            })
+            .collect();
+        turned_quiet.sort_unstable();
         let left: HashMap<IpAddr, SystemTime> = self
             .tracks
             .iter()

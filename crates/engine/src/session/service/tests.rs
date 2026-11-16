@@ -90,6 +90,7 @@ fn milliseconds(time: SystemTime) -> SystemTime {
         + Duration::from_millis(u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
 }
 
+#[derive(Debug)]
 struct Companies;
 
 impl Owners for Companies {
@@ -624,6 +625,7 @@ fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
     assert_eq!(sniffer.stop(), Ok(()));
 }
 
+#[derive(Debug)]
 struct Gate {
     visits: AtomicUsize,
     held_at: usize,

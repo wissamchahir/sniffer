@@ -250,14 +250,19 @@ mod tests {
         if module.0.is_null() {
             return None;
         }
+        #[expect(
+            clippy::as_conversions,
+            reason = "an array length is a const, which cannot call From, and MAX_PATH is a small positive number"
+        )]
         let mut path = [0_u16; MAX_PATH as usize];
-        let length = unsafe {
+        let length = usize::try_from(unsafe {
             GetModuleFileNameW(
                 Some(module),
                 PWSTR(path.as_mut_ptr()),
                 MAX_PATH.cast_unsigned(),
             )
-        } as usize;
+        })
+        .expect("a length fits");
         assert!(length < path.len(), "a module path shorter than MAX_PATH");
         Some(PathBuf::from(String::from_utf16_lossy(&path[..length])))
     }

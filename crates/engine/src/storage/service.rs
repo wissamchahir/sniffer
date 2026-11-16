@@ -18,6 +18,7 @@ use super::Stored;
 use super::files::{File, Unopened};
 use super::reply::{Problem, StorageReply};
 
+#[derive(Debug)]
 pub enum Command {
     Edit(Edit, StorageReply<()>),
     Import {
@@ -38,6 +39,7 @@ pub enum Command {
     SessionsBefore(IpAddr, StorageReply<u64>),
 }
 
+#[derive(Debug)]
 pub enum Event {
     Feed(Feed),
     Feeds(Vec<Feed>),
@@ -47,6 +49,7 @@ pub enum Event {
     },
 }
 
+#[derive(Debug)]
 pub(super) struct Storage {
     pub(super) notebook: Result<Database, Problem>,
     pub(super) history: Result<Database, Problem>,
@@ -160,6 +163,7 @@ pub(super) fn open_file(file: File, folder: &Path) -> (Result<Database, Problem>
     }
 }
 
+#[derive(Debug)]
 pub struct StorageService {
     stored: Publisher<Stored>,
     storage: Storage,

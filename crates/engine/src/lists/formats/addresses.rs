@@ -7,6 +7,7 @@ use crate::location::{Geofeed, Stated};
 const WIDEST_IPV4_PREFIX_LENGTH: u8 = 8;
 const WIDEST_IPV6_PREFIX_LENGTH: u8 = 12;
 
+#[derive(Debug)]
 pub(crate) enum AddressFormat {
     Json {
         paths: &'static [&'static [Part<'static>]],
@@ -36,7 +37,8 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
                 .iter()
                 .map(|address| {
                     let block = Subnet::try_from(address.as_ref())
-                        .map_err(|_| ParseError::NotAnAddress(address.to_string()))?;
+                        .ok()
+                        .ok_or_else(|| ParseError::NotAnAddress(address.to_string()))?;
                     range(block, address.as_ref())
                 })
                 .collect::<Result<Vec<_>, _>>()?
@@ -84,7 +86,7 @@ fn lines<'text>(
         }
         let refusal = || ParseError::NoAddressBlock { line: index + 1 };
         let (block, rest) = split(line).ok_or_else(refusal)?;
-        let parsed = Subnet::try_from(block).map_err(|_| refusal())?;
+        let parsed = Subnet::try_from(block).ok().ok_or_else(refusal)?;
         found.push(Line {
             range: range(parsed, block)?,
             block: parsed,

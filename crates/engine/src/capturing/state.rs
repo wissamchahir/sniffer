@@ -512,7 +512,7 @@ impl Capturing {
     }
 
     pub(super) fn sent_runs(&mut self, count: usize) {
-        let count = count as u64;
+        let count = u64::try_from(count).unwrap_or(u64::MAX);
         self.feeds_sent = self.feeds_sent.saturating_add(count);
         self.runs_sent = self.runs_sent.saturating_add(count);
     }
@@ -934,7 +934,9 @@ impl Capturing {
                 self.state = CaptureState::Paused { run, reason };
                 Some(Transition::Paused(closing))
             }
-            other => {
+            other @ (CaptureState::Stopped
+            | CaptureState::Paused { .. }
+            | CaptureState::Failed { .. }) => {
                 self.state = other;
                 None
             }

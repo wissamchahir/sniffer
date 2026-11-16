@@ -11,8 +11,12 @@ use super::lifecycle::Lifecycle;
 use super::probe::{Errand, Probe};
 use super::worker::{Stop, Worker};
 
-pub(crate) const MAILBOX_CEILING: usize = 32_768;
+pub(crate) const MAILBOX_CEILING: usize = 0x8000;
 const RUN_LETTER_RESERVE: usize = 8;
+#[expect(
+    clippy::as_conversions,
+    reason = "a const cannot call From, and this widening never truncates"
+)]
 pub(super) const DATAGRAM_CEILING: u64 = (MAILBOX_CEILING - RUN_LETTER_RESERVE) as u64;
 
 pub(super) enum Letter<S: Service> {
@@ -50,6 +54,7 @@ impl<S: Service> Inbox<S> {
     }
 }
 
+#[derive(Debug)]
 pub struct Commands<S: Service> {
     pub(super) letters: SyncSender<Letter<S>>,
     pub(super) outbox: Sender<S::Command>,
@@ -103,6 +108,7 @@ impl<S: Service> Clone for Commands<S> {
     }
 }
 
+#[derive(Debug)]
 pub struct Mailbox<S: Service> {
     pub(super) letters: SyncSender<Letter<S>>,
     pub(super) lifecycle: Arc<Lifecycle>,
@@ -202,6 +208,12 @@ impl<S: Service> Mailbox<S> {
 
 pub struct Sink<T>(Arc<dyn Fn(T) -> bool + Send + Sync>);
 
+impl<T> std::fmt::Debug for Sink<T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Sink").finish_non_exhaustive()
+    }
+}
+
 impl<T> Clone for Sink<T> {
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
@@ -228,6 +240,7 @@ impl<T: 'static> Sink<T> {
     }
 }
 
+#[derive(Debug)]
 pub struct Cancel(Arc<AtomicBool>);
 
 impl Drop for Cancel {
@@ -236,6 +249,7 @@ impl Drop for Cancel {
     }
 }
 
+#[derive(Debug)]
 pub struct Reply<T: Send + 'static> {
     answer: Option<(Sink<T>, T)>,
 }

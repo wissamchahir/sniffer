@@ -950,6 +950,7 @@ fn a_storage_only_start_lists_every_label_with_its_peer() {
     assert_eq!(storage.stop(), Ok(()));
 }
 
+#[derive(Debug)]
 struct HeldPinger {
     started: mpsc::Sender<()>,
     gate: Mutex<mpsc::Receiver<()>>,

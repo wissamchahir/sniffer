@@ -9,7 +9,7 @@ use crate::block::Subnet;
 use crate::location::{AsNumber, Country, Location, Place, Zone};
 use crate::special::{PublicAddress, SpecialBlocks};
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Locations {
     countries: Option<Arc<MaxMindDatabase>>,
     networks: Option<Arc<MaxMindDatabase>>,

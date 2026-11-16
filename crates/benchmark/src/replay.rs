@@ -20,6 +20,7 @@ const PREFIX_LENGTH: u8 = 24;
 const ADAPTER_NAME: &str = "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}";
 const ADAPTER_DESCRIPTION: &str = "The recording the benchmark replays";
 
+#[derive(Debug)]
 pub(crate) struct Replay {
     datagrams: Arc<[Datagram]>,
     stopping: Arc<AtomicBool>,

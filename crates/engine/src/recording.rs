@@ -23,8 +23,12 @@ const FLAG_FORBIDDEN: &str = "D";
 const FLAG_ZERO_IDENTIFICATION: &str = "Z";
 const FLAGS_FORBIDDEN_AND_ZERO_IDENTIFICATION: &str = "DZ";
 
-pub const LONGEST_LINE: usize = 16_384;
+pub const LONGEST_LINE: usize = 0x4000;
 const LONGEST_NOTE: usize = LONGEST_LINE - 33;
+#[expect(
+    clippy::as_conversions,
+    reason = "a const cannot call From, and this widening never truncates"
+)]
 const LONGEST_LINE_WITH_ENDING: u64 = LONGEST_LINE as u64 + 2;
 
 #[must_use]
@@ -720,7 +724,7 @@ pub enum ReadError {
     Failed(Message),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Stage {
     Header,
     Body(Layout),
@@ -728,6 +732,7 @@ enum Stage {
     Finished(Layout),
 }
 
+#[derive(Debug)]
 pub struct Entries<R> {
     input: R,
     stage: Stage,
@@ -814,7 +819,7 @@ fn version(line: &str) -> Result<Layout, ReadError> {
         .strip_prefix(TITLE)
         .and_then(|rest| rest.strip_prefix(' '))
         .ok_or(ReadError::NotARecording)?;
-    let found: u64 = number.parse().map_err(|_| ReadError::NotARecording)?;
+    let found: u64 = number.parse().ok().ok_or(ReadError::NotARecording)?;
     if found.to_string() != number {
         return Err(ReadError::NotARecording);
     }

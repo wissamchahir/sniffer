@@ -62,6 +62,7 @@ impl Wiring {
     }
 }
 
+#[derive(Debug)]
 pub struct Parts {
     pub capture: Box<dyn CaptureSystem>,
     pub folders: Result<Folders, FolderError>,
@@ -110,6 +111,7 @@ impl Parts {
     }
 }
 
+#[derive(Debug)]
 struct NoLookups;
 
 impl LookupSystem for NoLookups {
@@ -118,6 +120,7 @@ impl LookupSystem for NoLookups {
     }
 }
 
+#[derive(Debug)]
 struct NoLists;
 
 impl Hasher for NoLists {
@@ -126,6 +129,7 @@ impl Hasher for NoLists {
     }
 }
 
+#[derive(Debug)]
 struct NoPinger;
 
 impl Pinger for NoPinger {

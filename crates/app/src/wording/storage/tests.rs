@@ -130,7 +130,7 @@ fn words_why_a_notebook_cannot_be_exported() {
         ),
         (
             ExportFailure::Refused(ImportFailure::TooBig {
-                longest: 67_108_864,
+                longest: 0x0400_0000,
             }),
             "Sniffer couldn't export notebook.json: it is larger than 67108864 bytes",
         ),

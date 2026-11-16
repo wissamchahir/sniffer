@@ -127,6 +127,7 @@ mod tests {
         );
     }
 
+    #[derive(Debug)]
     struct Listed;
 
     impl Owners for Listed {

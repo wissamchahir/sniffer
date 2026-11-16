@@ -4,6 +4,7 @@ const fn narrowed(value: i32) -> u16 {
         "the constant fits in sixteen bits"
     );
     #[expect(
+        clippy::as_conversions,
         clippy::cast_possible_truncation,
         reason = "the assertion above checks the range when compiling"
     )]

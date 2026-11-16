@@ -181,14 +181,15 @@ impl Facts {
             .filter(|series| series.owner == Owner::Unlisted)
             .filter_map(|series| {
                 let at_home = |direction| {
-                    series
+                    let packets = series
                         .packets
                         .iter()
                         .filter(|packet| {
                             packet.direction == direction
                                 && timeline.is_activity(packet.time, Activity::Home)
                         })
-                        .count() as u64
+                        .count();
+                    u64::try_from(packets).unwrap_or(u64::MAX)
                 };
                 let (sent, received) = (at_home(Direction::Sent), at_home(Direction::Received));
                 (sent + received > 0).then_some(sent.min(received))
@@ -307,7 +308,7 @@ impl Facts {
             let distances = self.silent_players(timeline, &window, at, least_each_way);
             if !distances.is_empty() {
                 joins += 1;
-                let count = distances.len() as u64;
+                let count = u64::try_from(distances.len()).unwrap_or(u64::MAX);
                 fewest = Some(fewest.map_or(count, |fewest| fewest.min(count)));
                 within.add_all(distances.into_iter());
             }

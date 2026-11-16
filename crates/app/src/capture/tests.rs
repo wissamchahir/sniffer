@@ -756,6 +756,7 @@ fn says_no_answer_and_both_loss_counts_when_the_target_never_answers() {
     assert!(frame.contains(" lost, to 1.1.1.1\n"), "{frame}");
 }
 
+#[derive(Debug)]
 struct HeldPinger(Mutex<Receiver<()>>);
 
 impl sniffer_engine::line::Pinger for HeldPinger {
@@ -868,7 +869,7 @@ fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
         Some(Duration::ZERO),
         &mut output,
         &host,
-        Frames::default(),
+        &Frames::default(),
         None,
     );
     assert_eq!(followed, Err(CommandFailure::Reported));
@@ -1078,7 +1079,7 @@ fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
         Some(Duration::from_secs(2)),
         &mut output,
         &host,
-        Frames {
+        &Frames {
             save: Some(&mut save),
             ..Frames::default()
         },
@@ -1145,7 +1146,7 @@ fn streams_one_json_line_for_each_revision_and_none_for_a_frame_that_did_not_cha
         Some(Duration::from_secs(3)),
         &mut output,
         &host,
-        Frames {
+        &Frames {
             format: Format::Json,
             save: Some(&mut save),
         },
@@ -1249,7 +1250,7 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
         Some(Duration::from_secs(3)),
         &mut output,
         &host,
-        Frames::default(),
+        &Frames::default(),
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1316,7 +1317,7 @@ fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
         Some(STATISTICS_INTERVAL / 2),
         &mut output,
         &host,
-        Frames::default(),
+        &Frames::default(),
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1356,7 +1357,7 @@ fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_fir
         Some(Duration::ZERO),
         &mut output,
         &host,
-        Frames::default(),
+        &Frames::default(),
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1428,7 +1429,7 @@ fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
         Some(Duration::from_secs(2)),
         &mut output,
         &host,
-        Frames::default(),
+        &Frames::default(),
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1459,7 +1460,7 @@ fn follows_the_choice_the_engine_already_has() {
         Some(Duration::ZERO),
         &mut output,
         &host,
-        Frames::default(),
+        &Frames::default(),
         None,
     );
     assert_eq!(outcome, Ok(()));
@@ -1493,7 +1494,7 @@ fn follow_takes_its_deadline_from_the_clock_it_is_given() {
         Some(Duration::from_secs(2)),
         &mut output,
         &host,
-        Frames::default(),
+        &Frames::default(),
         None,
     );
     assert_eq!(outcome, Ok(()));
@@ -1700,7 +1701,7 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
         Some(Duration::from_secs(2)),
         &mut output,
         &host,
-        Frames::default(),
+        &Frames::default(),
         None,
     );
     assert_eq!(followed, Err(CommandFailure::Reported));
@@ -1816,6 +1817,7 @@ fn start(sniffer: &Sniffer) -> Readiness {
     )
 }
 
+#[derive(Debug)]
 struct GatedOwners {
     reached: Mutex<Option<Sender<()>>>,
     release: Mutex<Option<Receiver<()>>>,
@@ -1954,7 +1956,7 @@ fn show_waits_for_the_session_before_it_renders() {
             &host,
             None,
             None,
-            &mut Frames::default(),
+            &Frames::default(),
         )
         .err(),
         Some(CommandFailure::Interrupted)
@@ -2011,7 +2013,7 @@ fn watch_ends_normally_when_the_console_asks_it_to_stop() {
         Some(Duration::from_secs(10)),
         &mut output,
         &host,
-        Frames::default(),
+        &Frames::default(),
         None,
     );
     assert_eq!(outcome, Ok(()));

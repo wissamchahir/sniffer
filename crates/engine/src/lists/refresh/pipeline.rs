@@ -40,6 +40,7 @@ pub(crate) struct Existing<'held> {
     pub(crate) stamp: Option<&'held Stamp>,
 }
 
+#[derive(Debug)]
 pub(crate) enum Refreshed {
     Unchanged,
     Changed {
@@ -205,7 +206,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         Ok(Some((validators, published)))
     }
 
-    fn install(&mut self, install: Install<'_>) -> Result<Refreshed, Failure> {
+    fn install(&self, install: Install<'_>) -> Result<Refreshed, Failure> {
         let digest = (self.order.digest)(&install.download).ok_or(Failure::Unhashed)?;
         if digest != install.published {
             return Err(Failure::Checksum);

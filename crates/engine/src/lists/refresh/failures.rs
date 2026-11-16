@@ -19,7 +19,9 @@ pub(super) fn dated(entry: &CatalogueEntry, stamp: &Stamp) -> Result<FileName, F
 }
 
 pub(super) fn address(text: &str) -> Result<HttpsAddress, Failure> {
-    HttpsAddress::parse_list(text).map_err(|_| Failure::Address(text.to_owned()))
+    HttpsAddress::parse_list(text)
+        .ok()
+        .ok_or_else(|| Failure::Address(text.to_owned()))
 }
 
 pub(super) fn named(text: &str) -> Result<FileName, Failure> {

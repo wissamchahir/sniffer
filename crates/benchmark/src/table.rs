@@ -125,7 +125,9 @@ mod tests {
                     direction,
                     bytes: 48 + step,
                     header: None,
-                    time: at(1_793_999_534_100_000 + u64::from(step) * 1_000 + index as u64),
+                    time: at(1_793_999_534_100_000
+                        + u64::from(step) * 1_000
+                        + u64::try_from(index).expect("a small index")),
                 };
                 text.push_str(&Entry::Datagram(datagram).to_string());
                 text.push('\n');

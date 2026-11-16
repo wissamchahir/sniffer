@@ -1,5 +1,6 @@
 use super::super::hostname::{Question, Resolution};
 
+#[derive(Debug)]
 pub(super) struct PausedWalk {
     pub(super) resolution: Resolution,
     pub(super) question: Question,

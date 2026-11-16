@@ -58,7 +58,7 @@ impl PublicAddress {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct SpecialBlocks {
     ipv4: Option<Arc<[SpecialBlock]>>,
     ipv6: Option<Arc<[SpecialBlock]>>,
@@ -174,6 +174,7 @@ fn carried(address: Ipv6Addr) -> Option<Ipv4Addr> {
     teredo::mapped(address).map(|(mapped, _)| mapped)
 }
 
+#[derive(Debug)]
 pub struct Registry(RwLock<Option<SpecialBlocks>>);
 
 impl Registry {

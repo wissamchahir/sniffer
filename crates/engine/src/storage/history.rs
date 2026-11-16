@@ -28,7 +28,9 @@ pub(crate) use table::{LAYOUTS, TABLES, add_missing_gap_columns};
 pub(super) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) fn counted(count: i64) -> Result<u64, DatabaseError> {
-    u64::try_from(count).map_err(|_| DatabaseError::refused(DatabaseRefusal::CountBelowZero))
+    u64::try_from(count)
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::CountBelowZero))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -101,6 +103,7 @@ impl JoinState {
     }
 }
 
+#[derive(Debug)]
 struct OpenJoin {
     state: JoinState,
     kind: JoinKind,
@@ -134,6 +137,7 @@ impl OpenJoin {
     }
 }
 
+#[derive(Debug)]
 struct Joins {
     latest: OpenJoin,
     earlier: Vec<OpenJoin>,
@@ -168,6 +172,7 @@ impl Joins {
     }
 }
 
+#[derive(Debug)]
 struct StoredRun {
     number: Option<SniffNumber>,
     joins: BTreeMap<IpAddr, Joins>,
@@ -186,6 +191,7 @@ impl StoredRun {
     }
 }
 
+#[derive(Debug)]
 enum Pending {
     Open(StoredRun),
     Closed(StoredRun),
@@ -199,7 +205,7 @@ impl Pending {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct HistoryRecorder {
     pending: Vec<Pending>,
     health: Health,

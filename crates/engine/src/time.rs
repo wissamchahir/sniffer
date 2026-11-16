@@ -63,6 +63,7 @@ pub(crate) fn decimals(nanoseconds: u32) -> String {
 
 #[must_use]
 #[expect(
+    clippy::as_conversions,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "the algorithm returns a month from 1 to 12 and a day from 1 to 31"
@@ -83,7 +84,7 @@ pub(crate) fn date_of_days(days_since_epoch: i64) -> Date {
     let day = day_of_year
         - (DAYS_PER_MARCH_GROUP * month_from_march + MARCH_GROUP_OFFSET) / MONTHS_PER_MARCH_GROUP
         + 1;
-    let month = (month_from_march + MARCH - 1) % MONTHS_PER_YEAR + 1;
+    let month = (month_from_march + MARCH - 1).rem_euclid(MONTHS_PER_YEAR) + 1;
     Date {
         year: year_of_era + era * YEARS_PER_ERA + i64::from(month <= 2),
         month: month as u8,
@@ -99,7 +100,7 @@ pub(crate) fn days_of_date(date: Date) -> i64 {
     let shifted_year = year - i64::from(month <= 2);
     let era = shifted_year.div_euclid(YEARS_PER_ERA);
     let year_of_era = shifted_year - era * YEARS_PER_ERA;
-    let month_from_march = (month + MONTHS_PER_YEAR - MARCH) % MONTHS_PER_YEAR;
+    let month_from_march = (month + MONTHS_PER_YEAR - MARCH).rem_euclid(MONTHS_PER_YEAR);
     let day_of_year = (DAYS_PER_MARCH_GROUP * month_from_march + MARCH_GROUP_OFFSET)
         / MONTHS_PER_MARCH_GROUP
         + day

@@ -24,6 +24,7 @@ use crate::message::Message;
 
 const EVERY_ENCODING: i32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
 
+#[derive(Debug)]
 struct WinHttpHandle(HINTERNET);
 
 unsafe impl Send for WinHttpHandle {}
@@ -56,6 +57,7 @@ impl Drop for WinHttpHandle {
     }
 }
 
+#[derive(Debug)]
 struct HttpSession(WinHttpHandle);
 
 impl HttpSession {
@@ -251,6 +253,7 @@ impl ExchangeRequest {
     }
 }
 
+#[derive(Debug)]
 pub struct WindowsExchange {
     session: HttpSession,
 }

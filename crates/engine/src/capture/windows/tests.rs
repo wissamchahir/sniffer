@@ -91,7 +91,7 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
     .expect("the capture thread starts");
     let probe = UdpSocket::bind("0.0.0.0:0").expect("a socket");
     let deadline = Instant::now() + STATISTICS_INTERVAL * 5;
-    let counted = std::iter::from_fn(|| {
+    std::iter::from_fn(|| {
         drop(probe.send_to(
             &[0; 8],
             (Ipv4Addr::from(DOCUMENTATION_ADDRESS), DISCARD_PORT),
@@ -109,8 +109,8 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
         | Observation::Syn(_)
         | Observation::Idle
         | Observation::Ended(_) => None,
-    });
-    counted.expect("the adapter reports its kernel count");
+    })
+    .expect("the adapter reports its kernel count");
 }
 
 #[test]
@@ -231,12 +231,13 @@ impl crate::capture::Frames for Endless {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Load {
     Loopback,
     Memory { total: u32 },
 }
 
+#[derive(Debug)]
 struct Flood {
     load: Load,
     shape: Shape,
@@ -641,6 +642,7 @@ struct Measurement {
 
 impl Measurement {
     #[expect(
+        clippy::as_conversions,
         clippy::cast_precision_loss,
         reason = "a packet count is far below the 2^53 an f64 holds exactly"
     )]
@@ -778,7 +780,7 @@ fn reports_the_rate_the_service_handled_and_the_queue_counts() {
         read_in: Some(Duration::from_secs(1)),
         dropped: 4_000_000,
         waiting: 0,
-        largest_backlog: 32_760,
+        largest_backlog: 0x7FF8,
         is_ended_on_deadline: false,
     };
     let dropped_line = dropped.line();
@@ -806,7 +808,7 @@ fn reports_the_rate_the_service_handled_and_the_queue_counts() {
         read_in: Some(Duration::from_secs(1)),
         dropped: 3_000_000,
         waiting: 1_000_000,
-        largest_backlog: 32_760,
+        largest_backlog: 0x7FF8,
         is_ended_on_deadline: true,
     };
     let cut_line = cut.line();

@@ -24,6 +24,7 @@ pub fn owner(location: &Location) -> Owner {
         .map_or(Owner::Unlisted, |network| owner_of(network.number))
 }
 
+#[derive(Debug)]
 pub struct NetworkOwners {
     locations: Locations,
 }

@@ -86,6 +86,14 @@ pub struct ManualClock {
     stepping: Option<Arc<Stepping>>,
 }
 
+impl std::fmt::Debug for ManualClock {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ManualClock")
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for ManualClock {
     fn default() -> Self {
         Self {
@@ -162,9 +170,10 @@ impl ManualClock {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Scratch(Arc<ScratchFolder>);
 
+#[derive(Debug)]
 struct ScratchFolder(PathBuf);
 
 #[expect(
@@ -223,7 +232,7 @@ pub fn reply_after(target: IpAddr, delay: Option<Duration>) -> Reply {
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct SteadyPinger;
 
 impl Pinger for SteadyPinger {
@@ -232,7 +241,7 @@ impl Pinger for SteadyPinger {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScriptedNeighbours {
     readings: Arc<Mutex<VecDeque<NeighbourReading>>>,
     reads: Arc<AtomicU32>,
@@ -289,7 +298,7 @@ impl Neighbours for ScriptedNeighbours {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct UnpluggedPinger;
 
 impl Pinger for UnpluggedPinger {
@@ -305,13 +314,13 @@ pub struct Asked {
     pub hop_limit: Option<u8>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Script {
     replies: VecDeque<Reply>,
     asked: Vec<Asked>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScriptedPinger {
     script: Arc<Mutex<Script>>,
 }
@@ -345,6 +354,7 @@ impl Pinger for ScriptedPinger {
     }
 }
 
+#[derive(Debug)]
 pub struct TestEngine {
     capture: Box<dyn CaptureSystem>,
     folders: Result<Folders, FolderError>,
@@ -479,6 +489,7 @@ pub fn has_started(sniffer: &Sniffer) -> bool {
     sniffer.ready(&[Need::Started(None)], None, &|| false) == Readiness::Ready
 }
 
+#[derive(Debug)]
 pub struct HeldStorage {
     pub started: Receiver<()>,
     pub finished: Receiver<()>,
@@ -507,6 +518,7 @@ pub fn hold_storage_until_asked_to_stop(sniffer: &Sniffer) -> HeldStorage {
     }
 }
 
+#[derive(Debug)]
 pub struct HeldCapture {
     pub entered: Receiver<()>,
     pub release: Sender<()>,
@@ -623,13 +635,13 @@ enum Matched {
     Part,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Answer {
     Page(Page),
     Panic,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Shape {
     Whole,
     Trickling,
@@ -639,7 +651,7 @@ enum Shape {
     Broken,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Page {
     status: u16,
     headers: Headers,
@@ -750,20 +762,21 @@ impl Page {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct ServedPage {
     text: String,
     matched: Matched,
     answer: Answer,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 enum Missing {
     #[default]
     NotFound,
     Failing(String),
 }
 
+#[derive(Debug)]
 struct AskedPage {
     address: String,
     headers: Vec<Header>,
@@ -772,7 +785,7 @@ struct AskedPage {
 
 type RequestObserver = Arc<dyn Fn(&str, &[Header]) + Send + Sync>;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Served {
     pages: Vec<ServedPage>,
     missing: Missing,
@@ -785,6 +798,14 @@ pub struct ServedPages {
     shared: Arc<Mutex<Served>>,
     observer: Option<RequestObserver>,
     clock: Clock,
+}
+
+impl std::fmt::Debug for ServedPages {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ServedPages")
+            .finish_non_exhaustive()
+    }
 }
 
 impl ServedPages {
@@ -1061,7 +1082,7 @@ pub fn hotspot() -> Adapter {
     )
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub enum Opening {
     #[default]
     Holds,
@@ -1092,6 +1113,12 @@ pub struct Shared {
     pub process_reads: AtomicU32,
 }
 
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Shared").finish_non_exhaustive()
+    }
+}
+
 impl Default for Shared {
     fn default() -> Self {
         Self {
@@ -1112,7 +1139,7 @@ impl Default for Shared {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Endings(Mutex<Vec<Option<Sink<Observation>>>>);
 
 impl Endings {
@@ -1138,7 +1165,7 @@ impl Drop for Endings {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct TestCapture {
     pub npcap: Option<Result<Npcap, Defect>>,
     pub internet_address: Option<IpAddr>,

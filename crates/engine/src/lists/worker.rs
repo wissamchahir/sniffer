@@ -5,6 +5,7 @@ use crate::cache::Shelf;
 use crate::http::Exchange;
 use crate::service::{Moment, Worker};
 
+#[derive(Debug)]
 pub(super) struct ListRun {
     pub(super) key: StaticText<'static>,
     pub(super) worker: Worker,

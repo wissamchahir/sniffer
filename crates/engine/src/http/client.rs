@@ -68,7 +68,7 @@ pub enum Unreached {
     NoNetwork,
 }
 
-pub trait Exchange: Send {
+pub trait Exchange: std::fmt::Debug + Send {
     fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached>;
 }
 
@@ -113,6 +113,12 @@ pub struct Incoming<'response> {
     pub(super) body: Box<dyn Read + 'response>,
 }
 
+impl std::fmt::Debug for Incoming<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Incoming").finish_non_exhaustive()
+    }
+}
+
 impl<'response> Incoming<'response> {
     #[must_use]
     pub fn new(
@@ -132,6 +138,7 @@ impl<'response> Incoming<'response> {
     }
 }
 
+#[derive(Debug)]
 pub struct Http {
     exchange: Box<dyn Exchange>,
 }

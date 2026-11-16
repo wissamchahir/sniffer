@@ -17,10 +17,10 @@ pub(crate) struct Stepping {
     services: Mutex<Vec<Box<dyn Follower>>>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Presence(Mutex<Whereabouts>);
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Whereabouts {
     is_outside: bool,
     has_left: bool,

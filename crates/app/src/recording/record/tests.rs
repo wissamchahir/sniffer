@@ -398,7 +398,8 @@ impl Write for Shown {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.bytes
             .lock()
-            .map_err(|_| io::Error::other("the output is poisoned"))?
+            .ok()
+            .ok_or_else(|| io::Error::other("the output is poisoned"))?
             .extend_from_slice(bytes);
         self.doorbell.ring();
         Ok(bytes.len())
@@ -426,7 +427,8 @@ impl Write for Held {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.bytes
             .lock()
-            .map_err(|_| io::Error::other("the recording is poisoned"))?
+            .ok()
+            .ok_or_else(|| io::Error::other("the recording is poisoned"))?
             .extend_from_slice(bytes);
         Ok(bytes.len())
     }

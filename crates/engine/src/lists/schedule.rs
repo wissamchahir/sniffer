@@ -27,6 +27,7 @@ use crate::special::Registry;
 
 const CHECK_EVERY: Duration = Duration::from_hours(1);
 
+#[derive(Debug)]
 pub enum Command {
     Try {
         key: String,
@@ -48,8 +49,10 @@ pub enum TrialAnswer {
     Stopped,
 }
 
+#[derive(Debug)]
 pub struct Event(pub(super) Happening);
 
+#[derive(Debug)]
 pub(super) enum Happening {
     Finished {
         key: StaticText<'static>,
@@ -67,6 +70,13 @@ pub(super) enum Watching {
     Unwatched,
 }
 
+impl std::fmt::Debug for Watching {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Watching").finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug)]
 pub struct ListsService {
     pub(super) lists: Publisher<Lists>,
     pub(super) system: Arc<dyn Hasher>,
@@ -87,6 +97,7 @@ pub struct ListsService {
     pub(super) next_trial: u64,
 }
 
+#[derive(Debug)]
 pub struct Sources {
     pub system: Arc<dyn Hasher>,
     pub network: Arc<dyn Network>,
@@ -594,9 +605,7 @@ impl Service for ListsService {
     }
 
     fn end(&mut self, _now: Moment) {
-        for trial in self.trials.values() {
-            trial.stop();
-        }
+        self.trials.values().for_each(Worker::stop);
         if let Some(running) = &self.running {
             running.worker.stop();
         }

@@ -39,7 +39,7 @@ pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 #[cfg(windows)]
 pub use windows::WindowsSystem;
 
-pub trait LookupSystem: Send + 'static {
+pub trait LookupSystem: std::fmt::Debug + Send + 'static {
     fn resolve(&self, question: &Question, reply: Sink<DnsReply>);
 }
 

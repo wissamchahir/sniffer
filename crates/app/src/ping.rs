@@ -28,7 +28,8 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
 pub(crate) fn echo_address(given: &str) -> Result<IpAddr, CommandFailure> {
     given
         .parse()
-        .map_err(|_| CommandFailure::Usage(wording::not_an_echo_address(given)))
+        .ok()
+        .ok_or_else(|| CommandFailure::Usage(wording::not_an_echo_address(given)))
 }
 
 fn count(options: &Options<'_>) -> Result<u32, CommandFailure> {

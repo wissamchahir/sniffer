@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn reads_a_record_chain_windows_builds() {
-        let wide_name: Vec<u16> = "bücher.example".encode_utf16().chain([0]).collect();
+        let wide_name: Vec<u16> = "b\u{fc}cher.example".encode_utf16().chain([0]).collect();
         let narrow_name = CString::new("ansi.example").expect("a name");
         let mut chain = [
             pointer(
@@ -270,7 +270,7 @@ mod tests {
             [
                 DnsRecord::new(
                     Section::Answer,
-                    Data::Name("bücher.example".to_owned()),
+                    Data::Name("b\u{fc}cher.example".to_owned()),
                     seconds(60)
                 ),
                 DnsRecord::new(

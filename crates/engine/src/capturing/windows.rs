@@ -11,7 +11,7 @@ use crate::processes::{self, Reading};
 use crate::service::{Cause, Sink};
 use crate::special::Registry;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct WindowsCapture {
     loaded: OnceLock<NpcapLibrary>,
 }

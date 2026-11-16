@@ -486,7 +486,8 @@ impl<'given> Options<'given> {
             .map(|given| {
                 given
                     .parse()
-                    .map_err(|_| CommandFailure::Usage(refused(given)))
+                    .ok()
+                    .ok_or_else(|| CommandFailure::Usage(refused(given)))
             })
             .transpose()
     }
@@ -578,7 +579,8 @@ pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, Command
             let duration = seconds
                 .parse()
                 .map(Duration::from_secs)
-                .map_err(|_| CommandFailure::Usage(wording::not_whole_seconds(seconds)))?;
+                .ok()
+                .ok_or_else(|| CommandFailure::Usage(wording::not_whole_seconds(seconds)))?;
             if Instant::now().checked_add(duration).is_none() {
                 return Err(CommandFailure::Usage(wording::not_waitable_seconds(
                     seconds,

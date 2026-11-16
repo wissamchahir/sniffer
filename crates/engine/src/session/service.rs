@@ -16,6 +16,7 @@ impl Owners for EveryAddressUnlisted {
     }
 }
 
+#[derive(Debug)]
 pub struct SessionService {
     session: Publisher<Session>,
     owners: Arc<dyn Owners>,

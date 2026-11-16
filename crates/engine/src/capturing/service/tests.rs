@@ -1091,3 +1091,24 @@ fn a_dead_feed_sink_stops_hearing_the_feed() {
 
 #[cfg(windows)]
 mod snapshot_benchmark;
+
+#[test]
+fn prints_the_service_and_its_system_without_what_they_hold() {
+    let changes = Changes::default();
+    let capture = TestCapture::opened();
+    assert!(format!("{capture:?}").contains("Shared { .. }"));
+    let mut printed = String::new();
+    let handle = start(Capturing::default(), &changes, |publisher, mailbox| {
+        let service = CaptureService::new(
+            publisher,
+            Box::new(capture),
+            mailbox,
+            Arc::new(Registry::built_in()),
+        );
+        printed = format!("{service:?}");
+        service
+    })
+    .expect("the capture service starts");
+    assert_eq!(printed, "CaptureService { .. }");
+    assert_eq!(handle.stop(), Ok(()));
+}

@@ -633,7 +633,7 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
         },
         Edit::Label {
             peer: IpAddr::V6(FRIEND6),
-            text: NonEmptyText::parse("Café six"),
+            text: NonEmptyText::parse("Caf\u{e9} six"),
         },
         Edit::AddToList {
             list: "Friends".to_owned(),

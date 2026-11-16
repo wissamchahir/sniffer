@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
+#[derive(Debug)]
 pub struct Stop(Arc<AtomicBool>);
 
 impl Stop {
@@ -11,6 +12,7 @@ impl Stop {
     }
 }
 
+#[derive(Debug)]
 pub struct Worker {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,

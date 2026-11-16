@@ -5,6 +5,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::source::{Provider, Source};
 use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 
+#[expect(
+    clippy::large_include_file,
+    reason = "the city list is shipped inside the .exe so time zone lookups need no download"
+)]
 const BUILT_IN: &str = include_str!("geonames-cities5000.tsv");
 const MAXIMUM_LATITUDE: f64 = 90.0;
 const MAXIMUM_LONGITUDE: f64 = 180.0;

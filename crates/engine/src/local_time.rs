@@ -39,7 +39,7 @@ pub struct LocalTime {
     pub utc_offset_minutes: i32,
 }
 
-pub trait ZoneClock: Send + Sync + 'static {
+pub trait ZoneClock: std::fmt::Debug + Send + Sync + 'static {
     fn read(&self, zone: Zone, at: SystemTime) -> Option<LocalTime>;
 }
 

@@ -13,12 +13,13 @@ use crate::service::Sink;
 const NAME_LIFETIME: Duration = Duration::from_secs(72_883);
 const ADDRESS_LIFETIME: Duration = Duration::from_secs(59);
 
+#[derive(Debug)]
 enum Pointer {
     Names(Vec<String>),
     Nowhere(Duration),
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Script {
     pointers: HashMap<IpAddr, Pointer>,
     addresses: HashMap<String, Vec<IpAddr>>,
@@ -27,7 +28,7 @@ struct Script {
     asked: Vec<String>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScriptedSystem {
     script: Arc<Mutex<Script>>,
 }

@@ -316,7 +316,7 @@ mod tests {
             characters in prop::collection::vec(
                 prop_oneof![
                     12 => Just('a'),
-                    2 => Just('é'),
+                    2 => Just('\u{e9}'),
                     2 => Just('"'),
                     2 => Just(','),
                     2 => Just('\r'),

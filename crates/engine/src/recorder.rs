@@ -76,6 +76,7 @@ pub enum Event {
     Syn(Syn),
 }
 
+#[derive(Debug)]
 struct Output {
     path: PathBuf,
     is_kept: bool,
@@ -85,6 +86,14 @@ struct Output {
 enum OutputState {
     Writing(BufWriter<Box<dyn Write + Send>>),
     Failed(RecordingFailure),
+}
+
+impl fmt::Debug for OutputState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OutputState")
+            .finish_non_exhaustive()
+    }
 }
 
 impl Output {
@@ -146,6 +155,7 @@ impl Drop for Output {
     }
 }
 
+#[derive(Debug)]
 struct OpenRun {
     number: RunNumber,
     statistics: Option<Statistics>,
@@ -160,6 +170,7 @@ impl OpenRun {
     }
 }
 
+#[derive(Debug)]
 pub struct Recorder {
     progress: Publisher<Progress>,
     written: Written,
@@ -170,6 +181,7 @@ pub struct Recorder {
     has_joined: bool,
 }
 
+#[derive(Debug)]
 pub struct Recording {
     recorder: Handle<Recorder>,
     capture: Commands<CaptureService>,

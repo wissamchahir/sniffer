@@ -84,6 +84,7 @@ impl KeptAnswer {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct Kept {
     shelf: Shelf,
     problem: Option<LookupProblem>,

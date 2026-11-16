@@ -64,7 +64,7 @@ impl Recording {
 
     pub(super) fn of(frames: &[(u32, u32, Vec<u8>)], cut_bytes: usize) -> Self {
         let mut file = Vec::new();
-        for number in [0xa1b2_c3d4_u32, 0x0004_0002, 0, 0, 65_535, 1] {
+        for number in [0xa1b2_c3d4_u32, 0x0004_0002, 0, 0, 0xFFFF, 1] {
             file.extend_from_slice(&number.to_le_bytes());
         }
         for (seconds, microseconds, bytes) in frames {
@@ -460,7 +460,7 @@ proptest::proptest! {
     #[test]
     fn the_kernel_filter_keeps_every_frame_the_reader_keeps(
         datagram_specifications in collection::vec(datagram_specification(Ipv4Addr::new(192, 168, 1, 17)), 1..24),
-        seconds in 0_u32..=2_147_483_647,
+        seconds in 0_u32..=0x7FFF_FFFF,
         microseconds in 0_u32..1_000_000,
     ) {
         let frames: Vec<(u32, u32, Vec<u8>)> = datagram_specifications

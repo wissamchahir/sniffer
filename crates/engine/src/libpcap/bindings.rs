@@ -325,7 +325,9 @@ impl<T: State> Drop for Capture<T> {
 #[cfg(windows)]
 impl Capture<Active> {
     pub(crate) fn from_device(library: &NpcapLibrary, adapter: &str) -> Result<Settings, Error> {
-        let name = CString::new(adapter).map_err(|_| Error::InvalidInputString)?;
+        let name = CString::new(adapter)
+            .ok()
+            .ok_or(Error::InvalidInputString)?;
         let functions = functions(library)?;
         let mut error = [0; ERROR_BUFFER_BYTES];
         let handle = unsafe { (functions.create)(name.as_ptr(), error.as_mut_ptr()) };
@@ -357,7 +359,9 @@ fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline
     let file = File::open(path).map_err(|error| Error::PcapError(error.to_string()))?;
     let handle = file.into_raw_handle();
     let mut error = [0; ERROR_BUFFER_BYTES];
-    let capture = unsafe { (functions.open_handle)(handle as isize, error.as_mut_ptr()) };
+    let capture = unsafe {
+        (functions.open_handle)(handle.expose_provenance().cast_signed(), error.as_mut_ptr())
+    };
     if capture.is_null() {
         return Err(Error::PcapError(text(error.as_mut_ptr())));
     }
@@ -370,8 +374,9 @@ fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline
 
 #[cfg(all(not(windows), test))]
 fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
-    let path =
-        CString::new(path.to_string_lossy().as_bytes()).map_err(|_| Error::InvalidInputString)?;
+    let path = CString::new(path.to_string_lossy().as_bytes())
+        .ok()
+        .ok_or(Error::InvalidInputString)?;
     let mut error = [0; ERROR_BUFFER_BYTES];
     let handle = unsafe { (functions.open_offline)(path.as_ptr(), error.as_mut_ptr()) };
     if handle.is_null() {
@@ -386,7 +391,9 @@ fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline
 
 impl<T: Activated> Capture<T> {
     pub(crate) fn filter(&mut self, expression: &str) -> Result<(), Error> {
-        let expression = CString::new(expression).map_err(|_| Error::InvalidInputString)?;
+        let expression = CString::new(expression)
+            .ok()
+            .ok_or(Error::InvalidInputString)?;
         let mut program = BpfProgram {
             length: 0,
             instructions: ptr::null_mut(),
@@ -449,9 +456,10 @@ unsafe fn packet_from<'frame>(
         return Ok(Packet { header, data: &[] });
     }
     let data = NonNull::new(data.cast_mut()).ok_or(Error::NoData)?;
+    let length = usize::try_from(header.caplen).ok().ok_or(Error::NoData)?;
     Ok(Packet {
         header,
-        data: unsafe { slice::from_raw_parts(data.as_ptr(), header.caplen as usize) },
+        data: unsafe { slice::from_raw_parts(data.as_ptr(), length) },
     })
 }
 

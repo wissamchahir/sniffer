@@ -14,14 +14,15 @@ use crate::service::{Changes, Clock, Doorbell};
 use crate::text::rfc3339;
 
 pub const LOG_FILE: &str = "Sniffer.log";
-pub const LOG_CEILING: u64 = 1_048_576;
+pub const LOG_CEILING: u64 = 0x0010_0000;
 pub const FOLLOW_INTERVAL: Duration = Duration::from_secs(1);
 
 const PARTIAL: &str = "Sniffer.log.partial";
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Log(Option<Arc<Mutex<Written>>>);
 
+#[derive(Debug)]
 struct Written {
     path: PathBuf,
     clock: Clock,
@@ -133,6 +134,7 @@ fn unseen<'held>(held: &'held [u8], last: &[u8]) -> &'held [u8] {
     complete
 }
 
+#[derive(Debug)]
 pub struct Reader {
     changes: Changes,
     path: Result<PathBuf, FolderError>,

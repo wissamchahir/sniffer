@@ -136,16 +136,20 @@ fn reads_every_kind_of_scalar_around_white_space() {
 #[test]
 fn decodes_escapes_in_keys_and_text() {
     assert_eq!(
-        scalars(r#"{"tz":"America\/Chicago","\u00e9":"\"\\\b\f\n\r\t\ud83d\ude00é"}"#)
-            .expect("the sample is JSON"),
+        scalars(concat!(
+            r#"{"tz":"America\/Chicago","\u00e9":"\"\\\b\f\n\r\t\ud83d\ude00"#,
+            "\u{e9}",
+            r#""}"#
+        ))
+        .expect("the sample is JSON"),
         vec![
             (
                 "tz".to_owned(),
                 Scalar::Text(Cow::Owned("America/Chicago".to_owned()))
             ),
             (
-                "é".to_owned(),
-                Scalar::Text(Cow::Owned("\"\\\u{8}\u{c}\n\r\t😀é".to_owned()))
+                "\u{e9}".to_owned(),
+                Scalar::Text(Cow::Owned("\"\\\u{8}\u{c}\n\r\t\u{1f600}\u{e9}".to_owned()))
             ),
         ]
     );
@@ -161,8 +165,11 @@ fn visits_nothing_inside_empty_containers() {
 
 #[test]
 fn refuses_every_cut_of_a_document() {
-    let document =
-        r#"{"data":[{"ip":"198.44.138.19","weight":1.5e2,"on":true,"x":null}],"e":"\u00e9 é"}"#;
+    let document = concat!(
+        r#"{"data":[{"ip":"198.44.138.19","weight":1.5e2,"on":true,"x":null}],"e":"\u00e9 "#,
+        "\u{e9}",
+        r#""}"#
+    );
     for (end, _) in document.char_indices() {
         let cut = document.get(..end).expect("a character boundary");
         assert!(
@@ -324,7 +331,11 @@ fn visits_only_the_scalars_its_patterns_lead_to() {
 
 #[test]
 fn refuses_a_value_it_passes_over_as_it_refuses_one_it_visits() {
-    let document = r#"{"data":[{"ip":"198.44.138.19","weight":1.5e2,"on":true,"off":false,"x":null,"e":{},"l":[]}],"e":"\u00e9 \ud83d\ude00 é"}"#;
+    let document = concat!(
+        r#"{"data":[{"ip":"198.44.138.19","weight":1.5e2,"on":true,"off":false,"x":null,"e":{},"l":[]}],"e":"\u00e9 \ud83d\ude00 "#,
+        "\u{e9}",
+        r#""}"#
+    );
     let mut texts: Vec<String> = document
         .char_indices()
         .map(|(end, _)| {

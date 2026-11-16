@@ -107,7 +107,7 @@ mod tests {
     fn each_shared_number_is_written_once() {
         let shared: [(&[&str], &str); 4] = [
             (&["peers.rs", "storage/notebook_file.rs"], "20_000"),
-            (&["recording.rs", "storage/notebook.rs"], "16_384"),
+            (&["recording.rs", "storage/notebook.rs"], "0x4000"),
             (&["capture.rs", "line.rs"], "from_secs(1)"),
             (
                 &["http/client.rs", "http/windows.rs", "lookups/registry.rs"],

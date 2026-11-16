@@ -463,3 +463,24 @@ fn joins_its_fetch_thread_before_it_finishes() {
     assert!(started.elapsed() < FINISH_PATIENCE);
     assert!(!fake.network.pages().is_held_elsewhere());
 }
+
+#[test]
+fn prints_the_service_without_what_it_holds() {
+    let changes = Changes::default();
+    let mut printed = String::new();
+    let handle = start(Lookups::default(), &changes, |publisher, mailbox| {
+        let service = LookupService::new(
+            publisher,
+            Box::new(ScriptedSystem::default()),
+            Arc::new(Unplugged),
+            Err(FolderError::Windows(Message::new("no folders"))),
+            mailbox,
+            Arc::new(Registry::built_in()),
+        );
+        printed = format!("{service:?}");
+        service
+    })
+    .expect("the lookups service starts");
+    assert_eq!(printed, "LookupService { .. }");
+    assert_eq!(handle.stop(), Ok(()));
+}

@@ -396,7 +396,7 @@ fn words_why_a_list_is_not_the_list() {
                 starts: "a".to_owned(),
                 ends: ".zip".to_owned(),
             },
-            "the page names no a….zip file",
+            "the page names no a\u{2026}.zip file",
         ),
         (
             ParseError::TwoPageFiles {

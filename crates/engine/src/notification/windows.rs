@@ -94,6 +94,14 @@ pub(crate) struct AddressChanges {
     _registration: CallbackRegistration<AddressCallback>,
 }
 
+impl std::fmt::Debug for AddressChanges {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AddressChanges")
+            .finish_non_exhaustive()
+    }
+}
+
 impl AddressChanges {
     pub(crate) fn start(
         on_change: impl Fn() + Send + Sync + 'static,
@@ -131,6 +139,14 @@ type ConnectivityCallback = Box<dyn Fn(NL_NETWORK_CONNECTIVITY_HINT) + Send + Sy
 
 pub(crate) struct ConnectivityChanges {
     _registration: CallbackRegistration<ConnectivityCallback>,
+}
+
+impl std::fmt::Debug for ConnectivityChanges {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ConnectivityChanges")
+            .finish_non_exhaustive()
+    }
 }
 
 impl ConnectivityChanges {
@@ -367,8 +383,8 @@ mod tests {
     use crate::test_support::PATIENCE;
 
     use super::{
-        AddressCallback, AddressChanges, CallbackRegistration, Deadlines, DnsOutcome, DnsQuery,
-        address_changed, answered, query,
+        AddressCallback, AddressChanges, CallbackRegistration, ConnectivityChanges, Deadlines,
+        DnsOutcome, DnsQuery, address_changed, answered, query,
     };
 
     fn description_of(thread_id: u32) -> Option<String> {
@@ -585,5 +601,15 @@ mod tests {
         deadlines.forget(&answered);
         assert!(has_ended(deadlines), "the timer thread ends");
         assert_eq!(answered_receiver.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn prints_each_registration_without_what_it_holds() {
+        let addresses =
+            AddressChanges::start(|| {}, |_| {}).expect("Windows accepts the address watch");
+        assert_eq!(format!("{addresses:?}"), "AddressChanges { .. }");
+        let connectivity =
+            ConnectivityChanges::start(|_| {}).expect("Windows accepts the connectivity watch");
+        assert_eq!(format!("{connectivity:?}"), "ConnectivityChanges { .. }");
     }
 }

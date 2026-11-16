@@ -187,7 +187,7 @@ impl TryFrom<&str> for Subnet {
             Some((address, prefix_length)) => (address, Some(prefix_length)),
             None => (text, None),
         };
-        let address = address.parse::<IpAddr>().map_err(|_| NotASubnet)?;
+        let address = address.parse::<IpAddr>().ok().ok_or(NotASubnet)?;
         let prefix_length = match prefix_length {
             Some(prefix_length) => {
                 if prefix_length.is_empty()
@@ -195,7 +195,7 @@ impl TryFrom<&str> for Subnet {
                 {
                     return Err(NotASubnet);
                 }
-                prefix_length.parse::<u8>().map_err(|_| NotASubnet)?
+                prefix_length.parse::<u8>().ok().ok_or(NotASubnet)?
             }
             None => width(address),
         };

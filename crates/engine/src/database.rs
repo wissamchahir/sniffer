@@ -179,13 +179,14 @@ pub(crate) enum Value<'text> {
     Text(&'text str),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TransactionState {
     Idle,
     InTransaction,
     Broken,
 }
 
+#[derive(Debug)]
 pub(crate) struct Database {
     connection: NonNull<Connection>,
     state: Cell<TransactionState>,
@@ -224,8 +225,9 @@ impl Database {
     }
 
     pub(crate) fn execute(&self, sql: &str) -> Result<(), DatabaseError> {
-        let text =
-            CString::new(sql).map_err(|_| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
+        let text = CString::new(sql)
+            .ok()
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
         let mut rest = text.as_ptr();
         while let Some(mut statement) = self.compile(&mut rest)? {
             statement.run(&[])?;
@@ -234,8 +236,9 @@ impl Database {
     }
 
     pub(crate) fn prepare(&self, sql: &str) -> Result<Statement<'_>, DatabaseError> {
-        let text =
-            CString::new(sql).map_err(|_| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
+        let text = CString::new(sql)
+            .ok()
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
         let mut rest = text.as_ptr();
         let statement = self
             .compile(&mut rest)?
@@ -391,7 +394,7 @@ impl Statement<'_> {
         outcome
     }
 
-    fn bind(&mut self, values: &[Value<'_>]) -> Result<(), DatabaseError> {
+    fn bind(&self, values: &[Value<'_>]) -> Result<(), DatabaseError> {
         let prepared = self.prepared.as_ptr();
         let count = unsafe { sqlite3_bind_parameter_count(prepared) };
         if c_int::try_from(values.len()).ok() != Some(count) {
@@ -405,7 +408,7 @@ impl Statement<'_> {
         Ok(())
     }
 
-    fn bind_named(&mut self, values: &[(&str, Value<'_>)]) -> Result<(), DatabaseError> {
+    fn bind_named(&self, values: &[(&str, Value<'_>)]) -> Result<(), DatabaseError> {
         let prepared = self.prepared.as_ptr();
         let count = unsafe { sqlite3_bind_parameter_count(prepared) };
         if c_int::try_from(values.len()).ok() != Some(count) {
@@ -414,7 +417,8 @@ impl Statement<'_> {
         let mut positions = Vec::with_capacity(values.len());
         for (name, bound) in values {
             let name = CString::new(format!(":{name}"))
-                .map_err(|_| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
+                .ok()
+                .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
             let position = unsafe { sqlite3_bind_parameter_index(prepared, name.as_ptr()) };
             if position == 0_i32 {
                 return Err(DatabaseError::refused(DatabaseRefusal::UnknownValueName));
@@ -440,7 +444,7 @@ fn bind_value(prepared: *mut Prepared, position: c_int, bound: Value<'_>) -> c_i
                 prepared,
                 position,
                 text.as_ptr().cast(),
-                text.len() as u64,
+                u64::try_from(text.len()).unwrap_or(u64::MAX),
                 TRANSIENT,
                 UTF8,
             )
@@ -510,7 +514,9 @@ impl Row<'_> {
 
 fn text_from(text: Option<&[u8]>) -> Result<String, DatabaseError> {
     let text = text.ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoText))?;
-    String::from_utf8(text.to_vec()).map_err(|_| DatabaseError::refused(DatabaseRefusal::NotUtf8))
+    String::from_utf8(text.to_vec())
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NotUtf8))
 }
 
 #[cfg(test)]

@@ -138,7 +138,9 @@ fn parse_and_table(recording: &str, began: Instant) -> Result<(u64, Duration), B
 
 fn whole_engine(recording: &str, began: Instant) -> Result<(u64, Duration), BenchmarkFailure> {
     let datagrams = datagrams(recording)?;
-    let total = u64::try_from(datagrams.len()).map_err(|_| BenchmarkFailure::TooManyDatagrams)?;
+    let total = u64::try_from(datagrams.len())
+        .ok()
+        .ok_or(BenchmarkFailure::TooManyDatagrams)?;
     let replay = Replay::new(datagrams);
     let stopping = replay.stopping();
     let sniffer = Sniffer::assemble(Parts::offline(Box::new(replay)), None)

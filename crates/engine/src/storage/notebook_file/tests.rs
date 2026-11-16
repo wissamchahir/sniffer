@@ -31,7 +31,7 @@ fn file() -> NotebookFile {
             ),
             (
                 IpAddr::from(FRIEND6),
-                "Tab\tNewline\nReturn\rCafé".to_owned(),
+                "Tab\tNewline\nReturn\rCaf\u{e9}".to_owned(),
             ),
         ]),
         notes: BTreeMap::from([(IpAddr::from(FRIEND), "Met in a heist, at 03:00.".to_owned())]),
@@ -92,7 +92,7 @@ fn reads_back_a_file_with_ipv4_ipv6_and_text_that_needs_escaping() {
     let original = file();
     let text = original.write();
     assert!(text.starts_with(
-            r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"Friend \"from\" GTA\\heist","2001:4860:4860::8888":"Tab\u0009Newline\u000aReturn\u000dCafé"},"notes":{"203.0.113.7":"Met in a heist, at 03:00."},"lists":{"203.0.113.7":["Friends","Watch"]}}"#
+            concat!(r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"Friend \"from\" GTA\\heist","2001:4860:4860::8888":"Tab\u0009Newline\u000aReturn\u000dCaf"#, "\u{e9}", r#""},"notes":{"203.0.113.7":"Met in a heist, at 03:00."},"lists":{"203.0.113.7":["Friends","Watch"]}}"#)
         ));
     assert!(text.ends_with('\n'));
     assert_eq!(read(&text), Ok(original));

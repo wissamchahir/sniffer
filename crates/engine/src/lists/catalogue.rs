@@ -19,6 +19,7 @@ const GLUETUN_SERVERS: AddressFormat = AddressFormat::Json {
     after: After::Nothing,
 };
 
+#[derive(Debug)]
 pub(crate) struct CatalogueEntry {
     pub(crate) key: &'static str,
     pub(crate) owner: &'static str,
@@ -35,6 +36,7 @@ pub(crate) struct Credit {
     pub(crate) text: &'static str,
 }
 
+#[derive(Debug)]
 pub(crate) enum ListKind {
     Addresses { role: Role, format: AddressFormat },
     Categories,
@@ -88,6 +90,7 @@ pub(crate) enum Freshness {
     IfChanged,
 }
 
+#[derive(Debug)]
 pub(crate) enum Provider {
     Feed(Remote),
     Page {

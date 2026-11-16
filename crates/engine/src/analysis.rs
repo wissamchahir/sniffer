@@ -190,10 +190,13 @@ impl Series {
     fn is_player(&self, least_each_way: u64) -> bool {
         self.owner == Owner::Unlisted
             && Direction::VARIANTS.iter().all(|direction| {
-                self.packets
-                    .iter()
-                    .filter(|packet| packet.direction == *direction)
-                    .count() as u64
+                u64::try_from(
+                    self.packets
+                        .iter()
+                        .filter(|packet| packet.direction == *direction)
+                        .count(),
+                )
+                .unwrap_or(u64::MAX)
                     >= least_each_way
             })
     }

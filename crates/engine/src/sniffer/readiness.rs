@@ -207,6 +207,7 @@ mod tests {
             .expect("the services start")
     }
 
+    #[derive(Debug)]
     struct HeldPinger(Mutex<Receiver<()>>);
 
     impl Pinger for HeldPinger {

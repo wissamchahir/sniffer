@@ -10,6 +10,7 @@ pub const INTERVAL: Duration = ECHO_INTERVAL;
 pub const DEFAULT_MAXIMUM_HOPS: u8 = 30;
 pub const PROBES_PER_HOP: usize = 3;
 
+#[derive(Debug)]
 pub struct Prober {
     changes: Changes,
     pinger: Box<dyn Pinger>,
@@ -77,7 +78,7 @@ enum Wait {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotOneHost(pub IpAddr);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct OneHost(IpAddr);
 
 impl OneHost {
@@ -131,6 +132,7 @@ impl Tally {
     }
 }
 
+#[derive(Debug)]
 pub struct Ping<'engine> {
     engine: &'engine Prober,
     request: Request,
@@ -192,6 +194,7 @@ pub enum Step {
     Ended(Ending),
 }
 
+#[derive(Debug)]
 pub struct Trace<'engine> {
     engine: &'engine Prober,
     request: TraceRequest,

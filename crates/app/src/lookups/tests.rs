@@ -77,12 +77,12 @@ fn shows_every_detail_of_a_peer_once_both_lookups_answer() {
         hostname: Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
     };
     let place = Place {
-        region: Some("Île-de-France".to_owned()),
+        region: Some("\u{ce}le-de-France".to_owned()),
         city: Some("Paris".to_owned()),
     };
     assert_eq!(
         render(GOOGLE, &answers, Some(&place), None, Owner::Unlisted),
-        "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Time zone           Unknown\n  Local time          Unknown\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n  Owner               Unlisted\n"
+        "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, \u{ce}le-de-France\n  Time zone           Unknown\n  Local time          Unknown\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n  Owner               Unlisted\n"
     );
 }
 

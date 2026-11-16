@@ -80,7 +80,7 @@ impl Reply {
     }
 }
 
-pub trait Pinger: Send + 'static {
+pub trait Pinger: std::fmt::Debug + Send + 'static {
     fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply;
 
     fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration> {
@@ -194,11 +194,13 @@ impl Quality {
     }
 }
 
+#[derive(Debug)]
 enum Pinging {
     Stopped,
     Due(Instant),
 }
 
+#[derive(Debug)]
 pub struct Monitor {
     state: Publisher<Quality>,
     pinger: Box<dyn Pinger>,

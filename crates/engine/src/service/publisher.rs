@@ -9,6 +9,7 @@ use crate::folders::{FolderError, Folders};
 use crate::lock::Recovered as _;
 use crate::log::Log;
 
+#[derive(Debug)]
 pub struct Changes {
     wakes: Receiver<()>,
     doorbell: SyncSender<()>,
@@ -65,7 +66,7 @@ impl Changes {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Doorbell {
     rings: SyncSender<()>,
     deaths: Arc<AtomicU64>,
@@ -81,6 +82,7 @@ impl Doorbell {
     }
 }
 
+#[derive(Debug)]
 pub struct Publisher<T> {
     view: View<T>,
     doorbell: Doorbell,
@@ -126,6 +128,7 @@ impl<T: Clone> Publisher<T> {
     }
 }
 
+#[derive(Debug)]
 pub struct View<T> {
     shared: Arc<RwLock<Arc<T>>>,
     lifecycle: Arc<Lifecycle>,

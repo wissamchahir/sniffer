@@ -34,7 +34,7 @@ pub(super) fn watch(
             duration,
             output,
             host,
-            Frames {
+            &Frames {
                 format,
                 save: save.as_mut(),
             },

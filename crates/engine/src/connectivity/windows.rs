@@ -1,6 +1,7 @@
 use super::Reach;
 use crate::notification::ConnectivityChanges;
 
+#[derive(Debug)]
 pub(crate) struct ConnectivityWatch {
     _changes: ConnectivityChanges,
 }

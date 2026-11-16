@@ -29,7 +29,7 @@ pub(crate) fn resolve(options: &Options<'_>, host: &Host<'_>) -> Result<IpAddr, 
             }
         }
         let not_a_peer = || CommandFailure::Usage(wording::not_a_peer(given));
-        let row = given.parse::<NonZeroUsize>().map_err(|_| not_a_peer())?;
+        let row = given.parse::<NonZeroUsize>().ok().ok_or_else(not_a_peer)?;
         storage
             .everyone()?
             .get(row.get().saturating_sub(1))

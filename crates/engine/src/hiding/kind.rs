@@ -218,7 +218,7 @@ mod tests {
                 code: "FI".to_owned()
             }))
         );
-        for refused in ["", "F", "FIN", "F1", "Finland", "é1"] {
+        for refused in ["", "F", "FIN", "F1", "Finland", "\u{e9}1"] {
             assert_eq!(Target::parse(RuleKind::Country, refused), None, "{refused}");
         }
         assert_eq!(
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!(
             Target::parse(RuleKind::Port, "65535"),
             Some(Target::Port {
-                port: 65_535,
+                port: 0xFFFF,
                 protocol: None
             })
         );

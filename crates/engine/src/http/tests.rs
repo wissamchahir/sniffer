@@ -15,8 +15,8 @@ use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 use super::client::{Saving, wait_asked_for};
 use super::{
     Accept, AddressError, Ceiling, Conditional, EntityTag, FetchError, Fetched, Header, Headers,
-    HostName, Http, HttpsAddress, LastModified, Outgoing, Request, RetryAfter, Validators,
-    date::http_date,
+    HostName, Http, HttpsAddress, Incoming, LastModified, Outgoing, Request, RetryAfter,
+    Validators, date::http_date,
 };
 
 const LIST: &str = "https://data.iana.org/rdap/ipv4.json";
@@ -1096,7 +1096,11 @@ fn written_date(date: Date, clock: i64) -> String {
     const WEEK: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
     let days = days_of_date(date);
     let weekday = usize::try_from(days.rem_euclid(7)).expect("a weekday");
-    let (hour, minute, second) = (clock / 3600, clock % 3600 / 60, clock % 60);
+    let (hour, minute, second) = (
+        clock / 3600,
+        clock.rem_euclid(3600) / 60,
+        clock.rem_euclid(60),
+    );
     format!(
         "{}, {:02} {} {:04} {hour:02}:{minute:02}:{second:02} GMT",
         WEEK[weekday],
@@ -1128,4 +1132,20 @@ proptest! {
         let _date = http_date(&text, time(0));
         let _wait = wait_asked_for(&text, time(0));
     }
+}
+
+#[test]
+fn prints_a_response_and_the_served_pages_without_what_they_hold() {
+    let incoming = Incoming::new(
+        200,
+        LIST.to_owned(),
+        UNIX_EPOCH,
+        Headers::default(),
+        Box::new(io::empty()),
+    );
+    assert_eq!(format!("{incoming:?}"), "Incoming { .. }");
+    assert_eq!(
+        format!("{:?}", ServedPages::default()),
+        "ServedPages { .. }"
+    );
 }

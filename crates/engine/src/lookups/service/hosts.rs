@@ -7,7 +7,7 @@ use crate::lookups::registry::pause_after_refusal;
 use crate::retry;
 use crate::service::Moment;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct Hosts {
     states: HashMap<HostName, Host>,
 }

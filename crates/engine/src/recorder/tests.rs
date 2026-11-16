@@ -769,8 +769,7 @@ fn examines_a_recording_that_cannot_start_without_leaving_its_file() {
         &changes,
         output,
     )
-    .err()
-    .expect("the thread cannot start");
+    .expect_err("the thread cannot start");
     assert_eq!(refused.thread, "recorder");
     assert!(!path.exists());
 }
@@ -785,9 +784,8 @@ fn refuses_a_recording_when_the_capture_feed_is_gone() {
     let path = scratch.path().join("recording");
     let output =
         Output::create(path.to_str().expect("a path"), create).expect("the file is created");
-    let refused = attach(capture, &Changes::default(), output)
-        .err()
-        .expect("the capture feed is gone");
+    let refused =
+        attach(capture, &Changes::default(), output).expect_err("the capture feed is gone");
     assert_eq!(refused.thread, "recorder");
     assert_eq!(refused.failure, StartFailure::FeedRefused);
     assert!(!path.exists());
@@ -921,4 +919,13 @@ fn saves_a_note_queued_just_before_it_finishes() {
     assert!(saved.iter().any(
         |entry| matches!(entry, Entry::Note { note, .. } if note.to_string() == "friend left")
     ));
+}
+
+#[test]
+fn prints_an_output_without_what_it_writes() {
+    let output = Output::new("recording", Vec::new());
+    assert_eq!(
+        format!("{output:?}"),
+        "Output { path: \"recording\", is_kept: false, state: OutputState { .. } }"
+    );
 }

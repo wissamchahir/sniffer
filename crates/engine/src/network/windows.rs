@@ -6,12 +6,13 @@ use crate::http::{Exchange, WindowsExchange};
 use crate::lock::Recovered as _;
 use crate::service::Sink;
 
+#[derive(Debug)]
 pub struct WindowsConnection {
     reach: Arc<Mutex<Heard>>,
     watch: Mutex<Option<ConnectivityWatch>>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Heard {
     reach: Option<Reach>,
     sinks: Vec<Sink<Reach>>,

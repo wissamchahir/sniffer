@@ -13,7 +13,7 @@ use crate::connectivity::Reach;
 use crate::http::{Exchange, Incoming, Outgoing, Unreached};
 use crate::service::Sink;
 
-pub trait Network: Send + Sync + 'static {
+pub trait Network: std::fmt::Debug + Send + Sync + 'static {
     fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
 
     fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>>;

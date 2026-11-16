@@ -115,11 +115,11 @@ pub struct Reading {
     pub own_hardware: Vec<[u8; 6]>,
 }
 
-pub trait Neighbours: Send + Sync + 'static {
+pub trait Neighbours: std::fmt::Debug + Send + Sync + 'static {
     fn read(&self, adapter: &CaptureAdapter) -> Reading;
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct NoNeighbours;
 
 impl Neighbours for NoNeighbours {

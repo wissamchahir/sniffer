@@ -54,6 +54,10 @@ impl AlertKind {
             .copied()
     }
 
+    #[expect(
+        clippy::as_conversions,
+        reason = "a const fn cannot call From, and a fieldless enum casts to its number only with as"
+    )]
     const fn bit(self) -> u8 {
         1 << self as u8
     }
@@ -120,7 +124,7 @@ impl Alert {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Tracker {
     peers: HashSet<IpAddr>,
     devices: Option<HashSet<[u8; 6]>>,

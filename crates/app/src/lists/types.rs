@@ -28,7 +28,8 @@ pub(super) fn classify(
         .map(|argument| {
             argument
                 .parse::<IpAddr>()
-                .map_err(|_| CommandFailure::Usage(wording::not_an_ip_address(argument)))
+                .ok()
+                .ok_or_else(|| CommandFailure::Usage(wording::not_an_ip_address(argument)))
         })
         .collect::<Result<Vec<_>, _>>()?;
     if addresses.is_empty() {

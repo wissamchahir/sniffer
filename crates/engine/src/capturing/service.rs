@@ -26,6 +26,7 @@ use super::state::{
 #[cfg(test)]
 use super::discovery::StartRefusal;
 
+#[derive(Debug)]
 pub enum Subscription {
     Feed(Sink<Feed>),
     Runs(Sink<Feed>),
@@ -34,6 +35,7 @@ pub enum Subscription {
     Syns(Sink<Syn>),
 }
 
+#[derive(Debug)]
 pub enum Command {
     Choose(Choice),
     ChooseDevice(DeviceChoice),
@@ -66,13 +68,14 @@ impl Command {
     }
 }
 
+#[derive(Debug)]
 pub enum Event {
     AddressesChanged,
     AddressWatchFailed(Cause),
     Captured { run: RunNumber, event: Observation },
 }
 
-pub trait CaptureSystem: Send + 'static {
+pub trait CaptureSystem: std::fmt::Debug + Send + 'static {
     fn detect_npcap(&self) -> Result<Npcap, Defect>;
 
     fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure>;
@@ -112,8 +115,17 @@ pub struct CaptureService {
     log: Log,
 }
 
+impl std::fmt::Debug for CaptureService {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CaptureService")
+            .finish_non_exhaustive()
+    }
+}
+
 pub(crate) const HISTORY_BATCH: usize = 64;
 
+#[derive(Debug)]
 struct OpenRun {
     number: RunNumber,
     _cancel: Cancel,

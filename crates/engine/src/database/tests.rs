@@ -45,7 +45,10 @@ fn keeps_numbers_text_and_nothing_across_a_reopen() {
         .prepare("INSERT INTO words(number, word) VALUES (?, ?)")
         .expect("an insert");
     assert_eq!(
-        insert.run(&[Value::Integer(-7), Value::Text("Grüße, 世界")]),
+        insert.run(&[
+            Value::Integer(-7),
+            Value::Text("Gr\u{fc}\u{df}e, \u{4e16}\u{754c}")
+        ]),
         Ok(1)
     );
     assert_eq!(insert.run(&[Value::Integer(i64::MAX), Value::Null]), Ok(1));
@@ -54,7 +57,10 @@ fn keeps_numbers_text_and_nothing_across_a_reopen() {
     let reopened = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
     assert_eq!(
         words(&reopened),
-        [(-7, Some("Grüße, 世界".to_owned())), (i64::MAX, None)]
+        [
+            (-7, Some("Gr\u{fc}\u{df}e, \u{4e16}\u{754c}".to_owned())),
+            (i64::MAX, None)
+        ]
     );
 }
 

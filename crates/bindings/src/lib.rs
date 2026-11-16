@@ -13,7 +13,8 @@
 )]
 #[expect(
     missing_copy_implementations,
-    reason = "the generated file declares unit structs for Windows runtime classes without Copy, and is never edited by hand"
+    missing_debug_implementations,
+    reason = "the generated file declares unit structs for Windows runtime classes without Copy, writes unions and vtables that cannot derive Debug, and is never edited by hand"
 )]
 #[rustfmt::skip]
 mod bindings;

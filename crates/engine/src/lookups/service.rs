@@ -45,6 +45,7 @@ pub enum LookUpAnswer {
     Refused(LookUpRefusal),
 }
 
+#[derive(Debug)]
 pub enum Command {
     LookUp(IpAddr, ServiceReply<LookUpAnswer>),
 }
@@ -57,6 +58,7 @@ impl Command {
     }
 }
 
+#[derive(Debug)]
 pub enum Event {
     Peer(IpAddr),
     Link(Link),
@@ -64,12 +66,13 @@ pub enum Event {
     Fetched(Fetch),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fetching {
     Idle,
     Sent { has_link_changed: bool },
 }
 
+#[derive(Debug)]
 enum Shelving {
     NotOpened,
     Kept(Kept),
@@ -93,6 +96,7 @@ impl Shelving {
     }
 }
 
+#[derive(Debug)]
 enum CourierState {
     NotStarted,
     Running(Courier),
@@ -135,6 +139,14 @@ pub struct LookupService {
     hosts: Hosts,
     shelving: Shelving,
     is_enabled: bool,
+}
+
+impl std::fmt::Debug for LookupService {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LookupService")
+            .finish_non_exhaustive()
+    }
 }
 
 impl LookupService {

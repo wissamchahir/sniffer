@@ -35,7 +35,7 @@ impl Revision {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct View {
     pub revision: Revision,
     pub now: SystemTime,
@@ -66,7 +66,7 @@ impl RecordingProgress {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Watcher {
     shown: Option<Shown>,
     told: HashSet<arp::Warning>,
@@ -140,7 +140,7 @@ impl Watcher {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Shown {
     watched: Option<Watched>,
     capture: ShownCapture,
@@ -149,20 +149,20 @@ struct Shown {
     alerts_told: u64,
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Watched {
     hardware: [u8; 6],
     maker: Option<String>,
     can_tell_devices_apart: bool,
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 enum ShownCapture {
     Checking(Option<Result<Npcap, Defect>>),
     Ready(Box<Snapshot>, Table),
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Table {
     line: Option<ShownLine>,
     devices: Vec<(IpAddr, Option<Sourced<String>>)>,
@@ -171,7 +171,7 @@ struct Table {
     problems: Vec<Problem>,
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 enum ShownLine {
     Unanswered {
         target: IpAddr,
@@ -186,7 +186,7 @@ enum ShownLine {
     },
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 enum Row {
     Listed(Box<Listed>),
     Hidden {
@@ -198,7 +198,7 @@ enum Row {
     },
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Listed {
     address: IpAddr,
     country: Option<Country>,
@@ -220,7 +220,7 @@ struct Listed {
     rate_factors: Option<Factors>,
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct ShownSession {
     kind: Kind,
     state: State,
@@ -228,7 +228,7 @@ struct ShownSession {
     stayed: Duration,
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct ShownRecording {
     datagrams: u64,
     notes: u64,

@@ -74,6 +74,7 @@ pub struct Answered {
     pub owner: Owner,
 }
 
+#[derive(Debug)]
 pub struct Sniffer {
     changes: Changes,
     capture: Handle<CaptureService>,
@@ -993,6 +994,7 @@ fn stop_error(
     }
 }
 
+#[derive(Debug)]
 pub struct StorageOnly {
     storage: Handle<StorageService>,
 }

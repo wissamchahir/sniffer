@@ -59,7 +59,7 @@ pub(super) fn show(
     host: &Host<'_>,
     recorded: Option<&Recorded<'_>>,
     shown: Option<Revision>,
-    frames: &mut Frames<'_>,
+    frames: &Frames<'_>,
 ) -> Result<Revision, CommandFailure> {
     waiting::ready(sniffer, host, &[Need::Settled(None)])?;
     let view = watcher.look(sniffer, recorded.map(|recorded| recorded.recording));
@@ -177,7 +177,7 @@ pub(crate) fn follow(
     duration: Option<Duration>,
     output: &mut dyn Write,
     host: &Host<'_>,
-    mut frames: Frames<'_>,
+    frames: &Frames<'_>,
     recorded: Option<&Recorded<'_>>,
 ) -> Result<(), CommandFailure> {
     waiting::ready(
@@ -199,7 +199,7 @@ pub(crate) fn follow(
             host,
             recorded,
             shown.map(|shown| shown.revision),
-            &mut frames,
+            frames,
         )
     };
     let mut shown: Option<Shown> = None;

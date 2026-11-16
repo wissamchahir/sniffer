@@ -12,7 +12,7 @@ use crate::watching::DeviceChoice;
 
 use super::{
     CaptureState, Closing, Handled, PauseAnswer, PauseReason, ResumeAnswer, Run, RunList,
-    RunNumber, Source, Transition,
+    RunNumber, Snapshot, Source, Transition,
 };
 use crate::capturing::Capturing;
 use crate::capturing::fixture::{
@@ -107,13 +107,7 @@ fn stays_on_this_computer_and_offers_a_console_adapter_that_appears() {
     assert_eq!(capturing.offer(), None);
 }
 
-#[test]
-fn answers_one_snapshot_of_everything_a_frame_shows() {
-    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
-    capturing.follow_adapters(true);
-    capturing.start();
-    capturing.hold_peers(1);
-    let run = run_of(&capturing);
+fn feed_the_traffic_a_frame_shows(capturing: &mut Capturing, run: RunNumber) {
     for _ in 0_i32..5_i32 {
         capturing.captured(run, &Observation::Unread(Unread::Ipv6));
     }
@@ -133,8 +127,9 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
             &from(Ipv4Addr::new(74, 125, 250, 130), Direction::Sent),
         );
     }
-    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
-    let snapshot = capturing.snapshot();
+}
+
+fn assert_the_snapshot_of_the_frame(snapshot: Snapshot, run: RunNumber) {
     assert_eq!(snapshot.npcap, Some(Ok(npcap())));
     assert!(matches!(
         &snapshot.source,
@@ -160,6 +155,18 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
     assert_eq!(snapshot.unread_teredo, 6);
     assert_eq!(snapshot.choice, Choice::Automatic);
     assert_eq!(snapshot.start_refusal, None);
+}
+
+#[test]
+fn answers_one_snapshot_of_everything_a_frame_shows() {
+    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
+    capturing.follow_adapters(true);
+    capturing.start();
+    capturing.hold_peers(1);
+    let run = run_of(&capturing);
+    feed_the_traffic_a_frame_shows(&mut capturing, run);
+    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
+    assert_the_snapshot_of_the_frame(capturing.snapshot(), run);
     assert_eq!(
         capturing.handled(),
         Handled {
