@@ -823,6 +823,32 @@ fn refuses_a_missing_file_and_each_bad_command_line() {
 }
 
 #[test]
+fn reads_check_where_it_stands_like_every_other_option() {
+    let scratch = Scratch::new();
+    let addresses = scratch.path().join("addresses.txt");
+    std::fs::write(&addresses, "203.0.113.7\n").expect("an address list");
+    let addresses = addresses.to_str().expect("a text path");
+    for (arguments, sentence) in [
+        (
+            &["list", "--add", "--check", "Friends", "--from", addresses][..],
+            "--add needs a value.",
+        ),
+        (
+            &["list", "--nope", "--check", "--check"],
+            "Unknown option --nope.",
+        ),
+    ] {
+        let outcome = run(&scratch, arguments);
+        assert_eq!(outcome.code, 2, "{}{}", outcome.output, outcome.errors);
+        assert!(
+            outcome.errors.starts_with(&format!("{sentence}\nUsage: ")),
+            "{}",
+            outcome.errors
+        );
+    }
+}
+
+#[test]
 fn refuses_a_list_name_before_it_reads_the_file() {
     let scratch = Scratch::new();
     let missing = scratch.path().join("missing.txt");
@@ -2246,7 +2272,7 @@ proptest! {
             IpAddr::V6(Ipv6Addr::from_bits(ipv6)),
         ] {
             let arguments = vec![PEER_FLAG.to_owned(), peer.to_string()];
-            let found = options(&arguments, &[PEER_FLAG]).expect("a known option");
+            let found = options(&arguments, crate::wording::PEER_COMMAND.options).expect("a known option");
             prop_assert_eq!(address(&found), Ok(peer));
         }
     }
@@ -2255,7 +2281,7 @@ proptest! {
     fn reads_any_text_as_a_peer_or_refuses_it(text in any::<String>()) {
         prop_assume!(!text.starts_with("--"));
         let arguments = vec![PEER_FLAG.to_owned(), text.clone()];
-        let found = options(&arguments, &[PEER_FLAG]).expect("a known option");
+        let found = options(&arguments, crate::wording::PEER_COMMAND.options).expect("a known option");
         if text.parse::<IpAddr>().is_err() {
             prop_assert!(
                 matches!(address(&found), Err(CommandFailure::Usage(_))),

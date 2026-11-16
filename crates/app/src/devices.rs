@@ -7,8 +7,8 @@ use sniffer_engine::sniffer::Need;
 use sniffer_engine::text::HardwareAddress;
 
 use crate::command::{
-    CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, flags,
-    options, print, with_engine,
+    CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, options,
+    print, with_engine,
 };
 use crate::display;
 use crate::json::Json;
@@ -17,10 +17,7 @@ use crate::wording::{self, UNKNOWN};
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "devices",
-    usage: wording::DEVICES_USAGE,
-    summary: wording::DEVICES_SUMMARY,
-    options: wording::DEVICES_OPTIONS,
-    examples: wording::DEVICES_EXAMPLES,
+    text: wording::DEVICES_COMMAND,
     run: devices,
 }];
 
@@ -30,7 +27,7 @@ fn devices(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::DEVICES_OPTIONS))?;
+    let options = options(&arguments, wording::DEVICES_COMMAND.options)?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {
         let choice = chosen_adapter(sniffer, asked);
@@ -124,14 +121,9 @@ fn shown_adapter(snapshot: &Snapshot) -> Option<sniffer_engine::adapter::Capture
 }
 
 fn render(neighbourhood: &Neighbourhood) -> String {
-    let mut lines = table::lines(
-        std::iter::once(
-            wording::DEVICE_HEADINGS
-                .iter()
-                .map(|title| (*title).to_owned())
-                .collect(),
-        )
-        .chain(neighbourhood.neighbours.iter().map(row)),
+    let mut lines = table::headed(
+        &wording::DEVICE_HEADINGS,
+        neighbourhood.neighbours.iter().map(row),
     );
     lines.extend(
         neighbourhood

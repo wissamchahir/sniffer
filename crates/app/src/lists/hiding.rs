@@ -4,7 +4,7 @@ use sniffer_engine::hiding::{HideError, Refusal, Rule, RuleKind, Target};
 use sniffer_engine::sniffer::Sniffer;
 
 use crate::command::{
-    CONFIRM_FLAG, CommandFailure, Host, Options, chosen_format, flags, options, print, with_engine,
+    CONFIRM_FLAG, CommandFailure, Host, Options, chosen_format, options, print, with_engine,
 };
 use crate::json::Json;
 use crate::wording;
@@ -15,7 +15,7 @@ pub(super) fn rules(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, &flags(wording::JSON_ONLY))?;
+    options(&arguments, wording::JSON_ONLY)?;
     let kept = with_engine(host, |sniffer| crate::storage::rules(sniffer))?;
     print(
         output,

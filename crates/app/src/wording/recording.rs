@@ -9,34 +9,36 @@ use super::general::{
     ADAPTER_OPTION, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION, counted, shown, start_failure,
     still_running, stopped_text,
 };
-use crate::command::{CommandOption, SAVE_FLAG};
+use crate::command::{CommandOption, CommandText, SAVE_FLAG};
 
-pub(crate) const RECORD_USAGE: &str =
-    "sniffer record FILE [--adapter ID] [--for N] [--process NAME]";
-pub(crate) const RECORD_SUMMARY: &str = "Captures as watch does and saves each packet's time, direction, addresses, ports and size to a new FILE, with each line you type as a note";
-pub(crate) const RECORD_OPTIONS: &[CommandOption] =
-    &[ADAPTER_OPTION, RUN_FOR_OPTION, PROCESS_OPTION];
-pub(crate) const RECORD_EXAMPLES: &[&str] = &[
-    "sniffer record evening.recording",
-    "sniffer record evening.recording --for 600",
-    "sniffer record evening.recording --process cs2.exe",
-];
-pub(crate) const ANALYSE_USAGE: &str = "sniffer analyse FILE [--save NEW] [--json]";
-pub(crate) const ANALYSE_SUMMARY: &str = "Prints the report of a recording, with the session numbers, and saves those numbers alone to a new file";
-pub(crate) const ANALYSE_OPTIONS: &[CommandOption] = &[
-    CommandOption::new(
-        SAVE_FLAG,
-        Some("NEW"),
-        None,
-        "Saves the session numbers alone to this new file, for watch --numbers",
-    ),
-    JSON_OPTION,
-];
-pub(crate) const ANALYSE_EXAMPLES: &[&str] = &[
-    "sniffer analyse evening.recording",
-    "sniffer analyse evening.recording --save evening-numbers",
-    "sniffer analyse evening.recording --json",
-];
+pub(crate) const RECORD_COMMAND: CommandText = CommandText {
+    usage: "sniffer record FILE [--adapter ID] [--for N] [--process NAME]",
+    summary: "Captures as watch does and saves each packet's time, direction, addresses, ports and size to a new FILE, with each line you type as a note",
+    options: &[ADAPTER_OPTION, RUN_FOR_OPTION, PROCESS_OPTION],
+    examples: &[
+        "sniffer record evening.recording",
+        "sniffer record evening.recording --for 600",
+        "sniffer record evening.recording --process cs2.exe",
+    ],
+};
+pub(crate) const ANALYSE_COMMAND: CommandText = CommandText {
+    usage: "sniffer analyse FILE [--save NEW] [--json]",
+    summary: "Prints the report of a recording, with the session numbers, and saves those numbers alone to a new file",
+    options: &[
+        CommandOption::new(
+            SAVE_FLAG,
+            Some("NEW"),
+            None,
+            "Saves the session numbers alone to this new file, for watch --numbers",
+        ),
+        JSON_OPTION,
+    ],
+    examples: &[
+        "sniffer analyse evening.recording",
+        "sniffer analyse evening.recording --save evening-numbers",
+        "sniffer analyse evening.recording --json",
+    ],
+};
 pub(crate) const NO_RECORDING_FILE: &str = "Name a new file to record to.";
 pub(crate) const NO_RECORDING_TO_ANALYSE: &str = "Name the recording to analyse.";
 const DRIVE_CANNOT_HOLD: &str = "this drive cannot hold the save";

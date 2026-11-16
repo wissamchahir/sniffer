@@ -1669,7 +1669,7 @@ proptest! {
         let given = entries.join(",");
         let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
         let options =
-            crate::command::options(&arguments, &[CONFIRM_FLAG]).expect("a confirmation");
+            crate::command::options(&arguments, crate::wording::TYPES_COMMAND.options).expect("a confirmation");
         let expected: Vec<&str> = entries.iter().map(String::as_str).collect();
         prop_assert_eq!(confirmed(&options), expected, "{}", given);
     }
@@ -1679,7 +1679,7 @@ proptest! {
         prop_assume!(!given.starts_with("--"));
         let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
         let options =
-            crate::command::options(&arguments, &[CONFIRM_FLAG]).expect("a confirmation");
+            crate::command::options(&arguments, crate::wording::TYPES_COMMAND.options).expect("a confirmation");
         let parts = confirmed(&options);
         prop_assert_eq!(parts.join(","), given.as_str(), "{}", given);
         for part in parts.iter().skip(1) {

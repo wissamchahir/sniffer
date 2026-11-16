@@ -73,6 +73,7 @@ pub(crate) fn main() -> ExitCode {
             create: &recording::create,
             is_interrupted: &interrupt::is_requested,
             notify: &toast::show,
+            listener: &interrupt::ConsoleListener,
             pending_stop: Mutex::new(None),
         },
     );

@@ -5,10 +5,7 @@ use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "completion",
-    usage: wording::COMPLETION_USAGE,
-    summary: wording::COMPLETION_SUMMARY,
-    options: &[],
-    examples: wording::COMPLETION_EXAMPLES,
+    text: wording::COMPLETION_COMMAND,
     run: completion,
 }];
 
@@ -43,6 +40,7 @@ fn powershell() -> String {
     let entries: Vec<String> = commands()
         .map(|command| {
             let options: Vec<String> = command
+                .text
                 .options
                 .iter()
                 .map(|option| format!("            {} = {}\n", quoted(option.flag), values(option)))

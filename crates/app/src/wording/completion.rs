@@ -1,10 +1,13 @@
-pub(crate) const COMPLETION_USAGE: &str = "sniffer completion powershell";
-pub(crate) const COMPLETION_SUMMARY: &str =
-    "Prints a PowerShell script that completes sniffer's commands, options and known values";
-pub(crate) const COMPLETION_EXAMPLES: &[&str] = &[
-    "sniffer completion powershell",
-    "sniffer completion powershell | Out-String | Invoke-Expression",
-];
+use crate::command::CommandText;
+pub(crate) const COMPLETION_COMMAND: CommandText = CommandText {
+    usage: "sniffer completion powershell",
+    summary: "Prints a PowerShell script that completes sniffer's commands, options and known values",
+    options: &[],
+    examples: &[
+        "sniffer completion powershell",
+        "sniffer completion powershell | Out-String | Invoke-Expression",
+    ],
+};
 pub(crate) const COMPLETION_ARGUMENTS: &str = "completion takes the shell's name, powershell.";
 pub(crate) const COMPLETION_SHELL: &str = "powershell";
 pub(crate) const COMPLETER_HEAD: &str =

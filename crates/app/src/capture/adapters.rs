@@ -2,7 +2,7 @@ use std::io::Write;
 
 use sniffer_engine::sniffer::Need;
 
-use crate::command::{CommandFailure, Host, chosen_format, flags, options, print, with_engine};
+use crate::command::{CommandFailure, Host, chosen_format, options, print, with_engine};
 use crate::display;
 use crate::waiting;
 use crate::wording;
@@ -14,7 +14,7 @@ pub(super) fn adapters(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, &flags(wording::JSON_ONLY))?;
+    options(&arguments, wording::JSON_ONLY)?;
     with_engine(host, |sniffer| {
         waiting::ready(sniffer, host, &[Need::Settled(None)])?;
         let snapshot = sniffer.capture();

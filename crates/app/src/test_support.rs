@@ -240,6 +240,45 @@ pub(crate) fn accepts_notice(_: &crate::toast::Notice) -> Result<(), crate::toas
 }
 
 #[cfg(test)]
+struct ListensToNothing;
+
+#[cfg(test)]
+impl crate::command::Listener for ListensToNothing {
+    fn listen(&self, _: &sniffer_engine::service::Doorbell) {}
+
+    fn stop_listening(&self) {}
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Moment {
+    Listening,
+    Stopped,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct Listens(std::sync::Mutex<Vec<Moment>>);
+
+#[cfg(test)]
+impl Listens {
+    pub(crate) fn moments(&self) -> Vec<Moment> {
+        self.0.lock().expect("the moments").clone()
+    }
+}
+
+#[cfg(test)]
+impl crate::command::Listener for Listens {
+    fn listen(&self, _: &sniffer_engine::service::Doorbell) {
+        self.0.lock().expect("the moments").push(Moment::Listening);
+    }
+
+    fn stop_listening(&self) {
+        self.0.lock().expect("the moments").push(Moment::Stopped);
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn host() -> crate::command::Host<'static> {
     crate::command::Host {
         parts: &no_engine,
@@ -247,6 +286,7 @@ pub(crate) fn host() -> crate::command::Host<'static> {
         create: &crate::recording::create,
         is_interrupted: &is_never_interrupted,
         notify: &accepts_notice,
+        listener: &ListensToNothing,
         pending_stop: std::sync::Mutex::new(None),
     }
 }
@@ -279,6 +319,11 @@ impl<'host> crate::command::Host<'host> {
         is_interrupted: &'host (dyn Fn() -> bool + Sync),
     ) -> Self {
         self.is_interrupted = is_interrupted;
+        self
+    }
+
+    pub(crate) fn listening_to(mut self, listener: &'host Listens) -> Self {
+        self.listener = listener;
         self
     }
 

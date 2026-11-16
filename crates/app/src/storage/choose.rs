@@ -6,8 +6,8 @@ use sniffer_engine::storage::{Edit, SettingValue, has_words};
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, CommandFailure, DEVICE_FLAG, Host, MIRROR_FLAG, chosen_format, flags, options,
-    print, with_storage,
+    ADAPTER_FLAG, CommandFailure, DEVICE_FLAG, Host, MIRROR_FLAG, chosen_format, options, print,
+    with_storage,
 };
 use crate::json::Json;
 use crate::wording;
@@ -18,7 +18,7 @@ pub(super) fn choose(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::CHOOSE_OPTIONS))?;
+    let options = options(&arguments, wording::CHOOSE_COMMAND.options)?;
     let adapter = options
         .get(ADAPTER_FLAG)
         .filter(|given| has_words(given))

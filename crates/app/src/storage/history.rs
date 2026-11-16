@@ -6,8 +6,7 @@ use sniffer_engine::storage::Query;
 use super::target::resolve;
 use super::{histories, render};
 use crate::command::{
-    CommandFailure, Format, Host, chosen_format, flags, options, unwritable, with_engine,
-    with_storage,
+    CommandFailure, Format, Host, chosen_format, options, unwritable, with_engine, with_storage,
 };
 use crate::wording;
 
@@ -17,7 +16,7 @@ pub(super) fn peer(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::PEER_OPTIONS))?;
+    let options = options(&arguments, wording::PEER_COMMAND.options)?;
     let peer = resolve(&options, host)?;
     let text = with_engine(host, |sniffer| {
         let notes = sniffer.notes(peer)?;
@@ -54,7 +53,7 @@ pub(super) fn history(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, &flags(wording::JSON_ONLY))?;
+    options(&arguments, wording::JSON_ONLY)?;
     let text = with_storage(host, |storage| {
         let found = histories(storage, Query::Everyone)?;
         Ok(match format {

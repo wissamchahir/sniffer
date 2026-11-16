@@ -1,3 +1,8 @@
+pub(crate) fn headed(headings: &[&str], rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
+    let headings = headings.iter().map(|&heading| heading.to_owned()).collect();
+    lines(std::iter::once(headings).chain(rows))
+}
+
 pub(crate) fn lines(rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
     let rows: Vec<Vec<String>> = rows.collect();
     let mut widths: Vec<usize> = Vec::new();

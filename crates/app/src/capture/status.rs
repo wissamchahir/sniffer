@@ -3,7 +3,7 @@ use std::io::Write;
 use sniffer_engine::sniffer::Need;
 
 use crate::command::{
-    CommandFailure, Host, adapter_choice, chosen_adapter, chosen_format, flags, options, print,
+    CommandFailure, Host, adapter_choice, chosen_adapter, chosen_format, options, print,
     with_engine,
 };
 use crate::display;
@@ -16,7 +16,7 @@ pub(super) fn status(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::STATUS_OPTIONS))?;
+    let options = options(&arguments, wording::STATUS_COMMAND.options)?;
     with_engine(host, |sniffer| {
         let choice = chosen_adapter(sniffer, adapter_choice(&options));
         waiting::ready(sniffer, host, &[Need::Settled(Some(choice))])?;

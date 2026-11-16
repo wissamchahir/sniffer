@@ -7,8 +7,7 @@ use sniffer_engine::watch::RecordingProgress;
 
 use crate::capture::follow::{Frames, Recorded, follow};
 use crate::command::{
-    CommandFailure, Host, adapter_choice, flags, options, process_choice, seconds, unwritable,
-    with_engine,
+    CommandFailure, Host, adapter_choice, options, process_choice, seconds, unwritable, with_engine,
 };
 use crate::wording;
 
@@ -18,7 +17,7 @@ pub(super) fn record(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (path, rest) = super::first_path(arguments, wording::NO_RECORDING_FILE)?;
-    let options = options(rest, &flags(wording::RECORD_OPTIONS))?;
+    let options = options(rest, wording::RECORD_COMMAND.options)?;
     let duration = seconds(&options)?;
     let process = process_choice(&options)?;
     let choice = adapter_choice(&options);

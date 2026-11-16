@@ -6,7 +6,7 @@ use sniffer_engine::storage::{Edit, SettingValue};
 
 use crate::command::{
     CommandFailure, Host, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
-    Subcommand, chosen_format, flags, options, print, with_storage,
+    Subcommand, chosen_format, options, print, with_storage,
 };
 use crate::json::Json;
 use crate::table;
@@ -14,10 +14,7 @@ use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "alerts",
-    usage: wording::ALERTS_USAGE,
-    summary: wording::ALERTS_SUMMARY,
-    options: wording::ALERTS_OPTIONS,
-    examples: wording::ALERTS_EXAMPLES,
+    text: wording::ALERTS_COMMAND,
     run: alerts,
 }];
 
@@ -36,7 +33,7 @@ fn alerts(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::ALERTS_OPTIONS))?;
+    let options = options(&arguments, wording::ALERTS_COMMAND.options)?;
     let mut switches = Vec::new();
     for &kind in AlertKind::VARIANTS {
         let flag = flag(kind);
@@ -96,10 +93,6 @@ fn alerts(
 }
 
 fn listing(settings: AlertSettings) -> String {
-    let headings = wording::ALERT_HEADINGS
-        .iter()
-        .map(|heading| (*heading).to_owned())
-        .collect();
     let rows = AlertKind::VARIANTS.iter().map(|&kind| {
         vec![
             kind.word().to_owned(),
@@ -109,7 +102,7 @@ fn listing(settings: AlertSettings) -> String {
     });
     format!(
         "{}\n",
-        table::lines(std::iter::once(headings).chain(rows)).join("\n")
+        table::headed(&wording::ALERT_HEADINGS, rows).join("\n")
     )
 }
 

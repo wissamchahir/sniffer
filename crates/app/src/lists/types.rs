@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capturing::Snapshot;
-use sniffer_engine::sniffer::{Need, Readiness, Sniffer};
+use sniffer_engine::sniffer::{Need, Sniffer};
 
 use super::hiding::{approvals, confirmations, hide};
 use crate::capture::stopped;
 use crate::command::{
-    CommandFailure, Format, Host, adapter_choice, chosen_format, deadline_at, flags, options,
-    print, seconds, unwritable, with_engine,
+    CommandFailure, Format, Host, adapter_choice, chosen_format, deadline_at, options, print,
+    seconds, unwritable, with_engine,
 };
 use crate::json::Json;
 use crate::sightings::{self, SightingsLayout};
@@ -66,10 +66,7 @@ pub(crate) fn collect(
     waiting::ready(sniffer, host, &[Need::Started(Some(choice.clone()))])?;
     if !sniffer.capture().state.is_over() {
         let deadline = Some(deadline_at(sniffer.now().instant, longest)?);
-        match sniffer.ready(&[Need::Failed], deadline, host.is_interrupted) {
-            Readiness::Late(_) => {}
-            readiness => waiting::answer(readiness)?,
-        }
+        waiting::ready_by(sniffer, host, &[Need::Failed], deadline)?;
     }
     stopped(sniffer)?;
     Ok(sniffer.capture())
@@ -105,7 +102,7 @@ pub(super) fn capture_types(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::TYPES_OPTIONS))?;
+    let options = options(&arguments, wording::TYPES_COMMAND.options)?;
     let longest =
         seconds(&options)?.ok_or_else(|| CommandFailure::Usage(wording::no_duration()))?;
     let approvals = approvals(&options)?;

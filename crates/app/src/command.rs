@@ -7,12 +7,10 @@ use sniffer_engine::adapter::Choice;
 use sniffer_engine::lock::Recovered;
 use sniffer_engine::ping::PingOnly;
 use sniffer_engine::processes::ProcessName;
-use sniffer_engine::service::StartError;
+use sniffer_engine::service::{Doorbell, StartError};
 use sniffer_engine::session::Numbers;
 use sniffer_engine::sniffer::{Parts, Sniffer, StopError, StorageOnly};
 
-#[cfg(all(windows, not(test)))]
-use crate::interrupt;
 use crate::json::{JSON_FLAG, Json};
 use crate::toast::{Notice, Refusal};
 use crate::{
@@ -22,12 +20,18 @@ use crate::{
 
 type StaticText<'text> = &'text str;
 
+pub(crate) trait Listener: Sync {
+    fn listen(&self, doorbell: &Doorbell);
+    fn stop_listening(&self);
+}
+
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
     pub(crate) typed: &'host Mutex<Option<Box<dyn BufRead + Send>>>,
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
     pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
     pub(crate) notify: &'host (dyn Fn(&Notice) -> Result<(), Refusal> + Sync),
+    pub(crate) listener: &'host dyn Listener,
     pub(crate) pending_stop: Mutex<Option<Sniffer>>,
 }
 
@@ -36,8 +40,7 @@ impl Host<'_> {
         let mut pending = self.pending_stop.lock().recovered();
         if let Some(sniffer) = pending.take() {
             let _ = sniffer.stop();
-            #[cfg(all(windows, not(test)))]
-            interrupt::stop_listening();
+            self.listener.stop_listening();
         }
     }
 }
@@ -80,16 +83,16 @@ impl CommandOption {
     }
 }
 
-pub(crate) fn flags(options: &[CommandOption]) -> Vec<&'static str> {
-    options.iter().map(|option| option.flag).collect()
-}
-
-pub(crate) struct Subcommand {
-    pub(crate) name: StaticText<'static>,
+pub(crate) struct CommandText {
     pub(crate) usage: StaticText<'static>,
     pub(crate) summary: StaticText<'static>,
     pub(crate) options: &'static [CommandOption],
     pub(crate) examples: &'static [StaticText<'static>],
+}
+
+pub(crate) struct Subcommand {
+    pub(crate) name: StaticText<'static>,
+    pub(crate) text: CommandText,
     pub(crate) run: SubcommandRun,
 }
 
@@ -118,31 +121,6 @@ pub(crate) const LISTED_PEER_FLAG: &str = "--listed-peer";
 pub(crate) const NEW_DEVICE_FLAG: &str = "--new-device";
 pub(crate) const LINE_LOSS_FLAG: &str = "--line-loss";
 pub(crate) const FOLLOW_FLAG: &str = "--follow";
-#[cfg(test)]
-pub(crate) const ALL_FLAGS: [&str; 21] = [
-    ADAPTER_FLAG,
-    DEVICE_FLAG,
-    MIRROR_FLAG,
-    FOR_FLAG,
-    NUMBERS_FLAG,
-    SAVE_FLAG,
-    PROCESS_FLAG,
-    TRY_FLAG,
-    FROM_FLAG,
-    CONFIRM_FLAG,
-    PEER_FLAG,
-    TEXT_FLAG,
-    ADD_FLAG,
-    REMOVE_FLAG,
-    COUNT_FLAG,
-    TIMEOUT_FLAG,
-    HOPS_FLAG,
-    NEW_PEER_FLAG,
-    LISTED_PEER_FLAG,
-    NEW_DEVICE_FLAG,
-    LINE_LOSS_FLAG,
-];
-
 const GROUPS: &[&[Subcommand]] = &[
     COMMANDS,
     alerts::COMMANDS,
@@ -163,18 +141,12 @@ const GROUPS: &[&[Subcommand]] = &[
 const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "help",
-        usage: wording::HELP_USAGE,
-        summary: wording::HELP_SUMMARY,
-        options: wording::JSON_ONLY,
-        examples: wording::HELP_EXAMPLES,
+        text: wording::HELP_COMMAND,
         run: help,
     },
     Subcommand {
         name: "about",
-        usage: wording::ABOUT_USAGE,
-        summary: wording::ABOUT_SUMMARY,
-        options: wording::JSON_ONLY,
-        examples: wording::ABOUT_EXAMPLES,
+        text: wording::ABOUT_COMMAND,
         run: about,
     },
 ];
@@ -309,8 +281,7 @@ pub(crate) fn with_session<T>(
 ) -> Result<T, CommandFailure> {
     let mut sniffer =
         Sniffer::assemble((host.parts)(), session).map_err(|error| unable_to_start(&error))?;
-    #[cfg(all(windows, not(test)))]
-    interrupt::listen(&sniffer.doorbell());
+    host.listener.listen(&sniffer.doorbell());
     let outcome = work(&mut sniffer);
     let is_failure_to_report = outcome
         .as_ref()
@@ -319,12 +290,10 @@ pub(crate) fn with_session<T>(
         *host.pending_stop.lock().recovered() = Some(sniffer);
         Ok(())
     } else {
-        sniffer.stop()
+        let stopped = sniffer.stop();
+        host.listener.stop_listening();
+        stopped
     };
-    #[cfg(all(windows, not(test)))]
-    if !is_failure_to_report {
-        interrupt::stop_listening();
-    }
     finished(outcome, stopped)
 }
 
@@ -334,11 +303,9 @@ pub(crate) fn with_pinging<T>(
 ) -> Result<T, CommandFailure> {
     let Parts { line, clock, .. } = (host.parts)();
     let pinging = PingOnly::open(line, clock);
-    #[cfg(all(windows, not(test)))]
-    interrupt::listen(&pinging.doorbell());
+    host.listener.listen(&pinging.doorbell());
     let outcome = work(&pinging);
-    #[cfg(all(windows, not(test)))]
-    interrupt::stop_listening();
+    host.listener.stop_listening();
     outcome
 }
 
@@ -423,7 +390,7 @@ fn dispatch(
     let command = find(name)?;
     (command.run)(rest, output, host).map_err(|failure| match failure {
         CommandFailure::Usage(problem) => {
-            CommandFailure::Usage(wording::with_usage(&problem, command.usage))
+            CommandFailure::Usage(wording::with_usage(&problem, command.text.usage))
         }
         CommandFailure::Unable(_)
         | CommandFailure::ServiceStopped(_)
@@ -447,10 +414,10 @@ fn find(name: &str) -> Result<&'static Subcommand, CommandFailure> {
 
 fn listing() -> String {
     let width = commands()
-        .map(|command| command.usage.len())
+        .map(|command| command.text.usage.len())
         .fold(0, usize::max);
     let lines: Vec<String> = commands()
-        .map(|command| format!("  {:width$}  {}", command.usage, command.summary))
+        .map(|command| format!("  {:width$}  {}", command.text.usage, command.text.summary))
         .collect();
     format!("{}\n{}", wording::COMMANDS_HEADING, lines.join("\n"))
 }
@@ -461,30 +428,76 @@ pub(crate) fn positional(arguments: &[String]) -> Option<(&str, &[String])> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Options<'given>(Vec<(&'given str, &'given str)>);
+pub(crate) struct Options<'given> {
+    values: Vec<(&'given str, &'given str)>,
+    switches: Vec<&'given str>,
+}
 
 impl<'given> Options<'given> {
     pub(crate) fn get(&self, name: &str) -> Option<&'given str> {
-        self.0
+        self.values
             .iter()
             .find(|(given, _)| *given == name)
             .map(|(_, argument)| *argument)
     }
 
+    pub(crate) fn is_given(&self, switch: &str) -> bool {
+        self.switches.contains(&switch)
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&'given str, &'given str)> + '_ {
-        self.0.iter().copied()
+        self.values.iter().copied()
     }
 }
 
 pub(crate) fn options<'given>(
     arguments: &'given [String],
-    names: &[&str],
+    table: &[CommandOption],
 ) -> Result<Options<'given>, CommandFailure> {
-    let mut given = Options(Vec::new());
+    read(arguments, table, &mut |word| {
+        Err(CommandFailure::Usage(wording::unknown_option(word)))
+    })
+}
+
+pub(crate) fn options_and_one_word<'given>(
+    arguments: &'given [String],
+    table: &[CommandOption],
+    more_than_one: &str,
+) -> Result<(Options<'given>, Option<&'given str>), CommandFailure> {
+    let mut found = None;
+    let given = read(arguments, table, &mut |word| {
+        if found.replace(word).is_some() {
+            return Err(CommandFailure::Usage(more_than_one.to_owned()));
+        }
+        Ok(())
+    })?;
+    Ok((given, found))
+}
+
+fn read<'given>(
+    arguments: &'given [String],
+    table: &[CommandOption],
+    word: &mut dyn FnMut(&'given str) -> Result<(), CommandFailure>,
+) -> Result<Options<'given>, CommandFailure> {
+    let mut given = Options {
+        values: Vec::new(),
+        switches: Vec::new(),
+    };
     let mut rest = arguments.iter().map(String::as_str);
     while let Some(name) = rest.next() {
-        if !names.contains(&name) {
-            return Err(CommandFailure::Usage(wording::unknown_option(name)));
+        let Some(option) = table.iter().find(|option| option.flag == name) else {
+            if name.starts_with(FLAG_PREFIX) {
+                return Err(CommandFailure::Usage(wording::unknown_option(name)));
+            }
+            word(name)?;
+            continue;
+        };
+        if option.takes.is_none() {
+            if given.is_given(name) {
+                return Err(CommandFailure::Usage(wording::given_twice(name)));
+            }
+            given.switches.push(name);
+            continue;
         }
         let argument = rest
             .next()
@@ -493,7 +506,7 @@ pub(crate) fn options<'given>(
         if given.get(name).is_some() {
             return Err(CommandFailure::Usage(wording::given_twice(name)));
         }
-        given.0.push((name, argument));
+        given.values.push((name, argument));
     }
     Ok(given)
 }
@@ -552,7 +565,7 @@ fn help(
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
     if let Some((name, rest)) = positional(&arguments) {
-        options(rest, &flags(wording::JSON_ONLY))?;
+        options(rest, wording::JSON_ONLY)?;
         let command = find(name)?;
         print(
             output,
@@ -561,17 +574,17 @@ fn help(
                 format!(
                     "{}\n",
                     wording::command_help(
-                        command.usage,
-                        command.summary,
-                        command.options,
-                        command.examples,
+                        command.text.usage,
+                        command.text.summary,
+                        command.text.options,
+                        command.text.examples,
                     )
                 )
             },
             || command_json(command),
         )
     } else {
-        options(&arguments, &flags(wording::JSON_ONLY))?;
+        options(&arguments, wording::JSON_ONLY)?;
         print(
             output,
             format,
@@ -582,8 +595,8 @@ fn help(
                     Json::list(commands(), |command| {
                         Json::Object(vec![
                             ("name", Json::text(command.name)),
-                            ("usage", Json::text(command.usage)),
-                            ("summary", Json::text(command.summary)),
+                            ("usage", Json::text(command.text.usage)),
+                            ("summary", Json::text(command.text.summary)),
                         ])
                     }),
                 )])
@@ -595,11 +608,11 @@ fn help(
 fn command_json(command: &Subcommand) -> Json {
     Json::Object(vec![
         ("name", Json::text(command.name)),
-        ("usage", Json::text(command.usage)),
-        ("summary", Json::text(command.summary)),
+        ("usage", Json::text(command.text.usage)),
+        ("summary", Json::text(command.text.summary)),
         (
             "options",
-            Json::list(command.options, |option| {
+            Json::list(command.text.options, |option| {
                 Json::Object(vec![
                     ("option", Json::text(option.flag)),
                     ("takes", Json::optional(option.takes, Json::text)),
@@ -610,7 +623,7 @@ fn command_json(command: &Subcommand) -> Json {
         ),
         (
             "examples",
-            Json::list(command.examples, |example| Json::text(*example)),
+            Json::list(command.text.examples, |example| Json::text(*example)),
         ),
     ])
 }
@@ -621,7 +634,7 @@ fn about(
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, &flags(wording::JSON_ONLY))?;
+    options(&arguments, wording::JSON_ONLY)?;
     let version = env!("CARGO_PKG_VERSION");
     print(
         output,

@@ -4,8 +4,8 @@ use sniffer_engine::check::{Check, Finding, Players};
 use sniffer_engine::sniffer::Need;
 
 use crate::command::{
-    CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, flags,
-    options, print, seconds, with_engine,
+    CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, options,
+    print, seconds, with_engine,
 };
 use crate::json::Json;
 use crate::lists::types::collect;
@@ -14,10 +14,7 @@ use crate::wording::{self, Captured};
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "check",
-    usage: wording::CHECK_USAGE,
-    summary: wording::CHECK_SUMMARY,
-    options: wording::CHECK_OPTIONS,
-    examples: wording::CHECK_EXAMPLES,
+    text: wording::CHECK_COMMAND,
     run: check,
 }];
 
@@ -27,7 +24,7 @@ fn check(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::CHECK_OPTIONS))?;
+    let options = options(&arguments, wording::CHECK_COMMAND.options)?;
     let longest = seconds(&options)?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {

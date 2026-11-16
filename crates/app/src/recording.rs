@@ -12,18 +12,12 @@ use crate::wording;
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "record",
-        usage: wording::RECORD_USAGE,
-        summary: wording::RECORD_SUMMARY,
-        options: wording::RECORD_OPTIONS,
-        examples: wording::RECORD_EXAMPLES,
+        text: wording::RECORD_COMMAND,
         run: record,
     },
     Subcommand {
         name: "analyse",
-        usage: wording::ANALYSE_USAGE,
-        summary: wording::ANALYSE_SUMMARY,
-        options: wording::ANALYSE_OPTIONS,
-        examples: wording::ANALYSE_EXAMPLES,
+        text: wording::ANALYSE_COMMAND,
         run: analyse,
     },
 ];

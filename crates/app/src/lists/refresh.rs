@@ -1,11 +1,11 @@
 use std::io::Write;
 
 use sniffer_engine::http::HttpsAddress;
-use sniffer_engine::sniffer::{Need, Readiness};
+use sniffer_engine::sniffer::Need;
 
 use super::render;
 use crate::command::{
-    CommandFailure, FROM_FLAG, Format, Host, TRY_FLAG, chosen_format, deadline_at, flags, options,
+    CommandFailure, FROM_FLAG, Format, Host, TRY_FLAG, chosen_format, deadline_at, options,
     seconds, unwritable, with_engine,
 };
 use crate::waiting;
@@ -17,7 +17,7 @@ pub(super) fn lists(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::LISTS_OPTIONS))?;
+    let options = options(&arguments, wording::LISTS_COMMAND.options)?;
     let longest = seconds(&options)?;
     let asked = match (options.get(TRY_FLAG), options.get(FROM_FLAG)) {
         (Some(key), Some(from)) => Some((
@@ -39,13 +39,10 @@ pub(super) fn lists(
             key: key.clone(),
             from: from.clone(),
         }));
-        let is_tried = match sniffer.ready(&needs, deadline, host.is_interrupted) {
-            Readiness::Late(_) => false,
-            readiness => {
-                waiting::answer(readiness)?;
-                true
-            }
-        };
+        let is_tried = matches!(
+            waiting::ready_by(sniffer, host, &needs, deadline)?,
+            waiting::Reached::Ready
+        );
         let report = sniffer.lists();
         let trial = report
             .trial
