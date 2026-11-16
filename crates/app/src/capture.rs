@@ -12,9 +12,8 @@ use sniffer_engine::watch::{Revision, WatchView, Watcher};
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, PROCESS_FLAG, SAVE_FLAG,
-    Subcommand, adapter_choice, deadline_at, options, process_choice, seconds, unwritable,
-    with_engine, with_session,
+    CommandFailure, Host, NUMBERS_FLAG, SAVE_FLAG, Subcommand, adapter_choice, deadline_at, flags,
+    options, process_choice, seconds, unwritable, with_engine, with_session,
 };
 use crate::display;
 use crate::export::Save;
@@ -50,18 +49,24 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "adapters",
         usage: wording::ADAPTERS_USAGE,
         summary: wording::ADAPTERS_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::ADAPTERS_EXAMPLES,
         run: adapters,
     },
     Subcommand {
         name: "status",
         usage: wording::STATUS_USAGE,
         summary: wording::STATUS_SUMMARY,
+        options: wording::STATUS_OPTIONS,
+        examples: wording::STATUS_EXAMPLES,
         run: status,
     },
     Subcommand {
         name: "watch",
         usage: wording::WATCH_USAGE,
         summary: wording::WATCH_SUMMARY,
+        options: wording::WATCH_OPTIONS,
+        examples: wording::WATCH_EXAMPLES,
         run: watch,
     },
 ];
@@ -105,7 +110,7 @@ fn status(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[ADAPTER_FLAG])?;
+    let options = options(arguments, &flags(wording::STATUS_OPTIONS))?;
     with_engine(host, |sniffer| {
         let asked = adapter_choice(&options);
         if let Some(choice) = &asked {
@@ -133,16 +138,7 @@ fn watch(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(
-        arguments,
-        &[
-            ADAPTER_FLAG,
-            FOR_FLAG,
-            NUMBERS_FLAG,
-            SAVE_FLAG,
-            PROCESS_FLAG,
-        ],
-    )?;
+    let options = options(arguments, &flags(wording::WATCH_OPTIONS))?;
     let duration = seconds(&options)?;
     let process = process_choice(&options)?;
     let choice = adapter_choice(&options);

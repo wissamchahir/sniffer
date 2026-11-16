@@ -49,10 +49,39 @@ impl Drop for Host<'_> {
 pub(crate) type SubcommandRun =
     fn(&[String], &mut dyn Write, &Host<'_>) -> Result<(), CommandFailure>;
 
+pub(crate) struct CommandOption {
+    pub(crate) flag: StaticText<'static>,
+    pub(crate) takes: Option<StaticText<'static>>,
+    pub(crate) default: Option<StaticText<'static>>,
+    pub(crate) does: StaticText<'static>,
+}
+
+impl CommandOption {
+    pub(crate) const fn new(
+        flag: StaticText<'static>,
+        takes: Option<StaticText<'static>>,
+        default: Option<StaticText<'static>>,
+        does: StaticText<'static>,
+    ) -> Self {
+        Self {
+            flag,
+            takes,
+            default,
+            does,
+        }
+    }
+}
+
+pub(crate) fn flags(options: &[CommandOption]) -> Vec<&'static str> {
+    options.iter().map(|option| option.flag).collect()
+}
+
 pub(crate) struct Subcommand {
     pub(crate) name: StaticText<'static>,
     pub(crate) usage: StaticText<'static>,
     pub(crate) summary: StaticText<'static>,
+    pub(crate) options: &'static [CommandOption],
+    pub(crate) examples: &'static [StaticText<'static>],
     pub(crate) run: SubcommandRun,
 }
 
@@ -124,12 +153,16 @@ const COMMANDS: &[Subcommand] = &[
         name: "help",
         usage: wording::HELP_USAGE,
         summary: wording::HELP_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::HELP_EXAMPLES,
         run: help,
     },
     Subcommand {
         name: "about",
         usage: wording::ABOUT_USAGE,
         summary: wording::ABOUT_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::ABOUT_EXAMPLES,
         run: about,
     },
 ];
@@ -278,9 +311,7 @@ fn dispatch(
     let Some((name, rest)) = arguments.split_first() else {
         return help(&[], output, host);
     };
-    let command = commands()
-        .find(|command| command.name == name)
-        .ok_or_else(|| CommandFailure::Usage(wording::unknown_command(name, &listing())))?;
+    let command = find(name)?;
     (command.run)(rest, output, host).map_err(|failure| match failure {
         CommandFailure::Usage(problem) => {
             CommandFailure::Usage(wording::with_usage(&problem, command.usage))
@@ -291,6 +322,12 @@ fn dispatch(
 
 fn commands() -> impl Iterator<Item = &'static Subcommand> {
     GROUPS.iter().flat_map(|group| group.iter())
+}
+
+fn find(name: &str) -> Result<&'static Subcommand, CommandFailure> {
+    commands()
+        .find(|command| command.name == name)
+        .ok_or_else(|| CommandFailure::Usage(wording::unknown_command(name, &listing())))
 }
 
 fn listing() -> String {
@@ -388,8 +425,20 @@ fn help(
     output: &mut dyn Write,
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    options(arguments, &[])?;
-    writeln!(output, "{}", listing()).map_err(|error| unwritable(&error))
+    let text = if let Some((name, rest)) = positional(arguments) {
+        options(rest, &[])?;
+        let command = find(name)?;
+        wording::command_help(
+            command.usage,
+            command.summary,
+            command.options,
+            command.examples,
+        )
+    } else {
+        options(arguments, &[])?;
+        listing()
+    };
+    writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
 fn about(
@@ -404,6 +453,8 @@ fn about(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod reference;
+
     use std::collections::HashSet;
     use std::ffi::OsString;
     use std::io::{self, Write};
@@ -555,7 +606,7 @@ pub(crate) mod tests {
                 .output
                 .lines()
                 .any(|line| line.starts_with(HELP_LINE)
-                    && line.ends_with("  Lists every command with its usage"))
+                    && line.ends_with(&format!("  {}", crate::wording::HELP_SUMMARY)))
         );
         for command in commands() {
             assert!(
@@ -666,7 +717,7 @@ pub(crate) mod tests {
         assert_eq!(outcome.output, "");
         assert_eq!(
             outcome.errors,
-            "Unknown option --for.\nUsage: sniffer help\n"
+            "Unknown option --for.\nUsage: sniffer help [COMMAND]\n"
         );
     }
 

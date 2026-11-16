@@ -6,8 +6,8 @@ use sniffer_engine::sniffer::Sniffer;
 
 use crate::capture::{Recorded, follow};
 use crate::command::{
-    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, PROCESS_FLAG, adapter_choice, options,
-    process_choice, seconds, unwritable, with_engine,
+    CommandFailure, Host, adapter_choice, flags, options, process_choice, seconds, unwritable,
+    with_engine,
 };
 use crate::wording;
 
@@ -17,7 +17,7 @@ pub(super) fn record(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (path, rest) = super::first_path(arguments, wording::NO_RECORDING_FILE)?;
-    let options = options(rest, &[ADAPTER_FLAG, FOR_FLAG, PROCESS_FLAG])?;
+    let options = options(rest, &flags(wording::RECORD_OPTIONS))?;
     let duration = seconds(&options)?;
     let process = process_choice(&options)?;
     let choice = adapter_choice(&options);

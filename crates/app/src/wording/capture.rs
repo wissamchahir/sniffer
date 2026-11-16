@@ -16,17 +16,46 @@ use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::Cause;
 use sniffer_engine::watching::DeviceChoice;
 
-use super::general::{cause, counted, counted_grouped, shown};
+use super::general::{
+    ADAPTER_OPTION, PROCESS_OPTION, RUN_FOR_OPTION, cause, counted, counted_grouped, shown,
+};
+use crate::command::{CommandOption, NUMBERS_FLAG, SAVE_FLAG};
 
 pub(crate) const ADAPTERS_USAGE: &str = "sniffer adapters";
 pub(crate) const ADAPTERS_SUMMARY: &str =
     "Lists every adapter Npcap can capture on, and the one Automatic picks";
+pub(crate) const ADAPTERS_EXAMPLES: &[&str] = &["sniffer adapters"];
 pub(crate) const STATUS_USAGE: &str = "sniffer status [--adapter ID]";
 pub(crate) const STATUS_SUMMARY: &str =
     "Prints Npcap's state, the adapter Sniffer would capture on and why, and exits";
+pub(crate) const STATUS_OPTIONS: &[CommandOption] = &[ADAPTER_OPTION];
+pub(crate) const STATUS_EXAMPLES: &[&str] =
+    &["sniffer status", "sniffer status --adapter automatic"];
 pub(crate) const WATCH_USAGE: &str =
     "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]";
 pub(crate) const WATCH_SUMMARY: &str = "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state";
+pub(crate) const WATCH_OPTIONS: &[CommandOption] = &[
+    ADAPTER_OPTION,
+    RUN_FOR_OPTION,
+    CommandOption::new(
+        NUMBERS_FLAG,
+        Some("REPORT"),
+        None,
+        "Shows each peer's session kind, state and time stayed from this analyser report",
+    ),
+    CommandOption::new(
+        SAVE_FLAG,
+        Some("FILE"),
+        None,
+        "Writes the table to this .csv or .json file each time it prints a frame",
+    ),
+    PROCESS_OPTION,
+];
+pub(crate) const WATCH_EXAMPLES: &[&str] = &[
+    "sniffer watch",
+    "sniffer watch --for 60 --save peers.csv",
+    "sniffer watch --process cs2.exe",
+];
 pub(crate) const NO_PROCESS_NAME: &str = "--process takes a process name, such as cs2.exe.";
 pub(crate) const NO_HARDWARE_ADDRESS: &str =
     "This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.";
@@ -42,6 +71,9 @@ pub(crate) const ADAPTER_HEADINGS: [&str; 4] = ["ID", "Name", "IPv4 addresses", 
 pub(crate) const DEVICES_USAGE: &str = "sniffer devices [--adapter ID]";
 pub(crate) const DEVICES_SUMMARY: &str =
     "Lists each device on the adapter's network, with its maker and the sources that named it";
+pub(crate) const DEVICES_OPTIONS: &[CommandOption] = &[ADAPTER_OPTION];
+pub(crate) const DEVICES_EXAMPLES: &[&str] =
+    &["sniffer devices", "sniffer devices --adapter automatic"];
 pub(crate) const DEVICE_HEADINGS: [&str; 4] = ["Hardware address", "Address", "Maker", "Seen by"];
 
 pub(super) const DOWNLOAD: &str = "https://npcap.com/#download";

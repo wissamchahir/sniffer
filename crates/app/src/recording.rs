@@ -14,12 +14,16 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "record",
         usage: wording::RECORD_USAGE,
         summary: wording::RECORD_SUMMARY,
+        options: wording::RECORD_OPTIONS,
+        examples: wording::RECORD_EXAMPLES,
         run: record,
     },
     Subcommand {
         name: "analyse",
         usage: wording::ANALYSE_USAGE,
         summary: wording::ANALYSE_SUMMARY,
+        options: wording::ANALYSE_OPTIONS,
+        examples: wording::ANALYSE_EXAMPLES,
         run: analyse,
     },
 ];

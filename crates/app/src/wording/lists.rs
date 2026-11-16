@@ -11,18 +11,116 @@ use sniffer_engine::lists::{
 };
 use sniffer_engine::location::GeoIpError;
 
-use crate::command::{CONFIRM_FLAG, FOR_FLAG, FROM_FLAG, TRY_FLAG};
+use crate::command::{ADAPTER_FLAG, CONFIRM_FLAG, CommandOption, FOR_FLAG, FROM_FLAG, TRY_FLAG};
 
 use super::general::{ago, counted, folder_error, shown, unreached};
 use super::lookups::as_number;
 
 pub(crate) const LISTS_USAGE: &str = "sniffer lists [--for N] [--try LIST --from ADDRESS]";
 pub(crate) const LISTS_SUMMARY: &str = "Refreshes the lists that are due and prints each one's age, records and last error; --try fetches one list once from another HTTPS address and keeps nothing";
+pub(crate) const LISTS_OPTIONS: &[CommandOption] = &[
+    CommandOption::new(
+        FOR_FLAG,
+        Some("N"),
+        None,
+        "Stops waiting for downloads after this many whole seconds",
+    ),
+    CommandOption::new(
+        TRY_FLAG,
+        Some("LIST"),
+        None,
+        "Fetches this list once from the --from address, and keeps nothing",
+    ),
+    CommandOption::new(
+        FROM_FLAG,
+        Some("ADDRESS"),
+        None,
+        "Names the HTTPS address to fetch the --try list from",
+    ),
+];
+pub(crate) const LISTS_EXAMPLES: &[&str] = &[
+    "sniffer lists",
+    "sniffer lists --for 120",
+    "sniffer lists --try ieee-oui --from https://example.org/oui.csv",
+];
+pub(crate) const TYPE_EXAMPLES: &[&str] = &["sniffer type 155.133.248.36 89.35.28.131"];
 pub(crate) const TYPE_USAGE: &str = "sniffer type ADDRESS...";
 pub(crate) const TYPE_SUMMARY: &str =
     "Prints each IPv4 or IPv6 address's IP type and whose list matched";
 pub(crate) const TYPES_USAGE: &str = "sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]";
 pub(crate) const TYPES_SUMMARY: &str = "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization, type, country or port";
+pub(crate) const TYPES_OPTIONS: &[CommandOption] = &[
+    CommandOption::new(
+        ADAPTER_FLAG,
+        Some("ID"),
+        Some("Automatic"),
+        "Captures on this adapter, an ID from sniffer adapters in any case, or automatic",
+    ),
+    CommandOption::new(
+        FOR_FLAG,
+        Some("N"),
+        None,
+        "Captures this many whole seconds, and is needed",
+    ),
+    CommandOption::new(
+        CONFIRM_FLAG,
+        Some("KIND:RULE,..."),
+        None,
+        "Lets rules that would hide a Game server network or the Game server type run",
+    ),
+    CommandOption::new(
+        "--hide-address",
+        Some("ADDRESS"),
+        None,
+        "Hides every peer with that address",
+    ),
+    CommandOption::new(
+        "--hide-block",
+        Some("BLOCK"),
+        None,
+        "Hides every peer in that block, such as 203.0.113.0/24",
+    ),
+    CommandOption::new(
+        "--hide-network",
+        Some("NETWORK"),
+        None,
+        "Hides every peer in that network, such as AS15169",
+    ),
+    CommandOption::new(
+        "--hide-organization",
+        Some("NAME"),
+        None,
+        "Hides every peer whose RDAP answer names that organization, or that block when it lists none",
+    ),
+    CommandOption::new(
+        "--hide-type",
+        Some("TYPE"),
+        None,
+        "Hides every peer of that type, such as hosting",
+    ),
+    CommandOption::new(
+        "--hide-country",
+        Some("COUNTRY"),
+        None,
+        "Hides every peer in that country, by its two-letter code",
+    ),
+    CommandOption::new(
+        "--hide-port",
+        Some("PORT"),
+        None,
+        "Hides every peer that used that port, with /udp or /tcp to name the protocol",
+    ),
+];
+pub(crate) const TYPES_EXAMPLES: &[&str] = &[
+    "sniffer types --for 60",
+    "sniffer types --for 60 --hide-country FI --hide-port 3074/udp",
+    "sniffer types --for 60 --hide-network AS46555 --confirm network:AS46555",
+];
+pub(crate) const RULES_EXAMPLES: &[&str] = &["sniffer rules"];
+pub(crate) const UNHIDE_EXAMPLES: &[&str] = &[
+    "sniffer unhide organization \"Google LLC\"",
+    "sniffer unhide port 3074/udp",
+];
 pub(crate) const UNHIDE_USAGE: &str = "sniffer unhide KIND RULE";
 pub(crate) const UNHIDE_SUMMARY: &str = "Removes the kept hide rule for that address, block, network, organization, type, country or port, as a hidden peer's rule names it";
 pub(crate) const RULES_USAGE: &str = "sniffer rules";

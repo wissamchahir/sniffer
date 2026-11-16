@@ -6,7 +6,7 @@ use sniffer_engine::storage::Edit;
 
 use crate::command::{
     CommandFailure, Host, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
-    Subcommand, options, unwritable, with_storage,
+    Subcommand, flags, options, unwritable, with_storage,
 };
 use crate::table;
 use crate::wording;
@@ -15,10 +15,12 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "alerts",
     usage: wording::ALERTS_USAGE,
     summary: wording::ALERTS_SUMMARY,
+    options: wording::ALERTS_OPTIONS,
+    examples: wording::ALERTS_EXAMPLES,
     run: alerts,
 }];
 
-const fn flag(kind: AlertKind) -> &'static str {
+pub(crate) const fn flag(kind: AlertKind) -> &'static str {
     match kind {
         AlertKind::NewPeer => NEW_PEER_FLAG,
         AlertKind::ListedPeer => LISTED_PEER_FLAG,
@@ -32,8 +34,7 @@ fn alerts(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let names: Vec<&str> = AlertKind::VARIANTS.iter().map(|&kind| flag(kind)).collect();
-    let options = options(arguments, &names)?;
+    let options = options(arguments, &flags(wording::ALERTS_OPTIONS))?;
     let mut switches = Vec::new();
     for &kind in AlertKind::VARIANTS {
         let flag = flag(kind);

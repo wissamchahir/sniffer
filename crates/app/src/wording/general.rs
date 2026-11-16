@@ -10,7 +10,8 @@ use sniffer_engine::sniffer::{CAPTURE_PATIENCE, Need, StopError, Why};
 use sniffer_engine::source::{Origin, Source};
 use sniffer_engine::text;
 
-use crate::command::FOR_FLAG;
+use crate::command::{ADAPTER_FLAG, CommandOption, FOR_FLAG, PROCESS_FLAG};
+use crate::table;
 
 use super::lists::CREDITS_HEADING;
 use super::storage::storage_problem;
@@ -221,12 +222,67 @@ pub(super) fn folder_error(error: &FolderError) -> String {
     }
 }
 
-pub(crate) const HELP_USAGE: &str = "sniffer help";
-pub(crate) const HELP_SUMMARY: &str = "Lists every command with its usage";
+pub(crate) const HELP_USAGE: &str = "sniffer help [COMMAND]";
+pub(crate) const HELP_SUMMARY: &str =
+    "Lists every command with its usage, or prints one command's options and examples";
+pub(crate) const HELP_EXAMPLES: &[&str] = &["sniffer help", "sniffer help watch"];
 pub(crate) const ABOUT_USAGE: &str = "sniffer about";
 pub(crate) const ABOUT_SUMMARY: &str =
     "Prints Sniffer's version, its copyright holder and license, and credits the data it reads";
+pub(crate) const ABOUT_EXAMPLES: &[&str] = &["sniffer about"];
 pub(crate) const COMMANDS_HEADING: &str = "Commands:";
+pub(crate) const OPTIONS_HEADING: &str = "Options:";
+pub(crate) const EXAMPLES_HEADING: &str = "Examples:";
+pub(crate) const OPTION_HEADINGS: [&str; 4] = ["Option", "Takes", "Default", "Does"];
+pub(crate) const NO_OPTIONS: &[CommandOption] = &[];
+pub(crate) const ADAPTER_OPTION: CommandOption = CommandOption::new(
+    ADAPTER_FLAG,
+    Some("ID"),
+    Some("The adapter sniffer choose saved, or Automatic"),
+    "Uses this adapter, an ID from sniffer adapters in any case, or automatic",
+);
+pub(crate) const RUN_FOR_OPTION: CommandOption = CommandOption::new(
+    FOR_FLAG,
+    Some("N"),
+    None,
+    "Stops after this many whole seconds, and runs until you press Ctrl+C without it",
+);
+pub(crate) const PROCESS_OPTION: CommandOption = CommandOption::new(
+    PROCESS_FLAG,
+    Some("NAME"),
+    None,
+    "Counts only this program's packets, named as Task Manager's Details tab shows it",
+);
+pub(crate) const NO_VALUE_OR_DEFAULT: &str = "none";
+
+pub(crate) fn option_cells(option: &CommandOption) -> Vec<String> {
+    vec![
+        option.flag.to_owned(),
+        option.takes.unwrap_or(NO_VALUE_OR_DEFAULT).to_owned(),
+        option.default.unwrap_or(NO_VALUE_OR_DEFAULT).to_owned(),
+        option.does.to_owned(),
+    ]
+}
+
+pub(crate) fn command_help(
+    usage: &str,
+    summary: &str,
+    options: &[CommandOption],
+    examples: &[&str],
+) -> String {
+    let mut parts = vec![usage.to_owned(), summary.to_owned()];
+    if !options.is_empty() {
+        let headings = OPTION_HEADINGS
+            .iter()
+            .map(|heading| (*heading).to_owned())
+            .collect();
+        let rows = options.iter().map(option_cells);
+        let table = table::lines(std::iter::once(headings).chain(rows));
+        parts.push(format!("{OPTIONS_HEADING}\n  {}", table.join("\n  ")));
+    }
+    parts.push(format!("{EXAMPLES_HEADING}\n  {}", examples.join("\n  ")));
+    parts.join("\n\n")
+}
 
 pub(crate) fn about(version: &str, credits: &str) -> String {
     format!(

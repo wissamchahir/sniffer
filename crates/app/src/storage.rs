@@ -15,9 +15,9 @@ use sniffer_engine::storage::{
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandFailure, DEVICE_FLAG, FLAG_PREFIX, FROM_FLAG, Host,
-    MIRROR_FLAG, Options, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options,
-    positional, unwritable, with_engine, with_storage,
+    ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandFailure, CommandOption, DEVICE_FLAG, FLAG_PREFIX,
+    FROM_FLAG, Host, MIRROR_FLAG, Options, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, Subcommand,
+    TEXT_FLAG, flags, options, positional, unwritable, with_engine, with_storage,
 };
 use crate::wording;
 
@@ -26,48 +26,64 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "label",
         usage: wording::LABEL_USAGE,
         summary: wording::LABEL_SUMMARY,
+        options: wording::LABEL_OPTIONS,
+        examples: wording::LABEL_EXAMPLES,
         run: label,
     },
     Subcommand {
         name: "note",
         usage: wording::NOTE_USAGE,
         summary: wording::NOTE_SUMMARY,
+        options: wording::NOTE_OPTIONS,
+        examples: wording::NOTE_EXAMPLES,
         run: note,
     },
     Subcommand {
         name: "list",
         usage: wording::LIST_USAGE,
         summary: wording::LIST_SUMMARY,
+        options: wording::LIST_OPTIONS,
+        examples: wording::LIST_EXAMPLES,
         run: list,
     },
     Subcommand {
         name: "choose",
         usage: wording::CHOOSE_USAGE,
         summary: wording::CHOOSE_SUMMARY,
+        options: wording::CHOOSE_OPTIONS,
+        examples: wording::CHOOSE_EXAMPLES,
         run: choose,
     },
     Subcommand {
         name: "peer",
         usage: wording::PEER_USAGE,
         summary: wording::PEER_SUMMARY,
+        options: wording::PEER_OPTIONS,
+        examples: wording::PEER_EXAMPLES,
         run: peer,
     },
     Subcommand {
         name: "history",
         usage: wording::HISTORY_USAGE,
         summary: wording::HISTORY_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::HISTORY_EXAMPLES,
         run: history,
     },
     Subcommand {
         name: "export",
         usage: wording::EXPORT_USAGE,
         summary: wording::EXPORT_SUMMARY,
+        options: wording::NO_OPTIONS,
+        examples: wording::EXPORT_EXAMPLES,
         run: export,
     },
     Subcommand {
         name: "import",
         usage: wording::IMPORT_USAGE,
         summary: wording::IMPORT_SUMMARY,
+        options: wording::IMPORT_OPTIONS,
+        examples: wording::IMPORT_EXAMPLES,
         run: import,
     },
 ];
@@ -119,6 +135,13 @@ impl TextKind {
         }
     }
 
+    fn options(self) -> &'static [CommandOption] {
+        match self {
+            Self::Label => wording::LABEL_OPTIONS,
+            Self::Note => wording::NOTE_OPTIONS,
+        }
+    }
+
     fn done(self, peer: IpAddr, text: Option<&str>) -> String {
         match self {
             Self::Label => wording::label_saved(peer, text),
@@ -133,7 +156,7 @@ fn text(
     host: &Host<'_>,
     kind: TextKind,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[PEER_FLAG, TEXT_FLAG])?;
+    let options = options(arguments, &flags(kind.options()))?;
     let peer = address(&options)?;
     let text = text_of(&options);
     let done = kind.done(peer, text.as_ref().map(NonEmptyText::text));
@@ -173,7 +196,7 @@ fn list(
             rest.push(argument.clone());
         }
     }
-    let options = options(&rest, &[PEER_FLAG, ADD_FLAG, REMOVE_FLAG, FROM_FLAG])?;
+    let options = options(&rest, &flags(wording::LIST_OPTIONS))?;
     if options.get(ADD_FLAG).is_some() && options.get(REMOVE_FLAG).is_some() {
         return Err(CommandFailure::Usage(wording::add_and_remove()));
     }
@@ -332,7 +355,7 @@ fn choose(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[ADAPTER_FLAG, DEVICE_FLAG, MIRROR_FLAG])?;
+    let options = options(arguments, &flags(wording::CHOOSE_OPTIONS))?;
     let adapter = options
         .get(ADAPTER_FLAG)
         .filter(|given| has_words(given))
@@ -401,7 +424,7 @@ fn peer(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[PEER_FLAG])?;
+    let options = options(arguments, &flags(wording::PEER_OPTIONS))?;
     let peer = address(&options)?;
     let text = with_engine(host, |sniffer| {
         let notes = sniffer

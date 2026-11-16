@@ -14,10 +14,21 @@ use sniffer_engine::watching::DeviceChoice;
 use super::capture::{
     DOWNLOAD, NO_HARDWARE_ADDRESS, capture_failure, neighbour_problem, origin, summary, unlisted,
 };
-use super::general::{counted, duration, shown};
+use super::general::{ADAPTER_OPTION, counted, duration, shown};
 use super::lists::{ip_type, rule_target};
+use crate::command::{CommandOption, FOR_FLAG};
 
 pub(crate) const CHECK_USAGE: &str = "sniffer check [--adapter ID] [--for N]";
+pub(crate) const CHECK_OPTIONS: &[CommandOption] = &[
+    ADAPTER_OPTION,
+    CommandOption::new(
+        FOR_FLAG,
+        Some("N"),
+        None,
+        "Also captures this many whole seconds, then checks the console and the peers",
+    ),
+];
+pub(crate) const CHECK_EXAMPLES: &[&str] = &["sniffer check", "sniffer check --for 30"];
 pub(crate) const CHECK_SUMMARY: &str = "Checks Npcap, the adapters and console sharing, and with --for N a capture of N seconds, and says what to do about each problem";
 
 const CHECKED: &str = "Checked Npcap, the adapters and console sharing";

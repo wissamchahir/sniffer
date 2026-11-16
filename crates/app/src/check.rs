@@ -3,8 +3,8 @@ use std::io::Write;
 use sniffer_engine::sniffer::Need;
 
 use crate::command::{
-    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, Subcommand, adapter_choice, options, seconds,
-    unwritable, with_engine,
+    CommandFailure, Host, Subcommand, adapter_choice, flags, options, seconds, unwritable,
+    with_engine,
 };
 use crate::lists::collect;
 use crate::waiting;
@@ -14,6 +14,8 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "check",
     usage: wording::CHECK_USAGE,
     summary: wording::CHECK_SUMMARY,
+    options: wording::CHECK_OPTIONS,
+    examples: wording::CHECK_EXAMPLES,
     run: check,
 }];
 
@@ -22,7 +24,7 @@ fn check(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[ADAPTER_FLAG, FOR_FLAG])?;
+    let options = options(arguments, &flags(wording::CHECK_OPTIONS))?;
     let longest = seconds(&options)?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {

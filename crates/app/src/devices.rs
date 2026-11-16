@@ -7,8 +7,7 @@ use sniffer_engine::devices::{Neighbour, Neighbourhood};
 use sniffer_engine::sniffer::Need;
 
 use crate::command::{
-    ADAPTER_FLAG, CommandFailure, Host, Subcommand, adapter_choice, options, unwritable,
-    with_engine,
+    CommandFailure, Host, Subcommand, adapter_choice, flags, options, unwritable, with_engine,
 };
 use crate::display;
 use crate::table;
@@ -18,6 +17,8 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "devices",
     usage: wording::DEVICES_USAGE,
     summary: wording::DEVICES_SUMMARY,
+    options: wording::DEVICES_OPTIONS,
+    examples: wording::DEVICES_EXAMPLES,
     run: devices,
 }];
 
@@ -26,7 +27,7 @@ fn devices(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[ADAPTER_FLAG])?;
+    let options = options(arguments, &flags(wording::DEVICES_OPTIONS))?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {
         if let Some(choice) = &asked {
