@@ -93,17 +93,11 @@ fn text_frame(
     recorded: Option<&Recorded<'_>>,
     is_next: bool,
 ) -> String {
-    let recording =
-        recorded
-            .zip(view.recording.as_ref())
-            .map_or_else(String::new, |(recorded, recording)| {
-                wording::recording_to(
-                    recorded.path,
-                    recording.progress.datagrams,
-                    recording.progress.notes,
-                    recording.left_behind,
-                )
-            });
+    let recording = recorded
+        .zip(view.recording.as_ref())
+        .map_or_else(String::new, |(recorded, recording)| {
+            wording::recording_to(recorded.path, recording)
+        });
     let text = sightings::render(
         &view.capture,
         &view.sightings,

@@ -9,6 +9,8 @@ use sniffer_engine::datagram::Direction;
 use sniffer_engine::microseconds::Microseconds;
 use sniffer_engine::session::{Measurement, Owner};
 
+use super::general::NONE;
+
 const UNNAMED_RECORDING: &str = "the recording";
 
 pub(crate) fn report(facts: &Facts) -> String {
@@ -87,8 +89,8 @@ fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> Stri
             direction_word(direction),
             one_way.packets,
             one_way.bytes,
-            one_way.sizes.map_or_else(|| "none".to_owned(), bytes),
-            one_way.gaps.map_or_else(|| "none".to_owned(), seconds),
+            one_way.sizes.map_or_else(|| NONE.to_owned(), bytes),
+            one_way.gaps.map_or_else(|| NONE.to_owned(), seconds),
         );
     }
     for &direction in Direction::VARIANTS {
@@ -144,7 +146,7 @@ fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> Stri
     }
     let syns = match (can_hold_syns, series.syns.first()) {
         (false, _) => "not recorded".to_owned(),
-        (true, None) => "none".to_owned(),
+        (true, None) => NONE.to_owned(),
         (true, Some(first)) => format!("{}, first at {} s", series.syns.len(), since(*first)),
     };
     let _ = writeln!(text, "- TCP SYN to the console: {syns}");
@@ -187,7 +189,7 @@ fn listed(entries: impl Iterator<Item = (String, u64)>) -> String {
         .map(|(value, times)| format!("{value} x {times}"))
         .collect();
     if written.is_empty() {
-        "none".to_owned()
+        NONE.to_owned()
     } else {
         written.join(", ")
     }

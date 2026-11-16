@@ -4,6 +4,7 @@ use sniffer_engine::VariantArray;
 use sniffer_engine::recorder::{RecordingError, RecordingFailure};
 use sniffer_engine::recording::{LONGEST_LINE, Marker, ReadError};
 use sniffer_engine::storage::SaveFailure;
+use sniffer_engine::watch::RecordingProgress;
 
 use super::general::{
     ADAPTER_OPTION, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION, counted, shown, start_failure,
@@ -52,12 +53,12 @@ pub(crate) fn save_failure(failure: &SaveFailure) -> String {
     }
 }
 
-pub(crate) fn recording_to(path: &str, datagrams: u64, notes: u64, left_behind: u64) -> String {
+pub(crate) fn recording_to(path: &str, recording: &RecordingProgress) -> String {
     format!(
         "Recording to {path}: {}, {}{}.\nType a note and press Enter, marking what you do with one of: {}. Type pause or resume and press Enter to pause or resume the capture.\n",
-        counted(datagrams, "packet", "packets"),
-        counted(notes, "note", "notes"),
-        leaving(left_behind),
+        counted(recording.progress.datagrams, "packet", "packets"),
+        counted(recording.progress.notes, "note", "notes"),
+        leaving(recording.left_behind),
         Marker::VARIANTS
             .iter()
             .map(|marker| marker.word())
@@ -66,12 +67,12 @@ pub(crate) fn recording_to(path: &str, datagrams: u64, notes: u64, left_behind: 
     )
 }
 
-pub(crate) fn saved(path: &str, datagrams: u64, notes: u64, left_behind: u64) -> String {
+pub(crate) fn saved(path: &str, recording: &RecordingProgress) -> String {
     format!(
         "\nSaved {} and {} to {path}{}.",
-        counted(datagrams, "packet", "packets"),
-        counted(notes, "note", "notes"),
-        leaving(left_behind)
+        counted(recording.progress.datagrams, "packet", "packets"),
+        counted(recording.progress.notes, "note", "notes"),
+        leaving(recording.left_behind)
     )
 }
 

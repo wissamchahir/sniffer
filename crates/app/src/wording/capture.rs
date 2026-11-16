@@ -75,6 +75,7 @@ pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures 
                        Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.";
 pub(crate) const NOT_FOLLOWING: &str = "Windows doesn't report address changes, \
                              so Sniffer won't see the adapter go away or come back.";
+const NPCAP_NOT_LOADED: &str = "Sniffer hasn't loaded Npcap yet";
 pub(crate) const LISTING_ADAPTERS: &str = "Sniffer is listing the network adapters.";
 pub(crate) const NO_ADAPTER_LISTED: &str = "Npcap lists no adapter.";
 pub(crate) const ADAPTER_HEADINGS: [&str; 4] = ["ID", "Name", "IPv4 addresses", "Automatic"];
@@ -406,9 +407,7 @@ pub(crate) fn capture_failure(failure: &CaptureFailure) -> String {
         CaptureFailure::UnreadableLink(link_type) => {
             format!("Sniffer can't read this adapter's packets, whose link type is {link_type}")
         }
-        CaptureFailure::Unopened(Unopened::NotLoaded) => {
-            "Sniffer hasn't loaded Npcap yet".to_owned()
-        }
+        CaptureFailure::Unopened(Unopened::NotLoaded) => NPCAP_NOT_LOADED.to_owned(),
         CaptureFailure::Unopened(Unopened::Thread(message)) => {
             format!("Sniffer couldn't start the capture: {}", message.text())
         }
@@ -419,7 +418,7 @@ pub(crate) fn capture_failure(failure: &CaptureFailure) -> String {
 
 pub(crate) fn listing_failure(failure: &ListFailure) -> String {
     match failure {
-        ListFailure::NotLoaded => "Sniffer hasn't loaded Npcap yet".to_owned(),
+        ListFailure::NotLoaded => NPCAP_NOT_LOADED.to_owned(),
         ListFailure::Npcap(error) => npcap_error(error),
         ListFailure::ConsoleNetmask {
             adapter,

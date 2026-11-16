@@ -16,7 +16,7 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 18] = [
     "Sent rate",
     "Received",
     "Received rate",
-    "Rate factor",
+    RATE_FACTOR_LABEL,
     "Last packet",
     "Type",
     "Owner",

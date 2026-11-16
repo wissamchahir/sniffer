@@ -20,6 +20,8 @@ use super::general::{
 };
 use super::lookups::as_number;
 
+const DOWNLOAD_UNFINISHED: &str = "the download didn't finish";
+
 pub(crate) const LISTS_COMMAND: CommandText = CommandText {
     usage: "sniffer lists [--for N] [--try LIST --from ADDRESS] [--json]",
     summary: "Refreshes the lists that are due and prints each one's age, records and last error; --try fetches one list once from another HTTPS address and keeps nothing",
@@ -421,7 +423,7 @@ fn failure_kind(kind: FailureKind) -> &'static str {
         FailureKind::Status => "the server answered with an error code",
         FailureKind::TooLarge => "the download passed its ceiling",
         FailureKind::AwayFromHttps => "the server sent Sniffer away from HTTPS",
-        FailureKind::Unfinished => "the download didn't finish",
+        FailureKind::Unfinished => DOWNLOAD_UNFINISHED,
         FailureKind::Unparsed => "the download isn't the list",
         FailureKind::Empty => "the download holds no records",
         FailureKind::TooFew => "the download holds fewer than half of the records in use",
@@ -461,15 +463,13 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
         Failure::Fetch(FetchError::TooLarge(ceiling)) => {
             format!("the download passed its ceiling of {} bytes", ceiling.0)
         }
-        Failure::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason)) => {
-            format!("the download didn't finish: {}", reason.text())
+        Failure::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason))
+        | Failure::Unsaved(reason) => format!("{DOWNLOAD_UNFINISHED}: {}", reason.text()),
+        Failure::Fetch(FetchError::Short { promised, sent }) => {
+            format!("{DOWNLOAD_UNFINISHED}: the server promised {promised} bytes and sent {sent}")
         }
-        Failure::Fetch(FetchError::Short { promised, sent }) => format!(
-            "the download didn't finish: the server promised {promised} bytes and sent {sent}"
-        ),
-        Failure::Unsaved(reason) => format!("the download didn't finish: {}", reason.text()),
-        Failure::NoFileName(key) => format!("the download didn't finish: {key} has no file name"),
-        Failure::NotAFileName(key) => format!("the download didn't finish: {key} is no file name"),
+        Failure::NoFileName(key) => format!("{DOWNLOAD_UNFINISHED}: {key} has no file name"),
+        Failure::NotAFileName(key) => format!("{DOWNLOAD_UNFINISHED}: {key} is no file name"),
         Failure::Unparsed(error) => format!("the download isn't the list: {}", parse_error(error)),
         Failure::TooFew { records, held } => {
             format!("the download holds {records} records, fewer than half of the {held} in use")

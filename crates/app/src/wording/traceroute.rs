@@ -41,10 +41,14 @@ pub(crate) fn not_hops(given: &str) -> String {
     format!("{HOPS_FLAG} takes a whole number from 1 to 255, not {given}.")
 }
 
+fn counted_hops(hops: u8) -> String {
+    counted(u32::from(hops), "hop", "hops")
+}
+
 pub(crate) fn trace_heading(target: IpAddr, maximum_hops: u8, timeout: Duration) -> String {
     format!(
         "Tracing the route to {target} over at most {}, waiting up to {} ms for each probe.",
-        counted(u32::from(maximum_hops), "hop", "hops"),
+        counted_hops(maximum_hops),
         timeout.as_millis()
     )
 }
@@ -129,7 +133,7 @@ pub(crate) fn trace_ending(
         ),
         Ending::OutOfHops => format!(
             "Didn't reach {target} within {}.",
-            counted(u32::from(maximum_hops), "hop", "hops")
+            counted_hops(maximum_hops)
         ),
         Ending::Interrupted if last_hop == 0 => "You stopped it before the first hop.".to_owned(),
         Ending::Interrupted => format!("You stopped it at hop {last_hop}."),

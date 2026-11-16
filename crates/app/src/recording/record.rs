@@ -60,7 +60,13 @@ fn record_to(
     writeln!(
         output,
         "{}",
-        wording::saved(path, progress.datagrams, progress.notes, left_behind)
+        wording::saved(
+            path,
+            &RecordingProgress {
+                progress,
+                left_behind
+            }
+        )
     )
     .map_err(|error| unwritable(&error))
 }
