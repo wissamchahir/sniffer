@@ -104,7 +104,7 @@ fn measures_the_memory_each_peer_holds() {
         let peers = filled(count);
         let held = HELD.load(Ordering::Relaxed) - before;
         let most = MOST_HELD.load(Ordering::Relaxed) - before;
-        let snapshot = peers.clone();
+        let snapshot = peers;
         let with_snapshot = HELD.load(Ordering::Relaxed) - before;
         let per_peer = held / usize::try_from(count).expect("a count");
         println!("{count:>5}  {held:>10}  {per_peer:>14}  {most:>23}  {with_snapshot:>16}");

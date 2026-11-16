@@ -224,13 +224,17 @@ impl Sniffer {
         })
     }
 
-    fn ask<S: Service, T: Clone + PartialEq + Send + 'static>(
+    fn ask<S, T>(
         &self,
         service: &Handle<S>,
         lost: &T,
         command: impl FnOnce(Reply<T>) -> S::Command,
         wait: &Wait<'_>,
-    ) -> Result<T, Readiness> {
+    ) -> Result<T, Readiness>
+    where
+        S: Service,
+        T: Clone + PartialEq + Send + 'static,
+    {
         let (reply, answer) = Reply::channel(lost.clone());
         service.has_sent(command(reply));
         match wait_for_answer(
@@ -304,11 +308,10 @@ impl Sniffer {
     }
 }
 
-fn has_caught_up<S: Service>(
-    service: &Handle<S>,
-    seen: impl Fn(&S::State) -> u64,
-    sent: u64,
-) -> bool {
+fn has_caught_up<S>(service: &Handle<S>, seen: impl Fn(&S::State) -> u64, sent: u64) -> bool
+where
+    S: Service,
+{
     service.read(seen).saturating_add(service.left_behind()) >= sent
 }
 
@@ -316,7 +319,10 @@ fn met(is_met: bool) -> Check {
     if is_met { Check::Met } else { Check::Waiting }
 }
 
-fn ended<S: Service>(service: &Handle<S>) -> Option<Check> {
+fn ended<S>(service: &Handle<S>) -> Option<Check>
+where
+    S: Service,
+{
     (!service.is_running()).then(|| {
         let unsaid = Stopped {
             thread: S::THREAD.to_owned(),

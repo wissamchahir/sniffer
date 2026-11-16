@@ -171,11 +171,10 @@ impl Stepping {
         }
     }
 
-    pub(super) fn follow<S: Service>(
-        &self,
-        letters: SyncSender<Letter<S>>,
-        presence: Arc<Presence>,
-    ) {
+    pub(super) fn follow<S>(&self, letters: SyncSender<Letter<S>>, presence: Arc<Presence>)
+    where
+        S: Service,
+    {
         self.services
             .lock()
             .recovered()

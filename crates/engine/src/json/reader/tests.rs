@@ -415,7 +415,7 @@ fn refuses_nesting_past_its_depth_inside_a_value_it_passes_over() {
             deepest: 6,
         }
     );
-    let keyed = format!("{{\"a\":{}}}", "{\"a\":".repeat(6) + "1" + &"}".repeat(6));
+    let keyed = format!("{{\"a\":{}1{}}}", "{\"a\":".repeat(6), "}".repeat(6));
     assert_eq!(
         visit_along(&keyed, 6, ONE_KEY, &mut |_, scalar| found.push(scalar))
             .expect_err("seven levels are too deep"),

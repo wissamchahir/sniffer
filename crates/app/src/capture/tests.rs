@@ -1693,7 +1693,7 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
     let mut output = RefusingOnFirstFrame {
         written: Vec::new(),
         sniffer: &sniffer,
-        computer: computer.clone(),
+        computer,
         release: Some(release),
     };
     let followed = follow(
@@ -1797,8 +1797,8 @@ fn reports_the_service_that_died_with_its_cause() {
     );
     assert!(
         matches!(
-            readiness,
-            Readiness::Stopped(Why::Service(Stopped { ref thread, .. })) if thread == "capturing"
+            &readiness,
+            Readiness::Stopped(Why::Service(Stopped { thread, .. })) if thread == "capturing"
         ),
         "{readiness:?}"
     );

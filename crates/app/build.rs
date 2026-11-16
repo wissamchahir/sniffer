@@ -153,8 +153,8 @@ mod resources {
     fn newest_version(kits: &Path) -> Result<(String, PathBuf), Box<dyn Error>> {
         let entries = fs::read_dir(kits.join("bin"))?;
         let newest = entries
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false))
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
                 four_numbers(&name).map(|numbers| Sdk {

@@ -48,7 +48,7 @@ impl CaptureSystem for WindowsCapture {
                 failures.has_delivered(cause);
             },
         )
-        .map(|watch| Box::new(watch) as Box<dyn Send>)
+        .map(|watch| -> Box<dyn Send> { Box::new(watch) })
     }
 
     fn open(

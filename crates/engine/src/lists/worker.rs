@@ -28,7 +28,7 @@ struct Task {
 
 impl ListsService {
     fn task(
-        &mut self,
+        &self,
         entry: &'static CatalogueEntry,
         cache: Shelf,
         now: Moment,

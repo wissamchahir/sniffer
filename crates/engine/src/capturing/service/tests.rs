@@ -1155,10 +1155,7 @@ mod snapshot_benchmark {
 
         let (mut publisher, view) = publishing(capturing);
         let read_started = Instant::now();
-        let read_peers = view.read(|state| {
-            let peers: Vec<_> = state.peers().iter().cloned().collect();
-            peers.len()
-        });
+        let read_peers = view.read(|state| state.peers().iter().count());
         let read_time = read_started.elapsed();
         black_box(read_peers);
         let alone_started = Instant::now();
@@ -1182,8 +1179,7 @@ mod snapshot_benchmark {
                         announced = true;
                         let _ = begins.send(());
                     }
-                    let peers: Vec<_> = state.peers().iter().cloned().collect();
-                    peers.len()
+                    state.peers().iter().count()
                 });
                 reads += 1;
             }

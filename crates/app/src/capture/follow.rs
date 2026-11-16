@@ -98,25 +98,26 @@ fn text_frame(
         .map_or_else(String::new, |(recorded, recording)| {
             wording::recording_to(recorded.path, recording)
         });
-    let text = sightings::render(
+    let rendered = sightings::render(
         &view.capture,
         &view.sightings,
         view.now,
         SightingsLayout::Watch,
         view.line.as_ref(),
         watching(view).as_deref(),
-    ) + &recording
-        + &view
-            .arp_warnings
-            .iter()
-            .map(|warning| wording::arp_warning(warning) + "\n")
-            .collect::<String>()
-        + &view
-            .alerts
-            .iter()
-            .map(|alert| wording::alert(alert) + "\n")
-            .collect::<String>()
-        + &notified(host, &view.alerts);
+    );
+    let arp_warnings: String = view
+        .arp_warnings
+        .iter()
+        .flat_map(|warning| [wording::arp_warning(warning), "\n".to_owned()])
+        .collect();
+    let alerts: String = view
+        .alerts
+        .iter()
+        .flat_map(|alert| [wording::alert(alert), "\n".to_owned()])
+        .collect();
+    let notice = notified(host, &view.alerts);
+    let text = format!("{rendered}{recording}{arp_warnings}{alerts}{notice}");
     let separator = if is_next { "\n" } else { "" };
     format!("{separator}{text}")
 }

@@ -535,7 +535,7 @@ pub(crate) mod tests {
             Some("network-abuse@google.com")
         );
         assert_eq!(registration.country, None);
-        assert_eq!(registration.remarks, [] as [String; 0]);
+        assert_eq!(registration.remarks, Vec::<String>::new());
     }
 
     proptest! {

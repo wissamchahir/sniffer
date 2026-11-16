@@ -220,7 +220,7 @@ impl<'text> Reader<'text, '_> {
         }
     }
 
-    fn enter(&mut self) -> Result<(), JsonError> {
+    fn enter(&self) -> Result<(), JsonError> {
         if self.frames.len() < self.deepest {
             Ok(())
         } else {

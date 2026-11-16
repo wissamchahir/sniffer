@@ -76,7 +76,10 @@ fn look_up(
             let problem = problem
                 .as_deref()
                 .map_or_default(|problem| format!("{problem}\n"));
-            problem + &render(address, &answers, found.place, found.peer_time, owner)
+            format!(
+                "{problem}{}",
+                render(address, &answers, found.place, found.peer_time, owner)
+            )
         },
         || details_json(address, &found, problem.as_deref()),
     )?;

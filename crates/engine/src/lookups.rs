@@ -406,7 +406,11 @@ fn answer<T, U>(lookup: Lookup<T>, read: impl FnOnce(T) -> U) -> Answer<U> {
     }
 }
 
-fn lent<Held: Borrow<Lent>, Lent: ?Sized>(answer: Option<&Answer<Held>>) -> Answer<&Lent> {
+fn lent<Held, Lent>(answer: Option<&Answer<Held>>) -> Answer<&Lent>
+where
+    Held: Borrow<Lent>,
+    Lent: ?Sized,
+{
     match answer {
         Some(Answer::Found(found)) => Answer::Found(found.borrow()),
         Some(Answer::Offline) => Answer::Offline,

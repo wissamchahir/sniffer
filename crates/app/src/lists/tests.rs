@@ -370,7 +370,7 @@ fn types_each_address_from_the_lists_it_kept() {
     );
     let typed = run_creating(
         &["type", "173.245.48.1", "--json"],
-        kept(root.clone(), Vec::new(), Vec::new()),
+        kept(root, Vec::new(), Vec::new()),
         "",
         crate::recording::create,
     );
@@ -531,7 +531,7 @@ fn types_every_peer_of_a_capture() {
     );
     let typed = run_creating(
         &["types", "--for", "1", "--json"],
-        kept(root.clone(), vec![wi_fi()], vec![peer.clone()]),
+        kept(root.clone(), vec![wi_fi()], vec![peer]),
         "",
         crate::recording::create,
     );

@@ -255,7 +255,7 @@ fn shows_a_peers_zone_and_local_time_each_with_its_source() {
         lines(Some(at(None))),
         ["Time zone: America/Chicago, from RDAP, 2026-11-07"]
     );
-    assert_eq!(lines(None), [] as [&str; 0]);
+    assert_eq!(lines(None), Vec::<&str>::new());
 }
 
 #[test]

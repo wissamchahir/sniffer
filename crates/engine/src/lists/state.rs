@@ -503,7 +503,7 @@ fn load_ledger(
     }
 }
 
-fn sweep(place: &mut ListCache, memories: &[(String, Memory)]) {
+fn sweep(place: &ListCache, memories: &[(String, Memory)]) {
     let named: Vec<FileName> = CATALOGUE
         .iter()
         .filter_map(|entry| {

@@ -789,9 +789,9 @@ proptest! {
         let scratch = Scratch::new();
         let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let answer = if is_verified {
-            ResolvedHostname::Verified(name.clone())
+            ResolvedHostname::Verified(name)
         } else {
-            ResolvedHostname::Unverified(name.clone())
+            ResolvedHostname::Unverified(name)
         };
         kept.keep_hostname(
             GOOGLE,

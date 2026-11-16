@@ -1206,7 +1206,7 @@ fn keeps_a_label_in_the_roaming_log_when_a_move_stopped_after_the_main_file() {
         folders.local().join("Sniffer.sqlite"),
     )
     .expect("the first rename of the move");
-    let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
+    let opened = sniffer(Ok(folders), TestCapture::opened());
     let kept = opened
         .storage_handle()
         .read(|stored| stored.label(FRIEND.into()).map(str::to_owned));
@@ -1680,7 +1680,7 @@ fn names_the_problem_of_each_file_that_will_not_open() {
     let file = FileFailure::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
     assert_eq!(
         Problem::from(super::Unopened::File(file.clone())),
-        Problem::Failed(ProblemFailure::File(file.clone()))
+        Problem::Failed(ProblemFailure::File(file))
     );
 }
 

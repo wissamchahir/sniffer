@@ -300,7 +300,7 @@ fn reads_a_plain_list_and_names_the_bad_line() {
         [IpAddr::from(FRIEND), IpAddr::from(FRIEND6)]
     );
     assert_eq!(checked.refused_lines(), [2, 3, 5]);
-    assert_eq!(list.refused_lines(), [] as [usize; 0]);
+    assert_eq!(list.refused_lines(), Vec::<usize>::new());
 }
 
 #[test]

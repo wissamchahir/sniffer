@@ -271,12 +271,7 @@ fn two_joins_in_one_session_count_once() {
     } = opened();
     let now = wall(1_000_000);
     let friend: IpAddr = FRIEND.into();
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(0),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
     recorder.heard_at(
         friend,
         Datagram {
@@ -429,12 +424,7 @@ fn a_join_whose_first_moves_onto_another_join_is_still_saved() {
         run,
         mut recorder,
     } = opened();
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(0),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
     feed(
         &mut recorder,
         &history,
@@ -695,12 +685,7 @@ fn a_new_run_closes_the_last_and_counts_the_peer_again() {
         &datagram(FRIEND, Direction::Sent, 10, 2),
         clock.at(2),
     );
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(3),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(3));
     feed(
         &mut recorder,
         &history,
@@ -778,12 +763,7 @@ fn adds_up_each_stay_across_two_sessions_without_the_time_away() {
         false,
         clock.at(70),
     );
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(40),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(40));
     recorder.heard(
         datagram_of(FRIEND, Direction::Sent, 10, 100),
         false,
@@ -1269,12 +1249,7 @@ fn a_join_row_gone_from_the_file_is_inserted_again() {
         run,
         mut recorder,
     } = opened();
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(0),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
     feed(
         &mut recorder,
         &history,
@@ -1322,12 +1297,7 @@ fn an_ipv6_peers_history_survives_a_reopened_file() {
     } = opened();
     let folder = scratch.path();
     let friend: IpAddr = "2001:4860:4860::8888".parse().expect("an address");
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(0),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
     recorder.heard_at(
         friend,
         datagram_of(FRIEND, Direction::Sent, 100, 1),
@@ -1521,12 +1491,7 @@ fn saves_the_ports_each_side_used_and_how_often_they_changed() {
         run,
         mut recorder,
     } = opened();
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(0),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
     for (seconds, direction, ports) in [
         (
             1,
@@ -1624,12 +1589,7 @@ fn saves_the_gaps_between_the_packets_the_peer_sent() {
         run,
         mut recorder,
     } = opened();
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(0),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
     let received_at = |millis: u64| Datagram {
         direction: Direction::Received,
         bytes: 48,
@@ -1675,12 +1635,7 @@ fn saves_the_highest_packet_and_byte_seconds_with_their_times() {
         run,
         mut recorder,
     } = opened();
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(0),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
     for (millis, bytes) in [(0, 100), (200, 200), (500, 300)] {
         recorder.heard(
             Datagram {
@@ -1739,12 +1694,7 @@ fn saves_a_peak_only_once_its_whole_second_has_ended() {
         run,
         mut recorder,
     } = opened();
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Started(run.clone()),
-        clock.at(0),
-    );
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
     recorder.heard(
         Datagram {
             direction: Direction::Sent,

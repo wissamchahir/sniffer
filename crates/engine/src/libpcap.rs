@@ -185,7 +185,7 @@ mod bindings {
 
     fn list_with(functions: &Functions) -> Result<Vec<Device>, Error> {
         let mut head = ptr::null_mut();
-        let mut error = [0 as c_char; ERROR_BUFFER_BYTES];
+        let mut error = [0; ERROR_BUFFER_BYTES];
         if unsafe { (functions.find_devices)(&raw mut head, error.as_mut_ptr()) } != 0 {
             return Err(Error::PcapError(text(error.as_mut_ptr())));
         }
@@ -346,7 +346,7 @@ mod bindings {
         ) -> Result<Settings, Error> {
             let name = CString::new(adapter).map_err(|_| Error::InvalidInputString)?;
             let functions = functions(library)?;
-            let mut error = [0 as c_char; ERROR_BUFFER_BYTES];
+            let mut error = [0; ERROR_BUFFER_BYTES];
             let handle = unsafe { (functions.create)(name.as_ptr(), error.as_mut_ptr()) };
             if handle.is_null() {
                 return Err(Error::PcapError(text(error.as_mut_ptr())));
@@ -378,7 +378,7 @@ mod bindings {
         }
         let file = File::open(path).map_err(|error| Error::PcapError(error.to_string()))?;
         let handle = file.into_raw_handle();
-        let mut error = [0 as c_char; ERROR_BUFFER_BYTES];
+        let mut error = [0; ERROR_BUFFER_BYTES];
         let capture = unsafe { (functions.open_handle)(handle as isize, error.as_mut_ptr()) };
         if capture.is_null() {
             return Err(Error::PcapError(text(error.as_mut_ptr())));
@@ -394,7 +394,7 @@ mod bindings {
     fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
         let path = CString::new(path.to_string_lossy().as_bytes())
             .map_err(|_| Error::InvalidInputString)?;
-        let mut error = [0 as c_char; ERROR_BUFFER_BYTES];
+        let mut error = [0; ERROR_BUFFER_BYTES];
         let handle = unsafe { (functions.open_offline)(path.as_ptr(), error.as_mut_ptr()) };
         if handle.is_null() {
             return Err(Error::PcapError(text(error.as_mut_ptr())));

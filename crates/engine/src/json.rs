@@ -283,10 +283,10 @@ pub(crate) mod tests {
         assert_eq!(list.items(), [text("registrant"), Json::Bool(true)]);
         assert_eq!(text("abuse").text(), Some("abuse"));
         assert_eq!(Json::Number(24.0).text(), None);
-        assert_eq!(text("abuse").items(), &[] as &[Json]);
+        assert_eq!(text("abuse").items(), Vec::<Json>::new());
         let answer = object(vec![("name", text("GOGL"))]);
         assert_eq!(answer.members(), [("name".to_owned(), text("GOGL"))]);
-        assert_eq!(text("name").members(), &[] as &[(String, Json)]);
+        assert_eq!(text("name").members(), Vec::<(String, Json)>::new());
     }
 
     #[test]

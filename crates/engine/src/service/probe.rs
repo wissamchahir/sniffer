@@ -28,7 +28,10 @@ impl Probe {
         }
     }
 
-    pub(super) fn follow<S: Service>(&self, clock: &Clock, letters: &SyncSender<Letter<S>>) {
+    pub(super) fn follow<S>(&self, clock: &Clock, letters: &SyncSender<Letter<S>>)
+    where
+        S: Service,
+    {
         clock.follow(letters.clone(), Arc::clone(&self.presence));
     }
 
@@ -48,7 +51,10 @@ impl Probe {
         self.doorbell.ring();
     }
 
-    pub(super) fn errand<S: Service>(&self, letters: &SyncSender<Letter<S>>) -> Errand {
+    pub(super) fn errand<S>(&self, letters: &SyncSender<Letter<S>>) -> Errand
+    where
+        S: Service,
+    {
         self.errands.fetch_add(1, Ordering::SeqCst);
         let letters = letters.clone();
         Errand {
@@ -90,7 +96,10 @@ impl Askers {
         }
     }
 
-    pub(super) fn has_answered_flush<S: Service>(&mut self, letter: Letter<S>) -> bool {
+    pub(super) fn has_answered_flush<S>(&mut self, letter: Letter<S>) -> bool
+    where
+        S: Service,
+    {
         match letter {
             #[cfg(test)]
             Letter::Barrier(answered) => {

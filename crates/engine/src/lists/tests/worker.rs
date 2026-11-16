@@ -584,12 +584,12 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
     let aged: String = fs::read_to_string(&ledger)
         .expect("the ledger is saved")
         .lines()
-        .map(|line| {
+        .flat_map(|line| {
             let mut columns: Vec<&str> = line.split('\t').collect();
             if let Some(updated) = columns.get_mut(1) {
                 *updated = "1700000000";
             }
-            columns.join("\t") + "\n"
+            [columns.join("\t"), "\n".to_owned()]
         })
         .collect();
     let failures = [

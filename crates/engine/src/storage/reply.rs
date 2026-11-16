@@ -87,10 +87,13 @@ impl<T: Send + 'static> StorageReply<T> {
     }
 }
 
-pub fn ask<T: Send + 'static>(
+pub fn ask<T>(
     storage: &Handle<StorageService>,
     command: impl FnOnce(StorageReply<T>) -> Command,
-) -> Result<T, Problem> {
+) -> Result<T, Problem>
+where
+    T: Send + 'static,
+{
     let (reply, answer) = StorageReply::channel();
     storage.has_sent(command(reply));
     answer.recv().unwrap_or(Err(Problem::Stopped))

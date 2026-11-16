@@ -298,10 +298,13 @@ fn run(
 }
 
 #[cfg(any(windows, test))]
-fn filtered<T: libpcap::Activated>(
+fn filtered<T>(
     mut capture: libpcap::Capture<T>,
     network: AddressBlock,
-) -> Result<libpcap::Capture<T>, libpcap::Error> {
+) -> Result<libpcap::Capture<T>, libpcap::Error>
+where
+    T: libpcap::Activated,
+{
     capture.filter(&filter(network))?;
     Ok(capture)
 }

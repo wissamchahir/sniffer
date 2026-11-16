@@ -64,11 +64,10 @@ fn udp_table(family: u32) -> Result<Vec<u8>, Message> {
     }
 }
 
-fn rows<Row: Copy>(
-    table: &[u8],
-    first: usize,
-    endpoint: impl Fn(Row) -> Endpoint,
-) -> Vec<Endpoint> {
+fn rows<Row>(table: &[u8], first: usize, endpoint: impl Fn(Row) -> Endpoint) -> Vec<Endpoint>
+where
+    Row: Copy,
+{
     let count = table
         .first_chunk::<{ size_of::<u32>() }>()
         .map_or(0, |count| u32::from_ne_bytes(*count));

@@ -51,7 +51,10 @@ impl LookupAnswers for Heard {
     }
 }
 
-fn lent<Held: Deref>(answer: &Answer<Held>) -> Answer<&Held::Target> {
+fn lent<Held>(answer: &Answer<Held>) -> Answer<&Held::Target>
+where
+    Held: Deref,
+{
     match answer {
         Answer::Waiting => Answer::Waiting,
         Answer::Offline => Answer::Offline,
@@ -1023,7 +1026,7 @@ fn reads_mobile_from_the_answers_and_waits_for_them() {
         ),
         (
             Answer::Waiting,
-            Answer::Found(Box::new(mobile_pool.clone())),
+            Answer::Found(Box::new(mobile_pool)),
             Classification::Provisional(by_registration.clone()),
         ),
     ] {

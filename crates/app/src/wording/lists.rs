@@ -216,7 +216,7 @@ pub(crate) fn classification(classification: &Classification<'_>, is_tunnel: boo
         Matched::Registration => ", RDAP".to_owned(),
         Matched::Nothing => String::new(),
     };
-    let text = ip_type(typing.ip_type).to_owned() + &matched;
+    let text = format!("{}{matched}", ip_type(typing.ip_type));
     let mut marks = Vec::new();
     if typing.is_stale {
         marks.push("stale");

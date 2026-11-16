@@ -121,7 +121,10 @@ pub struct Counts {
     pub without_header: u64,
 }
 
-fn count<Value: Ord>(counted: &mut Counted<Value>, value: Value) {
+fn count<Value>(counted: &mut Counted<Value>, value: Value)
+where
+    Value: Ord,
+{
     let times = counted.entry(value).or_insert(0);
     *times = times.saturating_add(1);
 }

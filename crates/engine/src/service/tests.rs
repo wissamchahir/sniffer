@@ -107,7 +107,7 @@ impl Service for Plain {
     fn command(&mut self, word: String, _now: Moment) {
         let _ = self
             .mailbox
-            .sink(|spoken: String| spoken + " again")
+            .sink(|spoken: String| format!("{spoken} again"))
             .has_delivered(word);
     }
 
@@ -132,7 +132,7 @@ impl Service for Once {
     fn command(&mut self, word: String, _now: Moment) {
         let _ = self
             .mailbox
-            .sink(|spoken: String| spoken + " again")
+            .sink(|spoken: String| format!("{spoken} again"))
             .has_delivered(word);
     }
 
@@ -538,7 +538,7 @@ struct Gated {
 }
 
 impl Gated {
-    fn pass(&mut self, number: u32) {
+    fn pass(&self, number: u32) {
         let _ = self.started.send(number);
         let _ = self.gate.recv_timeout(PATIENCE);
         let _ = self.heard.send(number);
@@ -712,7 +712,7 @@ fn a_service_without_a_timer_waits_for_its_next_letter() {
     let changes = Changes::default();
     let handle =
         start(Vec::new(), &changes, |log, mailbox| Plain { log, mailbox }).expect("it starts");
-    let commands = handle.commands().clone();
+    let commands = handle.commands();
     assert!(commands.has_sent("hello".to_owned()));
     assert!(settle(&changes, &handle.view(), |log| *log == ["hello again"]));
 }
@@ -1382,10 +1382,10 @@ fn a_letter_left_behind_counts_as_much_as_it_weighs() {
     for _ in 0..=ceiling {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let heard_numbers: Vec<u32> = (0..=ceiling)
+    let heard_count = (0..=ceiling)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
-        .collect();
-    assert_eq!(heard_numbers.len(), MAILBOX_CEILING + 1);
+        .count();
+    assert_eq!(heard_count, MAILBOX_CEILING + 1);
     assert_eq!(handle.left_behind(), 7);
 }
 

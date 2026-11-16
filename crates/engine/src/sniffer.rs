@@ -363,7 +363,10 @@ pub(crate) struct Queues {
 }
 
 #[cfg(all(test, windows))]
-fn queue<S: Service>(handle: &Handle<S>) -> Queue {
+fn queue<S>(handle: &Handle<S>) -> Queue
+where
+    S: Service,
+{
     Queue {
         backlog: handle.backlog(),
         left_behind: handle.left_behind(),

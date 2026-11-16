@@ -197,7 +197,7 @@ mod tests {
         fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
         fs::write(&path, "2026-11-16T10:00:00Z capture 1 started\n").expect("written");
         let looks = AtomicUsize::new(0);
-        let written = path.clone();
+        let written = path;
         let followed = run_creating_with(
             &["logs", "--follow"],
             parts_of(&scratch, Vec::new()),

@@ -340,7 +340,7 @@ fn refuses_numbers_that_contradict_the_rules() {
         let report = report_with(number, Some(line));
         assert_eq!(
             Numbers::read(&report),
-            Err(Refusal::Contradicts(contradiction.clone())),
+            Err(Refusal::Contradicts(contradiction)),
             "{line}"
         );
     }

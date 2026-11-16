@@ -353,7 +353,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         }
     }
 
-    fn commit(&mut self, name: &FileName, written: Written, index: &Index) -> Result<(), Failure> {
+    fn commit(&self, name: &FileName, written: Written, index: &Index) -> Result<(), Failure> {
         if let Some(categories) = index.categories() {
             self.shelf
                 .put(

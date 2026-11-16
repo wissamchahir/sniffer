@@ -163,13 +163,19 @@ impl MaxMindDatabase {
 
 type Records = OnceLock<Result<usize, GeoIpError>>;
 
-fn most_items<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
+fn most_items<S>(reader: &Reader<S>) -> Result<usize, GeoIpError>
+where
+    S: AsRef<[u8]>,
+{
     usize::try_from(reader.metadata().node_count)
         .map(|nodes| nodes.saturating_add(1))
         .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
 }
 
-fn has_a_record<S: AsRef<[u8]>>(reader: &Reader<S>) -> bool {
+fn has_a_record<S>(reader: &Reader<S>) -> bool
+where
+    S: AsRef<[u8]>,
+{
     most_items(reader).is_ok_and(|limit| {
         reader
             .networks(WithinOptions::default())
@@ -177,7 +183,10 @@ fn has_a_record<S: AsRef<[u8]>>(reader: &Reader<S>) -> bool {
     })
 }
 
-fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
+fn count<S>(reader: &Reader<S>) -> Result<usize, GeoIpError>
+where
+    S: AsRef<[u8]>,
+{
     #[cfg(test)]
     WALKS.with(|walks| walks.set(walks.get() + 1));
     let limit = most_items(reader)?;
@@ -233,7 +242,10 @@ impl CityReader {
     }
 }
 
-fn city<S: AsRef<[u8]>>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::City<'_>> {
+fn city<S>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::City<'_>>
+where
+    S: AsRef<[u8]>,
+{
     reader
         .lookup(address)
         .ok()?

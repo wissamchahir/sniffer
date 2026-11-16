@@ -878,8 +878,8 @@ fn reports_a_recorder_that_panicked_as_a_failure() {
     let recording = writing_to(&sniffer, Panicking);
     let error = recording.finish().expect_err("the recorder panicked");
     assert!(matches!(
-        error,
-        RecordingError::Stopped(ref stopped)
+        &error,
+        RecordingError::Stopped(stopped)
             if stopped.cause == Cause::Said(Message::new("the disk vanished"))
     ));
 }

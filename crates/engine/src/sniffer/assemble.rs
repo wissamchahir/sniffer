@@ -127,10 +127,13 @@ impl Parts {
     }
 }
 
-fn history_sink<S: Service>(
+fn history_sink<S>(
     mailbox: &Mailbox<S>,
     wrap: impl Fn(Vec<Feed>) -> S::Event + Send + Sync + 'static,
-) -> Sink<Vec<Feed>> {
+) -> Sink<Vec<Feed>>
+where
+    S: Service,
+{
     mailbox.sink_weighing(
         wrap,
         |feeds| feeds.iter().any(Feed::is_run_letter),

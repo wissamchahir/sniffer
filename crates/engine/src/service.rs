@@ -105,11 +105,14 @@ pub enum Waited<T> {
     Interrupted,
 }
 
-pub fn start<S: Service>(
+pub fn start<S>(
     initial: S::State,
     changes: &Changes,
     build: impl FnOnce(Publisher<S::State>, Mailbox<S>) -> S,
-) -> Result<Handle<S>, StartError> {
+) -> Result<Handle<S>, StartError>
+where
+    S: Service,
+{
     start_on(
         thread::Builder::new().name(S::THREAD.to_owned()),
         initial,
@@ -118,12 +121,15 @@ pub fn start<S: Service>(
     )
 }
 
-pub(crate) fn start_on<S: Service>(
+pub(crate) fn start_on<S>(
     thread: thread::Builder,
     initial: S::State,
     changes: &Changes,
     build: impl FnOnce(Publisher<S::State>, Mailbox<S>) -> S,
-) -> Result<Handle<S>, StartError> {
+) -> Result<Handle<S>, StartError>
+where
+    S: Service,
+{
     let doorbell = changes.doorbell();
     let lifecycle = Arc::new(Lifecycle::new(doorbell.deaths()));
     let (letters, letters_inbox) = mpsc::sync_channel(MAILBOX_CEILING);
@@ -160,7 +166,7 @@ pub(crate) fn start_on<S: Service>(
     };
     let running = Running {
         lifecycle: Arc::clone(&lifecycle),
-        doorbell: doorbell.clone(),
+        doorbell,
         ended,
     };
     let clock = changes.clock();
@@ -189,13 +195,10 @@ pub(crate) fn start_on<S: Service>(
         })
 }
 
-fn drive<S: Service>(
-    mut service: S,
-    inbox: &Inbox<S>,
-    lifecycle: &Lifecycle,
-    clock: &Clock,
-    log: &Log,
-) {
+fn drive<S>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, clock: &Clock, log: &Log)
+where
+    S: Service,
+{
     let visit = inbox.probe.enter();
     let ran = panic::catch_unwind(AssertUnwindSafe(|| {
         service.begin(clock.now());
@@ -274,14 +277,20 @@ fn drive<S: Service>(
     log.write(entry);
 }
 
-fn next_command<S: Service>(inbox: &Inbox<S>, lifecycle: &Lifecycle) -> Option<S::Command> {
+fn next_command<S>(inbox: &Inbox<S>, lifecycle: &Lifecycle) -> Option<S::Command>
+where
+    S: Service,
+{
     if lifecycle.is_stopping() {
         return None;
     }
     inbox.commands.try_recv().ok()
 }
 
-fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>, clock: &Clock) {
+fn drain<S>(service: &mut S, inbox: &Inbox<S>, clock: &Clock)
+where
+    S: Service,
+{
     loop {
         if let Ok(command) = inbox.commands.try_recv() {
             service.command(command, clock.now());

@@ -260,11 +260,10 @@ fn is_sourced(row: &Json) -> bool {
     })
 }
 
-fn known<Table: Copy>(
-    row: &Json,
-    tables: &[Table],
-    key: impl Fn(Table) -> &'static str,
-) -> Option<Table> {
+fn known<Table>(row: &Json, tables: &[Table], key: impl Fn(Table) -> &'static str) -> Option<Table>
+where
+    Table: Copy,
+{
     row.member("table")?
         .known(|name| tables.iter().copied().find(|table| key(*table) == name))
 }

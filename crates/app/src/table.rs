@@ -1,6 +1,9 @@
 use std::borrow::Borrow;
 
-pub(crate) fn text<S: Borrow<str>>(lines: &[S]) -> String {
+pub(crate) fn text<S>(lines: &[S]) -> String
+where
+    S: Borrow<str>,
+{
     format!("{}\n", lines.join("\n"))
 }
 

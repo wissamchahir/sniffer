@@ -470,11 +470,14 @@ impl<'given> Options<'given> {
             .map(|(_, argument)| *argument)
     }
 
-    pub(crate) fn parsed<T: FromStr>(
+    pub(crate) fn parsed<T>(
         &self,
         name: &str,
         refused: fn(&str) -> String,
-    ) -> Result<Option<T>, CommandFailure> {
+    ) -> Result<Option<T>, CommandFailure>
+    where
+        T: FromStr,
+    {
         self.get(name)
             .map(|given| {
                 given

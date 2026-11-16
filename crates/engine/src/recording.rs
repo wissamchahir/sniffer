@@ -735,7 +735,10 @@ pub struct Entries<R> {
     bytes: Vec<u8>,
 }
 
-pub fn entries<R: BufRead>(input: R) -> Entries<R> {
+pub fn entries<R>(input: R) -> Entries<R>
+where
+    R: BufRead,
+{
     Entries {
         input,
         stage: Stage::Header,

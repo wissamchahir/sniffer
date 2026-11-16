@@ -85,7 +85,7 @@ mod tests {
     fn written_and_read(entries: &[Entry]) -> Vec<Entry> {
         let text: String = std::iter::once(recording::first_line())
             .chain(entries.iter().map(ToString::to_string))
-            .map(|line| line + "\n")
+            .flat_map(|line| [line, "\n".to_owned()])
             .collect();
         recording::entries(Cursor::new(text))
             .collect::<Result<Vec<_>, _>>()

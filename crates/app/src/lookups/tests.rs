@@ -570,7 +570,7 @@ fn sniffer_with_two_deaths() -> Sniffer {
         &crate::test_support::is_never_interrupted,
     );
     assert!(
-        matches!(lists, Readiness::Stopped(Why::Service(ref stopped)) if stopped.cause == Cause::Said(Message::new("the lists service gives up"))),
+        matches!(&lists, Readiness::Stopped(Why::Service(stopped)) if stopped.cause == Cause::Said(Message::new("the lists service gives up"))),
         "{lists:?}"
     );
     drop(release);
@@ -587,7 +587,7 @@ fn sniffer_with_two_deaths() -> Sniffer {
     ));
     let lookups = lookups_stopped();
     assert!(
-        matches!(lookups, Readiness::Stopped(Why::Service(ref stopped)) if stopped.cause == Cause::Said(Message::new("the lookups service gives up"))),
+        matches!(&lookups, Readiness::Stopped(Why::Service(stopped)) if stopped.cause == Cause::Said(Message::new("the lookups service gives up"))),
         "{lookups:?}"
     );
     sniffer

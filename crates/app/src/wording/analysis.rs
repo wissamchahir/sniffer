@@ -167,7 +167,10 @@ fn lengths(lengths: &Counted<u16>) -> String {
     }
 }
 
-fn counted<Value: Display>(counted: &Counted<Value>) -> String {
+fn counted<Value>(counted: &Counted<Value>) -> String
+where
+    Value: Display,
+{
     listed(
         counted
             .iter()

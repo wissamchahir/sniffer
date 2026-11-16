@@ -214,7 +214,7 @@ impl Database {
                 connection,
                 state: Cell::new(TransactionState::Idle),
             })
-            .ok_or(DatabaseError::refused(DatabaseRefusal::NoConnection))?;
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoConnection))?;
         if code == OK {
             Ok(database)
         } else {
@@ -245,10 +245,10 @@ impl Database {
         }
     }
 
-    pub(crate) fn transaction<T, E: From<DatabaseError>>(
-        &self,
-        work: impl FnOnce(&Self) -> Result<T, E>,
-    ) -> Result<T, E> {
+    pub(crate) fn transaction<T, E>(&self, work: impl FnOnce(&Self) -> Result<T, E>) -> Result<T, E>
+    where
+        E: From<DatabaseError>,
+    {
         self.execute("BEGIN IMMEDIATE").map_err(E::from)?;
         self.state.set(TransactionState::InTransaction);
         let outcome =
