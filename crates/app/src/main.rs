@@ -8,6 +8,8 @@ mod check;
 mod command;
 
 #[cfg(any(windows, test))]
+mod completion;
+#[cfg(any(windows, test))]
 mod devices;
 #[cfg(any(windows, test))]
 mod display;
@@ -71,13 +73,15 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 58] = [
+    const SOURCES: [(&str, &str); 61] = [
         ("alerts.rs", include_str!("alerts.rs")),
         ("capture.rs", include_str!("capture.rs")),
         ("capture/tests.rs", include_str!("capture/tests.rs")),
         ("check.rs", include_str!("check.rs")),
         ("check/tests.rs", include_str!("check/tests.rs")),
         ("command.rs", include_str!("command.rs")),
+        ("completion.rs", include_str!("completion.rs")),
+        ("completion/tests.rs", include_str!("completion/tests.rs")),
         ("command/tests.rs", include_str!("command/tests.rs")),
         ("devices.rs", include_str!("devices.rs")),
         ("display.rs", include_str!("display.rs")),
@@ -124,6 +128,10 @@ mod tests {
         ),
         ("wording/capture.rs", include_str!("wording/capture.rs")),
         ("wording/check.rs", include_str!("wording/check.rs")),
+        (
+            "wording/completion.rs",
+            include_str!("wording/completion.rs"),
+        ),
         ("wording/general.rs", include_str!("wording/general.rs")),
         ("wording/lists.rs", include_str!("wording/lists.rs")),
         (

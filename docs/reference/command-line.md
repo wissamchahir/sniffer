@@ -14,14 +14,14 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer status [--adapter ID] [--json]`                                                                                            | Prints Npcap's state, and the adapter Sniffer would capture on and why                                                                                                                                             |
 | `sniffer check [--adapter ID] [--for N] [--json]`                                                                                   | Checks Npcap, the adapters and console sharing, and with `--for N` a capture of N seconds, and says what to do about each problem                                                                                  |
 | `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]`                                 | Captures, prints the peer table each time it changes, pauses or resumes when you type it, keeps peers your hide rules hide out of it, or every device but the one you chose, or every process but the one you name |
-| `sniffer label --peer ADDRESS [--text TEXT] [--json]`                                                                               | Saves a peer's label, or clears it without `--text`                                                                                                                                                                |
-| `sniffer note --peer ADDRESS [--text TEXT] [--json]`                                                                                | Saves a peer's note, or clears it without `--text`                                                                                                                                                                 |
-| `sniffer list (--peer ADDRESS --add LIST \| --peer ADDRESS --remove LIST \| --add LIST --from FILE [--check]) [--json]`             | Adds a peer to one of your lists, takes it off, adds every address in a plain text file, or checks what it would add and skip with `--check`                                                                       |
+| `sniffer label --peer PEER [--text TEXT] [--json]`                                                                                  | Saves a peer's label, or clears it without `--text`                                                                                                                                                                |
+| `sniffer note --peer PEER [--text TEXT] [--json]`                                                                                   | Saves a peer's note, or clears it without `--text`                                                                                                                                                                 |
+| `sniffer list (--peer PEER --add LIST \| --peer PEER --remove LIST \| --add LIST --from FILE [--check]) [--json]`                   | Adds a peer to one of your lists, takes it off, adds every address in a plain text file, or checks what it would add and skip with `--check`                                                                       |
 | `sniffer choose (--adapter (ID \| automatic) \| --device (HARDWARE \| all) \| --mirror (on \| off)) [--json]`                       | Remembers the adapter that `status`, `watch` and `record` capture on, the device whose packets count, and whether the adapter opens in promiscuous mode for a switch's mirror port                                 |
 | `sniffer alerts [--new-peer (on \| off)] [--listed-peer (on \| off)] [--new-device (on \| off)] [--line-loss (on \| off)] [--json]` | Lists your four alerts and whether each is on, or turns the ones you name on or off                                                                                                                                |
 | `sniffer settings [--json]`                                                                                                         | Lists every setting with its value, its default and whether you set it                                                                                                                                             |
 | `sniffer set NAME VALUE [--json]`                                                                                                   | Changes one setting that `sniffer settings` lists, and refuses a value of the wrong kind                                                                                                                           |
-| `sniffer peer --peer ADDRESS [--json]`                                                                                              | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets                                                                                                    |
+| `sniffer peer --peer PEER [--json]`                                                                                                 | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets                                                                                                    |
 | `sniffer history [--json]`                                                                                                          | Lists every peer in your history                                                                                                                                                                                   |
 | `sniffer export FILE [--json]`                                                                                                      | Writes your labels, notes and lists to one new file                                                                                                                                                                |
 | `sniffer import FILE [--replace] [--check] [--json]`                                                                                | Merges a notebook file into yours, lets the file win where both marked an address with `--replace`, or checks what it would do with `--check`                                                                      |
@@ -36,6 +36,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer ping (ADDRESS \| --peer ADDRESS) [--count N] [--timeout MILLISECONDS] [--json]`                                            | Sends ICMP echoes to an IPv4 or IPv6 address, or to a peer in your history, one a second, and prints each answer and the times                                                                                     |
 | `sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS] [--json]`                                                           | Sends ICMP echoes to an IPv4 or IPv6 address with a hop limit that rises one hop at a time, and prints each hop's address and times                                                                                |
 | `sniffer logs [--follow] [--json]`                                                                                                  | Prints Sniffer's log of when its parts started, stopped or failed, and keeps printing new lines with `--follow` until Ctrl+C                                                                                       |
+| `sniffer completion powershell`                                                                                                     | Prints a PowerShell script that completes sniffer's commands, options and known values                                                                                                                             |
 
 With no command, Sniffer prints the help.
 
@@ -54,7 +55,10 @@ With no command, Sniffer prints the help.
 - `--process NAME` takes a program's file name as Task Manager's Details tab shows it, such as `cs2.exe`, in any case, with or without `.exe`, and a name of spaces alone is refused.
 - An argument that isn't text is refused, so Sniffer never opens a file under a name other than the one you gave.
 - Without `--adapter`, `devices`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
-- `--peer ADDRESS` takes an IPv4 or IPv6 address.
+- `--peer PEER`, in `label`, `note`, `list` and `peer`, takes an IPv4 or IPv6 address, one of your labels, in any case, or a row number from `sniffer history`, counting from 1.
+  Sniffer tries an address first, then a label, then a row number, so a label that is a number names its peer, not that row.
+  A label two peers share stops the command with nothing changed, names both addresses, and exits with 3.
+- `--peer ADDRESS`, in `ping`, takes an IPv4 or IPv6 address.
 - `--count N` takes a whole number of 1 or more, and `--timeout MILLISECONDS` a whole number of milliseconds, 1 or more.
 - `--hops N` takes a whole number from 1 to 255, the largest a hop limit can be.
 - A value with spaces goes in quotes, such as `--text "Friend from GTA"`.
@@ -72,6 +76,7 @@ With no command, Sniffer prints the help.
 | 0    | The command did what it says                              |
 | 1    | It couldn't, and said why                                 |
 | 2    | The command line was wrong, and Sniffer printed its usage |
+| 3    | A label names more than one peer, and nothing changed     |
 
 A wrong command line and a failure print to the error output.
 With `--json` anywhere on the command line, that error is one JSON object, as the next section says.
@@ -90,6 +95,7 @@ The message is the sentence Sniffer prints without `--json`, and the code is one
 | `service_stopped`  | 1         | A service Sniffer waited for stopped, such as the capture service                  |
 | `notebook_problem` | 1         | Sniffer couldn't read your labels, notes and lists                                 |
 | `late`             | 1         | A service didn't answer in time, such as a capture that didn't start in 30 seconds |
+| `ambiguous_peer`   | 3         | `--peer` named a label that more than one peer has, and the message lists them     |
 | `interrupted`      | 1         | You pressed Ctrl+C or closed the window before Sniffer was ready                   |
 | `reported`         | 1         | Sniffer couldn't do all of it, and the JSON on the normal output says why          |
 
@@ -693,9 +699,10 @@ sniffer watch --for 60 --json
 
 ### `sniffer label`
 
-Usage: `sniffer label --peer ADDRESS [--text TEXT] [--json]`
+Usage: `sniffer label --peer PEER [--text TEXT] [--json]`
 
 Saves a peer's label, or clears it when `--text` is missing or holds only whitespace.
+`--peer` takes an address, one of your labels or a row number from `sniffer history`, as [Every command](#every-command) says.
 
 ```text
 > sniffer label --peer 203.0.113.7 --text "Friend from GTA"
@@ -706,17 +713,18 @@ With `--json`, it prints the `peer` and its `label`, `null` once cleared.
 
 #### Options
 
-| Option   | Takes     | Default | Does                                                          |
-| -------- | --------- | ------- | ------------------------------------------------------------- |
-| `--peer` | `ADDRESS` | none    | Names the peer, an IPv4 or IPv6 address                       |
-| `--text` | `TEXT`    | none    | Saves this text as the label, and clears the label without it |
-| `--json` | none      | none    | Prints one JSON object instead of text                        |
+| Option   | Takes  | Default | Does                                                                                              |
+| -------- | ------ | ------- | ------------------------------------------------------------------------------------------------- |
+| `--peer` | `PEER` | none    | Names the peer: an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history |
+| `--text` | `TEXT` | none    | Saves this text as the label, and clears the label without it                                     |
+| `--json` | none   | none    | Prints one JSON object instead of text                                                            |
 
 #### Examples
 
 ```text
 sniffer label --peer 203.0.113.7 --text "Friend from GTA"
 sniffer label --peer 203.0.113.7
+sniffer label --peer "Friend from GTA" --text Pal
 sniffer label --peer 203.0.113.7 --text Friend --json
 ```
 
@@ -728,7 +736,7 @@ From a test run of `sniffer label --peer 203.0.113.7 --text Friend --json`:
 
 ### `sniffer note`
 
-Usage: `sniffer note --peer ADDRESS [--text TEXT] [--json]`
+Usage: `sniffer note --peer PEER [--text TEXT] [--json]`
 
 Saves a peer's note, or clears it when `--text` is missing or holds only whitespace.
 
@@ -741,11 +749,11 @@ With `--json`, it prints the `peer` and its `note`, `null` once cleared.
 
 #### Options
 
-| Option   | Takes     | Default | Does                                                        |
-| -------- | --------- | ------- | ----------------------------------------------------------- |
-| `--peer` | `ADDRESS` | none    | Names the peer, an IPv4 or IPv6 address                     |
-| `--text` | `TEXT`    | none    | Saves this text as the note, and clears the note without it |
-| `--json` | none      | none    | Prints one JSON object instead of text                      |
+| Option   | Takes  | Default | Does                                                                                              |
+| -------- | ------ | ------- | ------------------------------------------------------------------------------------------------- |
+| `--peer` | `PEER` | none    | Names the peer: an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history |
+| `--text` | `TEXT` | none    | Saves this text as the note, and clears the note without it                                       |
+| `--json` | none   | none    | Prints one JSON object instead of text                                                            |
 
 #### Examples
 
@@ -763,7 +771,7 @@ From a test run of `sniffer note --peer 203.0.113.7 --json`:
 
 ### `sniffer list`
 
-Usage: `sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check]) [--json]`
+Usage: `sniffer list (--peer PEER --add LIST | --peer PEER --remove LIST | --add LIST --from FILE [--check]) [--json]`
 
 Adds a peer to one of your lists, and `--remove LIST` takes the peer off that list.
 `sniffer list --add LIST --from FILE` reads one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number.
@@ -780,14 +788,14 @@ With `--from`, it prints the `list`, `is_check`, the `added`, `kept` and `replac
 
 #### Options
 
-| Option     | Takes     | Default | Does                                                                                                          |
-| ---------- | --------- | ------- | ------------------------------------------------------------------------------------------------------------- |
-| `--peer`   | `ADDRESS` | none    | Names the peer, an IPv4 or IPv6 address                                                                       |
-| `--add`    | `LIST`    | none    | Adds the peer, or every address in the --from file, to this list                                              |
-| `--remove` | `LIST`    | none    | Takes the peer off this list                                                                                  |
-| `--from`   | `FILE`    | none    | Reads one IPv4 or IPv6 address per line from this text file, to add to the --add list                         |
-| `--check`  | none      | none    | Reads the file as the real command would, prints what it would do and every refused line, and changes nothing |
-| `--json`   | none      | none    | Prints one JSON object instead of text                                                                        |
+| Option     | Takes  | Default | Does                                                                                                          |
+| ---------- | ------ | ------- | ------------------------------------------------------------------------------------------------------------- |
+| `--peer`   | `PEER` | none    | Names the peer: an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history             |
+| `--add`    | `LIST` | none    | Adds the peer, or every address in the --from file, to this list                                              |
+| `--remove` | `LIST` | none    | Takes the peer off this list                                                                                  |
+| `--from`   | `FILE` | none    | Reads one IPv4 or IPv6 address per line from this text file, to add to the --add list                         |
+| `--check`  | none   | none    | Reads the file as the real command would, prints what it would do and every refused line, and changes nothing |
+| `--json`   | none   | none    | Prints one JSON object instead of text                                                                        |
 
 #### Examples
 
@@ -1032,7 +1040,7 @@ From a test run of `sniffer set line.target 1.1.1.1 --json`:
 
 ### `sniffer peer`
 
-Usage: `sniffer peer --peer ADDRESS [--json]`
+Usage: `sniffer peer --peer PEER [--json]`
 
 ```text
 > sniffer peer --peer 203.0.113.7
@@ -1096,15 +1104,16 @@ With `--json`, it prints the `address`, `label`, `note` and `lists`, the `time_z
 
 #### Options
 
-| Option   | Takes     | Default | Does                                    |
-| -------- | --------- | ------- | --------------------------------------- |
-| `--peer` | `ADDRESS` | none    | Names the peer, an IPv4 or IPv6 address |
-| `--json` | none      | none    | Prints one JSON object instead of text  |
+| Option   | Takes  | Default | Does                                                                                              |
+| -------- | ------ | ------- | ------------------------------------------------------------------------------------------------- |
+| `--peer` | `PEER` | none    | Names the peer: an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history |
+| `--json` | none   | none    | Prints one JSON object instead of text                                                            |
 
 #### Examples
 
 ```text
 sniffer peer --peer 203.0.113.7
+sniffer peer --peer 1
 sniffer peer --peer 203.0.113.7 --json
 ```
 
@@ -1191,8 +1200,9 @@ From a test run of `sniffer peer --peer 74.125.250.129 --json` after a capture, 
 
 Usage: `sniffer history [--json]`
 
-`sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
-With `--json`, it prints `peers`, each with its `address`, `first_seen`, `last_seen`, and its `sniffs`, `joins` and `rejoins` counts.
+`sniffer history` prints one line per peer, the one seen last first, such as `1. 74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
+The number is the peer's row, which `--peer` takes in `label`, `note`, `list` and `peer`.
+With `--json`, it prints `peers`, each with its `row`, `address`, `first_seen`, `last_seen`, and its `sniffs`, `joins` and `rejoins` counts.
 
 #### Options
 
@@ -1213,6 +1223,7 @@ From a test run of `sniffer history --json`:
 {
   "peers": [
     {
+      "row": 1,
       "address": "74.125.250.129",
       "first_seen": "2025-11-07T14:16:25Z",
       "last_seen": "2025-11-07T14:16:25Z",
@@ -1925,4 +1936,37 @@ From a test run of `sniffer logs --json`:
 ```jsonl
 {"time":"2026-11-16T10:00:00Z","event":"capture 1 started"}
 {"time":"2026-11-16T10:00:01Z","event":"capture 1 closed"}
+```
+
+## Shell completion
+
+### `sniffer completion`
+
+Usage: `sniffer completion powershell`
+
+Prints a PowerShell script that registers a native argument completer for `sniffer` and `sniffer.exe` with [`Register-ArgumentCompleter -Native`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/register-argumentcompleter).
+The script is built from the same command table as `sniffer help`, so it holds every command, each command's options, and the values Sniffer knows without asking anything, such as `automatic` for `--adapter`, `all` for `--device` and `on` or `off` for `--mirror` and each alert.
+An option that takes a value Sniffer can't list offline, such as `--for N` or `--save FILE`, offers nothing after it, and PowerShell completes file names instead.
+Each completion is a [`CompletionResult`](https://learn.microsoft.com/en-us/dotnet/api/system.management.automation.completionresult.-ctor) of type `Command`, `ParameterName` or `ParameterValue`.
+Any other shell name, or none, is refused with exit code 2.
+
+#### Adding it to your profile
+
+[`$PROFILE`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_profiles) is the path of the profile PowerShell runs when it starts, and it doesn't exist until you create it.
+Create it if it is missing, then add the script's line to it:
+
+```powershell
+if (!(Test-Path -Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content -Path $PROFILE -Value 'sniffer completion powershell | Out-String | Invoke-Expression'
+```
+
+Open a new PowerShell window, and `sniffer wa` followed by Tab completes to `sniffer watch`.
+Windows PowerShell and PowerShell 7 each have their own profile, so run both lines in each one you use.
+`sniffer.exe` must be on your `PATH` for the profile line to find it.
+
+#### Examples
+
+```text
+sniffer completion powershell
+sniffer completion powershell | Out-String | Invoke-Expression
 ```

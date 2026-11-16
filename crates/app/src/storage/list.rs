@@ -3,7 +3,8 @@ use std::io::Write;
 
 use sniffer_engine::storage::{AddressList, AddressListFailure, Edit, ListName};
 
-use super::{address, save};
+use super::save;
+use super::target::resolve;
 use crate::command::{
     ADD_FLAG, CHECK_FLAG, CommandFailure, FROM_FLAG, Format, Host, PEER_FLAG, REMOVE_FLAG,
     chosen_format, flags, options, print, with_storage,
@@ -45,7 +46,7 @@ pub(super) fn list(
     if is_check {
         return Err(CommandFailure::Usage(wording::check_without_from()));
     }
-    let peer = address(&options)?;
+    let peer = resolve(&options, host)?;
     let (list, is_add) = match (options.get(ADD_FLAG), options.get(REMOVE_FLAG)) {
         (Some(list), None) => (list, true),
         (None, Some(list)) => (list, false),

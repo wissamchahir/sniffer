@@ -468,6 +468,7 @@ fn the_error_table_names_every_failure_code_and_its_exit_code() {
         CommandFailure::ServiceStopped(String::new()),
         CommandFailure::NotebookProblem(String::new()),
         CommandFailure::Late(String::new()),
+        CommandFailure::Ambiguous(String::new()),
         CommandFailure::Interrupted,
         CommandFailure::Reported,
     ];

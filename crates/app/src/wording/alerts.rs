@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use sniffer_engine::alerts::{Alert, AlertKind, switch_word};
 use sniffer_engine::watching::DeviceChoice;
 
-use super::general::{JSON_OPTION, shown};
+use super::general::{JSON_OPTION, ON_OR_OFF, shown};
 use crate::command::{
     CommandOption, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
 };
@@ -17,25 +17,29 @@ pub(crate) const ALERTS_OPTIONS: &[CommandOption] = &[
         Some("on or off"),
         Some("off"),
         "Tells you when a new peer appears",
-    ),
+    )
+    .with_values(ON_OR_OFF),
     CommandOption::new(
         LISTED_PEER_FLAG,
         Some("on or off"),
         Some("off"),
         "Tells you when a peer on one of your lists joins",
-    ),
+    )
+    .with_values(ON_OR_OFF),
     CommandOption::new(
         NEW_DEVICE_FLAG,
         Some("on or off"),
         Some("off"),
         "Tells you when a new device appears on the console's network",
-    ),
+    )
+    .with_values(ON_OR_OFF),
     CommandOption::new(
         LINE_LOSS_FLAG,
         Some("on or off"),
         Some("off"),
         "Tells you when your line starts losing packets",
-    ),
+    )
+    .with_values(ON_OR_OFF),
     JSON_OPTION,
 ];
 pub(crate) const ALERTS_EXAMPLES: &[&str] = &[

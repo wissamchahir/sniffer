@@ -15,8 +15,8 @@ use crate::interrupt;
 use crate::json::{JSON_FLAG, Json};
 use crate::toast::{Notice, Refusal};
 use crate::{
-    alerts, capture, check, devices, lists, logs, lookups, ping, recording, settings, storage,
-    traceroute, wording,
+    alerts, capture, check, completion, devices, lists, logs, lookups, ping, recording, settings,
+    storage, traceroute, wording,
 };
 
 type StaticText<'text> = &'text str;
@@ -56,6 +56,7 @@ pub(crate) struct CommandOption {
     pub(crate) takes: Option<StaticText<'static>>,
     pub(crate) default: Option<StaticText<'static>>,
     pub(crate) does: StaticText<'static>,
+    pub(crate) values: &'static [StaticText<'static>],
 }
 
 impl CommandOption {
@@ -70,7 +71,12 @@ impl CommandOption {
             takes,
             default,
             does,
+            values: &[],
         }
+    }
+
+    pub(crate) const fn with_values(self, values: &'static [StaticText<'static>]) -> Self {
+        Self { values, ..self }
     }
 }
 
@@ -151,6 +157,7 @@ const GROUPS: &[&[Subcommand]] = &[
     ping::COMMANDS,
     traceroute::COMMANDS,
     logs::COMMANDS,
+    completion::COMMANDS,
 ];
 
 const COMMANDS: &[Subcommand] = &[
@@ -179,6 +186,7 @@ pub(crate) enum CommandFailure {
     ServiceStopped(String),
     NotebookProblem(String),
     Late(String),
+    Ambiguous(String),
     Interrupted,
     Reported,
 }
@@ -187,6 +195,7 @@ impl CommandFailure {
     fn exit_code(&self) -> u8 {
         match self {
             Self::Usage(_) => 2,
+            Self::Ambiguous(_) => 3,
             Self::Unable(_)
             | Self::ServiceStopped(_)
             | Self::NotebookProblem(_)
@@ -203,6 +212,7 @@ impl CommandFailure {
             Self::ServiceStopped(_) => "service_stopped",
             Self::NotebookProblem(_) => "notebook_problem",
             Self::Late(_) => "late",
+            Self::Ambiguous(_) => "ambiguous_peer",
             Self::Interrupted => "interrupted",
             Self::Reported => "reported",
         }
@@ -214,7 +224,8 @@ impl CommandFailure {
             | Self::Unable(message)
             | Self::ServiceStopped(message)
             | Self::NotebookProblem(message)
-            | Self::Late(message) => Some(message),
+            | Self::Late(message)
+            | Self::Ambiguous(message) => Some(message),
             Self::Interrupted | Self::Reported => None,
         }
     }
@@ -225,7 +236,8 @@ impl CommandFailure {
             | Self::Unable(message)
             | Self::ServiceStopped(message)
             | Self::NotebookProblem(message)
-            | Self::Late(message) => message,
+            | Self::Late(message)
+            | Self::Ambiguous(message) => message,
             Self::Interrupted => wording::INTERRUPTED,
             Self::Reported => wording::REPORTED,
         };
@@ -417,12 +429,13 @@ fn dispatch(
         | CommandFailure::ServiceStopped(_)
         | CommandFailure::NotebookProblem(_)
         | CommandFailure::Late(_)
+        | CommandFailure::Ambiguous(_)
         | CommandFailure::Interrupted
         | CommandFailure::Reported => failure,
     })
 }
 
-fn commands() -> impl Iterator<Item = &'static Subcommand> {
+pub(crate) fn commands() -> impl Iterator<Item = &'static Subcommand> {
     GROUPS.iter().flat_map(|group| group.iter())
 }
 

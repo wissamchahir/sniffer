@@ -3,7 +3,8 @@ use std::net::IpAddr;
 
 use sniffer_engine::storage::{Edit, NonEmptyText};
 
-use super::{address, save};
+use super::save;
+use super::target::resolve;
 use crate::command::{
     CommandFailure, CommandOption, Host, Options, TEXT_FLAG, chosen_format, flags, options,
 };
@@ -58,7 +59,7 @@ fn text(
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
     let options = options(&arguments, &flags(kind.options()))?;
-    let peer = address(&options)?;
+    let peer = resolve(&options, host)?;
     let text = text_of(&options);
     let shown = text.as_ref().map(NonEmptyText::text);
     let done = kind.done(peer, shown);

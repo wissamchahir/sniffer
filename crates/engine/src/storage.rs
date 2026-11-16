@@ -141,6 +141,15 @@ impl Stored {
         self.notes.note(peer)
     }
 
+    pub fn labels(&self) -> Result<Vec<(IpAddr, String)>, Problem> {
+        self.readable()?;
+        Ok(self
+            .notes
+            .labels()
+            .map(|(peer, label)| (peer, label.text.clone()))
+            .collect())
+    }
+
     pub fn file(&self) -> Result<NotebookFile, Problem> {
         self.readable()?;
         Ok(NotebookFile {

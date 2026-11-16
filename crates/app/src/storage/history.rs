@@ -3,7 +3,8 @@ use std::io::Write;
 use sniffer_engine::sniffer::Need;
 use sniffer_engine::storage::Query;
 
-use super::{address, histories, render};
+use super::target::resolve;
+use super::{histories, render};
 use crate::command::{
     CommandFailure, Format, Host, chosen_format, flags, options, unwritable, with_engine,
     with_storage,
@@ -17,7 +18,7 @@ pub(super) fn peer(
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
     let options = options(&arguments, &flags(wording::PEER_OPTIONS))?;
-    let peer = address(&options)?;
+    let peer = resolve(&options, host)?;
     let text = with_engine(host, |sniffer| {
         let notes = sniffer
             .notes(peer)

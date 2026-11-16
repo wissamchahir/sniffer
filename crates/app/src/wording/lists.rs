@@ -13,7 +13,7 @@ use sniffer_engine::location::GeoIpError;
 
 use crate::command::{ADAPTER_FLAG, CONFIRM_FLAG, CommandOption, FOR_FLAG, FROM_FLAG, TRY_FLAG};
 
-use super::general::{JSON_OPTION, ago, counted, folder_error, shown, unreached};
+use super::general::{AUTOMATIC, JSON_OPTION, ago, counted, folder_error, shown, unreached};
 use super::lookups::as_number;
 
 pub(crate) const LISTS_USAGE: &str = "sniffer lists [--for N] [--try LIST --from ADDRESS] [--json]";
@@ -60,7 +60,8 @@ pub(crate) const TYPES_OPTIONS: &[CommandOption] = &[
         Some("ID"),
         Some("Automatic"),
         "Captures on this adapter, an ID from sniffer adapters in any case, or automatic",
-    ),
+    )
+    .with_values(AUTOMATIC),
     CommandOption::new(
         FOR_FLAG,
         Some("N"),

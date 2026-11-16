@@ -244,7 +244,11 @@ pub(crate) const ADAPTER_OPTION: CommandOption = CommandOption::new(
     Some("ID"),
     Some("The adapter sniffer choose saved, or Automatic"),
     "Uses this adapter, an ID from sniffer adapters in any case, or automatic",
-);
+)
+.with_values(AUTOMATIC);
+pub(crate) const AUTOMATIC: &[&str] = &["automatic"];
+pub(crate) const ALL_DEVICES: &[&str] = &["all"];
+pub(crate) const ON_OR_OFF: &[&str] = &["on", "off"];
 pub(crate) const RUN_FOR_OPTION: CommandOption = CommandOption::new(
     FOR_FLAG,
     Some("N"),
