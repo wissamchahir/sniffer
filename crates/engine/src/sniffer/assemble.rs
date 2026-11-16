@@ -109,13 +109,18 @@ fn start_session(
     })
 }
 
-fn start_lookups(
-    changes: &Changes,
-    capture: &Handle<CaptureService>,
+struct LookupInputs {
     system: Box<dyn LookupSystem>,
     network: Arc<dyn Network>,
     folders: Result<Folders, FolderError>,
     special: Arc<Registry>,
+    is_enabled: bool,
+}
+
+fn start_lookups(
+    changes: &Changes,
+    capture: &Handle<CaptureService>,
+    inputs: LookupInputs,
     wiring: &Arc<Wiring>,
 ) -> Result<Handle<LookupService>, StartError> {
     let feeds = capture.commands();
@@ -125,7 +130,15 @@ fn start_lookups(
             feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
             Step::LookupPeers,
         );
+        let LookupInputs {
+            system,
+            network,
+            folders,
+            special,
+            is_enabled,
+        } = inputs;
         LookupService::new(publisher, system, network, folders, mailbox, special)
+            .enabled(is_enabled)
     })
 }
 
@@ -266,10 +279,13 @@ impl Sniffer {
         let lookups = start_lookups(
             &changes,
             &capture,
-            lookup_system,
-            Arc::clone(&network),
-            folders.clone(),
-            Arc::clone(&special),
+            LookupInputs {
+                system: lookup_system,
+                network: Arc::clone(&network),
+                folders: folders.clone(),
+                special: Arc::clone(&special),
+                is_enabled: storage.read(Stored::is_lookups_enabled),
+            },
             &wiring,
         );
         let lookups = lookups?;

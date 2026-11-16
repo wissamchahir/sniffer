@@ -88,6 +88,7 @@ pub struct LookupService {
     hosts: Hosts,
     kept: Option<Kept>,
     shelf_problem: Option<LookupProblem>,
+    is_enabled: bool,
 }
 
 impl LookupService {
@@ -121,7 +122,14 @@ impl LookupService {
             hosts: Hosts::default(),
             kept: None,
             shelf_problem: None,
+            is_enabled: true,
         }
+    }
+
+    #[must_use]
+    pub fn enabled(mut self, is_enabled: bool) -> Self {
+        self.is_enabled = is_enabled;
+        self
     }
 
     fn want(&mut self, address: IpAddr, now: Moment) -> LookUpAnswer {
@@ -150,6 +158,14 @@ impl LookupService {
     }
 
     fn admit(&mut self, address: PublicAddress, now: Moment) {
+        if !self.is_enabled {
+            self.lookups.update(|lookups| {
+                lookups.admit(address, KeptAnswers::default());
+                lookups.fail_registration(address.address(), LookupFailure::Off);
+                lookups.fail_hostname(address.address(), LookupFailure::Off);
+            });
+            return;
+        }
         let hostname = self
             .kept
             .as_mut()

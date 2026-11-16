@@ -19,6 +19,8 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer list (--peer ADDRESS --add LIST \| --peer ADDRESS --remove LIST \| --add LIST --from FILE [--check])`             | Adds a peer to one of your lists, takes it off, adds every address in a plain text file, or checks what it would add and skip with `--check`                                                                       |
 | `sniffer choose (--adapter (ID \| automatic) \| --device (HARDWARE \| all) \| --mirror (on \| off))`                       | Remembers the adapter that `status`, `watch` and `record` capture on, the device whose packets count, and whether the adapter opens in promiscuous mode for a switch's mirror port                                 |
 | `sniffer alerts [--new-peer (on \| off)] [--listed-peer (on \| off)] [--new-device (on \| off)] [--line-loss (on \| off)]` | Lists your four alerts and whether each is on, or turns the ones you name on or off                                                                                                                                |
+| `sniffer settings`                                                                                                         | Lists every setting with its value, its default and whether you set it                                                                                                                                             |
+| `sniffer set NAME VALUE`                                                                                                   | Changes one setting that `sniffer settings` lists, and refuses a value of the wrong kind                                                                                                                           |
 | `sniffer peer --peer ADDRESS`                                                                                              | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets                                                                                                    |
 | `sniffer history`                                                                                                          | Lists every peer in your history                                                                                                                                                                                   |
 | `sniffer export FILE`                                                                                                      | Writes your labels, notes and lists to one new file                                                                                                                                                                |
@@ -486,7 +488,7 @@ sniffer list --add Friends --from addresses.txt --check
 
 Usage: `sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))`
 
-`sniffer choose --adapter automatic` goes back to Automatic, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
+`sniffer choose --adapter automatic` goes back to Automatic, and `sniffer set capture.adapter automatic` does the same, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
 
 ```text
 > sniffer choose --device A4:FC:77:01:02:03
@@ -564,6 +566,54 @@ Only one Sniffer at a time can use your storage, so while `watch` or `record` ru
 ```text
 sniffer alerts
 sniffer alerts --listed-peer on --line-loss on
+```
+
+### `sniffer settings`
+
+Usage: `sniffer settings`
+
+```text
+> sniffer settings
+Setting          Value      Default    Source   Does
+capture.adapter  automatic  automatic  default  The adapter that status, watch and record capture on
+capture.device   all        all        default  The device whose packets count, or every device
+line.target      1.1.1.1    1.1.1.1    default  The address your line pings once a second while a capture runs
+lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address
+```
+
+It lists every setting that [settings.md](settings.md) names, with its value now, its default, and its source, which is `you` once the value differs from the default and `default` while it equals it.
+It takes no option.
+Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, it says `Another Sniffer is using your storage. Close it and try again.`
+
+#### Examples
+
+```text
+sniffer settings
+```
+
+### `sniffer set`
+
+Usage: `sniffer set NAME VALUE`
+
+```text
+> sniffer set line.target 9.9.9.9
+line.target is now 9.9.9.9.
+> sniffer set lookups.enabled off
+lookups.enabled is now off.
+```
+
+`NAME` is a setting's name, written exactly as `sniffer settings` lists it, and `VALUE` is what that setting takes.
+It refuses a name it doesn't know and a value of the wrong kind, says what the setting takes, exits with 2, and changes nothing.
+`sniffer choose` stays as a short way to set `capture.adapter` and `capture.device`, and `sniffer alerts` and `sniffer choose --mirror` keep the alert switches and mirroring.
+A change applies to the next command that starts Sniffer, and not to one that is running.
+While `lookups.enabled` is off, Sniffer sends no RDAP request and no reverse DNS query, and `sniffer details` says that lookups are off and exits with 1.
+Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, it says `Another Sniffer is using your storage. Close it and try again.`
+
+#### Examples
+
+```text
+sniffer set line.target 8.8.8.8
+sniffer set lookups.enabled off
 ```
 
 ### `sniffer peer`

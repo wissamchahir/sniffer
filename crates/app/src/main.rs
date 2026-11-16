@@ -29,6 +29,8 @@ mod recording;
 #[cfg(any(windows, test))]
 mod session;
 #[cfg(any(windows, test))]
+mod settings;
+#[cfg(any(windows, test))]
 mod sightings;
 #[cfg(any(windows, test))]
 mod storage;
@@ -67,7 +69,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 54] = [
+    const SOURCES: [(&str, &str); 57] = [
         ("alerts.rs", include_str!("alerts.rs")),
         ("capture.rs", include_str!("capture.rs")),
         ("capture/tests.rs", include_str!("capture/tests.rs")),
@@ -96,6 +98,8 @@ mod tests {
             include_str!("recording/record/tests.rs"),
         ),
         ("session.rs", include_str!("session.rs")),
+        ("settings.rs", include_str!("settings.rs")),
+        ("settings/tests.rs", include_str!("settings/tests.rs")),
         ("sightings.rs", include_str!("sightings.rs")),
         ("sightings/tests.rs", include_str!("sightings/tests.rs")),
         ("storage.rs", include_str!("storage.rs")),
@@ -127,6 +131,7 @@ mod tests {
         ("wording/ping.rs", include_str!("wording/ping.rs")),
         ("wording/recording.rs", include_str!("wording/recording.rs")),
         ("wording/session.rs", include_str!("wording/session.rs")),
+        ("wording/settings.rs", include_str!("wording/settings.rs")),
         ("wording/storage.rs", include_str!("wording/storage.rs")),
         (
             "wording/storage/tests.rs",

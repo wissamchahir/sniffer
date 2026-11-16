@@ -50,6 +50,7 @@ mod replacing;
 mod retry;
 pub mod service;
 pub mod session;
+pub mod setting;
 pub mod sightings;
 mod sizes;
 pub mod sniffer;

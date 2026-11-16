@@ -549,6 +549,14 @@ The line handles every run letter the capture sends, and a start or a resume rec
 `Sniffer::line_target()` reads the target saved in `Sniffer.sqlite`, and `StorageOnly::edit(Edit::LineTarget(target))` saves a new one for the next `assemble`.
 A front end that changes the target while a capture runs keeps the old one until it starts Sniffer again, as the saved adapter choice does.
 
+## Settings
+
+`setting::Setting` lists the settings a user can change by name: `CaptureAdapter`, `CaptureDevice`, `LineTarget` and `LookupsEnabled`, with `Setting::VARIANTS` in that order.
+`name()` is the stable dotted name, such as `line.target`, `kind()` is `Kind::Adapter`, `Device`, `Address` or `Switch`, `default_text()` is the default as it prints, and `Setting::named(name)` finds one by its exact name.
+`Setting::edit(text)` turns a value into the `storage::Edit` that saves it, or `None` when the text isn't of the setting's kind, and the app words what each kind takes.
+`StorageOnly::setting(setting)` and `Stored::setting(setting)` give the saved value as it prints.
+A new version adds settings and never renames or removes one.
+
 ## Pinging
 
 `ping::PingOnly` sends the echoes `sniffer ping` asks for, and starts no service, thread or capture, so a ping waits for no list download and no Npcap check, as `StorageOnly` opens the notebook alone.
@@ -656,7 +664,7 @@ Every edit is saved the moment it is made.
 | `Sniffer::turn_rule_off(RuleId)`                          | `Ok(())`, or the `Problem`                         |
 | `Sniffer::remove_rule(RuleId)`                            | `Ok(())`, or the `Problem`                         |
 
-`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`, `ChooseDevice(DeviceChoice)`, `ChooseMirroring(Mirroring)`; `LineTarget(IpAddr)`; and `SetAlert { kind, is_enabled }`.
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`, `ChooseDevice(DeviceChoice)`, `ChooseMirroring(Mirroring)`; `LineTarget(IpAddr)`; `LookupsEnabled(bool)`; and `SetAlert { kind, is_enabled }`.
 A rule is added or turned on only through `Sniffer::hide`, and turned off or removed only through `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
 
 ```rust
@@ -846,6 +854,8 @@ for row in &sightings.rows {
 The lookups service looks up each public address the capture feeds it, by RDAP through IANA's bootstrap files, and by reverse DNS through Windows in the `in-addr.arpa` or `ip6.arpa` zone, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
 A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
+`Sniffer::assemble` reads the saved `lookups.enabled` switch once, and while it is off the service sends no RDAP request and no DNS query, and answers every address with `Lookup::Failed(LookupFailure::Off)`.
+`StorageOnly::edit(Edit::LookupsEnabled(false))` saves the switch for the next `assemble`, and it is on by default.
 
 ```rust
 use sniffer_engine::lookups::{Lookup, ResolvedHostname};

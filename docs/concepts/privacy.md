@@ -26,7 +26,7 @@ While a capture runs, it sends one ICMP echo a second to your line's target, bel
 | Your traceroute | The address you give `sniffer traceroute`, which each router on the way sees | Yes, the address you typed, in every probe | 3 probes for each hop, up to the 30 or the `--hops` you ask for, one after another, and only while the command runs |
 
 Your line's echo is one ICMP echo request with 32 bytes of zeroes, and it carries your PC's public address like any other packet.
-Your line never echoes a peer, a player or any address from the peer table: the target is the one address saved in `Sniffer.sqlite`, and no command changes it yet.
+Your line never echoes a peer, a player or any address from the peer table: the target is the one address saved in `Sniffer.sqlite`, and only `sniffer set line.target` changes it.
 Your ping's echo is the same request, and `sniffer ping` sends it only to the address you give it, a peer's from your history included with `--peer`, and only while the command runs.
 The only packets Sniffer sends to a peer's own address are those echoes, and the probes of a `sniffer traceroute` you run toward it.
 A traceroute probe is the same echo with a hop limit that rises by one hop, so each router on the way sees the address the probe is going to, as it does for any packet.
@@ -34,6 +34,7 @@ A traceroute probe is the same echo with a hop limit that rises by one hop, so e
 Sniffer looks up each public address your console sends to, during `sniffer watch`, `record` and `types`, and the addresses you give `sniffer details`, `sniffer type` and `sniffer peer`.
 An address joins the peer list only once your console sends to it, so a stranger's probe never triggers a lookup.
 While the PC is offline, Sniffer looks nothing up, and asks again when it is back.
+`sniffer set lookups.enabled off` stops every RDAP request, every reverse DNS query and the check of the name that comes back, so no peer's address leaves the PC through a lookup, and `sniffer set lookups.enabled on` turns them back on, as [settings.md](../reference/settings.md) says.
 A registry that sends Sniffer on to another registry shows that one the address too.
 The DNS servers Windows uses ask the name servers of the address's reverse zone, then of the zone that the returned name sits in, which the peer's network, or the peer, can run.
 

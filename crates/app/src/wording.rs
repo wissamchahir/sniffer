@@ -11,6 +11,7 @@ mod ping;
 mod platform;
 mod recording;
 mod session;
+mod settings;
 mod sightings;
 mod storage;
 #[cfg(test)]
@@ -77,6 +78,13 @@ pub(crate) use recording::{
     recording_to, saved, unanalysable,
 };
 pub(crate) use session::{peer_kind, peer_state, refused_report, unreadable_report};
+#[cfg(test)]
+pub(crate) use settings::setting_takes;
+pub(crate) use settings::{
+    SET_ARGUMENTS, SET_EXAMPLES, SET_SUMMARY, SET_USAGE, SETTING_HEADINGS, SETTINGS_EXAMPLES,
+    SETTINGS_SUMMARY, SETTINGS_USAGE, not_a_setting, setting_does, setting_set, setting_source,
+    wrong_setting_value,
+};
 pub(crate) use sightings::{
     LOOKUPS_HEADING, NEW_SESSION, PEER_DETAIL_LABELS, PROCESS_HEADING, PROCESS_SOURCE,
     RATE_FACTOR_LABEL, RATE_FACTOR_SOURCE, SIGHTINGS_HEADINGS, UNMEASURED, device, hidden_by,

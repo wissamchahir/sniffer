@@ -11,8 +11,9 @@ use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::adapter::Choice;
-use crate::alerts::AlertSettings;
+use crate::alerts::{AlertSettings, switch_word};
 use crate::mirroring::Mirroring;
+use crate::setting::Setting;
 use crate::watching::DeviceChoice;
 
 pub use crate::database::{DatabaseFailure, DatabaseRefusal};
@@ -87,6 +88,21 @@ impl Stored {
     #[must_use]
     pub fn line_target(&self) -> IpAddr {
         self.settings.line_target()
+    }
+
+    #[must_use]
+    pub fn is_lookups_enabled(&self) -> bool {
+        self.settings.is_lookups_enabled()
+    }
+
+    #[must_use]
+    pub fn setting(&self, setting: Setting) -> String {
+        match setting {
+            Setting::CaptureAdapter => self.choice().to_string(),
+            Setting::CaptureDevice => self.device_choice().to_string(),
+            Setting::LineTarget => self.line_target().to_string(),
+            Setting::LookupsEnabled => switch_word(self.is_lookups_enabled()).to_owned(),
+        }
     }
 
     #[must_use]
@@ -211,6 +227,7 @@ impl Stored {
             Change::ChoseDevice(device) => self.settings.apply_device(device),
             Change::ChoseMirroring(mirroring) => self.settings.apply_mirroring(mirroring),
             Change::ChoseTarget(target) => self.settings.apply_line_target(target),
+            Change::SetLookups(is_enabled) => self.settings.apply_lookups_enabled(is_enabled),
             Change::SetAlert { kind, is_enabled } => self.settings.apply_alert(kind, is_enabled),
         }
     }

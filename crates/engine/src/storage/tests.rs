@@ -12,6 +12,7 @@ use super::{
     NonEmptyText, NotebookFile, Problem, ProblemFailure, Query, StorageReply, StorageService,
     Stored, TextKind, ask, refuse_rule,
 };
+use crate::VariantArray;
 use crate::adapter::Choice;
 use crate::block::AddressBlock;
 use crate::capturing::{CaptureState, Closing, Feed};
@@ -25,6 +26,7 @@ use crate::location::{AsNumber, Country};
 use crate::lock::Recovered;
 use crate::message::Message;
 use crate::service::{Changes, Sink, start};
+use crate::setting::Setting;
 use crate::sniffer::{Need, Readiness, Sniffer, StopError, StorageOnly, Why};
 use crate::storage::history;
 use crate::storage::history::tests::datagram_at;
@@ -109,6 +111,31 @@ fn a_failed_save_keeps_the_time_of_the_last_good_one() {
     assert_eq!(saved.after(true, later), LastSave::At(later));
     assert_eq!(LastSave::Never.after(false, later), LastSave::Never);
     assert!(!LastSave::Never.is_saved());
+}
+
+#[test]
+fn reads_each_setting_as_it_prints_once_it_is_saved() {
+    let scratch = Scratch::new();
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage opens");
+    for setting in Setting::VARIANTS {
+        assert_eq!(storage.setting(*setting), setting.default_text());
+    }
+    let edits = [
+        (Setting::CaptureAdapter, "{ABC}"),
+        (Setting::CaptureDevice, "a4-fc-77-01-02-03"),
+        (Setting::LineTarget, "9.9.9.9"),
+        (Setting::LookupsEnabled, "off"),
+    ];
+    for (setting, text) in edits {
+        let edit = setting.edit(text).expect("a value of the right kind");
+        assert_eq!(storage.edit(edit), Ok(()));
+    }
+    let saved: Vec<String> = Setting::VARIANTS
+        .iter()
+        .map(|setting| storage.setting(*setting))
+        .collect();
+    assert_eq!(saved, ["{ABC}", "A4:FC:77:01:02:03", "9.9.9.9", "off"]);
+    assert_eq!(storage.stop(), Ok(()));
 }
 
 #[test]

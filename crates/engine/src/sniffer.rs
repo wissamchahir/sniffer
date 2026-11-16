@@ -26,6 +26,7 @@ use crate::service::{
     self, Changes, Doorbell, FinishError, Handle, Moment, Reply, StartError, Stopped, Waited, start,
 };
 use crate::session::{Owner, Owners, SessionService};
+use crate::setting::Setting;
 use crate::storage::{
     AddressList, Command as StorageCommand, Counts, Edit, Export, ExportFailure, ImportReport,
     ListName, NotebookFile, PeerHistory, PeerNotes, Problem, Query, StorageService, Stored, ask,
@@ -450,6 +451,11 @@ impl StorageOnly {
     #[must_use]
     pub fn alert_settings(&self) -> AlertSettings {
         self.storage.read(Stored::alerts)
+    }
+
+    #[must_use]
+    pub fn setting(&self, setting: Setting) -> String {
+        self.storage.read(|stored| stored.setting(setting))
     }
 
     pub fn export(&self) -> Result<Export, ExportFailure> {

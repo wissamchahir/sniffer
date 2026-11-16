@@ -552,6 +552,23 @@ fn reads_each_alert_as_off_unless_its_row_says_on() {
 }
 
 #[test]
+fn reads_whether_lookups_are_enabled_or_the_default_of_on() {
+    let scratch = Scratch::new();
+    let database = File::Notebook.open(scratch.path()).expect("it opens");
+    assert!(opened(&database).settings.is_lookups_enabled());
+    assert_eq!(edit(&database, &Edit::LookupsEnabled(false), 1), Ok(()));
+    assert!(!opened(&database).settings.is_lookups_enabled());
+    database
+        .prepare("UPDATE settings SET value = ? WHERE name = ?")
+        .expect("an update")
+        .run(&[Value::Text("maybe"), Value::Text("lookups-enabled")])
+        .expect("SQLite stores the row");
+    assert!(opened(&database).settings.is_lookups_enabled());
+    assert_eq!(edit(&database, &Edit::LookupsEnabled(true), 2), Ok(()));
+    assert!(opened(&database).settings.is_lookups_enabled());
+}
+
+#[test]
 fn reads_the_line_target_or_the_default() {
     let scratch = Scratch::new();
     let database = File::Notebook.open(scratch.path()).expect("it opens");

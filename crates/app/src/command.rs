@@ -14,8 +14,8 @@ use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOn
 use crate::interrupt;
 use crate::toast::{Notice, Refusal};
 use crate::{
-    alerts, capture, check, devices, lists, logs, lookups, ping, recording, storage, traceroute,
-    wording,
+    alerts, capture, check, devices, lists, logs, lookups, ping, recording, settings, storage,
+    traceroute, wording,
 };
 
 type StaticText<'text> = &'text str;
@@ -145,6 +145,7 @@ const GROUPS: &[&[Subcommand]] = &[
     storage::COMMANDS,
     recording::COMMANDS,
     lookups::COMMANDS,
+    settings::COMMANDS,
     lists::COMMANDS,
     ping::COMMANDS,
     traceroute::COMMANDS,
