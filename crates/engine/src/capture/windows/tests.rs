@@ -104,7 +104,13 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
     })
     .find_map(|event| match event {
         CaptureEvent::Statistics(statistics) if statistics.received > 0 => Some(statistics),
-        _ => None,
+        CaptureEvent::Statistics(_)
+        | CaptureEvent::Datagram(_)
+        | CaptureEvent::Unread(_)
+        | CaptureEvent::Arp(_)
+        | CaptureEvent::Syn(_)
+        | CaptureEvent::Idle
+        | CaptureEvent::Ended(_) => None,
     });
     counted.expect("the adapter reports its kernel count");
 }
@@ -559,7 +565,9 @@ fn flood(shape: Shape) {
         let capture = sniffer.capture();
         let statistics = match capture.state {
             crate::capturing::CaptureState::Capturing { statistics, .. } => statistics,
-            _ => None,
+            crate::capturing::CaptureState::Stopped
+            | crate::capturing::CaptureState::Paused { .. }
+            | crate::capturing::CaptureState::Failed { .. } => None,
         };
         let handled = sniffer.handled().total();
         let peers = capture.peer_count;

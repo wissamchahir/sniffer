@@ -1,4 +1,5 @@
 use std::io::{self, Write};
+use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -476,7 +477,7 @@ impl<W: Write> Write for Unpacking<'_, W> {
         if head.len() < GZIP_MAGIC.len() {
             return Ok(take);
         }
-        let head = std::mem::take(head);
+        let head = mem::take(head);
         if head == GZIP_MAGIC {
             self.form = Form::Gzip;
             self.decoder.write_all(&head)?;

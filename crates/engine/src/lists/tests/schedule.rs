@@ -5,7 +5,9 @@ use std::time::{Duration, SystemTime};
 
 use super::fixtures::{Computer, Refresher, unsubscribed};
 use crate::capture::CaptureEvent;
-use crate::capturing::{CaptureService, Capturing, Command, Subscription};
+use crate::capturing::{
+    CaptureService, CaptureState, Capturing, Command, PauseReason, Subscription,
+};
 use crate::connectivity::Reach;
 use crate::datagram::{Datagram, Direction};
 use crate::folders::FolderError;
@@ -14,7 +16,7 @@ use crate::lists::catalogue::CATALOGUE;
 use crate::lists::{Age, Failure, Lists, ListsProblem};
 use crate::service::{Changes, start};
 use crate::special::Registry;
-use crate::test_support::{Opening, Scratch, settle, until};
+use crate::test_support::{self, Opening, Scratch, TestCapture, settle, until};
 
 #[test]
 fn fetches_what_is_due_at_each_launch() {
@@ -128,10 +130,10 @@ fn a_wake_with_nothing_to_do_does_not_ring() {
         Lists::is_idle
     ));
     assert!(refresher.handle.has_flushed());
-    while crate::test_support::has_rung_already(&refresher.changes) {}
+    while test_support::has_rung_already(&refresher.changes) {}
     assert!(refresher.network.has_delivered(Reach::Internet));
     assert!(refresher.handle.has_flushed());
-    assert!(!crate::test_support::has_rung_already(&refresher.changes));
+    assert!(!test_support::has_rung_already(&refresher.changes));
     assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
@@ -298,8 +300,8 @@ fn keeps_a_cache_folder_failure_whole_for_the_screen() {
 #[test]
 fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_starts() {
     let changes = Changes::default();
-    let computer = crate::test_support::TestCapture::with(
-        vec![crate::test_support::wi_fi()],
+    let capture_computer = TestCapture::with(
+        vec![test_support::wi_fi()],
         Opening::Delivers(vec![CaptureEvent::Datagram(Datagram {
             direction: Direction::Received,
             bytes: 120,
@@ -310,7 +312,7 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
     let capture = start(Capturing::default(), &changes, move |publisher, mailbox| {
         CaptureService::new(
             publisher,
-            Box::new(computer),
+            Box::new(capture_computer),
             mailbox,
             Arc::new(Registry::built_in()),
         )
@@ -319,7 +321,7 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
     assert!(capture.has_sent(Command::start()));
     assert!(until(&changes, || capture.read(|capturing| matches!(
         capturing.state(),
-        crate::capturing::CaptureState::Capturing { .. }
+        CaptureState::Capturing { .. }
     ))));
     let mut trickling_computer = Computer::new();
     trickling_computer.trickles = "ipverse".to_owned();
@@ -367,8 +369,8 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
 #[test]
 fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     let changes = Changes::default();
-    let computer = crate::test_support::TestCapture::with(
-        vec![crate::test_support::wi_fi()],
+    let capture_computer = TestCapture::with(
+        vec![test_support::wi_fi()],
         Opening::Delivers(vec![CaptureEvent::Datagram(Datagram {
             direction: Direction::Received,
             bytes: 120,
@@ -379,7 +381,7 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     let capture = start(Capturing::default(), &changes, move |publisher, mailbox| {
         CaptureService::new(
             publisher,
-            Box::new(computer),
+            Box::new(capture_computer),
             mailbox,
             Arc::new(Registry::built_in()),
         )
@@ -388,7 +390,7 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     assert!(capture.has_sent(Command::start()));
     assert!(until(&changes, || capture.read(|capturing| matches!(
         capturing.state(),
-        crate::capturing::CaptureState::Capturing { .. }
+        CaptureState::Capturing { .. }
     ))));
     let mut trickling_computer = Computer::new();
     trickling_computer.trickles = "ipverse".to_owned();
@@ -407,7 +409,7 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     ));
     assert!(capture.has_sent(Command::pause()));
     assert!(until(&changes, || capture.read(|capturing| {
-        capturing.state().pause_reason() == Some(crate::capturing::PauseReason::You)
+        capturing.state().pause_reason() == Some(PauseReason::You)
     })));
     assert!(capture.has_flushed());
     assert!(

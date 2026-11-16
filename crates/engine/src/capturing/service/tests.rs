@@ -7,11 +7,11 @@ use crate::capturing::fixture::ready;
 #[cfg(windows)]
 use crate::peers::PEER_LIMIT;
 
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::adapter::{Absence, Adapter};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::NpcapProblem;
@@ -978,7 +978,12 @@ impl Service for Held {
 fn feed_datagram() -> Feed {
     match datagram(Direction::Sent) {
         CaptureEvent::Datagram(packet) => Feed::Datagram(packet),
-        _ => panic!("the fixture gives a datagram"),
+        CaptureEvent::Unread(_)
+        | CaptureEvent::Arp(_)
+        | CaptureEvent::Syn(_)
+        | CaptureEvent::Statistics(_)
+        | CaptureEvent::Idle
+        | CaptureEvent::Ended(_) => panic!("the fixture gives a datagram"),
     }
 }
 

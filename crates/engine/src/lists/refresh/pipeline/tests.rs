@@ -1,7 +1,8 @@
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::slice;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{self, AtomicBool};
 use std::time::{Duration, UNIX_EPOCH};
 
 use flate2::Compression;
@@ -217,7 +218,7 @@ fn leaves_the_last_good_copy_when_a_download_is_refused() {
 #[test]
 fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
     let (_scratch, shelf, stopped, validators) = ready();
-    stopped.store(true, std::sync::atomic::Ordering::Release);
+    stopped.store(true, atomic::Ordering::Release);
     let (mut http, heard) = answering(200, CLOUDFLARE);
     assert_eq!(
         refresh(
@@ -672,8 +673,7 @@ fn unpacks_a_city_file_that_arrives_one_byte_at_a_time() {
         let mut unpacked = Vec::new();
         let mut unpacking = Unpacking::new(&mut unpacked, u64::MAX);
         for byte in body {
-            io::Write::write_all(&mut unpacking, std::slice::from_ref(byte))
-                .expect("each byte writes");
+            io::Write::write_all(&mut unpacking, slice::from_ref(byte)).expect("each byte writes");
             io::Write::flush(&mut unpacking).expect("each byte flushes");
         }
         unpacking.finish().expect("the body unpacks");

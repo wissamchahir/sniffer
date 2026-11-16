@@ -1,9 +1,10 @@
-use std::io::ErrorKind;
+use std::fs;
+use std::io::{self, ErrorKind};
 
 use super::{File, FileFailure, Unopened, migrate, read_integer};
 
 use crate::database::Database;
-use crate::storage::{Problem, ProblemFailure};
+use crate::storage::{Problem, ProblemFailure, history, notebook};
 use crate::test_support::Scratch;
 
 fn text(database: &Database, sql: &str) -> Option<String> {
@@ -71,19 +72,16 @@ fn marks_each_file_as_its_own_and_refuses_another_program() {
         ("Unmarked", "CREATE TABLE theirs(number INTEGER);"),
     ] {
         let folder = scratch.path().join(name);
-        std::fs::create_dir_all(&folder).expect("a folder");
+        fs::create_dir_all(&folder).expect("a folder");
         let foreign = Database::open(&folder.join("Sniffer.sqlite")).expect("a file");
         foreign.execute(statement).expect("another program's file");
         drop(foreign);
-        let before = std::fs::read(folder.join("Sniffer.sqlite")).expect("its bytes");
+        let before = fs::read(folder.join("Sniffer.sqlite")).expect("its bytes");
         assert_eq!(
             File::Notebook.open(&folder).err(),
             Some(Unopened::Foreign("Sniffer.sqlite".to_owned()))
         );
-        assert_eq!(
-            std::fs::read(folder.join("Sniffer.sqlite")).ok(),
-            Some(before)
-        );
+        assert_eq!(fs::read(folder.join("Sniffer.sqlite")).ok(), Some(before));
     }
 }
 
@@ -91,31 +89,27 @@ fn marks_each_file_as_its_own_and_refuses_another_program() {
 fn refuses_a_foreign_file_at_an_older_layout_and_keeps_its_bytes() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("Theirs");
-    std::fs::create_dir_all(&folder).expect("a folder");
+    fs::create_dir_all(&folder).expect("a folder");
     let foreign = Database::open(&folder.join("Sniffer.sqlite")).expect("a file");
     foreign
         .execute("PRAGMA user_version = 1; CREATE TABLE theirs(number INTEGER);")
         .expect("another program's file");
     drop(foreign);
-    let before = std::fs::read(folder.join("Sniffer.sqlite")).expect("its bytes");
+    let before = fs::read(folder.join("Sniffer.sqlite")).expect("its bytes");
     assert_eq!(
         File::Notebook.open(&folder).err(),
         Some(Unopened::Foreign("Sniffer.sqlite".to_owned()))
     );
-    assert_eq!(
-        std::fs::read(folder.join("Sniffer.sqlite")).ok(),
-        Some(before)
-    );
+    assert_eq!(fs::read(folder.join("Sniffer.sqlite")).ok(), Some(before));
 }
 
 #[test]
 fn adopts_an_unmarked_notebook_with_sniffer_tables_and_migrates_it() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("Sniffer");
-    std::fs::create_dir_all(&folder).expect("a folder");
+    fs::create_dir_all(&folder).expect("a folder");
     let old = Database::open(&folder.join("Sniffer.sqlite")).expect("a file");
-    old.execute(crate::storage::notebook::LAYOUTS[0])
-        .expect("layout one");
+    old.execute(notebook::LAYOUTS[0]).expect("layout one");
     old.execute("PRAGMA user_version = 1;")
         .expect("an old layout");
     drop(old);
@@ -133,10 +127,9 @@ fn adopts_an_unmarked_notebook_with_sniffer_tables_and_migrates_it() {
 fn leaves_a_notebook_unmarked_when_its_migration_fails() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("Sniffer");
-    std::fs::create_dir_all(&folder).expect("a folder");
+    fs::create_dir_all(&folder).expect("a folder");
     let old = Database::open(&folder.join("Sniffer.sqlite")).expect("a file");
-    old.execute(crate::storage::notebook::LAYOUTS[0])
-        .expect("layout one");
+    old.execute(notebook::LAYOUTS[0]).expect("layout one");
     old.execute("PRAGMA user_version = 1; CREATE INDEX rules_with_id ON peers(address);")
         .expect("an obstacle to the next layout");
     drop(old);
@@ -181,8 +174,8 @@ fn keeps_each_database_failure_reason_in_one_variant() {
     assert_eq!(busy.map(Problem::from), Some(Problem::Held));
 
     let corrupt = scratch.path().join("corrupt");
-    std::fs::create_dir_all(&corrupt).expect("a folder");
-    std::fs::write(corrupt.join("Sniffer.sqlite"), "not a database").expect("a broken file");
+    fs::create_dir_all(&corrupt).expect("a folder");
+    fs::write(corrupt.join("Sniffer.sqlite"), "not a database").expect("a broken file");
     let broken = File::Notebook.open(&corrupt).err();
     assert!(matches!(
         broken.as_ref(),
@@ -204,11 +197,11 @@ fn moves_an_older_notebook_with_its_write_ahead_log_and_shared_memory() {
     notebook
         .execute("INSERT INTO peers(address, label) VALUES ('203.0.113.7', 'Friend');")
         .expect("a stored label");
-    std::fs::create_dir_all(&old).expect("the old folder");
+    fs::create_dir_all(&old).expect("the old folder");
     for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
-        std::fs::copy(live.join(name), old.join(name)).expect("a killed run's files");
+        fs::copy(live.join(name), old.join(name)).expect("a killed run's files");
     }
-    std::fs::write(old.join("Sniffer.sqlite-shm"), "shared memory").expect("a shared memory file");
+    fs::write(old.join("Sniffer.sqlite-shm"), "shared memory").expect("a shared memory file");
     drop(notebook);
     File::Notebook
         .move_from(&old, &new)
@@ -232,14 +225,14 @@ fn keeps_the_local_log_after_the_main_file_arrived() {
     let scratch = Scratch::new();
     let old = scratch.path().join("Roaming");
     let new = scratch.path().join("Local");
-    std::fs::create_dir_all(&old).expect("the old folder");
-    std::fs::create_dir_all(&new).expect("the new folder");
-    std::fs::write(old.join("Sniffer.sqlite-wal"), "the roaming log").expect("the real log");
-    std::fs::write(new.join("Sniffer.sqlite"), "notebook").expect("the arrived notebook");
-    std::fs::write(new.join("Sniffer.sqlite-wal"), "a local log").expect("a local log");
+    fs::create_dir_all(&old).expect("the old folder");
+    fs::create_dir_all(&new).expect("the new folder");
+    fs::write(old.join("Sniffer.sqlite-wal"), "the roaming log").expect("the real log");
+    fs::write(new.join("Sniffer.sqlite"), "notebook").expect("the arrived notebook");
+    fs::write(new.join("Sniffer.sqlite-wal"), "a local log").expect("a local log");
     File::Notebook.move_from(&old, &new).expect("the log stays");
     assert_eq!(
-        std::fs::read(new.join("Sniffer.sqlite-wal")).ok(),
+        fs::read(new.join("Sniffer.sqlite-wal")).ok(),
         Some(b"a local log".to_vec())
     );
     assert!(old.join("Sniffer.sqlite-wal").is_file());
@@ -248,20 +241,20 @@ fn keeps_the_local_log_after_the_main_file_arrived() {
 #[cfg(unix)]
 #[test]
 fn moves_a_notebook_from_a_folder_it_cannot_write_to() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt as _;
 
     let scratch = Scratch::new();
     let old = scratch.path().join("Roaming");
     let new = scratch.path().join("Local");
-    std::fs::create_dir_all(&old).expect("the old folder");
-    std::fs::write(old.join("Sniffer.sqlite"), "notebook").expect("an old notebook");
-    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o555))
-        .expect("a folder without writes");
+    fs::create_dir_all(&old).expect("the old folder");
+    fs::write(old.join("Sniffer.sqlite"), "notebook").expect("an old notebook");
+    fs::set_permissions(&old, Permissions::from_mode(0o555)).expect("a folder without writes");
     let moved = File::Notebook.move_from(&old, &new);
-    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).expect("writes again");
+    fs::set_permissions(&old, Permissions::from_mode(0o755)).expect("writes again");
     moved.expect("the notebook moves without renaming");
     assert_eq!(
-        std::fs::read(new.join("Sniffer.sqlite")).ok(),
+        fs::read(new.join("Sniffer.sqlite")).ok(),
         Some(b"notebook".to_vec())
     );
 }
@@ -269,18 +262,18 @@ fn moves_a_notebook_from_a_folder_it_cannot_write_to() {
 #[cfg(unix)]
 #[test]
 fn says_why_it_cannot_move_a_notebook_into_a_folder_it_cannot_write_to() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt as _;
 
     let scratch = Scratch::new();
     let old = scratch.path().join("Roaming");
     let new = scratch.path().join("Local");
-    std::fs::create_dir_all(&old).expect("the old folder");
-    std::fs::create_dir_all(&new).expect("the new folder");
-    std::fs::write(old.join("Sniffer.sqlite"), "notebook").expect("an old notebook");
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o555))
-        .expect("a folder without writes");
+    fs::create_dir_all(&old).expect("the old folder");
+    fs::create_dir_all(&new).expect("the new folder");
+    fs::write(old.join("Sniffer.sqlite"), "notebook").expect("an old notebook");
+    fs::set_permissions(&new, Permissions::from_mode(0o555)).expect("a folder without writes");
     let moved = File::Notebook.move_from(&old, &new);
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).expect("writes again");
+    fs::set_permissions(&new, Permissions::from_mode(0o755)).expect("writes again");
     assert!(matches!(
         moved,
         Err(Unopened::File(reason)) if !reason.reason().text().is_empty()
@@ -290,28 +283,28 @@ fn says_why_it_cannot_move_a_notebook_into_a_folder_it_cannot_write_to() {
 #[cfg(unix)]
 #[test]
 fn keeps_a_stopped_copy_from_looking_like_an_arrived_notebook() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt as _;
 
     let scratch = Scratch::new();
     let old = scratch.path().join("Roaming");
     let new = scratch.path().join("Local");
-    std::fs::create_dir_all(&old).expect("the old folder");
-    std::fs::create_dir_all(&new).expect("the new folder");
-    std::fs::write(old.join("Sniffer.sqlite"), "notebook").expect("an old notebook");
-    std::fs::create_dir(new.join("Sniffer.sqlite.part")).expect("a stopped copy");
-    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o555))
-        .expect("a folder without writes");
+    fs::create_dir_all(&old).expect("the old folder");
+    fs::create_dir_all(&new).expect("the new folder");
+    fs::write(old.join("Sniffer.sqlite"), "notebook").expect("an old notebook");
+    fs::create_dir(new.join("Sniffer.sqlite.part")).expect("a stopped copy");
+    fs::set_permissions(&old, Permissions::from_mode(0o555)).expect("a folder without writes");
     let stopped = File::Notebook.move_from(&old, &new);
-    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).expect("writes again");
+    fs::set_permissions(&old, Permissions::from_mode(0o755)).expect("writes again");
     stopped.expect_err("a stopped copy refuses the move");
     assert!(!new.join("Sniffer.sqlite").exists());
     assert!(old.join("Sniffer.sqlite").is_file());
-    std::fs::remove_dir(new.join("Sniffer.sqlite.part")).expect("the part again");
+    fs::remove_dir(new.join("Sniffer.sqlite.part")).expect("the part again");
     File::Notebook
         .move_from(&old, &new)
         .expect("the next start moves it");
     assert_eq!(
-        std::fs::read(new.join("Sniffer.sqlite")).ok(),
+        fs::read(new.join("Sniffer.sqlite")).ok(),
         Some(b"notebook".to_vec())
     );
     assert!(!old.join("Sniffer.sqlite").exists());
@@ -369,12 +362,12 @@ fn adds_the_gap_columns_an_earlier_layout_six_left_out() {
         ALTER TABLE joins ADD COLUMN smallest_bytes_received INTEGER;
         ALTER TABLE joins ADD COLUMN largest_bytes_received INTEGER;
     ";
-    let history = crate::storage::history::LAYOUTS;
+    let history = history::LAYOUTS;
     let at_six = [&history[..5], &[earlier_six]].concat();
     let at_seven = [&at_six[..], &history[6..]].concat();
     for (name, layouts) in [("six", at_six), ("seven", at_seven)] {
         let folder = scratch.path().join(name);
-        std::fs::create_dir_all(&folder).expect("a folder");
+        fs::create_dir_all(&folder).expect("a folder");
         let earlier = Database::open(&folder.join("History.sqlite")).expect("a file");
         migrate(&earlier, &layouts, 0, Some(File::History.application()))
             .expect("the earlier build's layouts");
@@ -407,7 +400,7 @@ fn refuses_a_layout_one_newer_than_it_knows_in_each_database_and_leaves_its_byte
             ))
             .expect("a newer layout");
         drop(future);
-        let before = std::fs::read(&path).expect("its bytes");
+        let before = fs::read(&path).expect("its bytes");
         assert_eq!(
             file.open(scratch.path()).err(),
             Some(Unopened::Newer {
@@ -417,7 +410,7 @@ fn refuses_a_layout_one_newer_than_it_knows_in_each_database_and_leaves_its_byte
             "{}",
             file.name()
         );
-        assert_eq!(std::fs::read(&path).ok(), Some(before), "{}", file.name());
+        assert_eq!(fs::read(&path).ok(), Some(before), "{}", file.name());
         assert!(!scratch.path().join(format!("{}-wal", file.name())).exists());
     }
 }
@@ -426,14 +419,14 @@ fn refuses_a_layout_one_newer_than_it_knows_in_each_database_and_leaves_its_byte
 fn says_why_a_folder_cannot_be_made() {
     let scratch = Scratch::new();
     let blocker = scratch.path().join("Sniffer");
-    std::fs::write(&blocker, "a file where the folder goes").expect("a file");
+    fs::write(&blocker, "a file where the folder goes").expect("a file");
     assert!(matches!(
         File::Notebook.open(&blocker).err(),
         Some(Unopened::File(reason)) if !reason.reason().text().is_empty()
     ));
     let corrupt = scratch.path().join("corrupt");
-    std::fs::create_dir_all(&corrupt).expect("a folder");
-    std::fs::write(corrupt.join("Sniffer.sqlite"), "not a database").expect("a broken file");
+    fs::create_dir_all(&corrupt).expect("a folder");
+    fs::write(corrupt.join("Sniffer.sqlite"), "not a database").expect("a broken file");
     assert!(matches!(
         File::Notebook.open(&corrupt).err(),
         Some(Unopened::Database(error)) if error.is_corrupt()
@@ -444,17 +437,17 @@ fn says_why_a_folder_cannot_be_made() {
 fn sets_a_corrupt_file_aside_with_its_logs_and_a_plain_name() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("Sniffer");
-    std::fs::create_dir_all(&folder).expect("a folder");
+    fs::create_dir_all(&folder).expect("a folder");
     for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"] {
-        std::fs::write(folder.join(name), "not a database").expect("a broken file");
+        fs::write(folder.join(name), "not a database").expect("a broken file");
     }
     assert!(matches!(
         File::Notebook.open(&folder).err(),
         Some(Unopened::Database(error)) if error.is_corrupt()
     ));
     for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"] {
-        std::fs::remove_file(folder.join(name)).ok();
-        std::fs::write(folder.join(name), "not a database").expect("a broken file");
+        fs::remove_file(folder.join(name)).ok();
+        fs::write(folder.join(name), "not a database").expect("a broken file");
     }
     assert_eq!(
         File::Notebook.set_aside(&folder),
@@ -466,12 +459,12 @@ fn sets_a_corrupt_file_aside_with_its_logs_and_a_plain_name() {
         "Sniffer.sqlite.corrupt-shm",
     ] {
         assert_eq!(
-            std::fs::read(folder.join(name)).ok(),
+            fs::read(folder.join(name)).ok(),
             Some(b"not a database".to_vec())
         );
     }
     assert!(!folder.join("Sniffer.sqlite").exists());
-    std::fs::write(folder.join("Sniffer.sqlite"), "not a database either").expect("a broken file");
+    fs::write(folder.join("Sniffer.sqlite"), "not a database either").expect("a broken file");
     assert!(matches!(
         File::Notebook.open(&folder).err(),
         Some(Unopened::Database(error)) if error.is_corrupt()
@@ -494,17 +487,17 @@ fn does_not_apply_the_old_log_and_keeps_it_beside_the_corrupt_file_when_its_move
     let old = File::Notebook.open(&live).expect("the old notebook");
     old.execute("INSERT INTO peers(address, label) VALUES ('203.0.113.7', 'Friend');")
         .expect("a stored label");
-    std::fs::create_dir_all(&folder).expect("a folder");
+    fs::create_dir_all(&folder).expect("a folder");
     for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
-        std::fs::copy(live.join(name), folder.join(name)).expect("a killed run's files");
+        fs::copy(live.join(name), folder.join(name)).expect("a killed run's files");
     }
     drop(old);
-    std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
-    std::fs::create_dir(folder.join("Sniffer.sqlite.corrupt-wal")).expect("a blocked log move");
+    fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
+    fs::create_dir(folder.join("Sniffer.sqlite.corrupt-wal")).expect("a blocked log move");
     File::Notebook
         .set_aside(&folder)
         .expect_err("the blocked log move stops the set-aside");
-    std::fs::remove_dir(folder.join("Sniffer.sqlite.corrupt-wal")).expect("the log again");
+    fs::remove_dir(folder.join("Sniffer.sqlite.corrupt-wal")).expect("the log again");
     let (database, _) = open_file(File::Notebook, &folder);
     let database = database.expect("a fresh notebook");
     assert_eq!(
@@ -515,7 +508,7 @@ fn does_not_apply_the_old_log_and_keeps_it_beside_the_corrupt_file_when_its_move
         None
     );
     assert_eq!(
-        std::fs::read(folder.join("Sniffer.sqlite.corrupt")).ok(),
+        fs::read(folder.join("Sniffer.sqlite.corrupt")).ok(),
         Some(b"not a database".to_vec())
     );
     assert!(folder.join("Sniffer.sqlite.corrupt-wal").is_file());
@@ -548,27 +541,27 @@ fn keeps_a_leftover_log_beside_the_corrupt_file_it_belongs_to() {
 
     let scratch = Scratch::new();
     let folder = scratch.path().join("Sniffer");
-    std::fs::create_dir_all(&folder).expect("a folder");
-    std::fs::write(
+    fs::create_dir_all(&folder).expect("a folder");
+    fs::write(
         folder.join("Sniffer.sqlite.corrupt"),
         "an older corrupt file",
     )
     .expect("an older corrupt file");
-    std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
-    std::fs::write(folder.join("Sniffer.sqlite-wal"), "its log").expect("its log");
-    std::fs::create_dir(folder.join("Sniffer.sqlite.corrupt2-wal")).expect("a blocked log");
+    fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
+    fs::write(folder.join("Sniffer.sqlite-wal"), "its log").expect("its log");
+    fs::create_dir(folder.join("Sniffer.sqlite.corrupt2-wal")).expect("a blocked log");
     File::Notebook
         .set_aside(&folder)
         .expect_err("the blocked log move stops the set-aside");
-    std::fs::remove_dir(folder.join("Sniffer.sqlite.corrupt2-wal")).expect("the log again");
+    fs::remove_dir(folder.join("Sniffer.sqlite.corrupt2-wal")).expect("the log again");
     let (database, _) = open_file(File::Notebook, &folder);
     database.expect("the notebook opens after its corrupt log is set aside");
     assert_eq!(
-        std::fs::read(folder.join("Sniffer.sqlite.corrupt2")).ok(),
+        fs::read(folder.join("Sniffer.sqlite.corrupt2")).ok(),
         Some(b"not a database".to_vec())
     );
     assert_eq!(
-        std::fs::read(folder.join("Sniffer.sqlite.corrupt2-wal")).ok(),
+        fs::read(folder.join("Sniffer.sqlite.corrupt2-wal")).ok(),
         Some(b"its log".to_vec())
     );
     assert!(!folder.join("Sniffer.sqlite.corrupt-wal").exists());
@@ -578,20 +571,20 @@ fn keeps_a_leftover_log_beside_the_corrupt_file_it_belongs_to() {
 fn keeps_a_log_set_aside_alone_when_a_later_corrupt_file_arrives() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("Sniffer");
-    std::fs::create_dir_all(&folder).expect("a folder");
-    std::fs::write(folder.join("Sniffer.sqlite.corrupt-wal"), "a kept log").expect("a kept log");
-    std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
-    std::fs::write(folder.join("Sniffer.sqlite-wal"), "its log").expect("its log");
+    fs::create_dir_all(&folder).expect("a folder");
+    fs::write(folder.join("Sniffer.sqlite.corrupt-wal"), "a kept log").expect("a kept log");
+    fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
+    fs::write(folder.join("Sniffer.sqlite-wal"), "its log").expect("its log");
     assert_eq!(
         File::Notebook.set_aside(&folder),
         Ok("Sniffer.sqlite.corrupt2".to_owned())
     );
     assert_eq!(
-        std::fs::read(folder.join("Sniffer.sqlite.corrupt-wal")).ok(),
+        fs::read(folder.join("Sniffer.sqlite.corrupt-wal")).ok(),
         Some(b"a kept log".to_vec())
     );
     assert_eq!(
-        std::fs::read(folder.join("Sniffer.sqlite.corrupt2-wal")).ok(),
+        fs::read(folder.join("Sniffer.sqlite.corrupt2-wal")).ok(),
         Some(b"its log".to_vec())
     );
 }
@@ -600,30 +593,29 @@ fn keeps_a_log_set_aside_alone_when_a_later_corrupt_file_arrives() {
 fn keeps_a_leftover_log_beside_an_earlier_corrupt_log() {
     let scratch = Scratch::new();
     let folder = scratch.path().join("Sniffer");
-    std::fs::create_dir_all(&folder).expect("a folder");
-    std::fs::write(
+    fs::create_dir_all(&folder).expect("a folder");
+    fs::write(
         folder.join("Sniffer.sqlite.corrupt"),
         "an older corrupt file",
     )
     .expect("an older corrupt file");
-    std::fs::write(folder.join("Sniffer.sqlite.corrupt-wal"), "an older log")
-        .expect("an older log");
-    std::fs::write(folder.join("Sniffer.sqlite-wal"), "a leftover log").expect("a leftover log");
+    fs::write(folder.join("Sniffer.sqlite.corrupt-wal"), "an older log").expect("an older log");
+    fs::write(folder.join("Sniffer.sqlite-wal"), "a leftover log").expect("a leftover log");
     let database = File::Notebook.open(&folder).expect("a fresh notebook");
     assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
     assert_eq!(
-        std::fs::read(folder.join("Sniffer.sqlite.corrupt-wal")).ok(),
+        fs::read(folder.join("Sniffer.sqlite.corrupt-wal")).ok(),
         Some(b"an older log".to_vec())
     );
     assert_eq!(
-        std::fs::read(folder.join("Sniffer.sqlite.corrupt2-wal")).ok(),
+        fs::read(folder.join("Sniffer.sqlite.corrupt2-wal")).ok(),
         Some(b"a leftover log".to_vec())
     );
 }
 
 #[test]
 fn keeps_the_kind_of_a_file_error() {
-    let failure = FileFailure::from(std::io::Error::from(ErrorKind::PermissionDenied));
+    let failure = FileFailure::from(io::Error::from(ErrorKind::PermissionDenied));
     assert_eq!(failure.kind(), ErrorKind::PermissionDenied);
     assert_eq!(failure.reason().text(), "permission denied");
 }

@@ -41,8 +41,8 @@ mod tests {
 
     use crate::lists::details::holding_at;
     use crate::source::{Source, Sourced};
-    use crate::test_support::NOW;
     use crate::test_support::fixtures::CLOUDFLARE_ONE_NETWORK;
+    use crate::test_support::{self, NOW};
 
     const IEEE_BLOCK: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,C85CE2,IEEE Registration Authority,445 Hoes Lane Piscataway NJ US 08554 \r\n";
     const MEDIUM: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-M,C85CE27,SYNERGY SYSTEMS AND SOLUTIONS,\"A1526, GREEN FIELDS COLONY Faridabad HARYANA IN 121001 \"\r\n";
@@ -67,7 +67,7 @@ mod tests {
             Some(Sourced {
                 value: "Nokia Shanghai Bell Co., Ltd.".to_owned(),
                 source: Source::list(
-                    crate::test_support::catalogue_entry("ieee-oui"),
+                    test_support::catalogue_entry("ieee-oui"),
                     UNIX_EPOCH + Duration::from_secs(NOW),
                 ),
             })
@@ -110,7 +110,7 @@ mod tests {
                 .sourced_maker(hardware)
                 .map(|maker| maker.source),
             Some(Source::list(
-                crate::test_support::catalogue_entry("ieee-mam"),
+                test_support::catalogue_entry("ieee-mam"),
                 UNIX_EPOCH + Duration::from_secs(NOW),
             ))
         );

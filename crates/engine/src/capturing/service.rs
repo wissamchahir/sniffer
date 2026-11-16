@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::mem;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -363,7 +364,7 @@ impl CaptureService {
             return;
         }
         let capacity = self.heard.len();
-        let heard = std::mem::replace(&mut self.heard, Vec::with_capacity(capacity));
+        let heard = mem::replace(&mut self.heard, Vec::with_capacity(capacity));
         if self
             .history
             .as_ref()

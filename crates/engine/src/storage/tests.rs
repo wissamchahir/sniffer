@@ -1,10 +1,13 @@
-use crate::database::DatabaseFailure;
+use crate::database::{Database, DatabaseFailure};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Cursor;
+use std::env;
+use std::fs;
+use std::io::{self, Cursor, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{
     AddressList, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
@@ -12,17 +15,18 @@ use super::{
     NonEmptyText, NotebookFile, Problem, ProblemFailure, SettingValue, StorageReply,
     StorageService, Stored, TextKind, ask, refuse_rule,
 };
-use crate::VariantArray;
-use crate::adapter::Choice;
+use crate::VariantArray as _;
+use crate::adapter::{AdapterId, Choice};
 use crate::block::AddressBlock;
 use crate::capturing::{CaptureState, Closing, Feed};
-use crate::datagram::Direction;
+use crate::datagram::{Datagram, Direction};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{HideError, Outcome, Protocol, Rule, RuleId, Target};
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::location::{AsNumber, Country};
 use crate::message::Message;
+use crate::peers::PEER_LIMIT;
 use crate::service::{Changes, Sink, start};
 use crate::setting::Setting;
 use crate::sniffer::{Need, Readiness, Sniffer, StopError, StorageOnly, Why};
@@ -30,7 +34,7 @@ use crate::storage::history;
 use crate::storage::history::tests::datagram_at;
 #[cfg(unix)]
 use crate::storage::service::open_file;
-use crate::test_support::{FRIEND, ManualClock, TestCapture, TestEngine, approved};
+use crate::test_support::{self, FRIEND, ManualClock, TestCapture, TestEngine, approved};
 use crate::test_support::{PATIENCE, has_started, settle, until};
 use crate::test_support::{Scratch, ScriptedPinger};
 
@@ -101,8 +105,8 @@ fn kept(stored: &Stored) -> Vec<(RuleId, Target, bool)> {
 
 #[test]
 fn a_failed_save_keeps_the_time_of_the_last_good_one() {
-    let first = std::time::UNIX_EPOCH + Duration::from_secs(10);
-    let later = std::time::UNIX_EPOCH + Duration::from_secs(20);
+    let first = UNIX_EPOCH + Duration::from_secs(10);
+    let later = UNIX_EPOCH + Duration::from_secs(20);
     let saved = LastSave::Never.after(true, first);
     assert_eq!(saved, LastSave::At(first));
     assert_eq!(saved.after(false, later), LastSave::At(first));
@@ -639,9 +643,9 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
             list: "Watch".to_owned(),
             peer: IpAddr::V6(FRIEND6),
         },
-        Edit::from(SettingValue::Adapter(Choice::Chosen(
-            crate::adapter::AdapterId::of("{D2C4A6E8-1B3D}"),
-        ))),
+        Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
+            "{D2C4A6E8-1B3D}",
+        )))),
     ] {
         storage.edit(edit).expect("the edit is saved");
     }
@@ -1195,13 +1199,13 @@ fn keeps_a_label_in_the_roaming_log_when_a_move_stopped_after_the_main_file() {
     let live = scratch.path().join("Live");
     let old = File::Notebook.open(&live).expect("the old notebook");
     super::notebook::apply(&old, &label("Friend")).expect("a stored label");
-    std::fs::create_dir_all(folders.roaming()).expect("the roaming folder");
+    fs::create_dir_all(folders.roaming()).expect("the roaming folder");
     for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
-        std::fs::copy(live.join(name), folders.roaming().join(name)).expect("a killed run's files");
+        fs::copy(live.join(name), folders.roaming().join(name)).expect("a killed run's files");
     }
     drop(old);
-    std::fs::create_dir_all(folders.local()).expect("the local folder");
-    std::fs::rename(
+    fs::create_dir_all(folders.local()).expect("the local folder");
+    fs::rename(
         folders.roaming().join("Sniffer.sqlite"),
         folders.local().join("Sniffer.sqlite"),
     )
@@ -1220,13 +1224,13 @@ fn keeps_a_label_when_the_roaming_log_move_fails_and_a_later_start_finishes_it()
     let live = scratch.path().join("Live");
     let old = File::Notebook.open(&live).expect("the old notebook");
     super::notebook::apply(&old, &label("Friend")).expect("a stored label");
-    std::fs::create_dir_all(folders.roaming()).expect("the roaming folder");
+    fs::create_dir_all(folders.roaming()).expect("the roaming folder");
     for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
-        std::fs::copy(live.join(name), folders.roaming().join(name)).expect("a killed run's files");
+        fs::copy(live.join(name), folders.roaming().join(name)).expect("a killed run's files");
     }
     drop(old);
-    std::fs::create_dir_all(folders.local()).expect("the local folder");
-    std::fs::create_dir(folders.local().join("Sniffer.sqlite-wal")).expect("a blocked roaming log");
+    fs::create_dir_all(folders.local()).expect("the local folder");
+    fs::create_dir(folders.local().join("Sniffer.sqlite-wal")).expect("a blocked roaming log");
     let failed = sniffer(Ok(folders.clone()), TestCapture::opened());
     assert!(matches!(
         failed
@@ -1236,7 +1240,7 @@ fn keeps_a_label_when_the_roaming_log_move_fails_and_a_later_start_finishes_it()
     ));
     assert!(folders.roaming().join("Sniffer.sqlite").is_file());
     assert_eq!(failed.stop(), Ok(()));
-    std::fs::remove_dir(folders.local().join("Sniffer.sqlite-wal")).expect("the roaming log again");
+    fs::remove_dir(folders.local().join("Sniffer.sqlite-wal")).expect("the roaming log again");
     let opened = sniffer(Ok(folders), TestCapture::opened());
     let kept = opened
         .storage_handle()
@@ -1251,8 +1255,8 @@ fn keeps_a_local_label_in_its_own_log_when_the_roaming_folder_holds_a_stale_log(
     let stale = scratch.path().join("Stale");
     let old = File::Notebook.open(&stale).expect("an old notebook");
     super::notebook::apply(&old, &label("Old")).expect("an old label");
-    std::fs::create_dir_all(folders.roaming()).expect("the roaming folder");
-    std::fs::copy(
+    fs::create_dir_all(folders.roaming()).expect("the roaming folder");
+    fs::copy(
         stale.join("Sniffer.sqlite-wal"),
         folders.roaming().join("Sniffer.sqlite-wal"),
     )
@@ -1261,9 +1265,9 @@ fn keeps_a_local_label_in_its_own_log_when_the_roaming_folder_holds_a_stale_log(
     let live = scratch.path().join("Live");
     let current = File::Notebook.open(&live).expect("the local notebook");
     super::notebook::apply(&current, &label("Friend")).expect("a stored label");
-    std::fs::create_dir_all(folders.local()).expect("the local folder");
+    fs::create_dir_all(folders.local()).expect("the local folder");
     for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
-        std::fs::copy(live.join(name), folders.local().join(name)).expect("a killed run's files");
+        fs::copy(live.join(name), folders.local().join(name)).expect("a killed run's files");
     }
     drop(current);
     let opened = sniffer(Ok(folders), TestCapture::opened());
@@ -1284,9 +1288,9 @@ fn control_keeps_a_local_label_in_its_own_log() {
     let live = scratch.path().join("Live");
     let current = File::Notebook.open(&live).expect("the local notebook");
     super::notebook::apply(&current, &label("Friend")).expect("a stored label");
-    std::fs::create_dir_all(folders.local()).expect("the local folder");
+    fs::create_dir_all(folders.local()).expect("the local folder");
     for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
-        std::fs::copy(live.join(name), folders.local().join(name)).expect("a killed run's files");
+        fs::copy(live.join(name), folders.local().join(name)).expect("a killed run's files");
     }
     drop(current);
     let opened = sniffer(Ok(folders), TestCapture::opened());
@@ -1304,12 +1308,12 @@ fn sets_aside_a_notebook_whose_tables_are_corrupt_and_starts_a_new_one() {
     super::notebook::apply(&notebook, &label("Friend")).expect("a stored label");
     drop(notebook);
     let path = folders.local().join("Sniffer.sqlite");
-    let mut bytes = std::fs::read(&path).expect("its bytes");
+    let mut bytes = fs::read(&path).expect("its bytes");
     assert!(bytes.len() > 8192);
     for byte in bytes.iter_mut().skip(4096) {
         *byte = 0xFF;
     }
-    std::fs::write(&path, bytes).expect("a notebook with corrupt tables");
+    fs::write(&path, bytes).expect("a notebook with corrupt tables");
     let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
     let (problem, warnings) = opened
         .storage_handle()
@@ -1333,12 +1337,12 @@ fn sets_aside_a_history_whose_tables_are_corrupt_and_starts_a_new_one() {
     assert!(until(&first, || { first.capture().peer_count == 1 }));
     assert_eq!(first.stop(), Ok(()));
     let path = folders.local().join("History.sqlite");
-    let mut bytes = std::fs::read(&path).expect("its bytes");
+    let mut bytes = fs::read(&path).expect("its bytes");
     assert!(bytes.len() > 8192);
     for byte in bytes.iter_mut().skip(4096) {
         *byte = 0xFF;
     }
-    std::fs::write(&path, bytes).expect("a history with corrupt tables");
+    fs::write(&path, bytes).expect("a history with corrupt tables");
     let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
     let asked = ask(opened.storage_handle(), Command::Everyone);
     let warnings = opened.storage_handle().read(|stored| stored.warnings.len());
@@ -1408,8 +1412,8 @@ fn a_held_storage_is_a_problem_and_the_capture_still_runs() {
 fn leaves_a_newer_sniffers_file_alone_and_says_so() {
     let scratch = Scratch::new();
     let local = scratch.folders().local().to_owned();
-    std::fs::create_dir_all(&local).expect("a folder");
-    crate::database::Database::open(&local.join("Sniffer.sqlite"))
+    fs::create_dir_all(&local).expect("a folder");
+    Database::open(&local.join("Sniffer.sqlite"))
         .and_then(|future| future.execute("PRAGMA user_version = 9;"))
         .expect("a newer file");
     let opened = sniffer(Ok(scratch.folders()), TestCapture::opened());
@@ -1431,9 +1435,8 @@ fn leaves_a_newer_sniffers_file_alone_and_says_so() {
 fn sets_a_corrupt_notebook_aside_and_starts_a_fresh_one() {
     let scratch = Scratch::new();
     let folders = scratch.folders();
-    std::fs::create_dir_all(folders.local()).expect("a folder");
-    std::fs::write(folders.local().join("Sniffer.sqlite"), "not a database")
-        .expect("a corrupt file");
+    fs::create_dir_all(folders.local()).expect("a folder");
+    fs::write(folders.local().join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
     let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
     let (unavailable, warnings) = opened
         .storage_handle()
@@ -1447,7 +1450,7 @@ fn sets_a_corrupt_notebook_aside_and_starts_a_fresh_one() {
         }]
     );
     assert_eq!(
-        std::fs::read(folders.local().join("Sniffer.sqlite.corrupt")).ok(),
+        fs::read(folders.local().join("Sniffer.sqlite.corrupt")).ok(),
         Some(b"not a database".to_vec())
     );
     assert_eq!(
@@ -1474,22 +1477,20 @@ fn sets_a_corrupt_notebook_aside_and_starts_a_fresh_one() {
 #[cfg(unix)]
 #[test]
 fn refuses_a_corrupt_file_it_cannot_set_aside() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::PermissionsExt as _;
 
     let scratch = Scratch::new();
     let folder = scratch.path().join("Sniffer");
-    std::fs::create_dir_all(&folder).expect("a folder");
-    std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
-    let mut permissions = std::fs::metadata(&folder)
-        .expect("the folder")
-        .permissions();
+    fs::create_dir_all(&folder).expect("a folder");
+    fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
+    let mut permissions = fs::metadata(&folder).expect("the folder").permissions();
     permissions.set_mode(0o555);
-    std::fs::set_permissions(&folder, permissions.clone()).expect("a read-only folder");
+    fs::set_permissions(&folder, permissions.clone()).expect("a read-only folder");
     let (database, warning) = open_file(File::Notebook, &folder);
     assert!(matches!(database.err(), Some(Problem::Failed(_))));
     assert_eq!(warning, None);
     permissions.set_mode(0o755);
-    std::fs::set_permissions(&folder, permissions).expect("the folder again");
+    fs::set_permissions(&folder, permissions).expect("the folder again");
 }
 
 #[test]
@@ -1500,8 +1501,8 @@ fn refuses_the_notebook_when_its_new_folder_cannot_be_made() {
         .open(folders.roaming())
         .expect("the old notebook");
     drop(old);
-    std::fs::create_dir_all(folders.local().parent().expect("a parent")).expect("the local folder");
-    std::fs::write(folders.local(), "a file where the folder goes").expect("a file");
+    fs::create_dir_all(folders.local().parent().expect("a parent")).expect("the local folder");
+    fs::write(folders.local(), "a file where the folder goes").expect("a file");
     let opened = sniffer(Ok(folders), TestCapture::opened());
     assert!(matches!(
         opened
@@ -1665,8 +1666,8 @@ fn a_reply_never_sent_answers_that_the_service_stopped() {
 fn names_the_problem_of_each_file_that_will_not_open() {
     let scratch = Scratch::new();
     let path = scratch.path().join("broken.sqlite");
-    std::fs::write(&path, "not a database").expect("a broken file");
-    let corrupt = crate::database::Database::open(&path)
+    fs::write(&path, "not a database").expect("a broken file");
+    let corrupt = Database::open(&path)
         .and_then(|database| database.execute("SELECT 1"))
         .expect_err("SQLite refuses the file");
     assert_eq!(
@@ -1677,7 +1678,7 @@ fn names_the_problem_of_each_file_that_will_not_open() {
         Problem::from(super::Unopened::Foreign("Sniffer.sqlite".to_owned())),
         Problem::Failed(ProblemFailure::Foreign("Sniffer.sqlite".to_owned()))
     );
-    let file = FileFailure::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    let file = FileFailure::from(io::Error::from(ErrorKind::PermissionDenied));
     assert_eq!(
         Problem::from(super::Unopened::File(file.clone())),
         Problem::Failed(ProblemFailure::File(file))
@@ -1715,7 +1716,7 @@ fn a_packet_after_a_failed_save_leaves_the_problem_standing() {
     })
     .expect("the storage service starts");
     let events = receiver.recv().expect("a sink");
-    let run = crate::storage::history::tests::real_run();
+    let run = history::tests::real_run();
     let packet = || Event::Datagram {
         datagram: datagram_at(FRIEND, Direction::Sent, 10),
         is_join_start: false,
@@ -1753,7 +1754,7 @@ fn a_resumed_capture_keeps_a_failed_history_save_visible() {
     })
     .expect("the storage service starts");
     let events = receiver.recv().expect("a sink");
-    let run = crate::storage::history::tests::real_run();
+    let run = history::tests::real_run();
     assert!(events.has_delivered(Event::Feed(Feed::Started(run.clone()))));
     assert!(events.has_delivered(Event::Datagram {
         datagram: datagram_at(FRIEND, Direction::Sent, 100),
@@ -1768,7 +1769,7 @@ fn a_resumed_capture_keeps_a_failed_history_save_visible() {
         Some(Problem::Failed(_))
     )));
     assert!(events.has_delivered(Event::Feed(Feed::Resumed(run))));
-    assert!(crate::test_support::has_rung(&changes));
+    assert!(test_support::has_rung(&changes));
     assert!(matches!(
         watching.read(|stored| stored.history_problem.clone()),
         Some(Problem::Failed(_))
@@ -1779,12 +1780,12 @@ fn a_resumed_capture_keeps_a_failed_history_save_visible() {
 #[test]
 fn stop_saves_every_packet_the_capture_already_fed() {
     let scratch = Scratch::new();
-    let count = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits");
+    let count = u32::try_from(PEER_LIMIT).expect("the limit fits");
     let datagrams = (0..count)
-        .map(|index| crate::datagram::Datagram {
+        .map(|index| Datagram {
             bytes: 60,
-            time: std::time::SystemTime::now(),
-            ..crate::datagram::Datagram::sample(Ipv4Addr::from(0x0A00_0000 + index).into())
+            time: SystemTime::now(),
+            ..Datagram::sample(Ipv4Addr::from(0x0A00_0000 + index).into())
         })
         .collect();
     let watching = sniffer(Ok(scratch.folders()), TestCapture::delivering(datagrams));
@@ -1795,10 +1796,9 @@ fn stop_saves_every_packet_the_capture_already_fed() {
     }));
     assert!(watching.storage_handle().has_sent(Command::Everyone(busy)));
     assert!(has_started(&watching));
-    assert!(until(&watching, || watching.capture().peer_count
-        == crate::peers::PEER_LIMIT));
-    let releasing = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(2));
+    assert!(until(&watching, || watching.capture().peer_count == PEER_LIMIT));
+    let releasing = thread::spawn(move || {
+        thread::sleep(Duration::from_secs(2));
         release.send(())
     });
     assert_eq!(watching.stop(), Ok(()));
@@ -1808,14 +1808,14 @@ fn stop_saves_every_packet_the_capture_already_fed() {
         .expect("the capture still waits for the release");
     let again = sniffer(Ok(scratch.folders()), TestCapture::opened());
     let everyone = ask(again.storage_handle(), Command::Everyone).expect("history answers");
-    assert_eq!(everyone.len(), crate::peers::PEER_LIMIT);
+    assert_eq!(everyone.len(), PEER_LIMIT);
 }
 
 const KILLED_FOLDER: &str = "SNIFFER_KILLED_FOLDER";
 
 #[test]
 fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead as _, BufReader};
     use std::process::{Command as Process, Stdio};
 
     use crate::storage::history::everyone;
@@ -1823,7 +1823,7 @@ fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
     use crate::storage::notebook::load;
 
     let scratch = Scratch::new();
-    let mut child = Process::new(std::env::current_exe().expect("the test binary"))
+    let mut child = Process::new(env::current_exe().expect("the test binary"))
         .args([
             "--exact",
             "storage::tests::alone::writes_and_waits_to_be_killed",
@@ -1869,8 +1869,10 @@ fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
 }
 
 mod alone {
-    use std::io::{self, Write};
+    use std::env;
+    use std::io::{self, Write as _};
     use std::net::IpAddr;
+    use std::path::PathBuf;
 
     use super::KILLED_FOLDER;
     use crate::capturing::Feed;
@@ -1886,8 +1888,8 @@ mod alone {
     #[ignore = "runs in a child process that the parent test kills"]
     #[expect(clippy::print_stdout, reason = "the test reports by printing")]
     fn writes_and_waits_to_be_killed() {
-        let folder = std::env::var_os(KILLED_FOLDER).expect("the folder of the parent test");
-        let folder = std::path::PathBuf::from(folder);
+        let folder = env::var_os(KILLED_FOLDER).expect("the folder of the parent test");
+        let folder = PathBuf::from(folder);
         let notebook = File::Notebook.open(&folder).expect("the notebook opens");
         let history = File::History.open(&folder).expect("history opens");
         for edit in [

@@ -22,6 +22,7 @@ use crate::storage::files::{File, read_integer};
 use crate::test_support::Scratch;
 use crate::test_support::until;
 use crate::test_support::{FRIEND, TestCapture};
+use crate::text;
 use crate::times::{PeerTimes, Times};
 
 const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
@@ -51,7 +52,7 @@ pub(crate) fn real_run() -> Run {
     assert!(capture.has_sent(Command::start()));
     let live = |capturing: &Capturing| match capturing.state() {
         CaptureState::Capturing { run, .. } => Some(run.clone()),
-        _ => None,
+        CaptureState::Stopped | CaptureState::Paused { .. } | CaptureState::Failed { .. } => None,
     };
     assert!(until(&changes, || capture
         .read(|capturing| live(capturing).is_some())));
@@ -1768,7 +1769,7 @@ fn keeps_a_saved_layout_five_join_without_packet_sizes() {
         (4, 400, None, 5, 500, None)
     );
     assert_eq!(
-        join.sent.average_size().map(crate::text::average_size),
+        join.sent.average_size().map(text::average_size),
         Some("100.0 B".to_owned())
     );
 }

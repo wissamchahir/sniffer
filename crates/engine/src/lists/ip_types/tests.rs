@@ -1,13 +1,13 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::Deref;
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{
     Answer, Classification, Evidence, Hostname, IpType, LookupAnswers, Matched, PRECEDENCE,
     Registered, Typing,
 };
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::block::IpRange;
 use crate::lists::Observed;
 use crate::lists::catalogue::tests::EXCERPTS;
@@ -19,7 +19,7 @@ use crate::lists::tables::{BUILT_IN, NetworkTables};
 use crate::lists::{Lists, Shelved};
 use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
-use crate::source::Source;
+use crate::source::{self, Source};
 use crate::special::SpecialBlocks;
 use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6};
@@ -95,7 +95,7 @@ fn shelves(held: Vec<(&str, Index)>, stale: &[&str]) -> Lists {
 fn shelves_at(
     mut held: Vec<(&str, Index)>,
     stale: &[&str],
-    confirmed: Option<std::time::SystemTime>,
+    confirmed: Option<SystemTime>,
 ) -> Lists {
     Lists::holding(
         CATALOGUE
@@ -656,7 +656,7 @@ fn names_the_list_that_decided_each_type_and_when_it_arrived() {
         link_local_source,
         Some(Source::list(
             catalogue_entry("iana-ipv6"),
-            crate::source::built_at()
+            source::built_at()
         ))
     );
 }

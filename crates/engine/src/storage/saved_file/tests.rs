@@ -1,6 +1,8 @@
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::process;
+use std::sync::Mutex;
 
 use super::{Disk, Policy, SaveFailure, SavedFile, Steps, folder_of, sweep_parts};
 use crate::test_support::Scratch;
@@ -51,7 +53,7 @@ fn publishing(publish: impl Fn(&Path, &Path, Policy) -> io::Result<()>) -> impl 
 
 #[test]
 fn writes_a_file_named_without_a_folder() {
-    let name = format!("sniffer-review-{}.csv", std::process::id());
+    let name = format!("sniffer-review-{}.csv", process::id());
     let saved = SavedFile::at(Path::new(&name), Policy::Replace).save(b"new");
     let read = fs::read(&name).ok();
     let _ = fs::remove_file(&name);
@@ -251,7 +253,7 @@ fn sweeps_the_parts_a_killed_run_left_and_keeps_every_other_file() {
 fn keeps_a_part_its_writer_holds_open_from_a_sweep() {
     let scratch = Scratch::new();
     let path = scratch.path().join("table.csv");
-    let in_flight = std::sync::Mutex::new(Vec::new());
+    let in_flight = Mutex::new(Vec::new());
     let sweeping = Faulty {
         write: |file: &mut fs::File, bytes: &[u8]| {
             sweep_parts(&path);

@@ -1,3 +1,4 @@
+use std::io;
 use std::sync::Arc;
 
 use super::catalogue::CatalogueEntry;
@@ -74,7 +75,7 @@ impl ListsService {
         }
     }
 
-    fn spawn(&self, task: Task) -> std::io::Result<Worker> {
+    fn spawn(&self, task: Task) -> io::Result<Worker> {
         let Task {
             entry,
             cache,

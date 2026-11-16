@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -87,7 +87,7 @@ fn write_through(path: &Path, policy: Policy, disk: &impl Steps, bytes: &[u8]) -
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?;
-    let path = &std::path::absolute(path)?;
+    let path = &path::absolute(path)?;
     let part = Part {
         path: folder_of(path).join(format!(
             "{}.part.{}-{}",

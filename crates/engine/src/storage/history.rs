@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::iter;
+use std::mem;
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -288,9 +289,7 @@ impl HistoryRecorder {
         };
         if is_join_start {
             let started = OpenJoin::rejoining(&datagram);
-            joins
-                .earlier
-                .push(std::mem::replace(&mut joins.latest, started));
+            joins.earlier.push(mem::replace(&mut joins.latest, started));
         }
         let open = &mut joins.latest;
         open.flow.add(&datagram);

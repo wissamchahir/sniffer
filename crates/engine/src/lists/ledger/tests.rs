@@ -5,7 +5,7 @@ use crate::test_support::fixed;
 use proptest::prelude::*;
 
 use super::{Ledger, LedgerProblem, NAME, UnreadLedger, decode, encode, escape, longest};
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::cache::{Durability, FileName, Shelf};
 use crate::http::{EntityTag, FetchError, LastModified, Validators};
 use crate::lists::month::Month;

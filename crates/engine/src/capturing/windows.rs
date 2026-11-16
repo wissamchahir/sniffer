@@ -78,13 +78,16 @@ mod tests {
 
     use crate::adapter::{self, choose};
     use crate::capture::Unopened;
-    use crate::capturing::{CaptureState, CaptureSystem};
+    use crate::capturing::{CaptureState, CaptureSystem as _};
     use crate::mirroring::Mirroring;
     use crate::sniffer::{Need, Parts, Readiness, Sniffer};
     use crate::special::Registry;
     use crate::test_support::{has_started, until};
 
     use super::WindowsCapture;
+    use crate::block::AddressBlock;
+    use crate::npcap;
+    use crate::service::Sink;
 
     fn listed() -> Sniffer {
         let sniffer = Sniffer::assemble(Parts::windows(), None).expect("the services start");
@@ -109,10 +112,10 @@ mod tests {
         let adapter = adapter::CaptureAdapter {
             name: "\\Device\\NPF_Loopback".to_owned(),
             description: "Adapter for loopback traffic capture".to_owned(),
-            network: crate::block::AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+            network: AddressBlock::try_from("127.0.0.0/8").expect("a block"),
             origin: adapter::Origin::ThisComputer,
         };
-        let events = crate::service::Sink::new(|_| true);
+        let events = Sink::new(|_| true);
         assert_eq!(
             capture.open(
                 &adapter,
@@ -127,7 +130,7 @@ mod tests {
     #[test]
     fn lists_the_adapters_npcap_gives_with_npcap() {
         let sniffer = listed();
-        let loaded = crate::npcap::detect().expect("Npcap loads");
+        let loaded = npcap::detect().expect("Npcap loads");
         let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
         assert_ne!(adapters, []);
         assert_eq!(sniffer.adapters().listed, adapters);
@@ -136,7 +139,7 @@ mod tests {
     #[test]
     fn picks_automatically_from_the_adapters_and_the_route_to_the_internet_with_npcap() {
         let sniffer = listed();
-        let loaded = crate::npcap::detect().expect("Npcap loads");
+        let loaded = npcap::detect().expect("Npcap loads");
         let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
         let expected = choose(&adapters, adapter::internet_address());
         let expected = expected.expect("an adapter reaches the internet");

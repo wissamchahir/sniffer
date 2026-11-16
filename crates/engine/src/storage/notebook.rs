@@ -4,6 +4,7 @@ use std::net::IpAddr;
 use crate::database::{Database, DatabaseError, DatabaseFailure, Row, Value};
 use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
 use crate::recording::LONGEST_LINE;
+use crate::storage::Stored;
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 
 mod merge;
@@ -272,7 +273,7 @@ pub(crate) fn import(
 }
 
 pub(crate) fn check_import(
-    stored: &crate::storage::Stored,
+    stored: &Stored,
     file: &NotebookFile,
     is_replace: bool,
 ) -> Result<ImportReport, DatabaseError> {
@@ -280,7 +281,7 @@ pub(crate) fn check_import(
 }
 
 pub(crate) fn check_add_to_list(
-    stored: &crate::storage::Stored,
+    stored: &Stored,
     list: &ListName,
     addresses: &AddressList,
 ) -> Result<Counts, DatabaseError> {

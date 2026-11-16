@@ -11,11 +11,11 @@ use crate::lists::{
 use crate::network::{Network, ScriptedNetwork};
 use crate::service::{Changes, Handle, Reply, Sink, start};
 use crate::special::Registry;
-use crate::test_support::settle;
+use crate::test_support::{self, settle};
 
 pub(super) use crate::test_support::{Computer, MULLVAD, TAG};
 
-pub(super) const PATIENCE: Duration = crate::test_support::PATIENCE;
+pub(super) const PATIENCE: Duration = test_support::PATIENCE;
 
 pub(super) struct Refresher {
     pub(super) changes: Changes,

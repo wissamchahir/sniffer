@@ -17,6 +17,7 @@ use crate::setting::Setting;
 use crate::watching::DeviceChoice;
 
 pub use crate::database::{DatabaseFailure, DatabaseRefusal};
+use crate::folders::Folders;
 use crate::hiding::{Rule, RuleBook};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use files::File;
@@ -208,7 +209,7 @@ impl Stored {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn refuse_rule(folders: &crate::folders::Folders, pattern: &str) -> Result<(), Problem> {
+pub fn refuse_rule(folders: &Folders, pattern: &str) -> Result<(), Problem> {
     let pattern = pattern.replace('\'', "''");
     File::Notebook.open(folders.local())?.execute(&format!(
         "CREATE TRIGGER refuse BEFORE INSERT ON rules WHEN new.value = '{pattern}' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;"
@@ -217,7 +218,7 @@ pub fn refuse_rule(folders: &crate::folders::Folders, pattern: &str) -> Result<(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn refuse_setting(folders: &crate::folders::Folders, name: &str) -> Result<(), Problem> {
+pub fn refuse_setting(folders: &Folders, name: &str) -> Result<(), Problem> {
     let name = name.replace('\'', "''");
     File::Notebook.open(folders.local())?.execute(&format!(
         "CREATE TRIGGER refuse_setting BEFORE INSERT ON settings WHEN new.name = '{name}' BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;"
