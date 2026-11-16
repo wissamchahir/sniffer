@@ -164,7 +164,7 @@ impl Current for Stored {
             Noted::Label => self.notes.label(peer),
             Noted::Note => self.notes.note(peer),
         };
-        Ok(saved.map(|stamped| stamped.text.clone()))
+        Ok(saved.map(str::to_owned))
     }
 
     fn is_listed(&self, peer: IpAddr, list: &str) -> Result<bool, DatabaseError> {

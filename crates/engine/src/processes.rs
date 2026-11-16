@@ -2,13 +2,11 @@
 mod windows;
 
 #[cfg(windows)]
-pub use windows::WindowsProcesses;
+pub use windows::read;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Arc;
-
-use crate::message::Message;
 
 const PROGRAM_ENDING: &str = ".exe";
 
@@ -59,18 +57,6 @@ pub struct Endpoint {
 pub struct Reading {
     pub processes: Vec<Process>,
     pub endpoints: Vec<Endpoint>,
-}
-
-pub trait Processes: Send + 'static {
-    fn read(&self) -> Result<Reading, Message>;
-}
-
-pub struct NoProcesses;
-
-impl Processes for NoProcesses {
-    fn read(&self) -> Result<Reading, Message> {
-        Ok(Reading::default())
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

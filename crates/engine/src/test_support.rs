@@ -18,7 +18,7 @@ use crate::block::AddressBlock;
 use crate::cache::Shelf;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
 use crate::capturing::{CaptureSystem, Feed, Subscription};
-use crate::datagram::{Datagram, LinkLayer};
+use crate::datagram::{Datagram, FrameReading, LinkLayer};
 use crate::devices::{
     Hotspot, NeighbourRow, Neighbours, NoNeighbours, Reading as NeighbourReading,
 };
@@ -560,13 +560,11 @@ pub fn recorded_computer() -> Option<Vec<Datagram>> {
             .chunks(2)
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
             .collect::<Option<Vec<u8>>>()?;
-        datagrams.extend(Datagram::read(
-            &bytes,
-            LinkLayer::Ethernet,
-            network,
-            time,
-            &special,
-        ));
+        if let Some(FrameReading::Datagram(datagram)) =
+            FrameReading::of(&bytes, LinkLayer::Ethernet, network, time, &special)
+        {
+            datagrams.push(datagram);
+        }
     }
     Some(datagrams)
 }

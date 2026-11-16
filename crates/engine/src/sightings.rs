@@ -228,14 +228,14 @@ impl Sniffer {
                 .iter()
                 .filter_map(|address| {
                     let label = stored.label(*address)?;
-                    Some((*address, label.text.clone()))
+                    Some((*address, label.to_owned()))
                 })
                 .collect();
             let notes: HashMap<IpAddr, String> = addresses
                 .iter()
                 .filter_map(|address| {
                     let note = stored.note(*address)?;
-                    Some((*address, note.text.clone()))
+                    Some((*address, note.to_owned()))
                 })
                 .collect();
             let problems: Vec<Problem> = stored

@@ -872,7 +872,7 @@ fn a_storage_only_start_saves_the_notebook_without_the_other_services() {
     let label = |storage: &StorageOnly| {
         storage
             .storage
-            .read(|stored| stored.label(friend.into()).map(|label| label.text.clone()))
+            .read(|stored| stored.label(friend.into()).map(str::to_owned))
     };
     let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
     let edit = Edit::Label {
@@ -1052,7 +1052,7 @@ fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
     let friend = |sniffer: &Sniffer| {
         sniffer
             .storage
-            .read(|stored| stored.label(GOOGLE.into()).map(|label| label.text.clone()))
+            .read(|stored| stored.label(GOOGLE.into()).map(str::to_owned))
     };
     let sniffer = parts();
     let edit = Edit::Label {

@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use libfuzzer_sys::fuzz_target;
 use sniffer_engine::block::AddressBlock;
-use sniffer_engine::datagram::{Datagram, LinkLayer, Syn, Unread};
+use sniffer_engine::datagram::{FrameReading, LinkLayer};
 use sniffer_engine::special::Registry;
 
 fn network() -> AddressBlock {
@@ -25,8 +25,6 @@ fuzz_target!(|frame: &[u8]| {
     let network = network();
     let time = SystemTime::UNIX_EPOCH;
     for link in [LinkLayer::Ethernet, LinkLayer::Ip] {
-        black_box(Datagram::read(frame, link, network, time, registry()));
-        black_box(Syn::read(frame, link, network, time, registry()));
-        black_box(Unread::of(frame, link, network));
+        black_box(FrameReading::of(frame, link, network, time, registry()));
     }
 });

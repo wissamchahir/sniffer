@@ -500,7 +500,7 @@ fn a_saved_label_is_published_before_the_reply_and_kept_after_a_restart() {
     let view = first.storage_handle().view();
     let reply = StorageReply::to(Sink::new(move |_answer| {
         published
-            .send(view.read(|stored| stored.label(FRIEND.into()).cloned()))
+            .send(view.read(|stored| stored.label(FRIEND.into()).map(str::to_owned)))
             .is_ok()
     }));
     assert!(
@@ -509,7 +509,7 @@ fn a_saved_label_is_published_before_the_reply_and_kept_after_a_restart() {
             .has_sent(Command::Edit(label("Friend"), reply))
     );
     let at_reply = heard.recv_timeout(PATIENCE).expect("the reply arrives");
-    assert_eq!(at_reply.map(|label| label.text), Some("Friend".to_owned()));
+    assert_eq!(at_reply, Some("Friend".to_owned()));
     let refused = ask(first.storage_handle(), |reply| {
         Command::Edit(
             Edit::AddToList {
@@ -524,8 +524,8 @@ fn a_saved_label_is_published_before_the_reply_and_kept_after_a_restart() {
     let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
     let kept = second
         .storage_handle()
-        .read(|stored| stored.label(FRIEND.into()).cloned());
-    assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+        .read(|stored| stored.label(FRIEND.into()).map(str::to_owned));
+    assert_eq!(kept, Some("Friend".to_owned()));
 }
 
 #[test]
@@ -552,8 +552,8 @@ fn an_ipv6_label_and_an_ipv6_block_rule_survive_a_restart_and_hide_the_peer() {
     let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
     let kept = second
         .storage_handle()
-        .read(|stored| stored.label(IpAddr::V6(FRIEND6)).cloned());
-    assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+        .read(|stored| stored.label(IpAddr::V6(FRIEND6)).map(str::to_owned));
+    assert_eq!(kept, Some("Friend".to_owned()));
     let (rules, shown, hidden) = second.storage_handle().read(|stored| {
         let rules = stored
             .rules
@@ -610,7 +610,7 @@ fn an_edit_answers_from_its_commit_and_a_bad_row_leaves_the_rest_readable() {
     let published = |sniffer: &Sniffer| {
         sniffer
             .storage_handle()
-            .read(|stored| stored.label(FRIEND.into()).map(|label| label.text.clone()))
+            .read(|stored| stored.label(FRIEND.into()).map(str::to_owned))
     };
     assert_eq!(published(&opened), Some("Friend".to_owned()));
     assert_eq!(
@@ -1108,9 +1108,7 @@ fn every_notebook_read_refuses_the_problem_the_notebook_reported() {
     assert_eq!(held.stop(), Ok(()));
     assert_eq!(second.stop(), Ok(()));
     assert_eq!(
-        first
-            .notes(FRIEND.into())
-            .map(|notes| notes.label.map(|label| label.text)),
+        first.notes(FRIEND.into()).map(|notes| notes.label),
         Ok(Some("Own".to_owned()))
     );
     assert_eq!(first.stop(), Ok(()));
@@ -1195,8 +1193,8 @@ fn moves_a_notebook_left_in_the_roaming_folder_to_the_local_one() {
     let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
     let kept = opened
         .storage_handle()
-        .read(|stored| stored.label(FRIEND.into()).cloned());
-    assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+        .read(|stored| stored.label(FRIEND.into()).map(str::to_owned));
+    assert_eq!(kept, Some("Friend".to_owned()));
     assert!(folders.local().join("Sniffer.sqlite").is_file());
     assert!(!folders.roaming().join("Sniffer.sqlite").exists());
 }
@@ -1222,8 +1220,8 @@ fn keeps_a_label_in_the_roaming_log_when_a_move_stopped_after_the_main_file() {
     let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
     let kept = opened
         .storage_handle()
-        .read(|stored| stored.label(FRIEND.into()).cloned());
-    assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+        .read(|stored| stored.label(FRIEND.into()).map(str::to_owned));
+    assert_eq!(kept, Some("Friend".to_owned()));
 }
 
 #[test]
@@ -1253,8 +1251,8 @@ fn keeps_a_label_when_the_roaming_log_move_fails_and_a_later_start_finishes_it()
     let opened = sniffer(Ok(folders), TestCapture::opened());
     let kept = opened
         .storage_handle()
-        .read(|stored| stored.label(FRIEND.into()).cloned());
-    assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+        .read(|stored| stored.label(FRIEND.into()).map(str::to_owned));
+    assert_eq!(kept, Some("Friend".to_owned()));
 }
 
 #[test]
@@ -1282,12 +1280,12 @@ fn keeps_a_local_label_in_its_own_log_when_the_roaming_folder_holds_a_stale_log(
     let opened = sniffer(Ok(folders), TestCapture::opened());
     let (kept, problem) = opened.storage_handle().read(|stored| {
         (
-            stored.label(FRIEND.into()).cloned(),
+            stored.label(FRIEND.into()).map(str::to_owned),
             stored.notebook_problem.clone(),
         )
     });
     assert_eq!(problem, None);
-    assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+    assert_eq!(kept, Some("Friend".to_owned()));
 }
 
 #[test]
@@ -1305,8 +1303,8 @@ fn control_keeps_a_local_label_in_its_own_log() {
     let opened = sniffer(Ok(folders), TestCapture::opened());
     let kept = opened
         .storage_handle()
-        .read(|stored| stored.label(FRIEND.into()).cloned());
-    assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+        .read(|stored| stored.label(FRIEND.into()).map(str::to_owned));
+    assert_eq!(kept, Some("Friend".to_owned()));
 }
 
 #[test]
@@ -1372,8 +1370,8 @@ fn keeps_the_local_notebook_when_the_roaming_folder_also_holds_one() {
     let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
     let kept = opened
         .storage_handle()
-        .read(|stored| stored.label(FRIEND.into()).cloned());
-    assert_eq!(kept.map(|label| label.text), Some("Local".to_owned()));
+        .read(|stored| stored.label(FRIEND.into()).map(str::to_owned));
+    assert_eq!(kept, Some("Local".to_owned()));
     assert!(folders.roaming().join("Sniffer.sqlite").is_file());
 }
 
@@ -1485,8 +1483,8 @@ fn sets_a_corrupt_notebook_aside_and_starts_a_fresh_one() {
     );
     let kept = again
         .storage_handle()
-        .read(|stored| stored.label(FRIEND.into()).cloned());
-    assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+        .read(|stored| stored.label(FRIEND.into()).map(str::to_owned));
+    assert_eq!(kept, Some("Friend".to_owned()));
 }
 
 #[cfg(unix)]
@@ -1555,16 +1553,12 @@ fn reads_a_peers_notes_from_the_storage_alone() {
     let scratch = Scratch::new();
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage opens");
     assert_eq!(
-        storage
-            .notes(FRIEND.into())
-            .map(|notes| notes.label.map(|label| label.text)),
+        storage.notes(FRIEND.into()).map(|notes| notes.label),
         Ok(None)
     );
     storage.edit(label("Friend")).expect("the label is saved");
     assert_eq!(
-        storage
-            .notes(FRIEND.into())
-            .map(|notes| notes.label.map(|label| label.text)),
+        storage.notes(FRIEND.into()).map(|notes| notes.label),
         Ok(Some("Friend".to_owned()))
     );
     assert_eq!(storage.stop(), Ok(()));
@@ -1581,9 +1575,7 @@ fn reads_a_peers_notes_while_the_other_services_run() {
     let scratch = Scratch::new();
     let running = sniffer(Ok(scratch.folders()), TestCapture::opened());
     assert_eq!(
-        running
-            .notes(FRIEND.into())
-            .map(|notes| notes.label.map(|label| label.text)),
+        running.notes(FRIEND.into()).map(|notes| notes.label),
         Ok(None)
     );
     assert_eq!(
@@ -1594,9 +1586,7 @@ fn reads_a_peers_notes_while_the_other_services_run() {
         Ok(())
     );
     assert_eq!(
-        running
-            .notes(FRIEND.into())
-            .map(|notes| notes.label.map(|label| label.text)),
+        running.notes(FRIEND.into()).map(|notes| notes.label),
         Ok(Some("Friend".to_owned()))
     );
     assert_eq!(running.stop(), Ok(()));
@@ -1890,13 +1880,7 @@ fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
             .expect("the notebook reopens"),
     )
     .expect("the notebook reads");
-    assert_eq!(
-        loaded
-            .notes
-            .label(FRIEND.into())
-            .map(|label| label.text.as_str()),
-        Some("Killed friend")
-    );
+    assert_eq!(loaded.notes.label(FRIEND.into()), Some("Killed friend"));
     assert_eq!(
         loaded.lists.of(FRIEND.into()),
         ["Friends".to_owned()].into()

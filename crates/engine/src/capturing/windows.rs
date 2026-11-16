@@ -7,7 +7,7 @@ use crate::capture::{self, CaptureEvent, Unopened};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::{self, Npcap, NpcapLibrary, NpcapProblem};
-use crate::processes::{Processes, Reading, WindowsProcesses};
+use crate::processes::{self, Reading};
 use crate::service::{Cause, Sink};
 use crate::special::Registry;
 
@@ -18,7 +18,7 @@ pub struct WindowsCapture {
 
 impl CaptureSystem for WindowsCapture {
     fn read_processes(&self) -> Result<Reading, Message> {
-        WindowsProcesses.read()
+        processes::read()
     }
 
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {

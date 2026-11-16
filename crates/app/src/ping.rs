@@ -208,7 +208,7 @@ fn send(
                         "label",
                         Json::optional(
                             listed.and_then(|listed| listed.notes.label.as_ref()),
-                            |label| Json::text(&label.text),
+                            Json::text,
                         ),
                     ),
                 ])

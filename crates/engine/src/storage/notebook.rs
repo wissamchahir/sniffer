@@ -143,15 +143,10 @@ impl ListName {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stamped {
-    pub text: String,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PeerNotes {
-    pub label: Option<Stamped>,
-    pub note: Option<Stamped>,
+    pub label: Option<String>,
+    pub note: Option<String>,
     pub lists: BTreeSet<String>,
 }
 
