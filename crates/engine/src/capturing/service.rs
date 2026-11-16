@@ -6,6 +6,7 @@ use std::time::Instant;
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
+use crate::log::Log;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::{Npcap, NpcapProblem};
@@ -107,6 +108,7 @@ pub struct CaptureService {
     missed: HashSet<u16>,
     next_reading: Option<Instant>,
     is_on_this_computer: bool,
+    log: Log,
 }
 
 pub(crate) const HISTORY_BATCH: usize = 64;
@@ -146,7 +148,13 @@ impl CaptureService {
             missed: HashSet::new(),
             next_reading: None,
             is_on_this_computer: false,
+            log: Log::default(),
         }
+    }
+
+    pub(crate) fn logging(mut self, log: Log) -> Self {
+        self.log = log;
+        self
     }
 
     fn check_npcap(&mut self) {
@@ -205,6 +213,7 @@ impl CaptureService {
         }
         self.is_on_this_computer = self.capturing.read(Capturing::is_on_this_computer);
         for transition in &transitions {
+            self.log.write(transition.entry());
             self.feed(&transition.feed());
         }
         result

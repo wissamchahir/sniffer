@@ -98,7 +98,7 @@ mod tests {
     use sniffer_engine::recording::first_line;
 
     use super::super::Recording;
-    use crate::command::tests::{
+    use crate::test_support::{
         run_without_engine, run_without_engine_creating, run_without_engine_linking,
     };
 
@@ -182,6 +182,39 @@ mod tests {
             usage
                 .errors
                 .starts_with("Name the recording to analyse.\nUsage: sniffer analyse FILE")
+        );
+    }
+
+    #[test]
+    fn refuses_a_recording_one_version_newer_and_leaves_its_bytes() {
+        let recording = Recording::new();
+        let known: u64 = first_line()
+            .rsplit(' ')
+            .next()
+            .and_then(|number| number.parse().ok())
+            .expect("a version");
+        let text = evening().replacen(
+            &first_line(),
+            &format!("sniffer-recording {}", known + 1),
+            1,
+        );
+        fs::write(&recording.file, &text).expect("the recording is written");
+        let outcome = run_without_engine(&["analyse", recording.path()]);
+        assert_eq!(
+            (outcome.code, outcome.output.as_str(), outcome.errors),
+            (
+                1,
+                "",
+                format!(
+                    "Sniffer couldn't analyse {}: This recording is in version {}, and this Sniffer reads up to version {known}.\n",
+                    recording.path(),
+                    known + 1
+                )
+            )
+        );
+        assert_eq!(
+            fs::read_to_string(&recording.file).expect("the recording"),
+            text
         );
     }
 

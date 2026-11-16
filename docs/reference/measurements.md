@@ -198,6 +198,8 @@ DB-IP City Lite's unpacked size was measured by unpacking its download.
 | A parsed notebook's values             | 2,097,152 values                                                                                                 | The notebook file limit of 67,108,864 bytes divided by the 32 bytes one `Json` value takes, so an import's tree takes no more memory than its file |
 | A plain text address list              | 20,000 addresses                                                                                                 | The peer limit a capture keeps                                                                                                 |
 | An address line in a plain text list   | 64 bytes                                                                                                         | Chosen: the longest IPv6 address in text is 45 characters, so 64 holds one address with room to spare                          |
+| The log's size                         | 1,048,576 bytes, and the oldest half goes when a line would pass it                                              | Windows' own Application event log, whose maximum size defaults to 1 megabyte, in Microsoft's [EventLogService policy page](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-eventlogservice#specifymaximumfilesizeapplicationlog) and [Eventlog key page](https://learn.microsoft.com/windows/win32/eventlog/eventlog-key) |
+| How often `sniffer logs --follow` reads the log again | 1 second                                                                                          | Chosen, the interval `watch` already refreshes at                                                                              |
 
 ## IP types
 

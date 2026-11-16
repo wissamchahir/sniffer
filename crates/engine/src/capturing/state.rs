@@ -7,6 +7,7 @@ use crate::arp::{self, Claim};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
 use crate::datagram::{Datagram, Syn, Unread};
 use crate::devices::Devices;
+use crate::log::LogEntry;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::{Npcap, NpcapProblem};
@@ -216,6 +217,18 @@ impl Transition {
             } => Feed::Resumed(run.clone()),
             Self::Paused(closing) => Feed::Paused(closing.clone()),
             Self::Closed(closing) => Feed::Closed(closing.clone()),
+        }
+    }
+
+    pub(super) fn entry(&self) -> LogEntry<'static> {
+        match self {
+            Self::Opened {
+                run,
+                is_new_list: true,
+            } => LogEntry::Run(run.number, RunLifecycle::Started),
+            Self::Opened { run, .. } => LogEntry::Run(run.number, RunLifecycle::Resumed),
+            Self::Paused(closing) => LogEntry::Run(closing.run, RunLifecycle::Paused),
+            Self::Closed(closing) => LogEntry::Run(closing.run, RunLifecycle::Closed),
         }
     }
 }

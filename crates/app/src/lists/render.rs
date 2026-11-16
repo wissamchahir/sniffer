@@ -96,7 +96,7 @@ mod tests {
     use sniffer_engine::test_support::SECONDS_PER_DAY;
 
     use super::ListRow;
-    use crate::command::tests::now;
+    use crate::test_support::now;
 
     #[test]
     fn marks_a_stale_or_refreshing_list_and_names_its_age_in_whole_units() {

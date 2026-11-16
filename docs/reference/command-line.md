@@ -33,6 +33,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]`                         | Captures for N seconds, then prints each peer's IP type, hiding peers by your rules                                                                                                                                |
 | `sniffer ping (ADDRESS \| --peer ADDRESS) [--count N] [--timeout MILLISECONDS]`                                            | Sends ICMP echoes to an IPv4 or IPv6 address, or to a peer in your history, one a second, and prints each answer and the times                                                                                     |
 | `sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS]`                                                           | Sends ICMP echoes to an IPv4 or IPv6 address with a hop limit that rises one hop at a time, and prints each hop's address and times                                                                                |
+| `sniffer logs [--follow]`                                                                                                  | Prints Sniffer's log of when its parts started, stopped or failed, and keeps printing new lines with `--follow` until Ctrl+C |
 
 With no command, Sniffer prints the help.
 
@@ -55,7 +56,7 @@ With no command, Sniffer prints the help.
 - `--count N` takes a whole number of 1 or more, and `--timeout MILLISECONDS` a whole number of milliseconds, 1 or more.
 - `--hops N` takes a whole number from 1 to 255, the largest a hop limit can be.
 - A value with spaces goes in quotes, such as `--text "Friend from GTA"`.
-- `--replace` and `--check` take no value, and `--from FILE` takes a path to a text file.
+- `--replace`, `--check` and `--follow` take no value, and `--from FILE` takes a path to a text file.
 
 ## Exit codes
 
@@ -1026,4 +1027,35 @@ It refuses the addresses `ping` refuses, and takes an address, not a name.
 ```text
 sniffer traceroute 1.1.1.1
 sniffer traceroute 1.1.1.1 --hops 15 --timeout 1000
+```
+
+## The log
+
+### `sniffer logs`
+
+Usage: `sniffer logs [--follow]`
+
+```text
+> sniffer logs
+2026-11-16T10:00:00.25Z service capturing started
+2026-11-16T10:00:00.31Z capture 1 started
+2026-11-16T10:01:00.4Z capture 1 closed
+2026-11-16T10:01:00.42Z service capturing stopped
+```
+
+`sniffer logs` prints every whole line of `Sniffer.log`, which [storage.md](storage.md#log) describes, and prints nothing when there is no log yet.
+It starts no service, so it runs while `watch` or `record` holds the storage.
+`--follow` prints the log, then reads it again each second and prints each new line until you press Ctrl+C, and a line it printed before the oldest half went is not printed again.
+
+#### Options
+
+| Option     | Takes | Default | Does                                                         |
+| ---------- | ----- | ------- | ------------------------------------------------------------ |
+| `--follow` | none  | none    | Keeps reading the log each second and prints each new line until Ctrl+C |
+
+#### Examples
+
+```text
+sniffer logs
+sniffer logs --follow
 ```

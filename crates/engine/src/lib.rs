@@ -30,6 +30,7 @@ pub mod lists;
 pub mod local_time;
 pub mod location;
 pub mod lock;
+pub mod log;
 pub mod lookups;
 pub mod message;
 pub mod microseconds;
@@ -203,6 +204,7 @@ mod tests {
                 "HttpsAddress",
                 "InterfaceAddress",
                 "ListSource",
+                "LogEntry",
                 "MeasuredValue",
                 "Measurement",
                 "Microseconds",

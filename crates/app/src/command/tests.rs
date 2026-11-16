@@ -1,0 +1,513 @@
+mod reference;
+
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use sniffer_engine::hiding::Target;
+use sniffer_engine::lock::Recovered;
+use sniffer_engine::sniffer::Sniffer;
+
+use sniffer_engine::message::Message;
+use sniffer_engine::service::{StartError, StartFailure};
+
+use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
+
+use super::{
+    ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, commands, deadline_at, main, options,
+    positional, run, unable_to_start, with_engine,
+};
+use crate::test_support::{Opening, Outcome, Scratch, TestCapture, run_without_engine, wi_fi};
+
+const PATIENCE: Duration = sniffer_engine::test_support::PATIENCE;
+
+const HELP_LINE: &str = "  sniffer help";
+
+#[test]
+fn help_lists_every_command_with_its_usage() {
+    let outcome = run_without_engine(&["help"]);
+    assert_eq!(outcome.code, 0);
+    assert!(outcome.output.starts_with("Commands:\n"));
+    assert!(
+        outcome
+            .output
+            .lines()
+            .any(|line| line.starts_with(HELP_LINE)
+                && line.ends_with(&format!("  {}", crate::wording::HELP_SUMMARY)))
+    );
+    for command in commands() {
+        assert!(
+            outcome
+                .output
+                .lines()
+                .any(|line| line.trim_start().starts_with(command.usage)
+                    && line.ends_with(command.summary)),
+            "{} is missing from help",
+            command.name
+        );
+    }
+    assert_eq!(outcome.errors, "");
+}
+
+#[test]
+fn about_names_the_license_and_credits_each_list_that_asks() {
+    let outcome = run_without_engine(&["about"]);
+    assert_eq!(outcome.code, 0);
+    assert!(outcome.output.starts_with(&format!(
+        "Sniffer {}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n",
+        env!("CARGO_PKG_VERSION")
+    )));
+    assert!(
+        outcome.output.contains(
+            "\nDB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.\n"
+        )
+    );
+    assert!(outcome.output.contains(
+        "\nGeoNames:\nTime zones by GeoNames, https://www.geonames.org, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/."
+    ));
+    assert!(!outcome.output.contains("APNIC"));
+    assert!(outcome.output.contains("\nbrianhama:\nMIT License\n"));
+    assert!(
+        outcome
+            .output
+            .contains("\ngluetun:\nMIT License\n\nCopyright (c) 2026 Quentin McGaw\n")
+    );
+    assert_eq!(outcome.errors, "");
+}
+
+#[test]
+fn runs_help_when_no_command_is_given() {
+    let outcome = run_without_engine(&[]);
+    assert_eq!(outcome.code, 0);
+    assert_eq!(outcome.output, run_without_engine(&["help"]).output);
+}
+
+#[cfg(unix)]
+fn unreadable_argument() -> OsString {
+    use std::os::unix::ffi::OsStringExt;
+    OsString::from_vec(vec![0xff])
+}
+
+#[cfg(windows)]
+fn unreadable_argument() -> OsString {
+    use std::os::windows::ffi::OsStringExt;
+    OsString::from_wide(&[0xD800])
+}
+
+fn run_main(arguments: &[OsString]) -> Outcome {
+    let host = crate::test_support::host();
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let code = main(arguments.iter().cloned(), &mut output, &mut errors, &host);
+    Outcome {
+        code,
+        output: String::from_utf8(output).expect("the output is text"),
+        errors: String::from_utf8(errors).expect("the errors are text"),
+    }
+}
+
+#[test]
+fn runs_the_arguments_it_can_read() {
+    let outcome = run_main(&[OsString::from("help")]);
+    assert_eq!(outcome.code, 0);
+    assert!(outcome.output.starts_with("Commands:\n"));
+    assert_eq!(outcome.errors, "");
+}
+
+#[test]
+fn refuses_an_argument_it_cannot_read() {
+    let outcome = run_main(&[OsString::from("record"), unreadable_argument()]);
+    assert_eq!(outcome.code, 1);
+    assert_eq!(outcome.output, "");
+    assert_eq!(
+        outcome.errors,
+        "Sniffer couldn't read argument 2, since it isn't text.\n"
+    );
+}
+
+#[test]
+fn refuses_an_unknown_command_with_the_list_of_commands() {
+    let outcome = run_without_engine(&["sniff"]);
+    assert_eq!(outcome.code, 2);
+    assert_eq!(outcome.output, "");
+    assert!(
+        outcome
+            .errors
+            .starts_with("Unknown command sniff.\n\nCommands:\n")
+    );
+    assert!(outcome.errors.contains(HELP_LINE));
+}
+
+#[test]
+fn refuses_an_option_a_command_does_not_take_with_its_usage() {
+    let outcome = run_without_engine(&["help", "--for", "10"]);
+    assert_eq!(outcome.code, 2);
+    assert_eq!(outcome.output, "");
+    assert_eq!(
+        outcome.errors,
+        "Unknown option --for.\nUsage: sniffer help [COMMAND]\n"
+    );
+}
+
+#[test]
+fn every_command_has_its_own_name() {
+    let mut names = HashSet::new();
+    for command in commands() {
+        assert!(
+            names.insert(command.name),
+            "two commands are named {}",
+            command.name
+        );
+    }
+}
+
+fn given(arguments: &[&str]) -> Vec<String> {
+    arguments
+        .iter()
+        .map(|&argument| argument.to_owned())
+        .collect()
+}
+
+#[test]
+fn reads_each_option_with_its_value_in_any_order() {
+    let arguments = given(&["--for", "10", "--adapter", "{D2C4A6E8}"]);
+    let found = options(&arguments, &["--adapter", "--for"]).expect("the options are known");
+    assert_eq!(found.get("--adapter"), Some("{D2C4A6E8}"));
+    assert_eq!(found.get("--for"), Some("10"));
+}
+
+#[test]
+fn reads_the_first_argument_that_is_not_an_option() {
+    let arguments = given(&["evening.recording", "--for", "10"]);
+    let (first, rest) = positional(&arguments).expect("a first argument");
+    assert_eq!(first, "evening.recording");
+    assert_eq!(rest, given(&["--for", "10"]));
+    assert_eq!(positional(&given(&["--for", "10"])), None);
+    assert_eq!(positional(&[]), None);
+}
+
+#[test]
+fn keeps_the_options_in_the_order_they_are_given() {
+    let arguments = given(&["--hide-block", "8.8.8.0/24", "--hide-type", "hosting"]);
+    let found =
+        options(&arguments, &["--hide-block", "--hide-type"]).expect("the options are known");
+    assert_eq!(
+        found.iter().collect::<Vec<_>>(),
+        [("--hide-block", "8.8.8.0/24"), ("--hide-type", "hosting")]
+    );
+}
+
+#[test]
+fn reads_every_flag_it_names() {
+    for flag in ALL_FLAGS {
+        assert!(flag.starts_with(FLAG_PREFIX), "{flag}");
+        let arguments = given(&[flag, "value"]);
+        let found = options(&arguments, &[flag]).expect("the flag is known");
+        assert_eq!(found.get(flag), Some("value"), "{flag}");
+    }
+}
+
+#[test]
+fn refuses_an_option_without_its_value() {
+    let arguments = given(&["--for"]);
+    assert_eq!(
+        options(&arguments, &["--for"]),
+        Err(CommandFailure::Usage("--for needs a value.".to_owned()))
+    );
+}
+
+#[test]
+fn refuses_an_option_as_the_value_of_another() {
+    let arguments = given(&["--adapter", "--for", "10"]);
+    assert_eq!(
+        options(&arguments, &["--adapter", "--for"]),
+        Err(CommandFailure::Usage("--adapter needs a value.".to_owned()))
+    );
+    let arguments = given(&["--adapter", "--for"]);
+    assert_eq!(
+        options(&arguments, &["--adapter"]),
+        Err(CommandFailure::Usage("--adapter needs a value.".to_owned()))
+    );
+}
+
+#[test]
+fn refuses_an_option_given_twice() {
+    let arguments = given(&["--for", "10", "--for", "20"]);
+    assert_eq!(
+        options(&arguments, &["--for"]),
+        Err(CommandFailure::Usage("--for is given twice.".to_owned()))
+    );
+}
+
+#[test]
+fn fails_when_its_output_is_closed() {
+    let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
+    let host = crate::test_support::host();
+    let code = run(&given(&["help"]), &mut closed, &mut errors, &host);
+    assert_eq!(code, 1);
+    assert_eq!(
+        String::from_utf8(errors).expect("the errors are text"),
+        "Sniffer couldn't write its output: failed to write whole buffer\n"
+    );
+}
+
+#[test]
+fn refuses_a_deadline_no_instant_can_hold() {
+    assert_eq!(
+        deadline_at(std::time::Instant::now(), Duration::MAX),
+        Err(CommandFailure::Usage(
+            "--for is longer than Sniffer can wait.".to_owned()
+        ))
+    );
+}
+
+struct Releasing {
+    written: Vec<u8>,
+    release: Option<mpsc::Sender<()>>,
+}
+
+impl Write for Releasing {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.written.extend_from_slice(bytes);
+        drop(self.release.take());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.written.flush()
+    }
+}
+
+struct ReportingErrors {
+    written: Arc<Mutex<Vec<u8>>>,
+    expected: &'static [u8],
+    reported: Option<mpsc::Sender<()>>,
+}
+
+impl Write for ReportingErrors {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut written = self.written.lock().recovered();
+        written.extend_from_slice(bytes);
+        if written.ends_with(self.expected)
+            && let Some(reported) = self.reported.take()
+        {
+            let _ = reported.send(());
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
+    let folder = Scratch::new();
+    let folders = folder.folders();
+    let address = "203.0.113.7";
+    let peer = address.parse().expect("an address");
+    let storage = Sniffer::assemble(
+        crate::test_support::stepped()
+            .capturing(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(Vec::new()),
+            ))
+            .with_folders(Ok(folders.clone()))
+            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            .parts(),
+        None,
+    )
+    .expect("the engine opens");
+    storage
+        .hide(vec![Target::Address(peer)], &[])
+        .expect("a saved rule");
+    assert_eq!(storage.stop(), Ok(()));
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(Some(gate));
+    let parts = move || {
+        crate::test_support::stepped()
+            .capturing(TestCapture {
+                npcap: None,
+                should_panic_on_detection: true,
+                gate: Some(Arc::new(Mutex::new(
+                    gate.lock().expect("the gate").take().expect("one Sniffer"),
+                ))),
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
+            })
+            .with_folders(Ok(folders.clone()))
+            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            .parts()
+    };
+    let host = crate::test_support::host().assembling(&parts);
+    let mut output = Releasing {
+        written: Vec::new(),
+        release: Some(release),
+    };
+    let mut errors = Vec::new();
+    let code = run(
+        &given(&["unhide", "address", address]),
+        &mut output,
+        &mut errors,
+        &host,
+    );
+    assert_eq!(code, 1);
+    output.flush().expect("the output flushes");
+    assert_eq!(
+        String::from_utf8(output.written).expect("the output is text"),
+        format!("The rule for address {address} hides no peer from now on.\n")
+    );
+    assert_eq!(
+        String::from_utf8(errors).expect("the errors are text"),
+        "Sniffer's capturing service stopped: this PC's Npcap check fails\n"
+    );
+}
+
+#[test]
+fn a_failed_command_reports_before_a_blocked_service_can_stop() {
+    let folder = Scratch::new();
+    let folders = folder.folders();
+    let expected = "192.168.1.1 is not a public IP address.\nUsage: sniffer details ADDRESS\n";
+    let (release, gate) = mpsc::channel();
+    let gate = Arc::new(Mutex::new(gate));
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let (signalled, is_signalled) = mpsc::channel();
+    let written_in_thread = Arc::clone(&written);
+    let command = thread::spawn(move || {
+        let parts = move || {
+            crate::test_support::stepped()
+                .capturing(TestCapture {
+                    gate: Some(Arc::clone(&gate)),
+                    ..TestCapture::with(vec![wi_fi()], Opening::Panics)
+                })
+                .with_folders(Ok(folders.clone()))
+                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                .parts()
+        };
+        let host = crate::test_support::host().assembling(&parts);
+        let mut output = Vec::new();
+        let mut errors = ReportingErrors {
+            written: written_in_thread,
+            expected: expected.as_bytes(),
+            reported: Some(signalled),
+        };
+        run(
+            &given(&["details", "192.168.1.1"]),
+            &mut output,
+            &mut errors,
+            &host,
+        )
+    });
+    is_signalled
+        .recv_timeout(PATIENCE)
+        .expect("the failure is written while the capture is held");
+    assert_eq!(
+        String::from_utf8(written.lock().recovered().clone()).expect("the errors are text"),
+        expected
+    );
+    drop(release);
+    assert_eq!(command.join().expect("the command ends"), 2);
+}
+
+#[test]
+fn a_failed_command_waits_for_a_last_save_still_running_when_it_stops() {
+    let folder = Scratch::new();
+    let folders = folder.folders();
+    let parts = move || {
+        crate::test_support::stepped()
+            .capturing(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(Vec::new()),
+            ))
+            .with_folders(Ok(folders.clone()))
+            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            .parts()
+    };
+    let host = crate::test_support::host().assembling(&parts);
+    let mut finished = None;
+    let outcome = with_engine(&host, |sniffer| {
+        let held = sniffer_engine::test_support::hold_storage_until_asked_to_stop(sniffer);
+        held.started
+            .recv_timeout(PATIENCE)
+            .expect("the storage thread takes the query");
+        finished = Some(held.finished);
+        Err::<(), CommandFailure>(CommandFailure::Unable("the work failed.".to_owned()))
+    });
+    assert_eq!(
+        outcome,
+        Err(CommandFailure::Unable("the work failed.".to_owned()))
+    );
+    drop(host);
+    assert_eq!(
+        finished.expect("the work held the storage").try_recv(),
+        Ok(()),
+        "the last save finished by the time the failed command's stop returned"
+    );
+    let second = Sniffer::assemble(parts(), None).expect("the storage was let go");
+    assert_eq!(second.stop(), Ok(()));
+}
+
+#[test]
+fn says_which_thread_could_not_start() {
+    let error = StartError {
+        thread: "capturing".to_owned(),
+        failure: StartFailure::Thread(Message::new(
+            "Resource temporarily unavailable (os error 35)",
+        )),
+    };
+    assert_eq!(
+        unable_to_start(&error),
+        CommandFailure::Unable(
+            "Sniffer couldn't start its capturing thread: Resource temporarily unavailable (os error 35)".to_owned()
+        )
+    );
+}
+
+fn fixed(cases: u32) -> ProptestConfig {
+    ProptestConfig {
+        cases,
+        rng_seed: RngSeed::Fixed(0),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    }
+}
+
+proptest! {
+    #![proptest_config(fixed(256))]
+
+    #[test]
+    fn reads_back_every_option_it_is_given(
+        flag in prop::sample::select(ALL_FLAGS.to_vec()),
+        value in "[a-z0-9._][a-z0-9._-]{0,11}",
+    ) {
+        let arguments = given(&[flag, &value]);
+        let found = options(&arguments, &[flag]).expect("a known option");
+        prop_assert_eq!(found.get(flag), Some(value.as_str()));
+        let fields: Vec<(&str, &str)> = found.iter().collect();
+        prop_assert_eq!(fields, [(flag, value.as_str())]);
+    }
+
+    #[test]
+    fn reads_every_whole_number_of_seconds(seconds in 0_u64..=1_000_000_000) {
+        let arguments = given(&[FOR_FLAG, &seconds.to_string()]);
+        let found = options(&arguments, &[FOR_FLAG]).expect("a known option");
+        prop_assert_eq!(super::seconds(&found), Ok(Some(Duration::from_secs(seconds))));
+    }
+
+    #[test]
+    fn refuses_text_that_is_no_whole_second_count(text in any::<String>()) {
+        prop_assume!(!text.starts_with("--"));
+        let arguments = given(&[FOR_FLAG, &text]);
+        let found = options(&arguments, &[FOR_FLAG]).expect("a known option");
+        if text.parse::<u64>().is_err() {
+            prop_assert!(
+                matches!(super::seconds(&found), Err(CommandFailure::Usage(_))),
+                "{}",
+                text
+            );
+        }
+    }
+}

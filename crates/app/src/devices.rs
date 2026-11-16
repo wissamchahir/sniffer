@@ -130,8 +130,8 @@ mod tests {
     use sniffer_engine::sniffer::Parts;
 
     use super::render;
-    use crate::capture::tests::{Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
-    use crate::command::tests::{Outcome, run_creating};
+    use crate::test_support::{Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
+    use crate::test_support::{Outcome, run_creating};
 
     #[derive(Clone)]
     struct Naming {
@@ -178,7 +178,7 @@ mod tests {
             crate::test_support::stepped()
                 .capturing(TestCapture::with(adapters.clone(), Opening::Panics))
                 .keeping(&root)
-                .watching(crate::lists::tests::served_network())
+                .watching(crate::test_support::served_network())
                 .naming(naming.clone())
                 .parts()
         }

@@ -19,6 +19,8 @@ mod interrupt;
 #[cfg(any(windows, test))]
 mod lists;
 #[cfg(any(windows, test))]
+mod logs;
+#[cfg(any(windows, test))]
 mod lookups;
 #[cfg(any(windows, test))]
 mod ping;
@@ -65,27 +67,40 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 40] = [
+    const SOURCES: [(&str, &str); 54] = [
         ("alerts.rs", include_str!("alerts.rs")),
         ("capture.rs", include_str!("capture.rs")),
+        ("capture/tests.rs", include_str!("capture/tests.rs")),
         ("check.rs", include_str!("check.rs")),
+        ("check/tests.rs", include_str!("check/tests.rs")),
         ("command.rs", include_str!("command.rs")),
+        ("command/tests.rs", include_str!("command/tests.rs")),
         ("devices.rs", include_str!("devices.rs")),
         ("display.rs", include_str!("display.rs")),
         ("export.rs", include_str!("export.rs")),
         ("interrupt.rs", include_str!("interrupt.rs")),
         ("lists.rs", include_str!("lists.rs")),
         ("lists/render.rs", include_str!("lists/render.rs")),
+        ("lists/tests.rs", include_str!("lists/tests.rs")),
+        ("logs.rs", include_str!("logs.rs")),
         ("lookups.rs", include_str!("lookups.rs")),
+        ("lookups/tests.rs", include_str!("lookups/tests.rs")),
         ("main.rs", include_str!("main.rs")),
         ("ping.rs", include_str!("ping.rs")),
+        ("ping/tests.rs", include_str!("ping/tests.rs")),
         ("recording.rs", include_str!("recording.rs")),
         ("recording/analyse.rs", include_str!("recording/analyse.rs")),
         ("recording/record.rs", include_str!("recording/record.rs")),
+        (
+            "recording/record/tests.rs",
+            include_str!("recording/record/tests.rs"),
+        ),
         ("session.rs", include_str!("session.rs")),
         ("sightings.rs", include_str!("sightings.rs")),
+        ("sightings/tests.rs", include_str!("sightings/tests.rs")),
         ("storage.rs", include_str!("storage.rs")),
         ("storage/render.rs", include_str!("storage/render.rs")),
+        ("storage/tests.rs", include_str!("storage/tests.rs")),
         ("table.rs", include_str!("table.rs")),
         ("toast.rs", include_str!("toast.rs")),
         ("toast/windows.rs", include_str!("toast/windows.rs")),
@@ -95,15 +110,28 @@ mod tests {
         ("windows.rs", include_str!("windows.rs")),
         ("wording.rs", include_str!("wording.rs")),
         ("wording/alerts.rs", include_str!("wording/alerts.rs")),
+        ("wording/analysis.rs", include_str!("wording/analysis.rs")),
+        (
+            "wording/analysis/tests.rs",
+            include_str!("wording/analysis/tests.rs"),
+        ),
         ("wording/capture.rs", include_str!("wording/capture.rs")),
         ("wording/check.rs", include_str!("wording/check.rs")),
         ("wording/general.rs", include_str!("wording/general.rs")),
         ("wording/lists.rs", include_str!("wording/lists.rs")),
+        (
+            "wording/lists/tests.rs",
+            include_str!("wording/lists/tests.rs"),
+        ),
         ("wording/lookups.rs", include_str!("wording/lookups.rs")),
         ("wording/ping.rs", include_str!("wording/ping.rs")),
         ("wording/recording.rs", include_str!("wording/recording.rs")),
         ("wording/session.rs", include_str!("wording/session.rs")),
         ("wording/storage.rs", include_str!("wording/storage.rs")),
+        (
+            "wording/storage/tests.rs",
+            include_str!("wording/storage/tests.rs"),
+        ),
         ("wording/tests.rs", include_str!("wording/tests.rs")),
         (
             "wording/traceroute.rs",

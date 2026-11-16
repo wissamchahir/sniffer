@@ -31,6 +31,7 @@ Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so
 
 Small helpers over std sit at the engine's root, and the program uses the same ones rather than writing its own.
 `lock::Recovered` in `crates/engine/src/lock.rs` gives a lock's guard whether or not another thread panicked while holding it, so one `recovered()` call takes a poisoned lock, and no file outside it names `PoisonError`.
+Every JSON reader skips a key it doesn't know and refuses the whole item for a value it doesn't know in a field it needs, so a kind added later never reads as an old one: `Json::known` and `Json::known_items` in `crates/engine/src/json.rs` hold the rule for a parsed document, and the lists' streaming readers for addresses and categories follow it.
 
 ## Stack
 
@@ -134,6 +135,7 @@ The program, not the engine, raises each notification: `crates/app/src/toast.rs`
 - `Handle::stop` asks the thread to stop at once and waits for it; `Handle::finish` drains what was already queued and runs `end`, waiting up to 30 seconds for the thread to end; dropping a `Handle` only asks.
 - A service asked to stop, by `Handle::stop` or a dropped `Handle`, handles no command after it is asked, even one queued before, whichever path of the loop takes its commands.
 - A `finish` that runs past its deadline answers `service::FinishError::StillRunning` with the thread's name, and does not join that thread.
+- `Changes` carries the log, `log::Log`, which `Sniffer::assemble` and `StorageOnly::open` point at `Sniffer.log` beside the databases: the service thread writes its own start, stop or failure, without the failure's words, and `CaptureService::apply_with` writes each run transition, so no line can hold an address.
 - A service that panics still runs `end`, and when a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
 - Every worker thread is a `service::Worker`, which names the thread and gives the worker a `Stop`, and dropping it asks the worker to stop and joins it, so a service's workers end before its `finish` returns.
 - `Mailbox::spawn` starts a worker that delivers exactly one answer, or the `lost` answer it was given when the worker panics; `lookups-fetch` answers many jobs, so it sends one `Reply` per job instead.
@@ -181,6 +183,7 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 | History                                                        | `History.sqlite`, saved every 5 seconds | Yes                |
 | Downloaded lists, RDAP and DNS answers                         | `%LOCALAPPDATA%\Sniffer\Cache\`         | Yes                |
 | The peers, devices and echoes alerts already told you of       | Memory                                  | No                 |
+| When each service and capture run started, stopped or failed   | `Sniffer.log`, at most 1,048,576 bytes  | Yes                |
 
 Where each file lives is in [storage.md](../reference/storage.md).
 

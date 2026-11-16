@@ -93,11 +93,8 @@ mod tests {
     use sniffer_engine::test_support::{Asked, ScriptedPinger};
 
     use super::traceroute;
-    use crate::command::{
-        CommandFailure,
-        tests::{Outcome, run_creating_with, run_without_engine},
-    };
-    use crate::test_support::ClosesAt;
+    use crate::command::CommandFailure;
+    use crate::test_support::{ClosesAt, Outcome, run_creating_with, run_without_engine};
 
     const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
     const ROUTER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));

@@ -23,6 +23,10 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 `#![deny(unreachable_pub)]` in `crates/engine/src/lib.rs` and `Sniffer`'s private fields are rules, so no test checks that they are there.
 Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
 
+## Where a test lives
+
+A module's tests sit in the module's own file until they pass 400 lines, then they move to the sibling `tests.rs`, which the module declares with `#[cfg(test)] mod tests;`.
+
 ## The test runner
 
 `cargo test --workspace --locked` stays the runner: cargo-nextest 0.9.152 measured no faster, and it is a second tool to install.
