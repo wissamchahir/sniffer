@@ -532,6 +532,7 @@ fn what_a_user_sees(refresher: &Refresher) -> Seen {
             .map(|probe| {
                 let address: IpAddr = probe.parse().expect("an address");
                 let (classification, _) = lists.classify_with_source(
+                    &lists.locations(),
                     address,
                     lists.network(address),
                     &AnswerSet::default(),

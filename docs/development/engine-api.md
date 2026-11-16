@@ -61,6 +61,7 @@ When more than one applies, `stop` reports `Save` first, then `StillRunning`, th
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `StorageOnly::edit(Edit)` saves one edit, `StorageOnly::history(Query)` reads history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
 `Parts::windows()` exists only on Windows, and its nine fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line`, `neighbours`, `zones` and `clock`, are public, so tests and previews can build fake ones.
+`Parts::offline(capture)` runs the engine on the capture it is given and nothing else: no folder, no network, no lookups, no list downloads, no echoes, no neighbours and no zones, on the system clock, as the benchmark replays a recording.
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
@@ -332,6 +333,7 @@ Gaps are between packets received from the peer, by each packet's own time, and 
 
 `Traffic::sizes` holds the smallest and largest `Datagram.bytes` of that direction, and `Traffic::average_size()` answers `sizes::Average { whole, tenths }`, the stored bytes divided by the stored packets with no floating point, or `None` for no packets.
 `text::size(bytes)` writes a size in 1,000-byte units, the ones `wording::traffic` writes a `Traffic` in.
+`text::average_size(average)` writes an `Average` on the same ladder, with one decimal below 1,000 bytes too.
 
 ## Saving the peer table
 
@@ -457,6 +459,7 @@ A hardware address whose multicast bit is set, the broadcast address, the all-ze
 `location::Locations` owns the countries, networks and cities databases and the IANA special blocks.
 `Locations::built_in()` reads the ip-location-db and IANA data built into the .exe, no network involved.
 `Sniffer::locations()` answers the `Locations` built from the lists the lists service holds, so one snapshot gives one answer.
+A frame of the watch view builds that snapshot once, and `Lists::observe_in` and `Lists::located_in` read every peer's type, network and place from it.
 `location::Locations::locate(impl Into<IpAddr>) -> Location` reads that snapshot, `Locations::place` reads its city database and answers only when the city's country is the one its countries database gives, and `Locations::is_public` reads its special blocks, for either family.
 
 | Type                    | Fields                                                            |
@@ -1034,6 +1037,7 @@ for alert in sniffer.alerts(&sightings) {
 ## The watch view
 
 `watch::Watcher::look(&sniffer, recording)` reads one `watch::WatchView`, everything `sniffer watch` shows: `now`, the capture's `Snapshot`, the `Sightings`, the `Locations`, the `line` once an echo was sent, the watched device's `maker`, and, given a `Recording`, its `RecordingProgress`, the recording's `Progress` and the datagrams left behind.
+`RecordingProgress::of(&recording, &sniffer)` counts those datagrams once, the recorder's and the capture's together, for the watch view and for `sniffer record`'s last line.
 `arp_warnings` holds the ARP warnings this `Watcher` has not handed over yet, so each one reaches a view once, and the revision moves when one arrives.
 `alerts` holds the `alerts::Alert`s that `Sniffer::alerts` answered for this look, which are the ones that happened since the last look, so each reaches a view once, and the revision moves when one arrives even when nothing else on the screen changed.
 Each view carries a `watch::Revision`, which moves exactly when what the view shows changes, so a front end renders a view only when its revision moved since the one it last showed.

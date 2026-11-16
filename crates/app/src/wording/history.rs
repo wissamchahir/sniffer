@@ -188,8 +188,9 @@ fn peak(given: Option<Peak>, written: impl FnOnce(Peak) -> String) -> String {
 fn size_line(direction: &str, traffic: Traffic) -> String {
     match (traffic.sizes, traffic.average_size()) {
         (Some(sizes), Some(average)) => format!(
-            "    {direction} packet sizes: {} smallest, {average} average, {} largest",
+            "    {direction} packet sizes: {} smallest, {} average, {} largest",
             text::size(u64::from(sizes.smallest)),
+            text::average_size(average),
             text::size(u64::from(sizes.largest))
         ),
         _ if traffic.packets == 0 => format!("    {direction} packet sizes: none"),

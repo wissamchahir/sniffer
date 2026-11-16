@@ -221,7 +221,7 @@ impl ListsService {
             )
         });
         match due {
-            Some((entry, download)) => self.start(entry, download, cache, now),
+            Some(entry) => self.start(entry, cache, now),
             None => {
                 let _ = self
                     .lists

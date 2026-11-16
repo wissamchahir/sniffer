@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use super::catalogue::{CatalogueEntry, Downloadable};
+use super::catalogue::CatalogueEntry;
 use super::failure::Failure;
-use super::refresh::{self, Existing, Order, Refresh, Refreshed};
+use super::refresh::{self, Order, Refresh, Refreshed};
 use super::schedule::{Happening, ListsService};
 use super::state::{ListsProblem, Shelved, record, retiring};
 use super::upkeep::Memory;
@@ -20,7 +20,6 @@ pub(super) struct ListRun {
 
 struct Task {
     entry: &'static CatalogueEntry,
-    download: Downloadable,
     cache: Shelf,
     now: Moment,
     held: Shelved,
@@ -31,7 +30,6 @@ impl ListsService {
     fn task(
         &mut self,
         entry: &'static CatalogueEntry,
-        download: Downloadable,
         cache: Shelf,
         now: Moment,
     ) -> Result<Task, Failure> {
@@ -41,7 +39,6 @@ impl ListsService {
             .map_err(|reason| Failure::Fetch(FetchError::Stack(Message::new(reason))))?;
         Ok(Task {
             entry,
-            download,
             cache,
             now,
             held: self
@@ -62,14 +59,8 @@ impl ListsService {
         });
     }
 
-    pub(super) fn start(
-        &mut self,
-        entry: &'static CatalogueEntry,
-        download: Downloadable,
-        cache: Shelf,
-        now: Moment,
-    ) {
-        let task = match self.task(entry, download, cache, now) {
+    pub(super) fn start(&mut self, entry: &'static CatalogueEntry, cache: Shelf, now: Moment) {
+        let task = match self.task(entry, cache, now) {
             Ok(task) => task,
             Err(failure) => return self.accept(entry.key, Err(failure), now),
         };
@@ -86,7 +77,6 @@ impl ListsService {
     fn spawn(&self, task: Task) -> std::io::Result<Worker> {
         let Task {
             entry,
-            download,
             cache,
             now,
             held,
@@ -108,13 +98,7 @@ impl ListsService {
                 let digest = |bytes: &[u8]| system.sha256(bytes);
                 let order = Order {
                     entry,
-                    download,
-                    held: Existing {
-                        validators: held.memory().validators(),
-                        records: held.records().unwrap_or(0),
-                        built: held.built(),
-                        stamp: held.memory().stamp(),
-                    },
+                    held: held.existing(),
                     stop: stop.flag(),
                     now: now.wall,
                     digest: &digest,
@@ -192,12 +176,7 @@ impl ListsService {
                         Err(Failure::Fetch(FetchError::Stack(Message::new(reason))))
                     }
                     (Some((entry, shelved)), Ok(exchange)) => {
-                        let held = Existing {
-                            validators: shelved.memory().validators(),
-                            records: shelved.records().unwrap_or(0),
-                            built: shelved.built(),
-                            stamp: shelved.memory().stamp(),
-                        };
+                        let held = shelved.existing();
                         refresh::trial(entry, &from, &held, stop.flag(), &mut Http::new(exchange))
                     }
                 };

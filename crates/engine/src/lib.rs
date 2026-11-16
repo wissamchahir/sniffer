@@ -193,7 +193,6 @@ mod tests {
                 "AdapterId",
                 "AddressBlock",
                 "AsNumber",
-                "Average",
                 "Choice",
                 "DeviceChoice",
                 "Entry",

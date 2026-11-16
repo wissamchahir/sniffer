@@ -1,14 +1,25 @@
 use std::time::{Duration, SystemTime};
 
+use crate::sizes::Average;
 use crate::time::{Date, SECONDS_PER_DAY, date_of_days};
 
 #[must_use]
 pub fn size(bytes: u64) -> String {
+    larger_than_bytes(bytes).unwrap_or_else(|| format!("{bytes} B"))
+}
+
+#[must_use]
+pub fn average_size(average: Average) -> String {
+    larger_than_bytes(average.whole)
+        .unwrap_or_else(|| format!("{}.{} B", average.whole, average.tenths))
+}
+
+fn larger_than_bytes(bytes: u64) -> Option<String> {
     match bytes {
-        0..1_000 => format!("{bytes} B"),
-        1_000..1_000_000 => tenths(bytes, 1_000, "kB"),
-        1_000_000..1_000_000_000 => tenths(bytes, 1_000_000, "MB"),
-        _ => tenths(bytes, 1_000_000_000, "GB"),
+        0..1_000 => None,
+        1_000..1_000_000 => Some(tenths(bytes, 1_000, "kB")),
+        1_000_000..1_000_000_000 => Some(tenths(bytes, 1_000_000, "MB")),
+        _ => Some(tenths(bytes, 1_000_000_000, "GB")),
     }
 }
 

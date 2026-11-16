@@ -9,7 +9,7 @@ use super::catalogue::{CATALOGUE, CatalogueEntry, GEONAMES, ListKind};
 use super::failure::Failure;
 use super::ledger::{Ledger, LedgerProblem};
 use super::refresh;
-use super::refresh::{Index, Refreshed};
+use super::refresh::{Existing, Index, Refreshed};
 use super::schedule::{ListsService, Trial};
 use super::upkeep::{Memory, Stamp, file_name};
 use crate::StaticText;
@@ -133,6 +133,15 @@ impl Shelved {
 
     pub(super) fn is_stale(&self) -> bool {
         self.upkeep().is_stale
+    }
+
+    pub(super) fn existing(&self) -> Existing<'_> {
+        Existing {
+            validators: self.memory().validators(),
+            records: self.records().unwrap_or(0),
+            built: self.built(),
+            stamp: self.memory().stamp(),
+        }
     }
 
     #[cfg(test)]

@@ -1,5 +1,3 @@
-use std::fmt;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sizes {
     pub smallest: u16,
@@ -41,32 +39,6 @@ impl Average {
     }
 }
 
-impl fmt::Display for Average {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.whole {
-            0..1_000 => write!(formatter, "{}.{} B", self.whole, self.tenths),
-            1_000..1_000_000 => write!(
-                formatter,
-                "{}.{} kB",
-                self.whole / 1_000,
-                self.whole % 1_000 / 100
-            ),
-            1_000_000..1_000_000_000 => write!(
-                formatter,
-                "{}.{} MB",
-                self.whole / 1_000_000,
-                self.whole % 1_000_000 / 100_000
-            ),
-            _ => write!(
-                formatter,
-                "{}.{} GB",
-                self.whole / 1_000_000_000,
-                self.whole % 1_000_000_000 / 100_000_000
-            ),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Average, Sizes};
@@ -99,7 +71,7 @@ mod tests {
 
     #[test]
     fn averages_in_whole_bytes_and_one_tenth_without_floating_point() {
-        let written = |bytes, packets| Average::of(bytes, packets).map(|found| found.to_string());
+        let written = |bytes, packets| Average::of(bytes, packets).map(crate::text::average_size);
         assert_eq!(written(562, 5), Some("112.4 B".to_owned()));
         assert_eq!(written(1, 3), Some("0.3 B".to_owned()));
         assert_eq!(written(2, 3), Some("0.6 B".to_owned()));

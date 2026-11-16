@@ -17,6 +17,34 @@ pub struct PeerTimes {
     pub all_time: Option<Times>,
 }
 
+impl Times {
+    pub(crate) fn of_joins(
+        joins: impl IntoIterator<Item = (SystemTime, SystemTime)>,
+    ) -> Option<Self> {
+        let mut joins = joins.into_iter();
+        let (first, last) = joins.next()?;
+        let mut times = Self {
+            rejoins: 0,
+            first_seen: first,
+            last_seen: last,
+            last_rejoin: None,
+            stayed: last.duration_since(first).unwrap_or_default(),
+        };
+        let mut latest_first = first;
+        for (first, last) in joins {
+            times.rejoins = times.rejoins.saturating_add(1);
+            times.first_seen = times.first_seen.min(first);
+            times.last_seen = times.last_seen.max(last);
+            times.stayed = times
+                .stayed
+                .saturating_add(last.duration_since(first).unwrap_or_default());
+            latest_first = latest_first.max(first);
+            times.last_rejoin = Some(latest_first);
+        }
+        Some(times)
+    }
+}
+
 impl PeerTimes {
     #[must_use]
     pub fn of_history(history: &PeerHistory) -> Self {

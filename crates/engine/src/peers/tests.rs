@@ -234,7 +234,7 @@ fn keeps_each_directions_smallest_and_largest_packets() {
         })
     );
     assert_eq!(
-        peer.sent.average_size().map(|average| average.to_string()),
+        peer.sent.average_size().map(crate::text::average_size),
         Some("84.0 B".to_owned())
     );
 }

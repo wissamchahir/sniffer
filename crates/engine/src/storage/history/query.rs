@@ -102,26 +102,12 @@ impl PeerHistory {
     #[must_use]
     pub fn latest_session(&self) -> Option<Times> {
         let newest = self.joins.iter().map(|join| join.sniff).max()?;
-        let mut first_seen = None;
-        let mut last_seen = None;
-        let mut stayed = Duration::ZERO;
-        let mut join_count = 0_u64;
-        let mut last_first = None;
-        for join in self.joins.iter().filter(|join| join.sniff == newest) {
-            join_count = join_count.saturating_add(1);
-            first_seen = Some(first_seen.map_or(join.first, |at: SystemTime| at.min(join.first)));
-            last_seen = Some(last_seen.map_or(join.last, |at: SystemTime| at.max(join.last)));
-            stayed =
-                stayed.saturating_add(join.last.duration_since(join.first).unwrap_or_default());
-            last_first = Some(last_first.map_or(join.first, |at: SystemTime| at.max(join.first)));
-        }
-        Some(Times {
-            rejoins: join_count.saturating_sub(1),
-            first_seen: first_seen?,
-            last_seen: last_seen?,
-            last_rejoin: (join_count > 1).then_some(last_first?),
-            stayed,
-        })
+        Times::of_joins(
+            self.joins
+                .iter()
+                .filter(|join| join.sniff == newest)
+                .map(|join| (join.first, join.last)),
+        )
     }
 }
 

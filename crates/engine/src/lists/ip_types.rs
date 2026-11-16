@@ -7,7 +7,7 @@ use super::refresh::Index;
 use super::tables::{NetworkTable, NetworkTables};
 use super::{Lists, Shelved};
 use crate::VariantArray;
-use crate::location::AsNumber;
+use crate::location::{AsNumber, Locations};
 use crate::lookups::Family;
 use crate::source::Source;
 use crate::special::PublicAddress;
@@ -238,6 +238,7 @@ pub trait LookupAnswers {
 }
 
 impl Lists {
+    #[cfg(test)]
     pub(crate) fn network(&self, address: impl Into<IpAddr>) -> Option<AsNumber> {
         self.locations().network_number(address)
     }
@@ -249,17 +250,19 @@ impl Lists {
         network: Option<AsNumber>,
         lookups: &dyn LookupAnswers,
     ) -> Classification<'static> {
-        self.classify_with_source(address, network, lookups).0
+        self.classify_with_source(&self.locations(), address, network, lookups)
+            .0
     }
 
     pub(crate) fn classify_with_source(
         &self,
+        locations: &Locations,
         address: impl Into<IpAddr>,
         network: Option<AsNumber>,
         lookups: &dyn LookupAnswers,
     ) -> (Classification<'static>, Option<Source>) {
         let address = address.into();
-        let public = self.locations().public(address);
+        let public = locations.public(address);
         let mut heard: Option<Names> = None;
         self.settled(address, public, network, lookups, &mut heard)
             .unwrap_or_else(|| (self.decide(address, lookups, &mut heard), None))

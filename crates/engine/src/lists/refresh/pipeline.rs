@@ -6,8 +6,7 @@ use flate2::write::GzDecoder;
 
 use super::super::SHA_256_BYTES;
 use super::super::catalogue::{
-    Bytes, CatalogueEntry, CatalogueLink, Downloadable, Expected, Freshness, GROWTH, ListSource,
-    Remote,
+    Bytes, CatalogueEntry, CatalogueLink, Expected, Freshness, GROWTH, ListSource, Remote,
 };
 use super::super::failure::Failure;
 use super::super::formats;
@@ -26,7 +25,6 @@ const BUDGET: Duration = Duration::from_hours(1);
 
 pub(crate) struct Order<'order> {
     pub(crate) entry: &'order CatalogueEntry,
-    pub(crate) download: Downloadable,
     pub(crate) held: Existing<'order>,
     pub(crate) stop: &'order AtomicBool,
     pub(crate) now: SystemTime,
@@ -150,15 +148,15 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         if self.order.stop.load(Ordering::Acquire) {
             return Err(Failure::Stopped);
         }
-        match self.order.download {
-            Downloadable::Feed(download) => {
+        match self.order.entry.source {
+            ListSource::Feed(download) => {
                 let address = address(download.address)?;
                 let name = named(self.order.entry.key)?;
                 self.whole(&address, download.expected, &name)
             }
-            Downloadable::Page { page, link, file } => self.through_page(page, link, file),
-            Downloadable::Checksummed { file, checksum } => self.checksummed(file, checksum),
-            Downloadable::Monthly {
+            ListSource::Page { page, link, file } => self.through_page(page, link, file),
+            ListSource::Checksummed { file, checksum } => self.checksummed(file, checksum),
+            ListSource::Monthly {
                 prefix,
                 suffix,
                 packed,

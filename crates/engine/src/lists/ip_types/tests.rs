@@ -642,17 +642,18 @@ fn names_the_list_that_decided_each_type_and_when_it_arrived() {
         ),
         (Ipv4Addr::new(7, 7, 7, 7), Some(SOME_HOSTING), "ipverse"),
     ] {
-        let (_, source) = lists.classify_with_source(address, network, &SILENT);
+        let (_, source) = lists.classify_with_source(&lists.locations(), address, network, &SILENT);
         assert_eq!(
             source,
             Some(Source::list(entry(key), at)),
             "{address} on {network:?}"
         );
     }
-    let (_, source) = lists.classify_with_source(Ipv4Addr::new(7, 7, 7, 7), None, &SILENT);
+    let (_, source) =
+        lists.classify_with_source(&lists.locations(), Ipv4Addr::new(7, 7, 7, 7), None, &SILENT);
     assert_eq!(source, None);
     let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
-    let (_, source) = lists.classify_with_source(link_local, None, &SILENT);
+    let (_, source) = lists.classify_with_source(&lists.locations(), link_local, None, &SILENT);
     assert_eq!(
         source,
         Some(Source::list(entry("iana-ipv6"), crate::source::built_at()))

@@ -467,25 +467,13 @@ impl Session {
             (state, _) => state,
         };
         let rejoins = u32::try_from(track.earlier.len()).unwrap_or(u32::MAX);
-        let mut times = Times {
-            rejoins: u64::from(rejoins),
-            first_seen: track.latest.first_packet,
-            last_seen: track.latest.last_packet,
-            last_rejoin: None,
-            stayed: Duration::ZERO,
-        };
-        for join in track.earlier.iter().chain(std::iter::once(&track.latest)) {
-            times.first_seen = times.first_seen.min(join.first_packet);
-            times.last_seen = times.last_seen.max(join.last_packet);
-            times.stayed = times.stayed.saturating_add(
-                join.last_packet
-                    .duration_since(join.first_packet)
-                    .unwrap_or_default(),
-            );
-        }
-        if !track.earlier.is_empty() {
-            times.last_rejoin = Some(track.latest.first_packet);
-        }
+        let times = Times::of_joins(
+            track
+                .earlier
+                .iter()
+                .chain(std::iter::once(&track.latest))
+                .map(|join| (join.first_packet, join.last_packet)),
+        )?;
         Some(PeerSession {
             address,
             kind: track.kind(&self.numbers),

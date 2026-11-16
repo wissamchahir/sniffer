@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use super::catalogue::{CatalogueEntry, Downloadable, Every, ListSource};
+use super::catalogue::{CatalogueEntry, Every, ListSource};
 use super::failure::Failure;
 use super::month::{Month, date_name};
 use crate::cache::FileName;
@@ -283,11 +283,10 @@ pub(crate) fn next_to_start<'list, 'memory>(
     mut lists: impl Iterator<Item = (&'list CatalogueEntry, &'memory Memory)>,
     state: DownloadState,
     now: SystemTime,
-) -> Option<(&'list CatalogueEntry, Downloadable)> {
-    lists.find_map(|(entry, memory)| {
-        (state.can_start(entry) && entry.every.is_due(memory, now))
-            .then(|| (entry, entry.downloadable()))
-    })
+) -> Option<&'list CatalogueEntry> {
+    lists
+        .find(|(entry, memory)| state.can_start(entry) && entry.every.is_due(memory, now))
+        .map(|(entry, _)| entry)
 }
 
 pub(crate) fn next_wake<'list, 'memory>(

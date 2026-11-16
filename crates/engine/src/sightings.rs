@@ -10,7 +10,7 @@ use crate::lists::Lists;
 use crate::lists::Observed;
 use crate::lists::details::Located;
 use crate::lists::ip_types::Classification;
-use crate::location::{Country, NetworkName, Place};
+use crate::location::{Country, Locations, NetworkName, Place};
 use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname};
 use crate::peers::{Peers, Traffic};
 use crate::ports::PortTrail;
@@ -211,21 +211,8 @@ impl Sniffer {
         answered: &AnswerSet,
         devices: &Devices,
     ) -> (Vec<Observed>, Placings, Vec<DeviceSighting>) {
-        self.lists_handle().read(|lists| {
-            let observed: Vec<Observed> = addresses
-                .iter()
-                .map(|address| lists.observe(*address, answered))
-                .collect();
-            let located = located(lists, addresses);
-            let devices: Vec<DeviceSighting> = devices
-                .iter()
-                .map(|device| DeviceSighting {
-                    device: *device,
-                    maker: lists.sourced_maker(device.hardware),
-                })
-                .collect();
-            (observed, located, devices)
-        })
+        self.lists_handle()
+            .read(|lists| listings(lists, addresses, answered, devices))
     }
 
     fn labels_and_notes(
@@ -363,13 +350,34 @@ impl Placings {
     }
 }
 
-fn located(lists: &Lists, addresses: &[IpAddr]) -> Placings {
+fn listings(
+    lists: &Lists,
+    addresses: &[IpAddr],
+    answered: &AnswerSet,
+    devices: &Devices,
+) -> (Vec<Observed>, Placings, Vec<DeviceSighting>) {
     let locations = lists.locations();
+    let observed: Vec<Observed> = addresses
+        .iter()
+        .map(|address| lists.observe_in(&locations, *address, answered))
+        .collect();
+    let located = located(lists, &locations, addresses);
+    let devices: Vec<DeviceSighting> = devices
+        .iter()
+        .map(|device| DeviceSighting {
+            device: *device,
+            maker: lists.sourced_maker(device.hardware),
+        })
+        .collect();
+    (observed, located, devices)
+}
+
+fn located(lists: &Lists, locations: &Locations, addresses: &[IpAddr]) -> Placings {
     let mut placings = HashMap::with_capacity(addresses.len());
     for address in addresses {
         placings
             .entry(*address)
-            .or_insert_with(|| (0, lists.located_in(&locations, *address)))
+            .or_insert_with(|| (0, lists.located_in(locations, *address)))
             .0 += 1;
     }
     Placings(placings)
@@ -401,8 +409,9 @@ mod tests {
     use std::collections::HashMap;
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{classification_source, located, organization_of, sourced_maps};
+    use super::{classification_source, listings, located, organization_of, sourced_maps};
     use crate::connectivity::Link;
+    use crate::devices::Devices;
     use crate::lists::Lists;
     use crate::lists::Observed;
     use crate::lists::details::{Located, holding_at};
@@ -418,7 +427,7 @@ mod tests {
     use crate::test_support::fixtures::{CITIES, COUNTRIES};
 
     #[test]
-    fn places_two_peers_from_one_location_snapshot() {
+    fn observes_and_places_two_peers_from_one_location_snapshot() {
         let lists = holding_at(
             &[("user-country", COUNTRIES), ("dbip-city-lite", CITIES)],
             Some(clock()),
@@ -428,11 +437,23 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(1, 2, 3, 5)),
         ];
         let snapshot_count = lists.snapshot_count();
-        let mut located = located(&lists, &addresses);
+        let (observed, mut located, _) = listings(
+            &lists,
+            &addresses,
+            &AnswerSet::default(),
+            &Devices::default(),
+        );
         assert_eq!(
             lists.snapshot_count() - snapshot_count,
             1,
             "one location snapshot for the frame"
+        );
+        assert_eq!(
+            observed
+                .iter()
+                .map(|observed| observed.address)
+                .collect::<Vec<_>>(),
+            addresses
         );
         let helsinki = Place {
             region: Some("Uusimaa".to_owned()),
@@ -456,7 +477,7 @@ mod tests {
         );
         let located_address = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
         let unlocated = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
-        let located = located(&lists, &[located_address, unlocated]);
+        let located = located(&lists, &lists.locations(), &[located_address, unlocated]);
         assert_eq!(located.country_code(located_address).as_deref(), Some("FI"));
         assert_eq!(located.country_code(unlocated), None);
         assert_eq!(
@@ -472,7 +493,7 @@ mod tests {
             Some(clock()),
         );
         let address = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
-        let mut located = located(&lists, &[address, address]);
+        let mut located = located(&lists, &lists.locations(), &[address, address]);
         let first = located.take(address);
         assert_eq!(
             first
@@ -497,7 +518,7 @@ mod tests {
             tunnel("2001:db8::1"),
             tunnel("192.1.2.3"),
         ];
-        let mut located = located(&lists, &addresses);
+        let mut located = located(&lists, &lists.locations(), &addresses);
         let flags: Vec<bool> = addresses
             .iter()
             .map(|address| located.take(*address).is_tunnel)

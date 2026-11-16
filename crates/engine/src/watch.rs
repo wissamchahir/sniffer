@@ -54,6 +54,18 @@ pub struct RecordingProgress {
     pub left_behind: u64,
 }
 
+impl RecordingProgress {
+    #[must_use]
+    pub fn of(recording: &Recording, sniffer: &Sniffer) -> Self {
+        Self {
+            progress: recording.progress(),
+            left_behind: recording
+                .left_behind()
+                .saturating_add(sniffer.left_behind()),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Watcher {
     shown: Option<Shown>,
@@ -74,12 +86,7 @@ impl Watcher {
             DeviceChoice::Device(hardware) => sniffer.maker(hardware),
             DeviceChoice::AllDevices => None,
         };
-        let recording = recording.map(|recording| RecordingProgress {
-            progress: recording.progress(),
-            left_behind: recording
-                .left_behind()
-                .saturating_add(sniffer.left_behind()),
-        });
+        let recording = recording.map(|recording| RecordingProgress::of(recording, sniffer));
         let arp_warnings = sniffer
             .arp_warnings()
             .into_iter()

@@ -107,54 +107,6 @@ pub(crate) enum ListSource {
     },
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Downloadable {
-    Feed(Remote),
-    Page {
-        page: Remote,
-        link: CatalogueLink,
-        file: Expected,
-    },
-    Checksummed {
-        file: Remote,
-        checksum: Remote,
-    },
-    Monthly {
-        prefix: &'static str,
-        suffix: &'static str,
-        packed: Expected,
-        unpacked: Bytes,
-    },
-}
-
-impl ListSource {
-    pub(crate) fn downloadable(&self) -> Downloadable {
-        match self {
-            Self::Feed(download) => Downloadable::Feed(*download),
-            Self::Page { page, link, file } => Downloadable::Page {
-                page: *page,
-                link: *link,
-                file: *file,
-            },
-            Self::Checksummed { file, checksum } => Downloadable::Checksummed {
-                file: *file,
-                checksum: *checksum,
-            },
-            Self::Monthly {
-                prefix,
-                suffix,
-                packed,
-                unpacked,
-            } => Downloadable::Monthly {
-                prefix,
-                suffix,
-                packed: *packed,
-                unpacked: *unpacked,
-            },
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CatalogueLink {
     pub(crate) starts: &'static str,
@@ -194,10 +146,6 @@ impl CatalogueEntry {
             ListSource::Checksummed { file, .. } => file.expected.ceiling(),
             ListSource::Monthly { unpacked, .. } => unpacked.value().saturating_mul(GROWTH),
         }
-    }
-
-    pub(crate) fn downloadable(&self) -> Downloadable {
-        self.source.downloadable()
     }
 }
 

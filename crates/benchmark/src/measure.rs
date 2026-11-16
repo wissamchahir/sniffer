@@ -1,21 +1,11 @@
 use std::hint::black_box;
-use std::net::IpAddr;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use sniffer_engine::VariantArray;
 use sniffer_engine::datagram::Datagram;
-use sniffer_engine::devices::NoNeighbours;
-use sniffer_engine::folders::FolderError;
-use sniffer_engine::line::{Pinger, Reply};
-use sniffer_engine::lists::{ListsSystem, SHA_256_BYTES};
-use sniffer_engine::local_time::NoZoneClock;
-use sniffer_engine::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
-use sniffer_engine::network::UnpluggedNetwork;
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
 use sniffer_engine::recording::{Entry, entries};
-use sniffer_engine::service::{Clock, Sink};
 use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
 
 use super::memory;
@@ -151,21 +141,7 @@ fn whole_engine(recording: &str, began: Instant) -> Result<(u64, Duration), Stri
         .map_err(|_| "the recording holds more datagrams than the benchmark counts".to_owned())?;
     let replay = Replay::new(datagrams);
     let stopping = replay.stopping();
-    let sniffer = Sniffer::assemble(
-        Parts {
-            capture: Box::new(replay),
-            folders: Err(FolderError::Unnamed),
-            network: Arc::new(UnpluggedNetwork),
-            lookups: Box::new(NoLookups),
-            lists: Arc::new(NoLists),
-            line: Box::new(NoPinger),
-            neighbours: Box::new(NoNeighbours),
-            zones: Box::new(NoZoneClock),
-            clock: Clock::system(),
-        },
-        None,
-    )
-    .map_err(|error| {
+    let sniffer = Sniffer::assemble(Parts::offline(Box::new(replay)), None).map_err(|error| {
         format!(
             "the engine did not start: {} {:?}",
             error.thread, error.failure
@@ -244,30 +220,6 @@ fn run_replay(sniffer: &Sniffer, total: u64, began: Instant) -> Result<(u64, Dur
             start
         },
     ))
-}
-
-struct NoLookups;
-
-impl LookupSystem for NoLookups {
-    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-        let _ = reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
-    }
-}
-
-struct NoLists;
-
-impl ListsSystem for NoLists {
-    fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-        None
-    }
-}
-
-struct NoPinger;
-
-impl Pinger for NoPinger {
-    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        Reply::TimedOut
-    }
 }
 
 #[cfg(test)]
