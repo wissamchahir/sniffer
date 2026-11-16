@@ -113,14 +113,10 @@ pub(crate) fn recording_error(error: &RecordingError) -> String {
 }
 
 pub(crate) fn recording_failure(failure: &RecordingFailure) -> String {
-    match failure {
-        RecordingFailure::Write(message) => {
-            format!("Sniffer couldn't write the recording: {}", message.text())
-        }
-        RecordingFailure::Read(message) => {
-            format!("Sniffer couldn't read a note: {}", message.text())
-        }
-    }
+    format!(
+        "Sniffer couldn't write the recording: {}",
+        failure.reason.text()
+    )
 }
 
 pub(crate) fn read_error(error: &ReadError) -> String {
@@ -163,12 +159,10 @@ mod tests {
     #[test]
     fn words_why_a_recording_failed() {
         assert_eq!(
-            recording_failure(&RecordingFailure::Write(Message::new("the disk is full"))),
+            recording_failure(&RecordingFailure {
+                reason: Message::new("the disk is full")
+            }),
             "Sniffer couldn't write the recording: the disk is full"
-        );
-        assert_eq!(
-            recording_failure(&RecordingFailure::Read(Message::new("the console is gone"))),
-            "Sniffer couldn't read a note: the console is gone"
         );
     }
 
@@ -193,10 +187,10 @@ mod tests {
             "Sniffer's recorder service didn't stop in time"
         );
         assert_eq!(
-            recording_error(&RecordingError::Failed(RecordingFailure::Read(
-                Message::new("the console is gone")
-            ))),
-            "Sniffer couldn't read a note: the console is gone"
+            recording_error(&RecordingError::Failed(RecordingFailure {
+                reason: Message::new("the disk is full")
+            })),
+            "Sniffer couldn't write the recording: the disk is full"
         );
     }
 

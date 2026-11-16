@@ -535,6 +535,16 @@ pub(crate) fn adapter_choice(options: &Options<'_>) -> Option<Choice> {
     options.get(ADAPTER_FLAG).map(Choice::parse)
 }
 
+pub(crate) fn chosen_adapter(sniffer: &Sniffer, asked: Option<Choice>) -> Choice {
+    match asked {
+        Some(choice) => {
+            let _ = sniffer.choose(choice.clone());
+            choice
+        }
+        None => sniffer.choice(),
+    }
+}
+
 fn help(
     arguments: &[String],
     output: &mut dyn Write,

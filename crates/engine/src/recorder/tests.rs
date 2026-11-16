@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, Cursor, Write};
+use std::io::{self, Write};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -159,14 +159,6 @@ impl Write for Panicking {
 
     fn flush(&mut self) -> io::Result<()> {
         panic!("the disk vanished")
-    }
-}
-
-struct Unreadable;
-
-impl io::Read for Unreadable {
-    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
-        Err(io::Error::other("the console is gone"))
     }
 }
 
@@ -361,7 +353,7 @@ fn records_a_run_its_datagrams_and_a_note_in_order() {
     assert_eq!(saved(&sniffer, &recording, &clock, 2).datagrams, 2);
     assert_eq!(recording.backlog(), 0);
     assert_eq!(recording.left_behind(), 0);
-    recording.take_notes(Box::new(Cursor::new("friend left\n")));
+    assert!(recording.note("friend left"));
     assert!(until(&sniffer, || recording.progress().notes == 1));
     let progress = recording.finish().expect("the recording finishes");
     assert_eq!(progress.closed, Some(RunNumber::of(1)));
@@ -637,7 +629,6 @@ fn writes_no_statistics_of_a_run_its_file_has_not_opened_yet() {
         progress: publishing(Progress::default(), &changes),
         written: Written::default(),
         output: Output::new(scratch_file(), file.clone()),
-        read_failure: None,
         capture: publishing(Capturing::default(), &changes).view(),
         open_run: None,
         next_save: None,
@@ -819,22 +810,22 @@ fn reports_a_recording_it_cannot_write_and_counts_nothing_it_lost() {
     let error = recording.finish().expect_err("the disk is full");
     assert!(matches!(
         error,
-        RecordingError::Failed(RecordingFailure::Write(message))
-            if message.text() == "the disk is full"
+        RecordingError::Failed(RecordingFailure { reason })
+            if reason.text() == "the disk is full"
     ));
     assert_eq!(full.file.text(), "");
 
     let sniffer = engine(&TestCapture::opened());
     let full = Full::with_room(header.len());
     let recording = writing_to(&sniffer, full.clone());
-    recording.take_notes(Box::new(Cursor::new(format!("{}\n", "long ".repeat(2000)))));
+    assert!(recording.note(&"long ".repeat(2000)));
     assert!(until(&sniffer, || recording.progress().failure.is_some()));
     assert_eq!(recording.progress().notes, 0);
     let error = recording.finish().expect_err("the disk is full");
     assert!(matches!(
         error,
-        RecordingError::Failed(RecordingFailure::Write(message))
-            if message.text() == "the disk is full"
+        RecordingError::Failed(RecordingFailure { reason })
+            if reason.text() == "the disk is full"
     ));
     assert_eq!(full.file.text(), header);
 }
@@ -909,33 +900,4 @@ fn saves_a_note_queued_just_before_it_finishes() {
     assert!(saved.iter().any(
         |entry| matches!(entry, Entry::Note { note, .. } if note.to_string() == "friend left")
     ));
-}
-
-#[test]
-fn reports_a_note_it_cannot_read_and_still_closes_the_run() {
-    let computer = TestCapture::opened();
-    let sniffer = engine(&computer);
-    let file = File::default();
-    let recording = recording(&sniffer, &file);
-    assert!(has_started(&sniffer));
-    assert!(until(&sniffer, || matches!(
-        sniffer.capture().state,
-        CaptureState::Capturing { .. }
-    )));
-    recording.take_notes(Box::new(io::BufReader::new(Unreadable)));
-    assert!(
-        until(&sniffer, || recording.progress().failure.is_some()),
-        "the recorder never learned the notes could not be read"
-    );
-    assert!(matches!(
-        recording.progress().failure,
-        Some(RecordingFailure::Read(ref message)) if message.text() == "the console is gone"
-    ));
-    let error = recording.finish().expect_err("the notes could not be read");
-    assert!(matches!(
-        error,
-        RecordingError::Failed(RecordingFailure::Read(message))
-            if message.text() == "the console is gone"
-    ));
-    assert_eq!(kinds(&file.entries()), ["started", "closed", "ended"]);
 }

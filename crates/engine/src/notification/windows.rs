@@ -30,14 +30,14 @@ thread_local! {
     static RUNNING: Cell<*const c_void> = const { Cell::new(ptr::null()) };
 }
 
-pub(crate) struct ToastRegistration<Callback: Send + Sync + 'static> {
+pub(crate) struct CallbackRegistration<Callback: Send + Sync + 'static> {
     handle: HANDLE,
     callback: *mut Callback,
 }
 
-unsafe impl<Callback: Send + Sync + 'static> Send for ToastRegistration<Callback> {}
+unsafe impl<Callback: Send + Sync + 'static> Send for CallbackRegistration<Callback> {}
 
-impl<Callback: Send + Sync + 'static> ToastRegistration<Callback> {
+impl<Callback: Send + Sync + 'static> CallbackRegistration<Callback> {
     pub(crate) fn start(
         callback: Callback,
         register: impl FnOnce(*const Callback, &mut HANDLE) -> NTSTATUS,
@@ -59,7 +59,7 @@ impl<Callback: Send + Sync + 'static> ToastRegistration<Callback> {
     }
 }
 
-impl<Callback: Send + Sync + 'static> Drop for ToastRegistration<Callback> {
+impl<Callback: Send + Sync + 'static> Drop for CallbackRegistration<Callback> {
     fn drop(&mut self) {
         let cancellation = Cancellation {
             handle: self.handle,
@@ -91,7 +91,7 @@ impl<Callback> Cancellation<Callback> {
 type AddressCallback = Box<dyn Fn() + Send + Sync>;
 
 pub(crate) struct AddressChanges {
-    _registration: ToastRegistration<AddressCallback>,
+    _registration: CallbackRegistration<AddressCallback>,
 }
 
 impl AddressChanges {
@@ -104,7 +104,7 @@ impl AddressChanges {
                 on_failure(cause_of(payload.as_ref()));
             }
         });
-        let registration = ToastRegistration::start(callback, |callback, handle| unsafe {
+        let registration = CallbackRegistration::start(callback, |callback, handle| unsafe {
             NotifyUnicastIpAddressChange(
                 ADDRESS_FAMILY(as_u16::AF_INET),
                 Some(address_changed),
@@ -124,13 +124,13 @@ unsafe extern "system" fn address_changed(
     _row: *const MIB_UNICASTIPADDRESS_ROW,
     _change: MIB_NOTIFICATION_TYPE,
 ) {
-    unsafe { ToastRegistration::<AddressCallback>::deliver(context, |callback| callback()) };
+    unsafe { CallbackRegistration::<AddressCallback>::deliver(context, |callback| callback()) };
 }
 
 type ConnectivityCallback = Box<dyn Fn(NL_NETWORK_CONNECTIVITY_HINT) + Send + Sync>;
 
 pub(crate) struct ConnectivityChanges {
-    _registration: ToastRegistration<ConnectivityCallback>,
+    _registration: CallbackRegistration<ConnectivityCallback>,
 }
 
 impl ConnectivityChanges {
@@ -138,7 +138,7 @@ impl ConnectivityChanges {
         on_change: impl Fn(NL_NETWORK_CONNECTIVITY_HINT) + Send + Sync + 'static,
     ) -> Option<Self> {
         let callback: ConnectivityCallback = Box::new(on_change);
-        let registration = ToastRegistration::start(callback, |callback, handle| unsafe {
+        let registration = CallbackRegistration::start(callback, |callback, handle| unsafe {
             NotifyNetworkConnectivityHintChange(
                 Some(connectivity_changed),
                 Some(callback.cast()),
@@ -157,22 +157,22 @@ unsafe extern "system" fn connectivity_changed(
     hint: NL_NETWORK_CONNECTIVITY_HINT,
 ) {
     unsafe {
-        ToastRegistration::<ConnectivityCallback>::deliver(context, |callback| callback(hint));
+        CallbackRegistration::<ConnectivityCallback>::deliver(context, |callback| callback(hint));
     }
 }
 
-pub(crate) enum ToastOutcome<'result> {
+pub(crate) enum DnsOutcome<'result> {
     Answered(&'result DNS_QUERY_RAW_RESULT),
     Missing,
     Refused(i32),
     TimedOut,
 }
 
-type ToastAnswer = Box<dyn for<'result> FnOnce(ToastOutcome<'result>) + Send>;
+type DnsAnswer = Box<dyn for<'result> FnOnce(DnsOutcome<'result>) + Send>;
 
-struct ToastQuery {
+struct DnsQuery {
     name: Vec<u16>,
-    answer: Mutex<Option<ToastAnswer>>,
+    answer: Mutex<Option<DnsAnswer>>,
     cancel: Mutex<Option<Box<DNS_QUERY_RAW_CANCEL>>>,
     deadline: Mutex<Option<Deadline>>,
 }
@@ -180,7 +180,7 @@ struct ToastQuery {
 type Deadline = (Instant, u64);
 
 struct Waiting {
-    queries: BTreeMap<Deadline, Weak<ToastQuery>>,
+    queries: BTreeMap<Deadline, Weak<DnsQuery>>,
     next: u64,
     timer: Option<JoinHandle<()>>,
 }
@@ -210,7 +210,7 @@ impl Deadlines {
         self.waiting.lock().recovered()
     }
 
-    fn has_scheduled(&'static self, query: &Arc<ToastQuery>, after: Duration) -> bool {
+    fn has_scheduled(&'static self, query: &Arc<DnsQuery>, after: Duration) -> bool {
         let now = Instant::now();
         let at = now.checked_add(after).unwrap_or(now);
         let mut waiting = self.waiting();
@@ -238,7 +238,7 @@ impl Deadlines {
         true
     }
 
-    fn forget(&self, query: &ToastQuery) {
+    fn forget(&self, query: &DnsQuery) {
         let deadline = query.deadline.lock().recovered().take();
         if let Some(deadline) = deadline {
             self.waiting().queries.remove(&deadline);
@@ -254,7 +254,7 @@ impl Deadlines {
             if !due.is_empty() {
                 drop(waiting);
                 for query in due.into_values().filter_map(|query| query.upgrade()) {
-                    query.stop(ToastOutcome::TimedOut);
+                    query.stop(DnsOutcome::TimedOut);
                 }
                 waiting = self.waiting();
                 continue;
@@ -269,8 +269,8 @@ impl Deadlines {
     }
 }
 
-impl ToastQuery {
-    fn stop(&self, outcome: ToastOutcome<'_>) {
+impl DnsQuery {
+    fn stop(&self, outcome: DnsOutcome<'_>) {
         let answer = self.answer.lock().recovered().take();
         let Some(answer) = answer else {
             return;
@@ -287,9 +287,9 @@ pub(crate) fn query(
     name: &str,
     question_type: u16,
     options: u64,
-    answer: impl for<'result> FnOnce(ToastOutcome<'result>) + Send + 'static,
+    answer: impl for<'result> FnOnce(DnsOutcome<'result>) + Send + 'static,
 ) {
-    let query = Arc::new(ToastQuery {
+    let query = Arc::new(DnsQuery {
         name: name.encode_utf16().chain([0]).collect(),
         answer: Mutex::new(Some(Box::new(answer))),
         cancel: Mutex::new(None),
@@ -311,23 +311,23 @@ pub(crate) fn query(
     let status = unsafe { DnsQueryRaw(&raw const request, &raw mut *cancel) };
     if status.0 != DNS_REQUEST_PENDING {
         drop(unsafe { Arc::from_raw(context) });
-        query.stop(ToastOutcome::Refused(status.0));
+        query.stop(DnsOutcome::Refused(status.0));
         return;
     }
     *query.cancel.lock().recovered() = Some(cancel);
     if !DEADLINES.has_scheduled(&query, QUERY_TIMEOUT) {
-        query.stop(ToastOutcome::TimedOut);
+        query.stop(DnsOutcome::TimedOut);
     }
 }
 
 unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_QUERY_RAW_RESULT) {
-    let query = unsafe { Arc::from_raw(context.cast::<ToastQuery>()) };
+    let query = unsafe { Arc::from_raw(context.cast::<DnsQuery>()) };
     DEADLINES.forget(&query);
     let answer = query.answer.lock().recovered().take();
     if let Some(answer) = answer {
         let outcome = match unsafe { results.as_ref() } {
-            Some(result) => ToastOutcome::Answered(result),
-            None => ToastOutcome::Missing,
+            Some(result) => DnsOutcome::Answered(result),
+            None => DnsOutcome::Missing,
         };
         let _ = panic::catch_unwind(AssertUnwindSafe(|| answer(outcome)));
     }
@@ -367,7 +367,7 @@ mod tests {
     use crate::test_support::PATIENCE;
 
     use super::{
-        AddressCallback, AddressChanges, Deadlines, ToastOutcome, ToastQuery, ToastRegistration,
+        AddressCallback, AddressChanges, CallbackRegistration, Deadlines, DnsOutcome, DnsQuery,
         address_changed, answered, query,
     };
 
@@ -426,7 +426,7 @@ mod tests {
         for _ in 0..100 {
             let (sender, receiver) = mpsc::channel();
             query("localhost", as_u16::DNS_TYPE_A, options, move |outcome| {
-                let _ = sender.send(matches!(outcome, ToastOutcome::Answered(_)));
+                let _ = sender.send(matches!(outcome, DnsOutcome::Answered(_)));
             });
             assert_eq!(receiver.recv_timeout(PATIENCE), Ok(true));
         }
@@ -444,7 +444,7 @@ mod tests {
     #[test]
     fn releases_the_callback_of_a_registration_windows_refuses() {
         let (sender, receiver) = mpsc::channel::<()>();
-        let registration = ToastRegistration::start(sender, |callback, handle| unsafe {
+        let registration = CallbackRegistration::start(sender, |callback, handle| unsafe {
             NotifyUnicastIpAddressChange(
                 ADDRESS_FAMILY(as_u16::AF_APPLETALK),
                 Some(never_called),
@@ -464,7 +464,7 @@ mod tests {
             let _ = sender.send(());
             panic!("an address change that panics");
         });
-        let registration: ToastRegistration<AddressCallback> = ToastRegistration {
+        let registration: CallbackRegistration<AddressCallback> = CallbackRegistration {
             handle: HANDLE::default(),
             callback: Box::into_raw(Box::new(callback)),
         };
@@ -518,9 +518,9 @@ mod tests {
 
     #[test]
     fn keeps_running_when_a_dns_answer_panics() {
-        let query = Arc::new(ToastQuery {
+        let query = Arc::new(DnsQuery {
             name: Vec::new(),
-            answer: Mutex::new(Some(Box::new(|_: ToastOutcome<'_>| {
+            answer: Mutex::new(Some(Box::new(|_: DnsOutcome<'_>| {
                 panic!("a DNS answer that panics");
             }))),
             cancel: Mutex::new(None),
@@ -531,11 +531,11 @@ mod tests {
         assert_eq!(query.answer.lock().recovered().as_ref().map(drop), None);
     }
 
-    fn waiting_query(outcomes: mpsc::Sender<bool>) -> Arc<ToastQuery> {
-        Arc::new(ToastQuery {
+    fn waiting_query(outcomes: mpsc::Sender<bool>) -> Arc<DnsQuery> {
+        Arc::new(DnsQuery {
             name: Vec::new(),
-            answer: Mutex::new(Some(Box::new(move |outcome: ToastOutcome<'_>| {
-                let _ = outcomes.send(matches!(outcome, ToastOutcome::TimedOut));
+            answer: Mutex::new(Some(Box::new(move |outcome: DnsOutcome<'_>| {
+                let _ = outcomes.send(matches!(outcome, DnsOutcome::TimedOut));
             }))),
             cancel: Mutex::new(None),
             deadline: Mutex::new(None),
@@ -567,7 +567,7 @@ mod tests {
         let sooner = waiting_query(sooner_sender);
         assert!(deadlines.has_scheduled(&sooner, Duration::from_millis(20)));
         assert_eq!(sooner_receiver.recv_timeout(PATIENCE), Ok(true));
-        sooner.stop(ToastOutcome::TimedOut);
+        sooner.stop(DnsOutcome::TimedOut);
         assert_eq!(
             sooner_receiver.recv_timeout(PATIENCE),
             Err(RecvTimeoutError::Disconnected)

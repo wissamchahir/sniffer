@@ -44,11 +44,6 @@ fn port(local_port: u32) -> u16 {
     u16::from_be_bytes([high, low])
 }
 
-fn win32(status: u32) -> Message {
-    let code = i32::try_from(status).unwrap_or(i32::MAX);
-    Message::new(io::Error::from_raw_os_error(code).to_string())
-}
-
 fn udp_table(family: u32) -> Result<Vec<u8>, Message> {
     let mut buffer: Vec<u8> = Vec::new();
     loop {
@@ -61,7 +56,7 @@ fn udp_table(family: u32) -> Result<Vec<u8>, Message> {
             return Ok(buffer);
         }
         if status != ERROR_INSUFFICIENT_BUFFER.cast_unsigned() {
-            return Err(win32(status));
+            return Err(Message::of_system_error(status));
         }
         let length = usize::try_from(size)
             .map_err(|_| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;

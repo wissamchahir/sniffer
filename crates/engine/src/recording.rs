@@ -14,6 +14,7 @@ use crate::capturing::RunNumber;
 use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
 use crate::message::Message;
 use crate::microseconds::Microseconds;
+use crate::text::HardwareAddress;
 
 const TITLE: &str = "sniffer-recording";
 
@@ -425,13 +426,10 @@ struct Hardware(Option<[u8; 6]>);
 
 impl fmt::Display for Hardware {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some([first, second, third, fourth, fifth, sixth]) = self.0 else {
-            return formatter.write_str("-");
-        };
-        write!(
-            formatter,
-            "{first:02X}:{second:02X}:{third:02X}:{fourth:02X}:{fifth:02X}:{sixth:02X}"
-        )
+        match self.0 {
+            Some(address) => HardwareAddress(address).fmt(formatter),
+            None => formatter.write_str("-"),
+        }
     }
 }
 
@@ -587,15 +585,11 @@ fn datagram(
             )
         }
     };
-    let hardware = if address == "-" {
-        None
-    } else {
-        Some(hardware(address)?)
+    let hardware = match address {
+        "-" => None,
+        address => Some(hardware(address)?),
     };
-    let (local, remote) = (
-        local.parse::<SocketAddr>().ok()?,
-        remote.parse::<SocketAddr>().ok()?,
-    );
+    let (local, remote) = endpoints(local, remote)?;
     if !layout.has_ipv6() && (local.is_ipv6() || remote.is_ipv6()) {
         return None;
     }
@@ -632,14 +626,10 @@ fn datagram(
 
 fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
     let [local, remote, address] = exactly(fields)?;
-    let (local, remote) = (
-        local.parse::<SocketAddr>().ok()?,
-        remote.parse::<SocketAddr>().ok()?,
-    );
-    let hardware = if address == "-" {
-        None
-    } else {
-        Some(hardware(address)?)
+    let (local, remote) = endpoints(local, remote)?;
+    let hardware = match address {
+        "-" => None,
+        address => Some(hardware(address)?),
     };
     Some(Syn {
         remote: remote.ip(),
@@ -683,6 +673,10 @@ fn header_of(
         congestion: IpEcn::try_new(congestion.parse().ok()?).ok()?.value(),
         fragmentation,
     })
+}
+
+fn endpoints(local: &str, remote: &str) -> Option<(SocketAddr, SocketAddr)> {
+    Some((local.parse().ok()?, remote.parse().ok()?))
 }
 
 fn hardware(text: &str) -> Option<[u8; 6]> {

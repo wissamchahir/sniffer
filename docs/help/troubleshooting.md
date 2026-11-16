@@ -155,7 +155,6 @@ When the lists thread ends by surprise, every command that reads the lists stops
 | Message                                                               | Fix                                                                               |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `Sniffer couldn't create FILE: REASON`                                | Name a file that doesn't exist yet, in a folder you can write                     |
-| `Sniffer couldn't read a note: REASON`                                | Run `sniffer record` from a console window that stays open                        |
 | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.` | Give `sniffer analyse` a file `sniffer record` made                               |
 | `cut short, its last line left out`, in the report                    | The recording stopped mid-line, and the report still reads every whole line       |
 | `Sniffer won't run the session model on REPORT: REFUSAL.`             | The report misses a number the model needs, until a console recording measures it |

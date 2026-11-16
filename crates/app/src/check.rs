@@ -4,8 +4,8 @@ use sniffer_engine::check::{Check, Finding, Players};
 use sniffer_engine::sniffer::Need;
 
 use crate::command::{
-    CommandFailure, Host, Subcommand, adapter_choice, chosen_format, flags, options, print,
-    seconds, with_engine,
+    CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, flags,
+    options, print, seconds, with_engine,
 };
 use crate::json::Json;
 use crate::lists::types::collect;
@@ -31,10 +31,7 @@ fn check(
     let longest = seconds(&options)?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {
-        if let Some(choice) = &asked {
-            let _ = sniffer.choose(choice.clone());
-        }
-        let choice = asked.unwrap_or_else(|| sniffer.choice());
+        let choice = chosen_adapter(sniffer, asked);
         let snapshot = if let Some(longest) = longest {
             waiting::ready(sniffer, host, &[Need::Notebook, Need::Lists])?;
             collect(sniffer, &choice, longest, host)?

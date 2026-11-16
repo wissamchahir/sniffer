@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::datagram::Datagram;
+use crate::text::HardwareAddress;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DeviceChoice {
@@ -48,13 +49,7 @@ impl fmt::Display for DeviceChoice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::AllDevices => formatter.write_str(Self::ALL_WORD),
-            Self::Device(address) => {
-                let [first, second, third, fourth, fifth, sixth] = address;
-                write!(
-                    formatter,
-                    "{first:02X}:{second:02X}:{third:02X}:{fourth:02X}:{fifth:02X}:{sixth:02X}"
-                )
-            }
+            Self::Device(address) => HardwareAddress(*address).fmt(formatter),
         }
     }
 }

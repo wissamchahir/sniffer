@@ -350,7 +350,9 @@ fn moves_for_the_recordings_counts_and_failure_but_not_its_closed_run() {
         .revise(recording(4, Some(RunNumber::of(1)), None))
         .revision;
     assert_ne!(more, first);
-    let failed = RecordingFailure::Write(Message::new("the disk is full"));
+    let failed = RecordingFailure {
+        reason: Message::new("the disk is full"),
+    };
     assert_ne!(
         watcher
             .revise(recording(4, Some(RunNumber::of(1)), Some(failed)))

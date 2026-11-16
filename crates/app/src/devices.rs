@@ -1,14 +1,14 @@
-use std::fmt::Write as _;
 use std::io::Write;
 use std::net::IpAddr;
 
 use sniffer_engine::capturing::{Snapshot, Source};
 use sniffer_engine::devices::{Neighbour, Neighbourhood};
 use sniffer_engine::sniffer::Need;
+use sniffer_engine::text::HardwareAddress;
 
 use crate::command::{
-    CommandFailure, Host, Subcommand, adapter_choice, chosen_format, flags, options, print,
-    with_engine,
+    CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, flags,
+    options, print, with_engine,
 };
 use crate::display;
 use crate::json::Json;
@@ -33,10 +33,7 @@ fn devices(
     let options = options(&arguments, &flags(wording::DEVICES_OPTIONS))?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {
-        if let Some(choice) = &asked {
-            let _ = sniffer.choose(choice.clone());
-        }
-        let choice = asked.unwrap_or_else(|| sniffer.choice());
+        let choice = chosen_adapter(sniffer, asked);
         crate::waiting::ready(sniffer, host, &[Need::Settled(Some(choice)), Need::Lists])?;
         let snapshot = sniffer.capture();
         let Some(adapter) = shown_adapter(&snapshot) else {
@@ -87,7 +84,10 @@ fn devices(
 fn neighbour_json(neighbour: &Neighbour) -> Json {
     let maker = neighbour.maker.as_ref();
     Json::Object(vec![
-        ("hardware", Json::text(hardware(neighbour.hardware))),
+        (
+            "hardware",
+            Json::text(HardwareAddress(neighbour.hardware).to_string()),
+        ),
         (
             "addresses",
             Json::list(&neighbour.addresses, |&address| Json::address(address)),
@@ -144,7 +144,7 @@ fn render(neighbourhood: &Neighbourhood) -> String {
 
 fn row(neighbour: &Neighbour) -> Vec<String> {
     vec![
-        hardware(neighbour.hardware),
+        HardwareAddress(neighbour.hardware).to_string(),
         addresses(&neighbour.addresses),
         neighbour.maker.as_ref().map_or_else(
             || UNKNOWN.to_owned(),
@@ -158,17 +158,6 @@ fn row(neighbour: &Neighbour) -> Vec<String> {
         ),
         wording::seen_by(neighbour.seen_by),
     ]
-}
-
-fn hardware(hardware: [u8; 6]) -> String {
-    let mut text = String::new();
-    for (position, byte) in hardware.iter().enumerate() {
-        if position > 0 {
-            text.push(':');
-        }
-        let _ = write!(text, "{byte:02X}");
-    }
-    text
 }
 
 fn addresses(addresses: &[IpAddr]) -> String {

@@ -1,3 +1,4 @@
+use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use crate::sizes::Average;
@@ -26,6 +27,19 @@ fn larger_than_bytes(bytes: u64) -> Option<String> {
 fn tenths(bytes: u64, unit: u64, name: &str) -> String {
     let tenths = bytes / (unit / 10);
     format!("{}.{} {name}", tenths / 10, tenths % 10)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HardwareAddress(pub [u8; 6]);
+
+impl fmt::Display for HardwareAddress {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [first, second, third, fourth, fifth, sixth] = self.0;
+        write!(
+            formatter,
+            "{first:02X}:{second:02X}:{third:02X}:{fourth:02X}:{fifth:02X}:{sixth:02X}"
+        )
+    }
 }
 
 #[must_use]

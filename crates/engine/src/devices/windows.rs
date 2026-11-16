@@ -88,7 +88,7 @@ fn adapter_list() -> Result<Vec<u64>, Message> {
         GetAdaptersAddresses(AF_UNSPEC.cast_unsigned(), flags, None, None, &raw mut size)
     };
     if first != ERROR_BUFFER_OVERFLOW.cast_unsigned() {
-        return Err(win32(first));
+        return Err(Message::of_system_error(first));
     }
     let length = usize::try_from(size)
         .map_err(|_| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
@@ -104,7 +104,7 @@ fn adapter_list() -> Result<Vec<u64>, Message> {
         )
     };
     if status != NO_ERROR.cast_unsigned() {
-        return Err(win32(status));
+        return Err(Message::of_system_error(status));
     }
     Ok(buffer)
 }
@@ -175,7 +175,7 @@ fn neighbour_status(status: i32) -> Result<(), Message> {
     if status == NO_ERROR || status == ERROR_NOT_FOUND {
         Ok(())
     } else {
-        Err(win32(status.cast_unsigned()))
+        Err(Message::of_system_error(status.cast_unsigned()))
     }
 }
 
@@ -201,11 +201,6 @@ fn state_of(state: NL_NEIGHBOR_STATE) -> NeighbourState {
     } else {
         NeighbourState::Usable
     }
-}
-
-fn win32(status: u32) -> Message {
-    let code = i32::try_from(status).unwrap_or(i32::MAX);
-    Message::new(io::Error::from_raw_os_error(code).to_string())
 }
 
 fn hotspot() -> Hotspot {

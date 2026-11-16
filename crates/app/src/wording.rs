@@ -49,7 +49,7 @@ pub(crate) use general::{
     unable_to_start, unknown_command, unknown_option, unwritable, utc, why, with_usage,
 };
 #[cfg(test)]
-pub(crate) use general::{OPTION_HEADINGS, counted, option_cells};
+pub(crate) use general::{OPTION_HEADINGS, option_cells};
 pub(crate) use history::{
     EMPTY_HISTORY, NEVER_SEEN, join_lines, peer_notes, peer_summary, seen, times_rows,
 };
