@@ -1467,6 +1467,43 @@ fn later(work: impl FnOnce() + Send + 'static) -> Result<(), Unopened> {
         .map_err(|error| Unopened::Thread(Message::new(error.to_string())))
 }
 
+#[must_use]
+pub fn json_paths(text: &str) -> Option<std::collections::BTreeSet<String>> {
+    let json = crate::json::parse(text.as_bytes())?;
+    let mut paths = std::collections::BTreeSet::new();
+    gather_paths(&json, "", &mut paths);
+    Some(paths)
+}
+
+fn gather_paths(
+    json: &crate::json::Json,
+    prefix: &str,
+    paths: &mut std::collections::BTreeSet<String>,
+) {
+    match json {
+        crate::json::Json::Object(members) => {
+            for (key, member) in members {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                gather_paths(member, &path, paths);
+                paths.insert(path);
+            }
+        }
+        crate::json::Json::List(items) => {
+            for item in items {
+                gather_paths(item, prefix, paths);
+            }
+        }
+        crate::json::Json::Null
+        | crate::json::Json::Bool(_)
+        | crate::json::Json::Number(_)
+        | crate::json::Json::Text(_) => {}
+    }
+}
+
 #[cfg(test)]
 pub(crate) const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
 #[cfg(test)]

@@ -12,10 +12,11 @@ use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOn
 
 #[cfg(all(windows, not(test)))]
 use crate::interrupt;
+use crate::json::{JSON_FLAG, Json};
 use crate::toast::{Notice, Refusal};
 use crate::{
-    alerts, capture, check, devices, lists, logs, lookups, ping, recording, settings, storage,
-    traceroute, wording,
+    alerts, capture, check, completion, devices, lists, logs, lookups, ping, recording, settings,
+    storage, traceroute, wording,
 };
 
 type StaticText<'text> = &'text str;
@@ -55,6 +56,7 @@ pub(crate) struct CommandOption {
     pub(crate) takes: Option<StaticText<'static>>,
     pub(crate) default: Option<StaticText<'static>>,
     pub(crate) does: StaticText<'static>,
+    pub(crate) values: &'static [StaticText<'static>],
 }
 
 impl CommandOption {
@@ -69,7 +71,12 @@ impl CommandOption {
             takes,
             default,
             does,
+            values: &[],
         }
+    }
+
+    pub(crate) const fn with_values(self, values: &'static [StaticText<'static>]) -> Self {
+        Self { values, ..self }
     }
 }
 
@@ -150,6 +157,7 @@ const GROUPS: &[&[Subcommand]] = &[
     ping::COMMANDS,
     traceroute::COMMANDS,
     logs::COMMANDS,
+    completion::COMMANDS,
 ];
 
 const COMMANDS: &[Subcommand] = &[
@@ -157,7 +165,7 @@ const COMMANDS: &[Subcommand] = &[
         name: "help",
         usage: wording::HELP_USAGE,
         summary: wording::HELP_SUMMARY,
-        options: wording::NO_OPTIONS,
+        options: wording::JSON_ONLY,
         examples: wording::HELP_EXAMPLES,
         run: help,
     },
@@ -165,7 +173,7 @@ const COMMANDS: &[Subcommand] = &[
         name: "about",
         usage: wording::ABOUT_USAGE,
         summary: wording::ABOUT_SUMMARY,
-        options: wording::NO_OPTIONS,
+        options: wording::JSON_ONLY,
         examples: wording::ABOUT_EXAMPLES,
         run: about,
     },
@@ -175,16 +183,103 @@ const COMMANDS: &[Subcommand] = &[
 pub(crate) enum CommandFailure {
     Usage(String),
     Unable(String),
+    ServiceStopped(String),
+    NotebookProblem(String),
+    Late(String),
+    Interrupted,
     Reported,
 }
 
 impl CommandFailure {
-    fn code(&self) -> u8 {
+    fn exit_code(&self) -> u8 {
         match self {
             Self::Usage(_) => 2,
-            Self::Unable(_) | Self::Reported => 1,
+            Self::Unable(_)
+            | Self::ServiceStopped(_)
+            | Self::NotebookProblem(_)
+            | Self::Late(_)
+            | Self::Interrupted
+            | Self::Reported => 1,
         }
     }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Usage(_) => "usage",
+            Self::Unable(_) => "unable",
+            Self::ServiceStopped(_) => "service_stopped",
+            Self::NotebookProblem(_) => "notebook_problem",
+            Self::Late(_) => "late",
+            Self::Interrupted => "interrupted",
+            Self::Reported => "reported",
+        }
+    }
+
+    fn message(&self) -> Option<&str> {
+        match self {
+            Self::Usage(message)
+            | Self::Unable(message)
+            | Self::ServiceStopped(message)
+            | Self::NotebookProblem(message)
+            | Self::Late(message) => Some(message),
+            Self::Interrupted | Self::Reported => None,
+        }
+    }
+
+    fn json(&self) -> Json {
+        let message = match self {
+            Self::Usage(message)
+            | Self::Unable(message)
+            | Self::ServiceStopped(message)
+            | Self::NotebookProblem(message)
+            | Self::Late(message) => message,
+            Self::Interrupted => wording::INTERRUPTED,
+            Self::Reported => wording::REPORTED,
+        };
+        Json::Object(vec![(
+            "error",
+            Json::Object(vec![
+                ("code", Json::text(self.name())),
+                ("message", Json::text(message)),
+            ]),
+        )])
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Format {
+    #[default]
+    Text,
+    Json,
+}
+
+pub(crate) fn chosen_format(arguments: &[String]) -> Result<(Format, Vec<String>), CommandFailure> {
+    let mut rest = Vec::with_capacity(arguments.len());
+    let mut format = Format::Text;
+    for argument in arguments {
+        if argument == JSON_FLAG {
+            if format == Format::Json {
+                return Err(CommandFailure::Usage(wording::given_twice(JSON_FLAG)));
+            }
+            format = Format::Json;
+        } else {
+            rest.push(argument.clone());
+        }
+    }
+    Ok((format, rest))
+}
+
+pub(crate) fn print(
+    output: &mut dyn Write,
+    format: Format,
+    text: impl FnOnce() -> String,
+    json: impl FnOnce() -> Json,
+) -> Result<(), CommandFailure> {
+    match format {
+        Format::Text => write!(output, "{}", text()),
+        Format::Json => writeln!(output, "{}", json()),
+    }
+    .map_err(|error| unwritable(&error))
 }
 
 pub(crate) fn unwritable(error: &io::Error) -> CommandFailure {
@@ -212,10 +307,9 @@ pub(crate) fn with_session<T>(
     #[cfg(all(windows, not(test)))]
     interrupt::listen(&sniffer.doorbell());
     let outcome = work(&mut sniffer);
-    let is_failure_to_report = matches!(
-        &outcome,
-        Err(CommandFailure::Usage(_) | CommandFailure::Unable(_))
-    );
+    let is_failure_to_report = outcome
+        .as_ref()
+        .is_err_and(|failure| failure.message().is_some());
     let stopped = if is_failure_to_report {
         *host.pending_stop.lock().recovered() = Some(sniffer);
         Ok(())
@@ -269,6 +363,8 @@ pub(crate) fn main(
     errors: &mut dyn Write,
     host: &Host<'_>,
 ) -> u8 {
+    let arguments: Vec<OsString> = arguments.into_iter().collect();
+    let is_json = arguments.iter().any(|argument| argument == JSON_FLAG);
     let mut texts = Vec::new();
     for (position, argument) in arguments.into_iter().enumerate() {
         match argument.into_string() {
@@ -277,6 +373,7 @@ pub(crate) fn main(
                 return write_failure(
                     &CommandFailure::Unable(wording::not_text(position + 1)),
                     errors,
+                    is_json,
                 );
             }
         }
@@ -293,18 +390,21 @@ pub(crate) fn run(
     match dispatch(arguments, output, host) {
         Ok(()) => 0,
         Err(failure) => {
-            let code = write_failure(&failure, errors);
+            let is_json = arguments.iter().any(|argument| argument == JSON_FLAG);
+            let code = write_failure(&failure, errors, is_json);
             host.stop_pending();
             code
         }
     }
 }
 
-fn write_failure(failure: &CommandFailure, errors: &mut dyn Write) -> u8 {
-    if let CommandFailure::Usage(message) | CommandFailure::Unable(message) = failure {
+fn write_failure(failure: &CommandFailure, errors: &mut dyn Write, is_json: bool) -> u8 {
+    if is_json {
+        let _ = writeln!(errors, "{}", failure.json());
+    } else if let Some(message) = failure.message() {
         let _ = writeln!(errors, "{message}");
     }
-    failure.code()
+    failure.exit_code()
 }
 
 fn dispatch(
@@ -320,11 +420,16 @@ fn dispatch(
         CommandFailure::Usage(problem) => {
             CommandFailure::Usage(wording::with_usage(&problem, command.usage))
         }
-        CommandFailure::Unable(_) | CommandFailure::Reported => failure,
+        CommandFailure::Unable(_)
+        | CommandFailure::ServiceStopped(_)
+        | CommandFailure::NotebookProblem(_)
+        | CommandFailure::Late(_)
+        | CommandFailure::Interrupted
+        | CommandFailure::Reported => failure,
     })
 }
 
-fn commands() -> impl Iterator<Item = &'static Subcommand> {
+pub(crate) fn commands() -> impl Iterator<Item = &'static Subcommand> {
     GROUPS.iter().flat_map(|group| group.iter())
 }
 
@@ -429,20 +534,69 @@ fn help(
     output: &mut dyn Write,
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let text = if let Some((name, rest)) = positional(arguments) {
-        options(rest, &[])?;
+    let (format, arguments) = chosen_format(arguments)?;
+    if let Some((name, rest)) = positional(&arguments) {
+        options(rest, &flags(wording::JSON_ONLY))?;
         let command = find(name)?;
-        wording::command_help(
-            command.usage,
-            command.summary,
-            command.options,
-            command.examples,
+        print(
+            output,
+            format,
+            || {
+                format!(
+                    "{}\n",
+                    wording::command_help(
+                        command.usage,
+                        command.summary,
+                        command.options,
+                        command.examples,
+                    )
+                )
+            },
+            || command_json(command),
         )
     } else {
-        options(arguments, &[])?;
-        listing()
-    };
-    writeln!(output, "{text}").map_err(|error| unwritable(&error))
+        options(&arguments, &flags(wording::JSON_ONLY))?;
+        print(
+            output,
+            format,
+            || format!("{}\n", listing()),
+            || {
+                Json::Object(vec![(
+                    "commands",
+                    Json::list(commands(), |command| {
+                        Json::Object(vec![
+                            ("name", Json::text(command.name)),
+                            ("usage", Json::text(command.usage)),
+                            ("summary", Json::text(command.summary)),
+                        ])
+                    }),
+                )])
+            },
+        )
+    }
+}
+
+fn command_json(command: &Subcommand) -> Json {
+    Json::Object(vec![
+        ("name", Json::text(command.name)),
+        ("usage", Json::text(command.usage)),
+        ("summary", Json::text(command.summary)),
+        (
+            "options",
+            Json::list(command.options, |option| {
+                Json::Object(vec![
+                    ("option", Json::text(option.flag)),
+                    ("takes", Json::optional(option.takes, Json::text)),
+                    ("default", Json::optional(option.default, Json::text)),
+                    ("does", Json::text(option.does)),
+                ])
+            }),
+        ),
+        (
+            "examples",
+            Json::list(command.examples, |example| Json::text(*example)),
+        ),
+    ])
 }
 
 fn about(
@@ -450,9 +604,31 @@ fn about(
     output: &mut dyn Write,
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    options(arguments, &[])?;
-    let text = wording::about(env!("CARGO_PKG_VERSION"), &wording::credits());
-    writeln!(output, "{text}").map_err(|error| unwritable(&error))
+    let (format, arguments) = chosen_format(arguments)?;
+    options(&arguments, &flags(wording::JSON_ONLY))?;
+    let version = env!("CARGO_PKG_VERSION");
+    print(
+        output,
+        format,
+        || format!("{}\n", wording::about(version, &wording::credits())),
+        || {
+            Json::Object(vec![
+                ("version", Json::text(version)),
+                ("copyright", Json::text(wording::COPYRIGHT)),
+                ("license", Json::text(env!("CARGO_PKG_LICENSE"))),
+                ("license_url", Json::text(wording::LICENSE_ADDRESS)),
+                (
+                    "credits",
+                    Json::list(sniffer_engine::lists::credits(), |(owner, credit)| {
+                        Json::Object(vec![
+                            ("owner", Json::text(owner)),
+                            ("credit", Json::text(credit.trim_end())),
+                        ])
+                    }),
+                ),
+            ])
+        },
+    )
 }
 
 #[cfg(test)]

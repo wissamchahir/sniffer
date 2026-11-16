@@ -2,6 +2,7 @@ mod alerts;
 mod analysis;
 mod capture;
 mod check;
+mod completion;
 mod general;
 mod history;
 mod lists;
@@ -34,14 +35,18 @@ pub(crate) use capture::{
     unlisted, watching, watching_process,
 };
 pub(crate) use check::{
-    CHECK_EXAMPLES, CHECK_OPTIONS, CHECK_SUMMARY, CHECK_USAGE, Captured, check,
+    CHECK_EXAMPLES, CHECK_OPTIONS, CHECK_SUMMARY, CHECK_USAGE, Captured, check, check_problems,
+};
+pub(crate) use completion::{
+    COMPLETER_HEAD, COMPLETER_TAIL, COMPLETION_ARGUMENTS, COMPLETION_EXAMPLES, COMPLETION_SHELL,
+    COMPLETION_SUMMARY, COMPLETION_USAGE, NO_VALUE,
 };
 pub(crate) use general::{
-    ABOUT_EXAMPLES, ABOUT_SUMMARY, ABOUT_USAGE, COMMANDS_HEADING, HELP_EXAMPLES, HELP_SUMMARY,
-    HELP_USAGE, NO_OPTIONS, UNKNOWN, about, ago, command_help, duration, given_twice, late,
-    no_value, not_text, not_waitable_seconds, not_whole_seconds, rate, shown, source, stop_error,
-    stopped_text, too_long, traffic, unable_to_start, unknown_command, unknown_option, unwritable,
-    utc, why, with_usage,
+    ABOUT_EXAMPLES, ABOUT_SUMMARY, ABOUT_USAGE, COMMANDS_HEADING, COPYRIGHT, HELP_EXAMPLES,
+    HELP_SUMMARY, HELP_USAGE, INTERRUPTED, JSON_ONLY, LICENSE_ADDRESS, REPORTED, UNKNOWN, about,
+    ago, command_help, duration, given_twice, late, no_value, not_text, not_waitable_seconds,
+    not_whole_seconds, rate, shown, source, stop_error, stopped_text, too_long, traffic,
+    unable_to_start, unknown_command, unknown_option, unwritable, utc, why, with_usage,
 };
 #[cfg(test)]
 pub(crate) use general::{OPTION_HEADINGS, counted, option_cells};

@@ -3,7 +3,7 @@ use std::io::Write;
 use sniffer_engine::sniffer::Need;
 
 use crate::command::{
-    CommandFailure, Host, adapter_choice, flags, options, unwritable, with_engine,
+    CommandFailure, Host, adapter_choice, chosen_format, flags, options, print, with_engine,
 };
 use crate::display;
 use crate::waiting;
@@ -14,7 +14,8 @@ pub(super) fn status(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &flags(wording::STATUS_OPTIONS))?;
+    let (format, arguments) = chosen_format(arguments)?;
+    let options = options(&arguments, &flags(wording::STATUS_OPTIONS))?;
     with_engine(host, |sniffer| {
         let asked = adapter_choice(&options);
         if let Some(choice) = &asked {
@@ -23,12 +24,12 @@ pub(super) fn status(
         let choice = asked.unwrap_or_else(|| sniffer.choice());
         waiting::ready(sniffer, host, &[Need::Settled(Some(choice))])?;
         let snapshot = sniffer.capture();
-        write!(
+        print(
             output,
-            "{}",
-            display::capture(&snapshot, snapshot.peer_count)
-        )
-        .map_err(|error| unwritable(&error))?;
+            format,
+            || display::capture(&snapshot, snapshot.peer_count),
+            || display::capture_json(&snapshot, snapshot.peer_count),
+        )?;
         if snapshot.can_start() {
             Ok(())
         } else {

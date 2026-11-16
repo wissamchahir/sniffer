@@ -615,3 +615,20 @@ fn says_why_the_capture_stopped() {
         )
     );
 }
+
+#[test]
+fn prints_each_problem_as_json_with_its_kind() {
+    let outcome = check(&["--json"], || {
+        TestCapture::with(vec![wi_fi()], Opening::Panics)
+    });
+    assert_eq!(outcome.code, 1);
+    assert_eq!(
+        outcome.output,
+        "{\"capture_seconds\":null,\"peers_shown\":null,\"problems\":[{\"kind\":\"sharing_off\",\"title\":\"Console sharing is off\",\"why\":\"Windows reports no Mobile Hotspot or Internet Connection Sharing adapter, so Sniffer would capture this PC's own traffic, never a console's.\",\"what_to_do\":\"for a console on Wi-Fi, turn on Mobile Hotspot in Windows: Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot); for a console on a cable, turn on Internet Connection Sharing in Windows: Network Connections, the adapter with internet, Properties, Sharing. Sniffer never changes either.\"}]}\n"
+    );
+    assert_eq!(
+        outcome.errors,
+        "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
+    );
+    crate::command::tests::reference::assert_documented("check", &outcome.output);
+}

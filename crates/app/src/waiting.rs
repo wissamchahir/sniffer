@@ -1,4 +1,4 @@
-use sniffer_engine::sniffer::{Need, Readiness, Sniffer};
+use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 
 use crate::command::{CommandFailure, Host};
 use crate::wording;
@@ -14,8 +14,13 @@ pub(crate) fn ready(
 pub(crate) fn answer(readiness: Readiness) -> Result<(), CommandFailure> {
     match readiness {
         Readiness::Ready => Ok(()),
-        Readiness::Stopped(why) => Err(CommandFailure::Unable(wording::why(&why))),
-        Readiness::Late(need) => Err(CommandFailure::Unable(wording::late(&need))),
-        Readiness::Interrupted => Err(CommandFailure::Reported),
+        Readiness::Stopped(why @ Why::Service(_)) => {
+            Err(CommandFailure::ServiceStopped(wording::why(&why)))
+        }
+        Readiness::Stopped(why @ Why::Notebook(_)) => {
+            Err(CommandFailure::NotebookProblem(wording::why(&why)))
+        }
+        Readiness::Late(need) => Err(CommandFailure::Late(wording::late(&need))),
+        Readiness::Interrupted => Err(CommandFailure::Interrupted),
     }
 }

@@ -5,37 +5,38 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 
 ## Commands
 
-| Command                                                                                                                    | Does                                                                                                                                                                                                               |
-| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sniffer help [COMMAND]`                                                                                                   | Lists every command with its usage, or prints one command's usage, options and examples                                                                                                                            |
-| `sniffer about`                                                                                                            | Prints Sniffer's version, its copyright holder and license, and credits the data it reads                                                                                                                          |
-| `sniffer adapters`                                                                                                         | Lists every adapter Npcap can capture on, and the one Automatic picks                                                                                                                                              |
-| `sniffer devices [--adapter ID]`                                                                                           | Lists each device on the adapter's network, with its maker and the sources that named it                                                                                                                           |
-| `sniffer status [--adapter ID]`                                                                                            | Prints Npcap's state, and the adapter Sniffer would capture on and why                                                                                                                                             |
-| `sniffer check [--adapter ID] [--for N]`                                                                                   | Checks Npcap, the adapters and console sharing, and with `--for N` a capture of N seconds, and says what to do about each problem                                                                                  |
-| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]`                                 | Captures, prints the peer table each time it changes, pauses or resumes when you type it, keeps peers your hide rules hide out of it, or every device but the one you chose, or every process but the one you name |
-| `sniffer label --peer ADDRESS [--text TEXT]`                                                                               | Saves a peer's label, or clears it without `--text`                                                                                                                                                                |
-| `sniffer note --peer ADDRESS [--text TEXT]`                                                                                | Saves a peer's note, or clears it without `--text`                                                                                                                                                                 |
-| `sniffer list (--peer ADDRESS --add LIST \| --peer ADDRESS --remove LIST \| --add LIST --from FILE [--check])`             | Adds a peer to one of your lists, takes it off, adds every address in a plain text file, or checks what it would add and skip with `--check`                                                                       |
-| `sniffer choose (--adapter (ID \| automatic) \| --device (HARDWARE \| all) \| --mirror (on \| off))`                       | Remembers the adapter that `status`, `watch` and `record` capture on, the device whose packets count, and whether the adapter opens in promiscuous mode for a switch's mirror port                                 |
-| `sniffer alerts [--new-peer (on \| off)] [--listed-peer (on \| off)] [--new-device (on \| off)] [--line-loss (on \| off)]` | Lists your four alerts and whether each is on, or turns the ones you name on or off                                                                                                                                |
-| `sniffer settings`                                                                                                         | Lists every setting with its value, its default and whether you set it                                                                                                                                             |
-| `sniffer set NAME VALUE`                                                                                                   | Changes one setting that `sniffer settings` lists, and refuses a value of the wrong kind                                                                                                                           |
-| `sniffer peer --peer ADDRESS`                                                                                              | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets                                                                                                    |
-| `sniffer history`                                                                                                          | Lists every peer in your history                                                                                                                                                                                   |
-| `sniffer export FILE`                                                                                                      | Writes your labels, notes and lists to one new file                                                                                                                                                                |
-| `sniffer import FILE [--replace] [--check]`                                                                                | Merges a notebook file into yours, lets the file win where both marked an address with `--replace`, or checks what it would do with `--check`                                                                      |
-| `sniffer record FILE [--adapter ID] [--for N] [--process NAME]`                                                            | Captures as `watch` does, saves each packet to a new file, and takes notes, `pause` and `resume` that you type                                                                                                     |
-| `sniffer analyse FILE [--save NEW]`                                                                                        | Prints a recording's report, and saves its session numbers alone to a new file                                                                                                                                     |
-| `sniffer details ADDRESS`                                                                                                  | Looks up one public IP address through RDAP and reverse DNS                                                                                                                                                        |
-| `sniffer lists [--for N] [--try LIST --from ADDRESS]`                                                                      | Refreshes the lists that are due, and prints each one's age, records and last error                                                                                                                                |
-| `sniffer rules`                                                                                                            | Lists each kept hide rule with its number, and whether it is off                                                                                                                                                   |
-| `sniffer unhide KIND RULE`                                                                                                 | Removes the kept hide rule for that address, block, network, organization, type, country or port, as a hidden peer's rule names it                                                                                 |
-| `sniffer type ADDRESS...`                                                                                                  | Prints each IPv4 or IPv6 address's IP type, and whose list matched                                                                                                                                                 |
-| `sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]`                         | Captures for N seconds, then prints each peer's IP type, hiding peers by your rules                                                                                                                                |
-| `sniffer ping (ADDRESS \| --peer ADDRESS) [--count N] [--timeout MILLISECONDS]`                                            | Sends ICMP echoes to an IPv4 or IPv6 address, or to a peer in your history, one a second, and prints each answer and the times                                                                                     |
-| `sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS]`                                                           | Sends ICMP echoes to an IPv4 or IPv6 address with a hop limit that rises one hop at a time, and prints each hop's address and times                                                                                |
-| `sniffer logs [--follow]`                                                                                                  | Prints Sniffer's log of when its parts started, stopped or failed, and keeps printing new lines with `--follow` until Ctrl+C |
+| Command                                                                                                                             | Does                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sniffer help [COMMAND] [--json]`                                                                                                   | Lists every command with its usage, or prints one command's usage, options and examples                                                                                                                            |
+| `sniffer about [--json]`                                                                                                            | Prints Sniffer's version, its copyright holder and license, and credits the data it reads                                                                                                                          |
+| `sniffer adapters [--json]`                                                                                                         | Lists every adapter Npcap can capture on, and the one Automatic picks                                                                                                                                              |
+| `sniffer devices [--adapter ID] [--json]`                                                                                           | Lists each device on the adapter's network, with its maker and the sources that named it                                                                                                                           |
+| `sniffer status [--adapter ID] [--json]`                                                                                            | Prints Npcap's state, and the adapter Sniffer would capture on and why                                                                                                                                             |
+| `sniffer check [--adapter ID] [--for N] [--json]`                                                                                   | Checks Npcap, the adapters and console sharing, and with `--for N` a capture of N seconds, and says what to do about each problem                                                                                  |
+| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]`                                 | Captures, prints the peer table each time it changes, pauses or resumes when you type it, keeps peers your hide rules hide out of it, or every device but the one you chose, or every process but the one you name |
+| `sniffer label --peer ADDRESS [--text TEXT] [--json]`                                                                               | Saves a peer's label, or clears it without `--text`                                                                                                                                                                |
+| `sniffer note --peer ADDRESS [--text TEXT] [--json]`                                                                                | Saves a peer's note, or clears it without `--text`                                                                                                                                                                 |
+| `sniffer list (--peer ADDRESS --add LIST \| --peer ADDRESS --remove LIST \| --add LIST --from FILE [--check]) [--json]`             | Adds a peer to one of your lists, takes it off, adds every address in a plain text file, or checks what it would add and skip with `--check`                                                                       |
+| `sniffer choose (--adapter (ID \| automatic) \| --device (HARDWARE \| all) \| --mirror (on \| off)) [--json]`                       | Remembers the adapter that `status`, `watch` and `record` capture on, the device whose packets count, and whether the adapter opens in promiscuous mode for a switch's mirror port                                 |
+| `sniffer alerts [--new-peer (on \| off)] [--listed-peer (on \| off)] [--new-device (on \| off)] [--line-loss (on \| off)] [--json]` | Lists your four alerts and whether each is on, or turns the ones you name on or off                                                                                                                                |
+| `sniffer settings [--json]`                                                                                                         | Lists every setting with its value, its default and whether you set it                                                                                                                                             |
+| `sniffer set NAME VALUE [--json]`                                                                                                   | Changes one setting that `sniffer settings` lists, and refuses a value of the wrong kind                                                                                                                           |
+| `sniffer peer --peer ADDRESS [--json]`                                                                                              | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets                                                                                                    |
+| `sniffer history [--json]`                                                                                                          | Lists every peer in your history                                                                                                                                                                                   |
+| `sniffer export FILE [--json]`                                                                                                      | Writes your labels, notes and lists to one new file                                                                                                                                                                |
+| `sniffer import FILE [--replace] [--check] [--json]`                                                                                | Merges a notebook file into yours, lets the file win where both marked an address with `--replace`, or checks what it would do with `--check`                                                                      |
+| `sniffer record FILE [--adapter ID] [--for N] [--process NAME]`                                                                     | Captures as `watch` does, saves each packet to a new file, and takes notes, `pause` and `resume` that you type                                                                                                     |
+| `sniffer analyse FILE [--save NEW] [--json]`                                                                                        | Prints a recording's report, and saves its session numbers alone to a new file                                                                                                                                     |
+| `sniffer details ADDRESS [--json]`                                                                                                  | Looks up one public IP address through RDAP and reverse DNS                                                                                                                                                        |
+| `sniffer lists [--for N] [--try LIST --from ADDRESS] [--json]`                                                                      | Refreshes the lists that are due, and prints each one's age, records and last error                                                                                                                                |
+| `sniffer rules [--json]`                                                                                                            | Lists each kept hide rule with its number, and whether it is off                                                                                                                                                   |
+| `sniffer unhide KIND RULE [--json]`                                                                                                 | Removes the kept hide rule for that address, block, network, organization, type, country or port, as a hidden peer's rule names it                                                                                 |
+| `sniffer type ADDRESS... [--json]`                                                                                                  | Prints each IPv4 or IPv6 address's IP type, and whose list matched                                                                                                                                                 |
+| `sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...] [--json]`                         | Captures for N seconds, then prints each peer's IP type, hiding peers by your rules                                                                                                                                |
+| `sniffer ping (ADDRESS \| --peer ADDRESS) [--count N] [--timeout MILLISECONDS] [--json]`                                            | Sends ICMP echoes to an IPv4 or IPv6 address, or to a peer in your history, one a second, and prints each answer and the times                                                                                     |
+| `sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS] [--json]`                                                           | Sends ICMP echoes to an IPv4 or IPv6 address with a hop limit that rises one hop at a time, and prints each hop's address and times                                                                                |
+| `sniffer logs [--follow] [--json]`                                                                                                  | Prints Sniffer's log of when its parts started, stopped or failed, and keeps printing new lines with `--follow` until Ctrl+C                                                                                       |
+| `sniffer completion powershell`                                                                                                     | Prints a PowerShell script that completes sniffer's commands, options and known values                                                                                                                             |
 
 With no command, Sniffer prints the help.
 
@@ -59,6 +60,11 @@ With no command, Sniffer prints the help.
 - `--hops N` takes a whole number from 1 to 255, the largest a hop limit can be.
 - A value with spaces goes in quotes, such as `--text "Friend from GTA"`.
 - `--replace`, `--check` and `--follow` take no value, and `--from FILE` takes a path to a text file.
+- `--json` takes no value, and a command whose usage names it prints one JSON object on one line instead of its text, or, for `ping`, `traceroute`, `logs` and `watch`, one JSON object per line as they go.
+- `record` doesn't take `--json`, and refuses it as an unknown option.
+- In JSON, keys are the names `watch --save FILE.json` uses for the same values, and values are raw as there: numbers for bytes and packets, RFC 3339 UTC for times, decimal numbers for seconds, and `null` for a value Sniffer doesn't hold.
+- A new version of Sniffer adds keys and never renames or removes one, so a reader ignores keys it doesn't know.
+- The JSON samples on this page come from tests, spread over lines for reading.
 
 ## Exit codes
 
@@ -69,24 +75,49 @@ With no command, Sniffer prints the help.
 | 2    | The command line was wrong, and Sniffer printed its usage |
 
 A wrong command line and a failure print to the error output.
+With `--json` anywhere on the command line, that error is one JSON object, as the next section says.
 A problem with Npcap, the adapter or the capture shows in the frame, on the normal output.
 What each message means is in [troubleshooting.md](../help/troubleshooting.md).
+
+## Errors in JSON
+
+With `--json`, a failure writes `{"error":{"code":"...","message":"..."}}` and a line break to the error output, and the exit code stays the one above.
+The message is the sentence Sniffer prints without `--json`, and the code is one of these stable names:
+
+| Code               | Exit code | Means                                                                              |
+| ------------------ | --------- | ---------------------------------------------------------------------------------- |
+| `usage`            | 2         | The command line was wrong, and the message ends with the command's usage          |
+| `unable`           | 1         | Sniffer couldn't do it, and the message says why                                   |
+| `service_stopped`  | 1         | A service Sniffer waited for stopped, such as the capture service                  |
+| `notebook_problem` | 1         | Sniffer couldn't read your labels, notes and lists                                 |
+| `late`             | 1         | A service didn't answer in time, such as a capture that didn't start in 30 seconds |
+| `interrupted`      | 1         | You pressed Ctrl+C or closed the window before Sniffer was ready                   |
+| `reported`         | 1         | Sniffer couldn't do all of it, and the JSON on the normal output says why          |
+
+A test fails when this table and Sniffer's failures differ.
+
+From a test run of `sniffer help --for 10 --json`:
+
+```text
+{"error":{"code":"usage","message":"Unknown option --for.\u000aUsage: sniffer help [COMMAND] [--json]"}}
+```
 
 ## Help
 
 ### `sniffer help`
 
-Usage: `sniffer help [COMMAND]`
+Usage: `sniffer help [COMMAND] [--json]`
 
 With no command, it lists every command with its usage and what it does.
-With a command's name, it prints that command's usage, what it does, an options table with the columns Option, Takes, Default and Does, and its examples, and leaves the table out for a command that takes no options.
+With a command's name, it prints that command's usage, what it does, an options table with the columns Option, Takes, Default and Does, and its examples.
 A name that isn't a command is refused with 2, with the list of commands.
 A test fails when this page's Commands table, usage lines, Options tables or Examples blocks differ from what the commands hold.
+With `--json`, it prints `commands`, each with its `name`, `usage` and `summary`, or with a command's name, that command's `name`, `usage`, `summary`, `options`, each with its `option`, `takes`, `default` and `does`, and `examples`.
 
 From a test run of `sniffer help watch`:
 
 ```text
-sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]
+sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]
 
 Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state
 
@@ -104,30 +135,95 @@ Examples:
   sniffer watch --process cs2.exe
 ```
 
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
+
 #### Examples
 
 ```text
 sniffer help
 sniffer help watch
+sniffer help watch --json
+```
+
+From a test run of `sniffer help --json`, cut to one command:
+
+```json
+{
+  "commands": [
+    {
+      "name": "help",
+      "usage": "sniffer help [COMMAND] [--json]",
+      "summary": "Lists every command with its usage, or prints one command's options and examples"
+    }
+  ]
+}
+```
+
+From a test run of `sniffer help watch --json`, cut to one option and one example:
+
+```json
+{
+  "name": "watch",
+  "usage": "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]",
+  "summary": "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state",
+  "options": [
+    {
+      "option": "--for",
+      "takes": "N",
+      "default": null,
+      "does": "Stops after this many whole seconds, and runs until you press Ctrl+C without it"
+    }
+  ],
+  "examples": ["sniffer watch"]
+}
 ```
 
 ### `sniffer about`
 
-Usage: `sniffer about`
+Usage: `sniffer about [--json]`
 
 Prints Sniffer's version, its copyright holder and license, and credits the data it reads, and starts no capture.
+With `--json`, the license is its SPDX name.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
 
 #### Examples
 
 ```text
 sniffer about
+sniffer about --json
+```
+
+From a test run of `sniffer about --json`, cut to the first credit:
+
+```json
+{
+  "version": "0.1.0",
+  "copyright": "Copyright (C) 2026 Wissam Chahir",
+  "license": "GPL-3.0-only",
+  "license_url": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "credits": [
+    {
+      "owner": "DB-IP",
+      "credit": "IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/."
+    }
+  ]
+}
 ```
 
 ## Capture
 
 ### `sniffer adapters`
 
-Usage: `sniffer adapters`
+Usage: `sniffer adapters [--json]`
 
 From a real run, with some rows left out:
 
@@ -141,16 +237,81 @@ LOOPBACK                                Adapter for loopback traffic capture    
 
 The Automatic column names why Automatic picks that adapter: `This PC`, `Mobile Hotspot` or `Internet Connection Sharing`.
 It captures nothing.
+With `--json`, it prints `adapters`, each with its `id`, `name`, IPv4 `addresses` and `is_automatic`, the `automatic` adapter or `null`, and `capture`, the object `sniffer status --json` prints.
+When Npcap can't list the adapters, `adapters` is empty, and it exits with 1 and writes the error `reported`.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
 
 #### Examples
 
 ```text
 sniffer adapters
+sniffer adapters --json
+```
+
+From a test run of `sniffer adapters --json`:
+
+```json
+{
+  "adapters": [
+    {
+      "id": "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}",
+      "name": "Intel(R) Wi-Fi 6 AX201 160MHz",
+      "addresses": ["192.168.1.17/24"],
+      "is_automatic": false
+    },
+    {
+      "id": "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}",
+      "name": "Microsoft Wi-Fi Direct Virtual Adapter #2",
+      "addresses": ["192.168.137.1/24"],
+      "is_automatic": true
+    }
+  ],
+  "automatic": {
+    "id": "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}",
+    "name": "Microsoft Wi-Fi Direct Virtual Adapter #2",
+    "network": "192.168.137.0/24",
+    "origin": "mobile-hotspot"
+  },
+  "capture": {
+    "npcap": "ready",
+    "npcap_version": "1.86",
+    "npcap_access": "standard_user",
+    "adapter": {
+      "id": "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}",
+      "name": "Microsoft Wi-Fi Direct Virtual Adapter #2",
+      "network": "192.168.137.0/24",
+      "origin": "mobile-hotspot"
+    },
+    "mirroring": "off",
+    "device": "all",
+    "process": null,
+    "state": "stopped",
+    "peers": 0,
+    "other_devices": 0,
+    "other_processes": 0,
+    "packets_before_console_sent": 0,
+    "addresses_before_console_sent": 0,
+    "left_out": 0,
+    "unread_ipv6": 0,
+    "unread_teredo": 0,
+    "lines": [
+      "Npcap 1.86, captures as a standard user",
+      "Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24",
+      "Stopped",
+      "0 peers"
+    ]
+  }
+}
 ```
 
 ### `sniffer devices`
 
-Usage: `sniffer devices [--adapter ID]`
+Usage: `sniffer devices [--adapter ID] [--json]`
 
 From a real run, with made-up addresses:
 
@@ -167,42 +328,134 @@ The Seen by column names `Mobile Hotspot`, `neighbour table` and `captured packe
 A known maker prints with its source, as `Nokia Shanghai Bell Co., Ltd., from IEEE ieee-oui, 2026-11-09`.
 When it has no adapter to read, it prints the frame's reason and exits with 1.
 A row from the neighbour table stays while Windows keeps it, so a device that has not exchanged a packet with this PC recently may be missing.
+With `--json`, it prints `devices`, each with its `hardware` address, `addresses`, `maker` with its source, and whether the neighbour table, Mobile Hotspot or captured packets named it, the `problems` it met reading them, and `capture`, the object `sniffer status --json` prints.
+With no adapter to read, `devices` is empty and it exits with 1.
 
 #### Options
 
 | Option      | Takes | Default                                        | Does                                                                     |
 | ----------- | ----- | ---------------------------------------------- | ------------------------------------------------------------------------ |
 | `--adapter` | `ID`  | The adapter sniffer choose saved, or Automatic | Uses this adapter, an ID from sniffer adapters in any case, or automatic |
+| `--json`    | none  | none                                           | Prints one JSON object instead of text                                   |
 
 #### Examples
 
 ```text
 sniffer devices
 sniffer devices --adapter automatic
+sniffer devices --json
+```
+
+From a test run of `sniffer devices --json`:
+
+```json
+{
+  "devices": [
+    {
+      "hardware": "28:6F:B9:01:02:03",
+      "addresses": ["192.168.137.23"],
+      "maker": "Nokia Shanghai Bell Co., Ltd.",
+      "maker_source": "IEEE ieee-oui",
+      "maker_source_date": "2026-11-07T12:00:00Z",
+      "is_neighbour_table": true,
+      "is_mobile_hotspot": true,
+      "is_captured": false
+    }
+  ],
+  "problems": [],
+  "capture": {
+    "npcap": "ready",
+    "npcap_version": "1.86",
+    "npcap_access": "standard_user",
+    "adapter": {
+      "id": "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}",
+      "name": "Intel(R) Wi-Fi 6 AX201 160MHz",
+      "network": "192.168.1.0/24",
+      "origin": "this-pc"
+    },
+    "mirroring": "off",
+    "device": "all",
+    "process": null,
+    "state": "stopped",
+    "peers": 0,
+    "other_devices": 0,
+    "other_processes": 0,
+    "packets_before_console_sent": 0,
+    "addresses_before_console_sent": 0,
+    "left_out": 0,
+    "unread_ipv6": 0,
+    "unread_teredo": 0,
+    "lines": [
+      "Npcap 1.86, captures as a standard user",
+      "Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24",
+      "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.",
+      "Stopped",
+      "0 peers"
+    ]
+  }
+}
 ```
 
 ### `sniffer status`
 
-Usage: `sniffer status [--adapter ID]`
+Usage: `sniffer status [--adapter ID] [--json]`
 
 Prints one frame with the state `Stopped`, and exits with 0 when Sniffer can capture, or 1 when it can't.
+With `--json`, it prints the frame's values: `npcap`, one of `checking`, `ready`, `missing`, `broken` and `outdated`, with its `npcap_version` and `npcap_access`, the `adapter` with its `id`, `name`, `network` and `origin`, or `null`, `mirroring`, `device`, `process`, `state`, one of `stopped`, `capturing`, `paused` and `failed`, the counts of the summary line, and `lines`, the frame's sentences.
+When Sniffer can't capture, it prints the same object, exits with 1, and writes the error `reported`.
 
 #### Options
 
 | Option      | Takes | Default                                        | Does                                                                     |
 | ----------- | ----- | ---------------------------------------------- | ------------------------------------------------------------------------ |
 | `--adapter` | `ID`  | The adapter sniffer choose saved, or Automatic | Uses this adapter, an ID from sniffer adapters in any case, or automatic |
+| `--json`    | none  | none                                           | Prints one JSON object instead of text                                   |
 
 #### Examples
 
 ```text
 sniffer status
 sniffer status --adapter automatic
+sniffer status --json
+```
+
+From a test run of `sniffer status --json` on a PC whose Mobile Hotspot is on:
+
+```json
+{
+  "npcap": "ready",
+  "npcap_version": "1.86",
+  "npcap_access": "standard_user",
+  "adapter": {
+    "id": "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}",
+    "name": "Microsoft Wi-Fi Direct Virtual Adapter #2",
+    "network": "192.168.137.0/24",
+    "origin": "mobile-hotspot"
+  },
+  "mirroring": "off",
+  "device": "all",
+  "process": null,
+  "state": "stopped",
+  "peers": 0,
+  "other_devices": 0,
+  "other_processes": 0,
+  "packets_before_console_sent": 0,
+  "addresses_before_console_sent": 0,
+  "left_out": 0,
+  "unread_ipv6": 0,
+  "unread_teredo": 0,
+  "lines": [
+    "Npcap 1.86, captures as a standard user",
+    "Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24",
+    "Stopped",
+    "0 peers"
+  ]
+}
 ```
 
 ### `sniffer check`
 
-Usage: `sniffer check [--adapter ID] [--for N]`
+Usage: `sniffer check [--adapter ID] [--for N] [--json]`
 
 Checks the setup from real state and prints each problem with what to do about it, then exits with 0 when it found nothing wrong, and with 1 when it found one problem or more.
 Without `--for`, it starts no capture: it reads Npcap, the adapter list, the adapter Automatic picks or `--adapter` names, and, for a console adapter, the devices Windows names on its network.
@@ -254,6 +507,8 @@ The last four problems are looked for only when no player shows.
 When nothing is wrong and no player shows, it prints what the capture kept, as `watch` does, and tells you to start an online game on the console.
 The capture time is yours, since no number in the source says how long a game takes to show its peers.
 What each problem means and what fixes it is in [troubleshooting.md](../help/troubleshooting.md#the-setup-check).
+With `--json`, it prints `capture_seconds`, `null` without `--for`, `peers_shown`, the peers that aren't known servers, `null` when no capture ran, and `problems`, each with its `title`, `why`, `what_to_do`, and its `kind`, one of `npcap`, `adapters_unlisted`, `sharing_off`, `wrong_adapter`, `adapter_went_away`, `capture_failed`, `no_console_seen`, `unread_traffic`, `device_filter`, `every_peer_hidden` and `only_servers`.
+With a problem, it exits with 1 and writes the error `reported`.
 
 #### Options
 
@@ -261,17 +516,36 @@ What each problem means and what fixes it is in [troubleshooting.md](../help/tro
 | ----------- | ----- | ---------------------------------------------- | ---------------------------------------------------------------------------- |
 | `--adapter` | `ID`  | The adapter sniffer choose saved, or Automatic | Uses this adapter, an ID from sniffer adapters in any case, or automatic     |
 | `--for`     | `N`   | none                                           | Also captures this many whole seconds, then checks the console and the peers |
+| `--json`    | none  | none                                           | Prints one JSON object instead of text                                       |
 
 #### Examples
 
 ```text
 sniffer check
 sniffer check --for 30
+sniffer check --for 30 --json
+```
+
+From a test run of `sniffer check --json` on a PC with console sharing off:
+
+```json
+{
+  "capture_seconds": null,
+  "peers_shown": null,
+  "problems": [
+    {
+      "kind": "sharing_off",
+      "title": "Console sharing is off",
+      "why": "Windows reports no Mobile Hotspot or Internet Connection Sharing adapter, so Sniffer would capture this PC's own traffic, never a console's.",
+      "what_to_do": "for a console on Wi-Fi, turn on Mobile Hotspot in Windows: Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot); for a console on a cable, turn on Internet Connection Sharing in Windows: Network Connections, the adapter with internet, Properties, Sharing. Sniffer never changes either."
+    }
+  ]
+}
 ```
 
 ### `sniffer watch`
 
-Usage: `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]`
+Usage: `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]`
 
 Prints the frame when something changed, with a blank line between frames.
 Sniffer checks the frame at most once a second, so a change shows in the next frame, at most a second later.
@@ -360,6 +634,21 @@ A pause you typed wins: the program starting doesn't resume it, as an adapter th
 On a console adapter no packet has a process, so Sniffer counts every packet and says `Only this PC's own traffic names a process, so Sniffer counts every packet here, not only NAME's`.
 When Windows refuses to list the ports or processes, the frame says `Sniffer couldn't read which process owns each port: REASON`, keeps capturing, and keeps the state it had until a reading works.
 
+#### Streaming JSON
+
+`sniffer watch --json` prints one line of JSON each time the frame would have changed, instead of the frame, so a program that reads the lines gets one for each `revision` and none for a second that changed nothing.
+Each line is a whole view, never a change, so a reader that misses a line loses nothing.
+A line holds the `revision`, which only rises, the `time` it was taken, the `capture`'s values as `sniffer status --json` prints them, the `line`, which is `null` until an echo has run, and `peers`, the rows `--save FILE.json` writes.
+The `line` holds its `target`, the echoes it `sent` and `lost`, the last `delay` and the `jitter` in seconds, and `null` for a value it doesn't hold.
+`--json` works with `--save` and `--for`, and typing `pause` and `resume` still works.
+Warnings and alerts raise their Windows notifications and print no line of their own.
+
+From a test run of `sniffer watch --for 3 --json`, cut to its first line, before a peer is heard:
+
+```jsonl
+{"revision":1,"time":"2026-11-07T12:00:00Z","capture":{"npcap":"ready","npcap_version":"1.86","npcap_access":"standard_user","adapter":{"id":"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}","name":"Intel(R) Wi-Fi 6 AX201 160MHz","network":"192.168.1.0/24","origin":"this-pc"},"mirroring":"off","device":"all","process":null,"state":"capturing","peers":0,"other_devices":0,"other_processes":0,"packets_before_console_sent":0,"addresses_before_console_sent":0,"left_out":0,"unread_ipv6":0,"unread_teredo":0,"lines":["Npcap 1.86, captures as a standard user","Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24","No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.","Capturing, run 1","0 peers"]},"line":{"target":"1.1.1.1","sent":1,"lost":0,"delay":0.014,"jitter":0},"peers":[]}
+```
+
 #### Saving the table
 
 `sniffer watch --save FILE` writes the same rows, in the same order, to `FILE` each time it prints a frame.
@@ -390,6 +679,7 @@ address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_
 | `--numbers` | `REPORT` | none                                           | Shows each peer's session kind, state and time stayed from this analyser report  |
 | `--save`    | `FILE`   | none                                           | Writes the table to this .csv or .json file each time it prints a frame          |
 | `--process` | `NAME`   | none                                           | Counts only this program's packets, named as Task Manager's Details tab shows it |
+| `--json`    | none     | none                                           | Prints one JSON object per line instead of text                                  |
 
 #### Examples
 
@@ -397,13 +687,14 @@ address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_
 sniffer watch
 sniffer watch --for 60 --save peers.csv
 sniffer watch --process cs2.exe
+sniffer watch --for 60 --json
 ```
 
 ## Your labels, lists and notes
 
 ### `sniffer label`
 
-Usage: `sniffer label --peer ADDRESS [--text TEXT]`
+Usage: `sniffer label --peer ADDRESS [--text TEXT] [--json]`
 
 Saves a peer's label, or clears it when `--text` is missing or holds only whitespace.
 
@@ -412,23 +703,33 @@ Saves a peer's label, or clears it when `--text` is missing or holds only whites
 Saved 203.0.113.7's label, Friend from GTA.
 ```
 
+With `--json`, it prints the `peer` and its `label`, `null` once cleared.
+
 #### Options
 
 | Option   | Takes     | Default | Does                                                          |
 | -------- | --------- | ------- | ------------------------------------------------------------- |
 | `--peer` | `ADDRESS` | none    | Names the peer, an IPv4 or IPv6 address                       |
 | `--text` | `TEXT`    | none    | Saves this text as the label, and clears the label without it |
+| `--json` | none      | none    | Prints one JSON object instead of text                        |
 
 #### Examples
 
 ```text
 sniffer label --peer 203.0.113.7 --text "Friend from GTA"
 sniffer label --peer 203.0.113.7
+sniffer label --peer 203.0.113.7 --text Friend --json
+```
+
+From a test run of `sniffer label --peer 203.0.113.7 --text Friend --json`:
+
+```json
+{ "peer": "203.0.113.7", "label": "Friend" }
 ```
 
 ### `sniffer note`
 
-Usage: `sniffer note --peer ADDRESS [--text TEXT]`
+Usage: `sniffer note --peer ADDRESS [--text TEXT] [--json]`
 
 Saves a peer's note, or clears it when `--text` is missing or holds only whitespace.
 
@@ -437,23 +738,33 @@ Saves a peer's note, or clears it when `--text` is missing or holds only whitesp
 Saved 203.0.113.7's note.
 ```
 
+With `--json`, it prints the `peer` and its `note`, `null` once cleared.
+
 #### Options
 
 | Option   | Takes     | Default | Does                                                        |
 | -------- | --------- | ------- | ----------------------------------------------------------- |
 | `--peer` | `ADDRESS` | none    | Names the peer, an IPv4 or IPv6 address                     |
 | `--text` | `TEXT`    | none    | Saves this text as the note, and clears the note without it |
+| `--json` | none      | none    | Prints one JSON object instead of text                      |
 
 #### Examples
 
 ```text
 sniffer note --peer 203.0.113.7 --text "Met in a heist"
 sniffer note --peer 203.0.113.7
+sniffer note --peer 203.0.113.7 --json
+```
+
+From a test run of `sniffer note --peer 203.0.113.7 --json`:
+
+```json
+{ "peer": "203.0.113.7", "note": null }
 ```
 
 ### `sniffer list`
 
-Usage: `sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check])`
+Usage: `sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check]) [--json]`
 
 Adds a peer to one of your lists, and `--remove LIST` takes the peer off that list.
 `sniffer list --add LIST --from FILE` reads one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number.
@@ -465,6 +776,9 @@ Added 203.0.113.7 to Friends.
 Added to Friends: 2 added, 0 kept, 0 replaced.
 ```
 
+With `--json`, adding or taking off one peer prints the `peer`, the `list` and `is_listed`, whether the peer is on it now.
+With `--from`, it prints the `list`, `is_check`, the `added`, `kept` and `replaced` counts, and `refused_lines`, the number of each line it refused, and still exits with 1 when it refused one.
+
 #### Options
 
 | Option     | Takes     | Default | Does                                                                                                          |
@@ -474,6 +788,7 @@ Added to Friends: 2 added, 0 kept, 0 replaced.
 | `--remove` | `LIST`    | none    | Takes the peer off this list                                                                                  |
 | `--from`   | `FILE`    | none    | Reads one IPv4 or IPv6 address per line from this text file, to add to the --add list                         |
 | `--check`  | none      | none    | Reads the file as the real command would, prints what it would do and every refused line, and changes nothing |
+| `--json`   | none      | none    | Prints one JSON object instead of text                                                                        |
 
 #### Examples
 
@@ -482,11 +797,31 @@ sniffer list --peer 203.0.113.7 --add Friends
 sniffer list --peer 203.0.113.7 --remove Friends
 sniffer list --add Friends --from addresses.txt
 sniffer list --add Friends --from addresses.txt --check
+sniffer list --peer 203.0.113.7 --add Friends --json
+```
+
+From a test run of `sniffer list --peer 203.0.113.7 --add Friends --json`:
+
+```json
+{ "peer": "203.0.113.7", "list": "Friends", "is_listed": true }
+```
+
+From a test run of `sniffer list --add Friends --from addresses.txt --check --json`, on a file whose second line isn't an address:
+
+```json
+{
+  "list": "Friends",
+  "is_check": true,
+  "added": 1,
+  "kept": 1,
+  "replaced": 0,
+  "refused_lines": [2]
+}
 ```
 
 ### `sniffer choose`
 
-Usage: `sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))`
+Usage: `sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]`
 
 `sniffer choose --adapter automatic` goes back to Automatic, and `sniffer set capture.adapter automatic` does the same, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
 
@@ -513,6 +848,7 @@ It takes `on` or `off` in any case and refuses any other word.
 Promiscuous mode only makes the adapter keep frames the network sends to it for other devices, so Sniffer still only listens.
 Changing the choice during a capture applies to the packets after it and doesn't clear the table.
 A link layer with no hardware address can't tell devices apart, so a chosen device counts none of its packets and `watch` says so.
+With `--json`, it prints the `adapter`, `device` and `mirroring` it remembered, each `null` when you didn't give it.
 
 #### Options
 
@@ -521,6 +857,7 @@ A link layer with no hardware address can't tell devices apart, so a chosen devi
 | `--adapter` | `ID`        | Automatic | Remembers this adapter, an ID from sniffer adapters in any case, or automatic                     |
 | `--device`  | `HARDWARE`  | all       | Counts only this device's packets, a hardware address in any common form, or all for every device |
 | `--mirror`  | `on or off` | off       | Opens the adapter in promiscuous mode, to hear what a switch mirrors to it                        |
+| `--json`    | none        | none      | Prints one JSON object instead of text                                                            |
 
 #### Examples
 
@@ -528,11 +865,18 @@ A link layer with no hardware address can't tell devices apart, so a chosen devi
 sniffer choose --adapter automatic
 sniffer choose --device A4:FC:77:01:02:03
 sniffer choose --mirror on
+sniffer choose --adapter automatic --json
+```
+
+From a test run of `sniffer choose --adapter automatic --mirror on --json`:
+
+```json
+{ "adapter": "automatic", "device": null, "mirroring": "on" }
 ```
 
 ### `sniffer alerts`
 
-Usage: `sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)]`
+Usage: `sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]`
 
 ```text
 > sniffer alerts
@@ -551,6 +895,7 @@ Each option takes `on` or `off` in any case and refuses any other word, and a re
 With options it saves each switch you name and prints one sentence for it, and it leaves the alerts you don't name as they are.
 The switches belong to this PC: they sit in the notebook, and `export` and `import` leave them out.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`
+With `--json`, it prints `alerts`, every alert or the ones you switched, each with its `name` and `is_on`.
 
 #### Options
 
@@ -560,17 +905,32 @@ Only one Sniffer at a time can use your storage, so while `watch` or `record` ru
 | `--listed-peer` | `on or off` | off     | Tells you when a peer on one of your lists joins             |
 | `--new-device`  | `on or off` | off     | Tells you when a new device appears on the console's network |
 | `--line-loss`   | `on or off` | off     | Tells you when your line starts losing packets               |
+| `--json`        | none        | none    | Prints one JSON object instead of text                       |
 
 #### Examples
 
 ```text
 sniffer alerts
 sniffer alerts --listed-peer on --line-loss on
+sniffer alerts --json
+```
+
+From a test run of `sniffer alerts --json` after `sniffer alerts --line-loss on`:
+
+```json
+{
+  "alerts": [
+    { "name": "new-peer", "is_on": false },
+    { "name": "listed-peer", "is_on": false },
+    { "name": "new-device", "is_on": false },
+    { "name": "line-loss", "is_on": true }
+  ]
+}
 ```
 
 ### `sniffer settings`
 
-Usage: `sniffer settings`
+Usage: `sniffer settings [--json]`
 
 ```text
 > sniffer settings
@@ -582,18 +942,59 @@ lookups.enabled  on         on         default  Whether Sniffer asks RDAP and re
 ```
 
 It lists every setting that [settings.md](settings.md) names, with its value now, its default, and its source, which is `you` once the value differs from the default and `default` while it equals it.
-It takes no option.
+It takes `--json` alone.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, it says `Another Sniffer is using your storage. Close it and try again.`
+With `--json`, it prints `settings`, each with its `name`, `value`, `default` and `source`.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
 
 #### Examples
 
 ```text
 sniffer settings
+sniffer settings --json
+```
+
+From a test run of `sniffer settings --json` after `sniffer set line.target 9.9.9.9`:
+
+```json
+{
+  "settings": [
+    {
+      "name": "capture.adapter",
+      "value": "automatic",
+      "default": "automatic",
+      "source": "default"
+    },
+    {
+      "name": "capture.device",
+      "value": "all",
+      "default": "all",
+      "source": "default"
+    },
+    {
+      "name": "line.target",
+      "value": "9.9.9.9",
+      "default": "1.1.1.1",
+      "source": "you"
+    },
+    {
+      "name": "lookups.enabled",
+      "value": "on",
+      "default": "on",
+      "source": "default"
+    }
+  ]
+}
 ```
 
 ### `sniffer set`
 
-Usage: `sniffer set NAME VALUE`
+Usage: `sniffer set NAME VALUE [--json]`
 
 ```text
 > sniffer set line.target 9.9.9.9
@@ -608,17 +1009,31 @@ It refuses a name it doesn't know and a value of the wrong kind, says what the s
 A change applies to the next command that starts Sniffer, and not to one that is running.
 While `lookups.enabled` is off, Sniffer sends no RDAP request and no reverse DNS query, and `sniffer details` says that lookups are off and exits with 1.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, it says `Another Sniffer is using your storage. Close it and try again.`
+With `--json`, it prints the setting's `name` and its `value` now.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
 
 #### Examples
 
 ```text
 sniffer set line.target 8.8.8.8
 sniffer set lookups.enabled off
+sniffer set lookups.enabled off --json
+```
+
+From a test run of `sniffer set line.target 1.1.1.1 --json`:
+
+```json
+{ "name": "line.target", "value": "1.1.1.1" }
 ```
 
 ### `sniffer peer`
 
-Usage: `sniffer peer --peer ADDRESS`
+Usage: `sniffer peer --peer ADDRESS [--json]`
 
 ```text
 > sniffer peer --peer 203.0.113.7
@@ -677,34 +1092,142 @@ Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-
 ```
 
 A direction with no packet says `none`, and a join saved before Sniffer kept packet sizes says `not recorded`.
+With `--json`, it prints the `address`, `label`, `note` and `lists`, the `time_zone` with its source, `sighting`, the peer's row as `watch --save FILE.json` writes it with every column under [Saving the table](#saving-the-table), and `history`.
+`history` is `null` for a peer never seen, or holds its counts, the `seen_` counts for the last 24 hours, 7, 30 and 365 days and all time, and `sessions`, one per join with the names `watch --save` uses for the same values.
 
 #### Options
 
 | Option   | Takes     | Default | Does                                    |
 | -------- | --------- | ------- | --------------------------------------- |
 | `--peer` | `ADDRESS` | none    | Names the peer, an IPv4 or IPv6 address |
+| `--json` | none      | none    | Prints one JSON object instead of text  |
 
 #### Examples
 
 ```text
 sniffer peer --peer 203.0.113.7
+sniffer peer --peer 203.0.113.7 --json
+```
+
+From a test run of `sniffer peer --peer 74.125.250.129 --json` after a capture, with `sighting` cut to eight of its columns:
+
+```json
+{
+  "address": "74.125.250.129",
+  "label": "Google",
+  "note": null,
+  "lists": [],
+  "time_zone": null,
+  "time_zone_source": null,
+  "time_zone_source_date": null,
+  "sighting": {
+    "address": "74.125.250.129",
+    "country": "US",
+    "country_source": "ip-location-db user-country",
+    "country_source_date": "2026-11-16T00:00:00Z",
+    "network_number": 15169,
+    "network_name": "Google LLC",
+    "label": "Google",
+    "owner": "unlisted"
+  },
+  "history": {
+    "first_seen": "2025-11-07T14:16:25Z",
+    "last_seen": "2025-11-07T14:16:25Z",
+    "sniffs": 1,
+    "joins": 1,
+    "rejoins": 0,
+    "seen_day": 0,
+    "seen_week": 0,
+    "seen_month": 0,
+    "seen_year": 1,
+    "seen_all_time": 1,
+    "sessions": [
+      {
+        "sniff": 1,
+        "session_first_seen": "2025-11-07T14:16:25Z",
+        "session_last_seen": "2025-11-07T14:16:25Z",
+        "sent_bytes": 48,
+        "sent_packets": 1,
+        "sent_smallest_packet": 48,
+        "sent_largest_packet": 48,
+        "sent_packets_peak": 1,
+        "sent_packets_peak_bytes": 48,
+        "sent_packets_peak_at": "2025-11-07T14:16:25Z",
+        "sent_bytes_peak_packets": 1,
+        "sent_bytes_peak": 48,
+        "sent_bytes_peak_at": "2025-11-07T14:16:25Z",
+        "received_bytes": 60,
+        "received_packets": 1,
+        "received_smallest_packet": 60,
+        "received_largest_packet": 60,
+        "received_packets_peak": 1,
+        "received_packets_peak_bytes": 60,
+        "received_packets_peak_at": "2025-11-07T14:16:25Z",
+        "received_bytes_peak_packets": 1,
+        "received_bytes_peak": 60,
+        "received_bytes_peak_at": "2025-11-07T14:16:25Z",
+        "remote_ports_first": 3074,
+        "remote_ports_last": 3074,
+        "remote_ports_between": "",
+        "remote_ports_has_more": false,
+        "remote_ports_changes": 0,
+        "local_ports_first": 3074,
+        "local_ports_last": 3074,
+        "local_ports_between": "",
+        "local_ports_has_more": false,
+        "local_ports_changes": 0,
+        "received_gap_count": null,
+        "received_gap_smallest": null,
+        "received_gap_lower_quartile": null,
+        "received_gap_median": null,
+        "received_gap_upper_quartile": null,
+        "received_gap_largest": null
+      }
+    ]
+  }
+}
 ```
 
 ### `sniffer history`
 
-Usage: `sniffer history`
+Usage: `sniffer history [--json]`
 
 `sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
+With `--json`, it prints `peers`, each with its `address`, `first_seen`, `last_seen`, and its `sniffs`, `joins` and `rejoins` counts.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
 
 #### Examples
 
 ```text
 sniffer history
+sniffer history --json
+```
+
+From a test run of `sniffer history --json`:
+
+```json
+{
+  "peers": [
+    {
+      "address": "74.125.250.129",
+      "first_seen": "2025-11-07T14:16:25Z",
+      "last_seen": "2025-11-07T14:16:25Z",
+      "sniffs": 1,
+      "joins": 1,
+      "rejoins": 0
+    }
+  ]
+}
 ```
 
 ### `sniffer export`
 
-Usage: `sniffer export FILE`
+Usage: `sniffer export FILE [--json]`
 
 ```text
 > sniffer export notebook.json
@@ -714,16 +1237,30 @@ Exported 2 labels, 1 note and 2 list entries to notebook.json.
 `sniffer export` creates `FILE` and refuses a file that already exists.
 It refuses a notebook that is larger than 67,108,864 bytes or holds a label, note or list name past its limit, since `sniffer import` would refuse that file.
 The file is JSON, with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text; hide rules and the adapter choice stay out.
+With `--json`, it prints the `file` and how many `labels`, `notes` and `list_entries` it wrote.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
 
 #### Examples
 
 ```text
 sniffer export notebook.json
+sniffer export notebook.json --json
+```
+
+From a test run of `sniffer export notebook.json --json`, with the test folder left out of the path:
+
+```json
+{ "file": "notebook.json", "labels": 1, "notes": 0, "list_entries": 1 }
 ```
 
 ### `sniffer import`
 
-Usage: `sniffer import FILE [--replace] [--check]`
+Usage: `sniffer import FILE [--replace] [--check] [--json]`
 
 ```text
 > sniffer import notebook.json
@@ -745,6 +1282,7 @@ An import file also holds at most 2,097,152 values, so the tree it parses into t
 `sniffer import FILE [--replace] --check` and `sniffer list --add LIST --from FILE --check` read the file through the same reader, print what they would add, keep and replace, and for `list` every refused line with its number, and change nothing.
 They exit with 1 when the real command would refuse the file, and with 0 when it would take it.
 Unlike `sniffer check`, which checks the PC's setup, `--check` tries one file and changes nothing.
+With `--json`, it prints `is_check`, `is_replace`, and the `added`, `kept` and `replaced` counts for `labels`, `notes` and `list_entries`.
 
 #### Options
 
@@ -752,6 +1290,7 @@ Unlike `sniffer check`, which checks the PC's setup, `--check` tries one file an
 | ----------- | ----- | ------- | ------------------------------------------------------------------------------------------------------------- |
 | `--replace` | none  | none    | Lets the file's label, note or list entry win where both hold one and they differ                             |
 | `--check`   | none  | none    | Reads the file as the real command would, prints what it would do and every refused line, and changes nothing |
+| `--json`    | none  | none    | Prints one JSON object instead of text                                                                        |
 
 #### Examples
 
@@ -759,6 +1298,19 @@ Unlike `sniffer check`, which checks the PC's setup, `--check` tries one file an
 sniffer import notebook.json
 sniffer import notebook.json --replace
 sniffer import notebook.json --check
+sniffer import notebook.json --check --json
+```
+
+From a test run of `sniffer import notebook.json --check --json`:
+
+```json
+{
+  "is_check": true,
+  "is_replace": false,
+  "labels": { "added": 0, "kept": 1, "replaced": 0 },
+  "notes": { "added": 0, "kept": 0, "replaced": 0 },
+  "list_entries": { "added": 0, "kept": 1, "replaced": 0 }
+}
 ```
 
 ## Recording
@@ -790,29 +1342,61 @@ sniffer record evening.recording --process cs2.exe
 
 ### `sniffer analyse`
 
-Usage: `sniffer analyse FILE [--save NEW]`
+Usage: `sniffer analyse FILE [--save NEW] [--json]`
 
 `sniffer analyse FILE` prints the report, and `--save NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
 Both are in [recording.md](../guides/recording.md), and the file is in [recording-format.md](recording-format.md).
+With `--json`, it prints the `recording`'s name, `observed_seconds`, the `runs` and `packets` counts, the `ending`, one of `ended`, `cut` and `unended`, the `kernel` counts of each run, the `notes`, each `at_seconds` since the first entry, `peers`, each with the names `watch --save` uses for its address, place, network, owner and traffic, and the whole `report` and `numbers` as the text prints them, since `watch --numbers` reads the numbers as text.
 
 #### Options
 
 | Option   | Takes | Default | Does                                                                  |
 | -------- | ----- | ------- | --------------------------------------------------------------------- |
 | `--save` | `NEW` | none    | Saves the session numbers alone to this new file, for watch --numbers |
+| `--json` | none  | none    | Prints one JSON object instead of text                                |
 
 #### Examples
 
 ```text
 sniffer analyse evening.recording
 sniffer analyse evening.recording --save evening-numbers
+sniffer analyse evening.recording --json
+```
+
+From a test run of `sniffer analyse test.recording --json`, with `report` and `numbers` cut to their first lines:
+
+```json
+{
+  "recording": "test.recording",
+  "observed_seconds": 2,
+  "runs": 1,
+  "packets": 2,
+  "ending": "ended",
+  "kernel": [],
+  "notes": [{ "at_seconds": 1, "text": "home" }],
+  "peers": [
+    {
+      "address": "81.2.0.1",
+      "country": "RU",
+      "network_number": 12389,
+      "network_name": "PJSC Rostelecom",
+      "owner": "unlisted",
+      "sent_packets": 1,
+      "sent_bytes": 60,
+      "received_packets": 1,
+      "received_bytes": 60
+    }
+  ],
+  "report": "# Recording test.recording\n\n## Recording\n\n- Observed for 2.000000 s, in 1 runs, 2 packets, ended\n",
+  "numbers": "## Session numbers\n\n- Recording: test.recording, 2.000000 s, 2 packets\n"
+}
 ```
 
 ## Lookups and IP types
 
 ### `sniffer details`
 
-Usage: `sniffer details ADDRESS`
+Usage: `sniffer details ADDRESS [--json]`
 
 ```text
 8.8.8.8
@@ -834,16 +1418,51 @@ Before it names a place, `details` reads the lists Sniffer cached.
 When RDAP lists no organization, the Organization line names the address block, and `--hide-organization` matches that name.
 A lookup that failed and will try again puts `, trying again` after its reason.
 When Sniffer can't use its folder for kept answers, it prints `Sniffer couldn't keep lookup answers: REASON` above the details.
+With `--json`, it prints the `address`, `registration` and `hostname_lookup`, each one of `found`, `nothing`, `pending`, `offline` and `failed` with its sentence in `registration_problem` or `hostname_problem` when it wasn't answered, the registration's `organization`, `first_address`, `last_address`, `block_name`, `country` and `abuse` contact, the `region`, `city` and `time_zone`, the `hostname` and `is_hostname_verified`, the `owner`, and `lookups_problem`, a sentence when Sniffer couldn't keep its answers.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
 
 #### Examples
 
 ```text
 sniffer details 8.8.8.8
+sniffer details 8.8.8.8 --json
+```
+
+From a test run of `sniffer details 2001:4860:4860::8888 --json`:
+
+```json
+{
+  "address": "2001:4860:4860::8888",
+  "registration": "found",
+  "registration_problem": null,
+  "organization": "Google LLC",
+  "first_address": "2001:4860::",
+  "last_address": "2001:4860:ffff:ffff:ffff:ffff:ffff:ffff",
+  "block_name": "GOOGLE",
+  "country": null,
+  "abuse": "network-abuse@google.com",
+  "region": null,
+  "city": null,
+  "time_zone": null,
+  "time_zone_source": null,
+  "time_zone_source_date": null,
+  "hostname_lookup": "found",
+  "hostname_problem": null,
+  "hostname": "dns.google",
+  "is_hostname_verified": true,
+  "owner": "unlisted",
+  "lookups_problem": null
+}
 ```
 
 ### `sniffer type`
 
-Usage: `sniffer type ADDRESS...`
+Usage: `sniffer type ADDRESS... [--json]`
 
 ```text
 155.133.248.36   Game server, Valve
@@ -856,16 +1475,47 @@ Usage: `sniffer type ADDRESS...`
 `(tunnel)` marks a 6to4 or Teredo address, and `(location unreliable)` a Mobile or Relay type, both beside the type, as [ip-types.md](../concepts/ip-types.md) says.
 `type` asks RDAP and reverse DNS about each public address and waits for both lookups to finish before it decides a type, so `(provisional)` stays only while a lookup still waits or will retry, such as offline.
 `types` decides a type from the lists and from the RDAP and reverse DNS answers that have arrived during its capture.
+With `--json`, it prints `peers`, each address's row as `watch --save FILE.json` writes it, with every column under [Saving the table](#saving-the-table), where `type`, `matched_kind`, `matched_name` and `is_provisional` hold its IP type.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
 
 #### Examples
 
 ```text
 sniffer type 155.133.248.36 89.35.28.131
+sniffer type 155.133.248.36 --json
+```
+
+From a test run of `sniffer type 173.245.48.1 --json`, with the row cut to its network and type columns:
+
+```json
+{
+  "peers": [
+    {
+      "address": "173.245.48.1",
+      "network_number": 13335,
+      "network_name": "Cloudflare, Inc.",
+      "network_source": "ip-location-db origin-asn",
+      "network_source_date": "2026-11-16T00:00:00Z",
+      "type": "hosting",
+      "matched_kind": "list",
+      "matched_name": "Cloudflare",
+      "is_provisional": false,
+      "classification_source": "Cloudflare cloudflare",
+      "classification_source_date": "2026-11-07T12:00:00Z",
+      "owner": "unlisted"
+    }
+  ]
+}
 ```
 
 ### `sniffer types`
 
-Usage: `sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]`
+Usage: `sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...] [--json]`
 
 Captures like `watch` for N seconds, prints its last frame, then one type line per peer it shows.
 
@@ -879,6 +1529,7 @@ Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite` with the
 ```
 
 A rule that would hide a Game server network, or the Game server type, stops the command with 2 before it captures, and runs only with `--confirm`, such as `--confirm network:AS46555`, with several rules separated by commas.
+With `--json`, it prints `capture`, the object `sniffer status --json` prints, and `peers`, the rows `watch --save FILE.json` writes, without the hidden ones.
 
 #### Options
 
@@ -894,6 +1545,7 @@ A rule that would hide a Game server network, or the Game server type, stops the
 | `--hide-type`         | `TYPE`          | none      | Hides every peer of that type, such as hosting                                               |
 | `--hide-country`      | `COUNTRY`       | none      | Hides every peer in that country, by its two-letter code                                     |
 | `--hide-port`         | `PORT`          | none      | Hides every peer that used that port, with /udp or /tcp to name the protocol                 |
+| `--json`              | none            | none      | Prints one JSON object instead of text                                                       |
 
 #### Examples
 
@@ -901,11 +1553,65 @@ A rule that would hide a Game server network, or the Game server type, stops the
 sniffer types --for 60
 sniffer types --for 60 --hide-country FI --hide-port 3074/udp
 sniffer types --for 60 --hide-network AS46555 --confirm network:AS46555
+sniffer types --for 60 --json
+```
+
+From a test run of `sniffer types --for 1 --json`, with the row cut to its network and type columns:
+
+```json
+{
+  "capture": {
+    "npcap": "ready",
+    "npcap_version": "1.86",
+    "npcap_access": "standard_user",
+    "adapter": {
+      "id": "{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}",
+      "name": "Intel(R) Wi-Fi 6 AX201 160MHz",
+      "network": "192.168.1.0/24",
+      "origin": "this-pc"
+    },
+    "mirroring": "off",
+    "device": "all",
+    "process": null,
+    "state": "capturing",
+    "peers": 1,
+    "other_devices": 0,
+    "other_processes": 0,
+    "packets_before_console_sent": 0,
+    "addresses_before_console_sent": 0,
+    "left_out": 0,
+    "unread_ipv6": 0,
+    "unread_teredo": 0,
+    "lines": [
+      "Npcap 1.86, captures as a standard user",
+      "Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24",
+      "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.",
+      "Capturing, run 1",
+      "1 peer"
+    ]
+  },
+  "peers": [
+    {
+      "address": "173.245.48.1",
+      "network_number": 13335,
+      "network_name": "Cloudflare, Inc.",
+      "network_source": "ip-location-db origin-asn",
+      "network_source_date": "2026-11-16T00:00:00Z",
+      "type": "hosting",
+      "matched_kind": "list",
+      "matched_name": "Cloudflare",
+      "is_provisional": false,
+      "classification_source": "Cloudflare cloudflare",
+      "classification_source_date": "2026-11-07T12:00:00Z",
+      "owner": "unlisted"
+    }
+  ]
+}
 ```
 
 ### `sniffer rules`
 
-Usage: `sniffer rules`
+Usage: `sniffer rules [--json]`
 
 Prints each kept hide rule on its own line with its number, and `(off)` after a rule that is off, or `No hide rules are kept.` when there are none.
 
@@ -914,15 +1620,35 @@ rule 1: country FI
 rule 2: port 3074/udp (off)
 ```
 
+With `--json`, it prints `rules`, each with its `rule` number, its `kind`, its `pattern`, which `sniffer unhide KIND RULE` takes back, and `is_on`.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
+
 #### Examples
 
 ```text
 sniffer rules
+sniffer rules --json
+```
+
+From a test run of `sniffer rules --json`:
+
+```json
+{
+  "rules": [
+    { "rule": 1, "kind": "country", "pattern": "FI", "is_on": true },
+    { "rule": 2, "kind": "port", "pattern": "3074/udp", "is_on": true }
+  ]
+}
 ```
 
 ### `sniffer unhide`
 
-Usage: `sniffer unhide KIND RULE`
+Usage: `sniffer unhide KIND RULE [--json]`
 
 Removes the kept rule a hidden peer's line names, by its kind and rule, such as `sniffer unhide organization "Google LLC"`, `sniffer unhide country fi` or `sniffer unhide port 3074/udp`.
 
@@ -932,17 +1658,31 @@ The rule for organization Google LLC hides no peer from now on.
 
 With no such rule, it says `No kept hide rule hides organization Google LLC.`, and exits with 1.
 How hiding works is in [hiding-peers.md](../guides/hiding-peers.md).
+With `--json`, it prints the removed rule's `kind` and `pattern`.
+
+#### Options
+
+| Option   | Takes | Default | Does                                   |
+| -------- | ----- | ------- | -------------------------------------- |
+| `--json` | none  | none    | Prints one JSON object instead of text |
 
 #### Examples
 
 ```text
 sniffer unhide organization "Google LLC"
 sniffer unhide port 3074/udp
+sniffer unhide port 3074/udp --json
+```
+
+From a test run of `sniffer unhide port 3074/udp --json`:
+
+```json
+{ "kind": "port", "pattern": "3074/udp" }
 ```
 
 ### `sniffer lists`
 
-Usage: `sniffer lists [--for N] [--try LIST --from ADDRESS]`
+Usage: `sniffer lists [--for N] [--try LIST --from ADDRESS] [--json]`
 
 Refreshes the lists that are due, waits for Windows to report the network, then until none is downloading or `--for` ends, and prints one row per list, `List`, `Owner`, `Age`, `Records` and `Last error`, then the credits.
 The `Records` column counts the rows a list holds after duplicate keys and overlapping ranges collapse.
@@ -953,6 +1693,8 @@ Beside a running `sniffer watch` or `sniffer record`, it downloads nothing and s
 A trial that can't start, or whose thread stops before it answers, says why instead of waiting.
 A trial that is refused, or that hadn't finished when Sniffer stopped waiting, exits with 1.
 A trial that read its records exits with 0.
+With `--json`, it prints `lists`, each with its `key`, `owner`, `age`, one of `not_downloaded`, `built_in`, `updated` and `unknown`, the time it was `updated`, `is_stale`, `is_fetching`, its `records` and its last `error`, then the lists' `problem` and the `trial`, with its `key`, `from`, `records` and `error`, each `null` when there is none.
+The credits stay out, since `sniffer about --json` prints them.
 
 #### Options
 
@@ -961,6 +1703,7 @@ A trial that read its records exits with 0.
 | `--for`  | `N`       | none    | Stops waiting for downloads after this many whole seconds         |
 | `--try`  | `LIST`    | none    | Fetches this list once from the --from address, and keeps nothing |
 | `--from` | `ADDRESS` | none    | Names the HTTPS address to fetch the --try list from              |
+| `--json` | none      | none    | Prints one JSON object instead of text                            |
 
 #### Examples
 
@@ -968,13 +1711,50 @@ A trial that read its records exits with 0.
 sniffer lists
 sniffer lists --for 120
 sniffer lists --try ieee-oui --from https://example.org/oui.csv
+sniffer lists --json
+```
+
+From a test run of `sniffer lists --try cloudflare --from https://example.com/page --json`, cut to two lists:
+
+```json
+{
+  "lists": [
+    {
+      "key": "cloudflare",
+      "owner": "Cloudflare",
+      "age": "updated",
+      "updated": "2026-11-07T12:00:00Z",
+      "is_stale": false,
+      "is_fetching": false,
+      "records": 4,
+      "error": null
+    },
+    {
+      "key": "nordvpn",
+      "owner": "NordVPN",
+      "age": "not_downloaded",
+      "updated": null,
+      "is_stale": false,
+      "is_fetching": false,
+      "records": null,
+      "error": "the server answered 404"
+    }
+  ],
+  "problem": null,
+  "trial": {
+    "key": "cloudflare",
+    "from": "https://example.com/page",
+    "records": null,
+    "error": "the download isn't the list: not JSON at byte 0"
+  }
+}
 ```
 
 ## Pinging
 
 ### `sniffer ping`
 
-Usage: `sniffer ping (ADDRESS | --peer ADDRESS) [--count N] [--timeout MILLISECONDS]`
+Usage: `sniffer ping (ADDRESS | --peer ADDRESS) [--count N] [--timeout MILLISECONDS] [--json]`
 
 Sends ICMP echo requests to one IPv4 or IPv6 address, one a second, and prints each answer as it arrives, then how many were answered and the times.
 It starts no capture and needs neither Npcap nor administrator rights, and it sends only the echoes you ask for: 4 by default or `--count N`, each waiting up to 4000 milliseconds for its answer or `--timeout MILLISECONDS`, as Microsoft's `ping` does.
@@ -1019,6 +1799,9 @@ Time: smallest 7 ms, average 10 ms, largest 15 ms.
 It names the peer first with its label, if you gave it one, and the history line `sniffer peer` prints, and an address that isn't in your history is refused, so `--peer` never pings a stranger by mistake.
 After the times it says `ADDRESS answered, so it is still there.`, and when nothing answered it says that doesn't mean the peer left, since a peer's router or console often ignores echoes and only an answer proves it is up.
 Sniffer sends a peer's own address nothing but these echoes, and only when you run this command, as [privacy.md](../concepts/privacy.md) says.
+With `--json`, it prints one JSON object per line as it goes, each with its `kind`: `start`, with the `target`, `count`, `timeout_seconds`, `is_peer` and the peer's `label`, then a `reply` for each echo, then the `tally`.
+A `reply` is one of `answered`, `hop_limit_exceeded`, `unreachable`, `timed_out` and `failed`, with the address it came `from`, its `delay_seconds`, what was `unreachable`, one of `network`, `host`, `protocol` and `port`, and Windows' `code` for a failure.
+The `tally` holds the `sent`, `answered` and `lost` counts, the `smallest_seconds`, `average_seconds` and `largest_seconds`, and `is_interrupted`.
 
 #### Options
 
@@ -1027,6 +1810,7 @@ Sniffer sends a peer's own address nothing but these echoes, and only when you r
 | `--peer`    | `ADDRESS`      | none    | Pings a peer in your history by its address, and refuses an address that is not in it |
 | `--count`   | `N`            | 4       | Sends this many echoes, a whole number of 1 or more                                   |
 | `--timeout` | `MILLISECONDS` | 4000    | Waits up to this many milliseconds for each answer, a whole number of 1 or more       |
+| `--json`    | none           | none    | Prints one JSON object per line instead of text                                       |
 
 #### Examples
 
@@ -1034,11 +1818,23 @@ Sniffer sends a peer's own address nothing but these echoes, and only when you r
 sniffer ping 1.1.1.1
 sniffer ping 1.1.1.1 --count 10 --timeout 1000
 sniffer ping --peer 162.159.207.0
+sniffer ping 1.1.1.1 --json
+```
+
+From a test run of `sniffer ping 203.0.113.7 --json`:
+
+```jsonl
+{"kind":"start","target":"203.0.113.7","count":4,"timeout_seconds":4,"is_peer":false,"label":null}
+{"kind":"reply","reply":"answered","from":"203.0.113.7","delay_seconds":0.011,"unreachable":null,"code":null}
+{"kind":"reply","reply":"timed_out","from":null,"delay_seconds":null,"unreachable":null,"code":null}
+{"kind":"reply","reply":"answered","from":"203.0.113.7","delay_seconds":0.013,"unreachable":null,"code":null}
+{"kind":"reply","reply":"answered","from":"203.0.113.7","delay_seconds":0,"unreachable":null,"code":null}
+{"kind":"tally","sent":4,"answered":3,"lost":1,"smallest_seconds":0,"average_seconds":0.008,"largest_seconds":0.013,"is_interrupted":false}
 ```
 
 ### `sniffer traceroute`
 
-Usage: `sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS]`
+Usage: `sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS] [--json]`
 
 Sends ICMP echoes to one IPv4 or IPv6 address with a hop limit that starts at 1 and rises by one for each hop, and prints one line for each hop: its number, the three times of its three probes, and the address of the router that answered.
 A router that has used up an echo's hop limit answers with its own address, so each hop's line names the next router on the way, and the trace ends when the target itself answers.
@@ -1064,6 +1860,7 @@ An asterisk is a probe nobody answered, and `No answer.` a hop where none was, s
 A router that says the destination is unreachable ends the trace there, and so does a hop where Windows can send nothing, such as an IPv6 address the PC has no route to.
 It exits with 0 once the target answered, and with 1 when it ended any other way: out of hops, stopped by a router, or by Ctrl+C.
 It refuses the addresses `ping` refuses, and takes an address, not a name.
+With `--json`, it prints one JSON object per line as it goes, each with its `kind`: `start`, with the `target`, `hops` and `timeout_seconds`, then a `hop` for each hop, with its number and its `replies`, each as `sniffer ping --json` writes a reply, then `end`, with the `ending`, one of `reached`, `unreachable`, `failed`, `out_of_hops` and `interrupted`, the `last_hop`, and the `from`, `unreachable` and `code` of an ending that has them.
 
 #### Options
 
@@ -1071,19 +1868,30 @@ It refuses the addresses `ping` refuses, and takes an address, not a name.
 | ----------- | -------------- | ------- | ------------------------------------------------------------------------------ |
 | `--hops`    | `N`            | 30      | Tries at most this many hops, a whole number from 1 to 255                     |
 | `--timeout` | `MILLISECONDS` | 4000    | Waits up to this many milliseconds for each probe, a whole number of 1 or more |
+| `--json`    | none           | none    | Prints one JSON object per line instead of text                                |
 
 #### Examples
 
 ```text
 sniffer traceroute 1.1.1.1
 sniffer traceroute 1.1.1.1 --hops 15 --timeout 1000
+sniffer traceroute 1.1.1.1 --json
+```
+
+From a test run of `sniffer traceroute 203.0.113.7 --json` that a router stopped at hop 2:
+
+```jsonl
+{"kind":"start","target":"203.0.113.7","hops":30,"timeout_seconds":4}
+{"kind":"hop","hop":1,"replies":[{"reply":"hop_limit_exceeded","from":"192.0.2.1","delay_seconds":0.001,"unreachable":null,"code":null},{"reply":"hop_limit_exceeded","from":"192.0.2.1","delay_seconds":0.001,"unreachable":null,"code":null},{"reply":"hop_limit_exceeded","from":"192.0.2.1","delay_seconds":0.001,"unreachable":null,"code":null}]}
+{"kind":"hop","hop":2,"replies":[{"reply":"unreachable","from":"198.51.100.9","delay_seconds":0.006,"unreachable":"network","code":null},{"reply":"unreachable","from":"198.51.100.9","delay_seconds":0.006,"unreachable":"network","code":null},{"reply":"timed_out","from":null,"delay_seconds":null,"unreachable":null,"code":null}]}
+{"kind":"end","ending":"unreachable","last_hop":2,"from":"198.51.100.9","unreachable":"network","code":null}
 ```
 
 ## The log
 
 ### `sniffer logs`
 
-Usage: `sniffer logs [--follow]`
+Usage: `sniffer logs [--follow] [--json]`
 
 ```text
 > sniffer logs
@@ -1096,16 +1904,59 @@ Usage: `sniffer logs [--follow]`
 `sniffer logs` prints every whole line of `Sniffer.log`, which [storage.md](storage.md#log) describes, and prints nothing when there is no log yet.
 It starts no service, so it runs while `watch` or `record` holds the storage.
 `--follow` prints the log, then reads it again each second and prints each new line until you press Ctrl+C, and a line it printed before the oldest half went is not printed again.
+With `--json`, it prints one JSON object per log line, with the line's `time` and its `event`, and with `--follow` it keeps printing one per new line.
 
 #### Options
 
-| Option     | Takes | Default | Does                                                         |
-| ---------- | ----- | ------- | ------------------------------------------------------------ |
+| Option     | Takes | Default | Does                                                                    |
+| ---------- | ----- | ------- | ----------------------------------------------------------------------- |
 | `--follow` | none  | none    | Keeps reading the log each second and prints each new line until Ctrl+C |
+| `--json`   | none  | none    | Prints one JSON object per line instead of text                         |
 
 #### Examples
 
 ```text
 sniffer logs
 sniffer logs --follow
+sniffer logs --follow --json
+```
+
+From a test run of `sniffer logs --json`:
+
+```jsonl
+{"time":"2026-11-16T10:00:00Z","event":"capture 1 started"}
+{"time":"2026-11-16T10:00:01Z","event":"capture 1 closed"}
+```
+
+## Shell completion
+
+### `sniffer completion`
+
+Usage: `sniffer completion powershell`
+
+Prints a PowerShell script that registers a native argument completer for `sniffer` and `sniffer.exe` with [`Register-ArgumentCompleter -Native`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/register-argumentcompleter).
+The script is built from the same command table as `sniffer help`, so it holds every command, each command's options, and the values Sniffer knows without asking anything, such as `automatic` for `--adapter`, `all` for `--device` and `on` or `off` for `--mirror` and each alert.
+An option that takes a value Sniffer can't list offline, such as `--for N` or `--save FILE`, offers nothing after it, and PowerShell completes file names instead.
+Each completion is a [`CompletionResult`](https://learn.microsoft.com/en-us/dotnet/api/system.management.automation.completionresult.-ctor) of type `Command`, `ParameterName` or `ParameterValue`.
+Any other shell name, or none, is refused with exit code 2.
+
+#### Adding it to your profile
+
+[`$PROFILE`](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_profiles) is the path of the profile PowerShell runs when it starts, and it doesn't exist until you create it.
+Create it if it is missing, then add the script's line to it:
+
+```powershell
+if (!(Test-Path -Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content -Path $PROFILE -Value 'sniffer completion powershell | Out-String | Invoke-Expression'
+```
+
+Open a new PowerShell window, and `sniffer wa` followed by Tab completes to `sniffer watch`.
+Windows PowerShell and PowerShell 7 each have their own profile, so run both lines in each one you use.
+`sniffer.exe` must be on your `PATH` for the profile line to find it.
+
+#### Examples
+
+```text
+sniffer completion powershell
+sniffer completion powershell | Out-String | Invoke-Expression
 ```

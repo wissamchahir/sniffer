@@ -4,7 +4,7 @@ use std::time::Duration;
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::sniffer::Sniffer;
 
-use crate::capture::follow::{Recorded, follow};
+use crate::capture::follow::{Frames, Recorded, follow};
 use crate::command::{
     CommandFailure, Host, adapter_choice, flags, options, process_choice, seconds, unwritable,
     with_engine,
@@ -46,7 +46,7 @@ fn record_to(
         duration,
         output,
         host,
-        None,
+        Frames::default(),
         Some(&Recorded {
             path,
             recording: &recording,

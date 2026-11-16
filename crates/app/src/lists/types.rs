@@ -10,18 +10,21 @@ use sniffer_engine::sniffer::{Need, Readiness, Sniffer};
 use super::hiding::{approvals, confirmations, hide};
 use crate::capture::stopped;
 use crate::command::{
-    CommandFailure, Host, adapter_choice, deadline_at, flags, options, seconds, unwritable,
-    with_engine,
+    CommandFailure, Format, Host, adapter_choice, chosen_format, deadline_at, flags, options,
+    print, seconds, unwritable, with_engine,
 };
+use crate::json::Json;
 use crate::sightings::{self, SightingsLayout};
 use crate::waiting;
 use crate::wording;
+use sniffer_engine::export::{json, json_row};
 
 pub(super) fn classify(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
+    let (format, arguments) = chosen_format(arguments)?;
     let addresses = arguments
         .iter()
         .map(|argument| {
@@ -40,7 +43,17 @@ pub(super) fn classify(
             &[Need::Lists, Need::Addresses(addresses.clone())],
         )?;
         let sightings = sniffer.sightings_of(&addresses);
-        Ok(sightings::classification_rows(&sightings))
+        let now = sniffer.now().wall;
+        Ok(match format {
+            Format::Text => sightings::classification_rows(&sightings),
+            Format::Json => format!(
+                "{}\n",
+                Json::Object(vec![(
+                    "peers",
+                    Json::list(&sightings.rows, |row| Json::Written(json_row(row, now))),
+                )])
+            ),
+        })
     })?;
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
@@ -68,18 +81,34 @@ fn report(
     capture: &Snapshot,
     locations: &Locations,
     output: &mut dyn Write,
+    format: Format,
 ) -> Result<(), CommandFailure> {
     let sightings = sniffer.sightings();
-    let text = sightings::render(
-        capture,
-        &sightings,
-        sniffer.now().wall,
-        locations,
-        SightingsLayout::Types,
-        None,
-        None,
-    );
-    write!(output, "{text}").map_err(|error| unwritable(&error))
+    let now = sniffer.now().wall;
+    print(
+        output,
+        format,
+        || {
+            sightings::render(
+                capture,
+                &sightings,
+                now,
+                locations,
+                SightingsLayout::Types,
+                None,
+                None,
+            )
+        },
+        || {
+            Json::Object(vec![
+                (
+                    "capture",
+                    crate::display::capture_json(capture, sightings.rows.len()),
+                ),
+                ("peers", Json::Written(json(&sightings, now))),
+            ])
+        },
+    )
 }
 
 pub(super) fn capture_types(
@@ -87,7 +116,8 @@ pub(super) fn capture_types(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &flags(wording::TYPES_OPTIONS))?;
+    let (format, arguments) = chosen_format(arguments)?;
+    let options = options(&arguments, &flags(wording::TYPES_OPTIONS))?;
     let longest =
         seconds(&options)?.ok_or_else(|| CommandFailure::Usage(wording::no_duration()))?;
     let approvals = approvals(&options)?;
@@ -98,7 +128,7 @@ pub(super) fn capture_types(
         let locations = sniffer.locations();
         hide(sniffer, &approvals, &confirmations)?;
         let capture = collect(sniffer, &choice, longest, host)?;
-        report(sniffer, &capture, &locations, output)?;
+        report(sniffer, &capture, &locations, output, format)?;
         if capture.state.is_over() {
             Err(CommandFailure::Reported)
         } else {

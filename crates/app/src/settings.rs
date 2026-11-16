@@ -3,7 +3,10 @@ use std::io::Write;
 use sniffer_engine::VariantArray;
 use sniffer_engine::setting::Setting;
 
-use crate::command::{CommandFailure, Host, Subcommand, options, unwritable, with_storage};
+use crate::command::{
+    CommandFailure, Host, Subcommand, chosen_format, flags, options, print, with_storage,
+};
+use crate::json::Json;
 use crate::table;
 use crate::wording;
 
@@ -12,7 +15,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "settings",
         usage: wording::SETTINGS_USAGE,
         summary: wording::SETTINGS_SUMMARY,
-        options: wording::NO_OPTIONS,
+        options: wording::JSON_ONLY,
         examples: wording::SETTINGS_EXAMPLES,
         run: settings,
     },
@@ -20,7 +23,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "set",
         usage: wording::SET_USAGE,
         summary: wording::SET_SUMMARY,
-        options: wording::NO_OPTIONS,
+        options: wording::JSON_ONLY,
         examples: wording::SET_EXAMPLES,
         run: set,
     },
@@ -31,26 +34,50 @@ fn settings(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    options(arguments, &[])?;
+    let (format, arguments) = chosen_format(arguments)?;
+    options(&arguments, &flags(wording::JSON_ONLY))?;
     with_storage(host, |storage| {
-        let headings = wording::SETTING_HEADINGS
+        let values: Vec<(Setting, String, String)> = Setting::VARIANTS
             .iter()
-            .map(|heading| (*heading).to_owned())
+            .map(|&setting| (setting, storage.setting(setting), setting.default_text()))
             .collect();
-        let rows = Setting::VARIANTS.iter().map(|&setting| {
-            let value = storage.setting(setting);
-            let default = setting.default_text();
-            let source = wording::setting_source(value == default);
-            vec![
-                setting.name().to_owned(),
-                value,
-                default,
-                source.to_owned(),
-                wording::setting_does(setting).to_owned(),
-            ]
-        });
-        let lines = table::lines(std::iter::once(headings).chain(rows));
-        writeln!(output, "{}", lines.join("\n")).map_err(|error| unwritable(&error))
+        print(
+            output,
+            format,
+            || {
+                let headings = wording::SETTING_HEADINGS
+                    .iter()
+                    .map(|heading| (*heading).to_owned())
+                    .collect();
+                let rows = values.iter().map(|(setting, value, default)| {
+                    vec![
+                        setting.name().to_owned(),
+                        value.clone(),
+                        default.clone(),
+                        wording::setting_source(value == default).to_owned(),
+                        wording::setting_does(*setting).to_owned(),
+                    ]
+                });
+                let lines = table::lines(std::iter::once(headings).chain(rows));
+                format!("{}\n", lines.join("\n"))
+            },
+            || {
+                Json::Object(vec![(
+                    "settings",
+                    Json::list(&values, |(setting, value, default)| {
+                        Json::Object(vec![
+                            ("name", Json::text(setting.name())),
+                            ("value", Json::text(value)),
+                            ("default", Json::text(default)),
+                            (
+                                "source",
+                                Json::text(wording::setting_source(value == default)),
+                            ),
+                        ])
+                    }),
+                )])
+            },
+        )
     })
 }
 
@@ -59,7 +86,8 @@ fn set(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let [name, given] = arguments else {
+    let (format, arguments) = chosen_format(arguments)?;
+    let [name, given] = arguments.as_slice() else {
         return Err(CommandFailure::Usage(wording::SET_ARGUMENTS.to_owned()));
     };
     let setting =
@@ -71,8 +99,18 @@ fn set(
         storage
             .edit(edit)
             .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        let done = wording::setting_set(setting, &storage.setting(setting));
-        writeln!(output, "{done}").map_err(|error| unwritable(&error))
+        let value = storage.setting(setting);
+        print(
+            output,
+            format,
+            || format!("{}\n", wording::setting_set(setting, &value)),
+            || {
+                Json::Object(vec![
+                    ("name", Json::text(setting.name())),
+                    ("value", Json::text(&value)),
+                ])
+            },
+        )
     })
 }
 

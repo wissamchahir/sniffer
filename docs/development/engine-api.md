@@ -338,6 +338,7 @@ Gaps are between packets received from the peer, by each packet's own time, and 
 `export::csv(&sightings, now)` and `export::json(&sightings, now)` write the rows `sniffer watch` shows, in its order, with hidden peers left out.
 `now` is the read time a rate and a peak are counted against, so a rate is the last whole second that ended before it, and a peak is a whole second that ended before it.
 Both writers use one column list, so a new column is one line in the engine and appears in both files.
+`export::json_row(&sighting, now)` writes one row, which `sniffer peer --json` and `sniffer type --json` print, and `export::json_text`, `export::seconds_text` and `export::owner_key` write a text, a duration and an owner as the file does, so the app's `--json` output writes every value as `watch --save FILE.json` does.
 
 ```text
 address, country, country_source, country_source_date, sent_bytes, sent_packets,
@@ -941,7 +942,7 @@ Rules are kept in `Sniffer.sqlite` through `Sniffer::rules()`, saved the moment 
 `Sniffer::rules()` refuses with the notebook's `Problem` when the notebook didn't open, so a window can't read an empty rule list as no rules.
 A saved rule Sniffer can't read is skipped and counted with the notebook's other bad rows.
 Each rule keeps its number for life, a number is never reused, and a rule keeps whether it is on.
-`hiding::Target` parses a rule's kind and pattern, through `Target::parse(kind, text)`, `Target::from_entry` and `entry` for `kind:pattern`, so the command line and the saved row share one grammar, and the app words a rule in `wording::rule_target`.
+`hiding::Target` parses a rule's kind and pattern, through `Target::parse(kind, text)`, `Target::from_entry` and `entry` for `kind:pattern`, and `pattern` gives the pattern alone, so the command line, the saved row and `sniffer rules --json` share one grammar, and the app words a rule in `wording::rule_target`.
 A rule is one of `Target::Address`, `Block`, `Network`, `Organization`, `Type`, `Country(Country)` or `Port { port, protocol }`, and `RuleBook::sort` matches the last two against `Observed::country`, the code of the country the sighting shows, and `Observed::ports`, the ports kept for the peer.
 
 `Sniffer::hide(targets, confirmations)` is the one way to hide, and `crates/engine/src/hiding.rs` owns all of it.

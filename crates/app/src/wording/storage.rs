@@ -17,35 +17,43 @@ use crate::command::{
     MIRROR_FLAG, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, TEXT_FLAG,
 };
 
-use super::general::{counted, given_twice, shown};
+use super::general::{
+    ALL_DEVICES, AUTOMATIC, JSON_LINES_OPTION, JSON_OPTION, ON_OR_OFF, counted, given_twice, shown,
+};
 
-pub(crate) const LABEL_USAGE: &str = "sniffer label --peer ADDRESS [--text TEXT]";
+pub(crate) const LABEL_USAGE: &str = "sniffer label --peer ADDRESS [--text TEXT] [--json]";
 pub(crate) const LABEL_SUMMARY: &str = "Saves a peer's label, or clears it without --text";
-pub(crate) const NOTE_USAGE: &str = "sniffer note --peer ADDRESS [--text TEXT]";
+pub(crate) const NOTE_USAGE: &str = "sniffer note --peer ADDRESS [--text TEXT] [--json]";
 pub(crate) const NOTE_SUMMARY: &str = "Saves a peer's note, or clears it without --text";
-pub(crate) const LIST_USAGE: &str = "sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check])";
+pub(crate) const LIST_USAGE: &str = "sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check]) [--json]";
 pub(crate) const LIST_SUMMARY: &str =
     "Adds a peer to one of your lists, takes it off, or adds every address in a file";
-pub(crate) const CHOOSE_USAGE: &str =
-    "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))";
+pub(crate) const CHOOSE_USAGE: &str = "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]";
 pub(crate) const CHOOSE_SUMMARY: &str = "Remembers the adapter, the device and switch mirroring that watch and status use without flags";
-pub(crate) const PEER_USAGE: &str = "sniffer peer --peer ADDRESS";
+pub(crate) const PEER_USAGE: &str = "sniffer peer --peer ADDRESS [--json]";
 pub(crate) const PEER_SUMMARY: &str = "Prints a peer's label, note, lists, source-dated details, history, packet sizes and time between packets";
-pub(crate) const HISTORY_USAGE: &str = "sniffer history";
+pub(crate) const HISTORY_USAGE: &str = "sniffer history [--json]";
 pub(crate) const HISTORY_SUMMARY: &str =
     "Lists every peer in your history, with its sniffs and joins";
-pub(crate) const EXPORT_USAGE: &str = "sniffer export FILE";
+pub(crate) const EXPORT_USAGE: &str = "sniffer export FILE [--json]";
 pub(crate) const EXPORT_SUMMARY: &str = "Writes your labels, notes and lists to one new file";
-pub(crate) const LOGS_USAGE: &str = "sniffer logs [--follow]";
+pub(crate) const LOGS_USAGE: &str = "sniffer logs [--follow] [--json]";
 pub(crate) const LOGS_SUMMARY: &str = "Prints Sniffer's log of when its parts started, stopped or failed, and keeps printing new lines with --follow until Ctrl+C";
 
-pub(crate) const LOGS_OPTIONS: &[CommandOption] = &[CommandOption::new(
-    FOLLOW_FLAG,
-    None,
-    None,
-    "Keeps reading the log each second and prints each new line until Ctrl+C",
-)];
-pub(crate) const LOGS_EXAMPLES: &[&str] = &["sniffer logs", "sniffer logs --follow"];
+pub(crate) const LOGS_OPTIONS: &[CommandOption] = &[
+    CommandOption::new(
+        FOLLOW_FLAG,
+        None,
+        None,
+        "Keeps reading the log each second and prints each new line until Ctrl+C",
+    ),
+    JSON_LINES_OPTION,
+];
+pub(crate) const LOGS_EXAMPLES: &[&str] = &[
+    "sniffer logs",
+    "sniffer logs --follow",
+    "sniffer logs --follow --json",
+];
 
 pub(crate) fn log_problem(problem: &LogProblem) -> String {
     match problem {
@@ -58,7 +66,7 @@ pub(crate) fn log_problem(problem: &LogProblem) -> String {
     }
 }
 
-pub(crate) const IMPORT_USAGE: &str = "sniffer import FILE [--replace] [--check]";
+pub(crate) const IMPORT_USAGE: &str = "sniffer import FILE [--replace] [--check] [--json]";
 pub(crate) const IMPORT_SUMMARY: &str =
     "Merges a notebook file into yours, or lets the file win with --replace";
 
@@ -83,10 +91,12 @@ pub(crate) const LABEL_OPTIONS: &[CommandOption] = &[
         None,
         "Saves this text as the label, and clears the label without it",
     ),
+    JSON_OPTION,
 ];
 pub(crate) const LABEL_EXAMPLES: &[&str] = &[
     "sniffer label --peer 203.0.113.7 --text \"Friend from GTA\"",
     "sniffer label --peer 203.0.113.7",
+    "sniffer label --peer 203.0.113.7 --text Friend --json",
 ];
 pub(crate) const NOTE_OPTIONS: &[CommandOption] = &[
     PEER_OPTION,
@@ -96,10 +106,12 @@ pub(crate) const NOTE_OPTIONS: &[CommandOption] = &[
         None,
         "Saves this text as the note, and clears the note without it",
     ),
+    JSON_OPTION,
 ];
 pub(crate) const NOTE_EXAMPLES: &[&str] = &[
     "sniffer note --peer 203.0.113.7 --text \"Met in a heist\"",
     "sniffer note --peer 203.0.113.7",
+    "sniffer note --peer 203.0.113.7 --json",
 ];
 pub(crate) const LIST_OPTIONS: &[CommandOption] = &[
     PEER_OPTION,
@@ -122,12 +134,14 @@ pub(crate) const LIST_OPTIONS: &[CommandOption] = &[
         "Reads one IPv4 or IPv6 address per line from this text file, to add to the --add list",
     ),
     CHECK_OPTION,
+    JSON_OPTION,
 ];
 pub(crate) const LIST_EXAMPLES: &[&str] = &[
     "sniffer list --peer 203.0.113.7 --add Friends",
     "sniffer list --peer 203.0.113.7 --remove Friends",
     "sniffer list --add Friends --from addresses.txt",
     "sniffer list --add Friends --from addresses.txt --check",
+    "sniffer list --peer 203.0.113.7 --add Friends --json",
 ];
 pub(crate) const CHOOSE_OPTIONS: &[CommandOption] = &[
     CommandOption::new(
@@ -135,29 +149,40 @@ pub(crate) const CHOOSE_OPTIONS: &[CommandOption] = &[
         Some("ID"),
         Some("Automatic"),
         "Remembers this adapter, an ID from sniffer adapters in any case, or automatic",
-    ),
+    )
+    .with_values(AUTOMATIC),
     CommandOption::new(
         DEVICE_FLAG,
         Some("HARDWARE"),
         Some("all"),
         "Counts only this device's packets, a hardware address in any common form, or all for every device",
-    ),
+    )
+    .with_values(ALL_DEVICES),
     CommandOption::new(
         MIRROR_FLAG,
         Some("on or off"),
         Some("off"),
         "Opens the adapter in promiscuous mode, to hear what a switch mirrors to it",
-    ),
+    )
+    .with_values(ON_OR_OFF),
+    JSON_OPTION,
 ];
 pub(crate) const CHOOSE_EXAMPLES: &[&str] = &[
     "sniffer choose --adapter automatic",
     "sniffer choose --device A4:FC:77:01:02:03",
     "sniffer choose --mirror on",
+    "sniffer choose --adapter automatic --json",
 ];
-pub(crate) const PEER_OPTIONS: &[CommandOption] = &[PEER_OPTION];
-pub(crate) const PEER_EXAMPLES: &[&str] = &["sniffer peer --peer 203.0.113.7"];
-pub(crate) const HISTORY_EXAMPLES: &[&str] = &["sniffer history"];
-pub(crate) const EXPORT_EXAMPLES: &[&str] = &["sniffer export notebook.json"];
+pub(crate) const PEER_OPTIONS: &[CommandOption] = &[PEER_OPTION, JSON_OPTION];
+pub(crate) const PEER_EXAMPLES: &[&str] = &[
+    "sniffer peer --peer 203.0.113.7",
+    "sniffer peer --peer 203.0.113.7 --json",
+];
+pub(crate) const HISTORY_EXAMPLES: &[&str] = &["sniffer history", "sniffer history --json"];
+pub(crate) const EXPORT_EXAMPLES: &[&str] = &[
+    "sniffer export notebook.json",
+    "sniffer export notebook.json --json",
+];
 pub(crate) const IMPORT_OPTIONS: &[CommandOption] = &[
     CommandOption::new(
         REPLACE_FLAG,
@@ -166,11 +191,13 @@ pub(crate) const IMPORT_OPTIONS: &[CommandOption] = &[
         "Lets the file's label, note or list entry win where both hold one and they differ",
     ),
     CHECK_OPTION,
+    JSON_OPTION,
 ];
 pub(crate) const IMPORT_EXAMPLES: &[&str] = &[
     "sniffer import notebook.json",
     "sniffer import notebook.json --replace",
     "sniffer import notebook.json --check",
+    "sniffer import notebook.json --check --json",
 ];
 pub(crate) const NO_EXPORT_FILE: &str = "Give the file to export to.";
 pub(crate) const NO_IMPORT_FILE: &str = "Give the file to import.";

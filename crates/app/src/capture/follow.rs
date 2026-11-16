@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::alerts::Alert;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
+use sniffer_engine::export;
 use sniffer_engine::lock::Recovered;
 use sniffer_engine::recorder::Recording;
 use sniffer_engine::sniffer::{Need, Sniffer};
@@ -12,8 +13,10 @@ use sniffer_engine::watch::{Revision, WatchView, Watcher};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::stopped;
-use crate::command::{CommandFailure, Host, deadline_at, unwritable};
+use crate::command::{CommandFailure, Format, Host, deadline_at, unwritable};
+use crate::display;
 use crate::export::Save;
+use crate::json::Json;
 use crate::sightings::{self, SightingsLayout};
 use crate::toast;
 use crate::waiting;
@@ -45,6 +48,12 @@ pub(crate) struct Recorded<'recording> {
     pub(crate) recording: &'recording Recording,
 }
 
+#[derive(Default)]
+pub(crate) struct Frames<'save> {
+    pub(crate) format: Format,
+    pub(crate) save: Option<&'save mut Save>,
+}
+
 pub(super) fn show(
     sniffer: &Sniffer,
     watcher: &mut Watcher,
@@ -52,7 +61,7 @@ pub(super) fn show(
     host: &Host<'_>,
     recorded: Option<&Recorded<'_>>,
     shown: Option<Revision>,
-    save: Option<&mut Save>,
+    frames: &mut Frames<'_>,
 ) -> Result<Revision, CommandFailure> {
     waiting::ready(sniffer, host, &[Need::Settled(None)])?;
     let view = watcher.look(sniffer, recorded.map(|recorded| recorded.recording));
@@ -66,6 +75,23 @@ pub(super) fn show(
     if shown == Some(view.revision) {
         return Ok(view.revision);
     }
+    let frame = match frames.format {
+        Format::Text => text_frame(host, &view, recorded, shown.is_some()),
+        Format::Json => json_frame(host, &view),
+    };
+    if let Some(save) = frames.save.as_deref() {
+        save.save(&view.sightings, view.now)?;
+    }
+    write!(output, "{frame}").map_err(|error| unwritable(&error))?;
+    Ok(view.revision)
+}
+
+fn text_frame(
+    host: &Host<'_>,
+    view: &WatchView,
+    recorded: Option<&Recorded<'_>>,
+    is_next: bool,
+) -> String {
     let recording =
         recorded
             .zip(view.recording.as_ref())
@@ -84,7 +110,7 @@ pub(super) fn show(
         &view.locations,
         SightingsLayout::Watch,
         view.line.as_ref(),
-        watching(&view).as_deref(),
+        watching(view).as_deref(),
     ) + &recording
         + &view
             .arp_warnings
@@ -97,12 +123,29 @@ pub(super) fn show(
             .map(|alert| wording::alert(alert) + "\n")
             .collect::<String>()
         + &notified(host, &view.alerts);
-    if let Some(save) = save {
-        save.save(&view.sightings, view.now)?;
-    }
-    let separator = if shown.is_some() { "\n" } else { "" };
-    write!(output, "{separator}{text}").map_err(|error| unwritable(&error))?;
-    Ok(view.revision)
+    let separator = if is_next { "\n" } else { "" };
+    format!("{separator}{text}")
+}
+
+fn json_frame(host: &Host<'_>, view: &WatchView) -> String {
+    let _ = notified(host, &view.alerts);
+    let frame = Json::Object(vec![
+        ("revision", Json::Number(view.revision.number())),
+        ("time", Json::Time(view.now)),
+        (
+            "capture",
+            display::capture_json(&view.capture, view.sightings.rows.len()),
+        ),
+        (
+            "line",
+            Json::optional(view.line.as_ref(), display::line_json),
+        ),
+        (
+            "peers",
+            Json::Written(export::json(&view.sightings, view.now)),
+        ),
+    ]);
+    format!("{frame}\n")
 }
 
 fn notified(host: &Host<'_>, alerts: &[Alert]) -> String {
@@ -142,7 +185,7 @@ pub(crate) fn follow(
     duration: Option<Duration>,
     output: &mut dyn Write,
     host: &Host<'_>,
-    mut save: Option<&mut Save>,
+    mut frames: Frames<'_>,
     recorded: Option<&Recorded<'_>>,
 ) -> Result<(), CommandFailure> {
     waiting::ready(
@@ -167,7 +210,7 @@ pub(crate) fn follow(
                 host,
                 recorded,
                 shown.map(|(revision, _)| revision),
-                save.as_deref_mut(),
+                &mut frames,
             )?;
             shown = Some((revision, sniffer.now().instant));
         }
@@ -207,7 +250,7 @@ pub(crate) fn follow(
                 host,
                 recorded,
                 shown.map(|(revision, _)| revision),
-                save.as_deref_mut(),
+                &mut frames,
             )?;
             if has_ended {
                 break Err(CommandFailure::Reported);

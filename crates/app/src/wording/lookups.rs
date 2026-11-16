@@ -10,10 +10,11 @@ use sniffer_engine::lookups::{
 
 use super::general::{UNKNOWN, folder_error, shown, source, unreached};
 
-pub(crate) const DETAILS_USAGE: &str = "sniffer details ADDRESS";
+pub(crate) const DETAILS_USAGE: &str = "sniffer details ADDRESS [--json]";
 pub(crate) const DETAILS_SUMMARY: &str =
     "Looks up one public IP address through RDAP and reverse DNS, and prints its details";
-pub(crate) const DETAILS_EXAMPLES: &[&str] = &["sniffer details 8.8.8.8"];
+pub(crate) const DETAILS_EXAMPLES: &[&str] =
+    &["sniffer details 8.8.8.8", "sniffer details 8.8.8.8 --json"];
 pub(crate) const DETAILS_ARGUMENTS: &str = "details takes one address.";
 pub(crate) const DETAILS_LABELS: [&str; 9] = [
     "Organization",

@@ -11,6 +11,7 @@ use sniffer_engine::source::{Origin, Source};
 use sniffer_engine::text;
 
 use crate::command::{ADAPTER_FLAG, CommandOption, FOR_FLAG, PROCESS_FLAG};
+use crate::json::JSON_FLAG;
 use crate::table;
 
 use super::lists::CREDITS_HEADING;
@@ -222,25 +223,32 @@ pub(super) fn folder_error(error: &FolderError) -> String {
     }
 }
 
-pub(crate) const HELP_USAGE: &str = "sniffer help [COMMAND]";
+pub(crate) const HELP_USAGE: &str = "sniffer help [COMMAND] [--json]";
 pub(crate) const HELP_SUMMARY: &str =
     "Lists every command with its usage, or prints one command's options and examples";
-pub(crate) const HELP_EXAMPLES: &[&str] = &["sniffer help", "sniffer help watch"];
-pub(crate) const ABOUT_USAGE: &str = "sniffer about";
+pub(crate) const HELP_EXAMPLES: &[&str] = &[
+    "sniffer help",
+    "sniffer help watch",
+    "sniffer help watch --json",
+];
+pub(crate) const ABOUT_USAGE: &str = "sniffer about [--json]";
 pub(crate) const ABOUT_SUMMARY: &str =
     "Prints Sniffer's version, its copyright holder and license, and credits the data it reads";
-pub(crate) const ABOUT_EXAMPLES: &[&str] = &["sniffer about"];
+pub(crate) const ABOUT_EXAMPLES: &[&str] = &["sniffer about", "sniffer about --json"];
 pub(crate) const COMMANDS_HEADING: &str = "Commands:";
 pub(crate) const OPTIONS_HEADING: &str = "Options:";
 pub(crate) const EXAMPLES_HEADING: &str = "Examples:";
 pub(crate) const OPTION_HEADINGS: [&str; 4] = ["Option", "Takes", "Default", "Does"];
-pub(crate) const NO_OPTIONS: &[CommandOption] = &[];
 pub(crate) const ADAPTER_OPTION: CommandOption = CommandOption::new(
     ADAPTER_FLAG,
     Some("ID"),
     Some("The adapter sniffer choose saved, or Automatic"),
     "Uses this adapter, an ID from sniffer adapters in any case, or automatic",
-);
+)
+.with_values(AUTOMATIC);
+pub(crate) const AUTOMATIC: &[&str] = &["automatic"];
+pub(crate) const ALL_DEVICES: &[&str] = &["all"];
+pub(crate) const ON_OR_OFF: &[&str] = &["on", "off"];
 pub(crate) const RUN_FOR_OPTION: CommandOption = CommandOption::new(
     FOR_FLAG,
     Some("N"),
@@ -253,6 +261,22 @@ pub(crate) const PROCESS_OPTION: CommandOption = CommandOption::new(
     None,
     "Counts only this program's packets, named as Task Manager's Details tab shows it",
 );
+pub(crate) const JSON_OPTION: CommandOption = CommandOption::new(
+    JSON_FLAG,
+    None,
+    None,
+    "Prints one JSON object instead of text",
+);
+pub(crate) const JSON_LINES_OPTION: CommandOption = CommandOption::new(
+    JSON_FLAG,
+    None,
+    None,
+    "Prints one JSON object per line instead of text",
+);
+pub(crate) const JSON_ONLY: &[CommandOption] = &[JSON_OPTION];
+pub(crate) const INTERRUPTED: &str = "You stopped Sniffer before it was ready.";
+pub(crate) const REPORTED: &str =
+    "Sniffer couldn't do all of it, and its output says what went wrong.";
 pub(crate) const NO_VALUE_OR_DEFAULT: &str = "none";
 
 pub(crate) fn option_cells(option: &CommandOption) -> Vec<String> {
@@ -270,23 +294,27 @@ pub(crate) fn command_help(
     options: &[CommandOption],
     examples: &[&str],
 ) -> String {
-    let mut parts = vec![usage.to_owned(), summary.to_owned()];
-    if !options.is_empty() {
-        let headings = OPTION_HEADINGS
-            .iter()
-            .map(|heading| (*heading).to_owned())
-            .collect();
-        let rows = options.iter().map(option_cells);
-        let table = table::lines(std::iter::once(headings).chain(rows));
-        parts.push(format!("{OPTIONS_HEADING}\n  {}", table.join("\n  ")));
-    }
-    parts.push(format!("{EXAMPLES_HEADING}\n  {}", examples.join("\n  ")));
-    parts.join("\n\n")
+    let headings = OPTION_HEADINGS
+        .iter()
+        .map(|heading| (*heading).to_owned())
+        .collect();
+    let rows = options.iter().map(option_cells);
+    let table = table::lines(std::iter::once(headings).chain(rows));
+    [
+        usage.to_owned(),
+        summary.to_owned(),
+        format!("{OPTIONS_HEADING}\n  {}", table.join("\n  ")),
+        format!("{EXAMPLES_HEADING}\n  {}", examples.join("\n  ")),
+    ]
+    .join("\n\n")
 }
+
+pub(crate) const COPYRIGHT: &str = "Copyright (C) 2026 Wissam Chahir";
+pub(crate) const LICENSE_ADDRESS: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 
 pub(crate) fn about(version: &str, credits: &str) -> String {
     format!(
-        "Sniffer {version}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\n{CREDITS_HEADING}\n\n{credits}"
+        "Sniffer {version}\n{COPYRIGHT}\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at {LICENSE_ADDRESS}.\n\n{CREDITS_HEADING}\n\n{credits}"
     )
 }
 

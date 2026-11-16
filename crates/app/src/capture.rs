@@ -16,7 +16,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "adapters",
         usage: wording::ADAPTERS_USAGE,
         summary: wording::ADAPTERS_SUMMARY,
-        options: wording::NO_OPTIONS,
+        options: wording::JSON_ONLY,
         examples: wording::ADAPTERS_EXAMPLES,
         run: adapters,
     },

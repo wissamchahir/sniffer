@@ -1,4 +1,4 @@
-mod reference;
+pub(crate) mod reference;
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -80,6 +80,119 @@ fn about_names_the_license_and_credits_each_list_that_asks() {
 }
 
 #[test]
+fn help_with_json_lists_every_command_as_one_object() {
+    let outcome = run_without_engine(&["help", "--json"]);
+    assert_eq!(outcome.code, 0);
+    assert!(outcome.output.starts_with(
+        "{\"commands\":[{\"name\":\"help\",\"usage\":\"sniffer help [COMMAND] [--json]\",\"summary\":"
+    ));
+    assert_eq!(outcome.output.lines().count(), 1);
+    for command in commands() {
+        assert!(
+            outcome
+                .output
+                .contains(&format!("{{\"name\":\"{}\",", command.name)),
+            "{}",
+            command.name
+        );
+    }
+    reference::assert_documented("help", &outcome.output);
+    let watch = run_without_engine(&["help", "watch", "--json"]);
+    assert_eq!(watch.code, 0);
+    assert!(watch.output.contains(
+        "{\"option\":\"--for\",\"takes\":\"N\",\"default\":null,\"does\":\"Stops after this many whole seconds, and runs until you press Ctrl+C without it\"}"
+    ));
+    assert!(watch.output.contains("\"examples\":[\"sniffer watch\","));
+    reference::assert_documented("help", &watch.output);
+}
+
+#[test]
+fn about_with_json_names_the_version_license_and_every_credit() {
+    let outcome = run_without_engine(&["about", "--json"]);
+    assert_eq!(outcome.code, 0);
+    assert!(outcome.output.starts_with(&format!(
+        "{{\"version\":\"{}\",\"copyright\":\"Copyright (C) 2026 Wissam Chahir\",\"license\":\"GPL-3.0-only\",\"license_url\":\"https://www.gnu.org/licenses/gpl-3.0.html\",\"credits\":[{{\"owner\":",
+        env!("CARGO_PKG_VERSION")
+    )));
+    assert!(outcome.output.contains(
+        "{\"owner\":\"DB-IP\",\"credit\":\"IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.\"}"
+    ));
+    assert!(outcome.output.ends_with("}]}\n"));
+    reference::assert_documented("about", &outcome.output);
+}
+
+#[test]
+fn a_failure_with_json_writes_its_code_and_message_as_one_object() {
+    let outcome = run_without_engine(&["help", "--for", "10", "--json"]);
+    assert_eq!(outcome.code, 2);
+    assert_eq!(outcome.output, "");
+    assert_eq!(
+        outcome.errors,
+        "{\"error\":{\"code\":\"usage\",\"message\":\"Unknown option --for.\\u000aUsage: sniffer help [COMMAND] [--json]\"}}\n"
+    );
+    let unknown = run_without_engine(&["sniff", "--json"]);
+    assert_eq!(unknown.code, 2);
+    assert!(
+        unknown
+            .errors
+            .starts_with("{\"error\":{\"code\":\"usage\",\"message\":\"Unknown command sniff.")
+    );
+    let twice = run_without_engine(&["about", "--json", "--json"]);
+    assert_eq!(twice.code, 2);
+    assert_eq!(
+        twice.errors,
+        "{\"error\":{\"code\":\"usage\",\"message\":\"--json is given twice.\\u000aUsage: sniffer about [--json]\"}}\n"
+    );
+    let unread = run_main(&[
+        OsString::from("about"),
+        unreadable_argument(),
+        OsString::from("--json"),
+    ]);
+    assert_eq!(unread.code, 1);
+    assert_eq!(
+        unread.errors,
+        "{\"error\":{\"code\":\"unable\",\"message\":\"Sniffer couldn't read argument 2, since it isn't text.\"}}\n"
+    );
+}
+
+#[test]
+fn a_failure_with_json_names_each_readiness_answer() {
+    let failures = [
+        (
+            CommandFailure::Interrupted,
+            "interrupted",
+            "You stopped Sniffer before it was ready.",
+        ),
+        (
+            CommandFailure::Reported,
+            "reported",
+            "Sniffer couldn't do all of it, and its output says what went wrong.",
+        ),
+        (
+            CommandFailure::Late("Sniffer's lists service didn't answer in time.".to_owned()),
+            "late",
+            "Sniffer's lists service didn't answer in time.",
+        ),
+    ];
+    for (failure, code, message) in failures {
+        let mut errors = Vec::new();
+        assert_eq!(super::write_failure(&failure, &mut errors, true), 1);
+        assert_eq!(
+            String::from_utf8(errors).expect("the errors are text"),
+            format!("{{\"error\":{{\"code\":\"{code}\",\"message\":\"{message}\"}}}}\n")
+        );
+        let mut text = Vec::new();
+        super::write_failure(&failure, &mut text, false);
+        assert_eq!(
+            String::from_utf8(text).expect("the errors are text"),
+            failure
+                .message()
+                .map_or_default(|message| format!("{message}\n"))
+        );
+    }
+}
+
+#[test]
 fn runs_help_when_no_command_is_given() {
     let outcome = run_without_engine(&[]);
     assert_eq!(outcome.code, 0);
@@ -148,7 +261,7 @@ fn refuses_an_option_a_command_does_not_take_with_its_usage() {
     assert_eq!(outcome.output, "");
     assert_eq!(
         outcome.errors,
-        "Unknown option --for.\nUsage: sniffer help [COMMAND]\n"
+        "Unknown option --for.\nUsage: sniffer help [COMMAND] [--json]\n"
     );
 }
 
@@ -370,7 +483,8 @@ fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
 fn a_failed_command_reports_before_a_blocked_service_can_stop() {
     let folder = Scratch::new();
     let folders = folder.folders();
-    let expected = "192.168.1.1 is not a public IP address.\nUsage: sniffer details ADDRESS\n";
+    let expected =
+        "192.168.1.1 is not a public IP address.\nUsage: sniffer details ADDRESS [--json]\n";
     let (release, gate) = mpsc::channel();
     let gate = Arc::new(Mutex::new(gate));
     let written = Arc::new(Mutex::new(Vec::new()));
@@ -510,4 +624,17 @@ proptest! {
             );
         }
     }
+}
+
+#[test]
+fn record_refuses_json_as_an_unknown_option() {
+    let outcome = run_without_engine(&["record", "evening.recording", "--json"]);
+    assert_eq!(outcome.code, 2);
+    assert!(
+        outcome
+            .errors
+            .starts_with("{\"error\":{\"code\":\"usage\",\"message\":\"Unknown option --json."),
+        "{}",
+        outcome.errors
+    );
 }

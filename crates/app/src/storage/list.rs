@@ -5,9 +5,10 @@ use sniffer_engine::storage::{AddressList, AddressListFailure, Edit, ListName};
 
 use super::{address, save};
 use crate::command::{
-    ADD_FLAG, CHECK_FLAG, CommandFailure, FROM_FLAG, Host, PEER_FLAG, REMOVE_FLAG, flags, options,
-    unwritable, with_storage,
+    ADD_FLAG, CHECK_FLAG, CommandFailure, FROM_FLAG, Format, Host, PEER_FLAG, REMOVE_FLAG,
+    chosen_format, flags, options, print, with_storage,
 };
+use crate::json::Json;
 use crate::wording;
 
 pub(super) fn list(
@@ -15,9 +16,10 @@ pub(super) fn list(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
+    let (format, arguments) = chosen_format(arguments)?;
     let mut rest = Vec::with_capacity(arguments.len());
     let mut is_check = false;
-    for argument in arguments {
+    for argument in &arguments {
         if argument == CHECK_FLAG {
             if is_check {
                 return Err(CommandFailure::Usage(wording::check_twice()));
@@ -38,7 +40,7 @@ pub(super) fn list(
         if options.get(PEER_FLAG).is_some() {
             return Err(CommandFailure::Usage(wording::from_with_peer()));
         }
-        return add_from(path, list, is_check, output, host);
+        return add_from(path, list, is_check, output, format, host);
     }
     if is_check {
         return Err(CommandFailure::Usage(wording::check_without_from()));
@@ -51,6 +53,11 @@ pub(super) fn list(
             return Err(CommandFailure::Usage(wording::neither_add_nor_remove()));
         }
     };
+    let json = Json::Object(vec![
+        ("peer", Json::address(peer)),
+        ("list", Json::text(list)),
+        ("is_listed", Json::Flag(is_add)),
+    ]);
     let (edit, done) = if is_add {
         (
             Edit::AddToList {
@@ -68,7 +75,7 @@ pub(super) fn list(
             wording::removed(peer, list),
         )
     };
-    save(host, edit, output, &done)
+    save(host, edit, output, format, &done, json)
 }
 
 fn add_from(
@@ -76,6 +83,7 @@ fn add_from(
     list: &str,
     is_check: bool,
     output: &mut dyn Write,
+    format: Format,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let list = ListName::parse(list)
@@ -96,8 +104,24 @@ fn add_from(
         }
         .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
     })?;
-    writeln!(output, "{}", wording::added_from(list.text(), &counts))
-        .map_err(|error| unwritable(&error))?;
+    print(
+        output,
+        format,
+        || format!("{}\n", wording::added_from(list.text(), &counts)),
+        || {
+            Json::Object(vec![
+                ("list", Json::text(list.text())),
+                ("is_check", Json::Flag(is_check)),
+                ("added", Json::count(counts.added)),
+                ("kept", Json::count(counts.kept)),
+                ("replaced", Json::count(counts.replaced)),
+                (
+                    "refused_lines",
+                    Json::list(addresses.refused_lines(), |&number| Json::count(number)),
+                ),
+            ])
+        },
+    )?;
     if !addresses.refused_lines().is_empty() {
         let lines: Vec<String> = addresses
             .refused_lines()

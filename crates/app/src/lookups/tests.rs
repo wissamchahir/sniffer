@@ -480,7 +480,7 @@ fn a_lookup_that_never_answers_ends_at_its_deadline() {
     assert_eq!(readiness, Readiness::Late(google));
     assert_eq!(
         crate::waiting::answer(readiness),
-        Err(CommandFailure::Unable(
+        Err(CommandFailure::Late(
             "Sniffer's lookups service didn't answer in time.".to_owned()
         ))
     );
@@ -592,8 +592,15 @@ fn details_names_the_service_that_died_first() {
     let host = crate::test_support::host();
     let mut output = Vec::new();
     assert_eq!(
-        look_up(&sniffer, GOOGLE, &mut output, &host).err(),
-        Some(CommandFailure::Unable(
+        look_up(
+            &sniffer,
+            GOOGLE,
+            &mut output,
+            crate::command::Format::Text,
+            &host
+        )
+        .err(),
+        Some(CommandFailure::ServiceStopped(
             "Sniffer's lists service stopped: the lists service gives up".to_owned()
         ))
     );
@@ -610,7 +617,7 @@ fn a_wait_for_an_answer_names_the_lookups_service_that_died() {
             None,
             &crate::test_support::is_never_interrupted
         )),
-        Err(CommandFailure::Unable(
+        Err(CommandFailure::ServiceStopped(
             "Sniffer's lookups service stopped: the lookups service gives up".to_owned()
         ))
     );
@@ -623,9 +630,49 @@ fn details_says_nothing_when_interrupted_while_it_waits_for_a_dead_service() {
     let host = crate::test_support::host().interrupted_by(&is_always_interrupted);
     let mut output = Vec::new();
     assert_eq!(
-        look_up(&sniffer, GOOGLE, &mut output, &host).err(),
-        Some(CommandFailure::Reported)
+        look_up(
+            &sniffer,
+            GOOGLE,
+            &mut output,
+            crate::command::Format::Text,
+            &host
+        )
+        .err(),
+        Some(CommandFailure::Interrupted)
     );
     assert_eq!(output, []);
     let _ = sniffer.stop();
+}
+
+#[test]
+fn details_prints_its_answers_as_one_json_object() {
+    let outcome = run_creating(
+        &["details", "2001:4860:4860::8888", "--json"],
+        || {
+            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+                .resolving(names())
+                .watching(ScriptedNetwork::serving(pages()))
+                .parts()
+        },
+        "",
+        crate::recording::create,
+    );
+    assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+    assert_eq!(
+        outcome.output,
+        "{\"address\":\"2001:4860:4860::8888\",\"registration\":\"found\",\"registration_problem\":null,\"organization\":\"Google LLC\",\"first_address\":\"2001:4860::\",\"last_address\":\"2001:4860:ffff:ffff:ffff:ffff:ffff:ffff\",\"block_name\":\"GOOGLE\",\"country\":null,\"abuse\":\"network-abuse@google.com\",\"region\":null,\"city\":null,\"time_zone\":null,\"time_zone_source\":null,\"time_zone_source_date\":null,\"hostname_lookup\":\"found\",\"hostname_problem\":null,\"hostname\":\"dns.google\",\"is_hostname_verified\":true,\"owner\":\"unlisted\",\"lookups_problem\":null}\n"
+    );
+    crate::command::tests::reference::assert_documented("details", &outcome.output);
+    let offline = run_creating(
+        &["details", "8.8.8.8", "--json"],
+        || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
+        "",
+        crate::recording::create,
+    );
+    assert_eq!(offline.code, 1);
+    assert_eq!(
+        offline.output,
+        "{\"address\":\"8.8.8.8\",\"registration\":\"offline\",\"registration_problem\":\"Not looked up, offline\",\"organization\":null,\"first_address\":null,\"last_address\":null,\"block_name\":null,\"country\":null,\"abuse\":null,\"region\":null,\"city\":null,\"time_zone\":null,\"time_zone_source\":null,\"time_zone_source_date\":null,\"hostname_lookup\":\"offline\",\"hostname_problem\":\"Not looked up, offline\",\"hostname\":null,\"is_hostname_verified\":null,\"owner\":\"unlisted\",\"lookups_problem\":null}\n"
+    );
+    crate::command::tests::reference::assert_documented("details", &offline.output);
 }

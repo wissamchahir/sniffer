@@ -18,8 +18,9 @@ use self::list::list;
 use self::notebook::{export, import};
 use self::notes::{label, note};
 use crate::command::{
-    CommandFailure, Host, Options, PEER_FLAG, Subcommand, unwritable, with_storage,
+    CommandFailure, Format, Host, Options, PEER_FLAG, Subcommand, print, with_storage,
 };
+use crate::json::Json;
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
@@ -67,7 +68,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "history",
         usage: wording::HISTORY_USAGE,
         summary: wording::HISTORY_SUMMARY,
-        options: wording::NO_OPTIONS,
+        options: wording::JSON_ONLY,
         examples: wording::HISTORY_EXAMPLES,
         run: history,
     },
@@ -75,7 +76,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "export",
         usage: wording::EXPORT_USAGE,
         summary: wording::EXPORT_SUMMARY,
-        options: wording::NO_OPTIONS,
+        options: wording::JSON_ONLY,
         examples: wording::EXPORT_EXAMPLES,
         run: export,
     },
@@ -108,13 +109,15 @@ pub(super) fn save(
     host: &Host<'_>,
     edit: Edit,
     output: &mut dyn Write,
+    format: Format,
     done: &str,
+    json: Json,
 ) -> Result<(), CommandFailure> {
     with_storage(host, |storage| {
         storage
             .edit(edit)
             .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        writeln!(output, "{done}").map_err(|error| unwritable(&error))
+        print(output, format, || format!("{done}\n"), || json)
     })
 }
 
