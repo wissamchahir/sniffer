@@ -422,8 +422,7 @@ fn keeps_nothing_with_no_lifetime_and_forgets_what_expires() {
                 &FileName::new("registration-8.8.8.8").expect("a plain name"),
                 ANSWER_CEILING.0,
             )
-            .ok()
-            .flatten(),
+            .expect("a read"),
         None
     );
 }

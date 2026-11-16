@@ -7,8 +7,8 @@ use proptest::prelude::*;
 
 use super::{
     Data, DnsRecord, DnsReply, Fallback, Family, HOSTNAME_LIFETIME, HostnameFailure,
-    LookupProgress, Question, Resolution, ResolvedHostname, Section, Status, hostname_text,
-    is_label, reply, seconds,
+    LookupProgress, Question, Resolution, ResolvedHostname, Section, Status, hostname_text, reply,
+    seconds,
 };
 
 use crate::test_support::GOOGLE as GOOGLE_IPV4;
@@ -629,12 +629,23 @@ proptest! {
     }
 
     #[test]
-    fn reads_only_a_hostname_name(text in any::<String>()) {
-        if let Some(name) = hostname_text(&text) {
-            let expected = text.trim_end_matches('.').to_ascii_lowercase();
-            prop_assert_eq!(name.as_str(), expected.as_str());
-            prop_assert_eq!(hostname_text(&name), Some(name.clone()));
-            prop_assert!(name.split('.').all(is_label), "{}", name);
-        }
+    fn reads_a_name_of_labels_in_lower_case_without_its_last_dot(
+        labels in prop::collection::vec("[A-Za-z0-9]([A-Za-z0-9_-]{0,5}[A-Za-z0-9])?", 1..4),
+        has_final_dot in any::<bool>(),
+    ) {
+        let name = labels.join(".");
+        let text = if has_final_dot { format!("{name}.") } else { name.clone() };
+        let expected = name.to_ascii_lowercase();
+        prop_assert_eq!(hostname_text(&text), Some(expected.clone()));
+        prop_assert_eq!(hostname_text(&expected), Some(expected));
+    }
+
+    #[test]
+    fn refuses_a_name_with_a_character_a_hostname_cannot_hold(
+        before in "[A-Za-z0-9]{1,5}",
+        after in "[A-Za-z0-9]{1,5}",
+        character in prop::sample::select(vec![' ', '/', ':', '@', '\u{e9}', '\u{0}']),
+    ) {
+        prop_assert_eq!(hostname_text(&format!("{before}{character}{after}")), None);
     }
 }

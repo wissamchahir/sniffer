@@ -232,7 +232,9 @@ mod tests {
         }
 
         #[test]
-        fn reads_any_text_as_a_version_or_refuses_it(text in any::<String>()) {
+        fn reads_any_text_as_a_version_or_refuses_it(
+            text in prop_oneof![any::<String>(), "Npcap version [0-9]{1,4}\\.[0-9]{1,4}(, .*)?"],
+        ) {
             if let Some(version) = NpcapVersion::from_library_version(&text) {
                 prop_assert_eq!(
                     NpcapVersion::from_library_version(&format!("Npcap version {version}")),

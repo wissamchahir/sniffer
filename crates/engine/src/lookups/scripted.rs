@@ -146,6 +146,7 @@ mod tests {
     use std::time::Duration;
 
     use super::ScriptedLookups;
+    use crate::lookups::hostname::{Data, DnsRecord, Section, Status, reply};
     use crate::lookups::{DnsReply, Family, HostnameFailure, LookupSystem, Question};
     use crate::service::Sink;
 
@@ -227,6 +228,56 @@ mod tests {
                 "1.1.1.1.in-addr.arpa",
                 "8.8.8.8.in-addr.arpa",
             ]
+        );
+    }
+
+    #[test]
+    fn answers_the_way_the_real_adapter_does_for_the_same_records() {
+        let lookups = ScriptedLookups::default()
+            .pointing(GOOGLE, &["dns.google"])
+            .addressing("dns.google", &[GOOGLE, GOOGLE_V6])
+            .unnamed(GOOGLE_V6, Duration::from_secs(517))
+            .addressing("v4.example", &[GOOGLE]);
+        let pointer = Question::Pointer(GOOGLE);
+        let pointer_records = [DnsRecord::new(
+            Section::Answer,
+            Data::Name("dns.google".to_owned()),
+            72_883,
+        )];
+        assert_eq!(
+            answer(&lookups, &pointer),
+            [reply(Status::Answered, &pointer_records, &pointer)]
+        );
+        let ipv4 = address("dns.google", Family::Ipv4);
+        let ipv4_records = [DnsRecord::new(Section::Answer, Data::Address(GOOGLE), 59)];
+        assert_eq!(
+            answer(&lookups, &ipv4),
+            [reply(Status::Answered, &ipv4_records, &ipv4)]
+        );
+        let ipv6 = address("dns.google", Family::Ipv6);
+        let ipv6_records = [DnsRecord::new(
+            Section::Answer,
+            Data::Address(GOOGLE_V6),
+            59,
+        )];
+        assert_eq!(
+            answer(&lookups, &ipv6),
+            [reply(Status::Answered, &ipv6_records, &ipv6)]
+        );
+        let unnamed = Question::Pointer(GOOGLE_V6);
+        let unnamed_records = [DnsRecord::new(
+            Section::Authority,
+            Data::Authority { minimum: 517 },
+            517,
+        )];
+        assert_eq!(
+            answer(&lookups, &unnamed),
+            [reply(Status::Missing, &unnamed_records, &unnamed)]
+        );
+        let absent = address("v4.example", Family::Ipv6);
+        assert_eq!(
+            answer(&lookups, &absent),
+            [reply(Status::Missing, &[], &absent)]
         );
     }
 }

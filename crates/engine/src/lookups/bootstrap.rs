@@ -82,7 +82,7 @@ impl Bootstrap {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use std::net::{IpAddr, Ipv4Addr};
 
     use crate::test_support::fixed;
     use proptest::prelude::*;
@@ -332,27 +332,22 @@ pub(crate) mod tests {
         }
 
         #[test]
-        fn finds_a_base_for_every_generated_bootstrap(
-            first in (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| {
-                AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length)
-                    .expect("a block")
-                    .to_string()
-            }),
+        fn finds_the_first_base_for_an_address_of_the_first_generated_block(
+            bits in any::<u32>(),
+            prefix_length in 0_u8..=32,
             extra_bases in prop::collection::vec(any::<String>(), 0..2),
-            ipv4 in any::<u32>(),
-            ipv6 in any::<u128>(),
         ) {
+            let first = AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length)
+                .expect("a block")
+                .to_string();
             let mut bases = vec!["https://rdap.arin.net/registry/".to_owned()];
             bases.extend(extra_bases);
             let bases: Vec<&str> = bases.iter().map(String::as_str).collect();
-            let bootstrap = Bootstrap::read(&file(&[(&[first.as_str()], &bases)])).expect("a bootstrap");
-            for address in [
-                IpAddr::V4(Ipv4Addr::from_bits(ipv4)),
-                IpAddr::V6(Ipv6Addr::from_bits(ipv6)),
-            ] {
-                let _ = bootstrap.base(address);
-                let _ = bootstrap.refusal(address);
-            }
+            let bootstrap = Bootstrap::read(&file(&[(&[first.as_str()], &bases)]));
+            prop_assert_eq!(
+                base(bootstrap.as_ref(), IpAddr::V4(Ipv4Addr::from_bits(bits))),
+                Some("https://rdap.arin.net/registry/")
+            );
         }
     }
 }

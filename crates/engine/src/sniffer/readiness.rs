@@ -342,11 +342,11 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver};
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::{CAPTURE_PATIENCE, Need, Readiness, Why, waiting_for};
     use crate::adapter::{AdapterId, Choice};
-    use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
+    use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureState, Capturing, Command, Source};
     use crate::datagram::Datagram;
     use crate::folders::FolderError;
@@ -410,13 +410,11 @@ mod tests {
     fn meets_a_need_already_met_without_waiting_for_a_ring() {
         let clock = ManualClock::default();
         let sniffer = stepped(one_pc(), &clock);
-        let started = Instant::now();
+        let is_interrupted = || true;
         assert_eq!(
-            sniffer.ready(&[Need::Addresses(Vec::new())], None, &is_never_interrupted),
+            sniffer.ready(&[Need::Addresses(Vec::new())], None, &is_interrupted),
             Readiness::Ready
         );
-        let waited = started.elapsed();
-        assert!(waited < STATISTICS_INTERVAL / 2, "{waited:?}");
         assert_eq!(sniffer.stop(), Ok(()));
     }
 

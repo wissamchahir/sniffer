@@ -343,6 +343,26 @@ mod tests {
     fn reads_every_record_of_an_answer_too_large_for_one_datagram_over_the_internet() {
         use sniffer_bindings::{DNS_PROTOCOL_TCP, DNS_QUERY_WIRE_ONLY};
 
+        struct Wire {
+            seen: String,
+            header_len: usize,
+            answers: u32,
+            parsed: u32,
+            is_truncated: bool,
+        }
+
+        impl Wire {
+            fn unanswered(seen: &str) -> Self {
+                Self {
+                    seen: seen.to_owned(),
+                    header_len: 0,
+                    answers: 0,
+                    parsed: 0,
+                    is_truncated: true,
+                }
+            }
+        }
+
         for name in ["google.com", "microsoft.com"] {
             let (sender, receiver) = mpsc::channel();
             crate::notification::query(
@@ -350,7 +370,7 @@ mod tests {
                 as_u16::DNS_TYPE_TEXT,
                 u64::from(DNS_QUERY_WIRE_ONLY.cast_unsigned()),
                 move |outcome| {
-                    let seen = match outcome {
+                    let wire = match outcome {
                         DnsOutcome::Answered(result) => {
                             let mut parsed = 0_u32;
                             let mut next: *const DNS_RECORDA = result.queryRecords;
@@ -384,28 +404,36 @@ mod tests {
                                 (Some(high), Some(low)) => u32::from(*high) * 256 + u32::from(*low),
                                 _ => 0,
                             };
-                            (
-                                format!(
+                            Wire {
+                                seen: format!(
                                     "status {} bytes {} truncated {is_truncated} protocol {} header answers {answers} parsed records {parsed}",
                                     result.queryStatus.0,
                                     result.queryRawResponseSize,
                                     result.protocol
                                 ),
+                                header_len: header.len(),
+                                answers,
+                                parsed,
                                 is_truncated,
-                            )
+                            }
                         }
-                        DnsOutcome::Missing => ("no result".to_owned(), true),
-                        DnsOutcome::Refused(status) => (format!("refused {status}"), true),
-                        DnsOutcome::TimedOut => ("timed out".to_owned(), true),
+                        DnsOutcome::Missing => Wire::unanswered("no result"),
+                        DnsOutcome::Refused(status) => {
+                            Wire::unanswered(&format!("refused {status}"))
+                        }
+                        DnsOutcome::TimedOut => Wire::unanswered("timed out"),
                     };
-                    let _ = sender.send(seen);
+                    let _ = sender.send(wire);
                 },
             );
-            let (seen, is_truncated) = receiver
+            let wire = receiver
                 .recv_timeout(crate::test_support::PATIENCE)
                 .expect("Windows answers within its DNS timeout");
-            println!("MEASURED {name} TXT: {seen}");
-            assert!(!is_truncated, "{name} TXT: {seen}");
+            println!("MEASURED {name} TXT: {}", wire.seen);
+            assert_eq!(wire.header_len, 12, "{name} TXT: {}", wire.seen);
+            assert!(!wire.is_truncated, "{name} TXT: {}", wire.seen);
+            assert!(wire.parsed > 0, "{name} TXT: {}", wire.seen);
+            assert_eq!(wire.parsed, wire.answers, "{name} TXT: {}", wire.seen);
         }
     }
 

@@ -6,7 +6,6 @@ use super::super::tests::{
 };
 use crate::connectivity::Reach;
 use crate::http::{AddressError, FetchError};
-use crate::lookups::registry::LACNIC_SPACING;
 use crate::lookups::{
     Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname, ScriptedLookups,
 };
@@ -372,7 +371,7 @@ fn spaces_two_lacnic_lookups_six_seconds_apart() {
             host: Host::Spaced { .. },
         })
     )));
-    clock.advance(LACNIC_SPACING);
+    clock.advance(Duration::from_secs(6));
     assert!(running.handle.has_flushed());
     assert!(until(&running.changes, || {
         running.handle.read(|lookups| {
@@ -391,7 +390,7 @@ fn spaces_two_lacnic_lookups_six_seconds_apart() {
     let gap = asked_at("ip/200.160.2.3")
         .checked_duration_since(asked_at("ip/200.3.14.10"))
         .expect("the second lookup came after the first");
-    assert_eq!(gap, LACNIC_SPACING);
+    assert_eq!(gap, Duration::from_secs(6));
 }
 
 #[test]

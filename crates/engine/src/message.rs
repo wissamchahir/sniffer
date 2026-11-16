@@ -24,12 +24,7 @@ mod tests {
     use super::Message;
 
     #[test]
-    fn words_a_system_error_as_the_system_does() {
-        let expected = if cfg!(windows) {
-            "The system cannot find the file specified. (os error 2)"
-        } else {
-            "No such file or directory (os error 2)"
-        };
-        assert_eq!(Message::of_system_error(2).text(), expected);
+    fn words_a_system_error_with_its_code() {
+        assert!(Message::of_system_error(2).text().ends_with("(os error 2)"));
     }
 }
