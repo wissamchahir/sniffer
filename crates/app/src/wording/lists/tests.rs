@@ -6,7 +6,7 @@ use sniffer_engine::lists::{
 };
 use std::net::{IpAddr, Ipv4Addr};
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::block::AddressBlock;
 use sniffer_engine::hiding::{Protocol, Rule, RuleId, RuleKind, Target};
 use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};

@@ -6,7 +6,7 @@ use std::thread;
 use crate::test_support::fixed;
 use proptest::prelude::*;
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::block::AddressBlock;
 use sniffer_engine::hiding::{Protocol, RuleKind, Target};
 use sniffer_engine::http::HttpsAddress;
@@ -1368,7 +1368,7 @@ fn a_trial_stops_with_the_reason_its_lists_service_stopped() {
         || {
             crate::test_support::engine(TestCapture::with(vec![wi_fi()], Opening::Panics))
                 .with_folders(Err(sniffer_engine::folders::FolderError::Windows(
-                    sniffer_engine::message::Message::new("this test keeps no lists"),
+                    Message::new("this test keeps no lists"),
                 )))
                 .watching(
                     ScriptedNetwork::refusing(NO_SERVER)
@@ -1604,7 +1604,7 @@ fn says_what_keeps_it_from_refreshing() {
         || {
             crate::test_support::stepped()
                 .with_folders(Err(sniffer_engine::folders::FolderError::Windows(
-                    sniffer_engine::message::Message::new("this test keeps no history"),
+                    Message::new("this test keeps no history"),
                 )))
                 .watching(ScriptedNetwork::offline())
                 .capturing(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new())))

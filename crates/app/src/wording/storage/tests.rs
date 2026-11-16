@@ -1,3 +1,5 @@
+use std::io::{self, ErrorKind};
+
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::message::Message;
 use sniffer_engine::storage::{
@@ -10,7 +12,7 @@ use super::{address_list_failure, edit_error, export_failure, import_failure, st
 
 #[test]
 fn words_why_storage_cannot_be_used() {
-    let file = FileFailure::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    let file = FileFailure::from(io::Error::from(ErrorKind::PermissionDenied));
     let problems = [
         (
             Problem::NoFolders(FolderError::Windows(Message::new("Element not found."))),
@@ -147,7 +149,7 @@ fn words_why_a_notebook_cannot_be_exported() {
 
 #[test]
 fn words_why_a_notebook_file_is_refused() {
-    let read_error = FileFailure::from(std::io::Error::from(std::io::ErrorKind::Other));
+    let read_error = FileFailure::from(io::Error::from(ErrorKind::Other));
     let failures = [
         (
             ImportFailure::TooBig {
@@ -246,7 +248,7 @@ fn words_why_a_notebook_file_is_refused() {
 
 #[test]
 fn words_why_an_address_list_is_refused() {
-    let read_error = FileFailure::from(std::io::Error::from(std::io::ErrorKind::Other));
+    let read_error = FileFailure::from(io::Error::from(ErrorKind::Other));
     let failures = [
         (
             AddressListFailure::TooBig {

@@ -2,7 +2,7 @@ use super::general::{JSON_ONLY, ON_OR_OFF_TAKES};
 use crate::command::CommandText;
 use sniffer_engine::setting::{Kind, Setting};
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 
 pub(crate) const SETTINGS_COMMAND: CommandText = CommandText {
     usage: "sniffer settings [--json]",

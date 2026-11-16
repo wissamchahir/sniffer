@@ -12,7 +12,7 @@ use sniffer_engine::arp::Claim;
 use sniffer_engine::capture::{
     CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL, Statistics, Unopened,
 };
-use sniffer_engine::lock::Recovered;
+use sniffer_engine::lock::Recovered as _;
 
 use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
 use sniffer_engine::message::Message;
@@ -812,9 +812,9 @@ fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
     );
 }
 
-struct FailureAfterTheFirstFrame<'a> {
+struct FailureAfterTheFirstFrame<'sniffer> {
     written: Vec<u8>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     release: Option<Sender<()>>,
 }
 
@@ -1025,9 +1025,9 @@ fn says_when_it_cannot_save_the_table() {
     );
 }
 
-struct Releasing<'a> {
+struct Releasing<'sniffer> {
     written: Vec<u8>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     release: Option<Sender<()>>,
 }
 
@@ -1266,9 +1266,9 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
     assert!(frames[2].contains("0 packets/s, 0 B/s"), "{text}");
 }
 
-struct Delivering<'a> {
+struct Delivering<'sniffer> {
     written: Vec<u8>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     release: Option<Sender<()>>,
 }
 
@@ -1370,9 +1370,9 @@ fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_fir
     assert!(frames[0].contains("\n0 peers\n"), "{text}");
 }
 
-struct Timed<'a> {
+struct Timed<'sniffer> {
     frames: Vec<Instant>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     release: Option<Sender<()>>,
 }
 
@@ -1643,9 +1643,9 @@ fn ends_saying_why_when_the_capture_fails() {
     );
 }
 
-struct RefusingOnFirstFrame<'a> {
+struct RefusingOnFirstFrame<'sniffer> {
     written: Vec<u8>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     computer: TestCapture,
     release: Option<Sender<()>>,
 }

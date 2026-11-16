@@ -5,17 +5,16 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use sniffer_engine::hiding::Target;
-use sniffer_engine::lock::Recovered;
-use sniffer_engine::sniffer::Sniffer;
-
-use sniffer_engine::message::Message;
-use sniffer_engine::service::{StartError, StartFailure};
-
-use crate::test_support::fixed;
 use proptest::prelude::*;
+use sniffer_engine::hiding::Target;
+use sniffer_engine::lock::Recovered as _;
+use sniffer_engine::message::Message;
+use sniffer_engine::network::ScriptedNetwork;
+use sniffer_engine::service::{StartError, StartFailure};
+use sniffer_engine::sniffer::{Parts, Sniffer};
+use sniffer_engine::test_support::{PATIENCE, hold_storage_until_asked_to_stop};
 
 use super::{
     CommandFailure, CommandOption, FLAG_PREFIX, FOR_FLAG, Format, commands, deadline_at, main,
@@ -23,10 +22,9 @@ use super::{
     with_storage,
 };
 use crate::test_support::{
-    Listens, Moment, Opening, Outcome, Scratch, TestCapture, run_without_engine, wi_fi,
+    self, Listens, Moment, Opening, Outcome, Scratch, TestCapture, fixed, run_without_engine, wi_fi,
 };
-
-const PATIENCE: Duration = sniffer_engine::test_support::PATIENCE;
+use crate::wording::HELP_COMMAND;
 
 const HELP_LINE: &str = "  sniffer help";
 
@@ -40,7 +38,7 @@ fn help_lists_every_command_with_its_usage() {
             .output
             .lines()
             .any(|line| line.starts_with(HELP_LINE)
-                && line.ends_with(&format!("  {}", crate::wording::HELP_COMMAND.summary)))
+                && line.ends_with(&format!("  {}", HELP_COMMAND.summary)))
     );
     for command in commands() {
         assert!(
@@ -205,18 +203,18 @@ fn runs_help_when_no_command_is_given() {
 
 #[cfg(unix)]
 fn unreadable_argument() -> OsString {
-    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::ffi::OsStringExt as _;
     OsString::from_vec(vec![0xff])
 }
 
 #[cfg(windows)]
 fn unreadable_argument() -> OsString {
-    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::ffi::OsStringExt as _;
     OsString::from_wide(&[0xD800])
 }
 
 fn run_main(arguments: &[OsString]) -> Outcome {
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let (mut output, mut errors) = (Vec::new(), Vec::new());
     let code = main(arguments.iter().cloned(), &mut output, &mut errors, &host);
     Outcome {
@@ -454,7 +452,7 @@ fn refuses_an_option_given_twice() {
 #[test]
 fn fails_when_its_output_is_closed() {
     let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let code = run(&given(&["help"]), &mut closed, &mut errors, &host);
     assert_eq!(code, 1);
     assert_eq!(
@@ -466,7 +464,7 @@ fn fails_when_its_output_is_closed() {
 #[test]
 fn refuses_a_deadline_no_instant_can_hold() {
     assert_eq!(
-        deadline_at(std::time::Instant::now(), Duration::MAX),
+        deadline_at(Instant::now(), Duration::MAX),
         Err(CommandFailure::Usage(
             "--for is longer than Sniffer can wait.".to_owned()
         ))
@@ -520,13 +518,13 @@ fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
     let address = "203.0.113.7";
     let peer = address.parse().expect("an address");
     let storage = Sniffer::assemble(
-        crate::test_support::stepped()
+        test_support::stepped()
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
             .with_folders(Ok(folders.clone()))
-            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            .watching(ScriptedNetwork::offline())
             .parts(),
         None,
     )
@@ -538,7 +536,7 @@ fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
     let (release, gate) = mpsc::channel();
     let gate = Mutex::new(Some(gate));
     let parts = move || {
-        crate::test_support::stepped()
+        test_support::stepped()
             .capturing(TestCapture {
                 npcap: None,
                 should_panic_on_detection: true,
@@ -548,10 +546,10 @@ fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics)
             })
             .with_folders(Ok(folders.clone()))
-            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            .watching(ScriptedNetwork::offline())
             .parts()
     };
-    let host = crate::test_support::host().assembling(&parts);
+    let host = test_support::host().assembling(&parts);
     let mut output = Releasing {
         written: Vec::new(),
         release: Some(release),
@@ -588,16 +586,16 @@ fn a_failed_command_reports_before_a_blocked_service_can_stop() {
     let written_in_thread = Arc::clone(&written);
     let command = thread::spawn(move || {
         let parts = move || {
-            crate::test_support::stepped()
+            test_support::stepped()
                 .capturing(TestCapture {
                     gate: Some(Arc::clone(&gate)),
                     ..TestCapture::with(vec![wi_fi()], Opening::Panics)
                 })
                 .with_folders(Ok(folders.clone()))
-                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+                .watching(ScriptedNetwork::offline())
                 .parts()
         };
-        let host = crate::test_support::host().assembling(&parts);
+        let host = test_support::host().assembling(&parts);
         let mut output = Vec::new();
         let mut errors = ReportingErrors {
             written: written_in_thread,
@@ -627,19 +625,19 @@ fn a_failed_command_waits_for_a_last_save_still_running_when_it_stops() {
     let folder = Scratch::new();
     let folders = folder.folders();
     let parts = move || {
-        crate::test_support::stepped()
+        test_support::stepped()
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
             .with_folders(Ok(folders.clone()))
-            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            .watching(ScriptedNetwork::offline())
             .parts()
     };
-    let host = crate::test_support::host().assembling(&parts);
+    let host = test_support::host().assembling(&parts);
     let mut finished = None;
     let outcome = with_engine(&host, |sniffer| {
-        let held = sniffer_engine::test_support::hold_storage_until_asked_to_stop(sniffer);
+        let held = hold_storage_until_asked_to_stop(sniffer);
         held.started
             .recv_timeout(PATIENCE)
             .expect("the storage thread takes the query");
@@ -660,16 +658,16 @@ fn a_failed_command_waits_for_a_last_save_still_running_when_it_stops() {
     assert_eq!(second.stop(), Ok(()));
 }
 
-fn offline_parts(folder: &Scratch) -> impl Fn() -> sniffer_engine::sniffer::Parts + use<> {
+fn offline_parts(folder: &Scratch) -> impl Fn() -> Parts + use<> {
     let folders = folder.folders();
     move || {
-        crate::test_support::stepped()
+        test_support::stepped()
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
             .with_folders(Ok(folders.clone()))
-            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            .watching(ScriptedNetwork::offline())
             .parts()
     }
 }
@@ -679,7 +677,7 @@ fn listens_for_ctrl_c_while_an_engine_works_and_stops_once_it_stopped() {
     let folder = Scratch::new();
     let parts = offline_parts(&folder);
     let listens = Listens::default();
-    let host = crate::test_support::host()
+    let host = test_support::host()
         .assembling(&parts)
         .listening_to(&listens);
     let outcome = with_engine(&host, |_| Ok(listens.moments()));
@@ -703,7 +701,7 @@ fn keeps_listening_until_a_failed_command_stops_its_engine() {
     let folder = Scratch::new();
     let parts = offline_parts(&folder);
     let listens = Listens::default();
-    let host = crate::test_support::host()
+    let host = test_support::host()
         .assembling(&parts)
         .listening_to(&listens);
     let failed = with_engine(&host, |_| {
@@ -725,7 +723,7 @@ fn listens_while_it_pings_and_never_for_storage_alone() {
     let folder = Scratch::new();
     let parts = offline_parts(&folder);
     let listens = Listens::default();
-    let host = crate::test_support::host()
+    let host = test_support::host()
         .assembling(&parts)
         .listening_to(&listens);
     let pinged = with_pinging(&host, |_| {

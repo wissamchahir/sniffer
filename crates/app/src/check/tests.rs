@@ -7,11 +7,13 @@ use sniffer_engine::devices::{NeighbourRow, NeighbourState};
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::NpcapProblem;
 use sniffer_engine::sniffer::Parts;
-use sniffer_engine::test_support::{INTERNET_PEER, ScriptedNeighbours, outdated_npcap};
+use sniffer_engine::test_support::{INTERNET_PEER, Scratch, ScriptedNeighbours, outdated_npcap};
 
-use crate::test_support::{Opening, TestCapture, WI_FI_ID, hotspot, wi_fi};
-use crate::test_support::{Outcome, now, run_creating};
-use crate::test_support::{fresh, kept};
+use crate::command::tests::reference;
+use crate::recording;
+use crate::test_support::{
+    self, Opening, Outcome, TestCapture, WI_FI_ID, fresh, hotspot, kept, now, run_creating, wi_fi,
+};
 
 const HEADING: &str = "Checked Npcap, the adapters and console sharing.\n";
 const CAPTURED: &str =
@@ -48,12 +50,12 @@ fn check_with(
     run_creating(
         &arguments,
         move || {
-            crate::test_support::engine(computer())
+            test_support::engine(computer())
                 .naming(neighbours.clone())
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     )
 }
 
@@ -63,7 +65,7 @@ fn check(arguments: &[&str], computer: impl Fn() -> TestCapture + Send + 'static
 
 fn check_kept(arguments: &[&str], parts: impl Fn() -> Parts + Send + 'static) -> Outcome {
     let arguments: Vec<&str> = ["check"].iter().chain(arguments).copied().collect();
-    run_creating(&arguments, parts, "", crate::recording::create)
+    run_creating(&arguments, parts, "", recording::create)
 }
 
 fn problem(number: usize, title: &str, why: &str, remedy: &str) -> String {
@@ -499,15 +501,12 @@ fn says_which_rule_hides_every_peer() {
     );
 }
 
-fn check_kept_types(
-    root: &sniffer_engine::test_support::Scratch,
-    events: Vec<CaptureEvent>,
-) -> Outcome {
+fn check_kept_types(root: &Scratch, events: Vec<CaptureEvent>) -> Outcome {
     run_creating(
         &["types", "--for", "1", "--hide-address", "74.125.250.129"],
         kept(root.clone(), vec![wi_fi(), hotspot()], events),
         "",
-        crate::recording::create,
+        recording::create,
     )
 }
 
@@ -518,7 +517,7 @@ fn says_when_every_peer_shown_is_a_server_by_type() {
         &["lists"],
         kept(root.clone(), Vec::new(), Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(listed.code, 0, "{}", listed.errors);
     let cloudflare = sent(Ipv4Addr::new(173, 245, 48, 1), CONSOLE);
@@ -550,7 +549,7 @@ fn says_when_a_chosen_device_leaves_out_every_other_devices_packets() {
         &["choose", "--device", "28:6F:B9:01:02:03"],
         kept(root.clone(), Vec::new(), Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(chosen.code, 0, "{}", chosen.errors);
     let outcome = check_kept(
@@ -614,5 +613,5 @@ fn prints_each_problem_as_json_with_its_kind() {
         outcome.errors,
         "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
     );
-    crate::command::tests::reference::assert_documented("check", &outcome.output);
+    reference::assert_documented("check", &outcome.output);
 }

@@ -1,27 +1,29 @@
-use std::fs;
 use std::io::{self, Write};
+use std::net::IpAddr::V4;
 use std::net::Ipv4Addr;
-
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
 use std::time::{Duration, SystemTime};
+use std::{fs, thread};
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
+use sniffer_engine::capture::{CaptureEvent, CaptureFailure, NpcapError};
 use sniffer_engine::capturing::RunNumber;
 use sniffer_engine::datagram::{Datagram, Fragmentation, Header, Ports, Syn};
+use sniffer_engine::message::Message;
 use sniffer_engine::recording::Entry;
 use sniffer_engine::service::{Changes, Doorbell};
+use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
 use sniffer_engine::test_support::{
-    INTERNET_PEER, PATIENCE, THIS_COMPUTER, recorded_computer, until,
+    INTERNET_PEER, PATIENCE, THIS_COMPUTER, hold_capture_at_its_next_feed, recorded_computer,
+    until, waiting_outside,
 };
 
 use super::record_to;
 use crate::command::run;
-use crate::test_support::Recording;
-use crate::test_support::{Opening, Scratch, TestCapture, wi_fi};
-use crate::test_support::{run_creating, run_without_engine};
-use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
+use crate::recording;
+use crate::test_support::{
+    self, Opening, Recording, Scratch, TestCapture, run_creating, run_without_engine, wi_fi,
+};
 
 fn datagram() -> Datagram {
     Datagram {
@@ -67,14 +69,14 @@ fn records_every_field_of_a_real_capture_and_the_analyser_reports_them() {
     let outcome = run_creating(
         &["record", recording.path(), "--for", "1"],
         move || {
-            crate::test_support::engine(TestCapture::with(
+            test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(events.clone()),
             ))
             .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
     let saved = fs::read_to_string(&recording.file).expect("the recording");
@@ -119,14 +121,14 @@ fn records_a_capture_and_a_typed_note_to_a_new_file() {
     let outcome = run_creating(
         &["record", recording.path(), "--for", "1"],
         || {
-            crate::test_support::engine(TestCapture::with(
+            test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(vec![CaptureEvent::Datagram(datagram())]),
             ))
             .parts()
         },
         "friend left\n\n",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
     assert!(
@@ -166,7 +168,7 @@ fn from_device(remote: &str, hardware: [u8; 6]) -> CaptureEvent {
 
 fn parts_with(scratch: Scratch, events: Vec<CaptureEvent>) -> impl Fn() -> Parts + Send + 'static {
     move || {
-        crate::test_support::engine(TestCapture::with(
+        test_support::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::Delivers(events.clone()),
         ))
@@ -184,7 +186,7 @@ fn records_only_the_chosen_devices_packets() {
         &["choose", "--device", "28:6F:B9:01:02:03"],
         parts_with(scratch.clone(), Vec::new()),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(chosen.code, 0, "{}", chosen.errors);
     let recording = Recording::new();
@@ -198,7 +200,7 @@ fn records_only_the_chosen_devices_packets() {
             ],
         ),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     assert!(
@@ -213,10 +215,17 @@ fn records_only_the_chosen_devices_packets() {
         .iter()
         .filter_map(|entry| match entry {
             Entry::Datagram(datagram) => Some(datagram.remote),
-            _ => None,
+            Entry::Started { .. }
+            | Entry::Resumed { .. }
+            | Entry::Paused { .. }
+            | Entry::Closed { .. }
+            | Entry::Syn(_)
+            | Entry::Note { .. }
+            | Entry::Statistics { .. }
+            | Entry::Ended { .. } => None,
         })
         .collect();
-    assert_eq!(packets, [std::net::IpAddr::V4(INTERNET_PEER)]);
+    assert_eq!(packets, [V4(INTERNET_PEER)]);
 }
 
 #[test]
@@ -225,14 +234,14 @@ fn records_the_pause_and_resume_you_type() {
     let outcome = run_creating(
         &["record", recording.path(), "--for", "1"],
         || {
-            crate::test_support::engine(TestCapture::with(
+            test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
             .parts()
         },
         "pause\nresume\n",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
     let saved = recording.entries();
@@ -262,9 +271,9 @@ fn never_overwrites_a_file_and_opens_no_capture_for_it() {
     fs::write(&recording.file, "an evening's recording").expect("the file is written");
     let outcome = run_creating(
         &["record", recording.path()],
-        || crate::test_support::engine(TestCapture::with(vec![wi_fi()], Opening::Panics)).parts(),
+        || test_support::engine(TestCapture::with(vec![wi_fi()], Opening::Panics)).parts(),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 1);
     assert!(
@@ -297,18 +306,16 @@ fn ends_with_the_capture_when_it_fails() {
     let outcome = run_creating(
         &["record", recording.path(), "--for", "5"],
         || {
-            crate::test_support::engine(TestCapture::with(
+            test_support::engine(TestCapture::with(
                 vec![wi_fi()],
-                Opening::Fails(CaptureFailure::Npcap(
-                    sniffer_engine::capture::NpcapError::Said(
-                        sniffer_engine::message::Message::new("the adapter is gone"),
-                    ),
-                )),
+                Opening::Fails(CaptureFailure::Npcap(NpcapError::Said(Message::new(
+                    "the adapter is gone",
+                )))),
             ))
             .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 1);
     let saved = recording.entries();
@@ -332,14 +339,11 @@ fn closes_a_run_that_paused_before_the_end() {
     let outcome = run_creating(
         &["record", recording.path(), "--for", "1"],
         || {
-            crate::test_support::engine(TestCapture::with(
-                vec![wi_fi()],
-                Opening::Lists(Vec::new()),
-            ))
-            .parts()
+            test_support::engine(TestCapture::with(vec![wi_fi()], Opening::Lists(Vec::new())))
+                .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     let saved = recording.entries();
@@ -355,14 +359,14 @@ fn saves_every_packet_the_capture_delivered() {
     let outcome = run_creating(
         &["record", recording.path(), "--for", "1"],
         || {
-            crate::test_support::engine(TestCapture::with(
+            test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(vec![CaptureEvent::Datagram(datagram()); 50]),
             ))
             .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     let saved = recording.entries();
@@ -431,8 +435,7 @@ impl Write for Held {
         if self.is_first_flush {
             self.is_first_flush = false;
             let _ = self.flushed.send(());
-            let _ =
-                sniffer_engine::test_support::waiting_outside(|| self.gate.recv_timeout(PATIENCE));
+            let _ = waiting_outside(|| self.gate.recv_timeout(PATIENCE));
         }
         Ok(())
     }
@@ -443,13 +446,13 @@ const FLOOD: usize = 33_000;
 #[test]
 fn says_when_the_capture_service_left_packets_behind() {
     let computer = TestCapture::with(vec![wi_fi()], Opening::Holds);
-    let sniffer = Sniffer::assemble(crate::test_support::engine(computer.clone()).parts(), None)
+    let sniffer = Sniffer::assemble(test_support::engine(computer.clone()).parts(), None)
         .expect("the Sniffer starts");
     assert_eq!(
         sniffer.ready(
             &[Need::Started(Some(Choice::Automatic))],
             None,
-            &crate::test_support::is_never_interrupted
+            &test_support::is_never_interrupted
         ),
         Readiness::Ready
     );
@@ -457,8 +460,8 @@ fn says_when_the_capture_service_left_packets_behind() {
         sniffer.capture().state.live_run().map(|run| run.number),
         Some(RunNumber::of(1))
     );
-    let held = sniffer_engine::test_support::hold_capture_at_its_next_feed(&sniffer)
-        .expect("the capture service takes the subscriber");
+    let held =
+        hold_capture_at_its_next_feed(&sniffer).expect("the capture service takes the subscriber");
     held.entered
         .recv()
         .expect("the capture service reaches the subscriber");
@@ -472,13 +475,13 @@ fn says_when_the_capture_service_left_packets_behind() {
         .send(())
         .expect("the capture service is released");
     let drained = sent.saturating_sub(1);
-    assert!(crate::test_support::until_true(&sniffer, || sniffer
+    assert!(test_support::until_true(&sniffer, || sniffer
         .handled()
         .total()
         == drained));
     let recording = Recording::new();
     let path = recording.path().to_owned();
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Vec::new();
     record_to(
         &sniffer,
@@ -526,7 +529,7 @@ fn says_when_packets_were_left_behind() {
     let path = recording.path().to_owned();
     let (ended, ending) = mpsc::channel();
     let command = thread::spawn(move || {
-        let parts = move || crate::test_support::engine(feeding.clone()).parts();
+        let parts = move || test_support::engine(feeding.clone()).parts();
         let gate = Mutex::new(Some(gate));
         let flushed = Mutex::new(Some(flushed));
         let create = move |_path: &str| -> io::Result<Box<dyn Write + Send>> {
@@ -541,9 +544,7 @@ fn says_when_packets_were_left_behind() {
                 gate: gate.lock().expect("the gate").take().expect("one gate"),
             }))
         };
-        let host = crate::test_support::host()
-            .assembling(&parts)
-            .creating(&create);
+        let host = test_support::host().assembling(&parts).creating(&create);
         let arguments = vec![
             "record".to_owned(),
             path,
@@ -627,7 +628,7 @@ fn says_when_the_recorder_thread_panicked() {
     let outcome = run_creating(
         &["record", recording.path(), "--for", "0"],
         || {
-            crate::test_support::engine(TestCapture::with(
+            test_support::engine(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
             ))
@@ -648,7 +649,7 @@ fn says_when_the_recording_could_not_be_saved() {
         let outcome = run_creating(
             &["record", "full.recording", "--for", seconds],
             || {
-                crate::test_support::engine(TestCapture::with(
+                test_support::engine(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(vec![CaptureEvent::Datagram(datagram())]),
                 ))

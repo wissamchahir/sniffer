@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::recorder::{RecordingError, RecordingFailure};
 use sniffer_engine::recording::{LONGEST_LINE, Marker, ReadError};
 use sniffer_engine::storage::SaveFailure;
@@ -147,6 +147,8 @@ pub(crate) fn read_error(error: &ReadError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use sniffer_engine::capturing::RunNumber;
     use sniffer_engine::message::Message;
     use sniffer_engine::recorder::{RecordingError, RecordingFailure};
@@ -250,7 +252,7 @@ mod tests {
             ),
             (SaveFailure::AlreadyExists, "the file already exists"),
             (
-                SaveFailure::Other(std::io::Error::other("the disk is full")),
+                SaveFailure::Other(io::Error::other("the disk is full")),
                 "the disk is full",
             ),
         ];

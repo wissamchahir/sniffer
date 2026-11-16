@@ -40,7 +40,7 @@ fn refuses_an_unknown_command_on_windows() {
 #[test]
 fn refuses_a_path_that_is_not_text_on_windows() {
     use std::ffi::OsString;
-    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::ffi::OsStringExt as _;
 
     let output = Command::new(env!("CARGO_BIN_EXE_sniffer"))
         .arg("record")

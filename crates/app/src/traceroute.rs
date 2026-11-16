@@ -320,7 +320,7 @@ mod tests {
             delay: milliseconds(6),
             kind: Unreachable::Network,
         };
-        let pinger = ScriptedPinger::replying([
+        let refusing_pinger = ScriptedPinger::replying([
             expired(ROUTER, 1),
             expired(ROUTER, 1),
             expired(ROUTER, 1),
@@ -328,7 +328,7 @@ mod tests {
             refusal,
             Reply::TimedOut,
         ]);
-        let outcome = traced(&["203.0.113.7", "--json"], &pinger);
+        let outcome = traced(&["203.0.113.7", "--json"], &refusing_pinger);
         assert_eq!(outcome.code, 1);
         assert_eq!(
             outcome.output,

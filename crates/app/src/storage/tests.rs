@@ -1853,8 +1853,8 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
         .lines()
         .find(|line| line.starts_with("Last seen"))
         .expect("a Last seen line");
-    let at_last = base + Duration::from_secs(10);
-    let at_last = format!("{}  {}", wording::utc(at_last), wording::utc(at_last));
+    let last_time = base + Duration::from_secs(10);
+    let at_last = format!("{}  {}", wording::utc(last_time), wording::utc(last_time));
     assert!(last_seen.contains(&at_last), "{last_seen}");
     let rejoins = printed
         .output
@@ -2325,7 +2325,7 @@ proptest! {
             IpAddr::V6(Ipv6Addr::from_bits(ipv6)),
         ] {
             let arguments = vec![PEER_FLAG.to_owned(), peer.to_string()];
-            let found = options(&arguments, crate::wording::PEER_COMMAND.options).expect("a known option");
+            let found = options(&arguments, wording::PEER_COMMAND.options).expect("a known option");
             prop_assert_eq!(address(&found), Ok(peer));
         }
     }
@@ -2334,7 +2334,7 @@ proptest! {
     fn reads_any_text_as_a_peer_or_refuses_it(text in any::<String>()) {
         prop_assume!(!text.starts_with("--"));
         let arguments = vec![PEER_FLAG.to_owned(), text.clone()];
-        let found = options(&arguments, crate::wording::PEER_COMMAND.options).expect("a known option");
+        let found = options(&arguments, wording::PEER_COMMAND.options).expect("a known option");
         if text.parse::<IpAddr>().is_err() {
             prop_assert!(
                 matches!(address(&found), Err(CommandFailure::Usage(_))),

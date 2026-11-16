@@ -4,7 +4,7 @@ mod windows;
 #[cfg(windows)]
 pub(crate) use windows::show;
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::alerts::{Alert, AlertKind};
 use sniffer_engine::message::Message;
 

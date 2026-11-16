@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasured};
 use std::fmt::Display;
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::analysis::{Counted, Ending, Facts, Series, Spread};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::microseconds::Microseconds;

@@ -103,10 +103,10 @@ fn process(sighting: &Sighting) -> Option<&str> {
 }
 
 pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) -> Vec<String> {
-    let [country, place, network, kind, organization, hostname] = wording::PEER_DETAIL_LABELS;
+    let [country_label, place, network, kind, organization, hostname] = wording::PEER_DETAIL_LABELS;
     [
         detail(
-            country,
+            country_label,
             sighting
                 .country
                 .as_ref()

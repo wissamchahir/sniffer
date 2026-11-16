@@ -26,7 +26,9 @@ pub(crate) fn ready_by(
 ) -> Result<Reached, CommandFailure> {
     match sniffer.ready(needs, deadline, host.is_interrupted) {
         Readiness::Late(_) => Ok(Reached::Late),
-        readiness => answer(readiness).map(|()| Reached::Ready),
+        readiness @ (Readiness::Ready | Readiness::Stopped(_) | Readiness::Interrupted) => {
+            answer(readiness).map(|()| Reached::Ready)
+        }
     }
 }
 

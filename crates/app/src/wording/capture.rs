@@ -104,12 +104,12 @@ pub(crate) fn watching(chosen: DeviceChoice, maker: Option<&str>) -> String {
 }
 
 pub(crate) fn watching_process(process: &ProcessName, is_this_computer: bool) -> String {
-    let process = shown(process.as_str());
+    let process_text = shown(process.as_str());
     if is_this_computer {
-        format!("Watching only {process}'s traffic")
+        format!("Watching only {process_text}'s traffic")
     } else {
         format!(
-            "Only this PC's own traffic names a process, so Sniffer counts every packet here, not only {process}'s"
+            "Only this PC's own traffic names a process, so Sniffer counts every packet here, not only {process_text}'s"
         )
     }
 }
@@ -425,12 +425,12 @@ pub(crate) fn listing_failure(failure: &ListFailure) -> String {
             host,
             problem,
         } => {
-            let problem = match problem {
+            let problem_text = match problem {
                 NetmaskProblem::Missing => "has no netmask".to_owned(),
                 NetmaskProblem::Unreadable(netmask) => format!("has the netmask {netmask}"),
             };
             format!(
-                "the console adapter {adapter} has the address {host}, which {problem}, \
+                "the console adapter {adapter} has the address {host}, which {problem_text}, \
                  so Sniffer can't tell the console's traffic from this PC's."
             )
         }

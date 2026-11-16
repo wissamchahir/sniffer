@@ -1,7 +1,8 @@
 use std::fmt::Display;
 use std::fs;
-use std::io::Write;
+use std::io::Write as _;
 use std::path::Path;
+use std::process;
 
 use etherparse::{Ipv4HeaderSlice, PacketBuilder, VlanId};
 
@@ -19,7 +20,7 @@ const IP_HEADER_BYTES: usize = 20;
 
 fn fail(error: impl Display) -> ! {
     eprintln!("the seed frame could not be built: {error}");
-    std::process::exit(1)
+    process::exit(1)
 }
 
 fn finish(frame: Vec<u8>, written: Result<(), impl Display>) -> Vec<u8> {

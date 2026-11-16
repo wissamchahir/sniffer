@@ -178,11 +178,11 @@ fn production_literals(source: &str) -> Vec<(usize, String)> {
                             }
                         }
                         Token::Semicolon if depth == 0 => break,
-                        _ => {}
+                        Token::Literal { .. } | Token::Semicolon | Token::TestOnly => {}
                     }
                 }
             }
-            _ => {}
+            Token::Open(_) | Token::Close(_) | Token::Semicolon => {}
         }
     }
     literals

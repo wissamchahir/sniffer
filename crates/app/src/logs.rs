@@ -72,11 +72,15 @@ mod tests {
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::log::{LOG_CEILING, LOG_FILE};
     use sniffer_engine::message::Message;
+    use sniffer_engine::network::ScriptedNetwork;
     use sniffer_engine::sniffer::Parts;
-    use sniffer_engine::test_support::{Opening, Scratch, TestCapture, wi_fi};
+    use sniffer_engine::test_support::{Opening, Scratch, THIS_COMPUTER, TestCapture, wi_fi};
 
-    use crate::test_support::CLASSED_PEERS;
-    use crate::test_support::{Listens, Moment, Outcome, run_creating, run_creating_with};
+    use crate::command::tests::reference;
+    use crate::test_support::{
+        self, CLASSED_PEERS, Listens, Moment, Outcome, run_creating, run_creating_with,
+    };
+    use crate::{command, recording};
 
     fn parts_of(
         scratch: &Scratch,
@@ -84,8 +88,8 @@ mod tests {
     ) -> impl Fn() -> Parts + Send + 'static {
         let folders = scratch.folders();
         move || {
-            crate::test_support::stepped()
-                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            test_support::stepped()
+                .watching(ScriptedNetwork::offline())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(events.clone()),
@@ -96,12 +100,7 @@ mod tests {
     }
 
     fn run(scratch: &Scratch, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
-        run_creating(
-            arguments,
-            parts_of(scratch, events),
-            "",
-            crate::recording::create,
-        )
+        run_creating(arguments, parts_of(scratch, events), "", recording::create)
     }
 
     fn entries(log: &str) -> Vec<&str> {
@@ -140,7 +139,7 @@ mod tests {
         assert!(started < closed, "{}", logged.output);
         for kept in [
             peer.to_string(),
-            sniffer_engine::test_support::THIS_COMPUTER.to_string(),
+            THIS_COMPUTER.to_string(),
             "NPF_".to_owned(),
         ] {
             assert!(!logged.output.contains(&kept), "{kept}\n{}", logged.output);
@@ -170,17 +169,17 @@ mod tests {
         let parts = parts_of(&scratch, Vec::new());
         let listens = Listens::default();
         let is_interrupted = || true;
-        let host = crate::test_support::host()
+        let host = test_support::host()
             .assembling(&parts)
             .interrupted_by(&is_interrupted)
             .listening_to(&listens);
         let given =
             |words: &[&str]| -> Vec<String> { words.iter().map(|&word| word.to_owned()).collect() };
         let (mut output, mut errors) = (Vec::new(), Vec::new());
-        let read = crate::command::run(&given(&["logs"]), &mut output, &mut errors, &host);
+        let read = command::run(&given(&["logs"]), &mut output, &mut errors, &host);
         assert_eq!(read, 0, "{}", String::from_utf8_lossy(&errors));
         assert_eq!(listens.moments(), []);
-        let followed = crate::command::run(
+        let followed = command::run(
             &given(&["logs", "--follow"]),
             &mut output,
             &mut errors,
@@ -202,7 +201,7 @@ mod tests {
             &["logs", "--follow"],
             parts_of(&scratch, Vec::new()),
             "",
-            crate::recording::create,
+            recording::create,
             move || {
                 let look = looks.fetch_add(1, Ordering::SeqCst);
                 if look == 0 {
@@ -238,7 +237,7 @@ mod tests {
                 ""
             )
         );
-        crate::command::tests::reference::assert_documented("logs", &printed.output);
+        reference::assert_documented("logs", &printed.output);
     }
 
     #[test]
@@ -267,14 +266,14 @@ mod tests {
         let unfound = run_creating(
             &["logs"],
             || {
-                crate::test_support::stepped()
+                test_support::stepped()
                     .with_folders(Err(FolderError::Windows(Message::new(
                         "Element not found.",
                     ))))
                     .parts()
             },
             "",
-            crate::recording::create,
+            recording::create,
         );
         assert_eq!(unfound.code, 1);
         assert_eq!(

@@ -1,19 +1,20 @@
 use std::ffi::OsStr;
+use std::fmt::Display;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::analysis::{self, Ending, Facts};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::export::owner_key;
 use sniffer_engine::location::Locations;
+use sniffer_engine::storage::{Policy, SaveFailure, SavedFile};
 
 use crate::command::{CommandFailure, Host, SAVE_FLAG, chosen_format, options, print};
 use crate::json::Json;
 use crate::wording;
-use sniffer_engine::storage::{Policy, SaveFailure, SavedFile};
 
 pub(super) fn analyse(
     arguments: &[String],
@@ -23,9 +24,7 @@ pub(super) fn analyse(
     let (format, arguments) = chosen_format(arguments)?;
     let (path, rest) = super::first_path(&arguments, wording::NO_RECORDING_TO_ANALYSE)?;
     let options = options(rest, wording::ANALYSE_COMMAND.options)?;
-    let unable = |reason: &dyn std::fmt::Display| {
-        CommandFailure::Unable(wording::unanalysable(path, reason))
-    };
+    let unable = |reason: &dyn Display| CommandFailure::Unable(wording::unanalysable(path, reason));
     let file = File::open(path).map_err(|error| unable(&error))?;
     let name = Path::new(path)
         .file_name()
@@ -136,10 +135,12 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use sniffer_engine::export;
     use sniffer_engine::recording::first_line;
+    use sniffer_engine::test_support::Scratch;
 
-    use crate::test_support::Recording;
-    use crate::test_support::run_without_engine;
+    use crate::command::tests::reference;
+    use crate::test_support::{Recording, run_without_engine};
 
     fn evening() -> String {
         format!(
@@ -188,15 +189,15 @@ mod tests {
         let report = outcome.output.strip_suffix(&saved).unwrap_or_default();
         let report = report.strip_suffix('\n').unwrap_or_default();
         for part in [
-            format!("{{\"recording\":{},", sniffer_engine::export::json_text(&name)),
+            format!("{{\"recording\":{},", export::json_text(&name)),
             "\"observed_seconds\":2,\"runs\":1,\"packets\":2,\"ending\":\"ended\",\"kernel\":[],\"notes\":[{\"at_seconds\":1,\"text\":\"home\"}],".to_owned(),
             "\"peers\":[{\"address\":\"81.2.0.1\",\"country\":\"RU\",\"network_number\":12389,\"network_name\":\"PJSC Rostelecom\",\"owner\":\"unlisted\",\"sent_packets\":1,\"sent_bytes\":60,\"received_packets\":1,\"received_bytes\":60}],".to_owned(),
-            format!("\"report\":{},", sniffer_engine::export::json_text(report)),
-            format!("\"numbers\":{}}}\n", sniffer_engine::export::json_text(&saved)),
+            format!("\"report\":{},", export::json_text(report)),
+            format!("\"numbers\":{}}}\n", export::json_text(&saved)),
         ] {
             assert!(json.output.contains(&part), "{part}\n{}", json.output);
         }
-        crate::command::tests::reference::assert_documented("analyse", &json.output);
+        reference::assert_documented("analyse", &json.output);
     }
 
     #[test]
@@ -345,7 +346,7 @@ mod tests {
     fn refuses_a_target_that_names_a_folder() {
         let recording = Recording::new();
         fs::write(&recording.file, evening()).expect("the recording is written");
-        let folder = sniffer_engine::test_support::Scratch::new();
+        let folder = Scratch::new();
         let path = folder.path().to_str().expect("a path in text");
         let outcome = run_without_engine(&["analyse", recording.path(), "--save", path]);
         assert_eq!(

@@ -1,3 +1,5 @@
+use std::process::ExitCode;
+
 #[cfg(any(windows, test))]
 mod alerts;
 #[cfg(any(windows, test))]
@@ -57,7 +59,7 @@ mod wording;
 mod wording;
 
 #[cfg(windows)]
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     windows::main()
 }
 
@@ -66,9 +68,9 @@ fn main() -> std::process::ExitCode {
     clippy::print_stderr,
     reason = "a build that can't run says so before it exits"
 )]
-fn main() -> std::process::ExitCode {
+fn main() -> ExitCode {
     eprintln!("{}", wording::WINDOWS_ONLY);
-    std::process::ExitCode::FAILURE
+    ExitCode::FAILURE
 }
 
 #[cfg(test)]

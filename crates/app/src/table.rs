@@ -1,4 +1,5 @@
 use std::borrow::Borrow;
+use std::iter;
 
 pub(crate) fn text<S>(lines: &[S]) -> String
 where
@@ -9,7 +10,7 @@ where
 
 pub(crate) fn headed(headings: &[&str], rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
     let headings = headings.iter().map(|&heading| heading.to_owned()).collect();
-    lines(std::iter::once(headings).chain(rows))
+    lines(iter::once(headings).chain(rows))
 }
 
 pub(crate) fn lines(rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {

@@ -7,7 +7,7 @@ use super::target::resolve;
 use crate::command::{
     CommandFailure, Host, chosen_format, options, rendered, with_engine, with_storage, write_text,
 };
-use crate::wording;
+use crate::{sightings, waiting, wording};
 
 pub(super) fn peer(
     arguments: &[String],
@@ -20,15 +20,15 @@ pub(super) fn peer(
     let text = with_engine(host, |sniffer| {
         let notes = sniffer.notes(peer)?;
         let found = sniffer.history(peer)?;
-        crate::waiting::ready(sniffer, host, &[Need::Lists, Need::Addresses(vec![peer])])?;
+        waiting::ready(sniffer, host, &[Need::Lists, Need::Addresses(vec![peer])])?;
         let sightings = sniffer.sightings_of(&[peer]);
         let peer_time = sniffer.local_time(peer);
         let sighting = sightings.rows.first();
         Ok(rendered(
             format,
             || {
-                let details = sighting
-                    .map_or_default(|row| crate::sightings::peer_details(row, peer_time.as_ref()));
+                let details =
+                    sighting.map_or_default(|row| sightings::peer_details(row, peer_time.as_ref()));
                 render::peer(peer, &notes, found.as_ref(), &details)
             },
             || {

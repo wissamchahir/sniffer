@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::alerts::{AlertKind, AlertSettings, switch_of};
 use sniffer_engine::storage::{Edit, SettingValue};
 
@@ -9,8 +9,7 @@ use crate::command::{
     Subcommand, chosen_format, options, print, with_storage,
 };
 use crate::json::Json;
-use crate::table;
-use crate::wording;
+use crate::{table, wording};
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "alerts",
@@ -109,14 +108,14 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::sync::{Arc, Mutex};
 
-    use sniffer_engine::VariantArray;
+    use sniffer_engine::VariantArray as _;
     use sniffer_engine::alerts::AlertKind;
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::Datagram;
     use sniffer_engine::devices::{NeighbourRow, NeighbourState};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::line::DEFAULT_TARGET;
-    use sniffer_engine::lock::Recovered;
+    use sniffer_engine::lock::Recovered as _;
     use sniffer_engine::message::Message;
     use sniffer_engine::sniffer::Parts;
     use sniffer_engine::storage::refuse_setting;
@@ -124,8 +123,11 @@ mod tests {
         CONSOLE, FRIEND, GOOGLE, STEADY_DELAY, ScriptedNeighbours, ScriptedPinger, reply_after,
     };
 
-    use crate::test_support::{Opening, Scratch, TestCapture, hotspot, wi_fi};
-    use crate::test_support::{Outcome, run_creating, run_notifying};
+    use crate::command::tests::reference;
+    use crate::recording;
+    use crate::test_support::{
+        self, Opening, Outcome, Scratch, TestCapture, hotspot, run_creating, run_notifying, wi_fi,
+    };
     use crate::toast::{Blocker, Notice, Refusal, Step};
 
     fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
@@ -133,12 +135,12 @@ mod tests {
         run_creating(
             arguments,
             move || {
-                crate::test_support::stepped()
+                test_support::stepped()
                     .with_folders(Ok(folders.clone()))
                     .parts()
             },
             "",
-            crate::recording::create,
+            recording::create,
         )
     }
 
@@ -190,7 +192,7 @@ mod tests {
             listed.output,
             "{\"alerts\":[{\"name\":\"new-peer\",\"is_on\":false},{\"name\":\"listed-peer\",\"is_on\":false},{\"name\":\"new-device\",\"is_on\":false},{\"name\":\"line-loss\",\"is_on\":true}]}\n"
         );
-        crate::command::tests::reference::assert_documented("alerts", &listed.output);
+        reference::assert_documented("alerts", &listed.output);
     }
 
     #[test]
@@ -315,7 +317,7 @@ mod tests {
         pinger: ScriptedPinger,
     ) -> impl Fn() -> Parts + Send + 'static {
         move || {
-            crate::test_support::stepped()
+            test_support::stepped()
                 .capturing(capture.clone())
                 .naming(neighbours.clone())
                 .pinging(pinger.clone())
@@ -325,12 +327,7 @@ mod tests {
     }
 
     fn watched(parts: impl Fn() -> Parts + Send + 'static) -> Vec<String> {
-        let outcome = run_creating(
-            &["watch", "--for", "2"],
-            parts,
-            "",
-            crate::recording::create,
-        );
+        let outcome = run_creating(&["watch", "--for", "2"], parts, "", recording::create);
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         outcome
             .output
@@ -414,8 +411,8 @@ mod tests {
             &["watch", "--for", "2"],
             parts,
             "",
-            crate::recording::create,
-            crate::test_support::is_never_interrupted,
+            recording::create,
+            test_support::is_never_interrupted,
             move |notice: &Notice| {
                 recorded.lock().recovered().push(notice.clone());
                 answer.clone()
