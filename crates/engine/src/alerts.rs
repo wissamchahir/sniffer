@@ -6,7 +6,7 @@ use crate::VariantArray;
 use crate::adapter::Origin;
 use crate::devices::{Neighbour, Neighbourhood};
 use crate::line::LineState;
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::sightings::{Sighting, Sightings};
 use crate::sniffer::Sniffer;
 use crate::storage::Stored;

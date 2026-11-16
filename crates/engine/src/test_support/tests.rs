@@ -1,16 +1,18 @@
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use super::{
     Opening, PATIENCE, Page, ServedPages, TestCapture, adapter, fixtures, standard, wi_fi,
 };
-use crate::adapter::CaptureAdapter;
+use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::AddressBlock;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Unopened};
-use crate::capturing::CaptureSystem;
+use crate::capturing::CaptureSystem as _;
 use crate::datagram::Datagram;
 use crate::http::{
     Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Unreached,
@@ -34,7 +36,7 @@ fn capture() -> CaptureAdapter {
         name: adapter.name,
         description: adapter.description,
         network: AddressBlock::new(super::THIS_COMPUTER, 24).expect("a block"),
-        origin: crate::adapter::Origin::ThisComputer,
+        origin: Origin::ThisComputer,
     }
 }
 
@@ -91,7 +93,7 @@ fn counts_a_capture_only_once_its_adapter_and_mirroring_are_recorded() {
     let special = Arc::new(Registry::built_in());
     let (events, _heard) = mpsc::channel();
     let sink = Sink::new(move |event| events.send(event).is_ok());
-    std::thread::scope(|scope| {
+    thread::scope(|scope| {
         scope.spawn(|| {
             for _ in 0..OPENINGS {
                 assert_eq!(
@@ -205,7 +207,7 @@ fn holds_its_events_until_the_test_releases_them() {
     let (release, gate) = mpsc::channel();
     let computer = TestCapture::with(
         vec![wi_fi()],
-        Opening::DeliversWhen(Arc::new(std::sync::Mutex::new(gate)), vec![datagram(OTHER)]),
+        Opening::DeliversWhen(Arc::new(Mutex::new(gate)), vec![datagram(OTHER)]),
     );
     let (heard, _sink) = opened(&computer);
     assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
@@ -274,10 +276,10 @@ fn lists_the_adapters_a_capture_announces_at_once() {
 fn says_which_npcap_it_has_and_which_address_is_the_internet() {
     let computer = TestCapture::opened();
     assert_eq!(computer.detect_npcap(), Ok(standard()));
-    assert!(computer.touched.load(std::sync::atomic::Ordering::Acquire));
+    assert!(computer.touched.load(Ordering::Acquire));
     assert_eq!(
         computer.internet_address(),
-        Some(std::net::IpAddr::V4(super::THIS_COMPUTER))
+        Some(IpAddr::V4(super::THIS_COMPUTER))
     );
     assert_eq!(computer.list_adapters(), Ok(vec![wi_fi()]));
     assert!(!computer.has_delivered(0, datagram(OTHER)));

@@ -1,6 +1,6 @@
 use super::report::{Evidence, MeasuredValue, Outcome, Sample, Source, Unmeasured};
 use super::timeline::{Activity, Span, Timeline, is_in_play, segments};
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::analysis::{Facts, Owner, Packet, Series};
 use crate::datagram::Direction;
 use crate::session::Measurement;

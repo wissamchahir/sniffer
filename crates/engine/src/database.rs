@@ -3,6 +3,7 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::marker::PhantomData;
 use std::path::Path;
 use std::ptr::{self, NonNull};
+use std::slice;
 
 use crate::message::Message;
 
@@ -471,8 +472,8 @@ impl Row<'_> {
                 let pointer = unsafe { sqlite3_column_text(prepared, index) };
                 let bytes = usize::try_from(unsafe { sqlite3_column_bytes(prepared, index) })
                     .unwrap_or_default();
-                let text = (!pointer.is_null())
-                    .then(|| unsafe { std::slice::from_raw_parts(pointer, bytes) });
+                let text =
+                    (!pointer.is_null()).then(|| unsafe { slice::from_raw_parts(pointer, bytes) });
                 text_from(text)
             })
             .transpose()

@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 
 use crate::block::AddressBlock;
 use crate::lists::csv::rows;
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::lookups::Family;
 use crate::teredo;
 

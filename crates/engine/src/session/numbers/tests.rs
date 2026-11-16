@@ -4,7 +4,7 @@ use crate::test_support::fixed;
 use proptest::prelude::*;
 
 use super::{Contradiction, HEADING, Measurement, Message, Numbers, RecordingFacts, Refusal};
-use crate::VariantArray;
+use crate::VariantArray as _;
 
 pub(crate) const REPORT: &str = "\
 # Analysis of synthetic-lobby.recording

@@ -1,6 +1,8 @@
 use std::ffi::OsString;
-use std::os::windows::ffi::OsStringExt;
+use std::os::windows::ffi::OsStringExt as _;
 use std::path::PathBuf;
+#[cfg(test)]
+use std::process::Command;
 
 use sniffer_bindings::CoTaskMemFree;
 use sniffer_bindings::GUID;
@@ -33,7 +35,7 @@ pub(crate) fn known_folder(folder: &GUID) -> Result<PathBuf, FolderError> {
 
 #[cfg(test)]
 pub(crate) fn folder_dot_net_reports(name: &str) -> PathBuf {
-    let output = std::process::Command::new("powershell")
+    let output = Command::new("powershell")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -51,6 +53,7 @@ pub(crate) fn folder_dot_net_reports(name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::process;
 
     use sniffer_bindings::GUID;
@@ -84,7 +87,7 @@ mod tests {
             .put(&name, b"held", Durability::Unsynced)
             .expect("the lookups shelf takes a file");
         assert_eq!(
-            std::fs::read(
+            fs::read(
                 folders
                     .local()
                     .join("Cache")

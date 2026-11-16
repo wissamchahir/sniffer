@@ -105,6 +105,7 @@ mod tests {
     use crate::connectivity::Reach;
     use crate::lookups::{Command, Lookup, Registration, ResolvedHostname, ScriptedLookups};
 
+    use std::net::IpAddr;
     use std::time::Duration;
 
     #[test]
@@ -354,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_peer_waits_at_most_one_query_behind_other_peers_walks() {
-        let floods: [(std::net::IpAddr, &str); 3] = [
+        let floods: [(IpAddr, &str); 3] = [
             (ipv4([1, 1, 1, 1]), "a"),
             (ipv4([1, 1, 1, 2]), "b"),
             (ipv4([1, 1, 1, 3]), "c"),

@@ -10,6 +10,8 @@ use super::{
 use crate::block::AddressBlock;
 #[cfg(not(windows))]
 use crate::libpcap;
+#[cfg(windows)]
+use crate::npcap;
 
 fn adapter(name: &str, description: &str, address: [u8; 4], prefix_length: u8) -> Adapter {
     let address = Ipv4Addr::from(address);
@@ -426,7 +428,7 @@ fn prefers_the_ethernet_adapter_that_shares_the_connection() {
 #[cfg(windows)]
 #[test]
 fn lists_the_loopback_adapter_npcap_reports_with_its_network_with_npcap() {
-    let loaded = crate::npcap::detect().expect("Npcap loads");
+    let loaded = npcap::detect().expect("Npcap loads");
     let adapters = list(&loaded).expect("the system lists its adapters");
     let loopback = adapters
         .iter()

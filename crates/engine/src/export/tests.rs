@@ -5,11 +5,12 @@ use super::{
     Cell, column_names, csv, csv_field, json as json_text, kind_key, matched_kind, matched_name,
     matched_network, state_key,
 };
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::analysis::Spread;
 use crate::hiding::{Rule, RuleId, Target};
 use crate::json;
 use crate::json::Json;
+use crate::lists;
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::location::{AsNumber, Country, NetworkName, Place};
 use crate::lookups::ResolvedHostname;
@@ -131,7 +132,7 @@ fn with(rows: Vec<Sighting>) -> Sightings {
 }
 
 fn records(text: &str) -> Vec<Vec<String>> {
-    crate::lists::csv::records(text)
+    lists::csv::records(text)
         .map(|record| record.fields)
         .collect()
 }

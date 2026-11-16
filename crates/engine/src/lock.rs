@@ -16,7 +16,7 @@ mod tests {
     use std::sync::Mutex;
     use std::thread;
 
-    use super::Recovered;
+    use super::Recovered as _;
 
     #[test]
     fn takes_a_lock_that_no_one_poisoned() {

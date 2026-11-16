@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use super::Network;
 use crate::connectivity::{ConnectivityWatch, Reach};
 use crate::http::{Exchange, WinHttp};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::service::Sink;
 
 pub struct WindowsNetwork {
@@ -63,8 +63,9 @@ mod tests {
 
     use super::WindowsNetwork;
     use crate::connectivity::Reach;
-    use crate::network::Network;
+    use crate::network::Network as _;
     use crate::service::Sink;
+    use crate::test_support::PATIENCE;
 
     #[test]
     fn opens_windows_http_and_hands_both_of_its_hears_every_reach_over_the_internet() {
@@ -76,13 +77,7 @@ mod tests {
         let second = network.watch_reach(Sink::new(move |reach| heard.send(reach).is_ok()));
         assert_eq!(first.map(drop), Some(()));
         assert_eq!(second.map(drop), Some(()));
-        assert_eq!(
-            hearing.recv_timeout(crate::test_support::PATIENCE),
-            Ok(Reach::Internet)
-        );
-        assert_eq!(
-            hearing.recv_timeout(crate::test_support::PATIENCE),
-            Ok(Reach::Internet)
-        );
+        assert_eq!(hearing.recv_timeout(PATIENCE), Ok(Reach::Internet));
+        assert_eq!(hearing.recv_timeout(PATIENCE), Ok(Reach::Internet));
     }
 }

@@ -85,7 +85,8 @@ impl Watcher {
             DeviceChoice::Device(hardware) => sniffer.maker(hardware),
             DeviceChoice::AllDevices => None,
         };
-        let recording = recording.map(|recording| RecordingProgress::of(recording, sniffer));
+        let recording_progress =
+            recording.map(|recording| RecordingProgress::of(recording, sniffer));
         let arp_warnings = sniffer
             .arp_warnings()
             .into_iter()
@@ -102,7 +103,7 @@ impl Watcher {
             sightings,
             line,
             maker,
-            recording,
+            recording: recording_progress,
             arp_warnings,
             alerts,
         })

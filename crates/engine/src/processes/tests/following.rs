@@ -5,7 +5,7 @@ use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
 use crate::capturing::fixture::{HOME, IDLE, SHARED, computer_adapters, datagram, ready};
 use crate::capturing::{CaptureState, PauseAnswer, PauseReason};
 use crate::datagram::{Datagram, Direction, Ports};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::message::Message;
 use crate::peers::Admission;
 use crate::service::Waited;

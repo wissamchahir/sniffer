@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{Alert, AlertKind, AlertSettings, OFF_WORD, ON_WORD, Tracker, switch_of, switch_word};
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::capture::CaptureEvent;
 use crate::datagram::Datagram;
 use crate::devices::{Neighbour, NeighbourRow, NeighbourState, Neighbourhood, SeenBy};

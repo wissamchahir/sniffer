@@ -44,10 +44,10 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use super::{Network, UnpluggedNetwork};
+    use super::{Network as _, UnpluggedNetwork};
     use crate::connectivity::Reach;
     use crate::http::{HttpsAddress, Outgoing, Unreached};
-    use crate::lock::Recovered;
+    use crate::lock::Recovered as _;
     use crate::service::Sink;
 
     #[test]

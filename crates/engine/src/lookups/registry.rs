@@ -213,6 +213,7 @@ mod tests {
     use crate::http::{AddressError, Ceiling, HostName, HttpsAddress};
     use crate::lookups::hostname::Family;
     use crate::service::Moment;
+    use crate::test_support;
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
     fn address(text: &str) -> HttpsAddress {
@@ -220,7 +221,7 @@ mod tests {
     }
 
     fn at(seconds: u64) -> Moment {
-        crate::test_support::moment_at(UNIX_EPOCH + Duration::from_secs(seconds))
+        test_support::moment_at(UNIX_EPOCH + Duration::from_secs(seconds))
     }
 
     #[test]

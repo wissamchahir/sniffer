@@ -5,16 +5,16 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::super::clock::TICK;
 use super::{EveryAddressUnlisted, SessionService};
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::AddressBlock;
 use crate::capture::CaptureEvent;
 use crate::capturing::{Closing, Feed, PauseAnswer, ResumeAnswer, Run, RunNumber};
 use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::service::Sink;
 use crate::service::{Changes, Handle, MAILBOX_CEILING, Waited, start};
-use crate::session::numbers::tests::report_with;
+use crate::session::numbers::tests::{REPORT, report_with};
 use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
 use crate::sniffer::Sniffer;
 use crate::storage::Event as StorageEvent;
@@ -299,7 +299,7 @@ impl Running {
             &changes,
             move |publisher, mailbox| {
                 let _ = sinks.send(mailbox.sink(|feed| vec![feed]));
-                super::SessionService::new(
+                SessionService::new(
                     publisher,
                     Arc::new(EveryAddressUnlisted),
                     Sink::new(|_: StorageEvent| true),
@@ -370,7 +370,7 @@ impl Running {
 
 #[test]
 fn never_mixes_the_packet_clock_with_the_wall_clock() {
-    let numbers = Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
+    let numbers = Numbers::read(REPORT).expect("the report reads");
     let quiet = numbers.quiet_after().amount();
     let running = Running::new(numbers);
     let ahead = running.wall() + Duration::from_secs(60);
@@ -402,7 +402,7 @@ fn never_mixes_the_packet_clock_with_the_wall_clock() {
 
 #[test]
 fn starts_each_run_on_its_own_packet_clock() {
-    let numbers = Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
+    let numbers = Numbers::read(REPORT).expect("the report reads");
     let quiet = numbers.quiet_after().amount();
     let running = Running::new(numbers);
     let first = running.wall() + Duration::from_secs(60);
@@ -479,7 +479,7 @@ fn keeps_time_by_the_newest_packet_of_the_run() {
 
 #[test]
 fn keeps_time_by_when_a_packet_time_first_arrived() {
-    let numbers = Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
+    let numbers = Numbers::read(REPORT).expect("the report reads");
     let quiet = numbers.quiet_after().amount();
     let running = Running::new(numbers);
     let first = running.wall();
@@ -750,7 +750,7 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
     const FIRST_HOST: u32 = 0x5100_0000;
     let burst =
         u32::try_from(MAILBOX_CEILING - 1).expect("the mailbox ceiling fits a packet count");
-    let numbers = crate::session::numbers::tests::REPORT;
+    let numbers = REPORT;
     let mut initial = Session::new(Numbers::read(numbers).expect("the report reads"));
     initial.start();
     for host in 0..PEERS {
@@ -773,7 +773,7 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
     let (sinks, sink) = mpsc::channel();
     let handle = start(initial, &changes, move |publisher, mailbox| {
         let _ = sinks.send(mailbox.sink(|datagram| vec![Feed::Datagram(datagram)]));
-        super::SessionService::new(
+        SessionService::new(
             publisher,
             Arc::new(EveryAddressUnlisted),
             Sink::new(|_: StorageEvent| true),

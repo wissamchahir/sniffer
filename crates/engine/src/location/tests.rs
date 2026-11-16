@@ -1,5 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
 use super::{
@@ -9,11 +10,11 @@ use super::{
 use crate::block::AddressBlock;
 use crate::lookups::Family;
 use crate::special::SpecialBlocks;
-use crate::test_support::INTERNET_PEER;
 use crate::test_support::fixtures::{
     CITIES, CITIES_CITY_ONLY, CITIES_V6, CITIES_ZONES, COUNTRIES, COUNTRIES_V6, NETWORKS,
     NETWORKS_V6, looping,
 };
+use crate::test_support::{INTERNET_PEER, PATIENCE};
 
 fn located(locations: &Locations, address: [u8; 4]) -> (Option<String>, Option<AsNumber>) {
     let location = locations.locate(Ipv4Addr::from(address));
@@ -74,8 +75,8 @@ fn names_the_networks_of_game_companies() {
 
 #[test]
 fn opens_a_database_whose_tree_loops_and_refuses_it_when_counted() {
-    let (opened, open) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let (opened, open) = mpsc::channel();
+    thread::spawn(move || {
         let networks = MaxMindDatabase::open(looping(NETWORKS_V6), MaxMindLayout::Networks)
             .expect("the looping tree still opens");
         let cities = Cities::open(looping(CITIES_V6)).expect("the looping tree still opens");
@@ -94,7 +95,7 @@ fn opens_a_database_whose_tree_loops_and_refuses_it_when_counted() {
     });
     let loops = || Err(GeoIpError::Loops);
     assert_eq!(
-        open.recv_timeout(crate::test_support::PATIENCE),
+        open.recv_timeout(PATIENCE),
         Ok((
             (true, 0, loops()),
             (true, 0, loops()),

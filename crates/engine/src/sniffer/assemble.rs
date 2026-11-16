@@ -4,11 +4,21 @@ use std::time::Duration;
 
 use super::Sniffer;
 use crate::analysis::NetworkOwners;
+#[cfg(windows)]
+use crate::capturing::WindowsCapture;
 use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed, Subscription};
+#[cfg(windows)]
+use crate::devices::WindowsNeighbours;
 use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
+#[cfg(windows)]
+use crate::line::WindowsPinger;
 use crate::line::{LineService, LineState, Pinger, Reply};
+#[cfg(windows)]
+use crate::lists::WindowsLists;
 use crate::lists::{Lists, ListsService, ListsSystem, SHA_256_BYTES, Sources};
+#[cfg(windows)]
+use crate::local_time::WindowsZoneClock;
 use crate::local_time::{NoZoneClock, ZoneClock};
 use crate::lookups::{
     self, DnsReply, HostnameFailure, LookupService, LookupSystem, Lookups, Question,
@@ -113,14 +123,14 @@ impl Parts {
     #[must_use]
     pub fn windows() -> Self {
         Self {
-            capture: Box::new(crate::capturing::WindowsCapture::default()),
+            capture: Box::new(WindowsCapture::default()),
             folders: Folders::locate(),
             network: Arc::new(WindowsNetwork::open()),
             lookups: Box::new(lookups::WindowsLookups),
-            lists: Arc::new(crate::lists::WindowsLists),
-            line: Box::new(crate::line::WindowsPinger),
-            neighbours: Box::new(crate::devices::WindowsNeighbours),
-            zones: Box::new(crate::local_time::WindowsZoneClock::default()),
+            lists: Arc::new(WindowsLists),
+            line: Box::new(WindowsPinger),
+            neighbours: Box::new(WindowsNeighbours),
+            zones: Box::new(WindowsZoneClock::default()),
             owners: Arc::new(NetworkOwners::built_in()),
             clock: Clock::system(),
         }
@@ -303,7 +313,7 @@ fn start_line(
 }
 
 impl Sniffer {
-    pub fn assemble(parts: Parts, session: Option<Numbers>) -> Result<Self, StartError> {
+    pub fn assemble(parts: Parts, numbers: Option<Numbers>) -> Result<Self, StartError> {
         let Parts {
             capture: capture_system,
             folders,
@@ -352,10 +362,10 @@ impl Sniffer {
             &wiring,
         );
         let lists = lists?;
-        let session = session
-            .map(|numbers| {
+        let session = numbers
+            .map(|loaded| {
                 start_session(
-                    numbers,
+                    loaded,
                     Arc::clone(&owners),
                     events,
                     capture.commands(),

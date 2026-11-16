@@ -71,6 +71,8 @@ mod tests {
 
     use super::super::super::hostname::Family;
     use super::MissingBootstraps;
+    use crate::retry;
+    use crate::test_support;
 
     const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
@@ -78,14 +80,14 @@ mod tests {
     #[test]
     fn retries_after_one_minute_doubling_up_to_six_hours() {
         let minutes: Vec<u64> = [1, 2, 3, 9, 10, 40]
-            .map(|failures| crate::retry::delay(failures).as_secs() / 60)
+            .map(|failures| retry::delay(failures).as_secs() / 60)
             .to_vec();
         assert_eq!(minutes, [1, 2, 4, 256, 360, 360]);
     }
 
     #[test]
     fn waits_before_a_bootstrap_retry_by_the_same_backoff() {
-        let now = crate::test_support::moment();
+        let now = test_support::moment();
         let mut missing = MissingBootstraps::default();
         assert_eq!(missing.due(GOOGLE, now.instant), Some(Family::Ipv4));
         assert_eq!(missing.next_try(GOOGLE), None);
@@ -104,7 +106,7 @@ mod tests {
 
     #[test]
     fn stops_asking_for_a_bootstrap_once_found() {
-        let now = crate::test_support::moment();
+        let now = test_support::moment();
         let mut missing = MissingBootstraps::default();
         missing.found(Family::Ipv4);
         missing.missed(Family::Ipv4, now, None);

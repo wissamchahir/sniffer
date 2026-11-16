@@ -52,7 +52,7 @@ impl<S: Service> Inbox<S> {
 
 pub struct Commands<S: Service> {
     pub(super) letters: SyncSender<Letter<S>>,
-    pub(super) outbox: mpsc::Sender<S::Command>,
+    pub(super) outbox: Sender<S::Command>,
     pub(super) lifecycle: Arc<Lifecycle>,
     pub(super) pending: Arc<AtomicU64>,
 }

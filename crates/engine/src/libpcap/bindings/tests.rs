@@ -1,4 +1,5 @@
 use std::ffi::{CString, c_char, c_void};
+use std::marker::PhantomData;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::ptr;
@@ -8,11 +9,13 @@ use super::{
     Capture, Device, DeviceAddress, Error, Functions, Linktype, Offline, PacketHeader, PcapAddress,
     PcapInterface, PcapStat, Sockaddr, SockaddrIn, Stat, Timeval, devices_from, list_with,
 };
+#[cfg(windows)]
+use crate::npcap;
 
 fn exported_functions() -> &'static Functions {
     #[cfg(windows)]
     {
-        super::functions(&crate::npcap::detect().expect("Npcap loads"))
+        super::functions(&npcap::detect().expect("Npcap loads"))
             .expect("wpcap.dll exports every function Sniffer binds")
     }
     #[cfg(not(windows))]
@@ -26,7 +29,7 @@ fn capture_with(functions: Functions) -> Capture<Offline> {
     Capture {
         handle: ptr::null_mut(),
         functions,
-        _marker: std::marker::PhantomData,
+        _marker: PhantomData,
     }
 }
 
@@ -459,10 +462,8 @@ fn refuses_a_string_with_a_nul_byte() {
     let mut capture = capture_with(*exported_functions());
     assert_eq!(capture.filter("udp\0"), Err(Error::InvalidInputString));
     #[cfg(windows)]
-    let opened = Capture::<Offline>::from_file(
-        &crate::npcap::detect().expect("Npcap loads"),
-        Path::new("a\0b"),
-    );
+    let opened =
+        Capture::<Offline>::from_file(&npcap::detect().expect("Npcap loads"), Path::new("a\0b"));
     #[cfg(not(windows))]
     let opened = Capture::<Offline>::from_file(Path::new("a\0b"));
     assert!(matches!(opened, Err(Error::InvalidInputString)));

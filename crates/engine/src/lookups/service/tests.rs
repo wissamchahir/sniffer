@@ -8,13 +8,13 @@ use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 use crate::connectivity::{Link, Reach};
 use crate::folders::{FolderError, Folders};
 use crate::http::FetchError;
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::lookups::{
     Answers, Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, LookupSystem, Lookups,
     Pending, ResolvedHostname, ScriptedLookups,
 };
 use crate::message::Message;
-use crate::network::{Network, ScriptedNetwork};
+use crate::network::{Network, ScriptedNetwork, UnpluggedNetwork};
 use crate::service::{Changes, Clock, FINISH_PATIENCE, Handle, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
 use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages};
@@ -368,7 +368,7 @@ fn says_why_when_windows_http_stack_cannot_open() {
         ))))));
     let unplugged = run_with(
         Box::new(ScriptedLookups::default()),
-        Arc::new(crate::network::UnpluggedNetwork),
+        Arc::new(UnpluggedNetwork),
         Err(FolderError::Windows(Message::new(
             "the tests keep no cache",
         ))),

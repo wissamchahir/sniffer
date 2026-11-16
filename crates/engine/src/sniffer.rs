@@ -1,3 +1,4 @@
+use std::io::{self, Write};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,7 +19,7 @@ use crate::location::{Locations, Place};
 use crate::lookups::{Answers, LookupProblem, LookupService};
 use crate::mirroring::Mirroring;
 use crate::processes::ProcessName;
-use crate::recorder::{Recording, RecordingError};
+use crate::recorder::{self, Recording, RecordingError};
 #[cfg(all(test, windows))]
 use crate::service::Service;
 use crate::service::{
@@ -31,6 +32,7 @@ use crate::storage::{
     ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Problem, StorageService, Stored,
     ask,
 };
+use crate::test_support::Rings;
 use crate::watching::DeviceChoice;
 
 mod assemble;
@@ -79,9 +81,9 @@ impl Sniffer {
     pub fn record(
         &self,
         path: &str,
-        create: impl FnOnce(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+        create: impl FnOnce(&str) -> io::Result<Box<dyn Write + Send>>,
     ) -> Result<Recording, RecordingError> {
-        crate::recorder::start(&self.capture, &self.changes, path, create)
+        recorder::start(&self.capture, &self.changes, path, create)
     }
 
     #[must_use]
@@ -400,7 +402,7 @@ impl Sniffer {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl crate::test_support::Rings for Sniffer {
+impl Rings for Sniffer {
     fn has_rung_within(&self, longest: Duration) -> bool {
         self.changes.has_woken_within(longest)
     }

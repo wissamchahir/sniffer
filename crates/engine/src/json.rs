@@ -210,10 +210,11 @@ fn leaf(scalar: Scalar<'_>) -> Json {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::test_support::fixed;
     use proptest::prelude::*;
 
     use super::{Json, parse, print};
+    use crate::storage::LONGEST_FILE;
+    use crate::test_support::{self, fixed};
 
     fn a_text() -> impl Strategy<Value = String> {
         prop::collection::vec(any::<char>(), 0..8)
@@ -379,14 +380,14 @@ pub(crate) mod tests {
     #[test]
     fn measurements_names_the_nesting_ceiling() {
         assert_eq!(
-            crate::test_support::measurement("A JSON document's deepest nesting"),
+            test_support::measurement("A JSON document's deepest nesting"),
             Some(u64::try_from(super::DEEPEST_NESTING).expect("the ceiling fits a u64"))
         );
     }
 
     #[test]
     fn refuses_a_document_with_more_values_than_the_notebook_allows() {
-        let ceiling = crate::storage::LONGEST_FILE / std::mem::size_of::<Json>();
+        let ceiling = LONGEST_FILE / size_of::<Json>();
         parse(&a_list_of_values(ceiling)).expect("a list at the value ceiling reads");
         assert_eq!(parse(&a_list_of_values(ceiling + 1)), None);
     }

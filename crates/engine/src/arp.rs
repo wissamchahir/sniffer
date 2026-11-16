@@ -111,16 +111,18 @@ impl Watch {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::SystemTime;
 
     use etherparse::{ArpHardwareId, ArpOperation, ArpPacket, EtherType, PacketBuilder};
+    use proptest::collection;
     use proptest::prelude::*;
 
     use super::{Claim, PEER_LIMIT, Warning, Watch};
     use crate::block::AddressBlock;
     use crate::datagram::{Datagram, Direction, FrameReading, LinkLayer};
     use crate::special::Registry;
+    use crate::test_support;
 
     pub(crate) const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
     pub(crate) const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 20);
@@ -259,7 +261,7 @@ pub(crate) mod tests {
                 ..sent
             },
             Datagram {
-                local: IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+                local: IpAddr::V6(Ipv6Addr::LOCALHOST),
                 ..sent
             },
         ] {
@@ -381,10 +383,10 @@ pub(crate) mod tests {
     }
 
     proptest! {
-        #![proptest_config(crate::test_support::fixed(256))]
+        #![proptest_config(test_support::fixed(256))]
 
         #[test]
-        fn reads_any_bytes_without_panicking(frame in proptest::collection::vec(any::<u8>(), 0..80)) {
+        fn reads_any_bytes_without_panicking(frame in collection::vec(any::<u8>(), 0..80)) {
             let _ = read_claim(&frame, LinkLayer::Ethernet);
         }
     }

@@ -48,9 +48,11 @@ impl AddressWatch {
 #[cfg(test)]
 mod tests {
     use std::process::Command;
+    use std::sync::Mutex;
     use std::sync::mpsc::{self, RecvTimeoutError};
 
     use super::{AddressWatch, internet_address};
+    use crate::test_support::PATIENCE;
 
     #[test]
     fn picks_the_same_source_address_as_windows_route_lookup() {
@@ -69,7 +71,7 @@ mod tests {
     #[test]
     fn reports_the_current_addresses_as_soon_as_it_starts() {
         let (sender, receiver) = mpsc::channel();
-        let sender = std::sync::Mutex::new(sender);
+        let sender = Mutex::new(sender);
         let watch = AddressWatch::start(
             move || {
                 let _ = sender.lock().map(|sender| sender.send(()));
@@ -77,14 +79,14 @@ mod tests {
             |_| {},
         )
         .expect("Windows accepts the address watch");
-        assert_eq!(receiver.recv_timeout(crate::test_support::PATIENCE), Ok(()));
+        assert_eq!(receiver.recv_timeout(PATIENCE), Ok(()));
         drop(watch);
     }
 
     #[test]
     fn releases_its_callback_once_stopped() {
         let (sender, receiver) = mpsc::channel();
-        let sender = std::sync::Mutex::new(sender);
+        let sender = Mutex::new(sender);
         let watch = AddressWatch::start(
             move || {
                 let _ = sender.lock().map(|sender| sender.send(()));
@@ -92,10 +94,10 @@ mod tests {
             |_| {},
         )
         .expect("Windows accepts the address watch");
-        assert_eq!(receiver.recv_timeout(crate::test_support::PATIENCE), Ok(()));
+        assert_eq!(receiver.recv_timeout(PATIENCE), Ok(()));
         drop(watch);
         let end = loop {
-            if let Some(error) = receiver.recv_timeout(crate::test_support::PATIENCE).err() {
+            if let Some(error) = receiver.recv_timeout(PATIENCE).err() {
                 break error;
             }
         };

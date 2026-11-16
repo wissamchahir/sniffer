@@ -2,18 +2,20 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
 
 use std::io::{self, Read};
+use std::str;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::test_support::fixed;
 use etherparse::{IpDscp, IpEcn};
+use proptest::option;
 use proptest::prelude::*;
 
 use super::{
     Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Message, Note, Opening, ReadError, RunLifecycle,
     RunStatistics, Runs, entries, exactly, first_line,
 };
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::adapter::{AdapterId, Origin, Sharing};
 use crate::block::AddressBlock;
 use crate::capture::Statistics;
@@ -1097,7 +1099,7 @@ fn a_note() -> impl Strategy<Value = Note> {
 }
 
 fn a_header(is_ipv4: bool) -> impl Strategy<Value = Option<Header>> {
-    proptest::option::of(
+    option::of(
         (
             any::<u8>(),
             0..=IpDscp::MAX_U8,
@@ -1134,7 +1136,7 @@ fn a_datagram() -> impl Strategy<Value = Datagram> {
         any::<u16>(),
         any::<u16>(),
         prop_oneof![Just(Direction::Sent), Just(Direction::Received)],
-        proptest::option::of(any::<[u8; 6]>()),
+        option::of(any::<[u8; 6]>()),
     )
         .prop_flat_map(
             |(remote, local, time, local_port, remote_port, bytes, direction, hardware)| {
@@ -1171,7 +1173,7 @@ fn a_syn() -> impl Strategy<Value = Syn> {
         a_time(),
         any::<u16>(),
         any::<u16>(),
-        proptest::option::of(any::<[u8; 6]>()),
+        option::of(any::<[u8; 6]>()),
     )
         .prop_map(
             |(remote, local, time, local_port, remote_port, hardware)| Syn {
@@ -1230,7 +1232,7 @@ proptest! {
             text.push(b'\n');
             let read: Vec<_> = entries(text.as_slice()).collect();
             if let [Ok(read)] = read.as_slice() {
-                let changed = std::str::from_utf8(&changed).expect("a line the reader accepts");
+                let changed = str::from_utf8(&changed).expect("a line the reader accepts");
                 prop_assert_eq!(read.to_string(), changed, "byte {}", place);
             }
         }

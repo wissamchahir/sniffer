@@ -126,6 +126,7 @@ fn processes() -> Result<Vec<Process>, Message> {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+    use std::process;
 
     use super::{port, read};
     use crate::processes::{PortOwners, ProcessName};
@@ -140,7 +141,7 @@ mod tests {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket on loopback");
         let bound = socket.local_addr().expect("the bound address").port();
         let reading = read().expect("Windows lists the UDP endpoints");
-        let this = std::process::id();
+        let this = process::id();
         let own = reading
             .processes
             .iter()

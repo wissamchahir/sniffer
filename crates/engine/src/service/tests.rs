@@ -11,11 +11,12 @@ use super::{
     Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink, StartError, StartFailure,
     Stopped, View, Worker, cause_of, start, start_on,
 };
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::message::Message;
+use crate::test_support;
 use crate::test_support::{ManualClock, settle, until};
 
-pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
+pub(crate) const PATIENCE: Duration = test_support::PATIENCE;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Tally {
@@ -89,7 +90,7 @@ fn counter(tally: Publisher<Tally>, mailbox: Mailbox<Counter>) -> Counter {
 }
 
 fn has_ended<T>(changes: &Changes, view: &View<T>) -> bool {
-    crate::test_support::until(changes, || !view.is_running())
+    until(changes, || !view.is_running())
 }
 
 struct Plain {
@@ -261,7 +262,7 @@ impl Service for Alarmed {
     }
 }
 
-fn alarmed(events: u32, units: u32) -> (Changes, super::Handle<Alarmed>) {
+fn alarmed(events: u32, units: u32) -> (Changes, Handle<Alarmed>) {
     let changes = Changes::default();
     let handle = start(
         Vec::new(),
@@ -1035,7 +1036,7 @@ impl Service for Spawner {
     }
 }
 
-fn spawner() -> (Changes, super::Handle<Spawner>) {
+fn spawner() -> (Changes, Handle<Spawner>) {
     let changes = Changes::default();
     let handle = start(Vec::new(), &changes, |log, mailbox| Spawner {
         log,
@@ -1065,7 +1066,7 @@ fn goes_idle_only_once_a_spawned_worker_has_delivered_its_answer() {
 
 #[test]
 fn goes_idle_only_once_a_timer_already_due_has_woken_it() {
-    let clock = crate::test_support::ManualClock::default();
+    let clock = ManualClock::default();
     let changes = Changes::with_clock(clock.clock());
     let handle = start(Tally::default(), &changes, counter).expect("it starts");
     assert!(handle.has_sent(Order::WakeIn(Duration::from_secs(10))));
@@ -1589,12 +1590,12 @@ fn a_write_that_changes_nothing_does_not_ring() {
         publisher.update_if(|value| *value == 0, |value| *value = 1),
         Some(())
     );
-    assert!(crate::test_support::has_rung_already(&changes));
+    assert!(test_support::has_rung_already(&changes));
     assert_eq!(
         publisher.update_if(|value| *value != 1, |value| *value = 1),
         None
     );
-    assert!(!crate::test_support::has_rung_already(&changes));
+    assert!(!test_support::has_rung_already(&changes));
     assert_eq!(publisher.read(|value| *value), 1);
 }
 
@@ -1602,11 +1603,11 @@ fn a_write_that_changes_nothing_does_not_ring() {
 fn the_doorbell_wakes_a_waiting_front_end_once_for_many_rings() {
     let changes = Changes::default();
     let doorbell = changes.doorbell();
-    assert!(!crate::test_support::has_rung_already(&changes));
+    assert!(!test_support::has_rung_already(&changes));
     doorbell.ring();
     doorbell.ring();
-    assert!(crate::test_support::has_rung_already(&changes));
-    assert!(!crate::test_support::has_rung_already(&changes));
+    assert!(test_support::has_rung_already(&changes));
+    assert!(!test_support::has_rung_already(&changes));
 }
 
 struct Held {
@@ -1660,7 +1661,7 @@ fn finish_names_a_thread_that_is_still_running_at_its_deadline() {
 #[test]
 fn measurements_names_the_drain_poll() {
     assert_eq!(
-        crate::test_support::measurement("How often a draining service checks its queue"),
+        test_support::measurement("How often a draining service checks its queue"),
         Some(u64::try_from(super::DRAIN_POLL.as_millis()).expect("the drain poll fits a u64"))
     );
 }

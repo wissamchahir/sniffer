@@ -4,6 +4,8 @@ mod replay;
 mod service;
 
 use std::collections::{BTreeMap, HashMap};
+use std::iter;
+use std::mem;
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -251,7 +253,7 @@ impl Track {
         let is_after_last = now > self.since;
         let is_join_start = self.presence.is_left() && is_after_last;
         if is_join_start {
-            let ended = std::mem::replace(&mut self.latest, Join::starting(datagram));
+            let ended = mem::replace(&mut self.latest, Join::starting(datagram));
             self.earlier.push(ended);
         }
         self.since = self.since.max(now);
@@ -494,7 +496,7 @@ impl Session {
             track
                 .earlier
                 .iter()
-                .chain(std::iter::once(&track.latest))
+                .chain(iter::once(&track.latest))
                 .map(|join| (join.first_packet, join.last_packet)),
         )?;
         Some(PeerSession {

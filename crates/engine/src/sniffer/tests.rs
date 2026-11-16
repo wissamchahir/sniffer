@@ -18,9 +18,9 @@ use crate::hiding::{Outcome, RuleId, Target};
 use crate::line::{Pinger, Reply};
 use crate::lists::Lists;
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
-use crate::local_time::{ScriptedZoneClock, ZoneClock};
+use crate::local_time::{ScriptedZoneClock, ZoneClock as _};
 use crate::location::Zone;
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::lookups::Command as LookupCommand;
 use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ScriptedLookups};
 use crate::message::Message;
@@ -41,7 +41,7 @@ use crate::test_support::{Page, Scratch, ScriptedNeighbours, ServedPages};
 use crate::watching::DeviceChoice;
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use std::io::Write;
+use std::io::Write as _;
 
 const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
@@ -182,9 +182,9 @@ fn names_a_zone_the_clock_cannot_read_without_a_time() {
 
 #[test]
 fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service() {
-    fn problem() -> crate::storage::Problem {
-        crate::storage::Problem::Failed(crate::storage::ProblemFailure::Refused(
-            crate::storage::DatabaseFailure::Said(crate::message::Message::new("disk I/O error")),
+    fn problem() -> Problem {
+        Problem::Failed(crate::storage::ProblemFailure::Refused(
+            crate::storage::DatabaseFailure::Said(Message::new("disk I/O error")),
         ))
     }
 
@@ -450,7 +450,7 @@ fn one_sightings_read_joins_the_peer_with_its_capture() {
     assert!(!sightings.is_measured);
     assert!(matches!(
         sightings.problems.first(),
-        Some(crate::storage::Problem::NoFolders(_))
+        Some(Problem::NoFolders(_))
     ));
     assert_eq!(sniffer.stop(), Ok(()));
 }

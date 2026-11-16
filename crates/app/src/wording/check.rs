@@ -121,7 +121,7 @@ pub(crate) fn check_problem(finding: &Finding) -> Problem {
         Finding::WrongAdapter(wrong) => wrong_adapter(wrong),
         Finding::AdapterWentAway(adapter) => adapter_went_away(adapter),
         Finding::CaptureFailed(failure) => capture_failed(failure),
-        Finding::NoConsoleSeen(none) => no_console(none),
+        Finding::NoConsoleSeen(no_console) => missing_console(no_console),
         Finding::UnreadTraffic(unread) => unread_traffic(*unread),
         Finding::DeviceFilter(filter) => device_filter(*filter),
         Finding::EveryPeerHidden(rules) => every_peer_hidden(rules),
@@ -287,15 +287,19 @@ fn device_text(neighbour: &Neighbour) -> String {
     }
 }
 
-fn no_console(none: &NoConsole) -> Problem {
-    let adapter = format!("{} ({})", none.adapter.name(), origin(none.adapter.origin));
-    let problems = none
+fn missing_console(no_console: &NoConsole) -> Problem {
+    let adapter = format!(
+        "{} ({})",
+        no_console.adapter.name(),
+        origin(no_console.adapter.origin)
+    );
+    let problems = no_console
         .problems
         .iter()
         .map(|problem| format!(" {}.", neighbour_problem(problem)))
         .collect::<Vec<_>>()
         .concat();
-    let (join, join_for_capture) = match none.adapter.origin {
+    let (join, join_for_capture) = match no_console.adapter.origin {
         Origin::Console(Sharing::MobileHotspot) => (
             format!(
                 "connect the console to the hotspot's Wi-Fi network, \
@@ -319,7 +323,7 @@ fn no_console(none: &NoConsole) -> Problem {
                 .to_owned(),
         ),
     };
-    if !none.has_captured {
+    if !no_console.has_captured {
         return Problem {
             title: "Windows lists no device on the console's adapter".to_owned(),
             why: format!(
@@ -329,25 +333,26 @@ fn no_console(none: &NoConsole) -> Problem {
             remedy: format!("{join}, then run sniffer check again."),
         };
     }
-    let connected = if none.connected.is_empty() {
+    let connected = if no_console.connected.is_empty() {
         String::new()
     } else {
         format!(
             " Windows names {}: {}.",
-            counted(none.connected.len(), "device", "devices"),
-            none.connected
+            counted(no_console.connected.len(), "device", "devices"),
+            no_console
+                .connected
                 .iter()
                 .map(device_text)
                 .collect::<Vec<_>>()
                 .join(", ")
         )
     };
-    let before = if none.packets_before_console_sent == 0 {
+    let before = if no_console.packets_before_console_sent == 0 {
         String::new()
     } else {
         format!(
             " {} reached the network before any device sent.",
-            counted(none.packets_before_console_sent, "packet", "packets")
+            counted(no_console.packets_before_console_sent, "packet", "packets")
         )
     };
     Problem {
@@ -356,7 +361,7 @@ fn no_console(none: &NoConsole) -> Problem {
             "No device on {adapter} sent a game packet while Sniffer captured.\
              {connected}{before}{problems}"
         ),
-        remedy: if none.connected.is_empty() {
+        remedy: if no_console.connected.is_empty() {
             format!("{join_for_capture}, then run sniffer check --for N again.")
         } else {
             START_A_GAME_AGAIN.to_owned()

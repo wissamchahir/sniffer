@@ -300,7 +300,7 @@ mod tests {
     use crate::adapter::{choose, internet_address, list};
     use crate::devices::Hotspot;
     use crate::devices::NeighbourState;
-    use crate::devices::Neighbours;
+    use crate::devices::Neighbours as _;
     use crate::devices::windows::WindowsNeighbours;
     use crate::npcap::detect;
 

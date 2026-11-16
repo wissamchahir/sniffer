@@ -70,11 +70,11 @@ fn admit(index: &Index, held: &Existing<'_>) -> Result<(), Failure> {
         });
     }
     let built = index.built().unwrap_or(UNIX_EPOCH);
-    let held = held.built.unwrap_or(UNIX_EPOCH);
-    if built < held {
+    let held_built = held.built.unwrap_or(UNIX_EPOCH);
+    if built < held_built {
         return Err(Failure::Older {
             built: Some(built),
-            held: Some(held),
+            held: Some(held_built),
         });
     }
     Ok(())

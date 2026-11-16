@@ -3,12 +3,13 @@ use std::time::{Duration, SystemTime};
 
 use super::{
     Device, Devices, Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState,
-    Neighbours, NoNeighbours, Reading, SeenBy, merge,
+    Neighbours as _, NoNeighbours, Reading, SeenBy, merge,
 };
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::AddressBlock;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::message::Message;
+use crate::peers::PEER_LIMIT;
 use crate::recording::{self, Entry};
 
 const CONSOLE: [u8; 4] = [192, 168, 137, 23];
@@ -134,7 +135,7 @@ fn keeps_no_more_devices_than_peers_when_every_frame_names_a_new_hardware_addres
         ));
     }
     assert!(
-        devices.count() <= crate::peers::PEER_LIMIT,
+        devices.count() <= PEER_LIMIT,
         "{} devices kept",
         devices.count()
     );
@@ -143,7 +144,7 @@ fn keeps_no_more_devices_than_peers_when_every_frame_names_a_new_hardware_addres
 #[test]
 fn counts_the_frames_a_full_device_table_leaves_out() {
     let mut devices = Devices::default();
-    let limit = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits a count");
+    let limit = u32::try_from(PEER_LIMIT).expect("the limit fits a count");
     for number in 0..=limit {
         let [_, second, third, fourth] = number.to_be_bytes();
         devices.record(datagram(
@@ -153,7 +154,7 @@ fn counts_the_frames_a_full_device_table_leaves_out() {
             Direction::Sent,
         ));
     }
-    assert_eq!(devices.count(), crate::peers::PEER_LIMIT);
+    assert_eq!(devices.count(), PEER_LIMIT);
     assert_eq!(devices.left_out(), 1);
 }
 
@@ -174,7 +175,7 @@ fn counts_no_frames_left_out_until_the_device_table_is_full() {
 #[test]
 fn counts_every_frame_a_full_device_table_leaves_out() {
     let mut devices = Devices::default();
-    let limit = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits a count");
+    let limit = u32::try_from(PEER_LIMIT).expect("the limit fits a count");
     for number in 0..limit + 3 {
         let [_, second, third, fourth] = number.to_be_bytes();
         devices.record(datagram(

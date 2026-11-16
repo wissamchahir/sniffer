@@ -1,13 +1,13 @@
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::capturing::RunNumber;
 use crate::folders::{FolderError, Folders};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::message::Message;
 use crate::recording::RunLifecycle;
 use crate::service::{Changes, Clock, Doorbell};
@@ -194,6 +194,7 @@ pub enum LogProblem {
 mod tests {
     use std::fmt::Write as _;
     use std::fs;
+    use std::io;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{LOG_CEILING, LOG_FILE, Log, LogEntry, LogOnly, LogProblem, append};
@@ -203,6 +204,7 @@ mod tests {
     use crate::recording::RunLifecycle;
     use crate::service::{Changes, FinishError, Moment, Service, start};
     use crate::test_support::{ManualClock, Scratch};
+    use crate::text;
 
     struct Giving;
 
@@ -259,7 +261,7 @@ mod tests {
         let log = Log::beside(&Ok(scratch.folders()), clock.clock());
         log.write(LogEntry::Run(RunNumber::of(3), RunLifecycle::Paused));
         log.write(LogEntry::Run(RunNumber::of(3), RunLifecycle::Resumed));
-        let expected = crate::text::rfc3339(clock.now().wall);
+        let expected = text::rfc3339(clock.now().wall);
         assert_eq!(
             written(&scratch),
             format!("{expected} capture 3 paused\n{expected} capture 3 resumed\n")
@@ -359,7 +361,7 @@ mod tests {
         fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
         fs::write(scratch.folders().local().join(LOG_FILE), "one\n").expect("written");
         let reader = LogOnly::open(Ok(scratch.folders()), ManualClock::default().clock());
-        let followed = reader.follow(&mut |_| Err(std::io::Error::other("closed")), &|| false);
+        let followed = reader.follow(&mut |_| Err(io::Error::other("closed")), &|| false);
         assert!(matches!(followed, Err(LogProblem::Unwritable(_))));
     }
 }

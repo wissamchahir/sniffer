@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
+use std::mem;
 use std::net::IpAddr;
+use std::slice;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -152,14 +154,13 @@ impl Peers {
             return Admission::Unanswered;
         }
         let count = self.count();
-        let Some(position) = u32::try_from(count).ok().filter(|_| count < limit) else {
+        let Some(new_position) = u32::try_from(count).ok().filter(|_| count < limit) else {
             return Admission::LeftOut;
         };
-        Arc::make_mut(&mut self.positions).insert(remote, position);
+        Arc::make_mut(&mut self.positions).insert(remote, new_position);
         self.newest.push(Peer::starting(datagram));
         if self.newest.len() == CHUNK {
-            self.chunks
-                .push(Arc::from(std::mem::take(&mut self.newest)));
+            self.chunks.push(Arc::from(mem::take(&mut self.newest)));
         }
         Admission::Kept { is_new: true }
     }
@@ -212,9 +213,9 @@ impl Peers {
     }
 }
 
-impl<'a> IntoIterator for &'a Peers {
-    type Item = &'a Peer;
-    type IntoIter = Iter<'a>;
+impl<'peers> IntoIterator for &'peers Peers {
+    type Item = &'peers Peer;
+    type IntoIter = Iter<'peers>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -222,14 +223,14 @@ impl<'a> IntoIterator for &'a Peers {
 }
 
 #[derive(Clone, Debug)]
-pub struct Iter<'a> {
-    chunks: std::slice::Iter<'a, Arc<[Peer]>>,
-    current: std::slice::Iter<'a, Peer>,
-    newest: std::slice::Iter<'a, Peer>,
+pub struct Iter<'peers> {
+    chunks: slice::Iter<'peers, Arc<[Peer]>>,
+    current: slice::Iter<'peers, Peer>,
+    newest: slice::Iter<'peers, Peer>,
 }
 
-impl<'a> Iterator for Iter<'a> {
-    type Item = &'a Peer;
+impl<'peers> Iterator for Iter<'peers> {
+    type Item = &'peers Peer;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {

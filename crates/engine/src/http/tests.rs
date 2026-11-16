@@ -7,10 +7,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::test_support::fixed;
 use proptest::prelude::*;
 
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::message::Message;
 use crate::test_support::{Page, ServedPages};
-use crate::time::Date;
+use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 
 use super::client::{Saving, wait_asked_for};
 use super::{
@@ -1094,7 +1094,7 @@ fn written_date(date: Date, clock: i64) -> String {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     const WEEK: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-    let days = crate::time::days_of_date(date);
+    let days = days_of_date(date);
     let weekday = usize::try_from(days.rem_euclid(7)).expect("a weekday");
     let (hour, minute, second) = (clock / 3600, clock % 3600 / 60, clock % 60);
     format!(
@@ -1116,7 +1116,7 @@ proptest! {
     ) {
         let written = written_date(date, clock);
         let at = time(
-            crate::time::days_of_date(date) * crate::time::SECONDS_PER_DAY + clock,
+            days_of_date(date) * SECONDS_PER_DAY + clock,
         );
         prop_assert_eq!(http_date(&written, time(received)), Some(at), "{}", written);
         let expected = at.duration_since(time(received)).unwrap_or(Duration::ZERO);

@@ -1,13 +1,15 @@
 use crate::ports::tests::trail_parts;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::{Admission, CHUNK, PEER_LIMIT, Peers, Roster, Traffic};
 use crate::analysis::Spread;
 use crate::datagram::{Datagram, Direction, Ports};
+use crate::rates::Rate;
 use crate::sizes::Sizes;
 use crate::test_support::{GOOGLE, INTERNET_PEER};
+use crate::text;
 
 fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
@@ -43,10 +45,7 @@ fn with_ports(remote: [u8; 4], direction: Direction, ports: Ports, seconds: u64)
 
 fn ipv6_datagram(address: &str, direction: Direction, seconds: u64) -> Datagram {
     Datagram {
-        remote: address
-            .parse::<std::net::Ipv6Addr>()
-            .expect("an address")
-            .into(),
+        remote: address.parse::<Ipv6Addr>().expect("an address").into(),
         ..datagram([0, 0, 0, 0], direction, 48, seconds)
     }
 }
@@ -67,17 +66,11 @@ fn keys_a_peer_by_an_address_of_either_family() {
     assert_eq!(
         addresses,
         [
-            player
-                .parse::<std::net::Ipv6Addr>()
-                .expect("an address")
-                .into(),
+            player.parse::<Ipv6Addr>().expect("an address").into(),
             IpAddr::V4(Ipv4Addr::new(74, 125, 250, 129))
         ]
     );
-    let player_address: IpAddr = player
-        .parse::<std::net::Ipv6Addr>()
-        .expect("an address")
-        .into();
+    let player_address: IpAddr = player.parse::<Ipv6Addr>().expect("an address").into();
     assert_eq!(
         roster.peers().get(player_address).map(|peer| peer.address),
         Some(player_address)
@@ -134,14 +127,14 @@ fn counts_packets_and_bytes_each_way_per_address() {
     let peer = roster.peers().iter().next().cloned().expect("a peer");
     assert_eq!(
         peer.flow.sent_rates.at(at(13)),
-        crate::rates::Rate {
+        Rate {
             packets: 1,
             bytes: 48
         }
     );
     assert_eq!(
         peer.flow.received_rates.at(at(12)),
-        crate::rates::Rate {
+        Rate {
             packets: 1,
             bytes: 60
         }
@@ -206,7 +199,7 @@ fn counts_an_older_packet_in_the_totals_without_moving_its_rate_back() {
     );
     assert_eq!(
         peer.flow.sent_rates.at(at(21)),
-        crate::rates::Rate {
+        Rate {
             packets: 1,
             bytes: 32
         }
@@ -239,7 +232,7 @@ fn keeps_each_directions_smallest_and_largest_packets() {
         })
     );
     assert_eq!(
-        peer.flow.sent.average_size().map(crate::text::average_size),
+        peer.flow.sent.average_size().map(text::average_size),
         Some("84.0 B".to_owned())
     );
 }

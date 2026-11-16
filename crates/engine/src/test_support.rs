@@ -1,14 +1,18 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Cursor, Read};
 use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
+use std::str;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, process};
+
+#[cfg(test)]
+use proptest::test_runner::{Config, RngSeed};
 
 #[cfg(test)]
 use self::fixtures::{CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS};
@@ -28,11 +32,14 @@ use crate::hiding::{self, Approved, Target};
 use crate::http::{
     EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter, Unreached,
 };
+use crate::json::{self, Json};
 use crate::line::{Pinger, Reply};
+#[cfg(test)]
+use crate::lists::catalogue::{CATALOGUE, CatalogueEntry};
 use crate::lists::{KnownDigests, ListsSystem};
 use crate::local_time::{NoZoneClock, ZoneClock};
 use crate::location::Locations;
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::lookups::{LookupSystem, ScriptedLookups};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
@@ -46,7 +53,10 @@ use crate::service::{Cause, Clock, Moment, Sink, StartError, Stepping};
 use crate::session::{Numbers, Owners};
 use crate::sniffer::{Need, Parts, Readiness, Sniffer};
 use crate::special::Registry;
+#[cfg(test)]
+use crate::storage::File;
 use crate::storage::{Command as StorageCommand, PeerSummary, Problem, StorageReply};
+use crate::time;
 
 pub mod recording_text;
 mod source;
@@ -58,7 +68,7 @@ pub use crate::sizes::Sizes;
 pub use crate::sniffer::waiting_for;
 pub use source::{SourceFile, source_files};
 pub use wait::{PATIENCE, Rings, has_rung, has_rung_already, settle, until};
-pub const SECONDS_PER_DAY: i64 = crate::time::SECONDS_PER_DAY;
+pub const SECONDS_PER_DAY: i64 = time::SECONDS_PER_DAY;
 
 const PREFIX_LENGTH: u8 = 24;
 const REDIRECT_LIMIT: usize = 8;
@@ -581,7 +591,7 @@ pub fn recorded_computer() -> Option<Vec<Datagram>> {
         let bytes = frame
             .as_bytes()
             .chunks(2)
-            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+            .map(|pair| u8::from_str_radix(str::from_utf8(pair).ok()?, 16).ok())
             .collect::<Option<Vec<u8>>>()?;
         if let Some(FrameReading::Datagram(datagram)) =
             FrameReading::of(&bytes, LinkLayer::Ethernet, network, time, &special)
@@ -988,7 +998,7 @@ struct Trickle;
 
 impl Read for Trickle {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        crate::service::waiting_outside(|| thread::sleep(Duration::from_millis(1)));
+        waiting_outside(|| thread::sleep(Duration::from_millis(1)));
         Ok(bytes.first_mut().map_or(0, |first| {
             *first = b'[';
             1
@@ -1000,7 +1010,7 @@ struct Slow;
 
 impl Read for Slow {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        crate::service::waiting_outside(|| thread::sleep(Duration::from_millis(200)));
+        waiting_outside(|| thread::sleep(Duration::from_millis(200)));
         Ok(bytes.first_mut().map_or(0, |first| {
             *first = b'[';
             1
@@ -1362,7 +1372,7 @@ impl CaptureSystem for TestCapture {
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
         self.touched.store(true, Ordering::Release);
         if let Some(gate) = &self.gate {
-            let _ = crate::service::waiting_outside(|| gate.lock().recovered().recv());
+            let _ = waiting_outside(|| gate.lock().recovered().recv());
         }
         gives_up_when(
             self.should_panic_on_detection,
@@ -1422,7 +1432,7 @@ impl CaptureSystem for TestCapture {
             let _ = reporter.lock().recovered().send(());
         }
         if let Some(gate) = &self.opening_gate {
-            let _ = crate::service::waiting_outside(|| gate.lock().recovered().recv());
+            let _ = waiting_outside(|| gate.lock().recovered().recv());
         }
         if let Some(reason) = self.shared.refusal.lock().recovered().clone() {
             return Err(reason);
@@ -1492,20 +1502,16 @@ fn later(work: impl FnOnce() + Send + 'static) -> Result<(), Unopened> {
 }
 
 #[must_use]
-pub fn json_paths(text: &str) -> Option<std::collections::BTreeSet<String>> {
-    let json = crate::json::parse(text.as_bytes())?;
-    let mut paths = std::collections::BTreeSet::new();
+pub fn json_paths(text: &str) -> Option<BTreeSet<String>> {
+    let json = json::parse(text.as_bytes())?;
+    let mut paths = BTreeSet::new();
     gather_paths(&json, "", &mut paths);
     Some(paths)
 }
 
-fn gather_paths(
-    json: &crate::json::Json,
-    prefix: &str,
-    paths: &mut std::collections::BTreeSet<String>,
-) {
+fn gather_paths(json: &Json, prefix: &str, paths: &mut BTreeSet<String>) {
     match json {
-        crate::json::Json::Object(members) => {
+        Json::Object(members) => {
             for (key, member) in members {
                 let path = if prefix.is_empty() {
                     key.clone()
@@ -1516,15 +1522,12 @@ fn gather_paths(
                 paths.insert(path);
             }
         }
-        crate::json::Json::List(items) => {
+        Json::List(items) => {
             for item in items {
                 gather_paths(item, prefix, paths);
             }
         }
-        crate::json::Json::Null
-        | crate::json::Json::Bool(_)
-        | crate::json::Json::Number(_)
-        | crate::json::Json::Text(_) => {}
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) => {}
     }
 }
 
@@ -1641,14 +1644,12 @@ impl Computer {
 
     pub(super) fn folders(&self) -> Result<Folders, FolderError> {
         if let Some(problem) = &self.folders_problem {
-            return Err(FolderError::Windows(crate::message::Message::new(
-                problem.clone(),
-            )));
+            return Err(FolderError::Windows(Message::new(problem.clone())));
         }
         if self.has_folders {
             Ok(self.root.folders())
         } else {
-            Err(FolderError::Windows(crate::message::Message::new(
+            Err(FolderError::Windows(Message::new(
                 "Windows knows no local application data folder",
             )))
         }
@@ -1663,28 +1664,26 @@ pub(crate) fn at(milliseconds: u64) -> SystemTime {
 }
 
 #[cfg(test)]
-pub(crate) fn catalogue_entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry {
-    crate::lists::catalogue::CATALOGUE
+pub(crate) fn catalogue_entry(key: &str) -> &'static CatalogueEntry {
+    CATALOGUE
         .iter()
         .find(|entry| entry.key == key)
         .expect("a catalogue entry")
 }
 
 #[cfg(test)]
-pub(crate) fn fixed(cases: u32) -> proptest::test_runner::Config {
-    proptest::test_runner::Config {
+pub(crate) fn fixed(cases: u32) -> Config {
+    Config {
         cases,
-        rng_seed: proptest::test_runner::RngSeed::Fixed(0),
+        rng_seed: RngSeed::Fixed(0),
         failure_persistence: None,
-        ..proptest::test_runner::Config::default()
+        ..Config::default()
     }
 }
 
 #[cfg(test)]
 pub(crate) fn refuse_joins(folders: &Folders) {
-    let database = crate::storage::File::History
-        .open(folders.local())
-        .expect("history opens");
+    let database = File::History.open(folders.local()).expect("history opens");
     database
         .execute(
             "CREATE TRIGGER refuse BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;",

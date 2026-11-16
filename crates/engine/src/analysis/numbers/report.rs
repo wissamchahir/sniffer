@@ -102,7 +102,7 @@ impl Facts {
             Microseconds::of(self.observed),
             self.packets
         );
-        for (name, outcome) in self.measure() {
+        for (measurement, outcome) in self.measure() {
             let _ = match outcome {
                 Outcome::Measured {
                     value: measured,
@@ -110,14 +110,14 @@ impl Facts {
                     evidence,
                 } => writeln!(
                     text,
-                    "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {}{EVIDENCE_SEPARATOR}{}",
+                    "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {}{EVIDENCE_SEPARATOR}{}",
                     prose(Prose::Evidence(evidence)),
-                    prose(Prose::How(name))
+                    prose(Prose::How(measurement))
                 ),
                 Outcome::NotMeasured(why) => {
                     writeln!(
                         text,
-                        "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{NOT_MEASURED}{}",
+                        "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{NOT_MEASURED}{}",
                         prose(Prose::Unmeasured(why))
                     )
                 }

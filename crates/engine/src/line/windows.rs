@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::io;
 use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr;
@@ -114,7 +115,7 @@ fn opened(handle: HANDLE) -> Option<HANDLE> {
 }
 
 fn last_error() -> u32 {
-    std::io::Error::last_os_error()
+    io::Error::last_os_error()
         .raw_os_error()
         .map_or(0, i32::cast_unsigned)
 }
@@ -245,7 +246,8 @@ mod tests {
     };
 
     use super::{Heard, WindowsPinger, ipv6_from, opened, reply_from};
-    use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger, Reply, Unreachable};
+    use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger as _, Reply, Unreachable};
+    use crate::test_support;
 
     const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
     const ERROR_NOT_SUPPORTED: u32 = 50;
@@ -275,11 +277,11 @@ mod tests {
     #[test]
     fn measurements_names_the_echo_payload_and_reply_space() {
         assert_eq!(
-            crate::test_support::measurement("The echo's payload"),
+            test_support::measurement("The echo's payload"),
             Some(u64::try_from(super::REQUEST_BYTES).expect("the payload fits a u64"))
         );
         assert_eq!(
-            crate::test_support::measurement("The echo reply's spare room"),
+            test_support::measurement("The echo reply's spare room"),
             Some(u64::try_from(super::TAIL_BYTES).expect("the spare room fits a u64"))
         );
     }

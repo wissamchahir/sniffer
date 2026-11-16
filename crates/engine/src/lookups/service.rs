@@ -239,12 +239,12 @@ impl LookupService {
                 );
             } else {
                 self.registrations.add(address.address(), now.instant, None);
-                let base = self
+                let bootstrap_host = self
                     .bootstrap
                     .base(address.address())
                     .map(|base| base.host().clone());
-                if let Some(base) = base {
-                    self.show_host(&base);
+                if let Some(host) = bootstrap_host {
+                    self.show_host(&host);
                 }
             }
         }

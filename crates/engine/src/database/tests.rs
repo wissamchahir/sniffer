@@ -2,9 +2,15 @@ use crate::database::{DatabaseFailure, DatabaseRefusal};
 use crate::message::Message;
 #[cfg(windows)]
 use std::ffi::CStr;
+#[cfg(unix)]
+use std::ffi::OsStr;
+#[cfg(windows)]
+use std::ffi::OsString;
 use std::ffi::c_int;
 use std::fs;
 use std::path::PathBuf;
+#[cfg(windows)]
+use std::ptr::NonNull;
 
 use super::{Database, DatabaseError, Value};
 use crate::test_support::Scratch;
@@ -454,7 +460,7 @@ fn says_why_a_database_does_not_open() {
 fn pins_the_thread_safety_and_version_of_windows_sqlite() {
     assert_ne!(unsafe { super::sqlite3_threadsafe() }, 0);
     let version = unsafe { super::sqlite3_libversion() };
-    let version = std::ptr::NonNull::new(version.cast_mut())
+    let version = NonNull::new(version.cast_mut())
         .map(|version| unsafe { CStr::from_ptr(version.as_ptr()) })
         .map_or_default(CStr::to_string_lossy);
     let mut numbers = version
@@ -470,12 +476,12 @@ fn pins_the_thread_safety_and_version_of_windows_sqlite() {
 
 #[cfg(unix)]
 fn not_unicode() -> PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-    PathBuf::from(std::ffi::OsStr::from_bytes(b"\xff.sqlite"))
+    use std::os::unix::ffi::OsStrExt as _;
+    PathBuf::from(OsStr::from_bytes(b"\xff.sqlite"))
 }
 
 #[cfg(windows)]
 fn not_unicode() -> PathBuf {
-    use std::os::windows::ffi::OsStringExt;
-    PathBuf::from(std::ffi::OsString::from_wide(&[0xD800]))
+    use std::os::windows::ffi::OsStringExt as _;
+    PathBuf::from(OsString::from_wide(&[0xD800]))
 }

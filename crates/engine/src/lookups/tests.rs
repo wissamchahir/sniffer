@@ -13,10 +13,11 @@ use crate::lists::Lists;
 use crate::lists::ip_types::{
     Answer, Classification, Hostname, IpType, LookupAnswers as _, Matched, Registered, Typing,
 };
-use crate::network::Network;
+use crate::network::{Network, UnpluggedNetwork};
 use crate::service::Sink;
 use crate::source::{Source, Sourced};
 use crate::special::{PublicAddress, Registry};
+use crate::test_support;
 use crate::test_support::GOOGLE;
 
 const MOBILE: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
@@ -27,7 +28,7 @@ const NO_NAME: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 164);
 const REJECTED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 166);
 
 fn at() -> SystemTime {
-    crate::test_support::clock()
+    test_support::clock()
 }
 
 fn kept_answer<T>(answer: Settled<T>) -> SettledAnswer<T> {
@@ -569,13 +570,13 @@ fn admits_a_kept_answer_ready_and_a_lookup_it_has_not_done_as_queued() {
 fn an_unplugged_system_reports_offline_and_reaches_nothing() {
     let (sender, receiver) = mpsc::channel();
     let watch = Network::watch_reach(
-        &crate::network::UnpluggedNetwork,
+        &UnpluggedNetwork,
         Sink::new(move |reach| sender.send(reach).is_ok()),
     );
     assert_eq!(watch.map(drop), Some(()));
     assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
     let address = HttpsAddress::parse("https://rdap.arin.net/registry/").expect("an HTTPS base");
-    let refused = Network::exchange(&crate::network::UnpluggedNetwork).map(|mut exchange| {
+    let refused = Network::exchange(&UnpluggedNetwork).map(|mut exchange| {
         exchange
             .exchange(&Outgoing::new(&address, vec![], Duration::from_secs(30)))
             .err()

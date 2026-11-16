@@ -366,8 +366,12 @@ fn autonomous_system<'reader>(
 mod tests {
     use std::cell::Cell;
 
+    #[cfg(windows)]
+    use std::env;
     use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
+    #[cfg(windows)]
+    use std::path::PathBuf;
 
     use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, WALKS};
     use crate::location::{Country, Place, Zone};
@@ -541,11 +545,11 @@ mod tests {
     fn measures_the_open_of_a_geoip_file() {
         use std::time::Instant;
 
-        let path = std::path::PathBuf::from(
-            std::env::var("SNIFFER_GEOIP_FILE").expect("SNIFFER_GEOIP_FILE names the file"),
+        let path = PathBuf::from(
+            env::var("SNIFFER_GEOIP_FILE").expect("SNIFFER_GEOIP_FILE names the file"),
         );
-        let way = std::env::var("SNIFFER_GEOIP_OPEN").expect("SNIFFER_GEOIP_OPEN names the way");
-        let layout = match std::env::var("SNIFFER_GEOIP_LAYOUT").as_deref() {
+        let way = env::var("SNIFFER_GEOIP_OPEN").expect("SNIFFER_GEOIP_OPEN names the way");
+        let layout = match env::var("SNIFFER_GEOIP_LAYOUT").as_deref() {
             Ok("countries") => Some(MaxMindLayout::Countries),
             Ok("networks") => Some(MaxMindLayout::Networks),
             _ => None,

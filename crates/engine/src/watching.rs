@@ -59,7 +59,7 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use super::{DeviceChoice, DeviceMatch};
-    use crate::VariantArray;
+    use crate::VariantArray as _;
     use crate::datagram::{Datagram, Direction};
 
     const SONY: [u8; 6] = [0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03];

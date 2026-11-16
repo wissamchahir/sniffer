@@ -60,6 +60,7 @@ pub(crate) const fn bytes_of<Type>() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{Average, Sizes};
+    use crate::text;
 
     #[test]
     fn starts_both_sizes_at_the_only_packet() {
@@ -89,7 +90,7 @@ mod tests {
 
     #[test]
     fn averages_in_whole_bytes_and_one_tenth_without_floating_point() {
-        let written = |bytes, packets| Average::of(bytes, packets).map(crate::text::average_size);
+        let written = |bytes, packets| Average::of(bytes, packets).map(text::average_size);
         assert_eq!(written(562, 5), Some("112.4 B".to_owned()));
         assert_eq!(written(1, 3), Some("0.3 B".to_owned()));
         assert_eq!(written(2, 3), Some("0.6 B".to_owned()));

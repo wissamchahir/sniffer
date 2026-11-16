@@ -1,5 +1,5 @@
 use std::fmt;
-use std::io::{BufRead, Read};
+use std::io::{BufRead, Read as _};
 use std::net::SocketAddr;
 use std::str;
 use std::time::SystemTime;

@@ -5,7 +5,8 @@ use std::thread;
 use super::Network;
 use crate::connectivity::Reach;
 use crate::http::Exchange;
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
+use crate::service;
 use crate::service::Sink;
 use crate::test_support::ServedPages;
 
@@ -33,7 +34,7 @@ impl Hold {
 
     fn wait(&self) {
         let _ = self.entered.send(());
-        let _ = crate::service::waiting_outside(|| self.release.lock().recovered().recv());
+        let _ = service::waiting_outside(|| self.release.lock().recovered().recv());
     }
 }
 

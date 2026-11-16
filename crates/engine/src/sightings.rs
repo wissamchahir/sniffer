@@ -9,7 +9,7 @@ use crate::hiding::{Rule, RuleBook, SortedPeers};
 use crate::lists::Lists;
 use crate::lists::Observed;
 use crate::lists::details::Located;
-use crate::lists::ip_types::Classification;
+use crate::lists::ip_types::{Classification, Matched};
 use crate::location::{Country, Locations, NetworkName, Place};
 use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname};
 use crate::peers::{Peers, Traffic};
@@ -390,16 +390,16 @@ fn classification_source(
     observed
         .classification_source
         .or_else(|| match observed.classification.typing().matched {
-            crate::lists::ip_types::Matched::Hostname => hostnames
+            Matched::Hostname => hostnames
                 .get(&observed.address)
                 .map(|hostname| hostname.source),
-            crate::lists::ip_types::Matched::Registration => registrations
+            Matched::Registration => registrations
                 .get(&observed.address)
                 .map(|registration| registration.source),
-            crate::lists::ip_types::Matched::List(_)
-            | crate::lists::ip_types::Matched::Company { .. }
-            | crate::lists::ip_types::Matched::Network { .. }
-            | crate::lists::ip_types::Matched::Nothing => None,
+            Matched::List(_)
+            | Matched::Company { .. }
+            | Matched::Network { .. }
+            | Matched::Nothing => None,
         })
 }
 

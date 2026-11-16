@@ -62,7 +62,7 @@ pub struct PeerTime {
 mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use super::{LocalTime, NoZoneClock, ScriptedZoneClock, Weekday, ZoneClock};
+    use super::{LocalTime, NoZoneClock, ScriptedZoneClock, Weekday, ZoneClock as _};
     use crate::location::Zone;
     use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 

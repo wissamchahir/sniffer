@@ -9,6 +9,7 @@ use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{Capturing, Command, StartAnswer, StartRefusal};
 use crate::http::HttpsAddress;
 use crate::line::LineState;
+use crate::lists;
 use crate::lists::{Lists, TrialAnswer};
 use crate::lookups::{self, Answers, LookUpAnswer, LookUpRefusal, Lookups};
 use crate::service::{Cause, Handle, Reply, Service, Stopped, Waited};
@@ -107,10 +108,10 @@ impl Waiting {
     }
 }
 
-struct Wait<'a> {
-    need: &'a Need,
+struct Wait<'need> {
+    need: &'need Need,
     deadline: Option<Instant>,
-    is_interrupted: &'a dyn Fn() -> bool,
+    is_interrupted: &'need dyn Fn() -> bool,
 }
 
 impl Sniffer {
@@ -192,7 +193,7 @@ impl Sniffer {
         self.ask(
             &self.lists,
             &TrialAnswer::Stopped,
-            |reply| crate::lists::Command::Try {
+            |reply| lists::Command::Try {
                 key: key.to_owned(),
                 from: from.clone(),
                 reply,
@@ -345,6 +346,7 @@ fn is_looked_up(lookups: &Lookups, addresses: &[IpAddr]) -> bool {
 #[cfg(test)]
 mod tests {
     use std::net::IpAddr;
+    use std::slice;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver};
     use std::sync::{Arc, Mutex};
@@ -357,12 +359,14 @@ mod tests {
     use crate::datagram::Datagram;
     use crate::folders::FolderError;
     use crate::line::{Pinger, Reply};
-    use crate::lock::Recovered;
+    use crate::lock::Recovered as _;
     use crate::message::Message;
     use crate::service::Cause;
-    use crate::session::{EveryAddressUnlisted, Numbers};
+    use crate::session::numbers::tests::REPORT;
+    use crate::session::{EveryAddressUnlisted, Numbers, Session};
     use crate::sniffer::Sniffer;
     use crate::storage::Problem;
+    use crate::test_support;
     use crate::test_support::{
         GOOGLE, ManualClock, Opening, TestCapture, TestEngine, reply_after, wi_fi,
     };
@@ -494,7 +498,7 @@ mod tests {
             ),
             Readiness::Ready
         );
-        assert!(crate::test_support::until(&sniffer.changes, || sniffer
+        assert!(test_support::until(&sniffer.changes, || sniffer
             .capture
             .read(Capturing::is_settled)));
         assert_eq!(
@@ -522,8 +526,7 @@ mod tests {
 
     #[test]
     fn waits_for_the_session_to_see_every_feed_the_capture_sent() {
-        let numbers =
-            Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
+        let numbers = Numbers::read(REPORT).expect("the report reads");
         let sniffer = TestEngine::default()
             .capturing(one_pc())
             .with_session(numbers, EveryAddressUnlisted)
@@ -537,7 +540,7 @@ mod tests {
             ),
             Readiness::Ready
         );
-        assert!(crate::test_support::until(&sniffer.changes, || {
+        assert!(test_support::until(&sniffer.changes, || {
             sniffer.capture().peer_count == 1
         }));
         assert_eq!(
@@ -549,7 +552,7 @@ mod tests {
         let session = sniffer.session.as_ref().expect("a session");
         assert_eq!(
             session
-                .read(crate::session::Session::feeds_seen)
+                .read(Session::feeds_seen)
                 .saturating_add(session.left_behind()),
             sent
         );
@@ -654,7 +657,7 @@ mod tests {
         assert!(sniffer.capture.has_sent(Command::Choose(missing.clone())));
         assert!(sniffer.capture.has_sent(Command::CheckNpcap));
         release.send(()).expect("the first Npcap check continues");
-        assert!(crate::test_support::until(&sniffer, || {
+        assert!(test_support::until(&sniffer, || {
             let capture = sniffer.capture();
             capture.choice == missing && !matches!(capture.source, Source::Unchecked)
         }));
@@ -670,7 +673,7 @@ mod tests {
             false
         };
         assert_eq!(
-            sniffer.ready(std::slice::from_ref(&asked), None, &released_when_waiting),
+            sniffer.ready(slice::from_ref(&asked), None, &released_when_waiting),
             Readiness::Ready
         );
         assert_eq!(
