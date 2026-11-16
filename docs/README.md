@@ -2,6 +2,12 @@
 
 Every doc, sorted by what you need from it.
 
+## Words
+
+| Doc                      | Covers                                                          |
+| ------------------------ | --------------------------------------------------------------- |
+| [Glossary](GLOSSARY.md)  | Sniffer's own words, such as peer, sniff, join, run and ledger  |
+
 ## Getting started
 
 | Doc                                                    | Covers                                                      |
@@ -57,3 +63,9 @@ Every doc, sorted by what you need from it.
 | [Engine API](development/engine-api.md)     | Every public type, feed and command an interface needs, with examples |
 | [Building](development/building.md)         | The toolchain and what the build does                                 |
 | [Testing](development/testing.md)           | The tests on any system and on Windows, the checks, and mutation testing |
+| [Stop and finish](adr/0001-stop-stops-and-finish-drains.md) | Why `stop` handles no queued command and `finish` handles all |
+| [Hashing on BCrypt](adr/0002-hashing-seam-stays-on-bcrypt.md) | Why the lists hashing seam stays on Windows' own API |
+| [One lists module](adr/0003-lists-folder-stays-one-module.md) | Why the lists folder was not split |
+| [Sentences in wording](adr/0004-every-sentence-lives-in-wording.md) | Why every sentence a user sees lives in one module |
+| [Literal test text](adr/0005-tests-assert-literal-text.md) | Why tests assert the text itself |
+| [Ledger kinds](adr/0006-ledger-saves-kinds-not-sentences.md) | Why the ledger saves a failure's kind |

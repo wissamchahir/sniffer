@@ -1,0 +1,163 @@
+# Sniffer's words
+
+The words Sniffer's docs, commands and code use, each with one meaning.
+Where a word has a near synonym the code avoids, the entry says so.
+
+## Who is in the game
+
+**Peer**:
+An address your console exchanged packets with, with everything Sniffer knows about it.
+_Avoid_: Player (a peer's kind), host, node
+
+**Player**:
+A peer's kind: a public address outside every company list that sends and receives.
+_Avoid_: User, gamer
+
+**Relay**:
+A peer's kind: a company server carrying a steady stream, so the players behind it show as one row.
+_Avoid_: Proxy, TURN server
+
+**Company service**:
+A peer's kind, shown as "Service": any company server that is not a relay.
+_Avoid_: Server
+
+**Join**:
+One stay of a peer, from its first packet to its last, ended by going away for longer than any player still in the session.
+_Avoid_: Connection, visit
+
+**Rejoin**:
+A join after the first one of the same peer in the same sniff.
+_Avoid_: Reconnect
+
+**Sighting**:
+One read of everything the engine knows about a peer, as a row of the watch table.
+_Avoid_: Row, entry
+
+## Capturing
+
+**Capture**:
+Listening to the console's traffic as it passes through the PC.
+Capture only listens, and never sends, spoofs or redirects traffic.
+_Avoid_: Sniffing (the verb for a whole sniff, not for the capture)
+
+**Sniff**:
+One capture from its start to its end, saved as one entry in history, numbered by a `SniffNumber`.
+_Avoid_: Session (the session model reads one, but a session is the engine's word for the model below)
+
+**Run**:
+One opening of an adapter inside a capture, numbered by a `RunNumber`; a capture that moves to another adapter starts a new run.
+_Avoid_: Attempt
+
+**Session**:
+The model that sorts a capture's peers into kinds and states, from the session numbers.
+_Avoid_: Sniff (a sniff is the saved capture, not the model)
+
+**Session numbers**:
+The times and counts behind the kinds and states, each measured by the analyser from a real recording.
+_Avoid_: Thresholds, constants
+
+**Recording**:
+A file of a capture's packets that `sniffer record` writes and `sniffer analyse` reads.
+_Avoid_: Dump, pcap
+
+## Your own data
+
+**Notebook**:
+Everything you wrote on the PC: labels, notes, lists, hide rules and settings, in `Sniffer.sqlite`.
+_Avoid_: Database, profile
+
+**History**:
+Every sniff's peers and joins, kept apart from the notebook in `History.sqlite`.
+_Avoid_: Log
+
+**Label**:
+The name you give a peer.
+_Avoid_: Username, nickname (Sniffer never looks up usernames)
+
+**PeerLists**:
+Your own named lists of peers in the notebook, such as "cheaters".
+_Avoid_: Lists (that name is the downloaded lists below)
+
+**Hide rule**:
+A rule that takes matching peers out of the watch table, by address, block, network, organization, type, country or port; it never blocks traffic.
+_Avoid_: Filter, block rule
+
+**Rule number**:
+The number a hide rule keeps for life, kept in the stored format.
+_Avoid_: Rule ID shown to users
+
+**Line**:
+The service that pings your own connection, so you see its lag beside the peers'.
+_Avoid_: Connection monitor
+
+**Pinger**:
+The part that sends the ICMP echoes you ask for, the one thing besides lookups that sees a peer's address.
+_Avoid_: Scanner
+
+## Downloaded data
+
+**List**:
+One downloaded file of address ranges or names that Sniffer reads, such as the Steam relay list or `origin-asn`.
+_Avoid_: Feed, blocklist
+
+**Catalogue**:
+The built-in table of every list: its source, its format, its refresh time and its size ceiling.
+_Avoid_: Registry, index
+
+**Ledger**:
+The file that dates each list, names the file that holds it and saves each failure by kind, never by sentence.
+_Avoid_: Cache index, manifest
+
+**IP type**:
+What an address is, such as Local, Hosting, VPN or Game server, decided from the lists.
+_Avoid_: Category, class
+
+**Owner**:
+Whose network a peer is on: Unlisted, Company or PartyHost.
+_Avoid_: ISP
+
+## How the engine runs
+
+**Service**:
+One thread of the engine that owns one kind of state, such as capturing, lookups, lists, storage, session, line and recorder.
+_Avoid_: Actor, worker (a worker is a thread a service starts)
+
+**Feed**:
+The stream a capture sends every other service: Started, Resumed, Datagram, Paused and Closed.
+_Avoid_: Channel, event stream
+
+**Changes**:
+The doorbell every service rings when its state changes, so a waiter looks only then.
+_Avoid_: Notifications, events
+
+**Stop**:
+A service's command to end at once, handling no command after it is asked.
+_Avoid_: Cancel, shutdown
+
+**Finish**:
+A service's command to handle everything already queued, then end.
+_Avoid_: Drain (the step inside it), close
+
+**Readiness**:
+The one answer to "is what I need ready to read": ready, stopped with why, late, or interrupted.
+_Avoid_: Wait, startup
+
+**Need**:
+One thing a command names for readiness, such as the capture started or the lists loaded.
+_Avoid_: Requirement
+
+**Revision**:
+The number of the watch view that moves exactly when what the view shows changes.
+_Avoid_: Version, tick
+
+**Intent**:
+A method on `Sniffer` that does one thing a front end asks, such as pause or choose.
+_Avoid_: Action, command (a command is the program's, or a service's letter)
+
+**Seam**:
+A place where the engine meets Windows or the network through a trait, so a test replaces it.
+_Avoid_: Interface (the engine's own `Sniffer` is its interface), mock point
+
+**Wording**:
+The program's one module that holds every sentence a user reads.
+_Avoid_: Strings, messages
