@@ -285,15 +285,25 @@ fn sends_no_lookup_request_in_a_capture_or_a_details_command_while_lookups_are_o
     );
     let off = Scratch::new();
     assert_eq!(run(&off, &["set", "lookups.enabled", "off"]).code, 0);
-    let (lookups, pages) = (
+    let (offline_lookups, offline_pages) = (
         ScriptedLookups::default()
             .pointing(GOOGLE_ADDRESS, &["dns.google"])
             .addressing("dns.google", &[GOOGLE_ADDRESS]),
         registry_pages(),
     );
-    let watched = run_with_a_peer(&off, &["watch", "--for", "1"], &lookups, &pages);
+    let watched = run_with_a_peer(
+        &off,
+        &["watch", "--for", "1"],
+        &offline_lookups,
+        &offline_pages,
+    );
     assert_eq!(watched.code, 0, "{}", watched.errors);
-    let details = run_with_a_peer(&off, &["details", "8.8.8.8"], &lookups, &pages);
+    let details = run_with_a_peer(
+        &off,
+        &["details", "8.8.8.8"],
+        &offline_lookups,
+        &offline_pages,
+    );
     assert_eq!(details.code, 1);
     assert!(
         details
@@ -302,9 +312,9 @@ fn sends_no_lookup_request_in_a_capture_or_a_details_command_while_lookups_are_o
         "{}",
         details.output
     );
-    assert_eq!(lookups.asked(), Vec::<String>::new());
+    assert_eq!(offline_lookups.asked(), Vec::<String>::new());
     assert!(
-        pages
+        offline_pages
             .asked()
             .iter()
             .all(|(address, _)| !address.contains("rdap"))

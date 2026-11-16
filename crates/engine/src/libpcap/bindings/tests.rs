@@ -341,19 +341,19 @@ fn reads_idle_the_end_and_an_error_from_reading() {
             .map(|packet| packet.data.len()),
         Err(Error::TimeoutExpired)
     );
-    let mut functions = *exported_functions();
-    functions.next = next_at_the_end;
+    let mut ending_functions = *exported_functions();
+    ending_functions.next = next_at_the_end;
     assert_eq!(
-        capture_with(functions)
+        capture_with(ending_functions)
             .next_packet()
             .map(|packet| packet.data.len()),
         Err(Error::NoMorePackets)
     );
-    let mut functions = *exported_functions();
-    functions.next = next_with_an_error;
-    functions.error = read_error;
+    let mut erroring_functions = *exported_functions();
+    erroring_functions.next = next_with_an_error;
+    erroring_functions.error = read_error;
     assert_eq!(
-        capture_with(functions)
+        capture_with(erroring_functions)
             .next_packet()
             .map(|packet| packet.data.len()),
         Err(Error::PcapError("read error".to_owned()))

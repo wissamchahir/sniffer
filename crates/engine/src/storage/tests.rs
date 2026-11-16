@@ -370,11 +370,11 @@ fn saved_country_and_port_rules_hide_their_peers_after_a_restart() {
         second.storage_handle().read(kept),
         [(RuleId(1), country, true), (RuleId(2), port, true)]
     );
-    let peer = |address: Ipv4Addr, country: Option<&str>, ports: Vec<u16>| Observed {
+    let peer = |address: Ipv4Addr, country_code: Option<&str>, ports: Vec<u16>| Observed {
         address: address.into(),
         network: None,
         organization: None,
-        country: country.map(str::to_owned),
+        country: country_code.map(str::to_owned),
         ports,
         classification: Classification::Known(Typing {
             ip_type: IpType::Isp,
@@ -448,12 +448,12 @@ fn a_saved_organization_rule_hides_the_peer_it_names() {
             sorted
                 .shown
                 .iter()
-                .map(|peer| peer.address)
+                .map(|observed| observed.address)
                 .collect::<Vec<_>>(),
             sorted
                 .hidden
                 .iter()
-                .map(|(peer, rule)| (peer.address, rule.target.clone()))
+                .map(|(observed, rule)| (observed.address, rule.target.clone()))
                 .collect::<Vec<_>>(),
         )
     });
@@ -497,13 +497,13 @@ fn a_saved_label_is_published_before_the_reply_and_kept_after_a_restart() {
     );
     let at_reply = heard.recv_timeout(PATIENCE).expect("the reply arrives");
     assert_eq!(at_reply, Some("Friend".to_owned()));
-    let refused = ask(first.storage_handle(), |reply| {
+    let refused = ask(first.storage_handle(), |edit_reply| {
         Command::Edit(
             Edit::AddToList {
                 list: String::new(),
                 peer: FRIEND.into(),
             },
-            reply,
+            edit_reply,
         )
     });
     assert_eq!(refused, Err(Problem::Edit(EditError::EmptyListName)));
@@ -663,8 +663,10 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
     assert_eq!(storage.stop(), Ok(()));
 
     let second = Scratch::new();
-    let storage = StorageOnly::open(Ok(second.folders())).expect("the storage starts");
-    let report = storage.import(exported.clone(), false).expect("it imports");
+    let second_storage = StorageOnly::open(Ok(second.folders())).expect("the storage starts");
+    let report = second_storage
+        .import(exported.clone(), false)
+        .expect("it imports");
     assert_eq!(
         report,
         super::ImportReport {
@@ -685,8 +687,8 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
             },
         }
     );
-    assert_eq!(read_back(&storage), exported);
-    assert_eq!(storage.stop(), Ok(()));
+    assert_eq!(read_back(&second_storage), exported);
+    assert_eq!(second_storage.stop(), Ok(()));
 }
 
 fn read_back(storage: &StorageOnly) -> NotebookFile {
@@ -888,10 +890,10 @@ fn a_check_reports_the_counts_its_import_then_makes() {
         let addresses = AddressList::check(Cursor::new("203.0.113.7\n198.51.100.20\n"))
             .expect("the list checks");
         let friends = ListName::parse("Friends").expect("a list name");
-        let checked = storage
+        let checked_again = storage
             .check_add_to_list(&friends, &addresses)
             .expect("the list checks");
-        assert_eq!(storage.add_to_list(friends, addresses), Ok(checked));
+        assert_eq!(storage.add_to_list(friends, addresses), Ok(checked_again));
         assert_eq!(storage.stop(), Ok(()));
     }
 }
@@ -1066,11 +1068,11 @@ fn an_import_that_fails_half_way_writes_nothing() {
         Err(Problem::Failed(_))
     ));
     assert_eq!(storage.stop(), Ok(()));
-    let database = File::Notebook
+    let reopened = File::Notebook
         .open(folders.local())
         .expect("the notebook reopens");
     let mut rows = 0;
-    database
+    reopened
         .prepare("SELECT count(*) FROM peers")
         .expect("a query")
         .rows(&[], |row| {
@@ -1642,7 +1644,7 @@ fn records_the_capture_feed_saves_it_after_five_seconds_and_again_at_the_end() {
     assert_eq!(
         everyone
             .iter()
-            .map(|found| (found.join_count, found.sniffs))
+            .map(|listed| (listed.join_count, listed.sniffs))
             .collect::<Vec<_>>(),
         [(1, 1)]
     );
@@ -1654,8 +1656,8 @@ fn a_reply_never_sent_answers_that_the_service_stopped() {
     drop(reply);
     assert_eq!(answer.recv(), Ok(Err(Problem::Stopped)));
     let (sender, heard) = mpsc::channel();
-    let reply = StorageReply::to(Sink::new(move |answer| sender.send(answer).is_ok()));
-    reply.send(Ok(7));
+    let sunk_reply = StorageReply::to(Sink::new(move |value| sender.send(value).is_ok()));
+    sunk_reply.send(Ok(7));
     assert_eq!(heard.try_iter().collect::<Vec<_>>(), [Ok(7)]);
 }
 

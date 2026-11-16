@@ -346,7 +346,9 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         match fetched {
             _ if stop.load(Ordering::Acquire) => Err(Failure::Stopped),
             Ok(Fetched::Unchanged) => Ok(None),
-            Ok(Fetched::Changed { validators, .. }) => Ok(Some(validators)),
+            Ok(Fetched::Changed {
+                validators: fresh, ..
+            }) => Ok(Some(fresh)),
             Err(error) => Err(Failure::Fetch(error)),
         }
     }

@@ -379,10 +379,10 @@ mod tests {
         );
         snapshot.unread_ipv6 = 120;
         snapshot.unread_teredo = 0;
-        let text = capture(&snapshot, 0);
+        let later_text = capture(&snapshot, 0);
         assert!(
-            text.contains("\n0 peers, 120 IPv6 packets Sniffer can't read yet\n"),
-            "{text}"
+            later_text.contains("\n0 peers, 120 IPv6 packets Sniffer can't read yet\n"),
+            "{later_text}"
         );
     }
 

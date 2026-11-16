@@ -67,10 +67,10 @@ fn escaped(text: &str) -> String {
             '"' => xml.push_str("&quot;"),
             '\'' => xml.push_str("&apos;"),
             '\t' | '\n' | '\r' => xml.push(character),
-            character if character < ' ' || matches!(character, '\u{FFFE}' | '\u{FFFF}') => {
+            other if other < ' ' || matches!(other, '\u{FFFE}' | '\u{FFFF}') => {
                 xml.push('\u{FFFD}');
             }
-            character => xml.push(character),
+            other => xml.push(other),
         }
     }
     xml

@@ -342,14 +342,14 @@ fn serves_a_page_by_its_whole_address_or_a_part_of_it() {
         })
     );
     assert_eq!(body, b"exact");
-    let (result, body) = fetch(&pages, "https://example.com/a/part", None);
+    let (part_result, part_body) = fetch(&pages, "https://example.com/a/part", None);
     assert_eq!(
-        result,
+        part_result,
         Ok(Fetched::Changed {
             validators: Validators::default(),
         })
     );
-    assert_eq!(body, b"partial");
+    assert_eq!(part_body, b"partial");
     assert_eq!(pages.asked().len(), 2);
 }
 
@@ -390,9 +390,9 @@ fn answers_not_modified_for_a_matching_entity_tag_or_a_later_date() {
     assert!(matches!(result, Ok(Fetched::Changed { .. })));
     assert_eq!(body, b"list");
     let unreadable = Validators::parse(None, Some("not a date".to_owned()));
-    let (result, body) = fetch(&pages, PAGE, Some(&unreadable));
-    assert!(matches!(result, Ok(Fetched::Changed { .. })));
-    assert_eq!(body, b"list");
+    let (unreadable_result, unreadable_body) = fetch(&pages, PAGE, Some(&unreadable));
+    assert!(matches!(unreadable_result, Ok(Fetched::Changed { .. })));
+    assert_eq!(unreadable_body, b"list");
 }
 
 #[test]

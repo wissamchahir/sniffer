@@ -261,8 +261,8 @@ impl CaptureService {
     }
 
     fn captured(&mut self, run: RunNumber, event: &CaptureEvent, now: Instant) {
-        if let CaptureEvent::Syn(syn) = event {
-            let syn = *syn;
+        if let CaptureEvent::Syn(syn_reference) = event {
+            let syn = *syn_reference;
             if self
                 .capturing
                 .read(|capturing| capturing.admits_syn(run, &syn))
@@ -482,7 +482,10 @@ impl Service for CaptureService {
                 let listing = self.listing();
                 self.apply(|capturing| capturing.end(run, end, listing));
             }
-            Event::Captured { run, event } => self.captured(run, &event, now.instant),
+            Event::Captured {
+                run,
+                event: captured_event,
+            } => self.captured(run, &captured_event, now.instant),
         }
     }
 

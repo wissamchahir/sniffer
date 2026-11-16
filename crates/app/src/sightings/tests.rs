@@ -325,17 +325,17 @@ fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
     };
     let shown = |layout| render(&capture(), &sightings, now(), layout, None, None);
     let watch = shown(SightingsLayout::Watch);
-    let rows = |heading| {
+    let column_rows = |heading| {
         column(&watch, heading)
             .into_iter()
             .take(sightings.rows.len())
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        rows("Address"),
+        column_rows("Address"),
         ["104.255.104.10", "51.137.137.111", "74.125.250.129"]
     );
-    assert_eq!(rows("Owner"), ["Company", "PartyHost", "Unlisted"]);
+    assert_eq!(column_rows("Owner"), ["Company", "PartyHost", "Unlisted"]);
     assert!(!shown(SightingsLayout::Types).contains("Owner"));
 }
 
@@ -723,10 +723,13 @@ fn shows_the_country_and_network_its_sighting_carries() {
             .expect("a peer row")
             .to_owned()
     };
-    let located = row("74.125.250.129");
-    assert!(located.starts_with("US"), "{located}");
-    assert!(located.contains("Google LLC (AS15169)"), "{located}");
-    let unlocated = row("74.125.250.130");
-    assert!(unlocated.starts_with("Unknown"), "{unlocated}");
-    assert!(!unlocated.contains("AS15169"), "{unlocated}");
+    let located_row = row("74.125.250.129");
+    assert!(located_row.starts_with("US"), "{located_row}");
+    assert!(
+        located_row.contains("Google LLC (AS15169)"),
+        "{located_row}"
+    );
+    let unlocated_row = row("74.125.250.130");
+    assert!(unlocated_row.starts_with("Unknown"), "{unlocated_row}");
+    assert!(!unlocated_row.contains("AS15169"), "{unlocated_row}");
 }

@@ -244,9 +244,9 @@ impl Kept {
     }
 
     fn load(&mut self, name: &FileName, now: SystemTime) -> Option<Loaded> {
-        let text = self.text(name)?;
-        let until = expiry(&text)?;
-        let (_, rest) = text.split_once('\n')?;
+        let file_text = self.text(name)?;
+        let until = expiry(&file_text)?;
+        let (_, rest) = file_text.split_once('\n')?;
         if until <= now
             || now
                 .checked_add(KEPT_LIFETIME)
@@ -317,15 +317,15 @@ fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration
     let mut country = None;
     let mut abuse = None;
     let mut remarks = Vec::new();
-    for (word, text) in lines {
+    for (word, value) in lines {
         match Key::named(word)? {
-            Key::First => first = Some(text.parse().ok()?),
-            Key::Last => last = Some(text.parse().ok()?),
-            Key::Name => name = Some(text.to_owned()),
-            Key::Organization => organization = Some(text.to_owned()),
-            Key::Country => country = Some(text.to_owned()),
-            Key::Abuse => abuse = Some(text.to_owned()),
-            Key::Remark => remarks.push(text.to_owned()),
+            Key::First => first = Some(value.parse().ok()?),
+            Key::Last => last = Some(value.parse().ok()?),
+            Key::Name => name = Some(value.to_owned()),
+            Key::Organization => organization = Some(value.to_owned()),
+            Key::Country => country = Some(value.to_owned()),
+            Key::Abuse => abuse = Some(value.to_owned()),
+            Key::Remark => remarks.push(value.to_owned()),
         }
     }
     let found = Registration {

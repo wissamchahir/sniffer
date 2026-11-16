@@ -774,20 +774,21 @@ fn reports_the_rate_the_service_handled_and_the_queue_counts() {
         largest_backlog: 32_760,
         is_ended_on_deadline: false,
     };
-    let line = dropped.line();
+    let dropped_line = dropped.line();
     assert!(
-        line.contains("service handled 1000000 of 5000000 datagrams in 2.000 s, 500000 a second"),
-        "{line}"
+        dropped_line
+            .contains("service handled 1000000 of 5000000 datagrams in 2.000 s, 500000 a second"),
+        "{dropped_line}"
     );
     assert!(
-        line.contains("4000000 letters dropped at the queue ceiling"),
-        "{line}"
+        dropped_line.contains("4000000 letters dropped at the queue ceiling"),
+        "{dropped_line}"
     );
     assert!(
-        line.contains("the service handled every datagram that reached it"),
-        "{line}"
+        dropped_line.contains("the service handled every datagram that reached it"),
+        "{dropped_line}"
     );
-    assert!(!line.contains("deadline"), "{line}");
+    assert!(!dropped_line.contains("deadline"), "{dropped_line}");
 
     let cut = Measurement {
         shape: Shape::NewPeers,
@@ -801,13 +802,13 @@ fn reports_the_rate_the_service_handled_and_the_queue_counts() {
         largest_backlog: 32_760,
         is_ended_on_deadline: true,
     };
-    let line = cut.line();
-    assert!(line.contains("16667 a second"), "{line}");
+    let cut_line = cut.line();
+    assert!(cut_line.contains("16667 a second"), "{cut_line}");
     assert!(
-        line.contains("the 60 second deadline ended the run"),
-        "{line}"
+        cut_line.contains("the 60 second deadline ended the run"),
+        "{cut_line}"
     );
-    assert!(line.contains("1000000 left waiting"), "{line}");
+    assert!(cut_line.contains("1000000 left waiting"), "{cut_line}");
 }
 
 #[test]

@@ -620,8 +620,8 @@ fn reads_the_peer_a_teredo_packet_carries() {
             Direction::Sent
         ))
     );
-    let packet = ipv6_packet(player, console, (6672, 6672), 16);
-    let received = teredo(PLAYER, CONSOLE, (3544, 50_001), &packet);
+    let reply_packet = ipv6_packet(player, console, (6672, 6672), 16);
+    let received = teredo(PLAYER, CONSOLE, (3544, 50_001), &reply_packet);
     assert_eq!(
         read(&received).map(|datagram| (
             datagram.remote,
@@ -730,20 +730,20 @@ fn counts_only_the_teredo_packets_it_cannot_read() {
     );
     assert_eq!(read_unread(&envelope, LinkLayer::Ethernet, network()), None);
     let private = teredo_address(SERVER, [192, 168, 1, 5], 40_000);
-    let packet = ipv6_packet(console, private, (6672, 6672), 16);
-    let dropped = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
+    let private_packet = ipv6_packet(console, private, (6672, 6672), 16);
+    let dropped = teredo(CONSOLE, SERVER, (50_000, 3544), &private_packet);
     assert_eq!(read(&dropped), None);
     assert_eq!(read_unread(&dropped, LinkLayer::Ethernet, network()), None);
-    let packet = ipv6_packet(PLAYER_V6, console, (6672, 6672), 16);
-    let native = teredo(SERVER, CONSOLE, (3544, 50_001), &packet);
+    let native_packet = ipv6_packet(PLAYER_V6, console, (6672, 6672), 16);
+    let native = teredo(SERVER, CONSOLE, (3544, 50_001), &native_packet);
     assert_eq!(read(&native), None);
     assert_eq!(
         read_unread(&native, LinkLayer::Ethernet, network()),
         Some(Unread::Teredo)
     );
     let victim = teredo_address(SERVER, [9, 9, 9, 9], 40_000);
-    let packet = ipv6_packet(victim, console, (6672, 6672), 16);
-    let forged = teredo(PLAYER, CONSOLE, (3544, 50_001), &packet);
+    let forged_packet = ipv6_packet(victim, console, (6672, 6672), 16);
+    let forged = teredo(PLAYER, CONSOLE, (3544, 50_001), &forged_packet);
     assert_eq!(read(&forged), None);
     assert_eq!(
         read_unread(&forged, LinkLayer::Ethernet, network()),

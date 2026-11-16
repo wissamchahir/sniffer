@@ -296,9 +296,9 @@ fn keeps_the_old_list_until_the_ledger_names_the_new_one() {
     let again = Refresher::start(&offline, unsubscribed(), None);
     assert!(settle(&again.changes, &again.handle, Lists::is_idle));
     assert_eq!(again.status("origin-asn").records, Some(1));
-    let names = shelf_files(&computer);
-    assert!(names.contains(&old.to_owned()), "{names:?}");
-    assert!(!names.contains(&new), "{names:?}");
+    let later_names = shelf_files(&computer);
+    assert!(later_names.contains(&old.to_owned()), "{later_names:?}");
+    assert!(!later_names.contains(&new), "{later_names:?}");
     assert_eq!(again.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }

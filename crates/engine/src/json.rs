@@ -140,10 +140,10 @@ pub(crate) fn write_text(content: &str, text: &mut String) {
         match character {
             '"' => text.push_str("\\\""),
             '\\' => text.push_str("\\\\"),
-            character if character.is_control() => {
-                let _ = write!(text, "\\u{:04x}", u32::from(character));
+            control if control.is_control() => {
+                let _ = write!(text, "\\u{:04x}", u32::from(control));
             }
-            character => text.push(character),
+            printable => text.push(printable),
         }
     }
     text.push('"');

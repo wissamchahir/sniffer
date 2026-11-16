@@ -117,8 +117,8 @@ impl Sniffer {
         devices: &Devices,
     ) -> Sightings {
         let (answered, hostnames, registrations) = self.answered(addresses);
-        let (mut observed, mut located, devices) = self.listed(addresses, &answered, devices);
-        for peer in &mut observed {
+        let (mut observed_peers, mut located, devices) = self.listed(addresses, &answered, devices);
+        for peer in &mut observed_peers {
             peer.country = located.country_code(peer.address);
             peer.ports = peers
                 .get(peer.address)
@@ -126,7 +126,7 @@ impl Sniffer {
         }
         let (labels, notes, problems) = self.labels_and_notes(addresses);
         let session = self.sessions(addresses);
-        let SortedPeers { shown, hidden } = book.sort(observed);
+        let SortedPeers { shown, hidden } = book.sort(observed_peers);
         let mut rows: Vec<Sighting> = shown
             .into_iter()
             .map(|observed| (observed, None))
@@ -620,9 +620,9 @@ mod tests {
             hostnames.get(&address).map(|hostname| hostname.source),
             Some(Source::reverse_dns(at))
         );
-        let registration = registrations.get(&address).expect("a registration");
-        assert_eq!(registration.source, Source::rdap(at));
-        let (organization, source) = organization_of(Some(registration));
+        let sourced_registration = registrations.get(&address).expect("a registration");
+        assert_eq!(sourced_registration.source, Source::rdap(at));
+        let (organization, source) = organization_of(Some(sourced_registration));
         assert_eq!(organization.as_deref(), Some("Google LLC"));
         assert_eq!(source, Some(Source::rdap(at)));
         assert_eq!(organization_of(None), (None, None));

@@ -571,8 +571,8 @@ pub fn recorded_computer() -> Option<Vec<Datagram>> {
     let special = Registry::built_in();
     let mut datagrams = Vec::new();
     for row in include_str!("../tests/recordings/this-pc.txt").lines() {
-        let (time, frame) = row.split_once(' ')?;
-        let (seconds, microseconds) = time.split_once('.')?;
+        let (stamp, frame) = row.split_once(' ')?;
+        let (seconds, microseconds) = stamp.split_once('.')?;
         let time = SystemTime::UNIX_EPOCH
             + Duration::new(
                 seconds.parse().ok()?,

@@ -486,8 +486,12 @@ fn says_where_the_text_stops_being_json() {
         r#"["\"#,
         r#"["a\u12"]"#,
     ] {
-        let error = scalars(escape).expect_err("a bad escape is not JSON");
+        let escape_error = scalars(escape).expect_err("a bad escape is not JSON");
         let backslash = escape.find('\\').expect("an escape");
-        assert_eq!(error, JsonError::NotJson { offset: backslash }, "{escape}");
+        assert_eq!(
+            escape_error,
+            JsonError::NotJson { offset: backslash },
+            "{escape}"
+        );
     }
 }

@@ -652,7 +652,7 @@ fn counts_in_memory_and_saves_five_seconds_after_the_first_unsaved_packet() {
     let addresses: Vec<IpAddr> = everyone(&history, at_now())
         .expect("a query")
         .iter()
-        .map(|found| found.address)
+        .map(|listed| listed.address)
         .collect();
     assert_eq!(addresses, [IpAddr::from(SERVER), IpAddr::from(FRIEND)]);
     assert_eq!(
@@ -1342,8 +1342,8 @@ fn an_ipv6_peers_history_survives_a_reopened_file() {
     );
     recorder.save(&history, clock.at(6)).expect("it saves");
     drop(history);
-    let history = File::History.open(folder).expect("it reopens");
-    let found = peer(&history, friend, at_now())
+    let reopened = File::History.open(folder).expect("it reopens");
+    let found = peer(&reopened, friend, at_now())
         .expect("a query")
         .expect("the friend");
     assert_eq!(
@@ -1365,10 +1365,10 @@ fn an_ipv6_peers_history_survives_a_reopened_file() {
         (1, 100, 1, 60)
     );
     assert_eq!(
-        everyone(&history, at_now())
+        everyone(&reopened, at_now())
             .expect("a query")
             .iter()
-            .map(|found| found.address)
+            .map(|listed| listed.address)
             .collect::<Vec<_>>(),
         [friend]
     );
@@ -1392,9 +1392,9 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_history() {
         )
         .expect("a layout three history");
     drop(history);
-    let history = File::History.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
-    let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+    let upgraded = File::History.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(7));
+    let found = peer(&upgraded, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
         .expect("a query")
         .expect("the peer");
     assert_eq!(
@@ -1445,9 +1445,9 @@ fn moves_a_saved_layout_four_join_to_peaks_with_none_saved() {
         )
         .expect("a layout four history");
     drop(history);
-    let history = File::History.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
-    let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+    let upgraded = File::History.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(7));
+    let found = peer(&upgraded, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
         .expect("a query")
         .expect("the peer");
     assert_eq!(
@@ -1492,9 +1492,9 @@ fn moves_a_saved_layout_six_join_to_ports_with_none_saved() {
         )
         .expect("a layout six history");
     drop(history);
-    let history = File::History.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
-    let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+    let upgraded = File::History.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(7));
+    let found = peer(&upgraded, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
         .expect("a query")
         .expect("the peer");
     assert_eq!(
@@ -1603,9 +1603,9 @@ fn moves_a_saved_layout_five_join_to_gaps_with_none_saved() {
         )
         .expect("a layout five history");
     drop(history);
-    let history = File::History.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
-    let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+    let upgraded = File::History.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(7));
+    let found = peer(&upgraded, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
         .expect("a query")
         .expect("the peer");
     assert_eq!(
@@ -1756,10 +1756,10 @@ fn saves_a_peak_only_once_its_whole_second_has_ended() {
         clock.at(1),
     );
     recorder.save(&history, clock.at(1)).expect("it saves");
-    let found = peer(&history, FRIEND.into(), at_now())
+    let first_found = peer(&history, FRIEND.into(), at_now())
         .expect("a query")
         .expect("the friend");
-    assert_eq!(found.joins[0].sent_peaks, Peaks::default());
+    assert_eq!(first_found.joins[0].sent_peaks, Peaks::default());
     recorder.save(&history, clock.at(2)).expect("it saves");
     let found = peer(&history, FRIEND.into(), at_now())
         .expect("a query")
@@ -1800,9 +1800,9 @@ fn keeps_a_saved_layout_five_join_without_packet_sizes() {
         )
         .expect("a layout five history");
     drop(history);
-    let history = File::History.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
-    let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+    let upgraded = File::History.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(7));
+    let found = peer(&upgraded, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
         .expect("a query")
         .expect("the peer");
     let join = &found.joins[0];
@@ -1907,21 +1907,21 @@ fn gives_each_saved_join_a_number_and_keeps_the_old_rows() {
         )
         .expect("an old join");
     drop(history);
-    let history = File::History.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
+    let upgraded = File::History.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(7));
     assert_eq!(
-        read_integer(&history, "PRAGMA application_id"),
+        read_integer(&upgraded, "PRAGMA application_id"),
         Ok(File::History.application())
     );
     assert_eq!(
         read_integer(
-            &history,
+            &upgraded,
             "SELECT count(*) FROM pragma_table_info('sniffs') WHERE name = 'started'"
         ),
         Ok(0)
     );
     let mut rows = Vec::new();
-    history
+    upgraded
         .prepare("SELECT number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins")
         .expect("a query")
         .rows(&[], |row| {
@@ -1943,13 +1943,13 @@ fn gives_each_saved_join_a_number_and_keeps_the_old_rows() {
         rows,
         [(1, 1, "203.0.113.7".to_owned(), 2000, 3000, 4, 400, 5, 500)]
     );
-    history
+    upgraded
         .execute(
             "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
              VALUES (1, '203.0.113.7', 2000, 4000, 1, 10, 1, 10);",
         )
         .expect("a second join at the same first");
-    assert_eq!(read_integer(&history, "SELECT count(*) FROM joins"), Ok(2));
+    assert_eq!(read_integer(&upgraded, "SELECT count(*) FROM joins"), Ok(2));
 }
 
 #[test]
@@ -1965,16 +1965,16 @@ fn drops_the_sniff_start_time_from_a_saved_layout_two() {
         )
         .expect("a layout two sniff");
     drop(history);
-    let history = File::History.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
+    let upgraded = File::History.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(7));
     assert_eq!(
         read_integer(
-            &history,
+            &upgraded,
             "SELECT count(*) FROM pragma_table_info('sniffs') WHERE name = 'started'"
         ),
         Ok(0)
     );
-    assert_eq!(read_integer(&history, "SELECT number FROM sniffs"), Ok(7));
+    assert_eq!(read_integer(&upgraded, "SELECT number FROM sniffs"), Ok(7));
 }
 
 #[test]

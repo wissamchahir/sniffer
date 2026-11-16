@@ -240,16 +240,16 @@ mod tests {
             Some("https://rdap.lacnic.net/rdap/ip/200.3.14.10")
         );
         assert_eq!(
-            Job::bootstrap(Family::Ipv4).map(|job| job.ceiling()),
+            Job::bootstrap(Family::Ipv4).map(|bootstrap_job| bootstrap_job.ceiling()),
             Some(Ceiling(22_516))
         );
         assert_eq!(
-            Job::bootstrap(Family::Ipv6).map(|job| job.ceiling()),
+            Job::bootstrap(Family::Ipv6).map(|bootstrap_job| bootstrap_job.ceiling()),
             Some(Ceiling(5_904))
         );
         assert_eq!(
             Job::bootstrap(Family::Ipv6)
-                .map(|job| job.address().text().to_owned())
+                .map(|bootstrap_job| bootstrap_job.address().text().to_owned())
                 .as_deref(),
             Some("https://data.iana.org/rdap/ipv6.json")
         );

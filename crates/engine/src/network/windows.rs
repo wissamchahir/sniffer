@@ -20,8 +20,8 @@ struct Heard {
 impl WindowsNetwork {
     #[must_use]
     pub fn open() -> Self {
-        let reach = Arc::new(Mutex::new(Heard::default()));
-        let heard = Arc::clone(&reach);
+        let shared = Arc::new(Mutex::new(Heard::default()));
+        let heard = Arc::clone(&shared);
         let watch = ConnectivityWatch::start(move |reach| {
             let sinks = {
                 let mut heard = heard.lock().recovered();
@@ -33,7 +33,7 @@ impl WindowsNetwork {
             }
         });
         Self {
-            reach,
+            reach: shared,
             watch: Mutex::new(watch),
         }
     }

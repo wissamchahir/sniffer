@@ -55,7 +55,7 @@ impl Service for Counter {
                 });
             }
             Order::Relay(word) => {
-                let sink = self.mailbox.sink(|word| word);
+                let sink = self.mailbox.sink(|relayed| relayed);
                 thread::spawn(move || sink.has_delivered(word));
             }
             Order::WakeIn(delay) => self.alarm = Some(now.instant + delay),
@@ -107,7 +107,7 @@ impl Service for Plain {
     fn command(&mut self, word: String, _now: Moment) {
         let _ = self
             .mailbox
-            .sink(|word: String| word + " again")
+            .sink(|spoken: String| spoken + " again")
             .has_delivered(word);
     }
 
@@ -132,7 +132,7 @@ impl Service for Once {
     fn command(&mut self, word: String, _now: Moment) {
         let _ = self
             .mailbox
-            .sink(|word: String| word + " again")
+            .sink(|spoken: String| spoken + " again")
             .has_delivered(word);
     }
 
@@ -647,8 +647,8 @@ fn heard_after_a_stop(
     drop(handle);
     assert_eq!(opener.send(()), Ok(()));
     drop(opener);
-    let heard = iter::from_fn(|| numbers.recv_timeout(PATIENCE).ok()).collect();
-    (heard, view.died())
+    let heard_numbers = iter::from_fn(|| numbers.recv_timeout(PATIENCE).ok()).collect();
+    (heard_numbers, view.died())
 }
 
 #[test]
@@ -832,16 +832,16 @@ fn finish_handles_every_waiting_command_and_letter_before_it_ends() {
     assert!(commands.has_sent(10));
     assert!(commands.has_sent(11));
     assert_eq!(handle.finish(), Ok(()));
-    let mut heard = Vec::new();
+    let mut heard_numbers = Vec::new();
     while let Ok(number) = numbers.recv_timeout(PATIENCE) {
-        heard.push(number);
+        heard_numbers.push(number);
         if number == u32::MAX {
             break;
         }
     }
-    assert_eq!(heard.pop(), Some(u32::MAX));
-    heard.sort_unstable();
-    assert_eq!(heard, [1, 2, 3, 10, 11]);
+    assert_eq!(heard_numbers.pop(), Some(u32::MAX));
+    heard_numbers.sort_unstable();
+    assert_eq!(heard_numbers, [1, 2, 3, 10, 11]);
 }
 
 #[test]
@@ -1202,10 +1202,10 @@ fn an_unanswered_reply_says_what_was_lost_and_an_answered_one_does_not() {
     drop(reply);
     assert_eq!(answers.recv_timeout(PATIENCE), Ok("lost"));
 
-    let (reply, answers) = Reply::channel("lost");
-    reply.send("found");
-    assert_eq!(answers.recv_timeout(PATIENCE), Ok("found"));
-    assert_eq!(answers.try_recv(), Err(TryRecvError::Disconnected));
+    let (second_reply, second_answers) = Reply::channel("lost");
+    second_reply.send("found");
+    assert_eq!(second_answers.recv_timeout(PATIENCE), Ok("found"));
+    assert_eq!(second_answers.try_recv(), Err(TryRecvError::Disconnected));
 }
 
 #[test]
@@ -1233,10 +1233,10 @@ fn counts_the_letters_waiting_before_a_service_hears_them() {
     for _ in 1..=4 {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let heard: Vec<u32> = (0..3)
+    let heard_numbers: Vec<u32> = (0..3)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .collect();
-    assert_eq!(heard, [1, 2, 3]);
+    assert_eq!(heard_numbers, [1, 2, 3]);
     assert_eq!(handle.backlog(), 0);
 }
 
@@ -1342,11 +1342,11 @@ fn a_full_mailbox_leaves_the_newest_letter_behind_and_counts_it() {
     for _ in 0..=ceiling {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let heard: Vec<u32> = (0..=ceiling)
+    let heard_numbers: Vec<u32> = (0..=ceiling)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .collect();
-    assert_eq!(heard.len(), MAILBOX_CEILING + 1);
-    assert!(!heard.contains(&u32::MAX));
+    assert_eq!(heard_numbers.len(), MAILBOX_CEILING + 1);
+    assert!(!heard_numbers.contains(&u32::MAX));
     assert_eq!(handle.backlog(), 0);
     assert_eq!(handle.left_behind(), 1);
 }
@@ -1382,10 +1382,10 @@ fn a_letter_left_behind_counts_as_much_as_it_weighs() {
     for _ in 0..=ceiling {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let heard: Vec<u32> = (0..=ceiling)
+    let heard_numbers: Vec<u32> = (0..=ceiling)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .collect();
-    assert_eq!(heard.len(), MAILBOX_CEILING + 1);
+    assert_eq!(heard_numbers.len(), MAILBOX_CEILING + 1);
     assert_eq!(handle.left_behind(), 7);
 }
 
@@ -1510,14 +1510,18 @@ fn a_full_queue_keeps_room_for_a_run_letter() {
     for _ in 0..=ceiling.saturating_add(1) {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let mut heard = Vec::new();
+    let mut heard_numbers = Vec::new();
     while let Ok(number) = numbers.recv_timeout(PATIENCE) {
-        heard.push(number);
+        heard_numbers.push(number);
         if number == u32::MAX {
             break;
         }
     }
-    assert_eq!(heard.last(), Some(&u32::MAX), "the run letter arrives");
+    assert_eq!(
+        heard_numbers.last(),
+        Some(&u32::MAX),
+        "the run letter arrives"
+    );
     assert_eq!(handle.left_behind(), left_behind);
 }
 

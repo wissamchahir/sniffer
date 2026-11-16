@@ -739,11 +739,11 @@ impl Capturing {
             },
             Some(Err(_)) | None => run.adapter.clone(),
         };
-        let run = self.capture_on(adapter, RunList::Same);
+        let resumed_run = self.capture_on(adapter, RunList::Same);
         (
-            ResumeAnswer::Resumed(run.clone()),
+            ResumeAnswer::Resumed(resumed_run.clone()),
             vec![Transition::Opened {
-                run,
+                run: resumed_run,
                 list: RunList::Same,
             }],
         )

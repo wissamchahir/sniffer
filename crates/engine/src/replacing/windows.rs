@@ -126,7 +126,7 @@ pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     drop(old_copy);
     match renamed {
         Err(error) if is_rename_unsupported(&error) => fs::rename(source, target),
-        renamed => renamed,
+        outcome => outcome,
     }
 }
 

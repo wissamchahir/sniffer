@@ -143,8 +143,8 @@ pub struct Peers {
 impl Peers {
     pub fn record(&mut self, datagram: Datagram, limit: usize) -> Admission {
         let remote = datagram.remote;
-        let position = self.positions.get(&remote).copied();
-        if let Some(peer) = position.and_then(|position| self.peer_mut(position)) {
+        let known_position = self.positions.get(&remote).copied();
+        if let Some(peer) = known_position.and_then(|position| self.peer_mut(position)) {
             peer.add(datagram);
             return Admission::Kept { is_new: false };
         }

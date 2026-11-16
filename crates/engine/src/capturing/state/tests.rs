@@ -1158,19 +1158,19 @@ fn a_pause_by_you_keeps_the_peers_and_only_your_resume_opens_a_run() {
             ..
         }
     ));
-    let (answer, transitions) = capturing.resume(Some(Ok(listing(
+    let (resumed_answer, resumed_transitions) = capturing.resume(Some(Ok(listing(
         computer_adapters(HOME, SHARED, IDLE),
         HOME,
     ))));
     assert!(matches!(
-        answer,
+        resumed_answer,
         ResumeAnswer::Resumed(Run {
             number: RunNumber(2),
             ..
         })
     ));
     assert!(matches!(
-        transitions.as_slice(),
+        resumed_transitions.as_slice(),
         [Transition::Opened {
             run: Run {
                 number: RunNumber(2),
@@ -1327,10 +1327,12 @@ fn a_resume_after_a_pause_carries_the_list_on() {
             statistics: None
         })]
     ));
-    let mut transitions = capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
-    transitions.extend(capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))));
+    let mut listed_transitions =
+        capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    listed_transitions
+        .extend(capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))));
     assert!(matches!(
-        transitions.as_slice(),
+        listed_transitions.as_slice(),
         [Transition::Opened {
             run: Run {
                 number: RunNumber(3),

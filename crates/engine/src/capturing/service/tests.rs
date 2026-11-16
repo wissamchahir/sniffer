@@ -913,15 +913,15 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
         assert!(bench.has_captured(0, datagram(Direction::Received)));
     }
     assert_eq!(release.send(()), Ok(()));
-    let letters: Vec<Vec<Feed>> = (0..2)
+    let delivered_letters: Vec<Vec<Feed>> = (0..2)
         .map_while(|_| heard.recv_timeout(PATIENCE).ok())
         .collect();
     assert_eq!(
-        letters.iter().map(Vec::len).collect::<Vec<_>>(),
+        delivered_letters.iter().map(Vec::len).collect::<Vec<_>>(),
         vec![super::HISTORY_BATCH, 1]
     );
     assert!(
-        letters
+        delivered_letters
             .iter()
             .flatten()
             .all(|feed| matches!(feed, Feed::Datagram(_)))
@@ -1155,16 +1155,16 @@ mod snapshot_benchmark {
 
         let (mut publisher, view) = publishing(capturing);
         let read_started = Instant::now();
-        let read_peers = view.read(|capturing| {
-            let peers: Vec<_> = capturing.peers().iter().cloned().collect();
+        let read_peers = view.read(|state| {
+            let peers: Vec<_> = state.peers().iter().cloned().collect();
             peers.len()
         });
         let read_time = read_started.elapsed();
         black_box(read_peers);
         let alone_started = Instant::now();
         for _ in 0..UPDATES {
-            publisher.update(|capturing| {
-                let _ = capturing.captured(RunNumber(1), &from(player, Direction::Sent));
+            publisher.update(|state| {
+                let _ = state.captured(RunNumber(1), &from(player, Direction::Sent));
             });
         }
         let alone = alone_started.elapsed();
@@ -1177,12 +1177,12 @@ mod snapshot_benchmark {
             let mut copied = 0usize;
             let mut announced = false;
             while !finished.load(Ordering::Acquire) {
-                copied += view.read(|capturing| {
+                copied += view.read(|state| {
                     if !announced {
                         announced = true;
                         let _ = begins.send(());
                     }
-                    let peers: Vec<_> = capturing.peers().iter().cloned().collect();
+                    let peers: Vec<_> = state.peers().iter().cloned().collect();
                     peers.len()
                 });
                 reads += 1;
@@ -1194,8 +1194,8 @@ mod snapshot_benchmark {
             .expect("the reader holds the table");
         let shared_started = Instant::now();
         for _ in 0..UPDATES {
-            publisher.update(|capturing| {
-                let _ = capturing.captured(RunNumber(1), &from(player, Direction::Sent));
+            publisher.update(|state| {
+                let _ = state.captured(RunNumber(1), &from(player, Direction::Sent));
             });
         }
         let shared = shared_started.elapsed();
@@ -1215,15 +1215,12 @@ mod snapshot_benchmark {
         );
         assert_eq!(reads * PEER_LIMIT, copied);
         assert_eq!(
-            publisher.read(|capturing| capturing
+            publisher.read(|state| state
                 .peers()
                 .get(player.into())
                 .map(|peer| peer.flow.sent.packets)),
             Some(1 + 2 * u64::try_from(UPDATES).expect("the count fits"))
         );
-        assert_eq!(
-            publisher.read(|capturing| capturing.peers().count()),
-            PEER_LIMIT
-        );
+        assert_eq!(publisher.read(|state| state.peers().count()), PEER_LIMIT);
     }
 }

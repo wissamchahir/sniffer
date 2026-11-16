@@ -176,8 +176,14 @@ impl ListsService {
                         Err(Failure::Fetch(FetchError::Stack(Message::new(reason))))
                     }
                     (Some((entry, shelved)), Ok(exchange)) => {
-                        let held = shelved.existing();
-                        refresh::trial(entry, &from, &held, stop.flag(), &mut Http::new(exchange))
+                        let existing = shelved.existing();
+                        refresh::trial(
+                            entry,
+                            &from,
+                            &existing,
+                            stop.flag(),
+                            &mut Http::new(exchange),
+                        )
                     }
                 };
                 (number, Trial { key, from, outcome })

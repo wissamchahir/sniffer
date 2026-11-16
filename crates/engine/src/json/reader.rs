@@ -58,10 +58,10 @@ pub(crate) fn texts_at<'text>(
 ) -> Result<Vec<Cow<'text, str>>, JsonError> {
     let mut found = Vec::new();
     visit(text, deepest, &mut |path, scalar| {
-        if let Scalar::Text(text) = scalar
+        if let Scalar::Text(scalar_text) = scalar
             && patterns.iter().any(|pattern| is_matching(pattern, path))
         {
-            found.push(text);
+            found.push(scalar_text);
         }
     })?;
     Ok(found)

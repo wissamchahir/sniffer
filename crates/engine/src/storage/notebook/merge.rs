@@ -49,7 +49,10 @@ pub(crate) fn import<'file>(
     ] {
         for (&peer, text) in entries {
             let write = Write::Noted { noted, peer, text };
-            match current.noted(peer, noted)?.filter(|text| has_words(text)) {
+            match current
+                .noted(peer, noted)?
+                .filter(|saved_text| has_words(saved_text))
+            {
                 None => {
                     writes.push(write);
                     counts.add();

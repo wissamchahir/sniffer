@@ -372,9 +372,9 @@ fn counts_only_the_ipv6_and_teredo_packets_it_cannot_read() {
     assert_eq!(counted(&events), (2, 1));
     assert_eq!(summary(&peers(&events)), expected);
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
-    let (events, _) = replay(&mut capture);
-    assert_eq!(counted(&events), (2, 1));
-    assert_eq!(summary(&peers(&events)), expected);
+    let (later_events, _) = replay(&mut capture);
+    assert_eq!(counted(&later_events), (2, 1));
+    assert_eq!(summary(&peers(&later_events)), expected);
 }
 
 #[test]
@@ -437,9 +437,9 @@ fn reads_the_ipv6_peers_and_counts_only_the_teredo_tunnel() {
     assert_eq!(counted(&events), (0, 1));
     assert_eq!(summary(&peers(&events)), expected);
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
-    let (events, _) = replay(&mut capture);
-    assert_eq!(counted(&events), (0, 1));
-    assert_eq!(summary(&peers(&events)), expected);
+    let (later_events, _) = replay(&mut capture);
+    assert_eq!(counted(&later_events), (0, 1));
+    assert_eq!(summary(&peers(&later_events)), expected);
 }
 
 proptest::proptest! {

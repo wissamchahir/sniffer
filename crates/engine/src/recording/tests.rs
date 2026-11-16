@@ -72,9 +72,9 @@ fn writes_and_reads_a_version_four_packet_of_either_family() {
     );
     assert_eq!(read(&format!("{}\n{line}\n", first_line())), [Ok(entry)]);
     let ipv4 = datagram(Direction::Received, 61_455);
-    let line = Entry::Datagram(ipv4).to_string();
+    let datagram_line = Entry::Datagram(ipv4).to_string();
     assert_eq!(
-        read(&format!("{}\n{line}\n", first_line())),
+        read(&format!("{}\n{datagram_line}\n", first_line())),
         [Ok(Entry::Datagram(ipv4))]
     );
 }
@@ -212,13 +212,13 @@ fn writes_and_reads_a_syn_of_either_family() {
         "fd00::17".parse::<Ipv6Addr>().expect("an address").into(),
         None,
     );
-    let line = Entry::Syn(ipv6).to_string();
+    let syn_line = Entry::Syn(ipv6).to_string();
     assert_eq!(
-        line,
+        syn_line,
         "1793999534.137643 syn [fd00::17]:6672 [2606:4700:4700::1111]:50000 -"
     );
     assert_eq!(
-        read(&format!("{}\n{line}\n", first_line())),
+        read(&format!("{}\n{syn_line}\n", first_line())),
         [Ok(Entry::Syn(ipv6))]
     );
 }
@@ -696,11 +696,11 @@ fn keeps_a_version_one_or_two_recording_to_ipv4() {
             "{text}"
         );
         for refused in [ipv6, mixed] {
-            let text = format!("sniffer-recording {version}\n{refused}\n");
+            let refused_text = format!("sniffer-recording {version}\n{refused}\n");
             assert_eq!(
-                read(&text),
+                read(&refused_text),
                 [Err(ReadError::Unreadable { line: 2 })],
-                "{text}"
+                "{refused_text}"
             );
         }
     }
@@ -766,7 +766,7 @@ fn keeps_a_note_on_its_own_line() {
         "1793999540.512000 note friend left"
     );
     assert_eq!(
-        Note::new("friend\u{2028}left\tnow").map(|note| note.to_string()),
+        Note::new("friend\u{2028}left\tnow").map(|noted| noted.to_string()),
         Some("friend left now".to_owned())
     );
     assert_eq!(Note::new(" \t\r\n"), None);

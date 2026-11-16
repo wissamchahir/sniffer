@@ -242,7 +242,7 @@ fn keeps_a_rule_that_is_off_without_using_it() {
         hidden_by(&book, peer()),
         vec![(Ipv4Addr::new(1, 1, 1, 1).into(), None)]
     );
-    assert!(book.rules().iter().all(|rule| !rule.is_on));
+    assert!(book.rules().iter().all(|candidate| !candidate.is_on));
     book.update(&rule);
     assert_eq!(
         hidden_by(&book, peer()),

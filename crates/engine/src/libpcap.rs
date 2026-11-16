@@ -440,10 +440,10 @@ mod bindings {
         pub(crate) fn next_packet(&mut self) -> Result<Packet<'_>, Error> {
             let mut header = ptr::null_mut();
             let mut data = ptr::null();
-            let read =
+            let status =
                 unsafe { (self.functions.next)(self.handle, &raw mut header, &raw mut data) };
-            match read {
-                read if read >= 1 => unsafe { packet_from(header, data) },
+            match status {
+                1.. => unsafe { packet_from(header, data) },
                 0 => Err(Error::TimeoutExpired),
                 PCAP_ERROR_BREAK => Err(Error::NoMorePackets),
                 _ => Err(error_of(self.functions, self.handle)),

@@ -79,10 +79,7 @@ pub(crate) fn saved(path: &str, recording: &RecordingProgress) -> String {
 fn leaving(left_behind: u64) -> String {
     match left_behind {
         0 => String::new(),
-        left_behind => format!(
-            ", leaving {} behind",
-            counted(left_behind, "packet", "packets")
-        ),
+        count => format!(", leaving {} behind", counted(count, "packet", "packets")),
     }
 }
 

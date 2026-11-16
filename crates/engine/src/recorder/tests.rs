@@ -837,19 +837,22 @@ fn reports_a_recording_it_cannot_write_and_counts_nothing_it_lost() {
     ));
     assert_eq!(full.file.text(), "");
 
-    let sniffer = engine(&TestCapture::opened());
-    let full = Full::with_room(header.len());
-    let recording = writing_to(&sniffer, full.clone());
-    assert!(recording.note(&"long ".repeat(2000)));
-    assert!(until(&sniffer, || recording.progress().failure.is_some()));
-    assert_eq!(recording.progress().notes, 0);
-    let error = recording.finish().expect_err("the disk is full");
+    let short_sniffer = engine(&TestCapture::opened());
+    let short_full = Full::with_room(header.len());
+    let short_recording = writing_to(&short_sniffer, short_full.clone());
+    assert!(short_recording.note(&"long ".repeat(2000)));
+    assert!(until(&short_sniffer, || short_recording
+        .progress()
+        .failure
+        .is_some()));
+    assert_eq!(short_recording.progress().notes, 0);
+    let short_error = short_recording.finish().expect_err("the disk is full");
     assert!(matches!(
-        error,
+        short_error,
         RecordingError::Failed(RecordingFailure { reason })
             if reason.text() == "the disk is full"
     ));
-    assert_eq!(full.file.text(), header);
+    assert_eq!(short_full.file.text(), header);
 }
 
 #[test]

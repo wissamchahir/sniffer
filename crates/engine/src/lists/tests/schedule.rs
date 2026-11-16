@@ -321,11 +321,11 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
         capturing.state(),
         crate::capturing::CaptureState::Capturing { .. }
     ))));
-    let mut computer = Computer::new();
-    computer.trickles = "ipverse".to_owned();
+    let mut trickling_computer = Computer::new();
+    trickling_computer.trickles = "ipverse".to_owned();
     let commands = capture.commands();
     let refresher = Refresher::start(
-        &computer,
+        &trickling_computer,
         Box::new(move |sink| {
             assert!(commands.has_subscribed(Subscription::Feed(sink)));
         }),
@@ -339,7 +339,7 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
     let waiting = refresher.status("ipverse");
     assert_eq!((waiting.is_fetching, waiting.error), (false, None));
     assert!(capture.has_sent(Command::Stop));
-    assert!(until(&refresher.changes, || computer
+    assert!(until(&refresher.changes, || trickling_computer
         .asked()
         .iter()
         .any(|(address, _)| address.contains("ipverse"))));
@@ -361,7 +361,7 @@ fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_sta
     }));
     assert_eq!(refresher.handle.stop(), Ok(()));
     assert_eq!(capture.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    let _ = fs::remove_dir_all(trickling_computer.root.path());
 }
 
 #[test]
@@ -390,11 +390,11 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
         capturing.state(),
         crate::capturing::CaptureState::Capturing { .. }
     ))));
-    let mut computer = Computer::new();
-    computer.trickles = "ipverse".to_owned();
+    let mut trickling_computer = Computer::new();
+    trickling_computer.trickles = "ipverse".to_owned();
     let commands = capture.commands();
     let refresher = Refresher::start(
-        &computer,
+        &trickling_computer,
         Box::new(move |sink| {
             assert!(commands.has_subscribed(Subscription::Feed(sink)));
         }),
@@ -415,7 +415,7 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
         "the 70 MB ipverse download started while the game still runs behind your pause"
     );
     assert_eq!(
-        computer
+        trickling_computer
             .asked()
             .iter()
             .find(|(address, _)| address.contains("ipverse")),
@@ -423,7 +423,7 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     );
     assert_eq!(refresher.handle.stop(), Ok(()));
     assert_eq!(capture.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    let _ = fs::remove_dir_all(trickling_computer.root.path());
 }
 
 #[test]

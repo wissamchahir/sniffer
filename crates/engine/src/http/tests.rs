@@ -691,12 +691,12 @@ fn stops_reading_once_a_capture_starts() {
     );
     assert!(stop.load(Ordering::Acquire));
     let stopped = AtomicBool::new(true);
-    let pages = answered(200, b"list");
+    let answering_pages = answered(200, b"list");
     assert_eq!(
-        fetch_with(&pages, Duration::from_secs(30), Some(&stopped)),
+        fetch_with(&answering_pages, Duration::from_secs(30), Some(&stopped)),
         Err(FetchError::Stopped)
     );
-    assert_eq!(pages.asked(), []);
+    assert_eq!(answering_pages.asked(), []);
 }
 
 #[test]
@@ -706,8 +706,8 @@ fn tells_a_broken_download_from_a_failed_save() {
         fetch_once(&pages),
         Err(FetchError::Interrupted(_))
     ));
-    let pages = answered(200, b"list");
-    for disk in [
+    let answering_pages = answered(200, b"list");
+    for mut disk in [
         Disk {
             is_full: true,
             ..Disk::default()
@@ -721,9 +721,8 @@ fn tells_a_broken_download_from_a_failed_save() {
             ..Disk::default()
         },
     ] {
-        let mut disk = disk;
         let fetched = fetch(
-            &pages,
+            &answering_pages,
             &Validators::default(),
             false,
             Ceiling(u64::MAX),
@@ -770,26 +769,26 @@ fn refuses_to_save_again_once_the_sink_has_failed() {
     );
     assert_eq!(sink.attempts, 1);
 
-    let mut sink = Broken { attempts: 0 };
-    let mut saving = Saving::Writing(&mut sink);
+    let mut flushing_sink = Broken { attempts: 0 };
+    let mut flushing_saving = Saving::Writing(&mut flushing_sink);
     assert_eq!(
-        saving.flush().map_err(|error| error.kind()),
+        flushing_saving.flush().map_err(|error| error.kind()),
         Err(io::ErrorKind::StorageFull)
     );
     assert!(matches!(
-        saving.failure(&io::Error::other("the disk is full")),
+        flushing_saving.failure(&io::Error::other("the disk is full")),
         FetchError::Unsaved(_)
     ));
     assert_eq!(
-        saving.write(b"more").map_err(|error| error.kind()),
+        flushing_saving.write(b"more").map_err(|error| error.kind()),
         Err(io::ErrorKind::WriteZero)
     );
-    assert_eq!(sink.attempts, 0);
+    assert_eq!(flushing_sink.attempts, 0);
 
     let mut disk = Vec::new();
-    let mut saving = Saving::Writing(&mut disk);
-    assert_eq!(saving.write(b"list").ok(), Some(4));
-    assert_eq!(saving.flush().map_err(|error| error.kind()), Ok(()));
+    let mut disk_saving = Saving::Writing(&mut disk);
+    assert_eq!(disk_saving.write(b"list").ok(), Some(4));
+    assert_eq!(disk_saving.flush().map_err(|error| error.kind()), Ok(()));
     assert_eq!(disk, b"list");
 }
 

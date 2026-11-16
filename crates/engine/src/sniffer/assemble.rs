@@ -289,7 +289,7 @@ fn start_line(
         move |publisher, mailbox| {
             wire.join(
                 feed.has_subscribed(Subscription::Runs(
-                    mailbox.sink_reserving_room(|feed| feed, Feed::is_run_letter),
+                    mailbox.sink_reserving_room(|incoming| incoming, Feed::is_run_letter),
                 )),
                 Step::LineFeed,
             );

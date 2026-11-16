@@ -279,22 +279,27 @@ fn a_wait_for_an_answer_says_ready_stopped_late_or_interrupted() {
         Waited::Ready(7)
     );
 
-    let (sender, answers) = mpsc::channel::<u32>();
-    drop(sender);
+    let (closed_sender, closed_answers) = mpsc::channel::<u32>();
+    drop(closed_sender);
     assert_eq!(
-        wait_for_answer(&answers, &Clock::system(), None, &|| false),
+        wait_for_answer(&closed_answers, &Clock::system(), None, &|| false),
         Waited::Stopped(None)
     );
 
-    let (_sender, answers) = mpsc::channel::<u32>();
+    let (_late_sender, late_answers) = mpsc::channel::<u32>();
     assert_eq!(
-        wait_for_answer(&answers, &Clock::system(), Some(Instant::now()), &|| false),
+        wait_for_answer(
+            &late_answers,
+            &Clock::system(),
+            Some(Instant::now()),
+            &|| false
+        ),
         Waited::Late
     );
 
-    let (_sender, answers) = mpsc::channel::<u32>();
+    let (_interrupted_sender, interrupted_answers) = mpsc::channel::<u32>();
     assert_eq!(
-        wait_for_answer(&answers, &Clock::system(), None, &|| true),
+        wait_for_answer(&interrupted_answers, &Clock::system(), None, &|| true),
         Waited::Interrupted
     );
 }
@@ -645,13 +650,13 @@ fn a_sighting_holds_a_public_ipv6_peer_without_details_of_the_ipv4_lists() {
         sniffer.hide(vec![Target::Address(player)], &[]),
         Ok(vec![Outcome::Added(RuleId(1))])
     );
-    let sightings = sniffer.sightings();
+    let hidden_sightings = sniffer.sightings();
     assert_eq!(
-        sightings
+        hidden_sightings
             .rows
             .iter()
-            .filter(|row| row.address == player)
-            .map(|row| row.hidden_by.as_ref().map(|rule| rule.id))
+            .filter(|sighted| sighted.address == player)
+            .map(|sighted| sighted.hidden_by.as_ref().map(|rule| rule.id))
             .collect::<Vec<_>>(),
         [Some(RuleId(1))]
     );
@@ -841,8 +846,8 @@ fn a_port_rule_hides_the_peer_that_used_that_port_and_a_protocol_rule_it_never_s
         ),
         Ok(vec![Outcome::Added(RuleId(1)), Outcome::Added(RuleId(2))])
     );
-    let hidden = |sniffer: &Sniffer| {
-        sniffer
+    let hidden = |subject: &Sniffer| {
+        subject
             .sightings()
             .rows
             .iter()
@@ -1146,11 +1151,12 @@ fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
                 .any(|status| status.key == "cloudflare" && status.records.is_some())
         })
     }));
-    let (reply, _) = crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
+    let (refused_reply, _) =
+        crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
     assert!(
         again
             .lookups
-            .has_sent(LookupCommand::LookUp(GOOGLE.into(), reply))
+            .has_sent(LookupCommand::LookUp(GOOGLE.into(), refused_reply))
     );
     assert!(has_found_hostname(&again, "dns.google"));
     assert_eq!(lookups.asked().len(), asked);

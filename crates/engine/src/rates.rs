@@ -91,8 +91,7 @@ impl Rates {
             return;
         };
         match self.current {
-            Some(current) if start == current.start => {
-                let mut current = current;
+            Some(mut current) if start == current.start => {
                 current.rate.add(bytes);
                 self.current = Some(current);
             }

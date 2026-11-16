@@ -435,9 +435,9 @@ fn refuses_an_option_as_the_value_of_another() {
         options(&arguments, &valued(&["--adapter", "--for"])),
         Err(CommandFailure::Usage("--adapter needs a value.".to_owned()))
     );
-    let arguments = given(&["--adapter", "--for"]);
+    let valueless_arguments = given(&["--adapter", "--for"]);
     assert_eq!(
-        options(&arguments, &valued(&["--adapter"])),
+        options(&valueless_arguments, &valued(&["--adapter"])),
         Err(CommandFailure::Usage("--adapter needs a value.".to_owned()))
     );
 }

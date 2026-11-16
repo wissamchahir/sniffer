@@ -93,17 +93,22 @@ mod tests {
             Some(UNIX_EPOCH + Duration::from_secs(NOW)),
         );
         assert_eq!(lists.maker(hardware), None);
-        let lists = holding_at(
+        let lists_with_medium = holding_at(
             &[("ieee-oui", IEEE_BLOCK), ("ieee-mam", MEDIUM)],
             Some(UNIX_EPOCH + Duration::from_secs(NOW)),
         );
         assert_eq!(
-            lists.maker(hardware).as_deref(),
+            lists_with_medium.maker(hardware).as_deref(),
             Some("SYNERGY SYSTEMS AND SOLUTIONS")
         );
-        assert_eq!(lists.maker([0xc8, 0x5c, 0xe2, 0x8a, 0xbc, 0xde]), None);
         assert_eq!(
-            lists.sourced_maker(hardware).map(|maker| maker.source),
+            lists_with_medium.maker([0xc8, 0x5c, 0xe2, 0x8a, 0xbc, 0xde]),
+            None
+        );
+        assert_eq!(
+            lists_with_medium
+                .sourced_maker(hardware)
+                .map(|maker| maker.source),
             Some(Source::list(
                 crate::test_support::catalogue_entry("ieee-mam"),
                 UNIX_EPOCH + Duration::from_secs(NOW),

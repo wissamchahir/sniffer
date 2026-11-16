@@ -141,7 +141,7 @@ fn prints_one_json_object_per_line_as_it_goes() {
         "{\"kind\":\"start\",\"target\":\"203.0.113.7\",\"count\":4,\"timeout_seconds\":4,\"is_peer\":false,\"label\":null}\n{\"kind\":\"reply\",\"reply\":\"answered\",\"from\":\"203.0.113.7\",\"delay_seconds\":0.011,\"unreachable\":null,\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"timed_out\",\"from\":null,\"delay_seconds\":null,\"unreachable\":null,\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"answered\",\"from\":\"203.0.113.7\",\"delay_seconds\":0.013,\"unreachable\":null,\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"answered\",\"from\":\"203.0.113.7\",\"delay_seconds\":0,\"unreachable\":null,\"code\":null}\n{\"kind\":\"tally\",\"sent\":4,\"answered\":3,\"lost\":1,\"smallest_seconds\":0,\"average_seconds\":0.008,\"largest_seconds\":0.013,\"is_interrupted\":false}\n"
     );
     crate::command::tests::reference::assert_documented("ping", &outcome.output);
-    let pinger = ScriptedPinger::replying([
+    let unreachable_pinger = ScriptedPinger::replying([
         Reply::Unreachable {
             from: ROUTER,
             delay: Duration::from_millis(3),
@@ -149,7 +149,10 @@ fn prints_one_json_object_per_line_as_it_goes() {
         },
         Reply::Failed { code: 11_050 },
     ]);
-    let refused = pinged(&["203.0.113.7", "--count", "2", "--json"], &pinger);
+    let refused = pinged(
+        &["203.0.113.7", "--count", "2", "--json"],
+        &unreachable_pinger,
+    );
     assert_eq!(refused.code, 1);
     assert_eq!(
         refused.output,
@@ -379,11 +382,11 @@ fn pings_a_listed_peer_with_its_label_and_says_it_is_still_there() {
              203.0.113.7 answered, so it is still there.\n"
     );
     assert_eq!(pinger.asked(), asked(FOUR_SECONDS, 1));
-    let pinger = ScriptedPinger::replying([answered(9)]);
+    let peer_pinger = ScriptedPinger::replying([answered(9)]);
     let json = pinged_peer(
         &root,
         &["--peer", "203.0.113.7", "--count", "1", "--json"],
-        &pinger,
+        &peer_pinger,
     );
     assert_eq!((json.code, json.errors.as_str()), (0, ""));
     assert!(

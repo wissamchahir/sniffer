@@ -264,10 +264,13 @@ fn continue_names(
         };
     }
     match fallback {
-        Fallback::Unverified { name, lifetime } => LookupProgress::Done {
+        Fallback::Unverified {
+            name,
+            lifetime: fallback_lifetime,
+        } => LookupProgress::Done {
             peer,
             hostname: Some(ResolvedHostname::Unverified(name)),
-            lifetime,
+            lifetime: fallback_lifetime,
         },
         Fallback::Failed(reason) => LookupProgress::Failed { peer, reason },
     }

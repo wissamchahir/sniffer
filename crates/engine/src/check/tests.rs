@@ -386,7 +386,7 @@ fn says_when_a_chosen_device_leaves_out_the_packets_of_every_other_device() {
         ),
         Readiness::Ready
     );
-    has_seen(&sniffer, |capture| capture.other_devices == 1);
+    has_seen(&sniffer, |current| current.other_devices == 1);
     let check = sniffer.check();
     assert_eq!(
         check.findings,
@@ -413,7 +413,7 @@ fn says_when_a_chosen_device_matches_nothing_because_packets_carry_no_hardware_a
         ),
         Readiness::Ready
     );
-    has_seen(&sniffer, |capture| !capture.can_tell_devices_apart);
+    has_seen(&sniffer, |current| !current.can_tell_devices_apart);
     let check = sniffer.check();
     assert_eq!(
         check.findings,

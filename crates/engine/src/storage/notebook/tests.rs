@@ -392,21 +392,21 @@ fn gives_each_saved_rule_a_number_and_keeps_the_old_rows() {
         )
         .expect("old rules");
     drop(database);
-    let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
+    let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(5));
     assert_eq!(
-        read_integer(&database, "PRAGMA application_id"),
+        read_integer(&upgraded, "PRAGMA application_id"),
         Ok(File::Notebook.application())
     );
     assert_eq!(
         read_integer(
-            &database,
+            &upgraded,
             "SELECT count(*) FROM pragma_table_info('rules') WHERE name = 'changed'"
         ),
         Ok(0)
     );
     let mut rows = Vec::new();
-    database
+    upgraded
         .prepare("SELECT id, kind, value, note, is_on FROM rules ORDER BY id")
         .expect("a query")
         .rows(&[], |row| {
@@ -433,13 +433,13 @@ fn gives_each_saved_rule_a_number_and_keeps_the_old_rows() {
             (2, "network".to_owned(), "AS46555".to_owned(), None, 1),
         ]
     );
-    database
+    upgraded
         .execute(
             "INSERT INTO rules(kind, value, note, is_on) \
              VALUES ('address', '203.0.113.7', NULL, 1);",
         )
         .expect("a new rule");
-    assert_eq!(read_integer(&database, "SELECT max(id) FROM rules"), Ok(3));
+    assert_eq!(read_integer(&upgraded, "SELECT max(id) FROM rules"), Ok(3));
 }
 
 #[test]
@@ -458,18 +458,18 @@ fn drops_the_rule_change_time_from_a_saved_layout_two() {
         )
         .expect("a layout two rule");
     drop(database);
-    let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
+    let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(5));
     assert_eq!(
         read_integer(
-            &database,
+            &upgraded,
             "SELECT count(*) FROM pragma_table_info('rules') WHERE name = 'changed'"
         ),
         Ok(0)
     );
-    assert_eq!(read_integer(&database, "SELECT count(*) FROM rules"), Ok(1));
+    assert_eq!(read_integer(&upgraded, "SELECT count(*) FROM rules"), Ok(1));
     let mut rule = None;
-    database
+    upgraded
         .prepare("SELECT id, kind, value, note, is_on FROM rules")
         .expect("a query")
         .rows(&[], |row| {
@@ -511,18 +511,18 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
         )
         .expect("a layout three notebook");
     drop(database);
-    let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-    assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
+    let upgraded = File::Notebook.open(scratch.path()).expect("it upgrades");
+    assert_eq!(read_integer(&upgraded, "PRAGMA user_version"), Ok(5));
     for column in ["label_changed", "note_changed"] {
         assert_eq!(
             read_integer(
-                &database,
+                &upgraded,
                 &format!("SELECT count(*) FROM pragma_table_info('peers') WHERE name = '{column}'")
             ),
             Ok(0)
         );
     }
-    let loaded = load(&database).expect("it reads back");
+    let loaded = load(&upgraded).expect("it reads back");
     assert_eq!(
         notes(&loaded, FRIEND.into()),
         PeerNotes {

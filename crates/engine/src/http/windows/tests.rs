@@ -316,12 +316,18 @@ fn answers_unchanged_when_the_rdap_bootstrap_has_not_changed_over_the_internet()
     only_date.last_modified.as_ref().expect(
         "IANA stopped sending Last-Modified, so this test cannot prove Sniffer asks by date",
     );
-    for validators in [&validators, &only_date] {
+    for sent_validators in [&validators, &only_date] {
         let mut unchanged = Vec::new();
         assert_eq!(
-            fetch(&mut http, validators, true, WHILE_CAPTURING, &mut unchanged),
+            fetch(
+                &mut http,
+                sent_validators,
+                true,
+                WHILE_CAPTURING,
+                &mut unchanged
+            ),
             Ok(Fetched::Unchanged),
-            "IANA answered a change to {validators:?}, so this test cannot prove Sniffer reads an unchanged answer"
+            "IANA answered a change to {sent_validators:?}, so this test cannot prove Sniffer reads an unchanged answer"
         );
         assert_eq!(unchanged, b"");
     }

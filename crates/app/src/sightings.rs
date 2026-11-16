@@ -110,7 +110,7 @@ pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) ->
             sighting
                 .country
                 .as_ref()
-                .map(|country| wording::shown(&country.code)),
+                .map(|located_country| wording::shown(&located_country.code)),
             sighting.country_source,
         ),
         detail(

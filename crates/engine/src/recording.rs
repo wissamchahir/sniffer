@@ -586,7 +586,7 @@ fn datagram(
     };
     let hardware = match address {
         ABSENT => None,
-        address => Some(hardware(address)?),
+        text => Some(hardware(text)?),
     };
     let (local, remote) = endpoints(local, remote)?;
     if !layout.has_ipv6() && (local.is_ipv6() || remote.is_ipv6()) {
@@ -628,7 +628,7 @@ fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
     let (local, remote) = endpoints(local, remote)?;
     let hardware = match address {
         ABSENT => None,
-        address => Some(hardware(address)?),
+        text => Some(hardware(text)?),
     };
     Some(Syn {
         remote: remote.ip(),

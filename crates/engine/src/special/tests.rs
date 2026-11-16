@@ -154,10 +154,10 @@ fn keeps_every_block_of_the_built_in_registries() {
     assert_eq!(specials.len(), 26);
     assert_eq!(count(&specials, Reachability::Reachable), 5);
     assert_eq!(count(&specials, Reachability::ByCarriedAddress), 0);
-    let specials = parse_registry(BUILT_IN_REGISTRY_V6).expect("the IPv6 registry parses");
-    assert_eq!(specials.len(), 25);
-    assert_eq!(count(&specials, Reachability::Reachable), 9);
-    assert_eq!(count(&specials, Reachability::ByCarriedAddress), 2);
+    let ipv6_specials = parse_registry(BUILT_IN_REGISTRY_V6).expect("the IPv6 registry parses");
+    assert_eq!(ipv6_specials.len(), 25);
+    assert_eq!(count(&ipv6_specials, Reachability::Reachable), 9);
+    assert_eq!(count(&ipv6_specials, Reachability::ByCarriedAddress), 2);
 }
 
 #[test]

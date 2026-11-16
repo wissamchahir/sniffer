@@ -121,8 +121,8 @@ fn split_port(authority: &str) -> Option<(&str, u16)> {
 fn origin_form(object: &str) -> String {
     match object {
         "" => "/".to_owned(),
-        object if object.starts_with('/') => object.to_owned(),
-        object => format!("/{object}"),
+        rooted if rooted.starts_with('/') => rooted.to_owned(),
+        relative => format!("/{relative}"),
     }
 }
 

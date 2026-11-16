@@ -92,13 +92,13 @@ impl Facts {
     #[must_use]
     pub fn section(&self, prose: impl Fn(Prose) -> String) -> String {
         let mut text = String::new();
-        let name = self
+        let recording_name = self
             .name
             .text()
             .map_or_else(|| prose(Prose::UnnamedRecording), str::to_owned);
         let _ = writeln!(
             text,
-            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{name}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
+            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{recording_name}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
             Microseconds::of(self.observed),
             self.packets
         );

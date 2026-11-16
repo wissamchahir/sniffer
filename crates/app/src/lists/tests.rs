@@ -392,14 +392,18 @@ fn types_each_address_from_the_lists_it_kept() {
         ),
         (vec!["types"], "--for is needed, in seconds."),
     ] {
-        let outcome = run_creating(
+        let refused_outcome = run_creating(
             &arguments,
             crate::test_support::no_engine,
             "",
             crate::recording::create,
         );
-        assert_eq!(outcome.code, 2);
-        assert!(outcome.errors.starts_with(error), "{}", outcome.errors);
+        assert_eq!(refused_outcome.code, 2);
+        assert!(
+            refused_outcome.errors.starts_with(error),
+            "{}",
+            refused_outcome.errors
+        );
     }
 }
 
@@ -741,15 +745,15 @@ fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
     let listed = run(&["rules"]);
     assert_eq!(listed.code, 0, "{}", listed.errors);
     assert_eq!(listed.output, "rule 1: country FI\nrule 2: port 3074/udp\n");
-    let listed = run(&["rules", "--json"]);
+    let listed_json = run(&["rules", "--json"]);
     assert_eq!(
-        (listed.code, listed.output.as_str()),
+        (listed_json.code, listed_json.output.as_str()),
         (
             0,
             "{\"rules\":[{\"rule\":1,\"kind\":\"country\",\"pattern\":\"FI\",\"is_on\":true},{\"rule\":2,\"kind\":\"port\",\"pattern\":\"3074/udp\",\"is_on\":true}]}\n"
         )
     );
-    crate::command::tests::reference::assert_documented("rules", &listed.output);
+    crate::command::tests::reference::assert_documented("rules", &listed_json.output);
     let removed = run(&["unhide", "country", "FI"]);
     assert_eq!(removed.code, 0, "{}", removed.errors);
     assert_eq!(
@@ -759,12 +763,12 @@ fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
     let after = run(&["types", "--for", "1"]);
     assert!(after.output.contains("\n1 hidden\n"), "{}", after.output);
     assert!(!after.output.contains("country FI"), "{}", after.output);
-    let removed = run(&["unhide", "port", "3074/udp", "--json"]);
+    let removed_json = run(&["unhide", "port", "3074/udp", "--json"]);
     assert_eq!(
-        (removed.code, removed.output.as_str()),
+        (removed_json.code, removed_json.output.as_str()),
         (0, "{\"kind\":\"port\",\"pattern\":\"3074/udp\"}\n")
     );
-    crate::command::tests::reference::assert_documented("unhide", &removed.output);
+    crate::command::tests::reference::assert_documented("unhide", &removed_json.output);
     assert!(!run(&["types", "--for", "1"]).output.contains("hidden"));
     assert_eq!(run(&["unhide", "port", "3074/udp"]).code, 1);
     assert_eq!(run(&["rules"]).output, "No hide rules are kept.\n");
@@ -843,11 +847,11 @@ fn a_refused_types_command_keeps_no_hide_rule() {
         "address:1.1.1.1",
     ]);
     assert_eq!(stray.code, 2, "{}", stray.errors);
-    let unhidden = run(&["unhide", "address", "1.1.1.1"]);
+    let unhidden_unkept = run(&["unhide", "address", "1.1.1.1"]);
     assert_eq!(
-        unhidden.errors, "No kept hide rule hides address 1.1.1.1.\n",
+        unhidden_unkept.errors, "No kept hide rule hides address 1.1.1.1.\n",
         "the refused command kept its rule: {}",
-        unhidden.output
+        unhidden_unkept.output
     );
 }
 

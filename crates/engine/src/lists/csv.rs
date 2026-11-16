@@ -193,7 +193,7 @@ mod tests {
         );
         assert_eq!(
             records(r#""",,x"#)
-                .map(|record| record.fields)
+                .map(|parsed| parsed.fields)
                 .collect::<Vec<_>>(),
             [vec!["", "", "x"]]
         );

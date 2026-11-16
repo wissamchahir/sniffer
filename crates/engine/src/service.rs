@@ -227,9 +227,9 @@ fn drive<S: Service>(
                 })
             });
             if letter.is_none() {
-                let now = clock.now();
-                if due.is_some_and(|due| now.instant >= due) {
-                    service.wake(now);
+                let woken_at = clock.now();
+                if due.is_some_and(|due| woken_at.instant >= due) {
+                    service.wake(woken_at);
                 }
             }
             let mut letter = letter.or_else(|| inbox.try_receive());

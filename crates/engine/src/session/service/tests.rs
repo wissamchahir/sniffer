@@ -239,8 +239,8 @@ fn starts_with_the_capture_and_sees_its_first_run() {
         .expect("the session starts with the others");
     assert_eq!(session.read(Session::phase), Phase::Idle);
     assert!(has_started(&sniffer));
-    assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live));
-    assert!(has_seen(&sniffer, |session| session
+    assert!(has_seen(&sniffer, |current| current.phase() == Phase::Live));
+    assert!(has_seen(&sniffer, |current| current
         .peer(PLAYER.into())
         .is_some()));
 }
@@ -255,9 +255,9 @@ fn follows_the_capture_feed_and_wakes_for_each_timer() {
     let computer = computer();
     let sniffer = assembled(&computer, quick(), &clock);
     let session = sniffer.session_handle().expect("a session service");
-    assert!(has_seen(&sniffer, |session| peer(session)
+    assert!(has_seen(&sniffer, |current| peer(current)
         == Some((Kind::Player, State::Active))
-        && state_of(session, OTHER).is_some()));
+        && state_of(current, OTHER).is_some()));
     assert_eq!(
         states_woken_through(session, &clock, PLAYER),
         [State::Active, State::Quiet, State::Left]
@@ -267,20 +267,20 @@ fn follows_the_capture_feed_and_wakes_for_each_timer() {
         Some(State::Left)
     );
     computer.unplug();
-    assert!(has_seen(&sniffer, |session| session.phase() == Phase::Paused));
+    assert!(has_seen(&sniffer, |current| current.phase() == Phase::Paused));
     assert_eq!(
         session.read(|session| state_of(session, OTHER)),
         Some(State::Left)
     );
     computer.plug();
-    assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
-        && state_of(session, PLAYER) == Some(State::Active)));
+    assert!(has_seen(&sniffer, |current| current.phase() == Phase::Live
+        && state_of(current, PLAYER) == Some(State::Active)));
     assert_eq!(
         session.read(|session| state_of(session, OTHER)),
         Some(State::Left)
     );
     assert!(sniffer.stop_capture());
-    assert!(has_seen(&sniffer, |session| session.phase() == Phase::Closed));
+    assert!(has_seen(&sniffer, |current| current.phase() == Phase::Closed));
 }
 
 struct Running {
@@ -389,15 +389,15 @@ fn never_mixes_the_packet_clock_with_the_wall_clock() {
     assert_eq!(running.phase(), Phase::Live);
     assert_eq!(running.received(PLAYER), 2);
     assert_eq!(running.state(OTHER), Some(State::Active));
-    let numbers = quick();
-    let quiet = numbers.quiet_after().amount();
-    let behind = Running::new(numbers);
+    let quick_numbers = quick();
+    let quick_quiet = quick_numbers.quiet_after().amount();
+    let behind = Running::new(quick_numbers);
     let at = behind.wall() - Duration::from_secs(2);
     behind.send(Feed::Started(run(1)));
     behind.packet(PLAYER, at);
     behind.packet(OTHER, at);
     assert_eq!(behind.state(OTHER), Some(State::Active));
-    assert_eq!(behind.next_change(), Some(at + quiet + TICK));
+    assert_eq!(behind.next_change(), Some(at + quick_quiet + TICK));
 }
 
 #[test]

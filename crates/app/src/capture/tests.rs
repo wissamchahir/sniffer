@@ -257,9 +257,9 @@ fn reads_pause_resume_and_notes_from_the_lines_you_type() {
         lines.recv_timeout(PATIENCE),
         Ok(Typed::Note(text)) if text == "friend left"
     ));
-    let lines = typed_lines(Box::new(std::io::BufReader::new(Unreadable)));
+    let unreadable_lines = typed_lines(Box::new(std::io::BufReader::new(Unreadable)));
     assert!(matches!(
-        lines.recv_timeout(PATIENCE),
+        unreadable_lines.recv_timeout(PATIENCE),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
     ));
 }
@@ -668,15 +668,15 @@ fn refuses_a_report_it_cannot_read_or_trust() {
             "- Quiet after: not measured, no players",
         ),
     );
-    let outcome = run_without_engine(&["watch", "--numbers", &path.to_string_lossy()]);
+    let path_outcome = run_without_engine(&["watch", "--numbers", &path.to_string_lossy()]);
     fs::remove_file(&path).expect("the report is removed");
-    assert_eq!(outcome.code, 1);
+    assert_eq!(path_outcome.code, 1);
     assert!(
-        outcome
+        path_outcome
             .errors
             .ends_with(": Quiet after was not measured: no players.\n"),
         "{}",
-        outcome.errors
+        path_outcome.errors
     );
 }
 

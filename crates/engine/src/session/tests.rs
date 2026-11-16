@@ -475,7 +475,7 @@ fn a_packet_captured_before_the_timer_still_ages_after_it_arrives() {
         .expect("the peer the timer left must age again");
     session.advance(wake);
     assert_eq!(
-        state(&session, PLAYERS[0]).map(|peer| peer.1),
+        state(&session, PLAYERS[0]).map(|entry| entry.1),
         Some(State::Quiet)
     );
 }
@@ -670,28 +670,28 @@ fn a_threshold_reached_exactly_is_not_yet_passed() {
     );
     packet(&mut session, RELAY, Direction::Sent, 5_120, Owner::Company);
     assert_eq!(state(&session, RELAY).map(|peer| peer.0), Some(Kind::Relay));
-    let mut session = self::session();
-    play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
+    let mut second_session = self::session();
+    play(&mut second_session, PLAYERS[0], 0..1_000, Owner::Unlisted);
     packet(
-        &mut session,
+        &mut second_session,
         PLAYERS[1],
         Direction::Sent,
         900 + 4_218,
         Owner::Unlisted,
     );
     assert_eq!(
-        state(&session, PLAYERS[0]).map(|peer| peer.1),
+        state(&second_session, PLAYERS[0]).map(|peer| peer.1),
         Some(State::Active)
     );
     packet(
-        &mut session,
+        &mut second_session,
         PLAYERS[1],
         Direction::Sent,
         900 + 31_500,
         Owner::Unlisted,
     );
     assert_eq!(
-        state(&session, PLAYERS[0]).map(|peer| peer.1),
+        state(&second_session, PLAYERS[0]).map(|peer| peer.1),
         Some(State::Quiet)
     );
 }

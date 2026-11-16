@@ -647,9 +647,10 @@ fn names_the_list_that_decided_each_type_and_when_it_arrived() {
         lists.classify_with_source(&lists.locations(), Ipv4Addr::new(7, 7, 7, 7), None, &SILENT);
     assert_eq!(source, None);
     let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
-    let (_, source) = lists.classify_with_source(&lists.locations(), link_local, None, &SILENT);
+    let (_, link_local_source) =
+        lists.classify_with_source(&lists.locations(), link_local, None, &SILENT);
     assert_eq!(
-        source,
+        link_local_source,
         Some(Source::list(
             catalogue_entry("iana-ipv6"),
             crate::source::built_at()

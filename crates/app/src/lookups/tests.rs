@@ -124,7 +124,7 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
         time: None,
         ..peer_time
     };
-    let shown = render(
+    let shown_without_clock = render(
         GOOGLE,
         &answers,
         Some(&place),
@@ -132,10 +132,10 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
         Owner::Unlisted,
     );
     assert!(
-            shown.contains(
+            shown_without_clock.contains(
                 "  Time zone           Europe/Madrid, from RDAP, 2026-11-07\n  Local time          Unknown\n"
             ),
-            "{shown}"
+            "{shown_without_clock}"
         );
 }
 
@@ -354,11 +354,12 @@ fn says_when_a_lookup_will_try_again_and_when_it_will_not() {
             host: LookupHost::Open,
         }),
     };
-    let rendered = render(GOOGLE, &failed, None, None, Owner::Unlisted);
+    let rendered_failed = render(GOOGLE, &failed, None, None, Owner::Unlisted);
     assert!(
-        rendered.contains("Organization        Couldn't look up: No registry lists this address\n")
+        rendered_failed
+            .contains("Organization        Couldn't look up: No registry lists this address\n")
     );
-    assert!(rendered.contains(
+    assert!(rendered_failed.contains(
             "Hostname            Couldn't look up: Windows didn't answer the DNS query within 10 seconds, trying again"
         ));
 }

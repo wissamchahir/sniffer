@@ -743,14 +743,17 @@ fn refuses_a_missing_file_and_each_bad_command_line() {
         "{}",
         imported.errors
     );
-    let missing = scratch.path().join("nowhere.txt");
-    let missing = missing.to_str().expect("a text path");
-    let listed = run(&scratch, &["list", "--add", "Friends", "--from", missing]);
+    let missing_text_file = scratch.path().join("nowhere.txt");
+    let missing_text = missing_text_file.to_str().expect("a text path");
+    let listed = run(
+        &scratch,
+        &["list", "--add", "Friends", "--from", missing_text],
+    );
     assert_eq!(listed.code, 1);
     assert!(
         listed
             .errors
-            .starts_with(&format!("Sniffer couldn't read {missing}: ")),
+            .starts_with(&format!("Sniffer couldn't read {missing_text}: ")),
         "{}",
         listed.errors
     );
@@ -1060,14 +1063,18 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
             ""
         )
     );
-    let watched = run_creating(
+    let quiet_watched = run_creating(
         &["watch", "--for", "1"],
         watch_parts(&scratch, Vec::new()),
         "",
         crate::recording::create,
     );
-    assert_eq!(watched.code, 0, "{}", watched.errors);
-    assert!(!watched.output.contains("Mirroring"), "{}", watched.output);
+    assert_eq!(quiet_watched.code, 0, "{}", quiet_watched.errors);
+    assert!(
+        !quiet_watched.output.contains("Mirroring"),
+        "{}",
+        quiet_watched.output
+    );
 }
 
 #[test]
@@ -1118,14 +1125,18 @@ fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
         said(&all),
         (0, "Sniffer will count every device's packets.\n", "")
     );
-    let watched = run_creating(
+    let quiet_watched = run_creating(
         &["watch", "--for", "1"],
         watch_parts(&scratch, Vec::new()),
         "",
         crate::recording::create,
     );
-    assert_eq!(watched.code, 0, "{}", watched.errors);
-    assert!(!watched.output.contains("Watching"), "{}", watched.output);
+    assert_eq!(quiet_watched.code, 0, "{}", quiet_watched.errors);
+    assert!(
+        !quiet_watched.output.contains("Watching"),
+        "{}",
+        quiet_watched.output
+    );
 }
 
 fn hostile_registry() -> sniffer_engine::network::ScriptedNetwork {
@@ -1379,8 +1390,8 @@ fn watch_records_history_and_shows_labels() {
         )
     );
     crate::command::tests::reference::assert_documented("history", &history.output);
-    let peer = run(&scratch, &["peer", "--peer", "74.125.250.129", "--json"]);
-    assert_eq!(peer.code, 0, "{}", peer.errors);
+    let peer_json = run(&scratch, &["peer", "--peer", "74.125.250.129", "--json"]);
+    assert_eq!(peer_json.code, 0, "{}", peer_json.errors);
     for part in [
         "{\"address\":\"74.125.250.129\",\"label\":\"Google\",\"note\":null,\"lists\":[],",
         "\"sighting\":{\"address\":\"74.125.250.129\",\"country\":\"US\",",
@@ -1389,12 +1400,16 @@ fn watch_records_history_and_shows_labels() {
         "\"sessions\":[{\"sniff\":1,\"session_first_seen\":\"2025-11-07T14:16:25Z\",\"session_last_seen\":\"2025-11-07T14:16:25Z\",\"sent_bytes\":48,\"sent_packets\":1,\"sent_smallest_packet\":48,\"sent_largest_packet\":48,\"sent_packets_peak\":1,\"sent_packets_peak_bytes\":48,\"sent_packets_peak_at\":\"2025-11-07T14:16:25Z\",",
         "\"remote_ports_first\":3074,\"remote_ports_last\":3074,\"remote_ports_between\":\"\",\"remote_ports_has_more\":false,\"remote_ports_changes\":0,",
     ] {
-        assert!(peer.output.contains(part), "{part}\n{}", peer.output);
+        assert!(
+            peer_json.output.contains(part),
+            "{part}\n{}",
+            peer_json.output
+        );
     }
-    assert_eq!(peer.output.lines().count(), 1);
+    assert_eq!(peer_json.output.lines().count(), 1);
     crate::command::tests::reference::assert_documented_with_rows(
         "peer",
-        &peer.output,
+        &peer_json.output,
         &["sighting"],
     );
     let columns = sniffer_engine::export::csv(
@@ -1403,7 +1418,7 @@ fn watch_records_history_and_shows_labels() {
     );
     let columns: Vec<&str> = columns.trim_end().split(',').collect();
     let paths =
-        sniffer_engine::test_support::json_paths(&peer.output).expect("the peer prints JSON");
+        sniffer_engine::test_support::json_paths(&peer_json.output).expect("the peer prints JSON");
     for key in paths
         .iter()
         .filter_map(|path| path.strip_prefix("history.sessions."))
@@ -1493,8 +1508,8 @@ fn names_a_peer_by_address_by_label_in_any_case_or_by_its_row_in_history() {
     );
     let by_row = run(&scratch, &["peer", "--peer", "1"]);
     assert_eq!(by_row.code, 0, "{}", by_row.errors);
-    let lines: Vec<&str> = by_row.output.lines().take(3).collect();
-    assert_eq!(lines, [NEWER_PEER, "Label: none", "Note: By row"]);
+    let row_lines: Vec<&str> = by_row.output.lines().take(3).collect();
+    assert_eq!(row_lines, [NEWER_PEER, "Label: none", "Note: By row"]);
 }
 
 #[test]
@@ -1673,7 +1688,7 @@ fn peer_prints_last_session_beside_all_time() {
         ],
     );
     assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
-    let watched = run_on(
+    let peers_watched = run_on(
         &scratch,
         &[
             "watch",
@@ -1684,7 +1699,11 @@ fn peer_prints_last_session_beside_all_time() {
         ],
         vec![event(100, Direction::Sent), event(110, Direction::Received)],
     );
-    assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+    assert_eq!(
+        peers_watched.code, 0,
+        "{}{}",
+        peers_watched.output, peers_watched.errors
+    );
     let peer = run(&scratch, &["peer", "--peer", address]);
     assert_eq!(peer.code, 0, "{}", peer.errors);
     let header = peer
@@ -1798,8 +1817,12 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
         vec![event(address, 0), event(address, 10)],
     );
     assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
-    let watched = run_on(&scratch, &["watch", "--for", "1"], vec![event(later, 100)]);
-    assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+    let later_watched = run_on(&scratch, &["watch", "--for", "1"], vec![event(later, 100)]);
+    assert_eq!(
+        later_watched.code, 0,
+        "{}{}",
+        later_watched.output, later_watched.errors
+    );
     let newer = run(&scratch, &["peer", "--peer", later]);
     assert_eq!(newer.code, 0, "{}", newer.errors);
     assert!(

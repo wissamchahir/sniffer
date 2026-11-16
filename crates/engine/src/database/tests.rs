@@ -45,9 +45,9 @@ fn keeps_numbers_text_and_nothing_across_a_reopen() {
     assert_eq!(insert.run(&[Value::Integer(i64::MAX), Value::Null]), Ok(1));
     drop(insert);
     drop(database);
-    let database = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
+    let reopened = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
     assert_eq!(
-        words(&database),
+        words(&reopened),
         [(-7, Some("Grüße, 世界".to_owned())), (i64::MAX, None)]
     );
 }
@@ -377,13 +377,13 @@ fn writes_nothing_after_sqlite_ends_a_transaction_on_its_own() {
         Some(DatabaseFailure::Refused(DatabaseRefusal::EndedTransaction))
     );
     drop(database);
-    let database = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
-    assert_eq!(words(&database), []);
+    let reopened = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
+    assert_eq!(words(&reopened), []);
     assert_eq!(
-        database.transaction(|database| database.execute("INSERT INTO words VALUES (4, 'four');")),
+        reopened.transaction(|reopened| reopened.execute("INSERT INTO words VALUES (4, 'four');")),
         Ok(())
     );
-    assert_eq!(words(&database), [(4, Some("four".to_owned()))]);
+    assert_eq!(words(&reopened), [(4, Some("four".to_owned()))]);
 }
 
 const SQL_LENGTH_LIMIT: c_int = 1;

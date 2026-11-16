@@ -133,31 +133,31 @@ fn reads_no_network_from_a_missing_or_unreadable_netmask() {
     )
     .expect("an IPv4 address with an IPv6 netmask");
     assert_eq!(adapter.addresses, []);
-    let adapter = listed(
+    let virtual_adapter = listed(
         "Microsoft Wi-Fi Direct Virtual Adapter",
         &[reported([169, 254, 217, 144], None)],
     )
     .expect("an idle hotspot is not a console adapter");
-    assert_eq!(adapter.addresses, []);
-    let adapter = listed(
+    assert_eq!(virtual_adapter.addresses, []);
+    let ethernet_adapter = listed(
         "Intel(R) Ethernet Connection (10) I219-LM",
         &[reported([192, 168, 137, 1], Some([255, 255, 255, 0]))],
     )
     .expect("a readable console adapter");
     assert_eq!(
-        adapter.addresses,
+        ethernet_adapter.addresses,
         vec![InterfaceAddress {
             address: Ipv4Addr::new(192, 168, 137, 1),
             network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
         }]
     );
-    let adapter = listed(
+    let wifi_adapter = listed(
         "Intel(R) Wi-Fi 6 AX201 160MHz",
         &[reported([192, 168, 1, 17], Some([255, 255, 255, 0]))],
     )
     .expect("a readable adapter");
     assert_eq!(
-        adapter.addresses,
+        wifi_adapter.addresses,
         vec![InterfaceAddress {
             address: Ipv4Addr::new(192, 168, 1, 17),
             network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),

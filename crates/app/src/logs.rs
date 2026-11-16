@@ -152,14 +152,14 @@ mod tests {
             grown.push_str(&filler);
         }
         fs::write(&path, &grown).expect("the log is filled");
-        let watched = run(&scratch, &["watch", "--for", "1"], heard);
-        assert_eq!(watched.code, 0, "{}", watched.errors);
+        let grown_watch = run(&scratch, &["watch", "--for", "1"], heard);
+        assert_eq!(grown_watch.code, 0, "{}", grown_watch.errors);
         let kept = fs::read_to_string(&path).expect("the log is read");
         assert!(u64::try_from(kept.len()).expect("fits") <= LOG_CEILING / 2 + 4_096);
         assert!(kept.starts_with(&filler));
         let kept_entries = entries(&kept);
         for entry in ["capture 1 started", "capture 1 closed"] {
-            let count = kept_entries.iter().filter(|kept| **kept == entry).count();
+            let count = kept_entries.iter().filter(|line| **line == entry).count();
             assert_eq!(count, 1, "{entry}: only the second capture's line is kept");
         }
     }
