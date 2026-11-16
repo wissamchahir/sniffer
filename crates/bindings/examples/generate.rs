@@ -1,6 +1,8 @@
+use std::io;
+
 #[path = "../tests/generator/mod.rs"]
 mod generator;
 
-fn main() -> std::io::Result<()> {
+fn main() -> io::Result<()> {
     generator::generate(&generator::checked_in())
 }

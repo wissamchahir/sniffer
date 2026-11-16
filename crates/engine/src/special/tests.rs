@@ -154,10 +154,10 @@ fn keeps_every_block_of_the_built_in_registries() {
     assert_eq!(specials.len(), 26);
     assert_eq!(count(&specials, Reachability::Reachable), 5);
     assert_eq!(count(&specials, Reachability::ByCarriedAddress), 0);
-    let specials = parse_registry(BUILT_IN_REGISTRY_V6).expect("the IPv6 registry parses");
-    assert_eq!(specials.len(), 25);
-    assert_eq!(count(&specials, Reachability::Reachable), 9);
-    assert_eq!(count(&specials, Reachability::ByCarriedAddress), 2);
+    let ipv6_specials = parse_registry(BUILT_IN_REGISTRY_V6).expect("the IPv6 registry parses");
+    assert_eq!(ipv6_specials.len(), 25);
+    assert_eq!(count(&ipv6_specials, Reachability::Reachable), 9);
+    assert_eq!(count(&ipv6_specials, Reachability::ByCarriedAddress), 2);
 }
 
 #[test]
@@ -200,12 +200,12 @@ fn reads_a_cell_with_two_blocks_and_a_footnote() {
     assert_eq!(
         cells,
         [
-            ("192.0.0.170/32".to_string(), Reachability::Unreachable),
-            ("192.0.0.171/32".to_string(), Reachability::Unreachable),
-            ("192.0.0.0/24".to_string(), Reachability::Unreachable),
-            ("192.88.99.0/24".to_string(), Reachability::Unreachable),
-            ("2001::/32".to_string(), Reachability::ByCarriedAddress),
-            ("2002::/16".to_string(), Reachability::ByCarriedAddress),
+            ("192.0.0.170/32".to_owned(), Reachability::Unreachable),
+            ("192.0.0.171/32".to_owned(), Reachability::Unreachable),
+            ("192.0.0.0/24".to_owned(), Reachability::Unreachable),
+            ("192.88.99.0/24".to_owned(), Reachability::Unreachable),
+            ("2001::/32".to_owned(), Reachability::ByCarriedAddress),
+            ("2002::/16".to_owned(), Reachability::ByCarriedAddress),
         ]
     );
 }

@@ -29,7 +29,7 @@ impl ListsSystem for WindowsLists {
 mod tests {
     use super::WindowsLists;
     use crate::lists::known_digests::KNOWN;
-    use crate::lists::{KnownDigests, ListsSystem};
+    use crate::lists::{KnownDigests, ListsSystem as _};
 
     #[test]
     fn answers_every_digest_the_test_adapter_knows() {

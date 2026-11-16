@@ -1,8 +1,15 @@
 use std::env;
+use std::fs;
+use std::iter;
 use std::net::Ipv4Addr;
+use std::panic;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::str;
+use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
+
+use proptest::collection;
 
 use super::{
     CaptureEnd, CaptureEvent, CaptureFailure, Frames, Next, NpcapError, Reporter, Statistics,
@@ -41,7 +48,7 @@ impl Recording {
                     .as_bytes()
                     .chunks(2)
                     .map(|pair| {
-                        let pair = std::str::from_utf8(pair).expect("hex digits");
+                        let pair = str::from_utf8(pair).expect("hex digits");
                         u8::from_str_radix(pair, 16).expect("a hex byte")
                     })
                     .collect();
@@ -70,7 +77,7 @@ impl Recording {
         file.truncate(file.len() - cut_bytes);
         let scratch = Scratch::new();
         let path = scratch.path().join("recording.pcap");
-        std::fs::write(&path, file).expect("the recording writes");
+        fs::write(&path, file).expect("the recording writes");
         Self {
             path,
             _scratch: scratch,
@@ -90,7 +97,7 @@ impl Recording {
 
 impl Drop for Recording {
     fn drop(&mut self) {
-        std::fs::remove_file(&self.path).expect("the recording is removed");
+        fs::remove_file(&self.path).expect("the recording is removed");
     }
 }
 
@@ -234,7 +241,7 @@ fn the_kernel_filter_counts_fragments_as_the_reader_does() {
     let recording = Recording::of(&frames, 0);
     assert_eq!(summary(&peers(&replay(&mut recording.open()).0)), expected);
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
-    let kept = std::iter::from_fn(|| match capture.next_frame() {
+    let kept = iter::from_fn(|| match capture.next_frame() {
         Next::Frame { bytes, .. } => Some(bytes.len()),
         Next::Idle | Next::Finished | Next::Failed(_) => None,
     })
@@ -248,7 +255,12 @@ fn counted(events: &[CaptureEvent]) -> (u64, u64) {
         .fold((0, 0), |(ipv6, teredo), event| match event {
             CaptureEvent::Unread(Unread::Ipv6) => (ipv6 + 1, teredo),
             CaptureEvent::Unread(Unread::Teredo) => (ipv6, teredo + 1),
-            _ => (ipv6, teredo),
+            CaptureEvent::Datagram(_)
+            | CaptureEvent::Arp(_)
+            | CaptureEvent::Syn(_)
+            | CaptureEvent::Statistics(_)
+            | CaptureEvent::Idle
+            | CaptureEvent::Ended(_) => (ipv6, teredo),
         })
 }
 
@@ -372,9 +384,9 @@ fn counts_only_the_ipv6_and_teredo_packets_it_cannot_read() {
     assert_eq!(counted(&events), (2, 1));
     assert_eq!(summary(&peers(&events)), expected);
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
-    let (events, _) = replay(&mut capture);
-    assert_eq!(counted(&events), (2, 1));
-    assert_eq!(summary(&peers(&events)), expected);
+    let (later_events, _) = replay(&mut capture);
+    assert_eq!(counted(&later_events), (2, 1));
+    assert_eq!(summary(&peers(&later_events)), expected);
 }
 
 #[test]
@@ -437,9 +449,9 @@ fn reads_the_ipv6_peers_and_counts_only_the_teredo_tunnel() {
     assert_eq!(counted(&events), (0, 1));
     assert_eq!(summary(&peers(&events)), expected);
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
-    let (events, _) = replay(&mut capture);
-    assert_eq!(counted(&events), (0, 1));
-    assert_eq!(summary(&peers(&events)), expected);
+    let (later_events, _) = replay(&mut capture);
+    assert_eq!(counted(&later_events), (0, 1));
+    assert_eq!(summary(&peers(&later_events)), expected);
 }
 
 proptest::proptest! {
@@ -447,7 +459,7 @@ proptest::proptest! {
 
     #[test]
     fn the_kernel_filter_keeps_every_frame_the_reader_keeps(
-        datagram_specifications in proptest::collection::vec(datagram_specification(Ipv4Addr::new(192, 168, 1, 17)), 1..24),
+        datagram_specifications in collection::vec(datagram_specification(Ipv4Addr::new(192, 168, 1, 17)), 1..24),
         seconds in 0_u32..=2_147_483_647,
         microseconds in 0_u32..1_000_000,
     ) {
@@ -506,7 +518,13 @@ fn headers_of(events: &[CaptureEvent], remote: &str, direction: Direction) -> Ve
             {
                 datagram.header
             }
-            _ => None,
+            CaptureEvent::Datagram(_)
+            | CaptureEvent::Unread(_)
+            | CaptureEvent::Arp(_)
+            | CaptureEvent::Syn(_)
+            | CaptureEvent::Statistics(_)
+            | CaptureEvent::Idle
+            | CaptureEvent::Ended(_) => None,
         })
         .collect()
 }
@@ -634,7 +652,7 @@ fn the_kernel_filter_keeps_a_tcp_syn_to_the_console_as_the_reader_does() {
     let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
     assert_eq!(syns(replay(&mut capture).0), read);
     let mut counting = filtered(recording.open(), this_computer()).expect("the filter compiles");
-    let kept = std::iter::from_fn(|| match counting.next_frame() {
+    let kept = iter::from_fn(|| match counting.next_frame() {
         Next::Frame { .. } => Some(()),
         Next::Idle | Next::Finished | Next::Failed(_) => None,
     })
@@ -1013,15 +1031,15 @@ fn says_why_a_capture_thread_panicked() {
 #[test]
 fn says_a_capture_thread_panicked_without_a_reason() {
     assert_eq!(
-        guarded(|| std::panic::panic_any(7_u8)),
+        guarded(|| panic::panic_any(7_u8)),
         CaptureEnd::Failed(CaptureFailure::PanickedUnsaid)
     );
 }
 
 #[test]
 fn says_a_capture_failed_when_its_thread_dies_without_an_end() {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let outcome = std::panic::catch_unwind(move || {
+    let (sender, receiver) = mpsc::channel();
+    let outcome = panic::catch_unwind(move || {
         let _reporter = Reporter::new(move |event| sender.send(event).is_ok());
         panic!("the capture thread dies");
     });

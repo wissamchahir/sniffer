@@ -72,7 +72,7 @@ pub(crate) fn sighting_storage_problem(problem: &str) -> String {
 pub(crate) fn rejoins(rejoins: u32) -> String {
     match rejoins {
         0 => String::new(),
-        rejoins => format!(", {}", counted(u64::from(rejoins), "rejoin", "rejoins")),
+        count => format!(", {}", counted(u64::from(count), "rejoin", "rejoins")),
     }
 }
 

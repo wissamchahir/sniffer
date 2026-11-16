@@ -160,7 +160,8 @@ fn table(luid: InterfaceLuid) -> Result<Vec<NeighbourRow>, Message> {
         let Ok(index) = usize::try_from(index) else {
             continue;
         };
-        let row: &MIB_IPNET_ROW2 = unsafe { &*first.add(index) };
+        let row_pointer = unsafe { first.add(index) };
+        let row: &MIB_IPNET_ROW2 = unsafe { &*row_pointer };
         if InterfaceLuid(unsafe { row.InterfaceLuid.Value }) != luid {
             continue;
         }
@@ -190,11 +191,13 @@ fn neighbour_status(status: i32) -> Result<(), Message> {
 fn ip_address(address: SOCKADDR_INET) -> Option<IpAddr> {
     match i32::from(unsafe { address.si_family }.0) {
         AF_INET => {
-            let bits = unsafe { address.Ipv4.sin_addr.S_un.S_addr };
+            let ipv4 = unsafe { address.Ipv4 };
+            let bits = unsafe { ipv4.sin_addr.S_un.S_addr };
             Some(IpAddr::V4(Ipv4Addr::from_bits(u32::from_be(bits))))
         }
         AF_INET6 => {
-            let bytes = unsafe { address.Ipv6.sin6_addr.u.Byte };
+            let ipv6 = unsafe { address.Ipv6 };
+            let bytes = unsafe { ipv6.sin6_addr.u.Byte };
             Some(IpAddr::V6(Ipv6Addr::from(bytes)))
         }
         _ => None,
@@ -297,7 +300,7 @@ mod tests {
     use crate::adapter::{choose, internet_address, list};
     use crate::devices::Hotspot;
     use crate::devices::NeighbourState;
-    use crate::devices::Neighbours;
+    use crate::devices::Neighbours as _;
     use crate::devices::windows::WindowsNeighbours;
     use crate::npcap::detect;
 

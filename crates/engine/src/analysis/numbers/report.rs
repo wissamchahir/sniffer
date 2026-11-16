@@ -92,17 +92,17 @@ impl Facts {
     #[must_use]
     pub fn section(&self, prose: impl Fn(Prose) -> String) -> String {
         let mut text = String::new();
-        let name = self
+        let recording_name = self
             .name
             .text()
             .map_or_else(|| prose(Prose::UnnamedRecording), str::to_owned);
         let _ = writeln!(
             text,
-            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{name}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
+            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{recording_name}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
             Microseconds::of(self.observed),
             self.packets
         );
-        for (name, outcome) in self.measure() {
+        for (measurement, outcome) in self.measure() {
             let _ = match outcome {
                 Outcome::Measured {
                     value: measured,
@@ -110,14 +110,14 @@ impl Facts {
                     evidence,
                 } => writeln!(
                     text,
-                    "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {}{EVIDENCE_SEPARATOR}{}",
+                    "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {}{EVIDENCE_SEPARATOR}{}",
                     prose(Prose::Evidence(evidence)),
-                    prose(Prose::How(name))
+                    prose(Prose::How(measurement))
                 ),
                 Outcome::NotMeasured(why) => {
                     writeln!(
                         text,
-                        "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{NOT_MEASURED}{}",
+                        "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{NOT_MEASURED}{}",
                         prose(Prose::Unmeasured(why))
                     )
                 }

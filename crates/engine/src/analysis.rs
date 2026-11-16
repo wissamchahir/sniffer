@@ -5,7 +5,7 @@ pub use owners::{NetworkOwners, owner};
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use crate::capturing::RunNumber;
 use crate::datagram::{Datagram, Direction, Fragmentation, Header, Ports, Syn};
@@ -121,7 +121,10 @@ pub struct Counts {
     pub without_header: u64,
 }
 
-fn count<Value: Ord>(counted: &mut Counted<Value>, value: Value) {
+fn count<Value>(counted: &mut Counted<Value>, value: Value)
+where
+    Value: Ord,
+{
     let times = counted.entry(value).or_insert(0);
     *times = times.saturating_add(1);
 }
@@ -192,12 +195,12 @@ impl RecordingName {
     pub fn parse(name: &str) -> Self {
         let has_ipv4 = name
             .split(|character: char| !(character.is_ascii_digit() || character == '.'))
-            .any(|part| part.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok());
+            .any(|part| part.trim_matches('.').parse::<Ipv4Addr>().is_ok());
         let has_ipv6 = name
             .split(|character: char| {
                 !(character.is_ascii_hexdigit() || character == ':' || character == '.')
             })
-            .any(|part| part.trim_matches('.').parse::<std::net::Ipv6Addr>().is_ok());
+            .any(|part| part.trim_matches('.').parse::<Ipv6Addr>().is_ok());
         let is_safe =
             !(has_ipv4 || has_ipv6 || name.chars().any(char::is_control) || name.trim().is_empty());
         Self(is_safe.then(|| name.to_owned()))

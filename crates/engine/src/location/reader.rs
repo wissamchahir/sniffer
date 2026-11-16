@@ -163,13 +163,19 @@ impl MaxMindDatabase {
 
 type Records = OnceLock<Result<usize, GeoIpError>>;
 
-fn most_items<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
+fn most_items<S>(reader: &Reader<S>) -> Result<usize, GeoIpError>
+where
+    S: AsRef<[u8]>,
+{
     usize::try_from(reader.metadata().node_count)
         .map(|nodes| nodes.saturating_add(1))
         .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
 }
 
-fn has_a_record<S: AsRef<[u8]>>(reader: &Reader<S>) -> bool {
+fn has_a_record<S>(reader: &Reader<S>) -> bool
+where
+    S: AsRef<[u8]>,
+{
     most_items(reader).is_ok_and(|limit| {
         reader
             .networks(WithinOptions::default())
@@ -177,7 +183,10 @@ fn has_a_record<S: AsRef<[u8]>>(reader: &Reader<S>) -> bool {
     })
 }
 
-fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
+fn count<S>(reader: &Reader<S>) -> Result<usize, GeoIpError>
+where
+    S: AsRef<[u8]>,
+{
     #[cfg(test)]
     WALKS.with(|walks| walks.set(walks.get() + 1));
     let limit = most_items(reader)?;
@@ -233,7 +242,10 @@ impl CityReader {
     }
 }
 
-fn city<S: AsRef<[u8]>>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::City<'_>> {
+fn city<S>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::City<'_>>
+where
+    S: AsRef<[u8]>,
+{
     reader
         .lookup(address)
         .ok()?
@@ -354,8 +366,12 @@ fn autonomous_system<'reader>(
 mod tests {
     use std::cell::Cell;
 
+    #[cfg(windows)]
+    use std::env;
     use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
+    #[cfg(windows)]
+    use std::path::PathBuf;
 
     use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, WALKS};
     use crate::location::{Country, Place, Zone};
@@ -515,7 +531,8 @@ mod tests {
 
         let mut counters = PROCESS_MEMORY_COUNTERS::default();
         let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).expect("a small size");
-        unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) }
+        let process = unsafe { GetCurrentProcess() };
+        unsafe { GetProcessMemoryInfo(process, &raw mut counters, size) }
             .ok()
             .expect("Windows reports the working set");
         counters.WorkingSetSize
@@ -528,11 +545,11 @@ mod tests {
     fn measures_the_open_of_a_geoip_file() {
         use std::time::Instant;
 
-        let path = std::path::PathBuf::from(
-            std::env::var("SNIFFER_GEOIP_FILE").expect("SNIFFER_GEOIP_FILE names the file"),
+        let path = PathBuf::from(
+            env::var("SNIFFER_GEOIP_FILE").expect("SNIFFER_GEOIP_FILE names the file"),
         );
-        let way = std::env::var("SNIFFER_GEOIP_OPEN").expect("SNIFFER_GEOIP_OPEN names the way");
-        let layout = match std::env::var("SNIFFER_GEOIP_LAYOUT").as_deref() {
+        let way = env::var("SNIFFER_GEOIP_OPEN").expect("SNIFFER_GEOIP_OPEN names the way");
+        let layout = match env::var("SNIFFER_GEOIP_LAYOUT").as_deref() {
             Ok("countries") => Some(MaxMindLayout::Countries),
             Ok("networks") => Some(MaxMindLayout::Networks),
             _ => None,

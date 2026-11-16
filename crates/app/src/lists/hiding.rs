@@ -75,12 +75,13 @@ pub(super) fn unhide(
 }
 
 pub(super) fn parsed_target(kind: RuleKind, given: &str) -> Option<Target> {
-    Target::parse(kind, given).or_else(|| {
-        (kind == RuleKind::Type)
-            .then(|| wording::ip_type_named(given.trim()))
-            .flatten()
-            .map(Target::Type)
-    })
+    if let Some(target) = Target::parse(kind, given) {
+        return Some(target);
+    }
+    if kind != RuleKind::Type {
+        return None;
+    }
+    wording::ip_type_named(given.trim()).map(Target::Type)
 }
 
 pub(super) struct Approval {
@@ -139,16 +140,18 @@ pub(super) fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
     let mut start = 0;
     for (comma, _) in given.match_indices(',') {
         let rest = given.get(comma + 1..).unwrap_or_default();
-        let is_rule = rest
-            .split_once(':')
-            .is_some_and(|(kind, _)| RuleKind::named(kind).is_some());
-        if is_rule {
+        if begins_rule(rest) {
             confirmations.push(given.get(start..comma).unwrap_or_default());
             start = comma + 1;
         }
     }
     confirmations.push(given.get(start..).unwrap_or_default());
     confirmations
+}
+
+fn begins_rule(text: &str) -> bool {
+    text.split_once(':')
+        .is_some_and(|(kind, _)| RuleKind::named(kind).is_some())
 }
 
 pub(super) fn hide(

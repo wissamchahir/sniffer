@@ -1,5 +1,5 @@
 use std::fmt;
-use std::io::{BufRead, Read};
+use std::io::{BufRead, Read as _};
 use std::net::SocketAddr;
 use std::str;
 use std::time::SystemTime;
@@ -586,7 +586,7 @@ fn datagram(
     };
     let hardware = match address {
         ABSENT => None,
-        address => Some(hardware(address)?),
+        text => Some(hardware(text)?),
     };
     let (local, remote) = endpoints(local, remote)?;
     if !layout.has_ipv6() && (local.is_ipv6() || remote.is_ipv6()) {
@@ -628,7 +628,7 @@ fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
     let (local, remote) = endpoints(local, remote)?;
     let hardware = match address {
         ABSENT => None,
-        address => Some(hardware(address)?),
+        text => Some(hardware(text)?),
     };
     Some(Syn {
         remote: remote.ip(),
@@ -735,7 +735,10 @@ pub struct Entries<R> {
     bytes: Vec<u8>,
 }
 
-pub fn entries<R: BufRead>(input: R) -> Entries<R> {
+pub fn entries<R>(input: R) -> Entries<R>
+where
+    R: BufRead,
+{
     Entries {
         input,
         stage: Stage::Header,

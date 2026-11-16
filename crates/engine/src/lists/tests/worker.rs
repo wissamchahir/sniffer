@@ -296,9 +296,9 @@ fn keeps_the_old_list_until_the_ledger_names_the_new_one() {
     let again = Refresher::start(&offline, unsubscribed(), None);
     assert!(settle(&again.changes, &again.handle, Lists::is_idle));
     assert_eq!(again.status("origin-asn").records, Some(1));
-    let names = shelf_files(&computer);
-    assert!(names.contains(&old.to_owned()), "{names:?}");
-    assert!(!names.contains(&new), "{names:?}");
+    let later_names = shelf_files(&computer);
+    assert!(later_names.contains(&old.to_owned()), "{later_names:?}");
+    assert!(!later_names.contains(&new), "{later_names:?}");
     assert_eq!(again.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
@@ -584,12 +584,12 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
     let aged: String = fs::read_to_string(&ledger)
         .expect("the ledger is saved")
         .lines()
-        .map(|line| {
+        .flat_map(|line| {
             let mut columns: Vec<&str> = line.split('\t').collect();
             if let Some(updated) = columns.get_mut(1) {
                 *updated = "1700000000";
             }
-            columns.join("\t") + "\n"
+            [columns.join("\t"), "\n".to_owned()]
         })
         .collect();
     let failures = [

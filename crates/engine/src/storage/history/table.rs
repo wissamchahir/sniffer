@@ -391,12 +391,14 @@ fn save_run(
             kind: row.kind,
         }),
         Some(join_number) => {
-            let number = if statements.update.run_named(&row.updating(join_number))? == 0 {
+            let saved_number = if statements.update.run_named(&row.updating(join_number))? == 0 {
                 insert_join(&mut statements.insert, row)?
             } else {
                 join_number
             };
-            Ok(SavedJoin::Existing { number })
+            Ok(SavedJoin::Existing {
+                number: saved_number,
+            })
         }
     }
 }

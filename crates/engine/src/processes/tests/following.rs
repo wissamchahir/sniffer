@@ -5,7 +5,7 @@ use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
 use crate::capturing::fixture::{HOME, IDLE, SHARED, computer_adapters, datagram, ready};
 use crate::capturing::{CaptureState, PauseAnswer, PauseReason};
 use crate::datagram::{Datagram, Direction, Ports};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::message::Message;
 use crate::peers::Admission;
 use crate::service::Waited;
@@ -174,8 +174,8 @@ fn captures_only_the_chosen_process_and_follows_it_stopping_and_starting() {
     clock.advance(STATISTICS_INTERVAL);
     assert!(until(&sniffer, || capture.open_count() == 2));
     assert!(matches!(
-        sniffer.capture().state,
-        CaptureState::Capturing { ref run, .. } if run.number.to_string() == "2"
+        &sniffer.capture().state,
+        CaptureState::Capturing { run, .. } if run.number.to_string() == "2"
     ));
     assert!(capture.has_delivered_to_latest(sent(GOOGLE, GAME_PORT, Direction::Sent)));
     assert!(capture.has_delivered_to_latest(sent(CLOUDFLARE, CHAT_PORT, Direction::Sent)));

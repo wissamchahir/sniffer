@@ -10,6 +10,8 @@ use super::{
 use crate::block::AddressBlock;
 #[cfg(not(windows))]
 use crate::libpcap;
+#[cfg(windows)]
+use crate::npcap;
 
 fn adapter(name: &str, description: &str, address: [u8; 4], prefix_length: u8) -> Adapter {
     let address = Ipv4Addr::from(address);
@@ -133,31 +135,31 @@ fn reads_no_network_from_a_missing_or_unreadable_netmask() {
     )
     .expect("an IPv4 address with an IPv6 netmask");
     assert_eq!(adapter.addresses, []);
-    let adapter = listed(
+    let virtual_adapter = listed(
         "Microsoft Wi-Fi Direct Virtual Adapter",
         &[reported([169, 254, 217, 144], None)],
     )
     .expect("an idle hotspot is not a console adapter");
-    assert_eq!(adapter.addresses, []);
-    let adapter = listed(
+    assert_eq!(virtual_adapter.addresses, []);
+    let ethernet_adapter = listed(
         "Intel(R) Ethernet Connection (10) I219-LM",
         &[reported([192, 168, 137, 1], Some([255, 255, 255, 0]))],
     )
     .expect("a readable console adapter");
     assert_eq!(
-        adapter.addresses,
+        ethernet_adapter.addresses,
         vec![InterfaceAddress {
             address: Ipv4Addr::new(192, 168, 137, 1),
             network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
         }]
     );
-    let adapter = listed(
+    let wifi_adapter = listed(
         "Intel(R) Wi-Fi 6 AX201 160MHz",
         &[reported([192, 168, 1, 17], Some([255, 255, 255, 0]))],
     )
     .expect("a readable adapter");
     assert_eq!(
-        adapter.addresses,
+        wifi_adapter.addresses,
         vec![InterfaceAddress {
             address: Ipv4Addr::new(192, 168, 1, 17),
             network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
@@ -426,7 +428,7 @@ fn prefers_the_ethernet_adapter_that_shares_the_connection() {
 #[cfg(windows)]
 #[test]
 fn lists_the_loopback_adapter_npcap_reports_with_its_network_with_npcap() {
-    let loaded = crate::npcap::detect().expect("Npcap loads");
+    let loaded = npcap::detect().expect("Npcap loads");
     let adapters = list(&loaded).expect("the system lists its adapters");
     let loopback = adapters
         .iter()

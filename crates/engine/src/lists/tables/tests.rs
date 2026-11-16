@@ -148,8 +148,9 @@ fn finds_a_company_only_in_its_own_table() {
 fn reads_a_word_in_the_case_its_rule_compares() {
     let tables = edited(r#""word": "UMTS""#, r#""word": "umts""#).expect("still tables");
     assert!(tables.has_a_mobile_network("UMTS company"));
-    let tables = edited(r#""word": "mobile""#, r#""word": "MOBILE""#).expect("still tables");
-    assert!(tables.is_a_mobile_line_name("109.56.0.1.mobile.3.dk"));
+    let uppercase_tables =
+        edited(r#""word": "mobile""#, r#""word": "MOBILE""#).expect("still tables");
+    assert!(uppercase_tables.is_a_mobile_line_name("109.56.0.1.mobile.3.dk"));
 }
 
 #[test]

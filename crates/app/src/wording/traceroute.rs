@@ -61,7 +61,7 @@ fn probe_time(reply: &Reply) -> String {
     }
 }
 
-fn places(hop: &Hop) -> String {
+fn hop_responders(hop: &Hop) -> String {
     let mut addresses: Vec<IpAddr> = Vec::new();
     for address in hop.replies.iter().filter_map(Reply::responder) {
         if !addresses.contains(&address) {
@@ -112,7 +112,7 @@ pub(crate) fn trace_hop(hop: &Hop) -> String {
         "{:>NUMBER_WIDTH$}  {}  {}",
         hop.number,
         times.join("  "),
-        places(hop)
+        hop_responders(hop)
     )
 }
 
@@ -138,7 +138,7 @@ pub(crate) fn trace_ending(
         ),
         Ending::Interrupted => match last_hop {
             None => "You stopped it before the first hop.".to_owned(),
-            Some(hop) => format!("You stopped it at hop {hop}."),
+            Some(stopped_hop) => format!("You stopped it at hop {stopped_hop}."),
         },
     }
 }

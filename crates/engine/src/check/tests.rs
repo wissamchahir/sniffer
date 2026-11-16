@@ -5,9 +5,10 @@ use super::{
     WrongAdapter, assess,
 };
 use crate::adapter::{Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, Sharing};
+use crate::block::AddressBlock;
 use crate::capture::{CaptureEvent, CaptureFailure};
 use crate::capturing::{Adapters, CaptureState, Capturing, PauseReason, Run, RunNumber, Snapshot};
-use crate::datagram::{Datagram, Unread};
+use crate::datagram::{Datagram, Direction, Unread};
 use crate::devices::{Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState, Reading};
 use crate::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
@@ -309,7 +310,7 @@ fn lists_the_devices_windows_names_when_none_of_them_sent() {
 fn counts_the_packets_that_came_for_a_device_before_it_sent() {
     let scratch = Scratch::new();
     let received = CaptureEvent::Datagram(Datagram {
-        direction: crate::datagram::Direction::Received,
+        direction: Direction::Received,
         ..Datagram::sample(GOOGLE.into())
     });
     let (sniffer, check) = captured(
@@ -386,7 +387,7 @@ fn says_when_a_chosen_device_leaves_out_the_packets_of_every_other_device() {
         ),
         Readiness::Ready
     );
-    has_seen(&sniffer, |capture| capture.other_devices == 1);
+    has_seen(&sniffer, |current| current.other_devices == 1);
     let check = sniffer.check();
     assert_eq!(
         check.findings,
@@ -413,7 +414,7 @@ fn says_when_a_chosen_device_matches_nothing_because_packets_carry_no_hardware_a
         ),
         Readiness::Ready
     );
-    has_seen(&sniffer, |capture| !capture.can_tell_devices_apart);
+    has_seen(&sniffer, |current| !current.can_tell_devices_apart);
     let check = sniffer.check();
     assert_eq!(
         check.findings,
@@ -502,7 +503,7 @@ fn counts_the_peers_one_rule_hides() {
         sniffer.ready(&[Need::Notebook, Need::Lists], None, &|| false),
         Readiness::Ready
     );
-    let block = crate::block::AddressBlock::try_from("8.8.0.0/16").expect("a block");
+    let block = AddressBlock::try_from("8.8.0.0/16").expect("a block");
     assert!(sniffer.hide(vec![Target::Block(block)], &[]).is_ok());
     assert_eq!(
         sniffer.ready(&[Need::Started(None)], None, &|| false),
@@ -663,7 +664,7 @@ fn hotspot_adapter() -> CaptureAdapter {
     CaptureAdapter {
         name: "\\Device\\NPF_{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}".to_owned(),
         description: "Microsoft Wi-Fi Direct Virtual Adapter #2".to_owned(),
-        network: crate::block::AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+        network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
         origin: Origin::Console(Sharing::MobileHotspot),
     }
 }

@@ -21,7 +21,7 @@ use sniffer_bindings::{
 };
 use sniffer_bindings::{DNS_REQUEST_PENDING, HANDLE};
 
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::service::{Cause, cause_of};
 
 pub(crate) const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -361,7 +361,7 @@ mod tests {
         MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
     };
 
-    use crate::lock::Recovered;
+    use crate::lock::Recovered as _;
     use crate::message::Message;
     use crate::service::Cause;
     use crate::test_support::PATIENCE;

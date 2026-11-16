@@ -2,7 +2,7 @@ use std::sync::mpsc::{self, Receiver};
 
 use crate::database::{DatabaseError, DatabaseFailure};
 use crate::folders::FolderError;
-use crate::service::{Handle, Sink};
+use crate::service::{Handle, Reply, Sink};
 
 use super::files::{FileFailure, Unopened};
 use super::notebook::EditError;
@@ -65,12 +65,12 @@ impl From<EditError> for Problem {
     }
 }
 
-pub struct StorageReply<T: Send + 'static>(crate::service::Reply<Result<T, Problem>>);
+pub struct StorageReply<T: Send + 'static>(Reply<Result<T, Problem>>);
 
 impl<T: Send + 'static> StorageReply<T> {
     #[must_use]
     pub fn to(sink: Sink<Result<T, Problem>>) -> Self {
-        Self(crate::service::Reply::new(sink, Err(Problem::Stopped)))
+        Self(Reply::new(sink, Err(Problem::Stopped)))
     }
 
     #[must_use]
@@ -87,10 +87,13 @@ impl<T: Send + 'static> StorageReply<T> {
     }
 }
 
-pub fn ask<T: Send + 'static>(
+pub fn ask<T>(
     storage: &Handle<StorageService>,
     command: impl FnOnce(StorageReply<T>) -> Command,
-) -> Result<T, Problem> {
+) -> Result<T, Problem>
+where
+    T: Send + 'static,
+{
     let (reply, answer) = StorageReply::channel();
     storage.has_sent(command(reply));
     answer.recv().unwrap_or(Err(Problem::Stopped))

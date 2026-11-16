@@ -41,8 +41,8 @@ mod tests {
 
     use crate::lists::details::holding_at;
     use crate::source::{Source, Sourced};
-    use crate::test_support::NOW;
     use crate::test_support::fixtures::CLOUDFLARE_ONE_NETWORK;
+    use crate::test_support::{self, NOW};
 
     const IEEE_BLOCK: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,C85CE2,IEEE Registration Authority,445 Hoes Lane Piscataway NJ US 08554 \r\n";
     const MEDIUM: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-M,C85CE27,SYNERGY SYSTEMS AND SOLUTIONS,\"A1526, GREEN FIELDS COLONY Faridabad HARYANA IN 121001 \"\r\n";
@@ -67,7 +67,7 @@ mod tests {
             Some(Sourced {
                 value: "Nokia Shanghai Bell Co., Ltd.".to_owned(),
                 source: Source::list(
-                    crate::test_support::catalogue_entry("ieee-oui"),
+                    test_support::catalogue_entry("ieee-oui"),
                     UNIX_EPOCH + Duration::from_secs(NOW),
                 ),
             })
@@ -93,19 +93,24 @@ mod tests {
             Some(UNIX_EPOCH + Duration::from_secs(NOW)),
         );
         assert_eq!(lists.maker(hardware), None);
-        let lists = holding_at(
+        let lists_with_medium = holding_at(
             &[("ieee-oui", IEEE_BLOCK), ("ieee-mam", MEDIUM)],
             Some(UNIX_EPOCH + Duration::from_secs(NOW)),
         );
         assert_eq!(
-            lists.maker(hardware).as_deref(),
+            lists_with_medium.maker(hardware).as_deref(),
             Some("SYNERGY SYSTEMS AND SOLUTIONS")
         );
-        assert_eq!(lists.maker([0xc8, 0x5c, 0xe2, 0x8a, 0xbc, 0xde]), None);
         assert_eq!(
-            lists.sourced_maker(hardware).map(|maker| maker.source),
+            lists_with_medium.maker([0xc8, 0x5c, 0xe2, 0x8a, 0xbc, 0xde]),
+            None
+        );
+        assert_eq!(
+            lists_with_medium
+                .sourced_maker(hardware)
+                .map(|maker| maker.source),
             Some(Source::list(
-                crate::test_support::catalogue_entry("ieee-mam"),
+                test_support::catalogue_entry("ieee-mam"),
                 UNIX_EPOCH + Duration::from_secs(NOW),
             ))
         );

@@ -11,11 +11,12 @@ use super::{
     Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink, StartError, StartFailure,
     Stopped, View, Worker, cause_of, start, start_on,
 };
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::message::Message;
+use crate::test_support;
 use crate::test_support::{ManualClock, settle, until};
 
-pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
+pub(crate) const PATIENCE: Duration = test_support::PATIENCE;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Tally {
@@ -55,7 +56,7 @@ impl Service for Counter {
                 });
             }
             Order::Relay(word) => {
-                let sink = self.mailbox.sink(|word| word);
+                let sink = self.mailbox.sink(|relayed| relayed);
                 thread::spawn(move || sink.has_delivered(word));
             }
             Order::WakeIn(delay) => self.alarm = Some(now.instant + delay),
@@ -89,7 +90,7 @@ fn counter(tally: Publisher<Tally>, mailbox: Mailbox<Counter>) -> Counter {
 }
 
 fn has_ended<T>(changes: &Changes, view: &View<T>) -> bool {
-    crate::test_support::until(changes, || !view.is_running())
+    until(changes, || !view.is_running())
 }
 
 struct Plain {
@@ -107,7 +108,7 @@ impl Service for Plain {
     fn command(&mut self, word: String, _now: Moment) {
         let _ = self
             .mailbox
-            .sink(|word: String| word + " again")
+            .sink(|spoken: String| format!("{spoken} again"))
             .has_delivered(word);
     }
 
@@ -132,7 +133,7 @@ impl Service for Once {
     fn command(&mut self, word: String, _now: Moment) {
         let _ = self
             .mailbox
-            .sink(|word: String| word + " again")
+            .sink(|spoken: String| format!("{spoken} again"))
             .has_delivered(word);
     }
 
@@ -261,7 +262,7 @@ impl Service for Alarmed {
     }
 }
 
-fn alarmed(events: u32, units: u32) -> (Changes, super::Handle<Alarmed>) {
+fn alarmed(events: u32, units: u32) -> (Changes, Handle<Alarmed>) {
     let changes = Changes::default();
     let handle = start(
         Vec::new(),
@@ -538,7 +539,7 @@ struct Gated {
 }
 
 impl Gated {
-    fn pass(&mut self, number: u32) {
+    fn pass(&self, number: u32) {
         let _ = self.started.send(number);
         let _ = self.gate.recv_timeout(PATIENCE);
         let _ = self.heard.send(number);
@@ -647,8 +648,8 @@ fn heard_after_a_stop(
     drop(handle);
     assert_eq!(opener.send(()), Ok(()));
     drop(opener);
-    let heard = iter::from_fn(|| numbers.recv_timeout(PATIENCE).ok()).collect();
-    (heard, view.died())
+    let heard_numbers = iter::from_fn(|| numbers.recv_timeout(PATIENCE).ok()).collect();
+    (heard_numbers, view.died())
 }
 
 #[test]
@@ -712,7 +713,7 @@ fn a_service_without_a_timer_waits_for_its_next_letter() {
     let changes = Changes::default();
     let handle =
         start(Vec::new(), &changes, |log, mailbox| Plain { log, mailbox }).expect("it starts");
-    let commands = handle.commands().clone();
+    let commands = handle.commands();
     assert!(commands.has_sent("hello".to_owned()));
     assert!(settle(&changes, &handle.view(), |log| *log == ["hello again"]));
 }
@@ -832,16 +833,16 @@ fn finish_handles_every_waiting_command_and_letter_before_it_ends() {
     assert!(commands.has_sent(10));
     assert!(commands.has_sent(11));
     assert_eq!(handle.finish(), Ok(()));
-    let mut heard = Vec::new();
+    let mut heard_numbers = Vec::new();
     while let Ok(number) = numbers.recv_timeout(PATIENCE) {
-        heard.push(number);
+        heard_numbers.push(number);
         if number == u32::MAX {
             break;
         }
     }
-    assert_eq!(heard.pop(), Some(u32::MAX));
-    heard.sort_unstable();
-    assert_eq!(heard, [1, 2, 3, 10, 11]);
+    assert_eq!(heard_numbers.pop(), Some(u32::MAX));
+    heard_numbers.sort_unstable();
+    assert_eq!(heard_numbers, [1, 2, 3, 10, 11]);
 }
 
 #[test]
@@ -1035,7 +1036,7 @@ impl Service for Spawner {
     }
 }
 
-fn spawner() -> (Changes, super::Handle<Spawner>) {
+fn spawner() -> (Changes, Handle<Spawner>) {
     let changes = Changes::default();
     let handle = start(Vec::new(), &changes, |log, mailbox| Spawner {
         log,
@@ -1065,7 +1066,7 @@ fn goes_idle_only_once_a_spawned_worker_has_delivered_its_answer() {
 
 #[test]
 fn goes_idle_only_once_a_timer_already_due_has_woken_it() {
-    let clock = crate::test_support::ManualClock::default();
+    let clock = ManualClock::default();
     let changes = Changes::with_clock(clock.clock());
     let handle = start(Tally::default(), &changes, counter).expect("it starts");
     assert!(handle.has_sent(Order::WakeIn(Duration::from_secs(10))));
@@ -1202,10 +1203,10 @@ fn an_unanswered_reply_says_what_was_lost_and_an_answered_one_does_not() {
     drop(reply);
     assert_eq!(answers.recv_timeout(PATIENCE), Ok("lost"));
 
-    let (reply, answers) = Reply::channel("lost");
-    reply.send("found");
-    assert_eq!(answers.recv_timeout(PATIENCE), Ok("found"));
-    assert_eq!(answers.try_recv(), Err(TryRecvError::Disconnected));
+    let (second_reply, second_answers) = Reply::channel("lost");
+    second_reply.send("found");
+    assert_eq!(second_answers.recv_timeout(PATIENCE), Ok("found"));
+    assert_eq!(second_answers.try_recv(), Err(TryRecvError::Disconnected));
 }
 
 #[test]
@@ -1233,10 +1234,10 @@ fn counts_the_letters_waiting_before_a_service_hears_them() {
     for _ in 1..=4 {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let heard: Vec<u32> = (0..3)
+    let heard_numbers: Vec<u32> = (0..3)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .collect();
-    assert_eq!(heard, [1, 2, 3]);
+    assert_eq!(heard_numbers, [1, 2, 3]);
     assert_eq!(handle.backlog(), 0);
 }
 
@@ -1342,11 +1343,11 @@ fn a_full_mailbox_leaves_the_newest_letter_behind_and_counts_it() {
     for _ in 0..=ceiling {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let heard: Vec<u32> = (0..=ceiling)
+    let heard_numbers: Vec<u32> = (0..=ceiling)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .collect();
-    assert_eq!(heard.len(), MAILBOX_CEILING + 1);
-    assert!(!heard.contains(&u32::MAX));
+    assert_eq!(heard_numbers.len(), MAILBOX_CEILING + 1);
+    assert!(!heard_numbers.contains(&u32::MAX));
     assert_eq!(handle.backlog(), 0);
     assert_eq!(handle.left_behind(), 1);
 }
@@ -1382,10 +1383,10 @@ fn a_letter_left_behind_counts_as_much_as_it_weighs() {
     for _ in 0..=ceiling {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let heard: Vec<u32> = (0..=ceiling)
+    let heard_count = (0..=ceiling)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
-        .collect();
-    assert_eq!(heard.len(), MAILBOX_CEILING + 1);
+        .count();
+    assert_eq!(heard_count, MAILBOX_CEILING + 1);
     assert_eq!(handle.left_behind(), 7);
 }
 
@@ -1510,14 +1511,18 @@ fn a_full_queue_keeps_room_for_a_run_letter() {
     for _ in 0..=ceiling.saturating_add(1) {
         assert_eq!(opener.send(()), Ok(()));
     }
-    let mut heard = Vec::new();
+    let mut heard_numbers = Vec::new();
     while let Ok(number) = numbers.recv_timeout(PATIENCE) {
-        heard.push(number);
+        heard_numbers.push(number);
         if number == u32::MAX {
             break;
         }
     }
-    assert_eq!(heard.last(), Some(&u32::MAX), "the run letter arrives");
+    assert_eq!(
+        heard_numbers.last(),
+        Some(&u32::MAX),
+        "the run letter arrives"
+    );
     assert_eq!(handle.left_behind(), left_behind);
 }
 
@@ -1585,12 +1590,12 @@ fn a_write_that_changes_nothing_does_not_ring() {
         publisher.update_if(|value| *value == 0, |value| *value = 1),
         Some(())
     );
-    assert!(crate::test_support::has_rung_already(&changes));
+    assert!(test_support::has_rung_already(&changes));
     assert_eq!(
         publisher.update_if(|value| *value != 1, |value| *value = 1),
         None
     );
-    assert!(!crate::test_support::has_rung_already(&changes));
+    assert!(!test_support::has_rung_already(&changes));
     assert_eq!(publisher.read(|value| *value), 1);
 }
 
@@ -1598,11 +1603,11 @@ fn a_write_that_changes_nothing_does_not_ring() {
 fn the_doorbell_wakes_a_waiting_front_end_once_for_many_rings() {
     let changes = Changes::default();
     let doorbell = changes.doorbell();
-    assert!(!crate::test_support::has_rung_already(&changes));
+    assert!(!test_support::has_rung_already(&changes));
     doorbell.ring();
     doorbell.ring();
-    assert!(crate::test_support::has_rung_already(&changes));
-    assert!(!crate::test_support::has_rung_already(&changes));
+    assert!(test_support::has_rung_already(&changes));
+    assert!(!test_support::has_rung_already(&changes));
 }
 
 struct Held {
@@ -1656,7 +1661,7 @@ fn finish_names_a_thread_that_is_still_running_at_its_deadline() {
 #[test]
 fn measurements_names_the_drain_poll() {
     assert_eq!(
-        crate::test_support::measurement("How often a draining service checks its queue"),
+        test_support::measurement("How often a draining service checks its queue"),
         Some(u64::try_from(super::DRAIN_POLL.as_millis()).expect("the drain poll fits a u64"))
     );
 }

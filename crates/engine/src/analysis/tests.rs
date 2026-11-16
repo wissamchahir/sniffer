@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
+use std::slice;
 
 use super::numbers::Prose;
 use super::{
@@ -10,13 +11,13 @@ use crate::capture::Statistics;
 use crate::capturing::RunNumber;
 use crate::datagram::{Direction, Ports};
 use crate::location::{AsNumber, Location, Locations, NetworkName};
-use crate::recording::RunStatistics;
-use crate::session::Owners;
-use crate::test_support::INTERNET_PEER;
+use crate::recording::{ReadError, RunStatistics, first_line};
+use crate::session::Owners as _;
 use crate::test_support::recording_text::{
     PLAYER, RELAY, STARTED, VOICE, ipv6_packet, line, locate, packet, packet_between,
     packet_with_header, recording,
 };
+use crate::test_support::{CONSOLE, INTERNET_PEER};
 
 pub(crate) fn prose(prose: Prose) -> String {
     format!("{prose:?}").replace(", ", " ")
@@ -129,7 +130,7 @@ fn refuses_a_recording_whose_run_line_names_another_run() {
     let text = recording(&[line(0, STARTED), line(1000, "closed 2")]);
     assert_eq!(
         gather(text.as_bytes(), "test.recording", &locate),
-        Err(crate::recording::ReadError::Run {
+        Err(ReadError::Run {
             named: RunNumber::of(2),
             open: Some(RunNumber::of(1))
         })
@@ -141,7 +142,7 @@ fn says_how_a_recording_ended() {
     let started = line(0, STARTED);
     let cut = format!(
         "{}1793999001.000000 sent",
-        recording(std::slice::from_ref(&started))
+        recording(slice::from_ref(&started))
     );
     assert_eq!(facts(&cut).ending, Ending::Cut);
     assert_eq!(facts(&cut).observed, 0);
@@ -151,7 +152,7 @@ fn says_how_a_recording_ended() {
     assert_eq!(facts(&recording(&[])).first, None);
     assert_eq!(
         gather("sniffer-recording 5\n".as_bytes(), "x", &locate),
-        Err(crate::recording::ReadError::Newer { found: 5, known: 4 })
+        Err(ReadError::Newer { found: 5, known: 4 })
     );
 }
 
@@ -426,7 +427,7 @@ fn gathers_each_peers_tcp_syns_in_time_order_and_counts_no_packet_for_them() {
     let syn = |milliseconds: u64, remote: Ipv4Addr| {
         line(
             milliseconds,
-            &format!("syn {}:6672 {remote}:50000 -", crate::test_support::CONSOLE),
+            &format!("syn {CONSOLE}:6672 {remote}:50000 -"),
         )
     };
     let text = recording(&[
@@ -481,7 +482,7 @@ fn counts_nothing_for_a_direction_without_packets() {
 fn survives_times_at_the_end_of_the_clock() {
     use std::fmt::Write as _;
 
-    let mut text = format!("{}\n", crate::recording::first_line());
+    let mut text = format!("{}\n", first_line());
     for run in 1..=40 {
         let _ = write!(
             text,

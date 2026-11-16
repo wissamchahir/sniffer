@@ -1,3 +1,4 @@
+use std::mem;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
@@ -173,7 +174,7 @@ impl Shelved {
 
     pub(super) fn hold(&mut self, index: Arc<Index>) {
         let built = index.built();
-        let upkeep = std::mem::take(self.upkeep_mut());
+        let upkeep = mem::take(self.upkeep_mut());
         self.state = ShelvedState::Held {
             index,
             built,
@@ -503,7 +504,7 @@ fn load_ledger(
     }
 }
 
-fn sweep(place: &mut ListCache, memories: &[(String, Memory)]) {
+fn sweep(place: &ListCache, memories: &[(String, Memory)]) {
     let named: Vec<FileName> = CATALOGUE
         .iter()
         .filter_map(|entry| {

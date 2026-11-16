@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
+use std::env;
 use std::ffi::c_void;
-use std::io::{Read, Write};
+use std::io::{Read, Write as _};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::ptr;
+use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, mpsc};
 use std::thread;
@@ -26,10 +28,11 @@ use sniffer_bindings::{
 };
 
 use super::super::{
-    Accept, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Http, HttpsAddress,
+    Accept, Ceiling, Conditional, Exchange as _, FetchError, Fetched, Header, Http, HttpsAddress,
     Outgoing, Request, Validators,
 };
 use super::{Body, WinHttp, milliseconds, text, wide};
+use crate::test_support;
 
 const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
 const REDIRECTING_PAGE: &str = "https://iana.org/";
@@ -45,7 +48,7 @@ const BETWEEN_COMPRESSED_AND_DECODED_BOOTSTRAP: Ceiling = Ceiling(1_000);
 const WINHTTP_CALLBACK_FLAG_HANDLES: u32 = (WINHTTP_CALLBACK_STATUS_HANDLE_CREATED
     | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING)
     .cast_unsigned();
-const PATIENCE: Duration = crate::test_support::PATIENCE;
+const PATIENCE: Duration = test_support::PATIENCE;
 
 fn address(text: &str) -> HttpsAddress {
     HttpsAddress::parse(text).expect("the test address is HTTPS")
@@ -136,7 +139,7 @@ fn treats_the_machine_as_intranet(session: &super::HttpSession, machine: &str) {
         lpszProxyBypass: PWSTR(bypass.as_ptr().cast_mut()),
     };
     let bytes = unsafe {
-        std::slice::from_raw_parts(
+        slice::from_raw_parts(
             (&raw const info).cast::<u8>(),
             size_of::<WINHTTP_PROXY_INFO>(),
         )
@@ -316,12 +319,18 @@ fn answers_unchanged_when_the_rdap_bootstrap_has_not_changed_over_the_internet()
     only_date.last_modified.as_ref().expect(
         "IANA stopped sending Last-Modified, so this test cannot prove Sniffer asks by date",
     );
-    for validators in [&validators, &only_date] {
+    for sent_validators in [&validators, &only_date] {
         let mut unchanged = Vec::new();
         assert_eq!(
-            fetch(&mut http, validators, true, WHILE_CAPTURING, &mut unchanged),
+            fetch(
+                &mut http,
+                sent_validators,
+                true,
+                WHILE_CAPTURING,
+                &mut unchanged
+            ),
             Ok(Fetched::Unchanged),
-            "IANA answered a change to {validators:?}, so this test cannot prove Sniffer reads an unchanged answer"
+            "IANA answered a change to {sent_validators:?}, so this test cannot prove Sniffer reads an unchanged answer"
         );
         assert_eq!(unchanged, b"");
     }
@@ -560,7 +569,7 @@ fn refuses_an_ntlm_challenge_without_the_windows_logon() {
         }
         requests
     });
-    let machine = std::env::var("COMPUTERNAME")
+    let machine = env::var("COMPUTERNAME")
         .expect("Windows names the PC")
         .to_ascii_lowercase();
     let http = WinHttp {

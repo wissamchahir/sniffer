@@ -58,7 +58,8 @@ fn save_staged(staged: Staged) {
 
 #[cfg(unix)]
 fn link(link: &Path, target: &Path) {
-    std::os::unix::fs::symlink(target, link).expect("a symbolic link");
+    use std::os::unix::fs::symlink;
+    symlink(target, link).expect("a symbolic link");
 }
 
 #[cfg(unix)]

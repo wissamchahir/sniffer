@@ -1,11 +1,14 @@
+use std::iter;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use super::clock::TICK;
 use super::numbers::tests::report_with;
 use super::{Kind, Numbers, Owner, Phase, Session, State};
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::datagram::{Datagram, Direction, Ports};
+use crate::recording::RunLifecycle;
 use crate::test_support::at;
 
 const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
@@ -79,7 +82,7 @@ fn keeps_a_peer_by_an_address_of_either_family() {
     );
 }
 
-fn play(session: &mut Session, remote: [u8; 4], milliseconds: std::ops::Range<u64>, owner: Owner) {
+fn play(session: &mut Session, remote: [u8; 4], milliseconds: Range<u64>, owner: Owner) {
     for moment in milliseconds.step_by(100) {
         packet(session, remote, Direction::Sent, moment, owner);
         packet(session, remote, Direction::Received, moment, owner);
@@ -261,11 +264,7 @@ fn a_resume_before_a_start_opens_the_run() {
     );
     let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
     assert_eq!(session.phase(), Phase::Idle);
-    session.apply(
-        crate::recording::RunLifecycle::Resumed,
-        at(1_000),
-        Instant::now(),
-    );
+    session.apply(RunLifecycle::Resumed, at(1_000), Instant::now());
     assert_eq!((session.phase(), session.peers().count()), (Phase::Live, 0));
 }
 
@@ -281,11 +280,7 @@ fn a_resume_of_a_live_run_leaves_its_wake_alone() {
     );
     let wake = session.next_wake().expect("a live run wakes");
     let change = session.next_change();
-    session.apply(
-        crate::recording::RunLifecycle::Resumed,
-        at(500_000),
-        Instant::now(),
-    );
+    session.apply(RunLifecycle::Resumed, at(500_000), Instant::now());
     assert_eq!(session.next_change(), change);
     assert_eq!(session.next_wake(), Some(wake));
 }
@@ -298,11 +293,7 @@ fn a_close_before_a_start_leaves_the_run_idle() {
     );
     let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
     assert_eq!(session.phase(), Phase::Idle);
-    session.apply(
-        crate::recording::RunLifecycle::Closed,
-        at(1_000),
-        Instant::now(),
-    );
+    session.apply(RunLifecycle::Closed, at(1_000), Instant::now());
     assert_eq!(session.phase(), Phase::Idle);
 }
 
@@ -475,7 +466,7 @@ fn a_packet_captured_before_the_timer_still_ages_after_it_arrives() {
         .expect("the peer the timer left must age again");
     session.advance(wake);
     assert_eq!(
-        state(&session, PLAYERS[0]).map(|peer| peer.1),
+        state(&session, PLAYERS[0]).map(|entry| entry.1),
         Some(State::Quiet)
     );
 }
@@ -654,7 +645,7 @@ fn a_one_way_stream_never_makes_a_relay() {
 #[test]
 fn a_threshold_reached_exactly_is_not_yet_passed() {
     let mut session = session();
-    for moment in (0..5_000).step_by(412).chain(std::iter::once(5_000)) {
+    for moment in (0..5_000).step_by(412).chain(iter::once(5_000)) {
         packet(&mut session, RELAY, Direction::Sent, moment, Owner::Company);
         packet(
             &mut session,
@@ -670,28 +661,28 @@ fn a_threshold_reached_exactly_is_not_yet_passed() {
     );
     packet(&mut session, RELAY, Direction::Sent, 5_120, Owner::Company);
     assert_eq!(state(&session, RELAY).map(|peer| peer.0), Some(Kind::Relay));
-    let mut session = self::session();
-    play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
+    let mut second_session = self::session();
+    play(&mut second_session, PLAYERS[0], 0..1_000, Owner::Unlisted);
     packet(
-        &mut session,
+        &mut second_session,
         PLAYERS[1],
         Direction::Sent,
         900 + 4_218,
         Owner::Unlisted,
     );
     assert_eq!(
-        state(&session, PLAYERS[0]).map(|peer| peer.1),
+        state(&second_session, PLAYERS[0]).map(|peer| peer.1),
         Some(State::Active)
     );
     packet(
-        &mut session,
+        &mut second_session,
         PLAYERS[1],
         Direction::Sent,
         900 + 31_500,
         Owner::Unlisted,
     );
     assert_eq!(
-        state(&session, PLAYERS[0]).map(|peer| peer.1),
+        state(&second_session, PLAYERS[0]).map(|peer| peer.1),
         Some(State::Quiet)
     );
 }

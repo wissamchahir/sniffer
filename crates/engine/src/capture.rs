@@ -20,7 +20,7 @@ use crate::datagram::{Datagram, FrameReading, Syn, Unread};
 use crate::libpcap;
 use crate::message::Message;
 #[cfg(any(windows, test))]
-use crate::service::Cause;
+use crate::service::{self, Cause};
 #[cfg(any(windows, test))]
 use crate::special::Registry;
 #[cfg(any(windows, test))]
@@ -144,7 +144,14 @@ impl From<libpcap::Error> for Next<'_> {
         match error {
             libpcap::Error::TimeoutExpired => Self::Idle,
             libpcap::Error::NoMorePackets => Self::Finished,
-            other => Self::Failed(CaptureFailure::Npcap(NpcapError::from(other))),
+            other @ (libpcap::Error::InvalidString
+            | libpcap::Error::InvalidInputString
+            | libpcap::Error::PcapError(_)
+            | libpcap::Error::NoHeader
+            | libpcap::Error::NoData
+            | libpcap::Error::NoExport(_)) => {
+                Self::Failed(CaptureFailure::Npcap(NpcapError::from(other)))
+            }
         }
     }
 }
@@ -223,7 +230,7 @@ pub(crate) fn guarded(work: impl FnOnce() -> CaptureEnd) -> CaptureEnd {
     match panic::catch_unwind(AssertUnwindSafe(work)) {
         Ok(end) => end,
         Err(cause) => {
-            let failure = match crate::service::cause_of(cause.as_ref()) {
+            let failure = match service::cause_of(cause.as_ref()) {
                 Cause::Said(message) => CaptureFailure::Panicked(message),
                 Cause::Unsaid => CaptureFailure::PanickedUnsaid,
             };
@@ -298,10 +305,13 @@ fn run(
 }
 
 #[cfg(any(windows, test))]
-fn filtered<T: libpcap::Activated>(
+fn filtered<T>(
     mut capture: libpcap::Capture<T>,
     network: AddressBlock,
-) -> Result<libpcap::Capture<T>, libpcap::Error> {
+) -> Result<libpcap::Capture<T>, libpcap::Error>
+where
+    T: libpcap::Activated,
+{
     capture.filter(&filter(network))?;
     Ok(capture)
 }

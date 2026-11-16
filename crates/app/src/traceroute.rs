@@ -320,7 +320,7 @@ mod tests {
             delay: milliseconds(6),
             kind: Unreachable::Network,
         };
-        let pinger = ScriptedPinger::replying([
+        let refusing_pinger = ScriptedPinger::replying([
             expired(ROUTER, 1),
             expired(ROUTER, 1),
             expired(ROUTER, 1),
@@ -328,15 +328,15 @@ mod tests {
             refusal,
             Reply::TimedOut,
         ]);
-        let outcome = traced(&["203.0.113.7", "--json"], &pinger);
+        let outcome = traced(&["203.0.113.7", "--json"], &refusing_pinger);
         assert_eq!(outcome.code, 1);
         assert_eq!(
             outcome.output,
             "{\"kind\":\"start\",\"target\":\"203.0.113.7\",\"hops\":30,\"timeout_seconds\":4}\n{\"kind\":\"hop\",\"hop\":1,\"replies\":[{\"reply\":\"hop_limit_exceeded\",\"from\":\"192.0.2.1\",\"delay_seconds\":0.001,\"unreachable\":null,\"code\":null},{\"reply\":\"hop_limit_exceeded\",\"from\":\"192.0.2.1\",\"delay_seconds\":0.001,\"unreachable\":null,\"code\":null},{\"reply\":\"hop_limit_exceeded\",\"from\":\"192.0.2.1\",\"delay_seconds\":0.001,\"unreachable\":null,\"code\":null}]}\n{\"kind\":\"hop\",\"hop\":2,\"replies\":[{\"reply\":\"unreachable\",\"from\":\"198.51.100.9\",\"delay_seconds\":0.006,\"unreachable\":\"network\",\"code\":null},{\"reply\":\"unreachable\",\"from\":\"198.51.100.9\",\"delay_seconds\":0.006,\"unreachable\":\"network\",\"code\":null},{\"reply\":\"timed_out\",\"from\":null,\"delay_seconds\":null,\"unreachable\":null,\"code\":null}]}\n{\"kind\":\"end\",\"ending\":\"unreachable\",\"last_hop\":2,\"from\":\"198.51.100.9\",\"unreachable\":\"network\",\"code\":null}\n"
         );
         crate::command::tests::reference::assert_documented("traceroute", &outcome.output);
-        let pinger = ScriptedPinger::replying([answered(20)]);
-        let reached = traced(&["203.0.113.7", "--hops", "1", "--json"], &pinger);
+        let reached_pinger = ScriptedPinger::replying([answered(20)]);
+        let reached = traced(&["203.0.113.7", "--hops", "1", "--json"], &reached_pinger);
         assert_eq!((reached.code, reached.errors.as_str()), (0, ""));
         assert_eq!(
             reached.output,

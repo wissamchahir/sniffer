@@ -3,14 +3,15 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use super::{
-    DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, LOG_LIMIT, LineService, LineState, Pinger,
-    Reply, Unreachable,
+    DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, LOG_LIMIT, LineService, LineState,
+    Pinger as _, Reply, Unreachable,
 };
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::AddressBlock;
 use crate::capturing::{Closing, Feed, Run, RunNumber};
 use crate::datagram::Datagram;
-use crate::service::{Changes, Handle, Service, Sink, start};
+use crate::service;
+use crate::service::{Changes, Handle, Service as _, Sink, start};
 use crate::test_support::{
     Asked, FRIEND, GOOGLE, ManualClock, ScriptedPinger, THIS_COMPUTER, reply_after, until,
 };
@@ -383,7 +384,7 @@ fn a_resumed_run_pings_at_once_after_a_pause() {
 fn a_run_that_starts_and_stops_at_once_still_records_its_first_echo() {
     let changes = Changes::default();
     let pinger = ScriptedPinger::default();
-    let publisher = crate::service::publishing(LineState::new(CLOUDFLARE.into()), &changes);
+    let publisher = service::publishing(LineState::new(CLOUDFLARE.into()), &changes);
     let mut service = LineService::new(publisher, Box::new(pinger.clone()));
     let now = changes.clock().now();
     service.event(Feed::Started(run(1)), now);

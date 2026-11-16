@@ -2,9 +2,15 @@ use crate::database::{DatabaseFailure, DatabaseRefusal};
 use crate::message::Message;
 #[cfg(windows)]
 use std::ffi::CStr;
+#[cfg(unix)]
+use std::ffi::OsStr;
+#[cfg(windows)]
+use std::ffi::OsString;
 use std::ffi::c_int;
 use std::fs;
 use std::path::PathBuf;
+#[cfg(windows)]
+use std::ptr::NonNull;
 
 use super::{Database, DatabaseError, Value};
 use crate::test_support::Scratch;
@@ -45,9 +51,9 @@ fn keeps_numbers_text_and_nothing_across_a_reopen() {
     assert_eq!(insert.run(&[Value::Integer(i64::MAX), Value::Null]), Ok(1));
     drop(insert);
     drop(database);
-    let database = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
+    let reopened = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
     assert_eq!(
-        words(&database),
+        words(&reopened),
         [(-7, Some("Grüße, 世界".to_owned())), (i64::MAX, None)]
     );
 }
@@ -377,13 +383,13 @@ fn writes_nothing_after_sqlite_ends_a_transaction_on_its_own() {
         Some(DatabaseFailure::Refused(DatabaseRefusal::EndedTransaction))
     );
     drop(database);
-    let database = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
-    assert_eq!(words(&database), []);
+    let reopened = Database::open(&scratch.path().join("words.sqlite")).expect("it reopens");
+    assert_eq!(words(&reopened), []);
     assert_eq!(
-        database.transaction(|database| database.execute("INSERT INTO words VALUES (4, 'four');")),
+        reopened.transaction(|reopened| reopened.execute("INSERT INTO words VALUES (4, 'four');")),
         Ok(())
     );
-    assert_eq!(words(&database), [(4, Some("four".to_owned()))]);
+    assert_eq!(words(&reopened), [(4, Some("four".to_owned()))]);
 }
 
 const SQL_LENGTH_LIMIT: c_int = 1;
@@ -454,7 +460,7 @@ fn says_why_a_database_does_not_open() {
 fn pins_the_thread_safety_and_version_of_windows_sqlite() {
     assert_ne!(unsafe { super::sqlite3_threadsafe() }, 0);
     let version = unsafe { super::sqlite3_libversion() };
-    let version = std::ptr::NonNull::new(version.cast_mut())
+    let version = NonNull::new(version.cast_mut())
         .map(|version| unsafe { CStr::from_ptr(version.as_ptr()) })
         .map_or_default(CStr::to_string_lossy);
     let mut numbers = version
@@ -470,12 +476,12 @@ fn pins_the_thread_safety_and_version_of_windows_sqlite() {
 
 #[cfg(unix)]
 fn not_unicode() -> PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-    PathBuf::from(std::ffi::OsStr::from_bytes(b"\xff.sqlite"))
+    use std::os::unix::ffi::OsStrExt as _;
+    PathBuf::from(OsStr::from_bytes(b"\xff.sqlite"))
 }
 
 #[cfg(windows)]
 fn not_unicode() -> PathBuf {
-    use std::os::windows::ffi::OsStringExt;
-    PathBuf::from(std::ffi::OsString::from_wide(&[0xD800]))
+    use std::os::windows::ffi::OsStringExt as _;
+    PathBuf::from(OsString::from_wide(&[0xD800]))
 }

@@ -5,6 +5,7 @@ use std::path::Path;
 use crate::StaticText;
 use crate::database::{Database, DatabaseError};
 use crate::message::Message;
+use crate::storage::{history, notebook};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum File {
@@ -91,8 +92,8 @@ const NOTEBOOK: Filing<'static> = Filing {
     name: "Sniffer.sqlite",
     application: NOTEBOOK_APPLICATION,
     settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
-    tables: crate::storage::notebook::TABLES,
-    layouts: crate::storage::notebook::LAYOUTS,
+    tables: notebook::TABLES,
+    layouts: notebook::LAYOUTS,
     repair: None,
 };
 
@@ -100,9 +101,9 @@ const HISTORY: Filing<'static> = Filing {
     name: "History.sqlite",
     application: HISTORY_APPLICATION,
     settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
-    tables: crate::storage::history::TABLES,
-    layouts: crate::storage::history::LAYOUTS,
-    repair: Some(crate::storage::history::add_missing_gap_columns),
+    tables: history::TABLES,
+    layouts: history::LAYOUTS,
+    repair: Some(history::add_missing_gap_columns),
 };
 
 impl File {

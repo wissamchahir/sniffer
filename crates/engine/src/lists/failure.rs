@@ -154,7 +154,7 @@ impl Failure {
 #[cfg(test)]
 mod tests {
     use super::{Failure, FailureKind, SavedFailure};
-    use crate::VariantArray;
+    use crate::VariantArray as _;
     use crate::http::Unreached;
     use crate::http::{Ceiling, FetchError};
     use crate::lists::formats::ParseError;

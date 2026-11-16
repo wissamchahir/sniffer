@@ -131,7 +131,7 @@ pub fn shown(text: &str) -> String {
     for character in text.chars() {
         match character {
             '\'' | '"' => line.push(character),
-            character => line.extend(character.escape_debug()),
+            unquoted => line.extend(unquoted.escape_debug()),
         }
     }
     line

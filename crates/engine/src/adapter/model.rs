@@ -6,6 +6,8 @@ use crate::block::AddressBlock;
 use crate::capture::NpcapError;
 #[cfg(any(windows, test))]
 use crate::libpcap;
+#[cfg(windows)]
+use crate::npcap::NpcapLibrary;
 
 const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 const HOTSPOT_DESCRIPTION: &str = "Microsoft Wi-Fi Direct Virtual Adapter";
@@ -265,7 +267,7 @@ impl CaptureAdapter {
 }
 
 #[cfg(windows)]
-pub fn list(loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
+pub fn list(loaded: &NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
     let devices = libpcap::Device::list(loaded)
         .map_err(|error| ListFailure::Npcap(NpcapError::from(error)))?;
     devices.into_iter().map(Adapter::try_from).collect()

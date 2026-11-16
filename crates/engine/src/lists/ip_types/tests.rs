@@ -1,13 +1,13 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::Deref;
 use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{
     Answer, Classification, Evidence, Hostname, IpType, LookupAnswers, Matched, PRECEDENCE,
     Registered, Typing,
 };
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::block::IpRange;
 use crate::lists::Observed;
 use crate::lists::catalogue::tests::EXCERPTS;
@@ -19,7 +19,7 @@ use crate::lists::tables::{BUILT_IN, NetworkTables};
 use crate::lists::{Lists, Shelved};
 use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
-use crate::source::Source;
+use crate::source::{self, Source};
 use crate::special::SpecialBlocks;
 use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6};
@@ -51,7 +51,10 @@ impl LookupAnswers for Heard {
     }
 }
 
-fn lent<Held: Deref>(answer: &Answer<Held>) -> Answer<&Held::Target> {
+fn lent<Held>(answer: &Answer<Held>) -> Answer<&Held::Target>
+where
+    Held: Deref,
+{
     match answer {
         Answer::Waiting => Answer::Waiting,
         Answer::Offline => Answer::Offline,
@@ -92,7 +95,7 @@ fn shelves(held: Vec<(&str, Index)>, stale: &[&str]) -> Lists {
 fn shelves_at(
     mut held: Vec<(&str, Index)>,
     stale: &[&str],
-    confirmed: Option<std::time::SystemTime>,
+    confirmed: Option<SystemTime>,
 ) -> Lists {
     Lists::holding(
         CATALOGUE
@@ -647,12 +650,13 @@ fn names_the_list_that_decided_each_type_and_when_it_arrived() {
         lists.classify_with_source(&lists.locations(), Ipv4Addr::new(7, 7, 7, 7), None, &SILENT);
     assert_eq!(source, None);
     let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
-    let (_, source) = lists.classify_with_source(&lists.locations(), link_local, None, &SILENT);
+    let (_, link_local_source) =
+        lists.classify_with_source(&lists.locations(), link_local, None, &SILENT);
     assert_eq!(
-        source,
+        link_local_source,
         Some(Source::list(
             catalogue_entry("iana-ipv6"),
-            crate::source::built_at()
+            source::built_at()
         ))
     );
 }
@@ -1022,7 +1026,7 @@ fn reads_mobile_from_the_answers_and_waits_for_them() {
         ),
         (
             Answer::Waiting,
-            Answer::Found(Box::new(mobile_pool.clone())),
+            Answer::Found(Box::new(mobile_pool)),
             Classification::Provisional(by_registration.clone()),
         ),
     ] {

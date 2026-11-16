@@ -48,9 +48,9 @@ fn says_when_a_saved_list_cannot_be_read() {
         None
     );
     let empty = FileName::new("cloudflare").expect("a file name");
-    let mut staged = shelf.stage(&empty).expect("the shelf stages");
-    io::Write::write_all(&mut staged, CLOUDFLARE_NONE).expect("the empty file writes");
-    staged
+    let mut empty_staged = shelf.stage(&empty).expect("the shelf stages");
+    io::Write::write_all(&mut empty_staged, CLOUDFLARE_NONE).expect("the empty file writes");
+    empty_staged
         .written()
         .expect("the empty file syncs")
         .commit()

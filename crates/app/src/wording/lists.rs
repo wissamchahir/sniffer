@@ -1,7 +1,6 @@
 use std::fmt::Display;
 use std::time::SystemTime;
 
-use sniffer_engine::VariantArray;
 use sniffer_engine::hiding::{Rule, RuleKind, Target};
 use sniffer_engine::http::{FetchError, HttpsAddress};
 use sniffer_engine::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched};
@@ -10,16 +9,16 @@ use sniffer_engine::lists::{
     Trial, UnreadLedger,
 };
 use sniffer_engine::location::GeoIpError;
-
-use crate::command::{
-    ADAPTER_FLAG, CONFIRM_FLAG, CommandOption, CommandText, FOR_FLAG, FROM_FLAG, TRY_FLAG,
-};
+use sniffer_engine::{VariantArray as _, lists};
 
 use super::general::{
     AUTOMATIC, HTTP_STACK_NOT_OPENED, JSON_ONLY, JSON_OPTION, ago, counted, folder_error,
     http_stack_failure, shown, unreached,
 };
 use super::lookups::as_number;
+use crate::command::{
+    ADAPTER_FLAG, CONFIRM_FLAG, CommandOption, CommandText, FOR_FLAG, FROM_FLAG, TRY_FLAG,
+};
 
 const DOWNLOAD_UNFINISHED: &str = "the download didn't finish";
 
@@ -216,7 +215,7 @@ pub(crate) fn classification(classification: &Classification<'_>, is_tunnel: boo
         Matched::Registration => ", RDAP".to_owned(),
         Matched::Nothing => String::new(),
     };
-    let text = ip_type(typing.ip_type).to_owned() + &matched;
+    let text = format!("{}{matched}", ip_type(typing.ip_type));
     let mut marks = Vec::new();
     if typing.is_stale {
         marks.push("stale");
@@ -558,7 +557,7 @@ fn ledger_problem(problem: &LedgerProblem) -> String {
 }
 
 pub(crate) fn credits() -> String {
-    sniffer_engine::lists::credits()
+    lists::credits()
         .into_iter()
         .map(|(owner, credit)| format!("{owner}:\n{}", credit.trim_end()))
         .collect::<Vec<_>>()

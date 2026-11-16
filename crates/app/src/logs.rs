@@ -72,11 +72,15 @@ mod tests {
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::log::{LOG_CEILING, LOG_FILE};
     use sniffer_engine::message::Message;
+    use sniffer_engine::network::ScriptedNetwork;
     use sniffer_engine::sniffer::Parts;
-    use sniffer_engine::test_support::{Opening, Scratch, TestCapture, wi_fi};
+    use sniffer_engine::test_support::{Opening, Scratch, THIS_COMPUTER, TestCapture, wi_fi};
 
-    use crate::test_support::CLASSED_PEERS;
-    use crate::test_support::{Listens, Moment, Outcome, run_creating, run_creating_with};
+    use crate::command::tests::reference;
+    use crate::test_support::{
+        self, CLASSED_PEERS, Listens, Moment, Outcome, run_creating, run_creating_with,
+    };
+    use crate::{command, recording};
 
     fn parts_of(
         scratch: &Scratch,
@@ -84,8 +88,8 @@ mod tests {
     ) -> impl Fn() -> Parts + Send + 'static {
         let folders = scratch.folders();
         move || {
-            crate::test_support::stepped()
-                .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            test_support::stepped()
+                .watching(ScriptedNetwork::offline())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(events.clone()),
@@ -96,12 +100,7 @@ mod tests {
     }
 
     fn run(scratch: &Scratch, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
-        run_creating(
-            arguments,
-            parts_of(scratch, events),
-            "",
-            crate::recording::create,
-        )
+        run_creating(arguments, parts_of(scratch, events), "", recording::create)
     }
 
     fn entries(log: &str) -> Vec<&str> {
@@ -140,7 +139,7 @@ mod tests {
         assert!(started < closed, "{}", logged.output);
         for kept in [
             peer.to_string(),
-            sniffer_engine::test_support::THIS_COMPUTER.to_string(),
+            THIS_COMPUTER.to_string(),
             "NPF_".to_owned(),
         ] {
             assert!(!logged.output.contains(&kept), "{kept}\n{}", logged.output);
@@ -152,14 +151,14 @@ mod tests {
             grown.push_str(&filler);
         }
         fs::write(&path, &grown).expect("the log is filled");
-        let watched = run(&scratch, &["watch", "--for", "1"], heard);
-        assert_eq!(watched.code, 0, "{}", watched.errors);
+        let grown_watch = run(&scratch, &["watch", "--for", "1"], heard);
+        assert_eq!(grown_watch.code, 0, "{}", grown_watch.errors);
         let kept = fs::read_to_string(&path).expect("the log is read");
         assert!(u64::try_from(kept.len()).expect("fits") <= LOG_CEILING / 2 + 4_096);
         assert!(kept.starts_with(&filler));
         let kept_entries = entries(&kept);
         for entry in ["capture 1 started", "capture 1 closed"] {
-            let count = kept_entries.iter().filter(|kept| **kept == entry).count();
+            let count = kept_entries.iter().filter(|line| **line == entry).count();
             assert_eq!(count, 1, "{entry}: only the second capture's line is kept");
         }
     }
@@ -170,17 +169,17 @@ mod tests {
         let parts = parts_of(&scratch, Vec::new());
         let listens = Listens::default();
         let is_interrupted = || true;
-        let host = crate::test_support::host()
+        let host = test_support::host()
             .assembling(&parts)
             .interrupted_by(&is_interrupted)
             .listening_to(&listens);
         let given =
             |words: &[&str]| -> Vec<String> { words.iter().map(|&word| word.to_owned()).collect() };
         let (mut output, mut errors) = (Vec::new(), Vec::new());
-        let read = crate::command::run(&given(&["logs"]), &mut output, &mut errors, &host);
+        let read = command::run(&given(&["logs"]), &mut output, &mut errors, &host);
         assert_eq!(read, 0, "{}", String::from_utf8_lossy(&errors));
         assert_eq!(listens.moments(), []);
-        let followed = crate::command::run(
+        let followed = command::run(
             &given(&["logs", "--follow"]),
             &mut output,
             &mut errors,
@@ -197,12 +196,12 @@ mod tests {
         fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
         fs::write(&path, "2026-11-16T10:00:00Z capture 1 started\n").expect("written");
         let looks = AtomicUsize::new(0);
-        let written = path.clone();
+        let written = path;
         let followed = run_creating_with(
             &["logs", "--follow"],
             parts_of(&scratch, Vec::new()),
             "",
-            crate::recording::create,
+            recording::create,
             move || {
                 let look = looks.fetch_add(1, Ordering::SeqCst);
                 if look == 0 {
@@ -238,7 +237,7 @@ mod tests {
                 ""
             )
         );
-        crate::command::tests::reference::assert_documented("logs", &printed.output);
+        reference::assert_documented("logs", &printed.output);
     }
 
     #[test]
@@ -267,14 +266,14 @@ mod tests {
         let unfound = run_creating(
             &["logs"],
             || {
-                crate::test_support::stepped()
+                test_support::stepped()
                     .with_folders(Err(FolderError::Windows(Message::new(
                         "Element not found.",
                     ))))
                     .parts()
             },
             "",
-            crate::recording::create,
+            recording::create,
         );
         assert_eq!(unfound.code, 1);
         assert_eq!(

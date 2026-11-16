@@ -1,7 +1,7 @@
 #![cfg(windows)]
 
-use std::os::windows::ffi::OsStrExt;
-use std::ptr;
+use std::os::windows::ffi::OsStrExt as _;
+use std::{env, ptr, slice};
 
 use sniffer_bindings::{
     FindResourceW, GetFileVersionInfoSizeW, GetFileVersionInfoW, GetModuleHandleW, LoadResource,
@@ -29,7 +29,7 @@ fn version_value(data: &[u8], label: &str) -> String {
         "{label} is missing from the version resource"
     );
     assert!(length > 0, "{label} is empty");
-    let words = unsafe { std::slice::from_raw_parts(value.cast::<u16>(), length as usize) };
+    let words = unsafe { slice::from_raw_parts(value.cast::<u16>(), length as usize) };
     String::from_utf16_lossy(words)
         .trim_end_matches('\0')
         .to_owned()
@@ -37,7 +37,7 @@ fn version_value(data: &[u8], label: &str) -> String {
 
 #[test]
 fn the_executable_shows_the_package_version_in_windows_properties() {
-    let executable = std::env::current_exe().expect("the test executable");
+    let executable = env::current_exe().expect("the test executable");
     let path = executable
         .as_os_str()
         .encode_wide()
@@ -79,7 +79,7 @@ fn the_executable_carries_the_manifest_windows_reads() {
     assert!(!pointer.is_null(), "the manifest could not be locked");
     let size = unsafe { SizeofResource(Some(module), resource) };
     assert!(size > 0, "the manifest is empty");
-    let bytes = unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), size as usize) };
+    let bytes = unsafe { slice::from_raw_parts(pointer.cast::<u8>(), size as usize) };
     let manifest = String::from_utf8_lossy(bytes);
     assert!(
         manifest.contains("urn:schemas-microsoft-com:asm.v1"),

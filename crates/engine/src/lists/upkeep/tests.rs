@@ -15,6 +15,7 @@ use crate::lists::catalogue::{
 };
 use crate::lists::failure::Failure;
 use crate::lists::month::Month;
+use crate::lookups::Family;
 use crate::message::Message;
 use crate::retry as retry_policy;
 use crate::test_support::NOW;
@@ -329,7 +330,7 @@ fn names_one_file_for_a_list_and_the_stamp_its_source_uses() {
         key: "bad/name",
         owner: "somebody",
         kind: ListKind::Special {
-            family: crate::lookups::Family::Ipv4,
+            family: Family::Ipv4,
         },
         source: ListSource::Feed(Remote {
             address: "https://example.com/bad",

@@ -38,7 +38,7 @@ impl Lists {
             network,
             organization: match lookups.registered(address) {
                 Answer::Found(registered) => registered.organization().map(str::to_owned),
-                _ => None,
+                Answer::Waiting | Answer::Offline | Answer::Nothing => None,
             },
             country: None,
             ports: Vec::new(),
@@ -69,7 +69,7 @@ mod tests {
         fn registered(&self, _address: IpAddr) -> Answer<&Registered> {
             match &self.0 {
                 Answer::Found(registered) => Answer::Found(registered),
-                _ => Answer::Waiting,
+                Answer::Waiting | Answer::Offline | Answer::Nothing => Answer::Waiting,
             }
         }
     }

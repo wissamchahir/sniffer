@@ -150,7 +150,7 @@ fn replaces_a_saved_list_it_cannot_read() {
             })
     }));
     let names = shelf_files(&computer);
-    let origin_files: Vec<&String> = names
+    let origin_file_count = names
         .iter()
         .filter(|name| {
             *name != broken
@@ -159,8 +159,8 @@ fn replaces_a_saved_list_it_cannot_read() {
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("mmdb"))
         })
-        .collect();
-    assert_eq!(origin_files.len(), 1, "{names:?}");
+        .count();
+    assert_eq!(origin_file_count, 1, "{names:?}");
     assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }

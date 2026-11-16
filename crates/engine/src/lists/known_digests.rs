@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::fmt::Write as _;
 
 use super::{ListsSystem, SHA_256_BYTES};
 use crate::test_support::fixtures::{COUNTRIES, NETWORKS};
@@ -99,7 +99,7 @@ impl ListsSystem for KnownDigests {
 #[cfg(test)]
 mod tests {
     use super::KnownDigests;
-    use crate::lists::ListsSystem;
+    use crate::lists::ListsSystem as _;
 
     #[test]
     #[should_panic(expected = "a test hashed bytes whose SHA-256 KnownDigests doesn't hold")]

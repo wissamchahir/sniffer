@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
+use std::slice::Iter;
 use std::sync::Arc;
 
 use crate::adapter::CaptureAdapter;
@@ -49,7 +50,7 @@ impl Devices {
         });
     }
 
-    pub fn iter(&self) -> std::slice::Iter<'_, Device> {
+    pub fn iter(&self) -> Iter<'_, Device> {
         self.known.arrival_order.iter()
     }
 
@@ -72,7 +73,7 @@ impl Devices {
 
 impl<'devices> IntoIterator for &'devices Devices {
     type Item = &'devices Device;
-    type IntoIter = std::slice::Iter<'devices, Device>;
+    type IntoIter = Iter<'devices, Device>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()

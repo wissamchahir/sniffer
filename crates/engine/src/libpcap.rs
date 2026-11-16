@@ -10,16 +10,21 @@ impl Linktype {
 #[cfg(any(windows, test))]
 mod bindings {
     use super::Linktype;
+    #[cfg(windows)]
+    use crate::npcap::NpcapLibrary;
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
     #[cfg(all(windows, test))]
     use std::fs::File;
     use std::marker::PhantomData;
+    #[cfg(windows)]
+    use std::mem;
     use std::net::{IpAddr, Ipv4Addr};
     #[cfg(all(windows, test))]
-    use std::os::windows::io::IntoRawHandle;
+    use std::os::windows::io::IntoRawHandle as _;
     #[cfg(test)]
     use std::path::Path;
     use std::ptr::{self, NonNull};
+    use std::slice;
     use std::sync::OnceLock;
     #[cfg(windows)]
     use std::time::Duration;
@@ -173,7 +178,7 @@ mod bindings {
 
     impl Device {
         #[cfg(windows)]
-        pub fn list(library: &crate::npcap::NpcapLibrary) -> Result<Vec<Self>, Error> {
+        pub fn list(library: &NpcapLibrary) -> Result<Vec<Self>, Error> {
             list_with(functions(library)?)
         }
 
@@ -185,7 +190,7 @@ mod bindings {
 
     fn list_with(functions: &Functions) -> Result<Vec<Device>, Error> {
         let mut head = ptr::null_mut();
-        let mut error = [0 as c_char; ERROR_BUFFER_BYTES];
+        let mut error = [0; ERROR_BUFFER_BYTES];
         if unsafe { (functions.find_devices)(&raw mut head, error.as_mut_ptr()) } != 0 {
             return Err(Error::PcapError(text(error.as_mut_ptr())));
         }
@@ -299,12 +304,12 @@ mod bindings {
 
         pub(crate) fn open(mut self) -> Result<Capture<Active>, Error> {
             if unsafe { (self.functions.activate)(self.handle) } != 0 {
-                let handle = std::mem::replace(&mut self.handle, ptr::null_mut());
+                let handle = mem::replace(&mut self.handle, ptr::null_mut());
                 let error = error_of(self.functions, handle);
                 unsafe { (self.functions.close)(handle) };
                 return Err(error);
             }
-            let handle = std::mem::replace(&mut self.handle, ptr::null_mut());
+            let handle = mem::replace(&mut self.handle, ptr::null_mut());
             Ok(Capture {
                 handle,
                 functions: self.functions,
@@ -341,12 +346,12 @@ mod bindings {
     #[cfg(windows)]
     impl Capture<Active> {
         pub(crate) fn from_device(
-            library: &crate::npcap::NpcapLibrary,
+            library: &NpcapLibrary,
             adapter: &str,
         ) -> Result<Settings, Error> {
             let name = CString::new(adapter).map_err(|_| Error::InvalidInputString)?;
             let functions = functions(library)?;
-            let mut error = [0 as c_char; ERROR_BUFFER_BYTES];
+            let mut error = [0; ERROR_BUFFER_BYTES];
             let handle = unsafe { (functions.create)(name.as_ptr(), error.as_mut_ptr()) };
             if handle.is_null() {
                 return Err(Error::PcapError(text(error.as_mut_ptr())));
@@ -358,10 +363,7 @@ mod bindings {
     #[cfg(test)]
     impl Capture<Offline> {
         #[cfg(windows)]
-        pub(crate) fn from_file(
-            library: &crate::npcap::NpcapLibrary,
-            path: &Path,
-        ) -> Result<Self, Error> {
+        pub(crate) fn from_file(library: &NpcapLibrary, path: &Path) -> Result<Self, Error> {
             offline(functions(library)?, path)
         }
 
@@ -378,7 +380,7 @@ mod bindings {
         }
         let file = File::open(path).map_err(|error| Error::PcapError(error.to_string()))?;
         let handle = file.into_raw_handle();
-        let mut error = [0 as c_char; ERROR_BUFFER_BYTES];
+        let mut error = [0; ERROR_BUFFER_BYTES];
         let capture = unsafe { (functions.open_handle)(handle as isize, error.as_mut_ptr()) };
         if capture.is_null() {
             return Err(Error::PcapError(text(error.as_mut_ptr())));
@@ -394,7 +396,7 @@ mod bindings {
     fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
         let path = CString::new(path.to_string_lossy().as_bytes())
             .map_err(|_| Error::InvalidInputString)?;
-        let mut error = [0 as c_char; ERROR_BUFFER_BYTES];
+        let mut error = [0; ERROR_BUFFER_BYTES];
         let handle = unsafe { (functions.open_offline)(path.as_ptr(), error.as_mut_ptr()) };
         if handle.is_null() {
             return Err(Error::PcapError(text(error.as_mut_ptr())));
@@ -440,10 +442,10 @@ mod bindings {
         pub(crate) fn next_packet(&mut self) -> Result<Packet<'_>, Error> {
             let mut header = ptr::null_mut();
             let mut data = ptr::null();
-            let read =
+            let status =
                 unsafe { (self.functions.next)(self.handle, &raw mut header, &raw mut data) };
-            match read {
-                read if read >= 1 => unsafe { packet_from(header, data) },
+            match status {
+                1.. => unsafe { packet_from(header, data) },
                 0 => Err(Error::TimeoutExpired),
                 PCAP_ERROR_BREAK => Err(Error::NoMorePackets),
                 _ => Err(error_of(self.functions, self.handle)),
@@ -474,7 +476,7 @@ mod bindings {
         let data = NonNull::new(data.cast_mut()).ok_or(Error::NoData)?;
         Ok(Packet {
             header,
-            data: unsafe { std::slice::from_raw_parts(data.as_ptr(), header.caplen as usize) },
+            data: unsafe { slice::from_raw_parts(data.as_ptr(), header.caplen as usize) },
         })
     }
 
@@ -533,7 +535,7 @@ mod bindings {
     }
 
     #[cfg(windows)]
-    fn functions(library: &crate::npcap::NpcapLibrary) -> Result<&'static Functions, Error> {
+    fn functions(library: &NpcapLibrary) -> Result<&'static Functions, Error> {
         static FUNCTIONS: OnceLock<Result<Functions, Error>> = OnceLock::new();
         FUNCTIONS
             .get_or_init(|| unsafe { Functions::load(library.module()) })

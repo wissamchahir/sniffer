@@ -52,7 +52,7 @@ impl Clock {
                 reference,
                 origin,
             } => {
-                let origin = origin.or((at < started).then_some(at));
+                let origin = origin.or_else(|| (at < started).then_some(at));
                 let heard = match origin {
                     Some(origin) => started
                         .checked_add(at.duration_since(origin).unwrap_or_default())

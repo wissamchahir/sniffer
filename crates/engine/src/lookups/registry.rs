@@ -213,6 +213,7 @@ mod tests {
     use crate::http::{AddressError, Ceiling, HostName, HttpsAddress};
     use crate::lookups::hostname::Family;
     use crate::service::Moment;
+    use crate::test_support;
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
     fn address(text: &str) -> HttpsAddress {
@@ -220,7 +221,7 @@ mod tests {
     }
 
     fn at(seconds: u64) -> Moment {
-        crate::test_support::moment_at(UNIX_EPOCH + Duration::from_secs(seconds))
+        test_support::moment_at(UNIX_EPOCH + Duration::from_secs(seconds))
     }
 
     #[test]
@@ -240,16 +241,16 @@ mod tests {
             Some("https://rdap.lacnic.net/rdap/ip/200.3.14.10")
         );
         assert_eq!(
-            Job::bootstrap(Family::Ipv4).map(|job| job.ceiling()),
+            Job::bootstrap(Family::Ipv4).map(|bootstrap_job| bootstrap_job.ceiling()),
             Some(Ceiling(22_516))
         );
         assert_eq!(
-            Job::bootstrap(Family::Ipv6).map(|job| job.ceiling()),
+            Job::bootstrap(Family::Ipv6).map(|bootstrap_job| bootstrap_job.ceiling()),
             Some(Ceiling(5_904))
         );
         assert_eq!(
             Job::bootstrap(Family::Ipv6)
-                .map(|job| job.address().text().to_owned())
+                .map(|bootstrap_job| bootstrap_job.address().text().to_owned())
                 .as_deref(),
             Some("https://data.iana.org/rdap/ipv6.json")
         );

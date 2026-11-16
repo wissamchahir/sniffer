@@ -31,14 +31,14 @@ impl Times {
             stayed: last.duration_since(first).unwrap_or_default(),
         };
         let mut latest_first = first;
-        for (first, last) in joins {
+        for (join_first, join_last) in joins {
             times.rejoins = times.rejoins.saturating_add(1);
-            times.first_seen = times.first_seen.min(first);
-            times.last_seen = times.last_seen.max(last);
+            times.first_seen = times.first_seen.min(join_first);
+            times.last_seen = times.last_seen.max(join_last);
             times.stayed = times
                 .stayed
-                .saturating_add(last.duration_since(first).unwrap_or_default());
-            latest_first = latest_first.max(first);
+                .saturating_add(join_last.duration_since(join_first).unwrap_or_default());
+            latest_first = latest_first.max(join_first);
             times.last_rejoin = Some(latest_first);
         }
         Some(times)

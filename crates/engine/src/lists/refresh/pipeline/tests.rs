@@ -1,7 +1,8 @@
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::slice;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{self, AtomicBool};
 use std::time::{Duration, UNIX_EPOCH};
 
 use flate2::Compression;
@@ -38,10 +39,10 @@ fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
             .expect("the fixture opens")
     };
     let built = database().built();
-    let held = |records, built| Existing {
+    let held = |records, built_at| Existing {
         validators: &validators,
         records,
-        built,
+        built: built_at,
         stamp: None,
     };
     let blocks = |records: usize| {
@@ -94,9 +95,9 @@ fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
         ),
         (database(), held(0, built), Ok(())),
     ];
-    for (index, held, expected) in cases {
+    for (index, existing, expected) in cases {
         let records = index.records();
-        assert_eq!(admit(&index, &held), expected, "{records} records");
+        assert_eq!(admit(&index, &existing), expected, "{records} records");
     }
 }
 
@@ -109,17 +110,17 @@ fn keeps_a_good_download_and_reads_it_back_at_launch() {
         &mut http,
         &shelf,
     );
-    let (index, validators) = changed(refreshed).expect("the list is kept");
+    let (index, fresh_validators) = changed(refreshed).expect("the list is kept");
     assert_eq!(index.records(), 4);
     assert_eq!(
-        validators.entity_tag.as_ref().map(EntityTag::text),
+        fresh_validators.entity_tag.as_ref().map(EntityTag::text),
         Some("\"seven\"")
     );
     assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
     assert_eq!(
         load(catalogue_entry("cloudflare"), &shelf, None)
             .expect("the cache reads")
-            .map(|index| index.records()),
+            .map(|loaded| loaded.records()),
         Some(4)
     );
     assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
@@ -168,7 +169,7 @@ fn leaves_the_last_good_copy_when_a_download_is_refused() {
         Ok(Refreshed::Changed { .. })
     ));
     let stopped = AtomicBool::new(true);
-    for (status, body, held, stop, failure) in [
+    for (status, body, held, stop_flag, failure) in [
         (
             200,
             b"<html>".as_slice(),
@@ -199,11 +200,11 @@ fn leaves_the_last_good_copy_when_a_download_is_refused() {
         ),
         (200, CLOUDFLARE, 4, &stopped, Failure::Stopped),
     ] {
-        let (mut http, _) = answering(status, body);
+        let (mut refused_http, _) = answering(status, body);
         assert_eq!(
             refresh(
-                &order(catalogue_entry("cloudflare"), held, stop, &validators),
-                &mut http,
+                &order(catalogue_entry("cloudflare"), held, stop_flag, &validators),
+                &mut refused_http,
                 &shelf
             )
             .err(),
@@ -217,7 +218,7 @@ fn leaves_the_last_good_copy_when_a_download_is_refused() {
 #[test]
 fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
     let (_scratch, shelf, stopped, validators) = ready();
-    stopped.store(true, std::sync::atomic::Ordering::Release);
+    stopped.store(true, atomic::Ordering::Release);
     let (mut http, heard) = answering(200, CLOUDFLARE);
     assert_eq!(
         refresh(
@@ -252,11 +253,11 @@ fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
         "",
         Page::answering(200, CLOUDFLARE).stopping(Arc::clone(&midway)),
     );
-    let mut http = Http::new(Box::new(pages));
+    let mut midway_http = Http::new(Box::new(pages));
     assert_eq!(
         refresh(
             &order(catalogue_entry("cloudflare"), 0, &midway, &validators),
-            &mut http,
+            &mut midway_http,
             &shelf
         )
         .err(),
@@ -322,7 +323,7 @@ fn refuses_a_database_older_than_the_one_in_use() {
     assert_eq!(
         load(iana, &shelf, None)
             .expect("the cache reads")
-            .map(|index| index.records()),
+            .map(|loaded| loaded.records()),
         None
     );
 }
@@ -349,20 +350,20 @@ fn takes_the_one_file_azures_page_names() {
         Some(1)
     );
     assert_eq!(stored(&shelf, "azure").as_deref(), Some(tags.as_slice()));
-    for page in [
+    for bad_page in [
         "<html>no file</html>".to_owned(),
         format!(
             "<a href=\"{link}\"></a><a href=\"https://download.microsoft.com/other.json\"></a>"
         ),
     ] {
-        let (mut http, _) = serving(vec![
-            ("details.aspx", answer(200, page.as_bytes())),
+        let (mut bad_page_http, _) = serving(vec![
+            ("details.aspx", answer(200, bad_page.as_bytes())),
             ("ServiceTags", answer(200, tags)),
         ]);
         assert!(matches!(
             refresh(
                 &order(catalogue_entry("azure"), 0, &stop, &validators),
-                &mut http,
+                &mut bad_page_http,
                 &shelf
             ),
             Err(Failure::Unparsed(_))
@@ -388,11 +389,11 @@ fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
     let mut newer = order(origin, 0, &stop, &validators);
     let held_stamp = day("20261106");
     newer.held.stamp = Some(&held_stamp);
-    let (mut http, _) = serving(vec![
+    let (mut newer_http, _) = serving(vec![
         ("sha256", answer(200, &KnownDigests::published(NETWORKS))),
         ("latest/origin-asn", answer(200, NETWORKS)),
     ]);
-    let refreshed = refresh(&newer, &mut http, &shelf);
+    let refreshed = refresh(&newer, &mut newer_http, &shelf);
     let (stamp, kept) = kept(refreshed).expect("the database is kept");
     assert_eq!(stamp, Some(day("20261107")));
     assert_eq!(
@@ -412,7 +413,7 @@ fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
         None
     );
     assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
-    let (mut http, _) = serving(vec![
+    let (mut mismatched_http, _) = serving(vec![
         (
             "sha256",
             answer(200, &KnownDigests::published(b"another file")),
@@ -420,15 +421,15 @@ fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
         ("latest/origin-asn", answer(200, NETWORKS)),
     ]);
     assert_eq!(
-        refresh(&newer, &mut http, &shelf).err(),
+        refresh(&newer, &mut mismatched_http, &shelf).err(),
         Some(Failure::Checksum)
     );
-    let (mut http, _) = serving(vec![("sha256", answer(304, b""))]);
+    let (mut unchanged_http, _) = serving(vec![("sha256", answer(304, b""))]);
     let mut conditional = order(origin, 1, &stop, &kept);
     let newest = day("20261107");
     conditional.held.stamp = Some(&newest);
     assert!(matches!(
-        refresh(&conditional, &mut http, &shelf),
+        refresh(&conditional, &mut unchanged_http, &shelf),
         Ok(Refreshed::Unchanged)
     ));
     assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
@@ -510,8 +511,8 @@ fn keeps_last_months_city_file_until_this_months_is_published() {
         ("2026-10", answer(200, &packed)),
     ]);
     let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
-    let (stamp, _) = kept(refreshed).expect("last month's file is kept");
-    assert_eq!(stamp, Some(month("2026-10")));
+    let (latest_stamp, _) = kept(refreshed).expect("last month's file is kept");
+    assert_eq!(latest_stamp, Some(month("2026-10")));
     assert_eq!(
         load(cities, &shelf, Some(&month("2026-10")))
             .expect("the cache reads")
@@ -521,35 +522,36 @@ fn keeps_last_months_city_file_until_this_months_is_published() {
     let mut held = order(cities, 1, &stop, &validators);
     let last = month("2026-10");
     held.held.stamp = Some(&last);
-    let (mut http, _) = serving(vec![
+    let (mut held_http, _) = serving(vec![
         ("2026-11", answer(404, b"")),
         ("2026-10", answer(200, &packed)),
     ]);
     assert_eq!(
-        refresh(&held, &mut http, &shelf).err(),
+        refresh(&held, &mut held_http, &shelf).err(),
         Some(Failure::NotPublished("2026-11".to_owned()))
     );
     let mut older = order(cities, 1, &stop, &validators);
     let older_stamp = month("2026-09");
     older.held.stamp = Some(&older_stamp);
-    let (mut http, _) = serving(vec![
+    let (mut older_http, _) = serving(vec![
         ("2026-11", answer(404, b"")),
         ("2026-10", answer(200, &packed)),
     ]);
-    let (stamp, _) = kept(refresh(&older, &mut http, &shelf)).expect("last month's file is kept");
+    let (stamp, _) =
+        kept(refresh(&older, &mut older_http, &shelf)).expect("last month's file is kept");
     assert_eq!(stamp, Some(month("2026-10")));
     let cut = packed.get(..packed.len() - 9).expect("a long file");
-    let (mut http, _) = serving(vec![("2026-11", answer(200, cut))]);
+    let (mut cut_http, _) = serving(vec![("2026-11", answer(200, cut))]);
     assert!(matches!(
-        refresh(&held, &mut http, &shelf),
+        refresh(&held, &mut cut_http, &shelf),
         Err(Failure::Unpacked(_))
     ));
     let mut countries = GzEncoder::new(Vec::new(), Compression::default());
     io::Write::write_all(&mut countries, COUNTRIES).expect("the fixture packs");
     let countries = countries.finish().expect("the fixture packs");
-    let (mut http, _) = serving(vec![("2026-11", answer(200, &countries))]);
+    let (mut countries_http, _) = serving(vec![("2026-11", answer(200, &countries))]);
     assert!(matches!(
-        refresh(&held, &mut http, &shelf),
+        refresh(&held, &mut countries_http, &shelf),
         Err(Failure::Unparsed(_))
     ));
     assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
@@ -614,9 +616,9 @@ fn maps_the_city_file_and_keeps_answering_while_it_is_replaced_and_removed() {
     let last = month("2026-10");
     let mut later = order(cities, 1, &stop, &validators);
     later.held.stamp = Some(&last);
-    let (mut http, _) = serving(vec![("2026-11", answer(200, CITIES_V6))]);
+    let (mut later_http, _) = serving(vec![("2026-11", answer(200, CITIES_V6))]);
     let (november, _) =
-        changed(refresh(&later, &mut http, &shelf)).expect("this month's file is kept");
+        changed(refresh(&later, &mut later_http, &shelf)).expect("this month's file is kept");
     assert!(is_mapped(&november));
     shelf
         .remove(&october)
@@ -671,8 +673,7 @@ fn unpacks_a_city_file_that_arrives_one_byte_at_a_time() {
         let mut unpacked = Vec::new();
         let mut unpacking = Unpacking::new(&mut unpacked, u64::MAX);
         for byte in body {
-            io::Write::write_all(&mut unpacking, std::slice::from_ref(byte))
-                .expect("each byte writes");
+            io::Write::write_all(&mut unpacking, slice::from_ref(byte)).expect("each byte writes");
             io::Write::flush(&mut unpacking).expect("each byte flushes");
         }
         unpacking.finish().expect("the body unpacks");

@@ -31,9 +31,12 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
-    use std::net::Ipv4Addr;
+    use std::iter;
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::ops::Range;
+    use std::time::Duration;
 
-    use crate::VariantArray;
+    use crate::VariantArray as _;
     use crate::adapter::{AdapterId, Origin};
     use crate::analysis;
     use crate::block::AddressBlock;
@@ -45,10 +48,11 @@ mod tests {
     use crate::recording::{self, Entry, Note, Opening, ReadError, RunStatistics};
     use crate::session::numbers::tests::{REPORT, report_with};
     use crate::session::{
-        EveryAddressUnlisted, Kind, Measurement, Numbers, Phase, Refusal, Session, State,
+        EveryAddressUnlisted, Kind, Measurement, Numbers, Owner, Owners, Phase, Refusal, Session,
+        State,
     };
-    use crate::test_support::INTERNET_PEER;
     use crate::test_support::at;
+    use crate::test_support::{INTERNET_PEER, WI_FI_ID, recording_text};
 
     const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.recording");
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
@@ -58,11 +62,11 @@ mod tests {
             run,
             origin: Origin::ThisComputer,
             network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
-            adapter: AdapterId::of(crate::test_support::WI_FI_ID),
+            adapter: AdapterId::of(WI_FI_ID),
         }
     }
 
-    fn played(remote: [u8; 4], milliseconds: std::ops::Range<u64>) -> Vec<Entry> {
+    fn played(remote: [u8; 4], milliseconds: Range<u64>) -> Vec<Entry> {
         milliseconds
             .step_by(100)
             .flat_map(|moment| {
@@ -83,9 +87,9 @@ mod tests {
     }
 
     fn written_and_read(entries: &[Entry]) -> Vec<Entry> {
-        let text: String = std::iter::once(recording::first_line())
+        let text: String = iter::once(recording::first_line())
             .chain(entries.iter().map(ToString::to_string))
-            .map(|line| line + "\n")
+            .flat_map(|line| [line, "\n".to_owned()])
             .collect();
         recording::entries(Cursor::new(text))
             .collect::<Result<Vec<_>, _>>()
@@ -155,9 +159,9 @@ mod tests {
 
     struct Listed;
 
-    impl crate::session::Owners for Listed {
-        fn owner(&self, address: std::net::IpAddr) -> crate::session::Owner {
-            analysis::owner(&crate::test_support::recording_text::locate(address))
+    impl Owners for Listed {
+        fn owner(&self, address: IpAddr) -> Owner {
+            analysis::owner(&recording_text::locate(address))
         }
     }
 
@@ -191,10 +195,7 @@ mod tests {
             &format!("- Stream gap: {}", measured("Stream gap")),
         );
         let numbers = Numbers::read(&report).expect("the report reads");
-        assert_eq!(
-            numbers.stream_gap().amount(),
-            std::time::Duration::from_millis(300)
-        );
+        assert_eq!(numbers.stream_gap().amount(), Duration::from_millis(300));
         let at_home = recording::entries(Cursor::new(text))
             .collect::<Result<Vec<_>, _>>()
             .expect("the recording reads")

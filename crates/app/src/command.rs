@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::lock::Recovered;
+use sniffer_engine::lists::credits;
+use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::ping::PingOnly;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::{Doorbell, StartError};
@@ -383,7 +384,10 @@ pub(crate) fn run(
     }
 }
 
-fn failure_format<Argument: AsRef<OsStr>>(arguments: &[Argument]) -> Format {
+fn failure_format<Argument>(arguments: &[Argument]) -> Format
+where
+    Argument: AsRef<OsStr>,
+{
     if arguments
         .iter()
         .any(|argument| argument.as_ref() == JSON_FLAG)
@@ -470,11 +474,14 @@ impl<'given> Options<'given> {
             .map(|(_, argument)| *argument)
     }
 
-    pub(crate) fn parsed<T: FromStr>(
+    pub(crate) fn parsed<T>(
         &self,
         name: &str,
         refused: fn(&str) -> String,
-    ) -> Result<Option<T>, CommandFailure> {
+    ) -> Result<Option<T>, CommandFailure>
+    where
+        T: FromStr,
+    {
         self.get(name)
             .map(|given| {
                 given
@@ -690,7 +697,7 @@ fn about(
                 ("license_url", Json::text(wording::LICENSE_ADDRESS)),
                 (
                     "credits",
-                    Json::list(sniffer_engine::lists::credits(), |(owner, credit)| {
+                    Json::list(credits(), |(owner, credit)| {
                         Json::Object(vec![
                             ("owner", Json::text(owner)),
                             ("credit", Json::text(credit.trim_end())),

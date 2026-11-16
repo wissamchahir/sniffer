@@ -1,4 +1,5 @@
 use std::io::{self, Write};
+use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -69,11 +70,11 @@ fn admit(index: &Index, held: &Existing<'_>) -> Result<(), Failure> {
         });
     }
     let built = index.built().unwrap_or(UNIX_EPOCH);
-    let held = held.built.unwrap_or(UNIX_EPOCH);
-    if built < held {
+    let held_built = held.built.unwrap_or(UNIX_EPOCH);
+    if built < held_built {
         return Err(Failure::Older {
             built: Some(built),
-            held: Some(held),
+            held: Some(held_built),
         });
     }
     Ok(())
@@ -346,12 +347,14 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         match fetched {
             _ if stop.load(Ordering::Acquire) => Err(Failure::Stopped),
             Ok(Fetched::Unchanged) => Ok(None),
-            Ok(Fetched::Changed { validators, .. }) => Ok(Some(validators)),
+            Ok(Fetched::Changed {
+                validators: fresh, ..
+            }) => Ok(Some(fresh)),
             Err(error) => Err(Failure::Fetch(error)),
         }
     }
 
-    fn commit(&mut self, name: &FileName, written: Written, index: &Index) -> Result<(), Failure> {
+    fn commit(&self, name: &FileName, written: Written, index: &Index) -> Result<(), Failure> {
         if let Some(categories) = index.categories() {
             self.shelf
                 .put(
@@ -366,12 +369,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         Ok(())
     }
 
-    fn keep(
-        &mut self,
-        name: &FileName,
-        written: Written,
-        bytes: Vec<u8>,
-    ) -> Result<Index, Failure> {
+    fn keep(&self, name: &FileName, written: Written, bytes: Vec<u8>) -> Result<Index, Failure> {
         let index = self
             .order
             .entry
@@ -479,7 +477,7 @@ impl<W: Write> Write for Unpacking<'_, W> {
         if head.len() < GZIP_MAGIC.len() {
             return Ok(take);
         }
-        let head = std::mem::take(head);
+        let head = mem::take(head);
         if head == GZIP_MAGIC {
             self.form = Form::Gzip;
             self.decoder.write_all(&head)?;

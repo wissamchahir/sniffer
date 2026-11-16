@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use super::Network;
 use crate::connectivity::{ConnectivityWatch, Reach};
 use crate::http::{Exchange, WinHttp};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::service::Sink;
 
 pub struct WindowsNetwork {
@@ -20,8 +20,8 @@ struct Heard {
 impl WindowsNetwork {
     #[must_use]
     pub fn open() -> Self {
-        let reach = Arc::new(Mutex::new(Heard::default()));
-        let heard = Arc::clone(&reach);
+        let shared = Arc::new(Mutex::new(Heard::default()));
+        let heard = Arc::clone(&shared);
         let watch = ConnectivityWatch::start(move |reach| {
             let sinks = {
                 let mut heard = heard.lock().recovered();
@@ -33,7 +33,7 @@ impl WindowsNetwork {
             }
         });
         Self {
-            reach,
+            reach: shared,
             watch: Mutex::new(watch),
         }
     }
@@ -63,8 +63,9 @@ mod tests {
 
     use super::WindowsNetwork;
     use crate::connectivity::Reach;
-    use crate::network::Network;
+    use crate::network::Network as _;
     use crate::service::Sink;
+    use crate::test_support::PATIENCE;
 
     #[test]
     fn opens_windows_http_and_hands_both_of_its_hears_every_reach_over_the_internet() {
@@ -76,13 +77,7 @@ mod tests {
         let second = network.watch_reach(Sink::new(move |reach| heard.send(reach).is_ok()));
         assert_eq!(first.map(drop), Some(()));
         assert_eq!(second.map(drop), Some(()));
-        assert_eq!(
-            hearing.recv_timeout(crate::test_support::PATIENCE),
-            Ok(Reach::Internet)
-        );
-        assert_eq!(
-            hearing.recv_timeout(crate::test_support::PATIENCE),
-            Ok(Reach::Internet)
-        );
+        assert_eq!(hearing.recv_timeout(PATIENCE), Ok(Reach::Internet));
+        assert_eq!(hearing.recv_timeout(PATIENCE), Ok(Reach::Internet));
     }
 }

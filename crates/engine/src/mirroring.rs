@@ -43,7 +43,7 @@ impl fmt::Display for Mirroring {
 #[cfg(test)]
 mod tests {
     use super::Mirroring;
-    use crate::VariantArray;
+    use crate::VariantArray as _;
 
     #[test]
     fn reads_on_and_off_in_any_case_and_nothing_else() {

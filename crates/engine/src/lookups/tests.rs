@@ -13,10 +13,11 @@ use crate::lists::Lists;
 use crate::lists::ip_types::{
     Answer, Classification, Hostname, IpType, LookupAnswers as _, Matched, Registered, Typing,
 };
-use crate::network::Network;
+use crate::network::{Network, UnpluggedNetwork};
 use crate::service::Sink;
 use crate::source::{Source, Sourced};
 use crate::special::{PublicAddress, Registry};
+use crate::test_support;
 use crate::test_support::GOOGLE;
 
 const MOBILE: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
@@ -27,7 +28,7 @@ const NO_NAME: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 164);
 const REJECTED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 166);
 
 fn at() -> SystemTime {
-    crate::test_support::clock()
+    test_support::clock()
 }
 
 fn kept_answer<T>(answer: Settled<T>) -> SettledAnswer<T> {
@@ -86,8 +87,12 @@ fn admits_a_public_ipv6_address_and_refuses_a_local_one() {
     lookups.admit(public, KeptAnswers::default());
     assert!(lookups.is_known(address));
     for local in ["fe80::1", "fc00::1", "::1", "::", "ff02::1", "2001:db8::1"] {
-        let address = IpAddr::V6(local.parse::<Ipv6Addr>().expect("an address"));
-        assert_eq!(PublicAddress::parse(&special(), address), None, "{local}");
+        let local_address = IpAddr::V6(local.parse::<Ipv6Addr>().expect("an address"));
+        assert_eq!(
+            PublicAddress::parse(&special(), local_address),
+            None,
+            "{local}"
+        );
     }
 }
 
@@ -255,16 +260,16 @@ fn waits_for_an_address_of_either_family_until_a_lookup_reads_it() {
         Settled::Found(ResolvedHostname::Verified("host.example.net".to_owned())),
         at(),
     );
-    let answered = lookups.answered([address]);
+    let settled_answers = lookups.answered([address]);
     assert_eq!(
-        answered.hostname(IpAddr::V6(address)),
+        settled_answers.hostname(IpAddr::V6(address)),
         Answer::Found(Hostname {
             name: "host.example.net",
             is_verified: true,
         })
     );
     assert_eq!(
-        answered.registered(IpAddr::V6(address)),
+        settled_answers.registered(IpAddr::V6(address)),
         Answer::Found(&Registered {
             name: Some("EXAMPLE-NET".to_owned()),
             remarks: Vec::new(),
@@ -272,7 +277,7 @@ fn waits_for_an_address_of_either_family_until_a_lookup_reads_it() {
         })
     );
     assert_eq!(
-        lists.classify_on(address, lists.network(address), &answered),
+        lists.classify_on(address, lists.network(address), &settled_answers),
         Classification::Known(Typing {
             ip_type: IpType::Unknown,
             matched: Matched::Nothing,
@@ -361,8 +366,8 @@ fn an_unverified_mobile_name_does_not_make_a_peer_mobile() {
 fn shows_what_a_lookup_is_doing_and_hides_pending_work_offline() {
     let address = Ipv4Addr::new(81, 2, 69, 167);
     let mut lookups = Lookups::default();
-    let is_in_progress = |lookups: &Lookups| {
-        lookups
+    let is_in_progress = |inspected: &Lookups| {
+        inspected
             .answers(address)
             .is_some_and(|answers| answers.hostname.is_in_progress())
     };
@@ -433,8 +438,8 @@ fn a_lookup_is_settled_only_when_neither_half_is_still_working() {
     let address = Ipv4Addr::new(81, 2, 69, 167);
     let mut lookups = Lookups::default();
     lookups.admit(public(address), KeptAnswers::default());
-    let is_settled = |lookups: &Lookups| {
-        lookups
+    let is_settled = |inspected: &Lookups| {
+        inspected
             .answers(address)
             .expect("the address was admitted")
             .is_settled()
@@ -565,13 +570,13 @@ fn admits_a_kept_answer_ready_and_a_lookup_it_has_not_done_as_queued() {
 fn an_unplugged_system_reports_offline_and_reaches_nothing() {
     let (sender, receiver) = mpsc::channel();
     let watch = Network::watch_reach(
-        &crate::network::UnpluggedNetwork,
+        &UnpluggedNetwork,
         Sink::new(move |reach| sender.send(reach).is_ok()),
     );
     assert_eq!(watch.map(drop), Some(()));
     assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
     let address = HttpsAddress::parse("https://rdap.arin.net/registry/").expect("an HTTPS base");
-    let refused = Network::exchange(&crate::network::UnpluggedNetwork).map(|mut exchange| {
+    let refused = Network::exchange(&UnpluggedNetwork).map(|mut exchange| {
         exchange
             .exchange(&Outgoing::new(&address, vec![], Duration::from_secs(30)))
             .err()

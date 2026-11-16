@@ -1,8 +1,8 @@
 use std::fs;
 use std::io::{self, Write};
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -12,21 +12,25 @@ use super::{
 };
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::AddressBlock;
-use crate::capture::{CaptureEvent, NpcapError, STATISTICS_INTERVAL, Statistics};
+use crate::capture::{
+    CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL, Statistics,
+};
 use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Feed, Run, RunNumber};
 use crate::datagram::{Datagram, Ports, Syn};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::message::Message;
 use crate::recording::{Entry, RunStatistics, Runs, entries, first_line};
 use crate::service::{
-    self, Cause, Changes, FinishError, Handle, Moment, Service, StartFailure, Stopped, publishing,
+    self, Cause, Changes, FinishError, Handle, Moment, Service as _, StartFailure, Stopped,
+    publishing,
 };
 use crate::sniffer::Sniffer;
 use crate::special::Registry;
-use crate::test_support::{ManualClock, Scratch, TestCapture, TestEngine};
+use crate::test_support;
+use crate::test_support::{ManualClock, Opening, Scratch, TestCapture, TestEngine};
 use crate::test_support::{has_started, until};
 
-const PATIENCE: Duration = crate::test_support::PATIENCE;
+const PATIENCE: Duration = test_support::PATIENCE;
 
 fn create(path: &str) -> io::Result<Box<dyn Write + Send>> {
     Ok(Box::new(fs::File::create_new(path)?))
@@ -37,13 +41,10 @@ fn scratch_file() -> PathBuf {
 }
 
 fn delivering(events: Vec<CaptureEvent>) -> TestCapture {
-    TestCapture::with(
-        vec![crate::test_support::wi_fi()],
-        crate::test_support::Opening::Delivers(events),
-    )
+    TestCapture::with(vec![test_support::wi_fi()], Opening::Delivers(events))
 }
 
-fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().recovered()
 }
 
@@ -186,13 +187,10 @@ fn syn(remote: Ipv4Addr) -> Syn {
 
 fn ipv6_datagram() -> Datagram {
     Datagram {
-        local: "fd00::17"
-            .parse::<std::net::Ipv6Addr>()
-            .expect("an address")
-            .into(),
+        local: "fd00::17".parse::<Ipv6Addr>().expect("an address").into(),
         ..Datagram::sample(
             "2606:4700:4700::1111"
-                .parse::<std::net::Ipv6Addr>()
+                .parse::<Ipv6Addr>()
                 .expect("an address")
                 .into(),
         )
@@ -742,9 +740,9 @@ fn pauses_a_run_that_fails_mid_capture_and_closes_it() {
     )));
     assert!(until(&sniffer, || computer.has_delivered(
         0,
-        CaptureEvent::Ended(crate::capture::CaptureEnd::Failed(
-            crate::capture::CaptureFailure::Npcap(NpcapError::Said(Message::new("read error")))
-        ))
+        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::Said(
+            Message::new("read error")
+        ))))
     )));
     assert!(until(&sniffer, || matches!(
         sniffer.capture().state,
@@ -837,19 +835,22 @@ fn reports_a_recording_it_cannot_write_and_counts_nothing_it_lost() {
     ));
     assert_eq!(full.file.text(), "");
 
-    let sniffer = engine(&TestCapture::opened());
-    let full = Full::with_room(header.len());
-    let recording = writing_to(&sniffer, full.clone());
-    assert!(recording.note(&"long ".repeat(2000)));
-    assert!(until(&sniffer, || recording.progress().failure.is_some()));
-    assert_eq!(recording.progress().notes, 0);
-    let error = recording.finish().expect_err("the disk is full");
+    let short_sniffer = engine(&TestCapture::opened());
+    let short_full = Full::with_room(header.len());
+    let short_recording = writing_to(&short_sniffer, short_full.clone());
+    assert!(short_recording.note(&"long ".repeat(2000)));
+    assert!(until(&short_sniffer, || short_recording
+        .progress()
+        .failure
+        .is_some()));
+    assert_eq!(short_recording.progress().notes, 0);
+    let short_error = short_recording.finish().expect_err("the disk is full");
     assert!(matches!(
-        error,
+        short_error,
         RecordingError::Failed(RecordingFailure { reason })
             if reason.text() == "the disk is full"
     ));
-    assert_eq!(full.file.text(), header);
+    assert_eq!(short_full.file.text(), header);
 }
 
 #[test]
@@ -875,8 +876,8 @@ fn reports_a_recorder_that_panicked_as_a_failure() {
     let recording = writing_to(&sniffer, Panicking);
     let error = recording.finish().expect_err("the recorder panicked");
     assert!(matches!(
-        error,
-        RecordingError::Stopped(ref stopped)
+        &error,
+        RecordingError::Stopped(stopped)
             if stopped.cause == Cause::Said(Message::new("the disk vanished"))
     ));
 }

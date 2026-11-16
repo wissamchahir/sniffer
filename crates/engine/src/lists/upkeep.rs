@@ -201,7 +201,26 @@ impl Memory {
     pub(crate) fn failed(&mut self, failure: &Failure, every: Every, now: SystemTime) {
         let told = match failure {
             Failure::Fetch(FetchError::Status { wait, .. }) => *wait,
-            _ => None,
+            Failure::Address(_)
+            | Failure::Fetch(_)
+            | Failure::Unparsed(_)
+            | Failure::Empty
+            | Failure::TooFew { .. }
+            | Failure::Older { .. }
+            | Failure::Checksum
+            | Failure::Unhashed
+            | Failure::UnknownList(_)
+            | Failure::NoTrial(_)
+            | Failure::NotPublished(_)
+            | Failure::Unpacked(_)
+            | Failure::Unsaved(_)
+            | Failure::NoFileName(_)
+            | Failure::NotAFileName(_)
+            | Failure::Unstarted(_)
+            | Failure::ThreadStopped
+            | Failure::Saved { .. }
+            | Failure::Recorded(_)
+            | Failure::Stopped => None,
         };
         let retry = retry(self.retry(), told, every, now);
         self.trouble = Some(Trouble::new(failure.clone(), Some(retry)));

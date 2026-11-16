@@ -1,16 +1,15 @@
-use std::io;
 use std::process::ExitCode;
 use std::sync::{Condvar, Mutex};
+use std::{env, io};
 
-use sniffer_bindings::BOOL;
-use sniffer_bindings::{CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler};
-use sniffer_engine::lock::Recovered;
+use sniffer_bindings::{
+    BOOL, CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler,
+};
+use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::sniffer::Parts;
 
 use crate::command::{self, Host};
-use crate::interrupt;
-use crate::recording;
-use crate::toast;
+use crate::{interrupt, recording, toast};
 
 struct Finish {
     state: Mutex<Finishing>,
@@ -64,7 +63,7 @@ pub(crate) fn main() -> ExitCode {
     interrupt::reset();
     install();
     let outcome = command::main(
-        std::env::args_os().skip(1),
+        env::args_os().skip(1),
         &mut io::stdout(),
         &mut io::stderr(),
         &Host {

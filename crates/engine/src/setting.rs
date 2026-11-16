@@ -74,7 +74,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::{Kind, Setting};
-    use crate::VariantArray;
+    use crate::VariantArray as _;
     use crate::adapter::{AdapterId, Choice};
     use crate::storage::{Edit, SettingValue};
     use crate::watching::DeviceChoice;

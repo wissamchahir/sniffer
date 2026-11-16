@@ -73,11 +73,13 @@ impl Clock {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn follow<S: Service>(
+    pub(super) fn follow<S>(
         &self,
         letters: SyncSender<Letter<S>>,
         presence: Arc<stepping::Presence>,
-    ) {
+    ) where
+        S: Service,
+    {
         if let Some(stepping) = &self.stepping {
             stepping.follow(letters, presence);
         }

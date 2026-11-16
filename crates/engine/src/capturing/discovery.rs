@@ -1,7 +1,8 @@
 use std::net::IpAddr;
 
 use crate::adapter::{
-    Absence, Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, choose, chosen, find,
+    self, Absence, Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, choose, chosen,
+    find,
 };
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::service::Cause;
@@ -79,7 +80,7 @@ impl Listing {
     }
 
     pub(super) fn console(&self) -> Option<CaptureAdapter> {
-        crate::adapter::console(&self.adapters)
+        adapter::console(&self.adapters)
     }
 }
 

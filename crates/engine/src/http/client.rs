@@ -199,7 +199,7 @@ impl Http {
         match status {
             NOT_MODIFIED if has_sent_a_validator => (Ok(Fetched::Unchanged), Some(host)),
             OK => {
-                let received = receive(
+                let receipt = receive(
                     &mut body,
                     headers.content_length,
                     request.ceiling,
@@ -207,7 +207,7 @@ impl Http {
                     deadline,
                     request.stop,
                 );
-                match received {
+                match receipt {
                     Ok(()) => (
                         Ok(Fetched::Changed {
                             validators: Validators {
@@ -220,7 +220,7 @@ impl Http {
                     Err(error) => (Err(error), Some(host)),
                 }
             }
-            status if is_unhandled_redirect(status) => {
+            redirect if is_unhandled_redirect(redirect) => {
                 (Err(FetchError::RefusedRedirect), Some(host))
             }
             code => {

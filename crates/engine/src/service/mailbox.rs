@@ -52,7 +52,7 @@ impl<S: Service> Inbox<S> {
 
 pub struct Commands<S: Service> {
     pub(super) letters: SyncSender<Letter<S>>,
-    pub(super) outbox: mpsc::Sender<S::Command>,
+    pub(super) outbox: Sender<S::Command>,
     pub(super) lifecycle: Arc<Lifecycle>,
     pub(super) pending: Arc<AtomicU64>,
 }
@@ -118,29 +118,35 @@ impl<S: Service> Mailbox<S> {
     }
 
     #[must_use]
-    pub fn sink<T: 'static>(
-        &self,
-        wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
-    ) -> Sink<T> {
+    pub fn sink<T>(&self, wrap: impl Fn(T) -> S::Event + Send + Sync + 'static) -> Sink<T>
+    where
+        T: 'static,
+    {
         self.sink_reserving_room(wrap, |_| true)
     }
 
     #[must_use]
-    pub fn sink_reserving_room<T: 'static>(
+    pub fn sink_reserving_room<T>(
         &self,
         wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
         is_run_letter: impl Fn(&T) -> bool + Send + Sync + 'static,
-    ) -> Sink<T> {
+    ) -> Sink<T>
+    where
+        T: 'static,
+    {
         self.sink_weighing(wrap, is_run_letter, |_| 1)
     }
 
     #[must_use]
-    pub fn sink_weighing<T: 'static>(
+    pub fn sink_weighing<T>(
         &self,
         wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
         is_run_letter: impl Fn(&T) -> bool + Send + Sync + 'static,
         weight: impl Fn(&T) -> u64 + Send + Sync + 'static,
-    ) -> Sink<T> {
+    ) -> Sink<T>
+    where
+        T: 'static,
+    {
         let letters = self.letters.clone();
         let lifecycle = Arc::clone(&self.lifecycle);
         let backlog = Arc::clone(&self.backlog);
@@ -172,14 +178,17 @@ impl<S: Service> Mailbox<S> {
         })
     }
 
-    pub fn spawn<T: Send + 'static>(
+    pub fn spawn<T>(
         &self,
         name: &str,
         stack: Option<usize>,
         wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
         lost: T,
         work: impl FnOnce(&Stop) -> T + Send + 'static,
-    ) -> io::Result<Worker> {
+    ) -> io::Result<Worker>
+    where
+        T: Send + 'static,
+    {
         let sink = self.sink(wrap);
         let errand = self.errand();
         Worker::spawn(name, stack, move |stop| {

@@ -4,9 +4,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
-use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
+use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
 use sniffer_engine::devices::Devices;
-use sniffer_engine::lock::Recovered;
+use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
 
 struct Counting;
@@ -36,7 +36,7 @@ static ALLOCATOR: Counting = Counting;
 fn datagram(host: u32, direction: Direction, millis: u64) -> Datagram {
     let [_, second, third, fourth] = host.to_be_bytes();
     Datagram {
-        ports: sniffer_engine::datagram::Ports {
+        ports: Ports {
             local: 3074,
             remote: 3074,
         },
@@ -104,7 +104,7 @@ fn measures_the_memory_each_peer_holds() {
         let peers = filled(count);
         let held = HELD.load(Ordering::Relaxed) - before;
         let most = MOST_HELD.load(Ordering::Relaxed) - before;
-        let snapshot = peers.clone();
+        let snapshot = peers;
         let with_snapshot = HELD.load(Ordering::Relaxed) - before;
         let per_peer = held / usize::try_from(count).expect("a count");
         println!("{count:>5}  {held:>10}  {per_peer:>14}  {most:>23}  {with_snapshot:>16}");

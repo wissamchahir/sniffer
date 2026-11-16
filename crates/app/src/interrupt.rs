@@ -1,7 +1,7 @@
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
-use sniffer_engine::lock::Recovered;
+use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::service::Doorbell;
 
 use crate::command::Listener;
@@ -9,7 +9,7 @@ use crate::command::Listener;
 static IS_REQUESTED: AtomicBool = AtomicBool::new(false);
 static DOORBELL: Mutex<Option<Doorbell>> = Mutex::new(None);
 
-fn doorbell() -> std::sync::MutexGuard<'static, Option<Doorbell>> {
+fn doorbell() -> MutexGuard<'static, Option<Doorbell>> {
     DOORBELL.lock().recovered()
 }
 
@@ -43,7 +43,7 @@ impl Listener for ConsoleListener {
 }
 
 #[cfg(test)]
-pub(crate) fn serialize_interrupt_tests() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn serialize_interrupt_tests() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().recovered()
 }
@@ -54,7 +54,7 @@ mod tests {
     use sniffer_engine::test_support::has_rung_already;
 
     use super::{ConsoleListener, is_requested, request, reset, serialize_interrupt_tests};
-    use crate::command::Listener;
+    use crate::command::Listener as _;
 
     #[test]
     fn keeps_an_interrupt_that_arrived_before_a_command_listens() {

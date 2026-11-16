@@ -12,6 +12,7 @@ use crate::block::AddressBlock;
 use crate::libpcap;
 use crate::special::Registry;
 use crate::teredo::{self, TunnelReading};
+use crate::test_support::THIS_COMPUTER;
 
 const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;
@@ -258,7 +259,7 @@ impl Datagram {
                 IpAddr::V4(_) => AddressReading::Ipv4Header,
                 IpAddr::V6(_) => AddressReading::Ipv6Header,
             },
-            local: crate::test_support::THIS_COMPUTER.into(),
+            local: THIS_COMPUTER.into(),
             sender_hardware: None,
             local_hardware: None,
             ports: Ports {
@@ -289,7 +290,7 @@ impl Syn {
     pub fn sample(remote: IpAddr) -> Self {
         Self {
             remote,
-            local: crate::test_support::THIS_COMPUTER.into(),
+            local: THIS_COMPUTER.into(),
             sender_hardware: None,
             local_hardware: None,
             ports: Ports {
@@ -457,7 +458,10 @@ fn is_local_ipv6(address: Ipv6Addr) -> bool {
     address.is_unicast_link_local() || address.is_unique_local()
 }
 
-fn udp_payload<'a>(packet: &SlicedPacket<'a>, ipv4: &Ipv4Slice<'a>) -> Option<&'a [u8]> {
+fn udp_payload<'slice>(
+    packet: &SlicedPacket<'slice>,
+    ipv4: &Ipv4Slice<'slice>,
+) -> Option<&'slice [u8]> {
     match &packet.transport {
         Some(TransportSlice::Udp(udp)) => Some(udp.payload()),
         _ => ipv4.payload().payload.get(UdpHeader::LEN..),

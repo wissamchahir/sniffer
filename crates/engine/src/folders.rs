@@ -52,10 +52,11 @@ impl Folders {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
 
     use super::{FolderError, Folders};
-    use crate::cache::{FileName, LISTS_SHELF};
+    use crate::cache::{Durability, FileName, LISTS_SHELF};
     use crate::test_support::Scratch;
 
     #[test]
@@ -77,10 +78,10 @@ mod tests {
             .expect("the lists shelf is named");
         let name = FileName::new("held").expect("a plain file name");
         shelf
-            .put(&name, b"held", crate::cache::Durability::Unsynced)
+            .put(&name, b"held", Durability::Unsynced)
             .expect("the shelf takes a file");
         assert_eq!(
-            std::fs::read(
+            fs::read(
                 scratch
                     .path()
                     .join("Local")

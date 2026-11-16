@@ -5,6 +5,7 @@ use super::{CATALOGUE, GLUETUN, ListKind, ListSource, MONTHLY};
 use crate::cache::FileName;
 use crate::http::HttpsAddress;
 use crate::lists::formats::addresses;
+use crate::test_support;
 
 pub(crate) const EXCERPTS: &[(&str, &str, &str)] = &[
     (
@@ -468,7 +469,15 @@ fn asks_the_registry_with_the_longest_assignment_first() {
         .iter()
         .filter_map(|entry| match entry.kind {
             ListKind::Makers { size } => Some(size.bits()),
-            _ => None,
+            ListKind::Addresses { .. }
+            | ListKind::Categories
+            | ListKind::HostingNetworks
+            | ListKind::Shares
+            | ListKind::Special { .. }
+            | ListKind::Countries
+            | ListKind::Networks
+            | ListKind::Cities
+            | ListKind::Tables => None,
         })
         .collect();
     assert!(sizes.len() > 1);
@@ -489,7 +498,7 @@ fn measurements_names_the_unpacked_city_list() {
         })
         .expect("the city list is a monthly download");
     assert_eq!(
-        crate::test_support::measurement("dbip-city-lite unpacked"),
+        test_support::measurement("dbip-city-lite unpacked"),
         Some(unpacked)
     );
 }
@@ -534,7 +543,7 @@ fn measurements_names_the_size_of_each_downloaded_list() {
         };
         for (title, measured) in sizes {
             assert_eq!(
-                crate::test_support::measurement(&title),
+                test_support::measurement(&title),
                 Some(measured.value()),
                 "{title}"
             );
@@ -549,13 +558,13 @@ fn measurements_names_the_file_and_checksum_of_each_checksummed_list() {
             continue;
         };
         assert_eq!(
-            crate::test_support::measurement(&format!("{} file", entry.key)),
+            test_support::measurement(&format!("{} file", entry.key)),
             Some(file.expected.measured.value()),
             "{}",
             entry.key
         );
         assert_eq!(
-            crate::test_support::measurement(&format!("{} checksum", entry.key)),
+            test_support::measurement(&format!("{} checksum", entry.key)),
             Some(checksum.expected.measured.value()),
             "{}",
             entry.key

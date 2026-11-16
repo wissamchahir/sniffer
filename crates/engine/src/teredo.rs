@@ -61,8 +61,7 @@ pub(crate) fn read(payload: &[u8], outer: Ipv4Addr, direction: Direction) -> Tun
     })
 }
 
-fn parts(payload: &[u8]) -> Option<&[u8]> {
-    let mut payload = payload;
+fn parts(mut payload: &[u8]) -> Option<&[u8]> {
     if payload.starts_with(&AUTHENTICATION) {
         let [_, _, identifier, authentication] = payload
             .get(..AUTHENTICATION_HEADER_LENGTH)?

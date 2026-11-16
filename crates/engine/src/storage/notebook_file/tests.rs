@@ -8,6 +8,8 @@ use super::{
     LONGEST_FILE, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Message,
     NotebookFile, Section,
 };
+use crate::json;
+use crate::test_support;
 
 struct Broken;
 
@@ -99,7 +101,7 @@ fn reads_back_a_file_with_ipv4_ipv6_and_text_that_needs_escaping() {
 #[test]
 fn holds_only_the_format_the_version_and_the_three_sections() {
     let text = file().write();
-    let root = crate::json::parse(text.as_bytes()).expect("it parses");
+    let root = json::parse(text.as_bytes()).expect("it parses");
     let names: Vec<&str> = root
         .members()
         .iter()
@@ -300,7 +302,7 @@ fn reads_a_plain_list_and_names_the_bad_line() {
         [IpAddr::from(FRIEND), IpAddr::from(FRIEND6)]
     );
     assert_eq!(checked.refused_lines(), [2, 3, 5]);
-    assert_eq!(list.refused_lines(), [] as [usize; 0]);
+    assert_eq!(list.refused_lines(), Vec::<usize>::new());
 }
 
 #[test]
@@ -312,7 +314,7 @@ fn reads_a_list_that_starts_with_a_byte_order_mark() {
 #[test]
 fn measurements_names_the_longest_address_line() {
     assert_eq!(
-        crate::test_support::measurement("An address line in a plain text list"),
+        test_support::measurement("An address line in a plain text list"),
         Some(
             u64::try_from(super::LONGEST_ADDRESS_LINE)
                 .expect("the longest address line fits a u64")

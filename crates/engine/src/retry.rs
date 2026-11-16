@@ -9,11 +9,15 @@ pub(crate) fn delay(streak: u32) -> Duration {
         .min(LONGEST_RETRY_DELAY)
 }
 
-pub(crate) fn not_before(now: Instant, ours: Duration, asked: Option<Duration>) -> Instant {
-    let ours = now.checked_add(ours).unwrap_or(now);
-    asked
-        .and_then(|asked| now.checked_add(asked))
-        .map_or(ours, |asked| asked.max(ours))
+pub(crate) fn not_before(
+    now: Instant,
+    own_delay: Duration,
+    asked_delay: Option<Duration>,
+) -> Instant {
+    let own_time = now.checked_add(own_delay).unwrap_or(now);
+    asked_delay
+        .and_then(|requested| now.checked_add(requested))
+        .map_or(own_time, |asked_time| asked_time.max(own_time))
 }
 
 #[cfg(test)]
@@ -21,10 +25,11 @@ mod tests {
     use std::time::Duration;
 
     use super::not_before;
+    use crate::test_support;
 
     #[test]
     fn waits_for_the_later_of_its_own_backoff_and_the_server() {
-        let now = crate::test_support::moment().instant;
+        let now = test_support::moment().instant;
         let minute = Duration::from_mins(1);
         let hour = Duration::from_hours(1);
         assert_eq!(not_before(now, minute, None), now + minute);

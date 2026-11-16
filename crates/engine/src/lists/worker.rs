@@ -1,3 +1,4 @@
+use std::io;
 use std::sync::Arc;
 
 use super::catalogue::CatalogueEntry;
@@ -28,7 +29,7 @@ struct Task {
 
 impl ListsService {
     fn task(
-        &mut self,
+        &self,
         entry: &'static CatalogueEntry,
         cache: Shelf,
         now: Moment,
@@ -74,7 +75,7 @@ impl ListsService {
         }
     }
 
-    fn spawn(&self, task: Task) -> std::io::Result<Worker> {
+    fn spawn(&self, task: Task) -> io::Result<Worker> {
         let Task {
             entry,
             cache,
@@ -176,8 +177,14 @@ impl ListsService {
                         Err(Failure::Fetch(FetchError::Stack(Message::new(reason))))
                     }
                     (Some((entry, shelved)), Ok(exchange)) => {
-                        let held = shelved.existing();
-                        refresh::trial(entry, &from, &held, stop.flag(), &mut Http::new(exchange))
+                        let existing = shelved.existing();
+                        refresh::trial(
+                            entry,
+                            &from,
+                            &existing,
+                            stop.flag(),
+                            &mut Http::new(exchange),
+                        )
                     }
                 };
                 (number, Trial { key, from, outcome })

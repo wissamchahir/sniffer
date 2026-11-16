@@ -1,7 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 
-use crate::VariantArray;
-use crate::adapter::{CaptureAdapter, Choice, Origin};
+use crate::VariantArray as _;
+use crate::adapter::{CaptureAdapter, Choice, ListFailure, Origin};
 use crate::block::AddressBlock;
 use crate::capture::NpcapError;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
@@ -14,10 +14,13 @@ use super::{
     CaptureState, Closing, Handled, PauseAnswer, PauseReason, ResumeAnswer, Run, RunList,
     RunNumber, Source, Transition,
 };
+use crate::capturing::Capturing;
 use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PLAYER, SHARED, WIFI, adapter, computer_adapters, datagram,
     from, listing, named, npcap, ready, run_of, running,
 };
+use crate::npcap::NpcapProblem;
+use crate::processes::ProcessName;
 
 #[test]
 fn opens_a_run_with_the_adapter_that_captured_it() {
@@ -543,7 +546,7 @@ fn starts_the_other_device_count_again_with_a_new_run() {
 #[test]
 fn starts_the_other_process_count_and_the_hardware_check_again_with_a_new_run() {
     let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
-    capturing.choose_process(crate::processes::ProcessName::new("cs2"));
+    capturing.choose_process(ProcessName::new("cs2"));
     capturing.start();
     assert!(capturing.is_on_this_computer());
     assert_eq!(
@@ -1158,19 +1161,19 @@ fn a_pause_by_you_keeps_the_peers_and_only_your_resume_opens_a_run() {
             ..
         }
     ));
-    let (answer, transitions) = capturing.resume(Some(Ok(listing(
+    let (resumed_answer, resumed_transitions) = capturing.resume(Some(Ok(listing(
         computer_adapters(HOME, SHARED, IDLE),
         HOME,
     ))));
     assert!(matches!(
-        answer,
+        resumed_answer,
         ResumeAnswer::Resumed(Run {
             number: RunNumber(2),
             ..
         })
     ));
     assert!(matches!(
-        transitions.as_slice(),
+        resumed_transitions.as_slice(),
         [Transition::Opened {
             run: Run {
                 number: RunNumber(2),
@@ -1327,10 +1330,12 @@ fn a_resume_after_a_pause_carries_the_list_on() {
             statistics: None
         })]
     ));
-    let mut transitions = capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
-    transitions.extend(capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))));
+    let mut listed_transitions =
+        capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    listed_transitions
+        .extend(capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))));
     assert!(matches!(
-        transitions.as_slice(),
+        listed_transitions.as_slice(),
         [Transition::Opened {
             run: Run {
                 number: RunNumber(3),
@@ -1390,21 +1395,21 @@ fn a_failure_announces_the_same_whether_its_listing_comes_with_it_or_after() {
 #[test]
 fn has_ended_once_it_stopped_with_a_failure_or_with_no_adapter_left_to_capture() {
     let unlisted = || {
-        let mut capturing = crate::capturing::Capturing::default();
+        let mut capturing = Capturing::default();
         capturing.detected(Ok(npcap()));
-        capturing.listed(Err(crate::adapter::ListFailure::Npcap(NpcapError::Said(
-            Message::new("access denied"),
-        ))));
+        capturing.listed(Err(ListFailure::Npcap(NpcapError::Said(Message::new(
+            "access denied",
+        )))));
         capturing
     };
     let unchecked = || {
-        let mut capturing = crate::capturing::Capturing::default();
+        let mut capturing = Capturing::default();
         capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
         capturing
     };
     let refused = || {
-        let mut capturing = crate::capturing::Capturing::default();
-        capturing.detected(Err(crate::npcap::NpcapProblem::Missing));
+        let mut capturing = Capturing::default();
+        capturing.detected(Err(NpcapProblem::Missing));
         capturing.listed(Ok(listing(Vec::new(), HOME)));
         capturing
     };
@@ -1419,7 +1424,7 @@ fn has_ended_once_it_stopped_with_a_failure_or_with_no_adapter_left_to_capture()
         capturing.start();
         capturing
     };
-    let cases: [(&str, crate::capturing::Capturing, bool); 7] = [
+    let cases: [(&str, Capturing, bool); 7] = [
         (
             "stopped with an adapter",
             ready(computer_adapters(HOME, IDLE, IDLE)),
@@ -1439,9 +1444,9 @@ fn has_ended_once_it_stopped_with_a_failure_or_with_no_adapter_left_to_capture()
 
 #[test]
 fn says_npcap_is_ready_only_once_it_was_found_fit() {
-    let mut capturing = crate::capturing::Capturing::default();
+    let mut capturing = Capturing::default();
     assert!(!capturing.snapshot().is_npcap_ready());
-    capturing.detected(Err(crate::npcap::NpcapProblem::Broken));
+    capturing.detected(Err(NpcapProblem::Broken));
     assert!(!capturing.snapshot().is_npcap_ready());
     capturing.detected(Ok(npcap()));
     assert!(capturing.snapshot().is_npcap_ready());

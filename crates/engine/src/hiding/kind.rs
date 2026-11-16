@@ -178,7 +178,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::RuleKind;
-    use crate::VariantArray;
+    use crate::VariantArray as _;
     use crate::block::AddressBlock;
     use crate::hiding::Protocol;
     use crate::hiding::Target;

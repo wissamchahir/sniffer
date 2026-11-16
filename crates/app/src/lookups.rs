@@ -76,7 +76,10 @@ fn look_up(
             let problem = problem
                 .as_deref()
                 .map_or_default(|problem| format!("{problem}\n"));
-            problem + &render(address, &answers, found.place, found.peer_time, owner)
+            format!(
+                "{problem}{}",
+                render(address, &answers, found.place, found.peer_time, owner)
+            )
         },
         || details_json(address, &found, problem.as_deref()),
     )?;
@@ -128,15 +131,15 @@ fn details_json(address: IpAddr, found: &Found<'_>, problem: Option<&str>) -> Js
         ("organization", text(Registration::organization)),
         (
             "first_address",
-            Json::optional(registration, |found| Json::address(found.first_address)),
+            Json::optional(registration, |block| Json::address(block.first_address)),
         ),
         (
             "last_address",
-            Json::optional(registration, |found| Json::address(found.last_address)),
+            Json::optional(registration, |block| Json::address(block.last_address)),
         ),
-        ("block_name", text(|found| found.name.as_deref())),
-        ("country", text(|found| found.country.as_deref())),
-        ("abuse", text(|found| found.abuse.as_deref())),
+        ("block_name", text(|block| block.name.as_deref())),
+        ("country", text(|block| block.country.as_deref())),
+        ("abuse", text(|block| block.abuse.as_deref())),
         (
             "region",
             Json::optional(

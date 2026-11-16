@@ -149,14 +149,16 @@ impl ZoneClock for WindowsZoneClock {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
     use sniffer_bindings::w;
 
     use super::{Icu, WindowsZoneClock};
     use crate::local_time::tests::{local, utc};
-    use crate::local_time::{Weekday, ZoneClock};
+    use crate::local_time::{LocalTime, Weekday, ZoneClock as _};
     use crate::location::{Zone, ZoneCities};
 
-    fn read(zone: &'static str, at: std::time::SystemTime) -> Option<crate::local_time::LocalTime> {
+    fn read(zone: &'static str, at: SystemTime) -> Option<LocalTime> {
         WindowsZoneClock::default().read(Zone::named(zone), at)
     }
 
@@ -218,10 +220,7 @@ mod tests {
     #[test]
     fn reads_nothing_for_an_instant_before_the_epoch() {
         assert_eq!(
-            read(
-                "Europe/Madrid",
-                std::time::UNIX_EPOCH - std::time::Duration::from_secs(1)
-            ),
+            read("Europe/Madrid", UNIX_EPOCH - Duration::from_secs(1)),
             None
         );
     }

@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::net::IpAddr;
 
+use sniffer_engine::adapter::CaptureAdapter;
 use sniffer_engine::capturing::{Snapshot, Source};
 use sniffer_engine::devices::{Neighbour, Neighbourhood};
 use sniffer_engine::sniffer::Need;
@@ -10,10 +11,9 @@ use crate::command::{
     CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, options,
     print, with_engine,
 };
-use crate::display;
 use crate::json::Json;
-use crate::table;
 use crate::wording::{self, UNKNOWN};
+use crate::{display, table, waiting};
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "devices",
@@ -42,7 +42,7 @@ fn devices(
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {
         let choice = chosen_adapter(sniffer, asked);
-        crate::waiting::ready(sniffer, host, &[Need::Settled(Some(choice)), Need::Lists])?;
+        waiting::ready(sniffer, host, &[Need::Settled(Some(choice)), Need::Lists])?;
         let snapshot = sniffer.capture();
         let Some(adapter) = shown_adapter(&snapshot) else {
             print(
@@ -106,7 +106,7 @@ fn neighbour_json(neighbour: &Neighbour) -> Json {
     ])
 }
 
-fn shown_adapter(snapshot: &Snapshot) -> Option<sniffer_engine::adapter::CaptureAdapter> {
+fn shown_adapter(snapshot: &Snapshot) -> Option<CaptureAdapter> {
     match &snapshot.source {
         Source::Found(adapter) => Some(adapter.clone()),
         Source::Unchecked | Source::Absent(_) | Source::Unlisted(_) => None,
@@ -160,16 +160,18 @@ fn addresses(addresses: &[IpAddr]) -> String {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use sniffer_engine::adapter::CaptureAdapter;
+    use sniffer_engine::adapter::{Adapter, CaptureAdapter};
     use sniffer_engine::devices::{
         Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading, merge,
     };
-    use sniffer_engine::lock::Recovered;
+    use sniffer_engine::lock::Recovered as _;
     use sniffer_engine::message::Message;
     use sniffer_engine::sniffer::Parts;
 
     use super::render;
-    use crate::test_support::{Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
+    use crate::command::tests::reference;
+    use crate::recording;
+    use crate::test_support::{self, Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
     use crate::test_support::{Outcome, run_creating};
 
     #[derive(Clone)]
@@ -209,15 +211,15 @@ mod tests {
     }
 
     fn with_adapters(
-        adapters: Vec<sniffer_engine::adapter::Adapter>,
+        adapters: Vec<Adapter>,
         root: Scratch,
         naming: Naming,
     ) -> impl Fn() -> Parts + Send + 'static {
         move || {
-            crate::test_support::stepped()
+            test_support::stepped()
                 .capturing(TestCapture::with(adapters.clone(), Opening::Panics))
                 .keeping(&root)
-                .watching(crate::test_support::served_network())
+                .watching(test_support::served_network())
                 .naming(naming.clone())
                 .parts()
         }
@@ -237,7 +239,7 @@ mod tests {
 
     fn devices(arguments: &[&str], parts: impl Fn() -> Parts + Send + 'static) -> Outcome {
         let arguments: Vec<&str> = ["devices"].iter().chain(arguments).copied().collect();
-        run_creating(&arguments, parts, "", crate::recording::create)
+        run_creating(&arguments, parts, "", recording::create)
     }
 
     #[test]
@@ -247,7 +249,7 @@ mod tests {
             &["lists"],
             parts(root.clone(), Naming::new(reading())),
             "",
-            crate::recording::create,
+            recording::create,
         );
         assert_eq!(prepared.code, 0, "{}", prepared.errors);
         let outcome = devices(&[], parts(root, Naming::new(reading())));
@@ -278,7 +280,7 @@ mod tests {
             &["lists"],
             parts(root.clone(), Naming::new(reading())),
             "",
-            crate::recording::create,
+            recording::create,
         );
         assert_eq!(prepared.code, 0, "{}", prepared.errors);
         let outcome = devices(&["--json"], parts(root, Naming::new(reading())));
@@ -287,7 +289,7 @@ mod tests {
             outcome.output,
             "{\"devices\":[{\"hardware\":\"28:6F:B9:01:02:03\",\"addresses\":[\"192.168.137.23\"],\"maker\":\"Nokia Shanghai Bell Co., Ltd.\",\"maker_source\":\"IEEE ieee-oui\",\"maker_source_date\":\"2026-11-07T12:00:00Z\",\"is_neighbour_table\":true,\"is_mobile_hotspot\":true,\"is_captured\":false}],\"problems\":[],\"capture\":{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}\",\"name\":\"Intel(R) Wi-Fi 6 AX201 160MHz\",\"network\":\"192.168.1.0/24\",\"origin\":\"this-pc\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24\",\"No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\",\"Stopped\",\"0 peers\"]}}\n"
         );
-        crate::command::tests::reference::assert_documented("devices", &outcome.output);
+        reference::assert_documented("devices", &outcome.output);
     }
 
     #[test]
@@ -323,7 +325,7 @@ mod tests {
             &["lists"],
             with_adapters(vec![hotspot(), wi_fi()], root.clone(), naming.clone()),
             "",
-            crate::recording::create,
+            recording::create,
         );
         assert_eq!(prepared.code, 0, "{}", prepared.errors);
         let outcome = devices(

@@ -1,6 +1,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
+use sniffer_engine::adapter::Choice;
 use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
 use sniffer_engine::devices::Device;
 use sniffer_engine::hiding::{Rule, RuleId, Target};
@@ -8,23 +9,23 @@ use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
 use sniffer_engine::location::{AsNumber, Country, NetworkName, Place};
 use sniffer_engine::lookups::ResolvedHostname;
 use sniffer_engine::message::Message;
+use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::ports::PortTrail;
-use sniffer_engine::rates::Rates;
+use sniffer_engine::processes::ProcessName;
+use sniffer_engine::rates::{Factors, Rates};
 use sniffer_engine::session::{Kind, Owner, State};
 use sniffer_engine::sightings::{
     DeviceSighting, SessionSighting, Sighting, Sightings, TrafficSighting,
 };
 use sniffer_engine::source::{Origin, Source as ValueSource, Sourced};
 use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
-use sniffer_engine::test_support::Sizes;
+use sniffer_engine::test_support::{Sizes, clock as now};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
 use crate::test_support::column;
-
-use sniffer_engine::test_support::clock as now;
 
 fn place(region: Option<&str>, city: Option<&str>) -> Place {
     Place {
@@ -107,7 +108,7 @@ fn capture() -> Snapshot {
         state: CaptureState::Stopped,
         peer_count: 0,
         device_choice: DeviceChoice::AllDevices,
-        mirroring: sniffer_engine::mirroring::Mirroring::Off,
+        mirroring: Mirroring::Off,
         other_devices: 0,
         can_tell_devices_apart: true,
         packets_before_console_sent: 0,
@@ -115,7 +116,7 @@ fn capture() -> Snapshot {
         left_out: 0,
         unread_ipv6: 0,
         unread_teredo: 0,
-        choice: sniffer_engine::adapter::Choice::Automatic,
+        choice: Choice::Automatic,
         start_refusal: None,
         process_choice: None,
         other_processes: 0,
@@ -131,14 +132,14 @@ fn names_the_process_in_a_peers_details_with_where_it_came_from() {
             .iter()
             .any(|line| line.starts_with("Process"))
     );
-    named.process = sniffer_engine::processes::ProcessName::new("cs2.exe");
+    named.process = ProcessName::new("cs2.exe");
     assert_eq!(
         super::peer_details(&named, None).last().map(String::as_str),
         Some("Process: cs2.exe, from Windows' table of each UDP port's process")
     );
 }
 
-fn fast() -> sniffer_engine::rates::Factors {
+fn fast() -> Factors {
     use sniffer_engine::rates::{Factor, Factors};
     Factors {
         packets: Some(Factor {
@@ -190,7 +191,7 @@ fn shows_a_peers_rate_factor_in_the_watch_table_and_not_in_the_types_table() {
 #[test]
 fn says_unknown_for_a_peer_without_a_rate_factor_and_skips_an_empty_one() {
     let mut quiet = sighting([74, 125, 250, 129], None);
-    quiet.rate_factors = Some(sniffer_engine::rates::Factors {
+    quiet.rate_factors = Some(Factors {
         packets: None,
         bytes: None,
     });
@@ -255,7 +256,7 @@ fn shows_a_peers_zone_and_local_time_each_with_its_source() {
         lines(Some(at(None))),
         ["Time zone: America/Chicago, from RDAP, 2026-11-07"]
     );
-    assert_eq!(lines(None), [] as [&str; 0]);
+    assert_eq!(lines(None), Vec::<&str>::new());
 }
 
 #[test]
@@ -308,7 +309,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
 
 #[test]
 fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
-    let rows: Vec<Sighting> = [
+    let peer_rows: Vec<Sighting> = [
         ([104, 255, 104, 10], Owner::Company),
         ([51, 137, 137, 111], Owner::PartyHost),
         ([74, 125, 250, 129], Owner::Unlisted),
@@ -320,22 +321,22 @@ fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
     })
     .collect();
     let sightings = Sightings {
-        rows,
+        rows: peer_rows,
         ..Sightings::default()
     };
     let shown = |layout| render(&capture(), &sightings, now(), layout, None, None);
     let watch = shown(SightingsLayout::Watch);
-    let rows = |heading| {
+    let column_rows = |heading| {
         column(&watch, heading)
             .into_iter()
             .take(sightings.rows.len())
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        rows("Address"),
+        column_rows("Address"),
         ["104.255.104.10", "51.137.137.111", "74.125.250.129"]
     );
-    assert_eq!(rows("Owner"), ["Company", "PartyHost", "Unlisted"]);
+    assert_eq!(column_rows("Owner"), ["Company", "PartyHost", "Unlisted"]);
     assert!(!shown(SightingsLayout::Types).contains("Owner"));
 }
 
@@ -695,7 +696,7 @@ fn says_new_for_a_peer_a_measured_session_has_not_seen() {
 
 #[test]
 fn shows_the_country_and_network_its_sighting_carries() {
-    let located = Sighting {
+    let located_sighting = Sighting {
         country: Some(Country {
             code: "US".to_owned(),
         }),
@@ -705,11 +706,11 @@ fn shows_the_country_and_network_its_sighting_carries() {
         }),
         ..sighting([74, 125, 250, 129], Some("Google LLC"))
     };
-    let unlocated = sighting([74, 125, 250, 130], Some("Google LLC"));
+    let unlocated_sighting = sighting([74, 125, 250, 130], Some("Google LLC"));
     let text = render(
         &capture(),
         &Sightings {
-            rows: vec![located, unlocated],
+            rows: vec![located_sighting, unlocated_sighting],
             ..Sightings::default()
         },
         now(),
@@ -723,10 +724,13 @@ fn shows_the_country_and_network_its_sighting_carries() {
             .expect("a peer row")
             .to_owned()
     };
-    let located = row("74.125.250.129");
-    assert!(located.starts_with("US"), "{located}");
-    assert!(located.contains("Google LLC (AS15169)"), "{located}");
-    let unlocated = row("74.125.250.130");
-    assert!(unlocated.starts_with("Unknown"), "{unlocated}");
-    assert!(!unlocated.contains("AS15169"), "{unlocated}");
+    let located_row = row("74.125.250.129");
+    assert!(located_row.starts_with("US"), "{located_row}");
+    assert!(
+        located_row.contains("Google LLC (AS15169)"),
+        "{located_row}"
+    );
+    let unlocated_row = row("74.125.250.130");
+    assert!(unlocated_row.starts_with("Unknown"), "{unlocated_row}");
+    assert!(!unlocated_row.contains("AS15169"), "{unlocated_row}");
 }

@@ -73,10 +73,13 @@ fn keeps_only_the_hosting_isp_and_education_networks_of_ipverse() {
         Err(ParseError::NotJson { offset: 10 })
     );
     assert_eq!(
-        super::categories(b"{\"asn\":1}").map(|kept| kept.records()),
+        super::categories(b"{\"asn\":1}").map(|parsed| parsed.records()),
         Ok(0)
     );
-    assert_eq!(super::categories(b"7").map(|kept| kept.records()), Ok(0));
+    assert_eq!(
+        super::categories(b"7").map(|parsed| parsed.records()),
+        Ok(0)
+    );
 }
 
 #[test]
@@ -223,9 +226,9 @@ fn reads_brianhamas_hosting_networks() {
         Err(ParseError::NoHostingColumn)
     );
     for row in ["AS12,x", "+12,x", ",x"] {
-        let list = format!("ASN,Entity\n{row}\n");
+        let bad_list = format!("ASN,Entity\n{row}\n");
         assert_eq!(
-            hosting_networks(list.as_bytes()),
+            hosting_networks(bad_list.as_bytes()),
             Err(ParseError::NoAsNumber { line: 2 }),
             "{row}"
         );
@@ -240,9 +243,9 @@ fn keeps_each_networks_highest_share_of_a_country() {
     assert_eq!(shares.of(&AsNumber(24_940)).copied(), Some(Share::of(146)));
     assert_eq!(super::shares(b"AS,CC\n"), Err(ParseError::NoShareColumns));
     for network in ["\"55836\"", "AS+12", "AS"] {
-        let report = format!("AS,% of Country\n{network},1.00\n");
+        let bad_report = format!("AS,% of Country\n{network},1.00\n");
         assert_eq!(
-            super::shares(report.as_bytes()),
+            super::shares(bad_report.as_bytes()),
             Err(ParseError::NoAsShare { line: 2 }),
             "{network}"
         );
@@ -564,8 +567,8 @@ fn reads_every_cut_of_a_real_registry_excerpt() {
         for (record, expected) in csv::records(cut).zip(&whole) {
             assert_eq!(record.line, expected.line, "{cut:?}");
             assert!(record.fields.len() <= expected.fields.len(), "{cut:?}");
-            for (field, expected) in record.fields.iter().zip(&expected.fields) {
-                assert!(expected.starts_with(field), "{cut:?}");
+            for (field, expected_field) in record.fields.iter().zip(&expected.fields) {
+                assert!(expected_field.starts_with(field), "{cut:?}");
             }
         }
     }

@@ -1,17 +1,15 @@
-use std::collections::BTreeMap;
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::{fs, iter};
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::hiding::RuleKind;
 use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_MAXIMUM_HOPS, DEFAULT_TIMEOUT};
-
-use std::collections::BTreeSet;
-
 use sniffer_engine::test_support::{json_paths, source_files};
 
 use super::super::{CommandFailure, CommandOption, Subcommand, commands};
+use crate::alerts;
 use crate::command::tests::run_without_engine;
 use crate::json::JSON_FLAG;
 use crate::wording::{self, OPTION_HEADINGS, option_cells};
@@ -142,7 +140,7 @@ fn registry_rows(options: &[CommandOption]) -> Vec<Vec<String>> {
     if rows.is_empty() {
         return rows;
     }
-    std::iter::once(headings.collect()).chain(rows).collect()
+    iter::once(headings.collect()).chain(rows).collect()
 }
 
 fn differences(reference: &str) -> Vec<String> {
@@ -302,7 +300,7 @@ fn the_alert_switches_are_the_alert_options() {
         .collect();
     assert_eq!(registered.len(), AlertKind::VARIANTS.len());
     for &kind in AlertKind::VARIANTS {
-        let flag = crate::alerts::flag(kind);
+        let flag = alerts::flag(kind);
         assert!(registered.contains(&flag), "{flag}");
     }
 }

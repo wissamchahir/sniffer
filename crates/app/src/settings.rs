@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::setting::Setting;
 
 use crate::command::{

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::thread::Builder;
 
 use super::{
     CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Reporter, STATISTICS_INTERVAL, Unopened,
@@ -35,7 +36,7 @@ pub fn start(
 ) -> Result<(), Unopened> {
     start_on(
         *loaded,
-        std::thread::Builder::new().name("capture".to_owned()),
+        Builder::new().name("capture".to_owned()),
         adapter,
         network,
         mirroring,
@@ -46,7 +47,7 @@ pub fn start(
 
 fn start_on(
     loaded: NpcapLibrary,
-    thread: std::thread::Builder,
+    thread: Builder,
     adapter: String,
     network: AddressBlock,
     mirroring: Mirroring,

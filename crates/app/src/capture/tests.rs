@@ -12,7 +12,7 @@ use sniffer_engine::arp::Claim;
 use sniffer_engine::capture::{
     CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL, Statistics, Unopened,
 };
-use sniffer_engine::lock::Recovered;
+use sniffer_engine::lock::Recovered as _;
 
 use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
 use sniffer_engine::message::Message;
@@ -257,9 +257,9 @@ fn reads_pause_resume_and_notes_from_the_lines_you_type() {
         lines.recv_timeout(PATIENCE),
         Ok(Typed::Note(text)) if text == "friend left"
     ));
-    let lines = typed_lines(Box::new(std::io::BufReader::new(Unreadable)));
+    let unreadable_lines = typed_lines(Box::new(std::io::BufReader::new(Unreadable)));
     assert!(matches!(
-        lines.recv_timeout(PATIENCE),
+        unreadable_lines.recv_timeout(PATIENCE),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
     ));
 }
@@ -668,15 +668,15 @@ fn refuses_a_report_it_cannot_read_or_trust() {
             "- Quiet after: not measured, no players",
         ),
     );
-    let outcome = run_without_engine(&["watch", "--numbers", &path.to_string_lossy()]);
+    let path_outcome = run_without_engine(&["watch", "--numbers", &path.to_string_lossy()]);
     fs::remove_file(&path).expect("the report is removed");
-    assert_eq!(outcome.code, 1);
+    assert_eq!(path_outcome.code, 1);
     assert!(
-        outcome
+        path_outcome
             .errors
             .ends_with(": Quiet after was not measured: no players.\n"),
         "{}",
-        outcome.errors
+        path_outcome.errors
     );
 }
 
@@ -812,9 +812,9 @@ fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
     );
 }
 
-struct FailureAfterTheFirstFrame<'a> {
+struct FailureAfterTheFirstFrame<'sniffer> {
     written: Vec<u8>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     release: Option<Sender<()>>,
 }
 
@@ -1025,9 +1025,9 @@ fn says_when_it_cannot_save_the_table() {
     );
 }
 
-struct Releasing<'a> {
+struct Releasing<'sniffer> {
     written: Vec<u8>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     release: Option<Sender<()>>,
 }
 
@@ -1266,9 +1266,9 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
     assert!(frames[2].contains("0 packets/s, 0 B/s"), "{text}");
 }
 
-struct Delivering<'a> {
+struct Delivering<'sniffer> {
     written: Vec<u8>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     release: Option<Sender<()>>,
 }
 
@@ -1370,9 +1370,9 @@ fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_fir
     assert!(frames[0].contains("\n0 peers\n"), "{text}");
 }
 
-struct Timed<'a> {
+struct Timed<'sniffer> {
     frames: Vec<Instant>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     release: Option<Sender<()>>,
 }
 
@@ -1643,9 +1643,9 @@ fn ends_saying_why_when_the_capture_fails() {
     );
 }
 
-struct RefusingOnFirstFrame<'a> {
+struct RefusingOnFirstFrame<'sniffer> {
     written: Vec<u8>,
-    sniffer: &'a Sniffer,
+    sniffer: &'sniffer Sniffer,
     computer: TestCapture,
     release: Option<Sender<()>>,
 }
@@ -1693,7 +1693,7 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
     let mut output = RefusingOnFirstFrame {
         written: Vec::new(),
         sniffer: &sniffer,
-        computer: computer.clone(),
+        computer,
         release: Some(release),
     };
     let followed = follow(
@@ -1797,8 +1797,8 @@ fn reports_the_service_that_died_with_its_cause() {
     );
     assert!(
         matches!(
-            readiness,
-            Readiness::Stopped(Why::Service(Stopped { ref thread, .. })) if thread == "capturing"
+            &readiness,
+            Readiness::Stopped(Why::Service(Stopped { thread, .. })) if thread == "capturing"
         ),
         "{readiness:?}"
     );

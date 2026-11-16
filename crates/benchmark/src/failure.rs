@@ -36,6 +36,10 @@ pub(crate) enum BenchmarkFailure {
 }
 
 impl fmt::Display for BenchmarkFailure {
+    #[expect(
+        clippy::use_debug,
+        reason = "the engine's errors carry no wording of their own"
+    )]
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage => write!(formatter, "{USAGE}"),

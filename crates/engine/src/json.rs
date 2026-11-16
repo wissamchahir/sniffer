@@ -140,10 +140,10 @@ pub(crate) fn write_text(content: &str, text: &mut String) {
         match character {
             '"' => text.push_str("\\\""),
             '\\' => text.push_str("\\\\"),
-            character if character.is_control() => {
-                let _ = write!(text, "\\u{:04x}", u32::from(character));
+            control if control.is_control() => {
+                let _ = write!(text, "\\u{:04x}", u32::from(control));
             }
-            character => text.push(character),
+            printable => text.push(printable),
         }
     }
     text.push('"');
@@ -210,10 +210,11 @@ fn leaf(scalar: Scalar<'_>) -> Json {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::test_support::fixed;
     use proptest::prelude::*;
 
     use super::{Json, parse, print};
+    use crate::storage::LONGEST_FILE;
+    use crate::test_support::{self, fixed};
 
     fn a_text() -> impl Strategy<Value = String> {
         prop::collection::vec(any::<char>(), 0..8)
@@ -283,10 +284,10 @@ pub(crate) mod tests {
         assert_eq!(list.items(), [text("registrant"), Json::Bool(true)]);
         assert_eq!(text("abuse").text(), Some("abuse"));
         assert_eq!(Json::Number(24.0).text(), None);
-        assert_eq!(text("abuse").items(), &[] as &[Json]);
+        assert_eq!(text("abuse").items(), Vec::<Json>::new());
         let answer = object(vec![("name", text("GOGL"))]);
         assert_eq!(answer.members(), [("name".to_owned(), text("GOGL"))]);
-        assert_eq!(text("name").members(), &[] as &[(String, Json)]);
+        assert_eq!(text("name").members(), Vec::<(String, Json)>::new());
     }
 
     #[test]
@@ -379,14 +380,14 @@ pub(crate) mod tests {
     #[test]
     fn measurements_names_the_nesting_ceiling() {
         assert_eq!(
-            crate::test_support::measurement("A JSON document's deepest nesting"),
+            test_support::measurement("A JSON document's deepest nesting"),
             Some(u64::try_from(super::DEEPEST_NESTING).expect("the ceiling fits a u64"))
         );
     }
 
     #[test]
     fn refuses_a_document_with_more_values_than_the_notebook_allows() {
-        let ceiling = crate::storage::LONGEST_FILE / std::mem::size_of::<Json>();
+        let ceiling = LONGEST_FILE / size_of::<Json>();
         parse(&a_list_of_values(ceiling)).expect("a list at the value ceiling reads");
         assert_eq!(parse(&a_list_of_values(ceiling + 1)), None);
     }

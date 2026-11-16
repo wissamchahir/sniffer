@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capturing::Snapshot;
+use sniffer_engine::export::{json, json_row};
 use sniffer_engine::sniffer::{Need, Sniffer};
 
 use super::hiding::{approvals, confirmations, hide};
@@ -14,9 +15,7 @@ use crate::command::{
 };
 use crate::json::Json;
 use crate::sightings::{self, SightingsLayout};
-use crate::waiting;
-use crate::wording;
-use sniffer_engine::export::{json, json_row};
+use crate::{display, waiting, wording};
 
 pub(super) fn classify(
     arguments: &[String],
@@ -88,7 +87,7 @@ fn report(
             Json::Object(vec![
                 (
                     "capture",
-                    crate::display::capture_json(capture, sightings.rows.len()),
+                    display::capture_json(capture, sightings.rows.len()),
                 ),
                 ("peers", Json::Written(json(&sightings, now))),
             ])

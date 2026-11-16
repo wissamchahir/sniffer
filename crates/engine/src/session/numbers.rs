@@ -286,7 +286,10 @@ fn seconds(text: &str) -> Option<Duration> {
         .map(Microseconds::as_duration)
 }
 
-fn amount<T: TryFrom<u64>>(text: &str, unit: &str) -> Option<T> {
+fn amount<T>(text: &str, unit: &str) -> Option<T>
+where
+    T: TryFrom<u64>,
+{
     whole(text.strip_suffix(unit)?).and_then(|amount| T::try_from(amount).ok())
 }
 

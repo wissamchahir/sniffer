@@ -243,7 +243,7 @@ pub(crate) mod tests {
         assert_eq!(
             unqueryable
                 .as_ref()
-                .and_then(|bootstrap| bootstrap.refusal(ipv4([9, 0, 0, 0]))),
+                .and_then(|parsed| parsed.refusal(ipv4([9, 0, 0, 0]))),
             None
         );
     }

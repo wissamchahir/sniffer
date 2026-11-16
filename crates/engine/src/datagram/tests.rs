@@ -6,15 +6,17 @@ use etherparse::{
     IpDscp, IpEcn, IpHeaders, Ipv4Extensions, Ipv4Header, Ipv6Extensions, Ipv6Header,
     PacketBuilder, PacketBuilderStep, TcpHeader, VlanId,
 };
+use proptest::option;
 use proptest::prelude::*;
 
 use super::{
     AddressReading, Datagram, Direction, Fragmentation, FrameReading, Header, LinkLayer, Ports,
     Syn, Unread,
 };
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::block::AddressBlock;
 use crate::libpcap;
+use crate::location::Locations;
 use crate::special::{self, Registry};
 
 #[derive(Clone, Copy, Debug)]
@@ -36,9 +38,9 @@ pub(crate) struct DatagramSpecification {
 }
 
 fn address(local: Ipv4Addr) -> impl Strategy<Value = Ipv4Addr> {
-    let local = local.to_bits() & 0xffff_ff00;
+    let local_network = local.to_bits() & 0xffff_ff00;
     prop_oneof![
-        3 => any::<u8>().prop_map(move |host| Ipv4Addr::from(local | u32::from(host))),
+        3 => any::<u8>().prop_map(move |host| Ipv4Addr::from(local_network | u32::from(host))),
         3 => any::<u32>().prop_map(Ipv4Addr::from),
         1 => any::<u16>().prop_map(|host| Ipv4Addr::from(0x0a00_0000 | u32::from(host))),
         1 => Just(Ipv4Addr::BROADCAST),
@@ -195,7 +197,7 @@ proptest! {
 
     #[test]
     fn locates_any_address_with_a_two_letter_country_or_none(address in any::<u32>()) {
-        let locations = crate::location::Locations::built_in();
+        let locations = Locations::built_in();
         let location = locations.locate(Ipv4Addr::from(address));
         prop_assert!(location.country.is_none_or(|country| country.code.len() == 2
             && country.code.bytes().all(|letter| letter.is_ascii_uppercase())));
@@ -217,7 +219,7 @@ proptest! {
     fn reads_any_change_to_a_frame_without_panicking(
         datagram_specification in datagram_specification(Ipv4Addr::from(CONSOLE)),
         changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4),
-        kept in proptest::option::of(any::<prop::sample::Index>()),
+        kept in option::of(any::<prop::sample::Index>()),
         is_ethernet in any::<bool>(),
         first in any::<u32>(),
         prefix_length in 0_u8..=32,
@@ -279,7 +281,7 @@ proptest! {
     fn reads_a_mangled_ipv6_or_teredo_frame_without_panicking(
         seed in 0_usize..4,
         changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..8),
-        kept in proptest::option::of(any::<prop::sample::Index>()),
+        kept in option::of(any::<prop::sample::Index>()),
         is_ethernet in any::<bool>(),
     ) {
         let mut frame = hostile_frame_seeds().swap_remove(seed);
@@ -620,8 +622,8 @@ fn reads_the_peer_a_teredo_packet_carries() {
             Direction::Sent
         ))
     );
-    let packet = ipv6_packet(player, console, (6672, 6672), 16);
-    let received = teredo(PLAYER, CONSOLE, (3544, 50_001), &packet);
+    let reply_packet = ipv6_packet(player, console, (6672, 6672), 16);
+    let received = teredo(PLAYER, CONSOLE, (3544, 50_001), &reply_packet);
     assert_eq!(
         read(&received).map(|datagram| (
             datagram.remote,
@@ -730,20 +732,20 @@ fn counts_only_the_teredo_packets_it_cannot_read() {
     );
     assert_eq!(read_unread(&envelope, LinkLayer::Ethernet, network()), None);
     let private = teredo_address(SERVER, [192, 168, 1, 5], 40_000);
-    let packet = ipv6_packet(console, private, (6672, 6672), 16);
-    let dropped = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
+    let private_packet = ipv6_packet(console, private, (6672, 6672), 16);
+    let dropped = teredo(CONSOLE, SERVER, (50_000, 3544), &private_packet);
     assert_eq!(read(&dropped), None);
     assert_eq!(read_unread(&dropped, LinkLayer::Ethernet, network()), None);
-    let packet = ipv6_packet(PLAYER_V6, console, (6672, 6672), 16);
-    let native = teredo(SERVER, CONSOLE, (3544, 50_001), &packet);
+    let native_packet = ipv6_packet(PLAYER_V6, console, (6672, 6672), 16);
+    let native = teredo(SERVER, CONSOLE, (3544, 50_001), &native_packet);
     assert_eq!(read(&native), None);
     assert_eq!(
         read_unread(&native, LinkLayer::Ethernet, network()),
         Some(Unread::Teredo)
     );
     let victim = teredo_address(SERVER, [9, 9, 9, 9], 40_000);
-    let packet = ipv6_packet(victim, console, (6672, 6672), 16);
-    let forged = teredo(PLAYER, CONSOLE, (3544, 50_001), &packet);
+    let forged_packet = ipv6_packet(victim, console, (6672, 6672), 16);
+    let forged = teredo(PLAYER, CONSOLE, (3544, 50_001), &forged_packet);
     assert_eq!(read(&forged), None);
     assert_eq!(
         read_unread(&forged, LinkLayer::Ethernet, network()),

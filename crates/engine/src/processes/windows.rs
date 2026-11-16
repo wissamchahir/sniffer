@@ -64,11 +64,10 @@ fn udp_table(family: u32) -> Result<Vec<u8>, Message> {
     }
 }
 
-fn rows<Row: Copy>(
-    table: &[u8],
-    first: usize,
-    endpoint: impl Fn(Row) -> Endpoint,
-) -> Vec<Endpoint> {
+fn rows<Row>(table: &[u8], first: usize, endpoint: impl Fn(Row) -> Endpoint) -> Vec<Endpoint>
+where
+    Row: Copy,
+{
     let count = table
         .first_chunk::<{ size_of::<u32>() }>()
         .map_or(0, |count| u32::from_ne_bytes(*count));
@@ -127,6 +126,7 @@ fn processes() -> Result<Vec<Process>, Message> {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+    use std::process;
 
     use super::{port, read};
     use crate::processes::{PortOwners, ProcessName};
@@ -141,7 +141,7 @@ mod tests {
         let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket on loopback");
         let bound = socket.local_addr().expect("the bound address").port();
         let reading = read().expect("Windows lists the UDP endpoints");
-        let this = std::process::id();
+        let this = process::id();
         let own = reading
             .processes
             .iter()

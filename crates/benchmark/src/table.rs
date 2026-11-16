@@ -1,3 +1,5 @@
+use std::iter;
+
 use sniffer_engine::text;
 
 use super::failure::BenchmarkFailure;
@@ -49,9 +51,9 @@ impl Table {
             Some(bytes) => format!("sniffer.exe {}\n", self::bytes(bytes)),
             None => "sniffer.exe absent\n".to_owned(),
         };
-        std::iter::once(header)
+        iter::once(header)
             .chain(rows)
-            .chain(std::iter::once(executable))
+            .chain(iter::once(executable))
             .collect()
     }
 }

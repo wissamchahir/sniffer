@@ -104,7 +104,13 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
     })
     .find_map(|event| match event {
         CaptureEvent::Statistics(statistics) if statistics.received > 0 => Some(statistics),
-        _ => None,
+        CaptureEvent::Statistics(_)
+        | CaptureEvent::Datagram(_)
+        | CaptureEvent::Unread(_)
+        | CaptureEvent::Arp(_)
+        | CaptureEvent::Syn(_)
+        | CaptureEvent::Idle
+        | CaptureEvent::Ended(_) => None,
     });
     counted.expect("the adapter reports its kernel count");
 }
@@ -486,7 +492,8 @@ impl Queues {
 fn working_set_bytes() -> usize {
     let mut counters = PROCESS_MEMORY_COUNTERS::default();
     let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).expect("the structure fits");
-    unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) }
+    let process = unsafe { GetCurrentProcess() };
+    unsafe { GetProcessMemoryInfo(process, &raw mut counters, size) }
         .ok()
         .map_or(0, |()| counters.WorkingSetSize)
 }
@@ -558,7 +565,9 @@ fn flood(shape: Shape) {
         let capture = sniffer.capture();
         let statistics = match capture.state {
             crate::capturing::CaptureState::Capturing { statistics, .. } => statistics,
-            _ => None,
+            crate::capturing::CaptureState::Stopped
+            | crate::capturing::CaptureState::Paused { .. }
+            | crate::capturing::CaptureState::Failed { .. } => None,
         };
         let handled = sniffer.handled().total();
         let peers = capture.peer_count;
@@ -774,20 +783,21 @@ fn reports_the_rate_the_service_handled_and_the_queue_counts() {
         largest_backlog: 32_760,
         is_ended_on_deadline: false,
     };
-    let line = dropped.line();
+    let dropped_line = dropped.line();
     assert!(
-        line.contains("service handled 1000000 of 5000000 datagrams in 2.000 s, 500000 a second"),
-        "{line}"
+        dropped_line
+            .contains("service handled 1000000 of 5000000 datagrams in 2.000 s, 500000 a second"),
+        "{dropped_line}"
     );
     assert!(
-        line.contains("4000000 letters dropped at the queue ceiling"),
-        "{line}"
+        dropped_line.contains("4000000 letters dropped at the queue ceiling"),
+        "{dropped_line}"
     );
     assert!(
-        line.contains("the service handled every datagram that reached it"),
-        "{line}"
+        dropped_line.contains("the service handled every datagram that reached it"),
+        "{dropped_line}"
     );
-    assert!(!line.contains("deadline"), "{line}");
+    assert!(!dropped_line.contains("deadline"), "{dropped_line}");
 
     let cut = Measurement {
         shape: Shape::NewPeers,
@@ -801,13 +811,13 @@ fn reports_the_rate_the_service_handled_and_the_queue_counts() {
         largest_backlog: 32_760,
         is_ended_on_deadline: true,
     };
-    let line = cut.line();
-    assert!(line.contains("16667 a second"), "{line}");
+    let cut_line = cut.line();
+    assert!(cut_line.contains("16667 a second"), "{cut_line}");
     assert!(
-        line.contains("the 60 second deadline ended the run"),
-        "{line}"
+        cut_line.contains("the 60 second deadline ended the run"),
+        "{cut_line}"
     );
-    assert!(line.contains("1000000 left waiting"), "{line}");
+    assert!(cut_line.contains("1000000 left waiting"), "{cut_line}");
 }
 
 #[test]

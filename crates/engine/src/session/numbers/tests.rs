@@ -4,7 +4,7 @@ use crate::test_support::fixed;
 use proptest::prelude::*;
 
 use super::{Contradiction, HEADING, Measurement, Message, Numbers, RecordingFacts, Refusal};
-use crate::VariantArray;
+use crate::VariantArray as _;
 
 pub(crate) const REPORT: &str = "\
 # Analysis of synthetic-lobby.recording
@@ -340,7 +340,7 @@ fn refuses_numbers_that_contradict_the_rules() {
         let report = report_with(number, Some(line));
         assert_eq!(
             Numbers::read(&report),
-            Err(Refusal::Contradicts(contradiction.clone())),
+            Err(Refusal::Contradicts(contradiction)),
             "{line}"
         );
     }

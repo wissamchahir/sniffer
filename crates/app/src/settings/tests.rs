@@ -1,8 +1,8 @@
-use std::fs;
 use std::net::IpAddr;
 use std::path::Path;
+use std::{fs, iter};
 
-use sniffer_engine::VariantArray;
+use sniffer_engine::VariantArray as _;
 use sniffer_engine::capture::CaptureEvent;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::lookups::ScriptedLookups;
@@ -11,20 +11,21 @@ use sniffer_engine::setting::Setting;
 use sniffer_engine::storage::refuse_setting;
 use sniffer_engine::test_support::{GOOGLE, Page, ServedPages};
 
-use crate::test_support::{Opening, Outcome, Scratch, TestCapture, run_creating, wi_fi};
-use crate::wording;
+use crate::command::tests::reference::assert_documented;
+use crate::test_support::{self, Opening, Outcome, Scratch, TestCapture, run_creating, wi_fi};
+use crate::{recording, wording};
 
 fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
     let folders = scratch.folders();
     run_creating(
         arguments,
         move || {
-            crate::test_support::stepped()
+            test_support::stepped()
                 .with_folders(Ok(folders.clone()))
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     )
 }
 
@@ -75,13 +76,13 @@ fn sets_the_line_target_and_lists_it_as_yours() {
             ""
         )
     );
-    crate::command::tests::reference::assert_documented("settings", &listed.output);
+    assert_documented("settings", &listed.output);
     let back = run(&scratch, &["set", "line.target", "1.1.1.1", "--json"]);
     assert_eq!(
         back.output,
         "{\"name\":\"line.target\",\"value\":\"1.1.1.1\"}\n"
     );
-    crate::command::tests::reference::assert_documented("set", &back.output);
+    assert_documented("set", &back.output);
     assert_eq!(run(&scratch, &["settings"]).output, ALL_DEFAULT);
 }
 
@@ -250,7 +251,7 @@ fn run_with_a_peer(
     run_creating(
         arguments,
         move || {
-            crate::test_support::stepped()
+            test_support::stepped()
                 .with_folders(Ok(folders.clone()))
                 .watching(ScriptedNetwork::serving(pages.clone()))
                 .resolving(lookups.clone())
@@ -263,37 +264,55 @@ fn run_with_a_peer(
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     )
 }
 
 #[test]
 fn sends_no_lookup_request_in_a_capture_or_a_details_command_while_lookups_are_off() {
     let scratch = Scratch::new();
-    let lookups = ScriptedLookups::default()
+    let lookups_while_on = ScriptedLookups::default()
         .pointing(GOOGLE_ADDRESS, &["dns.google"])
         .addressing("dns.google", &[GOOGLE_ADDRESS]);
-    let pages = registry_pages();
-    let on = run_with_a_peer(&scratch, &["details", "8.8.8.8"], &lookups, &pages);
+    let pages_while_on = registry_pages();
+    let on = run_with_a_peer(
+        &scratch,
+        &["details", "8.8.8.8"],
+        &lookups_while_on,
+        &pages_while_on,
+    );
     assert_eq!(on.code, 0, "{}", on.errors);
-    assert_eq!(lookups.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
+    assert_eq!(
+        lookups_while_on.asked(),
+        ["8.8.8.8.in-addr.arpa", "dns.google"]
+    );
     assert!(
-        pages
+        pages_while_on
             .asked()
             .iter()
             .any(|(address, _)| address == "https://rdap.arin.net/registry/ip/8.8.8.8")
     );
     let off = Scratch::new();
     assert_eq!(run(&off, &["set", "lookups.enabled", "off"]).code, 0);
-    let (lookups, pages) = (
+    let (offline_lookups, offline_pages) = (
         ScriptedLookups::default()
             .pointing(GOOGLE_ADDRESS, &["dns.google"])
             .addressing("dns.google", &[GOOGLE_ADDRESS]),
         registry_pages(),
     );
-    let watched = run_with_a_peer(&off, &["watch", "--for", "1"], &lookups, &pages);
+    let watched = run_with_a_peer(
+        &off,
+        &["watch", "--for", "1"],
+        &offline_lookups,
+        &offline_pages,
+    );
     assert_eq!(watched.code, 0, "{}", watched.errors);
-    let details = run_with_a_peer(&off, &["details", "8.8.8.8"], &lookups, &pages);
+    let details = run_with_a_peer(
+        &off,
+        &["details", "8.8.8.8"],
+        &offline_lookups,
+        &offline_pages,
+    );
     assert_eq!(details.code, 1);
     assert!(
         details
@@ -302,9 +321,9 @@ fn sends_no_lookup_request_in_a_capture_or_a_details_command_while_lookups_are_o
         "{}",
         details.output
     );
-    assert_eq!(lookups.asked(), Vec::<String>::new());
+    assert_eq!(offline_lookups.asked(), Vec::<String>::new());
     assert!(
-        pages
+        offline_pages
             .asked()
             .iter()
             .all(|(address, _)| !address.contains("rdap"))
@@ -346,7 +365,7 @@ fn listed() -> Vec<Vec<String>> {
             wording::setting_does(setting).to_owned(),
         ]
     });
-    std::iter::once(headings.collect()).chain(rows).collect()
+    iter::once(headings.collect()).chain(rows).collect()
 }
 
 #[test]

@@ -3,6 +3,7 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::marker::PhantomData;
 use std::path::Path;
 use std::ptr::{self, NonNull};
+use std::slice;
 
 use crate::message::Message;
 
@@ -214,7 +215,7 @@ impl Database {
                 connection,
                 state: Cell::new(TransactionState::Idle),
             })
-            .ok_or(DatabaseError::refused(DatabaseRefusal::NoConnection))?;
+            .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NoConnection))?;
         if code == OK {
             Ok(database)
         } else {
@@ -245,10 +246,10 @@ impl Database {
         }
     }
 
-    pub(crate) fn transaction<T, E: From<DatabaseError>>(
-        &self,
-        work: impl FnOnce(&Self) -> Result<T, E>,
-    ) -> Result<T, E> {
+    pub(crate) fn transaction<T, E>(&self, work: impl FnOnce(&Self) -> Result<T, E>) -> Result<T, E>
+    where
+        E: From<DatabaseError>,
+    {
         self.execute("BEGIN IMMEDIATE").map_err(E::from)?;
         self.state.set(TransactionState::InTransaction);
         let outcome =
@@ -302,10 +303,12 @@ impl Database {
 
     fn error(&self) -> DatabaseError {
         let connection = self.connection.as_ptr();
+        let code = unsafe { sqlite3_extended_errcode(connection) };
+        let message = unsafe { sqlite3_errmsg(connection) };
         DatabaseError {
-            code: unsafe { sqlite3_extended_errcode(connection) },
+            code,
             failure: DatabaseFailure::Said(Message::new(
-                unsafe { CStr::from_ptr(sqlite3_errmsg(connection)) }.to_string_lossy(),
+                unsafe { CStr::from_ptr(message) }.to_string_lossy(),
             )),
         }
     }
@@ -383,10 +386,8 @@ impl Statement<'_> {
                 }
             }
         });
-        unsafe {
-            sqlite3_reset(prepared);
-            sqlite3_clear_bindings(prepared);
-        }
+        unsafe { sqlite3_reset(prepared) };
+        unsafe { sqlite3_clear_bindings(prepared) };
         outcome
     }
 
@@ -471,8 +472,8 @@ impl Row<'_> {
                 let pointer = unsafe { sqlite3_column_text(prepared, index) };
                 let bytes = usize::try_from(unsafe { sqlite3_column_bytes(prepared, index) })
                     .unwrap_or_default();
-                let text = (!pointer.is_null())
-                    .then(|| unsafe { std::slice::from_raw_parts(pointer, bytes) });
+                let text =
+                    (!pointer.is_null()).then(|| unsafe { slice::from_raw_parts(pointer, bytes) });
                 text_from(text)
             })
             .transpose()

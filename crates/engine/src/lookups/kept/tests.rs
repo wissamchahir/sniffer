@@ -8,8 +8,9 @@ use proptest::prelude::*;
 
 use super::ANSWER_CEILING;
 use super::{KEPT_LIFETIME, Kept, KeptAnswer, Key, UNTIL, found_lines, lines, read_registration};
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::cache::{Durability, FileName, Shelf};
+use crate::lookups::hostname::HOSTNAME_LIFETIME;
 use crate::lookups::{LookupProblem, Registration, ResolvedHostname, Settled};
 use crate::test_support::{GOOGLE as GOOGLE_IPV4, Scratch};
 
@@ -434,7 +435,7 @@ fn forgets_a_hostname_within_a_year_whatever_lifetime_its_record_claims() {
     kept.keep_hostname(
         GOOGLE,
         &Settled::Found(ResolvedHostname::Verified("old-owner.example".to_owned())),
-        crate::lookups::hostname::HOSTNAME_LIFETIME,
+        HOSTNAME_LIFETIME,
         at(NOW),
     );
     let a_year_later = at(NOW + Duration::from_hours(24 * 365));
@@ -449,7 +450,7 @@ fn keeps_a_hostname_no_longer_than_the_ceiling_its_record_claims() {
     kept.keep_hostname(
         GOOGLE,
         &Settled::Found(ResolvedHostname::Verified("old-owner.example".to_owned())),
-        crate::lookups::hostname::HOSTNAME_LIFETIME,
+        HOSTNAME_LIFETIME,
         at(NOW),
     );
     let file = shelf(&scratch)
@@ -721,7 +722,7 @@ fn sweeps_an_expired_answer_at_the_start() {
 #[cfg(unix)]
 #[test]
 fn reports_a_cache_it_cannot_list() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::PermissionsExt as _;
 
     let scratch = Scratch::new();
     write(&scratch, "hostname-8.8.8.8", "until 1762503600\nnothing\n");
@@ -740,7 +741,7 @@ fn reports_a_cache_it_cannot_list() {
 #[cfg(unix)]
 #[test]
 fn reports_an_expired_answer_it_cannot_remove() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::PermissionsExt as _;
 
     let scratch = Scratch::new();
     write(
@@ -789,9 +790,9 @@ proptest! {
         let scratch = Scratch::new();
         let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let answer = if is_verified {
-            ResolvedHostname::Verified(name.clone())
+            ResolvedHostname::Verified(name)
         } else {
-            ResolvedHostname::Unverified(name.clone())
+            ResolvedHostname::Unverified(name)
         };
         kept.keep_hostname(
             GOOGLE,

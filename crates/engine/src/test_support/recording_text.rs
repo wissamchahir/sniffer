@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use super::CONSOLE;
 use crate::location::{AsNumber, Location, NetworkName};
+use crate::recording::first_line;
 
 pub const STARTED: &str = "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}";
 pub const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
@@ -94,5 +95,5 @@ pub fn ipv6_packet(milliseconds: u64, direction: &str, remote: &str, bytes: u16)
 
 #[must_use]
 pub fn recording(lines: &[String]) -> String {
-    format!("{}\n{}", crate::recording::first_line(), lines.concat())
+    format!("{}\n{}", first_line(), lines.concat())
 }

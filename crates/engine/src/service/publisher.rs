@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::clock::Clock;
 use super::lifecycle::{Cause, Death, Lifecycle};
 use crate::folders::{FolderError, Folders};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::log::Log;
 
 pub struct Changes {

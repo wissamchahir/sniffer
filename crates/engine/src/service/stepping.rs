@@ -1,11 +1,11 @@
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use super::{Letter, Service};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::test_support::PATIENCE;
 
 thread_local! {
@@ -71,7 +71,7 @@ pub(crate) fn enter_errand(
 }
 
 impl Presence {
-    fn whereabouts(&self) -> std::sync::MutexGuard<'_, Whereabouts> {
+    fn whereabouts(&self) -> MutexGuard<'_, Whereabouts> {
         self.0.lock().recovered()
     }
 
@@ -171,11 +171,10 @@ impl Stepping {
         }
     }
 
-    pub(super) fn follow<S: Service>(
-        &self,
-        letters: SyncSender<Letter<S>>,
-        presence: Arc<Presence>,
-    ) {
+    pub(super) fn follow<S>(&self, letters: SyncSender<Letter<S>>, presence: Arc<Presence>)
+    where
+        S: Service,
+    {
         self.services
             .lock()
             .recovered()
@@ -218,7 +217,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::mpsc;
 
-    use super::{Followed, Follower, Presence};
+    use super::{Followed, Follower as _, Presence};
     use crate::service::{Moment, Service};
 
     struct Still;

@@ -5,11 +5,12 @@ use super::{
     Cell, column_names, csv, csv_field, json as json_text, kind_key, matched_kind, matched_name,
     matched_network, state_key,
 };
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::analysis::Spread;
 use crate::hiding::{Rule, RuleId, Target};
 use crate::json;
 use crate::json::Json;
+use crate::lists;
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::location::{AsNumber, Country, NetworkName, Place};
 use crate::lookups::ResolvedHostname;
@@ -131,7 +132,7 @@ fn with(rows: Vec<Sighting>) -> Sightings {
 }
 
 fn records(text: &str) -> Vec<Vec<String>> {
-    crate::lists::csv::records(text)
+    lists::csv::records(text)
         .map(|record| record.fields)
         .collect()
 }
@@ -258,8 +259,8 @@ fn writes_the_header_and_every_row_from_the_one_column_list() {
         text::rfc3339(at(1_762_527_300))
     );
 
-    let saved = json_text(&with(vec![sighting(address(7))]), at(1_762_527_386));
-    let row = values(&saved).into_iter().next().expect("a saved row");
+    let saved_json = json_text(&with(vec![sighting(address(7))]), at(1_762_527_386));
+    let row = values(&saved_json).into_iter().next().expect("a saved row");
     let members: Vec<&str> = row
         .members()
         .iter()
@@ -362,9 +363,9 @@ fn escapes_text_for_json() {
     let mut row = sighting(address(7));
     row.label = Some("a\"b\\c\n\u{7}".to_owned());
     let saved = json_text(&with(vec![row]), at(1_762_527_386));
-    let row = values(&saved).into_iter().next().expect("a saved row");
+    let saved_row = values(&saved).into_iter().next().expect("a saved row");
     assert_eq!(
-        row.member("label").and_then(Json::text),
+        saved_row.member("label").and_then(Json::text),
         Some("a\"b\\c\n\u{7}")
     );
     assert!(saved.contains("\\u000a"), "{saved}");
@@ -467,16 +468,16 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
     assert_eq!(cell(&saved, 1, "is_type_stale"), "false");
     assert_eq!(cell(&saved, 1, "is_provisional"), "false");
 
-    let saved = json_text(&sightings, at(1_762_527_386));
-    let row = values(&saved).into_iter().next().expect("a saved row");
-    assert_eq!(row.member("country"), Some(&Json::Null));
-    assert_eq!(row.member("sent_packets_peak"), Some(&Json::Null));
-    assert_eq!(row.member("remote_ports_has_more"), Some(&Json::Null));
-    assert_eq!(row.member("received_gap_median"), Some(&Json::Null));
-    assert_eq!(row.member("network_number"), Some(&Json::Null));
-    assert_eq!(row.member("label"), Some(&Json::Null));
+    let saved_json = json_text(&sightings, at(1_762_527_386));
+    let saved_row = values(&saved_json).into_iter().next().expect("a saved row");
+    assert_eq!(saved_row.member("country"), Some(&Json::Null));
+    assert_eq!(saved_row.member("sent_packets_peak"), Some(&Json::Null));
+    assert_eq!(saved_row.member("remote_ports_has_more"), Some(&Json::Null));
+    assert_eq!(saved_row.member("received_gap_median"), Some(&Json::Null));
+    assert_eq!(saved_row.member("network_number"), Some(&Json::Null));
+    assert_eq!(saved_row.member("label"), Some(&Json::Null));
     assert_eq!(
-        row.member("session_last_rejoin").map(Json::text),
+        saved_row.member("session_last_rejoin").map(Json::text),
         Some(None)
     );
 }
@@ -499,9 +500,9 @@ fn writes_the_owner_of_each_peer_as_the_class_analyse_column_names() {
             .collect::<Vec<_>>(),
         ["unlisted", "company", "party-host"]
     );
-    let saved = json_text(&with(rows), at(1_762_527_386));
+    let saved_json = json_text(&with(rows), at(1_762_527_386));
     assert_eq!(
-        values(&saved)
+        values(&saved_json)
             .iter()
             .map(|row| row.member("owner").and_then(Json::text))
             .collect::<Vec<_>>(),
@@ -514,7 +515,7 @@ fn writes_an_unknown_session_as_null_in_json() {
     let mut row = sighting(address(7));
     row.session = None;
     let saved = json_text(&with(vec![row]), at(1_762_527_386));
-    let row = values(&saved).into_iter().next().expect("a saved row");
+    let saved_row = values(&saved).into_iter().next().expect("a saved row");
     for name in [
         "session_kind",
         "session_state",
@@ -525,7 +526,7 @@ fn writes_an_unknown_session_as_null_in_json() {
         "session_last_rejoin",
         "session_stayed_seconds",
     ] {
-        assert_eq!(row.member(name), Some(&Json::Null), "{name}");
+        assert_eq!(saved_row.member(name), Some(&Json::Null), "{name}");
     }
 }
 
@@ -534,9 +535,9 @@ fn writes_an_ipv6_peer() {
     let peer = IpAddr::V6("2606:4700:4700::1111".parse().expect("an IPv6 address"));
     let saved = csv(&with(vec![sighting(peer)]), at(1_762_527_386));
     assert_eq!(cell(&saved, 1, "address"), "2606:4700:4700::1111");
-    let saved = json_text(&with(vec![sighting(peer)]), at(1_762_527_386));
+    let saved_json = json_text(&with(vec![sighting(peer)]), at(1_762_527_386));
     assert_eq!(
-        values(&saved)
+        values(&saved_json)
             .first()
             .and_then(|row| row.member("address"))
             .and_then(Json::text),
@@ -561,8 +562,8 @@ fn leaves_out_hidden_peers_and_keeps_the_frame_order() {
         ["203.0.113.1".to_owned(), "203.0.113.3".to_owned()]
     );
     assert_eq!(records(&saved).len(), 3);
-    let saved = json_text(&sightings, at(1_762_527_386));
-    let saved_rows = values(&saved);
+    let saved_json = json_text(&sightings, at(1_762_527_386));
+    let saved_rows = values(&saved_json);
     let addresses: Vec<&str> = saved_rows
         .iter()
         .filter_map(|row| row.member("address").and_then(Json::text))
@@ -594,9 +595,9 @@ fn writes_the_rate_of_the_last_whole_second_before_now() {
     let saved = csv(&sightings, at(101));
     assert_eq!(cell(&saved, 1, "sent_rate_packets"), "1");
     assert_eq!(cell(&saved, 1, "sent_rate_bytes"), "100");
-    let saved = csv(&sightings, at(102));
-    assert_eq!(cell(&saved, 1, "sent_rate_packets"), "0");
-    assert_eq!(cell(&saved, 1, "sent_rate_bytes"), "0");
+    let saved_later = csv(&sightings, at(102));
+    assert_eq!(cell(&saved_later, 1, "sent_rate_packets"), "0");
+    assert_eq!(cell(&saved_later, 1, "sent_rate_bytes"), "0");
 }
 
 #[test]
@@ -618,18 +619,18 @@ fn names_each_match_and_its_network() {
     assert_eq!(cell(&saved, 1, "is_type_stale"), "true");
     assert_eq!(cell(&saved, 1, "is_provisional"), "false");
 
-    let mut row = sighting(address(8));
-    row.classification = Classification::Provisional(Typing {
+    let mut mobile_row = sighting(address(8));
+    mobile_row.classification = Classification::Provisional(Typing {
         ip_type: IpType::Mobile,
         matched: Matched::Hostname,
         is_stale: false,
     });
-    let saved = csv(&with(vec![row]), at(1_762_527_386));
-    assert_eq!(cell(&saved, 1, "type"), "mobile");
-    assert_eq!(cell(&saved, 1, "matched_kind"), "hostname");
-    assert_eq!(cell(&saved, 1, "matched_name"), "");
-    assert_eq!(cell(&saved, 1, "matched_network"), "");
-    assert_eq!(cell(&saved, 1, "is_provisional"), "true");
+    let mobile_saved = csv(&with(vec![mobile_row]), at(1_762_527_386));
+    assert_eq!(cell(&mobile_saved, 1, "type"), "mobile");
+    assert_eq!(cell(&mobile_saved, 1, "matched_kind"), "hostname");
+    assert_eq!(cell(&mobile_saved, 1, "matched_name"), "");
+    assert_eq!(cell(&mobile_saved, 1, "matched_network"), "");
+    assert_eq!(cell(&mobile_saved, 1, "is_provisional"), "true");
 }
 
 #[test]
@@ -696,10 +697,10 @@ fn keeps_the_fraction_of_a_stayed_time() {
     let sightings = with(vec![row]);
     let saved = csv(&sightings, at(1_762_527_386));
     assert_eq!(cell(&saved, 1, "session_stayed_seconds"), "90.5");
-    let saved = json_text(&sightings, at(1_762_527_386));
-    let row = values(&saved).into_iter().next().expect("a saved row");
+    let saved_json = json_text(&sightings, at(1_762_527_386));
+    let saved_row = values(&saved_json).into_iter().next().expect("a saved row");
     assert_eq!(
-        row.member("session_stayed_seconds"),
+        saved_row.member("session_stayed_seconds"),
         Some(&Json::Number(90.5))
     );
 }

@@ -1,3 +1,5 @@
+use std::str;
+
 use super::super::csv::{Rows, is_blank};
 use super::super::index::{AssignmentSize, Makers};
 use super::ParseError;
@@ -18,7 +20,7 @@ pub(crate) fn makers(download: &[u8], size: AssignmentSize) -> Result<Makers, Pa
         }
         let row = fields
             .get(assignment)
-            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| str::from_utf8(digits).ok())
             .and_then(|digits| prefix(digits, size))
             .zip(
                 fields

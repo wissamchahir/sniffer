@@ -1,4 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::slice;
 use std::time::Duration;
 
 use sniffer_engine::folders::FolderError;
@@ -15,13 +16,16 @@ use sniffer_engine::service::Cause;
 use sniffer_engine::session::Owner;
 use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 use sniffer_engine::source::{Origin, Source, Sourced};
+use sniffer_engine::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages, clock};
 
 use super::{look_up, render};
-use crate::command::CommandFailure;
-use crate::test_support::{CLASSED_PEERS, classes_analysed, recording_of};
-use crate::test_support::{Opening, TestCapture};
-use crate::test_support::{run_creating, run_creating_with};
-use sniffer_engine::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages};
+use crate::command::tests::reference;
+use crate::command::{CommandFailure, Format};
+use crate::test_support::{
+    self, CLASSED_PEERS, Opening, TestCapture, classes_analysed, recording_of, run_creating,
+    run_creating_with,
+};
+use crate::{recording, waiting};
 
 const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 
@@ -97,7 +101,7 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
             value: Zone::named("Europe/Madrid"),
             source: Source {
                 origin: Origin::Rdap,
-                as_of: sniffer_engine::test_support::clock(),
+                as_of: clock(),
             },
         },
         time: Some(LocalTime {
@@ -107,7 +111,7 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
             utc_offset_minutes: 60,
         }),
     };
-    let shown = render(
+    let shown_with_a_clock = render(
         GOOGLE,
         &answers,
         Some(&place),
@@ -115,16 +119,16 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
         Owner::Unlisted,
     );
     assert!(
-            shown.contains(
+            shown_with_a_clock.contains(
                 "  Region and city     Madrid, Madrid\n  Time zone           Europe/Madrid, from RDAP, 2026-11-07\n  Local time          Sunday 9:40 PM, UTC+1, from Windows' time zone rules\n  Abuse contact"
             ),
-            "{shown}"
+            "{shown_with_a_clock}"
         );
     let without_a_clock = PeerTime {
         time: None,
         ..peer_time
     };
-    let shown = render(
+    let shown_without_clock = render(
         GOOGLE,
         &answers,
         Some(&place),
@@ -132,10 +136,10 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
         Owner::Unlisted,
     );
     assert!(
-            shown.contains(
+            shown_without_clock.contains(
                 "  Time zone           Europe/Madrid, from RDAP, 2026-11-07\n  Local time          Unknown\n"
             ),
-            "{shown}"
+            "{shown_without_clock}"
         );
 }
 
@@ -143,7 +147,7 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
 fn shows_every_detail_of_an_ipv6_peer_once_both_lookups_answer() {
     let peer = IpAddr::V6(
         "2001:4860:4860::8888"
-            .parse::<std::net::Ipv6Addr>()
+            .parse::<Ipv6Addr>()
             .expect("an address"),
     );
     let registration = Registration {
@@ -180,13 +184,13 @@ fn details_prints_an_ipv6_peers_organization_block_and_verified_hostname() {
     let outcome = run_creating(
         &["details", "2001:4860:4860::8888"],
         || {
-            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+            test_support::engine(TestCapture::with(vec![], Opening::Panics))
                 .resolving(names())
                 .watching(ScriptedNetwork::serving(pages()))
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     for line in [
@@ -204,13 +208,13 @@ fn details_prints_organization_block_abuse_contact_and_verified_hostname_togethe
     let outcome = run_creating(
         &["details", "2001:4860:4860::8888"],
         || {
-            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+            test_support::engine(TestCapture::with(vec![], Opening::Panics))
                 .resolving(names())
                 .watching(ScriptedNetwork::serving(pages()))
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     assert_eq!(
@@ -340,13 +344,13 @@ fn says_when_a_lookup_will_try_again_and_when_it_will_not() {
             host: LookupHost::Open,
         }),
     };
-    let rendered = render(GOOGLE, &retrying, None, None, Owner::Unlisted);
+    let rendered_retrying = render(GOOGLE, &retrying, None, None, Owner::Unlisted);
     assert!(
-        rendered.contains(
+        rendered_retrying.contains(
             "Organization        Couldn't look up: The registry answered 429, trying again"
         )
     );
-    assert!(rendered.contains("Hostname            Looking up"));
+    assert!(rendered_retrying.contains("Hostname            Looking up"));
     let failed = Answers {
         registration: Lookup::Failed(LookupFailure::NoRegistry),
         hostname: Lookup::Pending(Pending::Retrying {
@@ -354,11 +358,12 @@ fn says_when_a_lookup_will_try_again_and_when_it_will_not() {
             host: LookupHost::Open,
         }),
     };
-    let rendered = render(GOOGLE, &failed, None, None, Owner::Unlisted);
+    let rendered_failed = render(GOOGLE, &failed, None, None, Owner::Unlisted);
     assert!(
-        rendered.contains("Organization        Couldn't look up: No registry lists this address\n")
+        rendered_failed
+            .contains("Organization        Couldn't look up: No registry lists this address\n")
     );
-    assert!(rendered.contains(
+    assert!(rendered_failed.contains(
             "Hostname            Couldn't look up: Windows didn't answer the DNS query within 10 seconds, trying again"
         ));
 }
@@ -370,9 +375,9 @@ fn details_gives_each_address_the_class_analyse_gives_for_the_same_packets() {
     for (address, class) in by_analyse {
         let outcome = run_creating(
             &["details", &address],
-            || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
+            || test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
             "",
-            crate::recording::create,
+            recording::create,
         );
         let owner = outcome
             .output
@@ -387,9 +392,9 @@ fn details_gives_each_address_the_class_analyse_gives_for_the_same_packets() {
 fn details_says_offline_and_refuses_an_address_it_cannot_look_up() {
     let offline = run_creating(
         &["details", "8.8.8.8"],
-        || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
+        || test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(offline.code, 1);
     assert!(
@@ -416,9 +421,9 @@ fn details_says_offline_and_refuses_an_address_it_cannot_look_up() {
     ] {
         let refused = run_creating(
             arguments,
-            || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
+            || test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
             "",
-            crate::recording::create,
+            recording::create,
         );
         assert_eq!(refused.code, 2);
         assert!(refused.errors.starts_with(problem), "{}", refused.errors);
@@ -430,13 +435,13 @@ fn details_stops_with_the_reason_its_lookups_service_stopped() {
     let outcome = run_creating(
         &["details", "8.8.8.8"],
         move || {
-            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+            test_support::engine(TestCapture::with(vec![], Opening::Panics))
                 .resolving(ScriptedLookups::dying(GIVES_UP))
                 .watching(ScriptedNetwork::refusing(GIVES_UP).dying_in_watch("lookups", GIVES_UP))
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 1);
     assert_eq!(outcome.output, "");
@@ -451,13 +456,13 @@ fn details_stops_when_a_resolution_gives_up() {
     let outcome = run_creating(
         &["details", "8.8.8.8"],
         move || {
-            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+            test_support::engine(TestCapture::with(vec![], Opening::Panics))
                 .resolving(ScriptedLookups::dying(GIVES_UP))
                 .watching(ScriptedNetwork::refusing(GIVES_UP))
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 1);
     assert_eq!(outcome.output, "");
@@ -471,7 +476,7 @@ fn details_stops_when_a_resolution_gives_up() {
 fn a_lookup_that_never_answers_ends_at_its_deadline() {
     let (hold, _entered, release) = Hold::new();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+        test_support::engine(TestCapture::with(vec![], Opening::Panics))
             .resolving(ScriptedLookups::dying(GIVES_UP))
             .watching(ScriptedNetwork::refusing(GIVES_UP).holding("lookups", hold))
             .parts(),
@@ -480,13 +485,13 @@ fn a_lookup_that_never_answers_ends_at_its_deadline() {
     .expect("the Sniffer starts");
     let google = Need::Addresses(vec![GOOGLE]);
     let readiness = sniffer.ready(
-        std::slice::from_ref(&google),
+        slice::from_ref(&google),
         Some(sniffer.now().instant),
-        &crate::test_support::is_never_interrupted,
+        &test_support::is_never_interrupted,
     );
     assert_eq!(readiness, Readiness::Late(google));
     assert_eq!(
-        crate::waiting::answer(readiness),
+        waiting::answer(readiness),
         Err(CommandFailure::Late(
             "Sniffer's lookups service didn't answer in time.".to_owned()
         ))
@@ -503,9 +508,9 @@ fn is_always_interrupted() -> bool {
 fn details_stops_with_no_reason_when_interrupted_before_its_answer() {
     let outcome = run_creating_with(
         &["details", "8.8.8.8"],
-        || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
+        || test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
         "",
-        crate::recording::create,
+        recording::create,
         is_always_interrupted,
     );
     assert_eq!(outcome.code, 1);
@@ -518,16 +523,16 @@ fn details_says_when_lookup_answers_cannot_be_kept() {
     let outcome = run_creating(
         &["details", "8.8.8.8"],
         || {
-            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+            test_support::engine(TestCapture::with(vec![], Opening::Panics))
                 .resolving(ScriptedLookups::default())
                 .watching(ScriptedNetwork::refusing("the fake has no HTTP"))
-                .with_folders(Err(FolderError::Windows(
-                    sniffer_engine::message::Message::new("Windows named no folder"),
-                )))
+                .with_folders(Err(FolderError::Windows(Message::new(
+                    "Windows named no folder",
+                ))))
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(outcome.code, 1);
     assert!(
@@ -549,7 +554,7 @@ fn details_says_when_lookup_answers_cannot_be_kept() {
 fn sniffer_with_two_deaths() -> Sniffer {
     let (hold, _entered, release) = Hold::new();
     let sniffer = Sniffer::assemble(
-        crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+        test_support::engine(TestCapture::with(vec![], Opening::Panics))
             .watching(
                 ScriptedNetwork::refusing(NO_SERVER)
                     .dying_in_watch("lists", "the lists service gives up")
@@ -560,16 +565,12 @@ fn sniffer_with_two_deaths() -> Sniffer {
         None,
     )
     .expect("the Sniffer starts");
-    assert!(crate::test_support::until_true(&sniffer, || sniffer
+    assert!(test_support::until_true(&sniffer, || sniffer
         .died()
         .is_some()));
-    let lists = sniffer.ready(
-        &[Need::Lists],
-        None,
-        &crate::test_support::is_never_interrupted,
-    );
+    let lists = sniffer.ready(&[Need::Lists], None, &test_support::is_never_interrupted);
     assert!(
-        matches!(lists, Readiness::Stopped(Why::Service(ref stopped)) if stopped.cause == Cause::Said(Message::new("the lists service gives up"))),
+        matches!(&lists, Readiness::Stopped(Why::Service(stopped)) if stopped.cause == Cause::Said(Message::new("the lists service gives up"))),
         "{lists:?}"
     );
     drop(release);
@@ -577,16 +578,13 @@ fn sniffer_with_two_deaths() -> Sniffer {
         sniffer.ready(
             &[Need::Addresses(Vec::new())],
             None,
-            &crate::test_support::is_never_interrupted,
+            &test_support::is_never_interrupted,
         )
     };
-    assert!(crate::test_support::until_true(
-        &sniffer,
-        || lookups_stopped() != Readiness::Ready
-    ));
+    assert!(test_support::until_true(&sniffer, || lookups_stopped() != Readiness::Ready));
     let lookups = lookups_stopped();
     assert!(
-        matches!(lookups, Readiness::Stopped(Why::Service(ref stopped)) if stopped.cause == Cause::Said(Message::new("the lookups service gives up"))),
+        matches!(&lookups, Readiness::Stopped(Why::Service(stopped)) if stopped.cause == Cause::Said(Message::new("the lookups service gives up"))),
         "{lookups:?}"
     );
     sniffer
@@ -595,17 +593,10 @@ fn sniffer_with_two_deaths() -> Sniffer {
 #[test]
 fn details_names_the_service_that_died_first() {
     let sniffer = sniffer_with_two_deaths();
-    let host = crate::test_support::host();
+    let host = test_support::host();
     let mut output = Vec::new();
     assert_eq!(
-        look_up(
-            &sniffer,
-            GOOGLE,
-            &mut output,
-            crate::command::Format::Text,
-            &host
-        )
-        .err(),
+        look_up(&sniffer, GOOGLE, &mut output, Format::Text, &host).err(),
         Some(CommandFailure::ServiceStopped(
             "Sniffer's lists service stopped: the lists service gives up".to_owned()
         ))
@@ -618,10 +609,10 @@ fn details_names_the_service_that_died_first() {
 fn a_wait_for_an_answer_names_the_lookups_service_that_died() {
     let sniffer = sniffer_with_two_deaths();
     assert_eq!(
-        crate::waiting::answer(sniffer.ready(
+        waiting::answer(sniffer.ready(
             &[Need::Addresses(vec![GOOGLE])],
             None,
-            &crate::test_support::is_never_interrupted
+            &test_support::is_never_interrupted
         )),
         Err(CommandFailure::ServiceStopped(
             "Sniffer's lookups service stopped: the lookups service gives up".to_owned()
@@ -633,17 +624,10 @@ fn a_wait_for_an_answer_names_the_lookups_service_that_died() {
 #[test]
 fn details_says_nothing_when_interrupted_while_it_waits_for_a_dead_service() {
     let sniffer = sniffer_with_two_deaths();
-    let host = crate::test_support::host().interrupted_by(&is_always_interrupted);
+    let host = test_support::host().interrupted_by(&is_always_interrupted);
     let mut output = Vec::new();
     assert_eq!(
-        look_up(
-            &sniffer,
-            GOOGLE,
-            &mut output,
-            crate::command::Format::Text,
-            &host
-        )
-        .err(),
+        look_up(&sniffer, GOOGLE, &mut output, Format::Text, &host).err(),
         Some(CommandFailure::Interrupted)
     );
     assert_eq!(output, []);
@@ -655,32 +639,32 @@ fn details_prints_its_answers_as_one_json_object() {
     let outcome = run_creating(
         &["details", "2001:4860:4860::8888", "--json"],
         || {
-            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+            test_support::engine(TestCapture::with(vec![], Opening::Panics))
                 .resolving(names())
                 .watching(ScriptedNetwork::serving(pages()))
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
     assert_eq!(
         outcome.output,
         "{\"address\":\"2001:4860:4860::8888\",\"registration\":\"found\",\"registration_problem\":null,\"organization\":\"Google LLC\",\"first_address\":\"2001:4860::\",\"last_address\":\"2001:4860:ffff:ffff:ffff:ffff:ffff:ffff\",\"block_name\":\"GOOGLE\",\"country\":null,\"abuse\":\"network-abuse@google.com\",\"region\":null,\"city\":null,\"time_zone\":null,\"time_zone_source\":null,\"time_zone_source_date\":null,\"hostname_lookup\":\"found\",\"hostname_problem\":null,\"hostname\":\"dns.google\",\"is_hostname_verified\":true,\"owner\":\"unlisted\",\"lookups_problem\":null}\n"
     );
-    crate::command::tests::reference::assert_documented("details", &outcome.output);
+    reference::assert_documented("details", &outcome.output);
     let offline = run_creating(
         &["details", "8.8.8.8", "--json"],
-        || crate::test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
+        || test_support::engine(TestCapture::with(vec![], Opening::Panics)).parts(),
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(offline.code, 1);
     assert_eq!(
         offline.output,
         "{\"address\":\"8.8.8.8\",\"registration\":\"offline\",\"registration_problem\":\"Not looked up, offline\",\"organization\":null,\"first_address\":null,\"last_address\":null,\"block_name\":null,\"country\":null,\"abuse\":null,\"region\":null,\"city\":null,\"time_zone\":null,\"time_zone_source\":null,\"time_zone_source_date\":null,\"hostname_lookup\":\"offline\",\"hostname_problem\":\"Not looked up, offline\",\"hostname\":null,\"is_hostname_verified\":null,\"owner\":\"unlisted\",\"lookups_problem\":null}\n"
     );
-    crate::command::tests::reference::assert_documented("details", &offline.output);
+    reference::assert_documented("details", &offline.output);
 }
 
 #[test]
@@ -688,16 +672,16 @@ fn details_says_a_lookups_problem_on_the_line_before_the_address() {
     let outcome = run_creating(
         &["details", "8.8.8.8"],
         || {
-            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+            test_support::engine(TestCapture::with(vec![], Opening::Panics))
                 .resolving(ScriptedLookups::default())
                 .watching(ScriptedNetwork::refusing("the fake has no HTTP"))
-                .with_folders(Err(FolderError::Windows(
-                    sniffer_engine::message::Message::new("Windows named no folder"),
-                )))
+                .with_folders(Err(FolderError::Windows(Message::new(
+                    "Windows named no folder",
+                ))))
                 .parts()
         },
         "",
-        crate::recording::create,
+        recording::create,
     );
     assert_eq!(
         outcome.output.lines().take(2).collect::<Vec<_>>(),

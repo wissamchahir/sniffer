@@ -5,8 +5,7 @@ use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, NpcapProblem, NpcapVersion};
 
 use crate::json::Json;
-use crate::table;
-use crate::wording;
+use crate::{table, wording};
 
 pub(crate) fn capture(snapshot: &Snapshot, peers: usize) -> String {
     table::text(&capture_lines(snapshot, peers))
@@ -249,17 +248,17 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
 mod tests {
     use std::net::Ipv4Addr;
 
-    use sniffer_engine::adapter::Absence;
+    use sniffer_engine::adapter::{Absence, CaptureAdapter, Choice, Origin};
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capturing::{CaptureState, PauseReason, Run, RunNumber, Snapshot, Source};
     use sniffer_engine::message::Message;
+    use sniffer_engine::mirroring::Mirroring;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use sniffer_engine::peers::PEER_LIMIT;
     use sniffer_engine::processes::ProcessName;
+    use sniffer_engine::service::Cause;
     use sniffer_engine::test_support::outdated_npcap;
-
-    use sniffer_engine::adapter::{CaptureAdapter, Origin};
-    use sniffer_engine::mirroring::Mirroring;
+    use sniffer_engine::watching::DeviceChoice;
 
     use super::capture;
 
@@ -277,8 +276,8 @@ mod tests {
             offer: None,
             state: CaptureState::Stopped,
             peer_count: 0,
-            device_choice: sniffer_engine::watching::DeviceChoice::AllDevices,
-            mirroring: sniffer_engine::mirroring::Mirroring::Off,
+            device_choice: DeviceChoice::AllDevices,
+            mirroring: Mirroring::Off,
             other_devices: 0,
             can_tell_devices_apart: true,
             packets_before_console_sent: 0,
@@ -286,7 +285,7 @@ mod tests {
             left_out: 0,
             unread_ipv6: 0,
             unread_teredo: 0,
-            choice: sniffer_engine::adapter::Choice::Automatic,
+            choice: Choice::Automatic,
             start_refusal: None,
             process_choice: None,
             other_processes: 0,
@@ -321,13 +320,12 @@ mod tests {
     fn names_the_cause_of_a_failed_address_watch() {
         let mut snapshot = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
         assert!(!capture(&snapshot, 0).contains("Following address changes failed"));
-        snapshot.address_watch_failure = Some(sniffer_engine::service::Cause::Said(
-            sniffer_engine::message::Message::new("an address change that panics"),
-        ));
+        snapshot.address_watch_failure =
+            Some(Cause::Said(Message::new("an address change that panics")));
         assert!(capture(&snapshot, 0).contains(
             "Following address changes failed: an address change that panics. Sniffer keeps capturing.\n"
         ));
-        snapshot.address_watch_failure = Some(sniffer_engine::service::Cause::Unsaid);
+        snapshot.address_watch_failure = Some(Cause::Unsaid);
         assert!(capture(&snapshot, 0).contains(
             "Following address changes failed: it didn't say why. Sniffer keeps capturing.\n"
         ));
@@ -369,20 +367,20 @@ mod tests {
         let mut snapshot = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
         snapshot.unread_ipv6 = 1;
         snapshot.unread_teredo = 120;
-        let text = capture(&snapshot, 0);
+        let text_with_both_kinds = capture(&snapshot, 0);
         assert!(
-            text.contains(
+            text_with_both_kinds.contains(
                 "\n0 peers, 1 IPv6 packet Sniffer can't read yet, \
                  120 Teredo packets Sniffer can't read yet\n"
             ),
-            "{text}"
+            "{text_with_both_kinds}"
         );
         snapshot.unread_ipv6 = 120;
         snapshot.unread_teredo = 0;
-        let text = capture(&snapshot, 0);
+        let later_text = capture(&snapshot, 0);
         assert!(
-            text.contains("\n0 peers, 120 IPv6 packets Sniffer can't read yet\n"),
-            "{text}"
+            later_text.contains("\n0 peers, 120 IPv6 packets Sniffer can't read yet\n"),
+            "{later_text}"
         );
     }
 

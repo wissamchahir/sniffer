@@ -1,12 +1,13 @@
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, Receiver};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::alerts::Alert;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::export;
-use sniffer_engine::lock::Recovered;
+use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::recorder::Recording;
 use sniffer_engine::sniffer::{Need, Sniffer};
 use sniffer_engine::watch::{Revision, WatchView, Watcher};
@@ -14,13 +15,10 @@ use sniffer_engine::watching::DeviceChoice;
 
 use super::stopped;
 use crate::command::{CommandFailure, Format, Host, deadline_at, rendered, write_text};
-use crate::display;
 use crate::export::Save;
 use crate::json::Json;
 use crate::sightings::{self, SightingsLayout};
-use crate::toast;
-use crate::waiting;
-use crate::wording;
+use crate::{display, toast, waiting, wording};
 
 pub(super) enum Typed {
     Pause,
@@ -30,7 +28,7 @@ pub(super) enum Typed {
 
 pub(super) fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
     let (sender, lines) = mpsc::channel();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         for line in typed.lines().map_while(Result::ok) {
             let command = match line.trim() {
                 "pause" => Typed::Pause,
@@ -98,25 +96,26 @@ fn text_frame(
         .map_or_else(String::new, |(recorded, recording)| {
             wording::recording_to(recorded.path, recording)
         });
-    let text = sightings::render(
+    let rendered = sightings::render(
         &view.capture,
         &view.sightings,
         view.now,
         SightingsLayout::Watch,
         view.line.as_ref(),
         watching(view).as_deref(),
-    ) + &recording
-        + &view
-            .arp_warnings
-            .iter()
-            .map(|warning| wording::arp_warning(warning) + "\n")
-            .collect::<String>()
-        + &view
-            .alerts
-            .iter()
-            .map(|alert| wording::alert(alert) + "\n")
-            .collect::<String>()
-        + &notified(host, &view.alerts);
+    );
+    let arp_warnings: String = view
+        .arp_warnings
+        .iter()
+        .flat_map(|warning| [wording::arp_warning(warning), "\n".to_owned()])
+        .collect();
+    let alerts: String = view
+        .alerts
+        .iter()
+        .flat_map(|alert| [wording::alert(alert), "\n".to_owned()])
+        .collect();
+    let notice = notified(host, &view.alerts);
+    let text = format!("{rendered}{recording}{arp_warnings}{alerts}{notice}");
     let separator = if is_next { "\n" } else { "" };
     format!("{separator}{text}")
 }

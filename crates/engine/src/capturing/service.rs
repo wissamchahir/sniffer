@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::mem;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -261,8 +262,8 @@ impl CaptureService {
     }
 
     fn captured(&mut self, run: RunNumber, event: &CaptureEvent, now: Instant) {
-        if let CaptureEvent::Syn(syn) = event {
-            let syn = *syn;
+        if let CaptureEvent::Syn(syn_reference) = event {
+            let syn = *syn_reference;
             if self
                 .capturing
                 .read(|capturing| capturing.admits_syn(run, &syn))
@@ -363,7 +364,7 @@ impl CaptureService {
             return;
         }
         let capacity = self.heard.len();
-        let heard = std::mem::replace(&mut self.heard, Vec::with_capacity(capacity));
+        let heard = mem::replace(&mut self.heard, Vec::with_capacity(capacity));
         if self
             .history
             .as_ref()
@@ -482,7 +483,10 @@ impl Service for CaptureService {
                 let listing = self.listing();
                 self.apply(|capturing| capturing.end(run, end, listing));
             }
-            Event::Captured { run, event } => self.captured(run, &event, now.instant),
+            Event::Captured {
+                run,
+                event: captured_event,
+            } => self.captured(run, &captured_event, now.instant),
         }
     }
 

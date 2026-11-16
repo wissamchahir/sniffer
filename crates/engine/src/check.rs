@@ -1,4 +1,4 @@
-use crate::VariantArray;
+use crate::VariantArray as _;
 use crate::adapter::{self, Absence, AdapterId, CaptureAdapter, ListFailure, Origin};
 use crate::capture::CaptureFailure;
 use crate::capturing::{Adapters, CaptureState, PauseReason, Snapshot, Source};

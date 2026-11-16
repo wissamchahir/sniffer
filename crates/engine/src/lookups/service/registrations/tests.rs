@@ -149,11 +149,11 @@ fn asks_again_for_a_neighbour_after_a_restart() {
     };
     bootstrap(&again);
     again.serve(neighbour_url, 200, answer);
-    let running = run(&again);
+    let again_running = run(&again);
     again.set_reach(Reach::Internet);
-    assert!(running.handle.has_sent(Command::look_up(neighbour)));
+    assert!(again_running.handle.has_sent(Command::look_up(neighbour)));
     assert!(
-        running.has_settled(neighbour, |answers| organization(answers)
+        again_running.has_settled(neighbour, |answers| organization(answers)
             == Some("Google LLC"))
     );
     assert_eq!(again.fetched(), [IANA, neighbour_url]);
@@ -338,10 +338,10 @@ fn waits_out_a_refusal_and_reports_a_bootstrap_it_cannot_read() {
     );
     let broken = Fake::default();
     broken.serve(IANA, 200, b"not json");
-    let running = run(&broken);
+    let broken_running = run(&broken);
     broken.set_reach(Reach::Internet);
-    assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(running.has_settled(GOOGLE, |answers| is_retrying(
+    assert!(broken_running.handle.has_sent(Command::look_up(GOOGLE)));
+    assert!(broken_running.has_settled(GOOGLE, |answers| is_retrying(
         answers,
         &LookupFailure::BootstrapUnreadable
     )));
@@ -659,11 +659,11 @@ fn keeps_answers_so_a_restart_looks_nothing_up_again() {
         shelf_root: Some(scratch.path().to_path_buf()),
         ..Fake::default()
     };
-    let running = run(&again);
+    let again_running = run(&again);
     again.set_reach(Reach::Internet);
-    assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+    assert!(again_running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(
-        running.has_settled(GOOGLE, |answers| answers.registration == Lookup::Nothing
+        again_running.has_settled(GOOGLE, |answers| answers.registration == Lookup::Nothing
             && answers.hostname
                 == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())))
     );

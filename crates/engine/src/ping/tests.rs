@@ -7,6 +7,7 @@ use super::{
     PROBES_PER_HOP, PingOnly, PingRequest, Step, Tally, TraceRequest,
 };
 use crate::line::{Reply, Unreachable};
+use crate::test_support;
 use crate::test_support::{Asked, ManualClock, ScriptedPinger};
 
 const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
@@ -489,15 +490,15 @@ fn sends_no_probe_toward_an_address_that_is_not_one_host() {
 #[test]
 fn measurements_names_the_hops_the_probes_and_the_timeout_of_a_trace() {
     assert_eq!(
-        crate::test_support::measurement("Hops `sniffer traceroute` tries"),
+        test_support::measurement("Hops `sniffer traceroute` tries"),
         Some(u64::from(DEFAULT_MAXIMUM_HOPS))
     );
     assert_eq!(
-        crate::test_support::measurement("Probes `sniffer traceroute` sends for each hop"),
+        test_support::measurement("Probes `sniffer traceroute` sends for each hop"),
         u64::try_from(PROBES_PER_HOP).ok()
     );
     assert_eq!(
-        crate::test_support::measurement("How long `sniffer traceroute` waits for an answer"),
+        test_support::measurement("How long `sniffer traceroute` waits for an answer"),
         u64::try_from(DEFAULT_TIMEOUT.as_millis()).ok()
     );
 }
@@ -505,15 +506,15 @@ fn measurements_names_the_hops_the_probes_and_the_timeout_of_a_trace() {
 #[test]
 fn measurements_names_the_count_the_timeout_and_the_interval() {
     assert_eq!(
-        crate::test_support::measurement("Echoes `sniffer ping` sends"),
+        test_support::measurement("Echoes `sniffer ping` sends"),
         Some(u64::from(DEFAULT_COUNT))
     );
     assert_eq!(
-        crate::test_support::measurement("How long `sniffer ping` waits for an answer"),
+        test_support::measurement("How long `sniffer ping` waits for an answer"),
         u64::try_from(DEFAULT_TIMEOUT.as_millis()).ok()
     );
     assert_eq!(
-        crate::test_support::measurement("Time between `sniffer ping` echoes"),
+        test_support::measurement("Time between `sniffer ping` echoes"),
         Some(INTERVAL.as_secs())
     );
 }

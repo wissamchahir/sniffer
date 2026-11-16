@@ -94,7 +94,7 @@ pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> 
     let year = match fields.year {
         Year::Whole(year) => year,
         Year::LastTwoDigits(last_two_digits) => {
-            let received = match received.duration_since(UNIX_EPOCH) {
+            let received_seconds = match received.duration_since(UNIX_EPOCH) {
                 Ok(after) => i64::try_from(after.as_secs()).ok()?,
                 Err(before) => i64::try_from(before.duration().as_secs())
                     .ok()?
@@ -111,7 +111,7 @@ pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> 
                             fields.month,
                             fields.day,
                             fields.clock,
-                        ) <= received
+                        ) <= received_seconds
                 })?
         }
     };
@@ -153,7 +153,10 @@ fn month_number(text: &str) -> Option<u8> {
         .find_map(|((name, _), number)| (*name == text).then_some(number))
 }
 
-fn digits<Number: FromStr>(text: &str, width: usize) -> Option<Number> {
+fn digits<Number>(text: &str, width: usize) -> Option<Number>
+where
+    Number: FromStr,
+{
     if text.len() != width || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }

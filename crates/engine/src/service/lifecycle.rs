@@ -13,8 +13,10 @@ use super::mailbox::Commands;
 #[cfg(test)]
 use super::mailbox::Letter;
 use super::publisher::{Doorbell, View};
-use crate::lock::Recovered;
+use crate::lock::Recovered as _;
 use crate::message::Message;
+#[cfg(test)]
+use crate::test_support::PATIENCE;
 
 pub(crate) const FINISH_PATIENCE: Duration = Duration::from_secs(30);
 
@@ -179,8 +181,7 @@ impl<S: Service> Handle<S> {
     #[must_use]
     pub fn has_flushed(&self) -> bool {
         let (answered, reply) = mpsc::channel();
-        self.commands.has_posted(Letter::Barrier(answered))
-            && reply.recv_timeout(crate::test_support::PATIENCE).is_ok()
+        self.commands.has_posted(Letter::Barrier(answered)) && reply.recv_timeout(PATIENCE).is_ok()
     }
 
     #[cfg(test)]
@@ -192,8 +193,7 @@ impl<S: Service> Handle<S> {
     #[must_use]
     pub fn has_gone_idle(&self) -> bool {
         let (answered, reply) = mpsc::channel();
-        self.commands.has_posted(Letter::Idle(answered))
-            && reply.recv_timeout(crate::test_support::PATIENCE).is_ok()
+        self.commands.has_posted(Letter::Idle(answered)) && reply.recv_timeout(PATIENCE).is_ok()
     }
 
     #[must_use]

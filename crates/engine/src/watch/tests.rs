@@ -155,11 +155,11 @@ fn moves_for_the_line_only_when_its_delay_jitter_or_loss_as_shown_changes() {
     let mut watcher = Watcher::default();
     let mut line = LineState::new(DEFAULT_TARGET);
     let mut at = clock();
-    let mut echo = |line: &mut LineState, delay: Option<Duration>| {
-        line.record(at, delay);
+    let mut echo = |state: &mut LineState, delay: Option<Duration>| {
+        state.record(at, delay);
         at += Duration::from_secs(1);
         WatchView {
-            line: Some(line.clone()),
+            line: Some(state.clone()),
             ..view(capturing(None))
         }
     };
@@ -295,12 +295,12 @@ fn asks_again_for_a_peers_earlier_sessions_after_the_notebook_failed_to_answer()
     let mut watcher = Watcher::default();
     let address = IpAddr::V4(GOOGLE);
     let asked = std::cell::Cell::new(0);
-    let seen = |watcher: &mut Watcher, answer: Result<u64, Problem>| {
+    let seen = |subject: &mut Watcher, answer: Result<u64, Problem>| {
         let mut sightings = Sightings {
             rows: vec![peer(address, 1)],
             ..Sightings::default()
         };
-        watcher.remember_seen(&mut sightings, |_| {
+        subject.remember_seen(&mut sightings, |_| {
             asked.set(asked.get() + 1);
             answer.clone()
         });

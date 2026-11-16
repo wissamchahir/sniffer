@@ -1,4 +1,5 @@
 use std::ffi::{CString, c_char, c_void};
+use std::marker::PhantomData;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::ptr;
@@ -8,11 +9,13 @@ use super::{
     Capture, Device, DeviceAddress, Error, Functions, Linktype, Offline, PacketHeader, PcapAddress,
     PcapInterface, PcapStat, Sockaddr, SockaddrIn, Stat, Timeval, devices_from, list_with,
 };
+#[cfg(windows)]
+use crate::npcap;
 
 fn exported_functions() -> &'static Functions {
     #[cfg(windows)]
     {
-        super::functions(&crate::npcap::detect().expect("Npcap loads"))
+        super::functions(&npcap::detect().expect("Npcap loads"))
             .expect("wpcap.dll exports every function Sniffer binds")
     }
     #[cfg(not(windows))]
@@ -26,7 +29,7 @@ fn capture_with(functions: Functions) -> Capture<Offline> {
     Capture {
         handle: ptr::null_mut(),
         functions,
-        _marker: std::marker::PhantomData,
+        _marker: PhantomData,
     }
 }
 
@@ -178,7 +181,8 @@ fn frees_the_adapter_list_even_when_it_is_empty() {
 unsafe extern "C" fn find_no_adapters(head: *mut *mut PcapInterface, error: *mut c_char) -> i32 {
     unsafe { *head = ptr::null_mut() };
     for (position, byte) in b"no adapters\0".iter().enumerate() {
-        unsafe { *error.add(position) = c_char::from_ne_bytes([*byte]) };
+        let slot = unsafe { error.add(position) };
+        unsafe { *slot = c_char::from_ne_bytes([*byte]) };
     }
     -1
 }
@@ -341,19 +345,19 @@ fn reads_idle_the_end_and_an_error_from_reading() {
             .map(|packet| packet.data.len()),
         Err(Error::TimeoutExpired)
     );
-    let mut functions = *exported_functions();
-    functions.next = next_at_the_end;
+    let mut ending_functions = *exported_functions();
+    ending_functions.next = next_at_the_end;
     assert_eq!(
-        capture_with(functions)
+        capture_with(ending_functions)
             .next_packet()
             .map(|packet| packet.data.len()),
         Err(Error::NoMorePackets)
     );
-    let mut functions = *exported_functions();
-    functions.next = next_with_an_error;
-    functions.error = read_error;
+    let mut erroring_functions = *exported_functions();
+    erroring_functions.next = next_with_an_error;
+    erroring_functions.error = read_error;
     assert_eq!(
-        capture_with(functions)
+        capture_with(erroring_functions)
             .next_packet()
             .map(|packet| packet.data.len()),
         Err(Error::PcapError("read error".to_owned()))
@@ -458,10 +462,8 @@ fn refuses_a_string_with_a_nul_byte() {
     let mut capture = capture_with(*exported_functions());
     assert_eq!(capture.filter("udp\0"), Err(Error::InvalidInputString));
     #[cfg(windows)]
-    let opened = Capture::<Offline>::from_file(
-        &crate::npcap::detect().expect("Npcap loads"),
-        Path::new("a\0b"),
-    );
+    let opened =
+        Capture::<Offline>::from_file(&npcap::detect().expect("Npcap loads"), Path::new("a\0b"));
     #[cfg(not(windows))]
     let opened = Capture::<Offline>::from_file(Path::new("a\0b"));
     assert!(matches!(opened, Err(Error::InvalidInputString)));

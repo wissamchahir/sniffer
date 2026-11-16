@@ -217,16 +217,16 @@ impl NotebookFile {
             };
             let mut names = BTreeSet::new();
             for item in items {
-                let name = item
+                let list_name = item
                     .text()
                     .ok_or_else(|| entry(address, EntryProblem::NotText(Section::Lists)))?;
-                if !has_words(name) {
+                if !has_words(list_name) {
                     return Err(entry(address, EntryProblem::Empty(Section::Lists)));
                 }
-                if name.len() > LONGEST_LIST_NAME {
+                if list_name.len() > LONGEST_LIST_NAME {
                     return Err(entry(address, EntryProblem::ListNameTooLong));
                 }
-                names.insert(name.to_owned());
+                names.insert(list_name.to_owned());
             }
             if !names.is_empty() {
                 file.lists.insert(peer, names);

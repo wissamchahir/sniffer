@@ -462,7 +462,7 @@ impl Lists {
             || share_shelved.is_stale()
             || facts
                 .flagged
-                .is_some_and(|((), shelved)| shelved.is_stale());
+                .is_some_and(|((), flagged_shelved)| flagged_shelved.is_stale());
         Some(registered(IpType::Hosting, shelved, network, is_stale))
     }
 
