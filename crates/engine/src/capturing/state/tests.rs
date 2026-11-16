@@ -1497,7 +1497,7 @@ fn warns_of_an_arp_spoofer_and_forgets_the_warning_when_a_new_run_starts() {
 #[test]
 fn reads_the_arp_claim_of_each_datagram_the_console_sends_even_one_of_another_device() {
     use crate::arp::Warning;
-    use crate::arp::tests::{CONSOLE, CONSOLE_HARDWARE, PHONE, PHONE_HARDWARE};
+    use crate::arp::tests::{CONSOLE, CONSOLE_HARDWARE, PHONE_HARDWARE};
 
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();
@@ -1525,5 +1525,4 @@ fn reads_the_arp_claim_of_each_datagram_the_console_sends_even_one_of_another_de
             now: PHONE_HARDWARE,
         }]
     );
-    let _ = PHONE;
 }

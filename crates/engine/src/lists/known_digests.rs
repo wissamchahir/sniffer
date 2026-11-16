@@ -74,7 +74,7 @@ impl KnownDigests {
         let hex = digest_of(bytes)
             .iter()
             .fold(String::new(), |mut hex, byte| {
-                let _ = write!(hex, "{byte:02x}");
+                write!(hex, "{byte:02x}").unwrap_or_default();
                 hex
             });
         format!("{hex}  file.mmdb\n").into_bytes()
@@ -104,6 +104,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "a test hashed bytes whose SHA-256 KnownDigests doesn't hold")]
     fn refuses_to_make_up_a_digest_it_does_not_hold() {
-        let _ = KnownDigests::default().sha256(b"bytes no table holds");
+        let _ignored = KnownDigests::default().sha256(b"bytes no table holds");
     }
 }

@@ -97,7 +97,7 @@ mod tests {
 
         #[test]
         fn reads_any_text_as_an_address_or_refuses_it(text in any::<String>()) {
-            let _ = address(&text);
+            drop(address(&text));
         }
     }
 }

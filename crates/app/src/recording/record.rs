@@ -23,7 +23,7 @@ pub(super) fn record(
     let choice = adapter_choice(&options);
     with_engine(host, |sniffer| {
         if process.is_some() {
-            let _ = sniffer.choose_process(process);
+            let _ignored = sniffer.choose_process(process);
         }
         record_to(sniffer, path, choice.as_ref(), duration, output, host)
     })

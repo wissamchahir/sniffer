@@ -71,7 +71,7 @@ impl Log {
         if let Some(written) = &self.0 {
             let written = written.lock().recovered();
             let line = format!("{} {entry}\n", rfc3339(written.clock.now().wall));
-            let _ = append(&written.path, line.as_bytes());
+            drop(append(&written.path, line.as_bytes()));
         }
     }
 }
@@ -288,7 +288,7 @@ mod tests {
         let lines = usize::try_from(LOG_CEILING).expect("the ceiling fits") / line.len();
         let mut full = String::new();
         for number in 0..lines {
-            let _ = write!(full, "{number:08} {line}");
+            write!(full, "{number:08} {line}").unwrap_or_default();
         }
         fs::write(&path, &full).expect("the log is filled");
         assert!(u64::try_from(full.len()).expect("fits") > LOG_CEILING - 100);

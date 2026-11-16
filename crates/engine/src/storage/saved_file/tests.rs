@@ -56,7 +56,7 @@ fn writes_a_file_named_without_a_folder() {
     let name = format!("sniffer-review-{}.csv", process::id());
     let saved = SavedFile::at(Path::new(&name), Policy::Replace).save(b"new");
     let read = fs::read(&name).ok();
-    let _ = fs::remove_file(&name);
+    drop(fs::remove_file(&name));
     assert_eq!(kind(saved), Ok(()));
     assert_eq!(read, Some(b"new".to_vec()));
 }
@@ -263,7 +263,7 @@ fn keeps_a_part_its_writer_holds_open_from_a_sweep() {
         publish: |part: &Path, target: &Path, policy| Disk.publish(part, target, policy),
     };
     for policy in [Policy::Replace, Policy::KeepExisting] {
-        let _ = fs::remove_file(&path);
+        drop(fs::remove_file(&path));
         let saved = SavedFile::at(&path, policy).save_on(&sweeping, b"whole");
         assert_eq!(
             in_flight.lock().expect("the parts in flight").len(),

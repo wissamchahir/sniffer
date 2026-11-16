@@ -766,7 +766,8 @@ impl sniffer_engine::line::Pinger for HeldPinger {
         _timeout: Duration,
         _hop_limit: Option<u8>,
     ) -> sniffer_engine::line::Reply {
-        let _ = sniffer_engine::test_support::waiting_outside(|| self.0.lock().recovered().recv());
+        sniffer_engine::test_support::waiting_outside(|| self.0.lock().recovered().recv())
+            .unwrap_or_default();
         sniffer_engine::test_support::reply_after(target, Some(Duration::from_millis(14)))
     }
 }
@@ -778,7 +779,7 @@ fn held_until_settling() -> (HeldPinger, impl Fn() -> bool + Send + Sync + 'stat
         if waiting_for() == Some(Need::Settled(None))
             && let Some(release) = release.lock().recovered().take()
         {
-            let _ = release.send(());
+            release.send(()).unwrap_or_default();
         }
         false
     };
@@ -822,7 +823,7 @@ impl Write for FailureAfterTheFirstFrame<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.written.extend_from_slice(bytes);
         if let Some(release) = self.release.take() {
-            let _ = release.send(());
+            release.send(()).unwrap_or_default();
             if !crate::test_support::until(self.sniffer, |capture| {
                 capture.state.failure().is_some()
             }) {
@@ -1035,7 +1036,7 @@ impl Write for Releasing<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.written.extend_from_slice(bytes);
         if let Some(release) = self.release.take() {
-            let _ = release.send(());
+            release.send(()).unwrap_or_default();
             if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
                 return Err(std::io::Error::other(
                     "the packet is heard before the next frame",
@@ -1276,7 +1277,7 @@ impl Write for Delivering<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.written.extend_from_slice(bytes);
         if let Some(release) = self.release.take() {
-            let _ = release.send(());
+            release.send(()).unwrap_or_default();
             if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
                 return Err(std::io::Error::other(
                     "the packet is heard before the frame is written",
@@ -1384,7 +1385,7 @@ impl Write for Timed<'_> {
     fn write_all(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
         self.frames.push(self.sniffer.now().instant);
         if let Some(release) = self.release.take() {
-            let _ = release.send(());
+            release.send(()).unwrap_or_default();
             if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
                 return Err(std::io::Error::other(
                     "the packet is heard before the next frame",
@@ -1653,7 +1654,7 @@ struct RefusingOnFirstFrame<'sniffer> {
 impl Write for RefusingOnFirstFrame<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if let Some(release) = self.release.take() {
-            let _ = release.send(());
+            release.send(()).unwrap_or_default();
             if !crate::test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
                 return Err(std::io::Error::other("the peer is heard before the resume"));
             }
@@ -1826,10 +1827,10 @@ struct GatedOwners {
 impl Owners for GatedOwners {
     fn owner(&self, _address: IpAddr) -> Owner {
         if let Some(reached) = self.reached.lock().recovered().take() {
-            let _ = reached.send(());
+            reached.send(()).unwrap_or_default();
         }
         if let Some(release) = self.release.lock().recovered().take() {
-            let _ = release.recv();
+            release.recv().unwrap_or_default();
         }
         Owner::Unlisted
     }

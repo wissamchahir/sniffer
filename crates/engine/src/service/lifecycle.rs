@@ -91,7 +91,7 @@ impl Lifecycle {
     }
 
     fn moves(&self, from: ServicePhase, to: ServicePhase) {
-        let _ =
+        let _ignored =
             self.phase
                 .compare_exchange(from as u8, to as u8, Ordering::AcqRel, Ordering::Acquire);
     }
@@ -140,7 +140,7 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.lifecycle.end();
         self.doorbell.ring();
-        let _ = self.ended.try_send(());
+        self.ended.try_send(()).unwrap_or_default();
     }
 }
 

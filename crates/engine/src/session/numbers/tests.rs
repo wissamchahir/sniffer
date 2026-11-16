@@ -399,6 +399,6 @@ proptest! {
 
     #[test]
     fn reads_any_report_without_panicking(report in any::<String>()) {
-        let _ = Numbers::read(&report);
+        drop(Numbers::read(&report));
     }
 }

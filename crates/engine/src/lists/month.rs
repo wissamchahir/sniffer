@@ -139,7 +139,7 @@ mod tests {
 
         #[test]
         fn reads_any_text_without_panicking(text in any::<String>()) {
-            let _ = Month::parse(&text);
+            let _ignored = Month::parse(&text);
         }
     }
 }

@@ -260,15 +260,15 @@ pub(crate) struct Cities {
 
 impl Cities {
     pub(crate) fn open(download: Vec<u8>) -> Result<Self, GeoIpError> {
-        Reader::from_source(download)
-            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
-            .and_then(|reader| Self::checked(CityReader::Loaded(reader)))
+        let reader = Reader::from_source(download)
+            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
+        Self::checked(CityReader::Loaded(reader))
     }
 
     pub(crate) fn mapped(path: &Path) -> Result<Self, GeoIpError> {
-        unsafe { Reader::open_mmap(path) }
-            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
-            .and_then(|reader| Self::checked(CityReader::Mapped(reader)))
+        let reader = unsafe { Reader::open_mmap(path) }
+            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
+        Self::checked(CityReader::Mapped(reader))
     }
 
     fn checked(reader: CityReader) -> Result<Self, GeoIpError> {

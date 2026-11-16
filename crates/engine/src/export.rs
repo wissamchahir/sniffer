@@ -626,7 +626,7 @@ fn write_json_cell(cell: &Cell, text: &mut String) {
     match cell {
         Cell::Unknown => text.push_str("null"),
         Cell::Number(number) => {
-            let _ = write!(text, "{number}");
+            write!(text, "{number}").unwrap_or_default();
         }
         Cell::Seconds(duration) => text.push_str(&seconds_text(*duration)),
         Cell::Text(content) => json::write_text(content, text),

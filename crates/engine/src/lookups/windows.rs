@@ -451,7 +451,7 @@ mod tests {
                         }
                         DnsOutcome::TimedOut => Wire::unanswered("timed out"),
                     };
-                    let _ = sender.send(wire);
+                    drop(sender.send(wire));
                 },
             );
             let wire = receiver

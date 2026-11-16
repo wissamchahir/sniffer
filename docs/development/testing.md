@@ -137,6 +137,7 @@ Clippy's `pedantic` group is on as warnings, and four of its lints are allowed, 
 | `duration_suboptimal_units` | A time since the Unix epoch reads best in seconds, as `Duration::from_secs(1_794_000_000)`         |
 
 `clippy.toml` bans the standard library's UDP sends and TCP connects, since Sniffer's lookups go through WinHTTP and the DNS API and its capture only listens.
+`.cargo/config.toml` sets `CLIPPY_CONF_DIR` to the repository's root, so Clippy reads this `clippy.toml` even when a caller points it at another folder.
 Npcap's own send functions can't be banned that way, because Windows loads them by name and they are never Rust items, so a test reads the capture's source for them instead.
 The `unreachable_pub` rule in `[workspace.lints.rust]` makes every `pub` item that no other crate can reach `pub(crate)`.
 

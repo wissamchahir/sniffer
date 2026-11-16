@@ -179,7 +179,7 @@ fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         )
     };
     let error = last_error();
-    let _ = unsafe { IcmpCloseHandle(handle) };
+    let _ignored = unsafe { IcmpCloseHandle(handle) };
     reply_from(&Heard {
         replies,
         error,
@@ -222,7 +222,7 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         )
     };
     let error = last_error();
-    let _ = unsafe { IcmpCloseHandle(handle) };
+    let _ignored = unsafe { IcmpCloseHandle(handle) };
     let words = reply.reply.Address.sin6_addr;
     reply_from(&Heard {
         replies,

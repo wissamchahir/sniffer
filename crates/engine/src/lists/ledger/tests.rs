@@ -426,6 +426,6 @@ proptest! {
 
     #[test]
     fn reads_any_bytes_without_panicking(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
-        let _ = decode(&bytes);
+        drop(decode(&bytes));
     }
 }

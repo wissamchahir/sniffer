@@ -318,16 +318,15 @@ impl File {
         let part = into.join(format!("{}{suffix}.part", self.name()));
         fs::copy(&source, &part).map_err(|error| Unopened::File(error.into()))?;
         fs::rename(&part, &target).map_err(|error| Unopened::File(error.into()))?;
-        let _ = fs::remove_file(&source);
+        drop(fs::remove_file(&source));
         Ok(())
     }
 }
 
 fn refuse_a_held_notebook(source: &Path) -> Result<(), Unopened> {
     let read = Database::open_read_only(source).and_then(|database| {
-        database
-            .execute("PRAGMA locking_mode = EXCLUSIVE;")
-            .and_then(|()| read_integer(&database, "PRAGMA user_version"))
+        let () = database.execute("PRAGMA locking_mode = EXCLUSIVE;")?;
+        read_integer(&database, "PRAGMA user_version")
     });
     match read {
         Err(error) if error.is_busy() => Err(error.into()),

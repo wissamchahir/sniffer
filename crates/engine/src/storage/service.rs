@@ -324,7 +324,7 @@ impl Service for StorageService {
     }
 
     fn wake(&mut self, now: Moment) {
-        let _ = self.save(now);
+        drop(self.save(now));
     }
 
     fn end(&mut self, now: Moment) {

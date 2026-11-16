@@ -35,7 +35,7 @@ pub(super) fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
                 "resume" => Typed::Resume,
                 _ => Typed::Note(line),
             };
-            let _ = sender.send(command);
+            drop(sender.send(command));
         }
     });
     lines
@@ -121,7 +121,7 @@ fn text_frame(
 }
 
 fn json_frame(host: &Host<'_>, view: &WatchView) -> Json {
-    let _ = notified(host, &view.alerts);
+    drop(notified(host, &view.alerts));
     Json::Object(vec![
         ("revision", Json::Number(view.revision.number())),
         ("time", Json::Time(view.now)),
@@ -250,14 +250,14 @@ fn obey(sniffer: &Sniffer, typed: &Receiver<Typed>, recorded: Option<&Recorded<'
     for command in typed.try_iter() {
         match command {
             Typed::Pause => {
-                let _ = sniffer.pause();
+                drop(sniffer.pause());
             }
             Typed::Resume => {
-                let _ = sniffer.resume();
+                drop(sniffer.resume());
             }
             Typed::Note(text) => {
                 if let Some(recorded) = recorded {
-                    let _ = recorded.recording.note(&text);
+                    let _ignored = recorded.recording.note(&text);
                 }
             }
         }

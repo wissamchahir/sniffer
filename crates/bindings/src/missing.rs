@@ -5,20 +5,20 @@ use crate::{
     SOCKADDR_IN6_LH_0, SOCKADDR_INET,
 };
 
-#[allow(
+#[expect(
     non_upper_case_globals,
     reason = "Windows names its known folders this way"
 )]
 pub const FOLDERID_LocalAppData: GUID = GUID::from_u128(0xf1b3_2785_6fba_4fcf_9d55_7b8e_7f15_7091);
 
-#[allow(
+#[expect(
     non_upper_case_globals,
     reason = "Windows names its known folders this way"
 )]
 pub const FOLDERID_RoamingAppData: GUID =
     GUID::from_u128(0x3eb6_85db_65f9_4cf6_a03a_e3ef_6572_9f3d);
 
-#[allow(
+#[expect(
     non_upper_case_globals,
     reason = "Windows names its known folders this way"
 )]

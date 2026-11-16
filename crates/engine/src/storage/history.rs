@@ -226,7 +226,7 @@ impl HistoryRecorder {
             Feed::Started(_) => {
                 self.end_run(now);
                 self.pending.push(Pending::Open(StoredRun::new()));
-                let _ = self.save(history, now);
+                drop(self.save(history, now));
             }
             Feed::Resumed(_) => {
                 if !matches!(self.pending.last(), Some(Pending::Open(_))) {
@@ -235,11 +235,11 @@ impl HistoryRecorder {
             }
             Feed::Datagram(datagram) => self.heard(*datagram, false, now),
             Feed::Paused(_) => {
-                let _ = self.save(history, now);
+                drop(self.save(history, now));
             }
             Feed::Closed(_) => {
                 self.end_run(now);
-                let _ = self.save(history, now);
+                drop(self.save(history, now));
             }
         }
     }

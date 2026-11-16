@@ -290,7 +290,8 @@ fn amount<T>(text: &str, unit: &str) -> Option<T>
 where
     T: TryFrom<u64>,
 {
-    whole(text.strip_suffix(unit)?).and_then(|amount| T::try_from(amount).ok())
+    let amount = whole(text.strip_suffix(unit)?)?;
+    T::try_from(amount).ok()
 }
 
 fn times(text: &str) -> Option<Ratio> {

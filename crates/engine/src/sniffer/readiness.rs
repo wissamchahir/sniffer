@@ -302,7 +302,7 @@ impl Sniffer {
                         .min(STATISTICS_INTERVAL),
                 ),
                 None => {
-                    let _ = self.changes.has_woken_within(STATISTICS_INTERVAL);
+                    let _ignored = self.changes.has_woken_within(STATISTICS_INTERVAL);
                 }
             }
         }
@@ -411,7 +411,7 @@ mod tests {
 
     impl Pinger for HeldPinger {
         fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-            let _ = self.0.lock().recovered().recv();
+            self.0.lock().recovered().recv().unwrap_or_default();
             reply_after(target, Some(STEADY_DELAY))
         }
     }
@@ -446,7 +446,7 @@ mod tests {
             ),
             Readiness::Late(Need::Settled(None))
         );
-        let _ = release.send(());
+        release.send(()).unwrap_or_default();
         drop(release);
         assert_eq!(sniffer.stop(), Ok(()));
     }
@@ -477,7 +477,7 @@ mod tests {
             Readiness::Late(Need::Settled(None))
         );
         assert_eq!(looks.load(Ordering::SeqCst), 2);
-        let _ = release.send(());
+        release.send(()).unwrap_or_default();
         drop(release);
         assert_eq!(sniffer.stop(), Ok(()));
     }
@@ -581,7 +581,7 @@ mod tests {
             readiness,
             "a need on a service that already stopped answers the same"
         );
-        let _ = sniffer.stop();
+        drop(sniffer.stop());
     }
 
     #[test]
@@ -613,7 +613,7 @@ mod tests {
             sniffer.ready(&[Need::Settled(None)], None, &is_interrupted),
             Readiness::Interrupted
         );
-        let _ = release.send(());
+        release.send(()).unwrap_or_default();
         drop(release);
         assert_eq!(sniffer.stop(), Ok(()));
     }
@@ -638,7 +638,7 @@ mod tests {
         );
         assert_eq!(*seen.lock().recovered(), vec![Some(Need::Settled(None))]);
         assert_eq!(waiting_for(), None);
-        let _ = release.send(());
+        release.send(()).unwrap_or_default();
         drop(release);
         assert_eq!(sniffer.stop(), Ok(()));
     }

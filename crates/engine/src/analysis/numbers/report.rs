@@ -96,14 +96,15 @@ impl Facts {
             .name
             .text()
             .map_or_else(|| prose(Prose::UnnamedRecording), str::to_owned);
-        let _ = writeln!(
+        writeln!(
             text,
             "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{recording_name}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
             Microseconds::of(self.observed),
             self.packets
-        );
+        )
+        .unwrap_or_default();
         for (measurement, outcome) in self.measure() {
-            let _ = match outcome {
+            match outcome {
                 Outcome::Measured {
                     value: measured,
                     count,
@@ -121,7 +122,8 @@ impl Facts {
                         prose(Prose::Unmeasured(why))
                     )
                 }
-            };
+            }
+            .unwrap_or_default();
         }
         text
     }

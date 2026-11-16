@@ -427,7 +427,7 @@ impl ListsService {
             (Some(watch), None) => Some(watch),
             (None, problem) => problem,
         };
-        let _ = self.lists.update_if(
+        let _ignored = self.lists.update_if(
             |lists| lists.problem != problem,
             |lists| lists.problem.clone_from(&problem),
         );
@@ -520,7 +520,7 @@ fn sweep(place: &ListCache, memories: &[(String, Memory)]) {
     {
         for file in files {
             if !place.ledger.has_file(&file) && !named.contains(&file) {
-                let _ = place.shelf.remove(&file);
+                drop(place.shelf.remove(&file));
             }
         }
     }

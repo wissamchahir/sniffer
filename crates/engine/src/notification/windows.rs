@@ -54,7 +54,7 @@ impl<Callback: Send + Sync + 'static> CallbackRegistration<Callback> {
     unsafe fn deliver(context: *const c_void, notify: impl FnOnce(&Callback)) {
         let callback = unsafe { &*context.cast::<Callback>() };
         let outer = RUNNING.replace(context);
-        let _ = panic::catch_unwind(AssertUnwindSafe(|| notify(callback)));
+        drop(panic::catch_unwind(AssertUnwindSafe(|| notify(callback))));
         RUNNING.set(outer);
     }
 }
@@ -66,7 +66,7 @@ impl<Callback: Send + Sync + 'static> Drop for CallbackRegistration<Callback> {
             callback: self.callback,
         };
         if RUNNING.get() == self.callback.cast_const().cast() {
-            let _ = thread::Builder::new().spawn(move || cancellation.run());
+            drop(thread::Builder::new().spawn(move || cancellation.run()));
         } else {
             cancellation.run();
         }
@@ -277,9 +277,9 @@ impl DnsQuery {
         };
         let cancel = self.cancel.lock().recovered();
         if let Some(cancel) = cancel.as_ref() {
-            let _ = unsafe { DnsCancelQueryRaw(&raw const **cancel) };
+            let _ignored = unsafe { DnsCancelQueryRaw(&raw const **cancel) };
         }
-        let _ = panic::catch_unwind(AssertUnwindSafe(|| answer(outcome)));
+        drop(panic::catch_unwind(AssertUnwindSafe(|| answer(outcome))));
     }
 }
 
@@ -329,7 +329,7 @@ unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_Q
             Some(result) => DnsOutcome::Answered(result),
             None => DnsOutcome::Missing,
         };
-        let _ = panic::catch_unwind(AssertUnwindSafe(|| answer(outcome)));
+        drop(panic::catch_unwind(AssertUnwindSafe(|| answer(outcome))));
     }
     if !results.is_null() {
         unsafe { DnsQueryRawResultFree(results.cast_mut()) };
@@ -388,7 +388,7 @@ mod tests {
             unsafe { LocalFree(HANDLE(description.0.cast())) };
             text
         });
-        let _ = unsafe { CloseHandle(thread) };
+        let _ignored = unsafe { CloseHandle(thread) };
         text
     }
 
@@ -410,7 +410,7 @@ mod tests {
             }
             found = unsafe { Thread32Next(snapshot, &raw mut entry) };
         }
-        let _ = unsafe { CloseHandle(snapshot) };
+        let _ignored = unsafe { CloseHandle(snapshot) };
         count
     }
 
@@ -426,7 +426,9 @@ mod tests {
         for _ in 0..100 {
             let (sender, receiver) = mpsc::channel();
             query("localhost", as_u16::DNS_TYPE_A, options, move |outcome| {
-                let _ = sender.send(matches!(outcome, DnsOutcome::Answered(_)));
+                sender
+                    .send(matches!(outcome, DnsOutcome::Answered(_)))
+                    .unwrap_or_default();
             });
             assert_eq!(receiver.recv_timeout(PATIENCE), Ok(true));
         }
@@ -461,7 +463,7 @@ mod tests {
     fn keeps_running_when_an_address_change_panics() {
         let (sender, receiver) = mpsc::channel::<()>();
         let callback: AddressCallback = Box::new(move || {
-            let _ = sender.send(());
+            sender.send(()).unwrap_or_default();
             panic!("an address change that panics");
         });
         let registration: CallbackRegistration<AddressCallback> = CallbackRegistration {
@@ -472,7 +474,7 @@ mod tests {
             address_changed(registration.callback.cast(), ptr::null(), 0);
         }
         assert_eq!(receiver.try_recv(), Ok(()));
-        let _ = std::mem::ManuallyDrop::new(registration);
+        let _ignored = std::mem::ManuallyDrop::new(registration);
     }
 
     #[test]
@@ -487,11 +489,11 @@ mod tests {
         let changes = Mutex::new(changes);
         let watch = AddressChanges::start(
             move || {
-                let _ = changes.lock().map(|changes| changes.send(()));
+                drop(changes.lock().map(|changes| changes.send(())));
                 panic!("an address change that panics");
             },
             move |cause| {
-                let _ = failures.lock().map(|failures| failures.send(cause));
+                drop(failures.lock().map(|failures| failures.send(cause)));
             },
         )
         .expect("Windows accepts the address watch");
@@ -535,7 +537,9 @@ mod tests {
         Arc::new(DnsQuery {
             name: Vec::new(),
             answer: Mutex::new(Some(Box::new(move |outcome: DnsOutcome<'_>| {
-                let _ = outcomes.send(matches!(outcome, DnsOutcome::TimedOut));
+                outcomes
+                    .send(matches!(outcome, DnsOutcome::TimedOut))
+                    .unwrap_or_default();
             }))),
             cancel: Mutex::new(None),
             deadline: Mutex::new(None),
@@ -552,7 +556,7 @@ mod tests {
         };
         let (ended, has_ended) = mpsc::channel();
         thread::spawn(move || {
-            let _ = ended.send(timer.join().is_ok());
+            ended.send(timer.join().is_ok()).unwrap_or_default();
         });
         has_ended.recv_timeout(PATIENCE) == Ok(true)
     }

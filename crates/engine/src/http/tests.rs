@@ -1125,7 +1125,7 @@ proptest! {
 
     #[test]
     fn reads_no_time_and_never_panics_on_arbitrary_text(text in any::<String>()) {
-        let _ = http_date(&text, time(0));
-        let _ = wait_asked_for(&text, time(0));
+        let _date = http_date(&text, time(0));
+        let _wait = wait_asked_for(&text, time(0));
     }
 }

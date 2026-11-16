@@ -496,8 +496,8 @@ fn a_lookup_that_never_answers_ends_at_its_deadline() {
             "Sniffer's lookups service didn't answer in time.".to_owned()
         ))
     );
-    let _ = release.send(());
-    let _ = sniffer.stop();
+    release.send(()).unwrap_or_default();
+    drop(sniffer.stop());
 }
 
 fn is_always_interrupted() -> bool {
@@ -602,7 +602,7 @@ fn details_names_the_service_that_died_first() {
         ))
     );
     assert_eq!(output, []);
-    let _ = sniffer.stop();
+    drop(sniffer.stop());
 }
 
 #[test]
@@ -618,7 +618,7 @@ fn a_wait_for_an_answer_names_the_lookups_service_that_died() {
             "Sniffer's lookups service stopped: the lookups service gives up".to_owned()
         ))
     );
-    let _ = sniffer.stop();
+    drop(sniffer.stop());
 }
 
 #[test]
@@ -631,7 +631,7 @@ fn details_says_nothing_when_interrupted_while_it_waits_for_a_dead_service() {
         Some(CommandFailure::Interrupted)
     );
     assert_eq!(output, []);
-    let _ = sniffer.stop();
+    drop(sniffer.stop());
 }
 
 #[test]

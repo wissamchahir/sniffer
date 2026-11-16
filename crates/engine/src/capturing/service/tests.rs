@@ -895,8 +895,11 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
                 if matches!(feed, Feed::Datagram(_))
                     && is_holding.swap(false, std::sync::atomic::Ordering::AcqRel)
                 {
-                    let _ = entered.send(());
-                    let _ = gate.lock().recovered().recv_timeout(PATIENCE);
+                    entered.send(()).unwrap_or_default();
+                    gate.lock()
+                        .recovered()
+                        .recv_timeout(PATIENCE)
+                        .unwrap_or_default();
                 }
                 true
             })))
@@ -969,9 +972,9 @@ impl Service for Held {
     fn event(&mut self, feed: Feed, _now: Moment) {
         if self.is_blocked {
             self.is_blocked = false;
-            let _ = self.gate.recv_timeout(PATIENCE);
+            self.gate.recv_timeout(PATIENCE).unwrap_or_default();
         }
-        let _ = self.heard.send(feed);
+        drop(self.heard.send(feed));
     }
 }
 
@@ -996,7 +999,7 @@ fn a_full_feed_queue_still_hears_a_pause() {
     let held_changes = Changes::default();
     let held = start((), &held_changes, move |_, mailbox: Mailbox<Held>| {
         let sink = mailbox.sink_reserving_room(|feed| feed, Feed::is_run_letter);
-        let _ = sink_sender.send(sink);
+        drop(sink_sender.send(sink));
         Held {
             heard: feeds,
             gate,
@@ -1121,7 +1124,7 @@ mod snapshot_benchmark {
         let changes = Changes::default();
         let (sender, receiver) = mpsc::channel();
         let handle = start(initial, &changes, move |publisher, _mailbox| {
-            let _ = sender.send(publisher);
+            drop(sender.send(publisher));
             Quiet(PhantomData)
         })
         .expect("the quiet service starts");
@@ -1166,7 +1169,7 @@ mod snapshot_benchmark {
         let alone_started = Instant::now();
         for _ in 0..UPDATES {
             publisher.update(|state| {
-                let _ = state.captured(RunNumber(1), &from(player, Direction::Sent));
+                let _ignored = state.captured(RunNumber(1), &from(player, Direction::Sent));
             });
         }
         let alone = alone_started.elapsed();
@@ -1182,7 +1185,7 @@ mod snapshot_benchmark {
                 copied += view.read(|state| {
                     if !announced {
                         announced = true;
-                        let _ = begins.send(());
+                        begins.send(()).unwrap_or_default();
                     }
                     state.peers().iter().count()
                 });
@@ -1196,7 +1199,7 @@ mod snapshot_benchmark {
         let shared_started = Instant::now();
         for _ in 0..UPDATES {
             publisher.update(|state| {
-                let _ = state.captured(RunNumber(1), &from(player, Direction::Sent));
+                let _ignored = state.captured(RunNumber(1), &from(player, Direction::Sent));
             });
         }
         let shared = shared_started.elapsed();

@@ -85,7 +85,7 @@ struct Snapshot(HANDLE);
 
 impl Drop for Snapshot {
     fn drop(&mut self) {
-        let _ = unsafe { CloseHandle(self.0) };
+        let _ignored = unsafe { CloseHandle(self.0) };
     }
 }
 

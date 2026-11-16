@@ -33,8 +33,8 @@ impl Hold {
     }
 
     fn wait(&self) {
-        let _ = self.entered.send(());
-        let _ = service::waiting_outside(|| self.release.lock().recovered().recv());
+        self.entered.send(()).unwrap_or_default();
+        service::waiting_outside(|| self.release.lock().recovered().recv()).unwrap_or_default();
     }
 }
 
@@ -175,7 +175,7 @@ impl ScriptedNetwork {
     }
 
     pub fn set_reach(&self, reach: Reach) {
-        let _ = self.has_delivered(reach);
+        let _ignored = self.has_delivered(reach);
     }
 
     #[must_use]

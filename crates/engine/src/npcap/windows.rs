@@ -68,7 +68,7 @@ fn has_registry_key(key: PCWSTR) -> bool {
     if status.0 != ERROR_SUCCESS {
         return false;
     }
-    let _ = unsafe { RegCloseKey(opened) };
+    let _ignored = unsafe { RegCloseKey(opened) };
     true
 }
 
@@ -124,13 +124,13 @@ impl Library {
     }
 
     fn keep_loaded(self) {
-        let _ = std::mem::ManuallyDrop::new(self);
+        let _ignored = std::mem::ManuallyDrop::new(self);
     }
 }
 
 impl Drop for Library {
     fn drop(&mut self) {
-        let _ = unsafe { FreeLibrary(self.0) };
+        let _ignored = unsafe { FreeLibrary(self.0) };
     }
 }
 

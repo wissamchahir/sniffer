@@ -141,7 +141,7 @@ pub(crate) fn write_text(content: &str, text: &mut String) {
             '"' => text.push_str("\\\""),
             '\\' => text.push_str("\\\\"),
             control if control.is_control() => {
-                let _ = write!(text, "\\u{:04x}", u32::from(control));
+                write!(text, "\\u{:04x}", u32::from(control)).unwrap_or_default();
             }
             printable => text.push(printable),
         }
@@ -403,7 +403,7 @@ pub(crate) mod tests {
 
         #[test]
         fn reads_any_bytes_without_panicking(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
-            let _ = parse(&bytes);
+            drop(parse(&bytes));
         }
     }
 }

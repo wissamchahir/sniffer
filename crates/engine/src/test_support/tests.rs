@@ -192,12 +192,12 @@ fn panics_when_the_test_asks_for_a_capture_service_that_dies() {
         ..TestCapture::opened()
     };
     let died = catch_unwind(AssertUnwindSafe(|| {
-        let _ = computer.open(
+        drop(computer.open(
             &capture(),
             Mirroring::Off,
             Sink::new(|_| true),
             Arc::new(Registry::built_in()),
-        );
+        ));
     }));
     died.expect_err("the test capture panics as asked");
 }
@@ -239,8 +239,9 @@ fn lists_the_adapters_again_after_a_change_and_rings_the_watch() {
 fn stops_ringing_a_watch_after_its_guard_is_dropped() {
     let computer = TestCapture::opened();
     let (rings, heard) = mpsc::channel();
+    let _keeps_the_channel_connected = rings.clone();
     let sink = Sink::new(move |()| rings.send(()).is_ok());
-    let watch = computer.watch_addresses(sink.clone(), Sink::new(|_| true));
+    let watch = computer.watch_addresses(sink, Sink::new(|_| true));
     assert_eq!(watch.as_ref().map(drop), Some(()));
     assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
     drop(watch);

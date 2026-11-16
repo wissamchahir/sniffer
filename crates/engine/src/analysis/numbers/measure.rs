@@ -271,13 +271,12 @@ impl Facts {
     }
 
     fn relay_start(&self, timeline: &Timeline, playing: Span) -> Option<u64> {
-        self.relay(timeline, playing.number).and_then(|relay| {
-            relay
-                .packets
-                .iter()
-                .find(|packet| timeline.run(packet.time) == Some(playing.number))
-                .map(|packet| packet.time)
-        })
+        let relay = self.relay(timeline, playing.number)?;
+        relay
+            .packets
+            .iter()
+            .find(|packet| timeline.run(packet.time) == Some(playing.number))
+            .map(|packet| packet.time)
     }
 
     fn silent_players(

@@ -263,7 +263,7 @@ impl LookupService {
             *has_link_changed = true;
         }
         self.link = link;
-        let _ = self.lookups.update_if(
+        let _ignored = self.lookups.update_if(
             |lookups| !lookups.has_link(link),
             |lookups| lookups.set_link(link),
         );

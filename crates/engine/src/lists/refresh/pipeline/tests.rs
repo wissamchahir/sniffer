@@ -21,7 +21,7 @@ use crate::lists::catalogue::{CATALOGUE, Expected, ListKind, ListSource};
 use crate::lists::failure::Failure;
 use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
-use crate::lists::{KnownDigests, ListsSystem};
+use crate::lists::{KnownDigests, ListsSystem as _};
 use crate::location::GeoIpError;
 use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{
@@ -581,7 +581,8 @@ fn placed(index: &Index, address: impl Into<IpAddr>) -> Option<String> {
     let Index::Cities(cities) = index else {
         return None;
     };
-    cities.place(address.into()).and_then(|place| place.city)
+    let place = cities.place(address.into())?;
+    place.city
 }
 
 #[test]

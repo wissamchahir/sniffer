@@ -501,7 +501,7 @@ impl Write for ReportingErrors {
         if written.ends_with(self.expected)
             && let Some(reported) = self.reported.take()
         {
-            let _ = reported.send(());
+            reported.send(()).unwrap_or_default();
         }
         Ok(bytes.len())
     }

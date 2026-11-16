@@ -553,7 +553,7 @@ fn refuses_an_ntlm_challenge_without_the_windows_logon() {
         stream
             .set_read_timeout(Some(PATIENCE))
             .expect("the local test server sets a read timeout");
-        let _ = streams.send(stream.try_clone());
+        drop(streams.send(stream.try_clone()));
         let mut requests = Vec::new();
         while let Some(head) = read_request_head(&mut stream) {
             let is_authorized = head.to_ascii_lowercase().contains("\r\nauthorization:");

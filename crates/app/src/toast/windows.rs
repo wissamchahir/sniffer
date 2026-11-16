@@ -110,7 +110,7 @@ fn register() -> Result<(), Message> {
         .flat_map(u16::to_le_bytes)
         .collect();
     let stored = unsafe { RegSetValueExW(key, DISPLAY_NAME, None, REG_SZ, Some(&name)) };
-    let _ = unsafe { RegCloseKey(key) };
+    let _ignored = unsafe { RegCloseKey(key) };
     registry_status(stored)
 }
 
@@ -221,7 +221,7 @@ mod tests {
             );
             Ok(())
         });
-        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        let _ignored = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
         let setting = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
             .and_then(|notifier| notifier.Setting())
             .expect("Windows reports the setting");

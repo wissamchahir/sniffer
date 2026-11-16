@@ -128,7 +128,7 @@ fn reads_a_list_whose_file_survives_a_lost_ledger_as_downloaded() {
     assert_eq!(cloudflare.records, Some(4));
     assert_eq!(cloudflare.age, Age::Unknown);
     assert_eq!(again.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn replaces_a_saved_list_it_cannot_read() {
         .count();
     assert_eq!(origin_file_count, 1, "{names:?}");
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn says_when_the_lists_ledger_cannot_be_read_and_leaves_it_alone() {
     assert!(is_ledger, "{problem:?}");
     assert!(computer.shelf().join("ledger.tsv").is_dir());
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn keeps_a_lists_ledger_from_a_newer_sniffer() {
         ledger
     );
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn keeps_the_list_files_when_it_cannot_read_the_ledger() {
     ));
     assert!(shelf_files(&computer).contains(&dated.to_owned()));
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn a_start_sweeps_the_partial_files_a_killed_run_left() {
         "the partial file is swept at the service start"
     );
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -342,7 +342,7 @@ fn sweeps_only_the_files_the_ledger_does_not_name() {
     assert!(names.contains(&"ledger.tsv".to_owned()), "{names:?}");
     assert!(names.contains(&"ledger.lock".to_owned()), "{names:?}");
     assert_eq!(refresher.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -369,7 +369,7 @@ fn a_second_sniffer_leaves_the_files_the_ledger_does_not_name() {
     assert!(settle(&third.changes, &third.handle, Lists::is_idle));
     assert!(!shelf_files(&computer).contains(&stray.to_owned()));
     assert_eq!(third.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -422,7 +422,7 @@ fn a_second_sniffer_downloads_a_list_once_not_at_each_start() {
         "the next launch removed the database the second Sniffer downloaded"
     );
     assert_eq!(fourth.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }
 
 #[test]
@@ -472,5 +472,5 @@ fn takes_the_ledger_and_downloads_once_the_holder_closes() {
         computer.asked()
     );
     assert_eq!(second.handle.stop(), Ok(()));
-    let _ = fs::remove_dir_all(computer.root.path());
+    drop(fs::remove_dir_all(computer.root.path()));
 }

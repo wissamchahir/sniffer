@@ -17,13 +17,12 @@ fn opened(
     adapter: &str,
     mirroring: Mirroring,
 ) -> Result<libpcap::Capture<libpcap::Active>, libpcap::Error> {
-    libpcap::Capture::from_device(loaded, adapter).and_then(|inactive| {
-        inactive
-            .promiscuous(mirroring.is_promiscuous())
-            .immediate_mode(true)
-            .timeout(STATISTICS_INTERVAL)
-            .open()
-    })
+    let inactive = libpcap::Capture::from_device(loaded, adapter)?;
+    inactive
+        .promiscuous(mirroring.is_promiscuous())
+        .immediate_mode(true)
+        .timeout(STATISTICS_INTERVAL)
+        .open()
 }
 
 pub fn start(

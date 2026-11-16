@@ -72,7 +72,7 @@ const DOCUMENTATION_ADDRESS: [u8; 4] = [192, 0, 2, 1];
 const DISCARD_PORT: u16 = 9;
 
 #[test]
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "the test sends loopback traffic for the capture to hear"
 )]
@@ -94,10 +94,10 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
     let probe = UdpSocket::bind("0.0.0.0:0").expect("a socket");
     let deadline = Instant::now() + STATISTICS_INTERVAL * 5;
     let counted = std::iter::from_fn(|| {
-        let _ = probe.send_to(
+        drop(probe.send_to(
             &[0; 8],
             (Ipv4Addr::from(DOCUMENTATION_ADDRESS), DISCARD_PORT),
-        );
+        ));
         receiver
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .ok()
@@ -502,7 +502,7 @@ const BLASTERS: usize = 3;
 const FLOOD_SECONDS: u64 = 10;
 const DRAIN_SECONDS: u64 = 10;
 
-#[allow(
+#[expect(
     clippy::disallowed_methods,
     reason = "the test sends loopback traffic for the capture to hear"
 )]

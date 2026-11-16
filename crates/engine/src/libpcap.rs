@@ -59,14 +59,9 @@ mod bindings {
     pub(crate) struct PacketHeader {
         pub ts: Timeval,
         pub caplen: u32,
-        #[allow(dead_code, reason = "the captured length is the length Sniffer reads")]
         pub len: u32,
     }
 
-    #[allow(
-        dead_code,
-        reason = "Npcap writes the whole Windows pcap_stat, which is longer than the three counts Sniffer reads"
-    )]
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
     struct PcapStat {
@@ -85,11 +80,10 @@ mod bindings {
     pub struct Stat {
         pub received: u32,
         pub dropped: u32,
-        #[allow(dead_code, reason = "kept as Npcap reports it, and read by the test")]
         pub if_dropped: u32,
     }
 
-    #[allow(
+    #[expect(
         clippy::enum_variant_names,
         reason = "libpcap's own name for the error"
     )]
@@ -641,10 +635,6 @@ mod bindings {
 #[cfg(windows)]
 pub(crate) use bindings::Active;
 #[cfg(test)]
-#[allow(
-    unused_imports,
-    reason = "the capture tests name the offline link type"
-)]
 pub(crate) use bindings::Offline;
 #[cfg(any(windows, test))]
 pub(crate) use bindings::{Activated, Capture, Device, Error, PacketHeader, Stat};

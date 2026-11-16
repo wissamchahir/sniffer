@@ -1,7 +1,7 @@
 use std::env;
 use std::error::Error;
 
-#[allow(
+#[expect(
     clippy::unnecessary_wraps,
     reason = "the resource step returns an error on Windows and is compiled out elsewhere"
 )]

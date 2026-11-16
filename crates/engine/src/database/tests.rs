@@ -113,12 +113,16 @@ fn refuses_what_it_cannot_hand_to_sqlite() {
         refusal(database.prepare("SELECT 1; SELECT 2").map(|_| ())),
         Some(DatabaseFailure::Refused(DatabaseRefusal::ManyStatements))
     );
-    let _ = database
-        .prepare("SELECT 1; -- a note")
-        .expect("a trailing comment leaves one statement");
-    let _ = database
-        .prepare("SELECT 1;;")
-        .expect("an empty statement is not counted");
+    drop(
+        database
+            .prepare("SELECT 1; -- a note")
+            .expect("a trailing comment leaves one statement"),
+    );
+    drop(
+        database
+            .prepare("SELECT 1;;")
+            .expect("an empty statement is not counted"),
+    );
     let mut insert = database
         .prepare("INSERT INTO words VALUES (?, ?)")
         .expect("an insert");

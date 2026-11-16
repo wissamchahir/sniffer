@@ -484,7 +484,7 @@ impl<'text> Reader<'text, '_> {
             return Err(self.error());
         }
         if self.has_eaten(b'e') || self.has_eaten(b'E') {
-            let _ = self.has_eaten(b'+') || self.has_eaten(b'-');
+            let _ignored = self.has_eaten(b'+') || self.has_eaten(b'-');
             if self.digits() == 0 {
                 return Err(self.error());
             }

@@ -26,7 +26,7 @@ pub(super) fn watch(
     let mut save = options.get(SAVE_FLAG).map(Save::new).transpose()?;
     with_session(host, session, |sniffer| {
         if process.is_some() {
-            let _ = sniffer.choose_process(process);
+            let _ignored = sniffer.choose_process(process);
         }
         follow(
             sniffer,

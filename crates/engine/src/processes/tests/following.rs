@@ -72,12 +72,12 @@ fn sent(remote: Ipv4Addr, local: u16, direction: Direction) -> CaptureEvent {
 }
 
 fn process_of(sniffer: &Sniffer, remote: Ipv4Addr) -> Option<ProcessName> {
-    sniffer
+    let row = sniffer
         .sightings()
         .rows
         .into_iter()
-        .find(|row| row.address == IpAddr::V4(remote))
-        .and_then(|row| row.process)
+        .find(|row| row.address == IpAddr::V4(remote))?;
+    row.process
 }
 
 fn pause_reason(sniffer: &Sniffer) -> Option<PauseReason> {

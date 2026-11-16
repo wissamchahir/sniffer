@@ -484,10 +484,10 @@ fn survives_times_at_the_end_of_the_clock() {
 
     let mut text = format!("{}\n", first_line());
     for run in 1..=40 {
-        let _ = write!(
+        write!(
             text,
             "0.000000 resumed {run} this-pc 192.168.1.0/24 {{D2C4A6E8}}\n500000000000.000000 paused {run}\n"
-        );
+        ).unwrap_or_default();
     }
     assert_eq!(facts(&text).observed, u64::MAX);
 }

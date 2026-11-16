@@ -60,7 +60,7 @@ impl Probe {
         Errand {
             errands: Arc::clone(&self.errands),
             ring: Arc::new(move || {
-                let _ = letters.try_send(Letter::Ring);
+                drop(letters.try_send(Letter::Ring));
             }),
         }
     }
@@ -92,7 +92,7 @@ impl Askers {
 
     pub(super) fn answer_idle(&mut self) {
         for asker in self.0.drain(..) {
-            let _ = asker.send(());
+            asker.send(()).unwrap_or_default();
         }
     }
 
@@ -103,7 +103,7 @@ impl Askers {
         match letter {
             #[cfg(test)]
             Letter::Barrier(answered) => {
-                let _ = answered.send(());
+                answered.send(()).unwrap_or_default();
                 true
             }
             Letter::Idle(asker) => {

@@ -387,7 +387,7 @@ pub(crate) mod tests {
 
         #[test]
         fn reads_any_bytes_without_panicking(frame in collection::vec(any::<u8>(), 0..80)) {
-            let _ = read_claim(&frame, LinkLayer::Ethernet);
+            let _ignored = read_claim(&frame, LinkLayer::Ethernet);
         }
     }
 }

@@ -957,8 +957,8 @@ struct HeldPinger {
 
 impl Pinger for HeldPinger {
     fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        let _ = self.started.send(());
-        let _ = self.gate.lock().recovered().recv();
+        self.started.send(()).unwrap_or_default();
+        self.gate.lock().recovered().recv().unwrap_or_default();
         Reply::TimedOut
     }
 }

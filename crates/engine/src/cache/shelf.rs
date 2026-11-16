@@ -52,7 +52,7 @@ impl Shelf {
             .filter(|entry| entry.file_name().to_string_lossy().ends_with(PARTIAL))
             .filter(|entry| File::open(entry.path()).is_ok_and(|file| file.try_lock().is_ok()))
             .for_each(|entry| {
-                let _ = fs::remove_file(entry.path());
+                drop(fs::remove_file(entry.path()));
             });
     }
 
@@ -198,7 +198,7 @@ pub(crate) struct Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        let _ = self.file.unlock();
+        drop(self.file.unlock());
     }
 }
 
@@ -221,7 +221,7 @@ struct Partial {
 impl Drop for Partial {
     fn drop(&mut self) {
         if !self.is_committed {
-            let _ = fs::remove_file(&self.path);
+            drop(fs::remove_file(&self.path));
         }
     }
 }

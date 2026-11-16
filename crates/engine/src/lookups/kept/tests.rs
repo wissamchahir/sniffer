@@ -777,8 +777,8 @@ proptest! {
 
     #[test]
     fn reads_any_registration_text_without_panicking(text in any::<String>(), address in any::<u32>()) {
-        let _ = read_registration(&text, ipv4(address.to_be_bytes()));
-        let _ = lines(&text);
+        drop(read_registration(&text, ipv4(address.to_be_bytes())));
+        drop(lines(&text));
     }
 }
 

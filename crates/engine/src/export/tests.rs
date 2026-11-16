@@ -293,10 +293,8 @@ fn writes_the_header_and_every_row_from_the_one_column_list() {
 fn writes_the_sent_peaks_before_the_received_totals_as_the_reference_shows() {
     let names: Vec<&str> = column_names().collect();
     let after = |name: &str| {
-        names
-            .iter()
-            .position(|column| *column == name)
-            .and_then(|position| names.get(position + 1).copied())
+        let position = names.iter().position(|column| *column == name)?;
+        names.get(position + 1).copied()
     };
     assert_eq!(after("sent_rate_bytes"), Some("sent_packets_peak"));
     assert_eq!(after("sent_bytes_peak_at"), Some("received_bytes"));

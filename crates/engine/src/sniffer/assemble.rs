@@ -40,10 +40,10 @@ pub(super) struct Wiring(OnceLock<StartError>);
 impl Wiring {
     pub(super) fn join(&self, is_joined: bool, next: Step) {
         if !is_joined {
-            let _ = self.0.set(StartError {
+            drop(self.0.set(StartError {
                 thread: CaptureService::THREAD.to_owned(),
                 failure: StartFailure::StoppedBefore(next),
-            });
+            }));
         }
     }
 
@@ -98,7 +98,7 @@ struct NoLookups;
 
 impl LookupSystem for NoLookups {
     fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-        let _ = reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
+        let _ignored = reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
     }
 }
 

@@ -1045,12 +1045,7 @@ fn a_failure_survives_a_resume_and_a_later_packet_until_a_save_succeeds() {
     );
     assert!(is_failing(&recorder));
     assert_eq!(recorder.due(), Some(clock.at(7).instant));
-    feed(
-        &mut recorder,
-        &history,
-        &Feed::Resumed(run.clone()),
-        clock.at(3),
-    );
+    feed(&mut recorder, &history, &Feed::Resumed(run), clock.at(3));
     assert!(is_failing(&recorder));
     assert_eq!(recorder.due(), Some(clock.at(7).instant));
     feed(

@@ -38,23 +38,24 @@ fn notices(
 ) -> String {
     let mut text = String::new();
     if let Some(problem) = &report.problem {
-        let _ = write!(text, "\n{}\n", wording::lists_problem(problem));
+        write!(text, "\n{}\n", wording::lists_problem(problem)).unwrap_or_default();
     }
     match (trial, asked) {
         (Some(trial), _) => {
-            let _ = write!(text, "\n{}\n", wording::tried(trial));
+            write!(text, "\n{}\n", wording::tried(trial)).unwrap_or_default();
         }
         (None, Some((key, from))) => {
-            let _ = write!(text, "\n{}\n", wording::unfinished_trial(key, from));
+            write!(text, "\n{}\n", wording::unfinished_trial(key, from)).unwrap_or_default();
         }
         (None, None) => {}
     }
-    let _ = write!(
+    write!(
         text,
         "\n{}\n\n{}\n",
         wording::CREDITS_HEADING,
         wording::credits()
-    );
+    )
+    .unwrap_or_default();
     text
 }
 

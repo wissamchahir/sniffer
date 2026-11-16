@@ -328,7 +328,7 @@ fn refuses_more_addresses_than_a_capture_keeps() {
     for index in 0..=MOST_ADDRESSES {
         let third = u8::try_from(index / 256).expect("a third byte");
         let fourth = u8::try_from(index % 256).expect("a fourth byte");
-        let _ = writeln!(text, "10.0.{third}.{fourth}");
+        writeln!(text, "10.0.{third}.{fourth}").unwrap_or_default();
     }
     assert_eq!(
         AddressList::read(Cursor::new(text)),

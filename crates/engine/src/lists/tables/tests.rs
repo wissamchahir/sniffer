@@ -53,10 +53,10 @@ fn built_in_rows() -> Vec<Json> {
 fn is_a_date(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();
     let number = |index: usize, digits: usize| {
-        parts
-            .get(index)
-            .filter(|part| part.len() == digits && part.bytes().all(|byte| byte.is_ascii_digit()))
-            .and_then(|part| part.parse::<u32>().ok())
+        let part = parts.get(index).filter(|part| {
+            part.len() == digits && part.bytes().all(|byte| byte.is_ascii_digit())
+        })?;
+        part.parse::<u32>().ok()
     };
     parts.len() == 3
         && number(0, 4).is_some()
