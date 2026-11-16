@@ -181,21 +181,19 @@ impl File {
         let kept = self.first_free_corrupt_name(folder);
         fs::rename(folder.join(name), folder.join(&kept))
             .map_err(|error| Unopened::File(error.into()))?;
-        for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
-            let source = folder.join(format!("{name}{suffix}"));
-            if source.exists() {
-                fs::rename(&source, folder.join(format!("{kept}{suffix}")))
-                    .map_err(|error| Unopened::File(error.into()))?;
-            }
-        }
+        self.move_sidecars(folder, &kept)?;
         Ok(kept)
     }
 
     fn set_sidecars_aside(self, folder: &Path) -> Result<(), Unopened> {
-        let name = self.name();
         let kept = self
             .newest_corrupt_name_without_sidecars(folder)
             .unwrap_or_else(|| self.first_free_corrupt_name(folder));
+        self.move_sidecars(folder, &kept)
+    }
+
+    fn move_sidecars(self, folder: &Path, kept: &str) -> Result<(), Unopened> {
+        let name = self.name();
         for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
             let source = folder.join(format!("{name}{suffix}"));
             if source.exists() {

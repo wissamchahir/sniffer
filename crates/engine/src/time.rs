@@ -18,6 +18,40 @@ pub(crate) struct Date {
     pub day: u8,
 }
 
+pub(crate) struct Utc {
+    pub date: Date,
+    pub hour: u64,
+    pub minute: u64,
+    pub second: u64,
+    pub nanosecond: u32,
+}
+
+pub(crate) fn utc_of(time: SystemTime) -> Utc {
+    let since = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
+    let seconds = since.as_secs();
+    let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
+    let rest = seconds % seconds_per_day;
+    let (hour, minute) = (
+        SECONDS_PER_HOUR.unsigned_abs(),
+        SECONDS_PER_MINUTE.unsigned_abs(),
+    );
+    Utc {
+        date: date_of_days(i64::try_from(seconds / seconds_per_day).unwrap_or(i64::MAX)),
+        hour: rest / hour,
+        minute: rest % hour / minute,
+        second: rest % minute,
+        nanosecond: since.subsec_nanos(),
+    }
+}
+
+pub(crate) fn decimals(nanoseconds: u32) -> String {
+    if nanoseconds == 0 {
+        return String::new();
+    }
+    let digits = format!("{nanoseconds:09}");
+    format!(".{}", digits.trim_end_matches('0'))
+}
+
 #[must_use]
 #[expect(
     clippy::cast_possible_truncation,

@@ -9,7 +9,7 @@ use crate::table;
 use crate::wording;
 
 pub(crate) fn capture(snapshot: &Snapshot, peers: usize) -> String {
-    format!("{}\n", capture_lines(snapshot, peers).join("\n"))
+    table::text(&capture_lines(snapshot, peers))
 }
 
 pub(crate) fn capture_lines(snapshot: &Snapshot, peers: usize) -> Vec<String> {
@@ -202,7 +202,7 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
     if automatic.is_none() {
         lines.push(wording::no_automatic_adapter());
     }
-    format!("{}\n", lines.join("\n"))
+    table::text(&lines)
 }
 
 #[cfg(test)]

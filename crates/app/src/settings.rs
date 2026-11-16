@@ -49,7 +49,7 @@ fn settings(
                     ]
                 });
                 let lines = table::headed(&wording::SETTING_HEADINGS, rows);
-                format!("{}\n", lines.join("\n"))
+                table::text(&lines)
             },
             || {
                 Json::Object(vec![(

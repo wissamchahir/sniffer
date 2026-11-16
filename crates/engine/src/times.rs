@@ -51,9 +51,9 @@ impl PeerTimes {
         Self {
             last_session: history.latest_session(),
             all_time: Some(Times {
-                rejoins: history.rejoins(),
-                first_seen: history.first_seen,
-                last_seen: history.last_seen,
+                rejoins: history.summary.rejoins(),
+                first_seen: history.summary.first_seen,
+                last_seen: history.summary.last_seen,
                 last_rejoin: history.last_rejoin(),
                 stayed: history.stayed(),
             }),
@@ -67,20 +67,22 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{PeerTimes, Times};
-    use crate::storage::{PeerHistory, SeenCounts};
+    use crate::storage::{PeerHistory, PeerSummary, SeenCounts};
 
     #[test]
     fn a_history_without_joins_has_no_session_side() {
         let first = SystemTime::UNIX_EPOCH + Duration::from_secs(10);
         let last = first + Duration::from_secs(100);
         let history = PeerHistory {
-            address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
-            first_seen: first,
-            last_seen: last,
-            sniffs: 2,
+            summary: PeerSummary {
+                address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+                first_seen: first,
+                last_seen: last,
+                sniffs: 2,
+                join_count: 3,
+                seen: SeenCounts::default(),
+            },
             joins: Vec::new(),
-            join_count: 3,
-            seen: SeenCounts::default(),
         };
         assert_eq!(
             PeerTimes::of_history(&history),

@@ -45,6 +45,12 @@ impl Wiring {
             })
         })
     }
+
+    fn checked<T>(&self, started: Result<T, StartError>) -> Result<T, StartError> {
+        let started = started?;
+        self.check()?;
+        Ok(started)
+    }
 }
 
 pub struct Parts {
@@ -138,17 +144,19 @@ fn start_session(
     events: Option<Mailbox<StorageService>>,
     capture: Commands<CaptureService>,
     changes: &Changes,
-    wiring: Arc<Wiring>,
+    wiring: &Arc<Wiring>,
 ) -> Result<Handle<SessionService>, StartError> {
-    start(Session::new(numbers), changes, move |publisher, mailbox| {
+    let wire = Arc::clone(wiring);
+    let started = start(Session::new(numbers), changes, move |publisher, mailbox| {
         let fallback = Sink::new(|_: Event| false);
         let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
-        wiring.join(
+        wire.join(
             capture.has_subscribed(Subscription::History(history_sink(&mailbox, |feeds| feeds))),
             Step::SessionFeed,
         );
         SessionService::new(publisher, owners, history)
-    })
+    });
+    wiring.checked(started)
 }
 
 struct LookupInputs {
@@ -167,7 +175,7 @@ fn start_lookups(
 ) -> Result<Handle<LookupService>, StartError> {
     let feeds = capture.commands();
     let wire = Arc::clone(wiring);
-    start(Lookups::default(), changes, move |publisher, mailbox| {
+    let started = start(Lookups::default(), changes, move |publisher, mailbox| {
         wire.join(
             feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
             Step::LookupPeers,
@@ -181,7 +189,8 @@ fn start_lookups(
         } = inputs;
         LookupService::new(publisher, system, network, folders, mailbox, special)
             .enabled(is_enabled)
-    })
+    });
+    wiring.checked(started)
 }
 
 fn start_capturing(
@@ -262,9 +271,7 @@ fn start_lists(
             special,
         )
     });
-    let lists = lists?;
-    wiring.check()?;
-    Ok(lists)
+    wiring.checked(lists)
 }
 
 fn start_line(
@@ -276,7 +283,7 @@ fn start_line(
 ) -> Result<Handle<LineService>, StartError> {
     let feed = capture.commands();
     let wire = Arc::clone(wiring);
-    start(
+    let started = start(
         LineState::new(target),
         changes,
         move |publisher, mailbox| {
@@ -288,7 +295,8 @@ fn start_line(
             );
             LineService::new(publisher, pinger)
         },
-    )
+    );
+    wiring.checked(started)
 }
 
 impl Sniffer {
@@ -318,7 +326,6 @@ impl Sniffer {
             &wiring,
         );
         let line = started?;
-        wiring.check()?;
         let lookups = start_lookups(
             &changes,
             &capture,
@@ -332,7 +339,6 @@ impl Sniffer {
             &wiring,
         );
         let lookups = lookups?;
-        wiring.check()?;
         let lists = start_lists(
             &changes,
             &capture,
@@ -351,11 +357,10 @@ impl Sniffer {
                     events,
                     capture.commands(),
                     &changes,
-                    Arc::clone(&wiring),
+                    &wiring,
                 )
             })
             .transpose()?;
-        wiring.check()?;
         Ok(Self {
             changes,
             capture,

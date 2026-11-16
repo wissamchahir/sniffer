@@ -1,3 +1,9 @@
+use std::borrow::Borrow;
+
+pub(crate) fn text<S: Borrow<str>>(lines: &[S]) -> String {
+    format!("{}\n", lines.join("\n"))
+}
+
 pub(crate) fn headed(headings: &[&str], rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
     let headings = headings.iter().map(|&heading| heading.to_owned()).collect();
     lines(std::iter::once(headings).chain(rows))

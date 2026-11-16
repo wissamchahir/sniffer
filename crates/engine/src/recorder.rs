@@ -2,8 +2,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
 
@@ -213,15 +212,13 @@ fn attach_on(
     changes: &Changes,
     output: Output,
 ) -> Result<Handle<Recorder>, StartError> {
-    let is_joined = Arc::new(AtomicBool::new(false));
-    let joined = Arc::clone(&is_joined);
-    let handle = service::start_on(
-        thread,
-        Progress::default(),
-        changes,
-        move |progress, mailbox| Recorder::new(progress, &mailbox, output, capture, view, &joined),
-    )?;
-    if is_joined.load(Ordering::Acquire) {
+    let mut has_joined = false;
+    let handle = service::start_on(thread, Progress::default(), changes, |progress, mailbox| {
+        let recorder = Recorder::new(progress, &mailbox, output, capture, view);
+        has_joined = recorder.has_joined;
+        recorder
+    })?;
+    if has_joined {
         return Ok(handle);
     }
     let _ = handle.stop();
@@ -281,14 +278,12 @@ impl Recorder {
         output: Output,
         capture: &Commands<CaptureService>,
         view: View<Capturing>,
-        is_joined: &AtomicBool,
     ) -> Self {
         let has_joined = capture.has_subscribed(Subscription::Feed(
             mailbox.sink_reserving_room(Event::Feed, Feed::is_run_letter),
         )) && capture.has_subscribed(Subscription::Syns(
             mailbox.sink_reserving_room(Event::Syn, |_: &Syn| false),
         ));
-        is_joined.store(has_joined, Ordering::Release);
         Self {
             progress,
             written: Written::default(),

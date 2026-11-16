@@ -1,7 +1,6 @@
 #[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
 use std::net::IpAddr;
-use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use super::{Sniffer, wait_for_answer};
@@ -180,36 +179,38 @@ impl Sniffer {
         if let Some(choice) = choice {
             self.capture.has_sent(Command::Choose(choice.clone()));
         }
-        let (reply, answer) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
-        self.capture.has_sent(Command::Start(reply));
-        self.answer(&self.capture, &answer, wait, |answer| {
-            matches!(answer, StartAnswer::Refused(StartRefusal::Stopped))
-        })
+        self.ask(
+            &self.capture,
+            &StartAnswer::Refused(StartRefusal::Stopped),
+            Command::Start,
+            wait,
+        )
         .map_or_else(|readiness| readiness, |_| Readiness::Ready)
     }
 
     fn try_list(&self, key: &str, from: &HttpsAddress, wait: &Wait<'_>) -> Readiness {
-        let (reply, answer) = Reply::channel(TrialAnswer::Stopped);
-        self.lists.has_sent(crate::lists::Command::Try {
-            key: key.to_owned(),
-            from: from.clone(),
-            reply,
-        });
-        self.answer(&self.lists, &answer, wait, |answer| {
-            matches!(answer, TrialAnswer::Stopped)
-        })
+        self.ask(
+            &self.lists,
+            &TrialAnswer::Stopped,
+            |reply| crate::lists::Command::Try {
+                key: key.to_owned(),
+                from: from.clone(),
+                reply,
+            },
+            wait,
+        )
         .map_or_else(|readiness| readiness, |_| Readiness::Ready)
     }
 
     fn look_up(&self, addresses: &[IpAddr], wait: &Wait<'_>) -> Readiness {
         let mut waiting = Vec::new();
         for address in addresses {
-            let (reply, answer) = Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
-            self.lookups
-                .has_sent(lookups::Command::LookUp(*address, reply));
-            let answered = self.answer(&self.lookups, &answer, wait, |answer| {
-                matches!(answer, LookUpAnswer::Refused(LookUpRefusal::Stopped))
-            });
+            let answered = self.ask(
+                &self.lookups,
+                &LookUpAnswer::Refused(LookUpRefusal::Stopped),
+                |reply| lookups::Command::LookUp(*address, reply),
+                wait,
+            );
             match answered {
                 Ok(LookUpAnswer::Refused(LookUpRefusal::NotPublic)) => {}
                 Ok(_) => waiting.push(*address),
@@ -223,20 +224,22 @@ impl Sniffer {
         })
     }
 
-    fn answer<S: Service, T>(
+    fn ask<S: Service, T: Clone + PartialEq + Send + 'static>(
         &self,
         service: &Handle<S>,
-        answer: &Receiver<T>,
+        lost: &T,
+        command: impl FnOnce(Reply<T>) -> S::Command,
         wait: &Wait<'_>,
-        is_stopped: impl Fn(&T) -> bool,
     ) -> Result<T, Readiness> {
+        let (reply, answer) = Reply::channel(lost.clone());
+        service.has_sent(command(reply));
         match wait_for_answer(
-            answer,
+            &answer,
             &self.changes.clock(),
             wait.deadline,
             wait.is_interrupted,
         ) {
-            Waited::Ready(answer) if !is_stopped(&answer) => Ok(answer),
+            Waited::Ready(answer) if answer != *lost => Ok(answer),
             Waited::Ready(_) | Waited::Stopped(_) => {
                 Err(self.until(wait, || ended(service).unwrap_or(Check::Waiting)))
             }

@@ -6,6 +6,7 @@ use sniffer_engine::ping::Tally;
 
 use super::general::{JSON_LINES_OPTION, counted};
 use crate::command::{COUNT_FLAG, CommandOption, CommandText, PEER_FLAG, TIMEOUT_FLAG};
+use crate::table;
 
 pub(crate) const PING_COMMAND: CommandText = CommandText {
     usage: "sniffer ping (ADDRESS | --peer ADDRESS) [--count N] [--timeout MILLISECONDS] [--json]",
@@ -178,7 +179,7 @@ pub(crate) fn ping_tally(target: IpAddr, count: u32, tally: &Tally) -> String {
             counted(count, "echo", "echoes")
         ));
     }
-    format!("{}\n", lines.join("\n"))
+    table::text(&lines)
 }
 
 #[cfg(test)]

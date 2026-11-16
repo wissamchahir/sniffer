@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    COLUMNS, Cell, csv, csv_field, json as json_text, kind_key, matched_kind, matched_name,
+    Cell, column_names, csv, csv_field, json as json_text, kind_key, matched_kind, matched_name,
     matched_network, state_key,
 };
 use crate::VariantArray;
@@ -137,9 +137,8 @@ fn records(text: &str) -> Vec<Vec<String>> {
 }
 
 fn column(name: &str) -> usize {
-    COLUMNS
-        .iter()
-        .position(|column| column.name == name)
+    column_names()
+        .position(|column| column == name)
         .expect("a known column")
 }
 
@@ -161,7 +160,7 @@ fn values(text: &str) -> Vec<Json> {
 #[test]
 fn writes_the_header_and_every_row_from_the_one_column_list() {
     let saved = csv(&with(vec![sighting(address(7))]), at(1_762_527_386));
-    let header: Vec<&str> = COLUMNS.iter().map(|column| column.name).collect();
+    let header: Vec<&str> = column_names().collect();
     assert_eq!(
         records(&saved)
             .first()
@@ -291,7 +290,7 @@ fn writes_the_header_and_every_row_from_the_one_column_list() {
 
 #[test]
 fn writes_the_sent_peaks_before_the_received_totals_as_the_reference_shows() {
-    let names: Vec<&str> = COLUMNS.iter().map(|column| column.name).collect();
+    let names: Vec<&str> = column_names().collect();
     let after = |name: &str| {
         names
             .iter()
@@ -321,7 +320,7 @@ fn writes_the_sent_peaks_before_the_received_totals_as_the_reference_shows() {
 }
 
 #[test]
-fn quotes_each_character_rfc_4180_names() {
+fn quotes_each_character_rfc_4180_column_names() {
     assert_eq!(csv_field(&Cell::Text("a,b".to_owned())), "\"a,b\"");
     assert_eq!(csv_field(&Cell::Text("a\"b".to_owned())), "\"a\"\"b\"");
     assert_eq!(csv_field(&Cell::Text("a\nb".to_owned())), "\"a\nb\"");
@@ -483,7 +482,7 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
 }
 
 #[test]
-fn writes_the_owner_of_each_peer_as_the_class_analyse_names() {
+fn writes_the_owner_of_each_peer_as_the_class_analyse_column_names() {
     let rows: Vec<Sighting> = Owner::VARIANTS
         .iter()
         .copied()
@@ -574,7 +573,7 @@ fn leaves_out_hidden_peers_and_keeps_the_frame_order() {
 #[test]
 fn writes_an_empty_table_as_a_header_and_no_rows() {
     let saved = csv(&Sightings::default(), at(1_762_527_386));
-    let header: Vec<&str> = COLUMNS.iter().map(|column| column.name).collect();
+    let header: Vec<&str> = column_names().collect();
     assert_eq!(records(&saved).len(), 1);
     assert_eq!(
         records(&saved)

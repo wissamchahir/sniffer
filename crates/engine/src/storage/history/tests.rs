@@ -198,6 +198,7 @@ fn counts_each_rolling_period_at_the_edge_of_its_last_packet() {
                 peer(&history, address, now)
                     .expect("a query")
                     .expect("the peer")
+                    .summary
                     .seen,
                 expected
             );
@@ -296,9 +297,9 @@ fn two_joins_in_one_session_count_once() {
     let found = peer(&history, friend, now)
         .expect("a query")
         .expect("the friend");
-    assert_eq!((found.sniffs, found.join_count), (1, 2));
+    assert_eq!((found.summary.sniffs, found.summary.join_count), (1, 2));
     assert_eq!(
-        found.seen,
+        found.summary.seen,
         SeenCounts {
             day: 1,
             week: 1,
@@ -347,9 +348,9 @@ fn counts_an_ipv6_peer_the_same_way_as_an_ipv4_peer() {
     let ipv6 = peer(&history, peers[1], now)
         .expect("a query")
         .expect("the IPv6 peer");
-    assert_eq!(ipv4.seen, ipv6.seen);
+    assert_eq!(ipv4.summary.seen, ipv6.summary.seen);
     assert_eq!(
-        ipv6.seen,
+        ipv6.summary.seen,
         SeenCounts {
             day: 1,
             week: 1,
@@ -394,7 +395,14 @@ fn a_rejoining_datagram_starts_a_new_join_so_the_later_packet_is_not_in_the_old_
     let found = peer(&history, FRIEND.into(), at_now())
         .expect("a query")
         .expect("the friend");
-    assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
+    assert_eq!(
+        (
+            found.summary.sniffs,
+            found.summary.join_count,
+            found.summary.rejoins()
+        ),
+        (1, 2, 1)
+    );
     let joins: Vec<(SystemTime, SystemTime, u64, u64)> = found
         .joins
         .iter()
@@ -458,8 +466,18 @@ fn a_join_whose_first_moves_onto_another_join_is_still_saved() {
     let found = peer(&history, FRIEND.into(), at_now())
         .expect("a query")
         .expect("the friend");
-    assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
-    assert_eq!((found.first_seen, found.last_seen), (wall(5), wall(10)));
+    assert_eq!(
+        (
+            found.summary.sniffs,
+            found.summary.join_count,
+            found.summary.rejoins()
+        ),
+        (1, 2, 1)
+    );
+    assert_eq!(
+        (found.summary.first_seen, found.summary.last_seen),
+        (wall(5), wall(10))
+    );
     let joins: Vec<(SystemTime, SystemTime, u64, u64, u64, u64)> = found
         .joins
         .iter()
@@ -616,8 +634,18 @@ fn counts_in_memory_and_saves_five_seconds_after_the_first_unsaved_packet() {
     let found = peer(&history, FRIEND.into(), at_now())
         .expect("a query")
         .expect("the friend is in history");
-    assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 1, 0));
-    assert_eq!((found.first_seen, found.last_seen), (wall(1), wall(9)));
+    assert_eq!(
+        (
+            found.summary.sniffs,
+            found.summary.join_count,
+            found.summary.rejoins()
+        ),
+        (1, 1, 0)
+    );
+    assert_eq!(
+        (found.summary.first_seen, found.summary.last_seen),
+        (wall(1), wall(9))
+    );
     assert_eq!(found.joins, [counted_join()]);
     let addresses: Vec<IpAddr> = everyone(&history, at_now())
         .expect("a query")
@@ -694,8 +722,11 @@ fn a_new_run_closes_the_last_and_counts_the_peer_again() {
     let found = peer(&history, FRIEND.into(), at_now())
         .expect("a query")
         .expect("the friend");
-    assert_eq!((found.sniffs, found.join_count), (2, 2));
-    assert_eq!((found.first_seen, found.last_seen), (wall(1), wall(4)));
+    assert_eq!((found.summary.sniffs, found.summary.join_count), (2, 2));
+    assert_eq!(
+        (found.summary.first_seen, found.summary.last_seen),
+        (wall(1), wall(4))
+    );
     let spans: Vec<(SniffNumber, SystemTime, SystemTime)> = found
         .joins
         .iter()
@@ -765,7 +796,14 @@ fn adds_up_each_stay_across_two_sessions_without_the_time_away() {
     let found = peer(&history, FRIEND.into(), at_now())
         .expect("a query")
         .expect("the friend");
-    assert_eq!((found.sniffs, found.join_count, found.rejoins()), (2, 3, 1));
+    assert_eq!(
+        (
+            found.summary.sniffs,
+            found.summary.join_count,
+            found.summary.rejoins()
+        ),
+        (2, 3, 1)
+    );
     assert_eq!(
         (found.last_rejoin(), found.stayed()),
         (Some(wall(60)), Duration::from_secs(30))
@@ -900,6 +938,7 @@ fn keeps_the_join_when_the_peer_count_cannot_be_saved() {
         peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend")
+            .summary
             .join_count,
         1
     );
@@ -1111,7 +1150,7 @@ fn a_failed_save_at_the_end_of_a_run_keeps_the_next_run_apart() {
     let found = peer(&history, FRIEND.into(), at_now())
         .expect("a query")
         .expect("the friend");
-    assert_eq!((found.sniffs, found.join_count), (2, 2));
+    assert_eq!((found.summary.sniffs, found.summary.join_count), (2, 2));
 }
 
 #[test]
@@ -1254,15 +1293,15 @@ fn a_join_row_gone_from_the_file_is_inserted_again() {
     let found = peer(&history, FRIEND.into(), at_now())
         .expect("a query")
         .expect("the friend");
-    assert_eq!((found.sniffs, found.join_count), (1, 1));
+    assert_eq!((found.summary.sniffs, found.summary.join_count), (1, 1));
     assert_eq!(
         join_spans(&history, FRIEND.into()),
         [(wall(1), wall(4), 1, 1)]
     );
     assert_eq!(
         (
-            found.first_seen,
-            found.last_seen,
+            found.summary.first_seen,
+            found.summary.last_seen,
             found.joins[0].sent.bytes,
             found.joins[0].received.bytes
         ),
@@ -1307,10 +1346,10 @@ fn an_ipv6_peers_history_survives_a_reopened_file() {
         .expect("the friend");
     assert_eq!(
         (
-            found.address,
-            found.first_seen,
-            found.last_seen,
-            found.sniffs
+            found.summary.address,
+            found.summary.first_seen,
+            found.summary.last_seen,
+            found.summary.sniffs
         ),
         (friend, wall(1), wall(2), 1)
     );
@@ -1357,7 +1396,11 @@ fn moves_a_saved_layout_three_address_to_text_and_keeps_its_history() {
         .expect("a query")
         .expect("the peer");
     assert_eq!(
-        (found.address.to_string(), found.first_seen, found.last_seen),
+        (
+            found.summary.address.to_string(),
+            found.summary.first_seen,
+            found.summary.last_seen
+        ),
         (
             "203.0.113.7".to_owned(),
             SystemTime::UNIX_EPOCH + Duration::from_millis(2000),
@@ -1406,7 +1449,7 @@ fn moves_a_saved_layout_four_join_to_peaks_with_none_saved() {
         .expect("a query")
         .expect("the peer");
     assert_eq!(
-        (found.first_seen, found.last_seen),
+        (found.summary.first_seen, found.summary.last_seen),
         (
             SystemTime::UNIX_EPOCH + Duration::from_millis(2000),
             SystemTime::UNIX_EPOCH + Duration::from_millis(3000)
@@ -1453,7 +1496,7 @@ fn moves_a_saved_layout_six_join_to_ports_with_none_saved() {
         .expect("a query")
         .expect("the peer");
     assert_eq!(
-        (found.first_seen, found.last_seen),
+        (found.summary.first_seen, found.summary.last_seen),
         (
             SystemTime::UNIX_EPOCH + Duration::from_millis(2000),
             SystemTime::UNIX_EPOCH + Duration::from_millis(3000)

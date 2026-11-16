@@ -83,13 +83,13 @@ fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
             ("owner", Json::text(owner_key(series.owner))),
         ];
         for &direction in Direction::VARIANTS {
-            let flow = series.flow(direction);
+            let one_way = series.one_way(direction);
             let (packets, bytes) = match direction {
                 Direction::Sent => ("sent_packets", "sent_bytes"),
                 Direction::Received => ("received_packets", "received_bytes"),
             };
-            members.push((packets, Json::count(flow.packets)));
-            members.push((bytes, Json::Number(flow.bytes)));
+            members.push((packets, Json::count(one_way.packets)));
+            members.push((bytes, Json::Number(one_way.bytes)));
         }
         Json::Object(members)
     });

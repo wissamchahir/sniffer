@@ -344,7 +344,7 @@ fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
         capturing
             .peers()
             .get(IpAddr::V4(Ipv4Addr::from(PLAYER)))
-            .is_some_and(|peer| peer.received.packets == 1)
+            .is_some_and(|peer| peer.flow.received.packets == 1)
     }));
     assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
     assert!(matches!(
@@ -1212,7 +1212,7 @@ mod snapshot_benchmark {
             publisher.read(|capturing| capturing
                 .peers()
                 .get(player.into())
-                .map(|peer| peer.sent.packets)),
+                .map(|peer| peer.flow.sent.packets)),
             Some(1 + 2 * u64::try_from(UPDATES).expect("the count fits"))
         );
         assert_eq!(

@@ -305,13 +305,7 @@ impl Service for ListsService {
                 }
                 self.pump(now);
             }
-            Happening::Tried(number, trial) => {
-                self.trials.remove(&number);
-                self.lists.update(|lists| lists.trial = Some(trial.clone()));
-                if let Some(reply) = self.trial_replies.remove(&number) {
-                    reply.send(TrialAnswer::Tried(trial));
-                }
-            }
+            Happening::Tried(number, trial) => self.tried(number, trial),
             Happening::CaptureStarted => {
                 self.is_capturing = true;
                 if let Some(running) = &self.running

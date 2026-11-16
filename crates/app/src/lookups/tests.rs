@@ -77,7 +77,7 @@ fn shows_every_detail_of_a_peer_once_both_lookups_answer() {
         city: Some("Paris".to_owned()),
     };
     assert_eq!(
-        render(GOOGLE, &answers, Some(place), None, Owner::Unlisted),
+        render(GOOGLE, &answers, Some(&place), None, Owner::Unlisted),
         "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Time zone           Unknown\n  Local time          Unknown\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n  Owner               Unlisted\n"
     );
 }
@@ -110,7 +110,7 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
     let shown = render(
         GOOGLE,
         &answers,
-        Some(place.clone()),
+        Some(&place),
         Some(&peer_time),
         Owner::Unlisted,
     );
@@ -127,7 +127,7 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
     let shown = render(
         GOOGLE,
         &answers,
-        Some(place),
+        Some(&place),
         Some(&without_a_clock),
         Owner::Unlisted,
     );
@@ -681,4 +681,29 @@ fn details_prints_its_answers_as_one_json_object() {
         "{\"address\":\"8.8.8.8\",\"registration\":\"offline\",\"registration_problem\":\"Not looked up, offline\",\"organization\":null,\"first_address\":null,\"last_address\":null,\"block_name\":null,\"country\":null,\"abuse\":null,\"region\":null,\"city\":null,\"time_zone\":null,\"time_zone_source\":null,\"time_zone_source_date\":null,\"hostname_lookup\":\"offline\",\"hostname_problem\":\"Not looked up, offline\",\"hostname\":null,\"is_hostname_verified\":null,\"owner\":\"unlisted\",\"lookups_problem\":null}\n"
     );
     crate::command::tests::reference::assert_documented("details", &offline.output);
+}
+
+#[test]
+fn details_says_a_lookups_problem_on_the_line_before_the_address() {
+    let outcome = run_creating(
+        &["details", "8.8.8.8"],
+        || {
+            crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
+                .resolving(ScriptedLookups::default())
+                .watching(ScriptedNetwork::refusing("the fake has no HTTP"))
+                .with_folders(Err(FolderError::Windows(
+                    sniffer_engine::message::Message::new("Windows named no folder"),
+                )))
+                .parts()
+        },
+        "",
+        crate::recording::create,
+    );
+    assert_eq!(
+        outcome.output.lines().take(2).collect::<Vec<_>>(),
+        [
+            "Sniffer couldn't keep lookup answers: Windows named no folder",
+            "8.8.8.8"
+        ]
+    );
 }

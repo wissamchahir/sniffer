@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use sniffer_engine::line::{Reply, Unreachable};
 use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_TIMEOUT, NotOneHost, PingRequest, Tally};
-use sniffer_engine::storage::{PeerHistory, PeerNotes, Query};
+use sniffer_engine::storage::{PeerNotes, PeerSummary};
 
 use crate::command::{
     COUNT_FLAG, CommandFailure, Format, Host, Options, PEER_FLAG, Subcommand, TIMEOUT_FLAG,
@@ -13,6 +13,7 @@ use crate::command::{
 };
 use crate::json::Json;
 use crate::storage::address;
+use crate::table;
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
@@ -28,23 +29,17 @@ pub(crate) fn echo_address(given: &str) -> Result<IpAddr, CommandFailure> {
 }
 
 fn count(options: &Options<'_>) -> Result<u32, CommandFailure> {
-    options.get(COUNT_FLAG).map_or(Ok(DEFAULT_COUNT), |given| {
-        given
-            .parse::<NonZeroU32>()
-            .map(NonZeroU32::get)
-            .map_err(|_| CommandFailure::Usage(wording::not_a_count(given)))
-    })
+    Ok(options
+        .parsed(COUNT_FLAG, wording::not_a_count)?
+        .map_or(DEFAULT_COUNT, NonZeroU32::get))
 }
 
 pub(crate) fn timeout(options: &Options<'_>) -> Result<Duration, CommandFailure> {
-    options
-        .get(TIMEOUT_FLAG)
-        .map_or(Ok(DEFAULT_TIMEOUT), |given| {
-            given
-                .parse::<NonZeroU32>()
-                .map(|milliseconds| Duration::from_millis(u64::from(milliseconds.get())))
-                .map_err(|_| CommandFailure::Usage(wording::not_a_timeout(given)))
-        })
+    Ok(options
+        .parsed(TIMEOUT_FLAG, wording::not_a_timeout)?
+        .map_or(DEFAULT_TIMEOUT, |milliseconds: NonZeroU32| {
+            Duration::from_millis(u64::from(milliseconds.get()))
+        }))
 }
 
 pub(crate) fn not_one_host(refused: NotOneHost) -> CommandFailure {
@@ -52,7 +47,7 @@ pub(crate) fn not_one_host(refused: NotOneHost) -> CommandFailure {
 }
 
 struct Listed {
-    found: PeerHistory,
+    found: PeerSummary,
     notes: PeerNotes,
 }
 
@@ -60,10 +55,12 @@ fn listed(peer: IpAddr, host: &Host<'_>) -> Result<Listed, CommandFailure> {
     with_storage(host, |storage| {
         let notes = storage.notes(peer)?;
         let found = storage
-            .history(Query::Peer(peer))?
-            .pop()
+            .history(peer)?
             .ok_or_else(|| CommandFailure::Usage(wording::not_a_listed_peer(peer)))?;
-        Ok(Listed { found, notes })
+        Ok(Listed {
+            found: found.summary,
+            notes,
+        })
     })
 }
 
@@ -191,7 +188,7 @@ fn send(
                 };
                 let mut lines = vec![heading];
                 lines.extend(listed.map_or_default(peer_lines));
-                format!("{}\n", lines.join("\n"))
+                table::text(&lines)
             },
             || {
                 Json::Object(vec![

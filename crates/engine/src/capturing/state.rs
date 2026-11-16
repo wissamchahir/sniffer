@@ -428,8 +428,8 @@ impl Capturing {
         Handled {
             kept: self.peers().iter().fold(0_u64, |total, peer| {
                 total
-                    .saturating_add(peer.sent.packets)
-                    .saturating_add(peer.received.packets)
+                    .saturating_add(peer.flow.sent.packets)
+                    .saturating_add(peer.flow.received.packets)
             }),
             before_console_sent: self.packets_before_console_sent().packets(),
             left_out: self.left_out(),

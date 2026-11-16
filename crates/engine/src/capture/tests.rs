@@ -130,7 +130,7 @@ fn peers(events: &[CaptureEvent]) -> Peers {
 fn summary(peers: &Peers) -> Vec<(String, Traffic, Traffic)> {
     peers
         .iter()
-        .map(|peer| (peer.address.to_string(), peer.sent, peer.received))
+        .map(|peer| (peer.address.to_string(), peer.flow.sent, peer.flow.received))
         .collect()
 }
 

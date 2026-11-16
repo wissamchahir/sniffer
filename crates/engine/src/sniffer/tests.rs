@@ -754,7 +754,7 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
             capturing
                 .peers()
                 .get(GOOGLE.into())
-                .is_some_and(|peer| peer.sent.packets == 160)
+                .is_some_and(|peer| peer.flow.sent.packets == 160)
         })
     }));
     let factor_of = |remote: Ipv4Addr| {
@@ -1112,14 +1112,29 @@ fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
         assert!(path.is_file(), "{}", path.display());
     }
     let asked = lookups.asked().len();
+    let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
+    assert!(
+        storage
+            .history(GOOGLE.into())
+            .expect("the history reads")
+            .is_some_and(|peer| peer.summary.address == IpAddr::from(GOOGLE))
+    );
+    assert!(
+        storage
+            .everyone()
+            .expect("everyone reads")
+            .iter()
+            .any(|peer| peer.address == IpAddr::from(GOOGLE))
+    );
+    assert_eq!(storage.stop(), Ok(()));
     let again = parts();
     assert_eq!(friend(&again), Some("Friend".to_owned()));
-    let history = ask(&again.storage, |reply| {
-        StorageCommand::History(crate::storage::Query::Peer(GOOGLE.into()), reply)
-    })
-    .expect("the history reads");
+    let history = again.history(GOOGLE.into()).expect("the history reads");
+    assert!(history.is_some_and(|peer| peer.summary.address == IpAddr::from(GOOGLE)));
     assert!(
-        history
+        again
+            .everyone()
+            .expect("everyone reads")
             .iter()
             .any(|peer| peer.address == IpAddr::from(GOOGLE))
     );

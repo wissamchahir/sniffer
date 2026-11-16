@@ -195,7 +195,7 @@ fn counts_the_packets_and_addresses_from_before_the_console_sends() {
         capturing
             .peers()
             .get(Ipv4Addr::from(PLAYER).into())
-            .map(|peer| (peer.sent.packets, peer.received.packets)),
+            .map(|peer| (peer.flow.sent.packets, peer.flow.received.packets)),
         Some((1, 1))
     );
     let after = capturing.packets_before_console_sent();

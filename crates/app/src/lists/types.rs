@@ -10,7 +10,7 @@ use super::hiding::{approvals, confirmations, hide};
 use crate::capture::stopped;
 use crate::command::{
     CommandFailure, Format, Host, adapter_choice, chosen_format, deadline_at, options, print,
-    seconds, unwritable, with_engine,
+    rendered, seconds, with_engine, write_text,
 };
 use crate::json::Json;
 use crate::sightings::{self, SightingsLayout};
@@ -43,18 +43,18 @@ pub(super) fn classify(
         )?;
         let sightings = sniffer.sightings_of(&addresses);
         let now = sniffer.now().wall;
-        Ok(match format {
-            Format::Text => sightings::classification_rows(&sightings),
-            Format::Json => format!(
-                "{}\n",
+        Ok(rendered(
+            format,
+            || sightings::classification_rows(&sightings),
+            || {
                 Json::Object(vec![(
                     "peers",
                     Json::list(&sightings.rows, |row| Json::Written(json_row(row, now))),
                 )])
-            ),
-        })
+            },
+        ))
     })?;
-    write!(output, "{text}").map_err(|error| unwritable(&error))
+    write_text(output, &text)
 }
 
 pub(crate) fn collect(

@@ -80,15 +80,15 @@ fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> Stri
         );
     }
     for &direction in Direction::VARIANTS {
-        let flow = series.flow(direction);
+        let one_way = series.one_way(direction);
         let _ = writeln!(
             text,
             "- {}: {} packets, {} bytes; sizes {}; gaps {}",
             direction_word(direction),
-            flow.packets,
-            flow.bytes,
-            flow.sizes.map_or_else(|| "none".to_owned(), bytes),
-            flow.gaps.map_or_else(|| "none".to_owned(), seconds),
+            one_way.packets,
+            one_way.bytes,
+            one_way.sizes.map_or_else(|| "none".to_owned(), bytes),
+            one_way.gaps.map_or_else(|| "none".to_owned(), seconds),
         );
     }
     for &direction in Direction::VARIANTS {

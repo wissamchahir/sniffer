@@ -67,22 +67,29 @@ pub struct StoredJoin {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PeerHistory {
+pub struct PeerSummary {
     pub address: IpAddr,
     pub first_seen: SystemTime,
     pub last_seen: SystemTime,
     pub sniffs: u64,
-    pub joins: Vec<StoredJoin>,
     pub join_count: u64,
     pub seen: SeenCounts,
 }
 
-impl PeerHistory {
+impl PeerSummary {
     #[must_use]
     pub fn rejoins(&self) -> u64 {
         self.join_count.saturating_sub(self.sniffs)
     }
+}
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerHistory {
+    pub summary: PeerSummary,
+    pub joins: Vec<StoredJoin>,
+}
+
+impl PeerHistory {
     #[must_use]
     pub fn last_rejoin(&self) -> Option<SystemTime> {
         let mut seen = BTreeSet::new();
@@ -118,7 +125,7 @@ impl PeerHistory {
 pub(crate) fn everyone(
     history: &Database,
     now: SystemTime,
-) -> Result<Vec<PeerHistory>, DatabaseError> {
+) -> Result<Vec<PeerSummary>, DatabaseError> {
     summaries(
         history,
         "SELECT address, first_seen, last_seen, sniffs, joins FROM peers ORDER BY last_seen DESC, address",
@@ -146,7 +153,7 @@ pub(crate) fn sessions_before(
     Ok(count)
 }
 
-struct Summary {
+struct Row {
     address: IpAddr,
     first_seen: SystemTime,
     last_seen: SystemTime,
@@ -159,10 +166,10 @@ fn summaries(
     sql: &str,
     values: &[Value<'_>],
     now: SystemTime,
-) -> Result<Vec<PeerHistory>, DatabaseError> {
-    let mut summaries = Vec::new();
+) -> Result<Vec<PeerSummary>, DatabaseError> {
+    let mut rows = Vec::new();
     history.prepare(sql)?.rows(values, |row| {
-        summaries.push(Summary {
+        rows.push(Row {
             address: address(&row.required_text(0)?)?,
             first_seen: time(row.required_integer(1)?)?,
             last_seen: time(row.required_integer(2)?)?,
@@ -171,16 +178,15 @@ fn summaries(
         });
         Ok(())
     })?;
-    let mut found = Vec::with_capacity(summaries.len());
-    for summary in summaries {
-        found.push(PeerHistory {
-            address: summary.address,
-            first_seen: summary.first_seen,
-            last_seen: summary.last_seen,
-            sniffs: summary.sniffs,
-            joins: Vec::new(),
-            join_count: summary.join_count,
-            seen: seen::counts(history, summary.address, now)?,
+    let mut found = Vec::with_capacity(rows.len());
+    for row in rows {
+        found.push(PeerSummary {
+            address: row.address,
+            first_seen: row.first_seen,
+            last_seen: row.last_seen,
+            sniffs: row.sniffs,
+            join_count: row.join_count,
+            seen: seen::counts(history, row.address, now)?,
         });
     }
     Ok(found)
@@ -192,34 +198,35 @@ pub(crate) fn peer(
     now: SystemTime,
 ) -> Result<Option<PeerHistory>, DatabaseError> {
     let text = peer.to_string();
-    let mut found = summaries(
+    let Some(summary) = summaries(
         history,
         "SELECT address, first_seen, last_seen, sniffs, joins FROM peers WHERE address = ?",
         &[Value::Text(&text)],
         now,
     )?
-    .pop();
-    if let Some(found) = &mut found {
-        history
-            .prepare(&SELECT)?
-            .rows(&[Value::Text(&text)], |row| {
-                let row = Selected::of(row);
-                found.joins.push(StoredJoin {
-                    sniff: SniffNumber::of(row.required_integer(SNIFF)?),
-                    first: time(row.required_integer(FIRST)?)?,
-                    last: time(row.required_integer(LAST)?)?,
-                    sent: traffic(&row, &SENT)?,
-                    received: traffic(&row, &RECEIVED)?,
-                    sent_peaks: peaks(&row, &SENT_PEAKS)?,
-                    received_peaks: peaks(&row, &RECEIVED_PEAKS)?,
-                    gaps: stored_gaps(&row, &GAPS)?,
-                    remote_ports: ports(&row, &REMOTE_PORTS)?,
-                    local_ports: ports(&row, &LOCAL_PORTS)?,
-                });
-                Ok(())
-            })?;
-    }
-    Ok(found)
+    .pop() else {
+        return Ok(None);
+    };
+    let mut joins = Vec::new();
+    history
+        .prepare(&SELECT)?
+        .rows(&[Value::Text(&text)], |row| {
+            let row = Selected::of(row);
+            joins.push(StoredJoin {
+                sniff: SniffNumber::of(row.required_integer(SNIFF)?),
+                first: time(row.required_integer(FIRST)?)?,
+                last: time(row.required_integer(LAST)?)?,
+                sent: traffic(&row, &SENT)?,
+                received: traffic(&row, &RECEIVED)?,
+                sent_peaks: peaks(&row, &SENT_PEAKS)?,
+                received_peaks: peaks(&row, &RECEIVED_PEAKS)?,
+                gaps: stored_gaps(&row, &GAPS)?,
+                remote_ports: ports(&row, &REMOTE_PORTS)?,
+                local_ports: ports(&row, &LOCAL_PORTS)?,
+            });
+            Ok(())
+        })?;
+    Ok(Some(PeerHistory { summary, joins }))
 }
 
 fn traffic(row: &Selected<'_, '_>, columns: &TrafficColumns) -> Result<Traffic, DatabaseError> {
@@ -416,7 +423,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
-    use super::{PeerHistory, SeenCounts, SniffNumber, StoredJoin};
+    use super::{PeerHistory, PeerSummary, SeenCounts, SniffNumber, StoredJoin};
     use crate::peers::Traffic;
     use crate::rates::Peaks;
 
@@ -438,13 +445,15 @@ mod tests {
     #[test]
     fn a_peer_that_never_rejoined_has_no_last_rejoin_time() {
         let found = PeerHistory {
-            address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
-            first_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(10),
-            last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(20),
-            sniffs: 1,
+            summary: PeerSummary {
+                address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+                first_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(10),
+                last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(20),
+                sniffs: 1,
+                join_count: 1,
+                seen: SeenCounts::default(),
+            },
             joins: vec![stored_join(1, 10, 20)],
-            join_count: 1,
-            seen: SeenCounts::default(),
         };
         assert_eq!(found.last_rejoin(), None);
         assert_eq!(found.stayed(), Duration::from_secs(10));
@@ -453,13 +462,15 @@ mod tests {
     #[test]
     fn a_stay_whose_last_packet_is_earlier_adds_no_time() {
         let found = PeerHistory {
-            address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
-            first_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(10),
-            last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(20),
-            sniffs: 1,
+            summary: PeerSummary {
+                address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+                first_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(10),
+                last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(20),
+                sniffs: 1,
+                join_count: 1,
+                seen: SeenCounts::default(),
+            },
             joins: vec![stored_join(1, 20, 10)],
-            join_count: 1,
-            seen: SeenCounts::default(),
         };
         assert_eq!(found.stayed(), Duration::ZERO);
     }

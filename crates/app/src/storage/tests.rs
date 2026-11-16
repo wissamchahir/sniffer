@@ -8,7 +8,7 @@ use crate::test_support::fixed;
 use proptest::prelude::*;
 
 use sniffer_engine::capture::CaptureEvent;
-use sniffer_engine::datagram::{Datagram, Direction};
+use sniffer_engine::datagram::{Datagram, Direction, Ports};
 use sniffer_engine::hiding::RuleId;
 use sniffer_engine::storage::VERSION;
 
@@ -1274,6 +1274,45 @@ fn says_when_the_adapter_cannot_tell_devices_apart() {
 }
 
 #[test]
+fn peer_json_writes_every_traffic_field_of_a_stored_session() {
+    let scratch = Scratch::new();
+    let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+    let event = |direction, bytes, milliseconds, remote| {
+        CaptureEvent::Datagram(Datagram {
+            direction,
+            bytes,
+            time: start + Duration::from_millis(milliseconds),
+            ports: Ports {
+                local: 3074,
+                remote,
+            },
+            ..Datagram::sample("74.125.250.129".parse().expect("an address"))
+        })
+    };
+    let watched = run_on(
+        &scratch,
+        &["watch", "--for", "1"],
+        vec![
+            event(Direction::Sent, 48, 0, 3074),
+            event(Direction::Received, 60, 0, 3074),
+            event(Direction::Received, 70, 10, 3075),
+            event(Direction::Sent, 52, 20, 3076),
+            event(Direction::Received, 80, 30, 3076),
+        ],
+    );
+    assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+    let peer = run(&scratch, &["peer", "--peer", "74.125.250.129", "--json"]);
+    assert_eq!(peer.code, 0, "{}", peer.errors);
+    assert!(
+        peer.output.ends_with(
+            "\"sessions\":[{\"sniff\":1,\"session_first_seen\":\"2025-11-07T14:16:25Z\",\"session_last_seen\":\"2025-11-07T14:16:25.03Z\",\"sent_bytes\":100,\"sent_packets\":2,\"sent_smallest_packet\":48,\"sent_largest_packet\":52,\"sent_packets_peak\":2,\"sent_packets_peak_bytes\":100,\"sent_packets_peak_at\":\"2025-11-07T14:16:25Z\",\"sent_bytes_peak_packets\":2,\"sent_bytes_peak\":100,\"sent_bytes_peak_at\":\"2025-11-07T14:16:25Z\",\"received_bytes\":210,\"received_packets\":3,\"received_smallest_packet\":60,\"received_largest_packet\":80,\"received_packets_peak\":3,\"received_packets_peak_bytes\":210,\"received_packets_peak_at\":\"2025-11-07T14:16:25Z\",\"received_bytes_peak_packets\":3,\"received_bytes_peak\":210,\"received_bytes_peak_at\":\"2025-11-07T14:16:25Z\",\"remote_ports_first\":3074,\"remote_ports_last\":3076,\"remote_ports_between\":\"3075\",\"remote_ports_has_more\":false,\"remote_ports_changes\":2,\"local_ports_first\":3074,\"local_ports_last\":3074,\"local_ports_between\":\"\",\"local_ports_has_more\":false,\"local_ports_changes\":0,\"received_gap_count\":2,\"received_gap_smallest\":10000,\"received_gap_lower_quartile\":10000,\"received_gap_median\":10000,\"received_gap_upper_quartile\":20000,\"received_gap_largest\":20000}]}}\n",
+        ),
+        "{}",
+        peer.output
+    );
+}
+
+#[test]
 fn watch_records_history_and_shows_labels() {
     let scratch = Scratch::new();
     assert_eq!(
@@ -2281,4 +2320,28 @@ proptest! {
             );
         }
     }
+}
+
+#[test]
+fn history_of_an_empty_notebook_says_so_on_one_line() {
+    let scratch = Scratch::new();
+    assert_eq!(
+        said(&run(&scratch, &["history"])),
+        (0, "Your history is empty.\n", "")
+    );
+}
+
+#[test]
+fn peer_ends_its_text_in_one_newline() {
+    let scratch = Scratch::new();
+    let outcome = run(&scratch, &["peer", "--peer", "203.0.113.7"]);
+    assert_eq!(
+        outcome.output.split_once("IP type: ").map(|(head, _)| head),
+        Some("203.0.113.7\nLabel: none\nNote: none\nLists: none\n")
+    );
+    assert!(
+        outcome.output.ends_with("\nNever seen.\n"),
+        "{}",
+        outcome.output
+    );
 }

@@ -70,7 +70,7 @@ pub enum Ending {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Flow {
+pub struct OneWay {
     pub packets: usize,
     pub bytes: u64,
     pub sizes: Option<Spread>,
@@ -160,7 +160,7 @@ impl Series {
     }
 
     #[must_use]
-    pub fn flow(&self, direction: Direction) -> Flow {
+    pub fn one_way(&self, direction: Direction) -> OneWay {
         let sizes: Vec<u64> = self
             .packets
             .iter()
@@ -171,7 +171,7 @@ impl Series {
             .iter()
             .map(|(from, to)| to.saturating_sub(*from))
             .collect();
-        Flow {
+        OneWay {
             packets: sizes.len(),
             bytes: sizes.iter().sum(),
             sizes: Spread::of(sizes),

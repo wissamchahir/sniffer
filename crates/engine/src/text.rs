@@ -1,8 +1,8 @@
 use std::fmt;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use crate::sizes::Average;
-use crate::time::{Date, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, date_of_days};
+use crate::time::{Date, decimals, utc_of};
 
 #[must_use]
 pub fn size(bytes: u64) -> String {
@@ -115,61 +115,36 @@ pub fn shown(text: &str) -> String {
 
 #[must_use]
 pub fn date(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_secs();
-    let days = seconds / SECONDS_PER_DAY.unsigned_abs();
-    let date = date_of_days(i64::try_from(days).unwrap_or(i64::MAX));
-    format!("{}-{:02}-{:02}", date.year, date.month, date.day)
+    day(utc_of(time).date)
 }
 
 #[must_use]
 pub fn utc(time: SystemTime) -> String {
-    let (date, hours, minutes, seconds) = date_time(time);
+    let utc = utc_of(time);
     format!(
-        "{}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-        date.year, date.month, date.day, hours, minutes, seconds
+        "{} {:02}:{:02}:{:02} UTC",
+        day(utc.date),
+        utc.hour,
+        utc.minute,
+        utc.second
     )
 }
 
 #[must_use]
 pub fn rfc3339(time: SystemTime) -> String {
-    let (date, hours, minutes, seconds) = date_time(time);
-    let nanos = time
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .subsec_nanos();
-    let fraction = (nanos > 0).then(|| {
-        let digits = format!("{nanos:09}");
-        digits.trim_end_matches('0').to_owned()
-    });
-    match fraction {
-        Some(fraction) => format!(
-            "{}-{:02}-{:02}T{:02}:{:02}:{:02}.{fraction}Z",
-            date.year, date.month, date.day, hours, minutes, seconds
-        ),
-        None => format!(
-            "{}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-            date.year, date.month, date.day, hours, minutes, seconds
-        ),
-    }
+    let utc = utc_of(time);
+    format!(
+        "{}T{:02}:{:02}:{:02}{}Z",
+        day(utc.date),
+        utc.hour,
+        utc.minute,
+        utc.second,
+        decimals(utc.nanosecond)
+    )
 }
 
-fn date_time(time: SystemTime) -> (Date, u64, u64, u64) {
-    let seconds = time
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_secs();
-    let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
-    let days = seconds / seconds_per_day;
-    let rest = seconds % seconds_per_day;
-    let date = date_of_days(i64::try_from(days).unwrap_or(i64::MAX));
-    let (hour, minute) = (
-        SECONDS_PER_HOUR.unsigned_abs(),
-        SECONDS_PER_MINUTE.unsigned_abs(),
-    );
-    (date, rest / hour, rest % hour / minute, rest % minute)
+fn day(date: Date) -> String {
+    format!("{}-{:02}-{:02}", date.year, date.month, date.day)
 }
 
 #[cfg(test)]

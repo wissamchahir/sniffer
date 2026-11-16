@@ -13,7 +13,7 @@ use sniffer_engine::watch::{Revision, WatchView, Watcher};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::stopped;
-use crate::command::{CommandFailure, Format, Host, deadline_at, unwritable};
+use crate::command::{CommandFailure, Format, Host, deadline_at, rendered, write_text};
 use crate::display;
 use crate::export::Save;
 use crate::json::Json;
@@ -75,14 +75,15 @@ pub(super) fn show(
     if shown == Some(view.revision) {
         return Ok(view.revision);
     }
-    let frame = match frames.format {
-        Format::Text => text_frame(host, &view, recorded, shown.is_some()),
-        Format::Json => json_frame(host, &view),
-    };
+    let frame = rendered(
+        frames.format,
+        || text_frame(host, &view, recorded, shown.is_some()),
+        || json_frame(host, &view),
+    );
     if let Some(save) = frames.save.as_deref() {
         save.save(&view.sightings, view.now)?;
     }
-    write!(output, "{frame}").map_err(|error| unwritable(&error))?;
+    write_text(output, &frame)?;
     Ok(view.revision)
 }
 
@@ -126,9 +127,9 @@ fn text_frame(
     format!("{separator}{text}")
 }
 
-fn json_frame(host: &Host<'_>, view: &WatchView) -> String {
+fn json_frame(host: &Host<'_>, view: &WatchView) -> Json {
     let _ = notified(host, &view.alerts);
-    let frame = Json::Object(vec![
+    Json::Object(vec![
         ("revision", Json::Number(view.revision.number())),
         ("time", Json::Time(view.now)),
         (
@@ -143,8 +144,7 @@ fn json_frame(host: &Host<'_>, view: &WatchView) -> String {
             "peers",
             Json::Written(export::json(&view.sightings, view.now)),
         ),
-    ]);
-    format!("{frame}\n")
+    ])
 }
 
 fn notified(host: &Host<'_>, alerts: &[Alert]) -> String {

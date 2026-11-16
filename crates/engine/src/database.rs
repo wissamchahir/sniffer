@@ -177,10 +177,16 @@ pub(crate) enum Value<'text> {
     Text(&'text str),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TransactionState {
+    Idle,
+    InTransaction,
+    Broken,
+}
+
 pub(crate) struct Database {
     connection: NonNull<Connection>,
-    is_in_transaction: Cell<bool>,
-    is_broken: Cell<bool>,
+    state: Cell<TransactionState>,
 }
 
 unsafe impl Send for Database {}
@@ -205,8 +211,7 @@ impl Database {
         let database = NonNull::new(connection)
             .map(|connection| Self {
                 connection,
-                is_in_transaction: Cell::new(false),
-                is_broken: Cell::new(false),
+                state: Cell::new(TransactionState::Idle),
             })
             .ok_or(DatabaseError::refused(DatabaseRefusal::NoConnection))?;
         if code == OK {
@@ -244,13 +249,16 @@ impl Database {
         work: impl FnOnce(&Self) -> Result<T, E>,
     ) -> Result<T, E> {
         self.execute("BEGIN IMMEDIATE").map_err(E::from)?;
-        self.is_in_transaction.set(true);
+        self.state.set(TransactionState::InTransaction);
         let outcome =
             work(self).and_then(|done| self.execute("COMMIT").map(|()| done).map_err(E::from));
-        if outcome.is_err() && self.execute("ROLLBACK").is_err() && !self.is_autocommit() {
-            self.is_broken.set(true);
-        }
-        self.is_in_transaction.set(false);
+        let has_failed_rollback =
+            outcome.is_err() && self.execute("ROLLBACK").is_err() && !self.is_autocommit();
+        self.state.set(if has_failed_rollback {
+            TransactionState::Broken
+        } else {
+            TransactionState::Idle
+        });
         outcome
     }
 
@@ -282,7 +290,7 @@ impl Database {
     }
 
     fn has_lost_its_transaction(&self) -> bool {
-        self.is_in_transaction.get() && self.is_autocommit()
+        self.state.get() == TransactionState::InTransaction && self.is_autocommit()
     }
 
     fn error(&self) -> DatabaseError {
@@ -349,7 +357,7 @@ impl Statement<'_> {
         bind: impl FnOnce(&mut Self) -> Result<(), DatabaseError>,
         mut each: impl FnMut(&Row<'_>) -> Result<(), DatabaseError>,
     ) -> Result<(), DatabaseError> {
-        if self.database.is_broken.get() {
+        if self.database.state.get() == TransactionState::Broken {
             return Err(DatabaseError::refused(DatabaseRefusal::FailedRollback));
         }
         if self.database.has_lost_its_transaction() {

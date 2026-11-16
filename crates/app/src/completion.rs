@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use crate::command::{CommandFailure, CommandOption, Host, Subcommand, commands, unwritable};
+use crate::command::{CommandFailure, CommandOption, Host, Subcommand, commands, write_text};
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
@@ -15,9 +15,7 @@ fn completion(
     _host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     match arguments {
-        [shell] if shell == wording::COMPLETION_SHELL => {
-            write!(output, "{}", powershell()).map_err(|error| unwritable(&error))
-        }
+        [shell] if shell == wording::COMPLETION_SHELL => write_text(output, &powershell()),
         _ => Err(CommandFailure::Usage(
             wording::COMPLETION_ARGUMENTS.to_owned(),
         )),

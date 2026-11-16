@@ -72,7 +72,7 @@ fn alerts(
                         .iter()
                         .map(|&(kind, is_enabled)| wording::alert_switched(kind, is_enabled))
                         .collect();
-                    format!("{}\n", lines.join("\n"))
+                    table::text(&lines)
                 }
             },
             || {

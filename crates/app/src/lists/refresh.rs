@@ -5,8 +5,8 @@ use sniffer_engine::sniffer::Need;
 
 use super::render;
 use crate::command::{
-    CommandFailure, FROM_FLAG, Format, Host, TRY_FLAG, chosen_format, deadline_at, options,
-    seconds, unwritable, with_engine,
+    CommandFailure, FROM_FLAG, Host, TRY_FLAG, chosen_format, deadline_at, options, rendered,
+    seconds, with_engine, write_text,
 };
 use crate::waiting;
 use crate::wording;
@@ -51,14 +51,15 @@ pub(super) fn lists(
         let is_failed = asked.is_some() && trial.is_none_or(|trial| trial.outcome.is_err());
         let now = sniffer.now().wall;
         Ok((
-            match format {
-                Format::Text => render::lists(&report, now, trial, asked.as_ref()),
-                Format::Json => format!("{}\n", render::lists_json(&report, trial)),
-            },
+            rendered(
+                format,
+                || render::lists(&report, now, trial, asked.as_ref()),
+                || render::lists_json(&report, trial),
+            ),
             is_failed,
         ))
     })?;
-    write!(output, "{text}").map_err(|error| unwritable(&error))?;
+    write_text(output, &text)?;
     if is_failed {
         Err(CommandFailure::Reported)
     } else {

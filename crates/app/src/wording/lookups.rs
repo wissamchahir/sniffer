@@ -56,8 +56,8 @@ pub(crate) fn as_number(number: AsNumber) -> String {
     number.to_string()
 }
 
-pub(crate) fn place_text(place: Option<Place>) -> String {
-    place.map_or_else(|| UNKNOWN.to_owned(), |place| self::place(&place))
+pub(crate) fn place_text(place: Option<&Place>) -> String {
+    place.map_or_else(|| UNKNOWN.to_owned(), self::place)
 }
 
 pub(crate) fn place(place: &Place) -> String {
@@ -580,7 +580,7 @@ mod tests {
     #[test]
     fn names_a_place_by_its_city_and_region_or_unknown() {
         let place = |region: Option<&str>, city: Option<&str>| {
-            place_text(Some(Place {
+            place_text(Some(&Place {
                 region: region.map(str::to_owned),
                 city: city.map(str::to_owned),
             }))

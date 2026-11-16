@@ -103,7 +103,12 @@ fn counts_packets_and_bytes_each_way_per_address() {
         roster
             .peers()
             .iter()
-            .map(|peer| (peer.address, peer.sent, peer.received, peer.last_packet))
+            .map(|peer| (
+                peer.address,
+                peer.flow.sent,
+                peer.flow.received,
+                peer.last_packet
+            ))
             .collect::<Vec<_>>(),
         [(
             INTERNET_PEER.into(),
@@ -128,14 +133,14 @@ fn counts_packets_and_bytes_each_way_per_address() {
     );
     let peer = roster.peers().iter().next().cloned().expect("a peer");
     assert_eq!(
-        peer.sent_rates.at(at(13)),
+        peer.flow.sent_rates.at(at(13)),
         crate::rates::Rate {
             packets: 1,
             bytes: 48
         }
     );
     assert_eq!(
-        peer.received_rates.at(at(12)),
+        peer.flow.received_rates.at(at(12)),
         crate::rates::Rate {
             packets: 1,
             bytes: 60
@@ -173,11 +178,11 @@ fn keeps_each_sides_ports_apart_in_either_direction() {
     }
     let peer = roster.peers().iter().next().cloned().expect("a peer");
     assert_eq!(
-        trail_parts(&peer.remote_ports),
+        trail_parts(&peer.flow.remote_ports),
         (30740, 30742, vec![30741], false, 2)
     );
     assert_eq!(
-        trail_parts(&peer.local_ports),
+        trail_parts(&peer.flow.local_ports),
         (50000, 50002, vec![50001], false, 2)
     );
 }
@@ -189,7 +194,7 @@ fn counts_an_older_packet_in_the_totals_without_moving_its_rate_back() {
     roster.record(datagram([1, 1, 1, 1], Direction::Sent, 64, 19));
     let peer = roster.peers().iter().next().cloned().expect("a peer");
     assert_eq!(
-        peer.sent,
+        peer.flow.sent,
         Traffic {
             packets: 2,
             bytes: 96,
@@ -200,7 +205,7 @@ fn counts_an_older_packet_in_the_totals_without_moving_its_rate_back() {
         }
     );
     assert_eq!(
-        peer.sent_rates.at(at(21)),
+        peer.flow.sent_rates.at(at(21)),
         crate::rates::Rate {
             packets: 1,
             bytes: 32
@@ -220,21 +225,21 @@ fn keeps_each_directions_smallest_and_largest_packets() {
     }
     let peer = roster.peers().get(INTERNET_PEER.into()).expect("the peer");
     assert_eq!(
-        peer.sent.sizes,
+        peer.flow.sent.sizes,
         Some(Sizes {
             smallest: 48,
             largest: 120
         })
     );
     assert_eq!(
-        peer.received.sizes,
+        peer.flow.received.sizes,
         Some(Sizes {
             smallest: 60,
             largest: 60
         })
     );
     assert_eq!(
-        peer.sent.average_size().map(crate::text::average_size),
+        peer.flow.sent.average_size().map(crate::text::average_size),
         Some("84.0 B".to_owned())
     );
 }
@@ -244,8 +249,8 @@ fn leaves_a_direction_without_a_packet_without_sizes() {
     let mut roster = Roster::default();
     roster.record(datagram([74, 125, 250, 129], Direction::Sent, 48, 1));
     let peer = roster.peers().get(INTERNET_PEER.into()).expect("the peer");
-    assert_eq!(peer.received.sizes, None);
-    assert_eq!(peer.received.average_size(), None);
+    assert_eq!(peer.flow.received.sizes, None);
+    assert_eq!(peer.flow.received.average_size(), None);
 }
 
 #[test]
@@ -267,7 +272,7 @@ fn measures_the_gaps_between_the_packets_the_peer_sent() {
     });
     let peer = roster.peers().iter().next().cloned().expect("a peer");
     assert_eq!(
-        peer.received_gaps.spread(),
+        peer.flow.received_gaps.spread(),
         Some(Spread {
             count: 4,
             minimum: 0,
@@ -324,7 +329,7 @@ fn lists_peers_in_the_order_they_first_appeared() {
         roster
             .peers()
             .get(INTERNET_PEER.into())
-            .map(|peer| peer.sent.packets),
+            .map(|peer| peer.flow.sent.packets),
         Some(1)
     );
     assert_eq!(roster.peers().get(GOOGLE.into()), None);
@@ -379,7 +384,7 @@ fn leaves_out_a_new_peer_past_the_limit_and_keeps_a_known_one() {
         roster
             .peers()
             .get(Ipv4Addr::new(1, 1, 1, 1).into())
-            .map(|peer| peer.received.packets),
+            .map(|peer| peer.flow.received.packets),
         Some(1)
     );
 }
@@ -418,7 +423,7 @@ fn holding(count: usize) -> Peers {
 fn packets_sent_to(peers: &Peers, number: usize) -> Option<u64> {
     peers
         .get(Ipv4Addr::from(host(number)).into())
-        .map(|peer| peer.sent.packets)
+        .map(|peer| peer.flow.sent.packets)
 }
 
 #[test]

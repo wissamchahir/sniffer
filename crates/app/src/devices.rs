@@ -131,7 +131,7 @@ fn render(neighbourhood: &Neighbourhood) -> String {
             .iter()
             .map(wording::neighbour_problem),
     );
-    format!("{}\n", lines.join("\n"))
+    table::text(&lines)
 }
 
 fn row(neighbour: &Neighbour) -> Vec<String> {

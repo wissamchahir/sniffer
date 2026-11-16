@@ -37,7 +37,7 @@ pub(crate) fn render(
         lines.extend(watching.lines().map(str::to_owned));
     }
     if !capture.is_npcap_ready() {
-        return format!("{}\n", lines.join("\n"));
+        return table::text(&lines);
     }
     if let Some(line) = line {
         lines.push(wording::line(line));
@@ -87,7 +87,7 @@ pub(crate) fn render(
             lines.extend(hidden_lines(sightings));
         }
     }
-    format!("{}\n", lines.join("\n"))
+    table::text(&lines)
 }
 
 pub(crate) fn classification_rows(sightings: &Sightings) -> String {
@@ -95,7 +95,7 @@ pub(crate) fn classification_rows(sightings: &Sightings) -> String {
         return String::new();
     }
     let rows: Vec<String> = sightings.rows.iter().map(classification_row).collect();
-    format!("{}\n", rows.join("\n"))
+    table::text(&rows)
 }
 
 fn process(sighting: &Sighting) -> Option<&str> {
@@ -235,7 +235,7 @@ fn row(
         |country| wording::shown(&country.code),
     )];
     if layout == SightingsLayout::Watch {
-        cells.push(wording::place_text(sighting.place.clone()));
+        cells.push(wording::place_text(sighting.place.as_ref()));
     }
     cells.extend([
         sighting.address.to_string(),
