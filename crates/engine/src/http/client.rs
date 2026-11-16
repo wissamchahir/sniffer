@@ -208,7 +208,7 @@ impl Http {
                     request.stop,
                 );
                 match received {
-                    Ok(_) => (
+                    Ok(()) => (
                         Ok(Fetched::Changed {
                             validators: Validators {
                                 entity_tag: headers.entity_tag,
@@ -270,7 +270,7 @@ fn receive(
     sink: &mut dyn Write,
     deadline: Option<Instant>,
     stop: Option<&AtomicBool>,
-) -> Result<u64, FetchError> {
+) -> Result<(), FetchError> {
     let mut saving = Saving::Writing(sink);
     let mut guarded = Guarded {
         body,
@@ -299,8 +299,7 @@ fn receive(
             sent: bytes,
         });
     }
-    saving.flush().map_err(|error| saving.failure(&error))?;
-    Ok(bytes)
+    saving.flush().map_err(|error| saving.failure(&error))
 }
 
 struct Guarded<'body> {

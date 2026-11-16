@@ -4,6 +4,7 @@
     reason = "the benchmark reports by printing"
 )]
 
+mod failure;
 mod measure;
 mod memory;
 mod replay;
@@ -14,51 +15,29 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: sniffer-benchmark RECORDING";
+use failure::BenchmarkFailure;
 
 fn main() -> ExitCode {
-    if run(std::env::args_os().skip(1)) {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    match run(std::env::args_os().skip(1)) {
+        Ok(rendered) => {
+            print!("{rendered}");
+            ExitCode::SUCCESS
+        }
+        Err(failure) => {
+            eprintln!("{failure}");
+            ExitCode::FAILURE
+        }
     }
 }
 
-fn run(mut arguments: impl Iterator<Item = OsString>) -> bool {
-    let Some(path) = arguments.next() else {
-        eprintln!("{USAGE}");
-        return false;
-    };
+fn run(mut arguments: impl Iterator<Item = OsString>) -> Result<String, BenchmarkFailure> {
+    let path = arguments.next().ok_or(BenchmarkFailure::Usage)?;
     if arguments.next().is_some() {
-        eprintln!("{USAGE}");
-        return false;
+        return Err(BenchmarkFailure::Usage);
     }
-    let Some(recording) = read(&path) else {
-        return false;
-    };
-    match table::Table::measure(&recording, executable_beside_benchmark()) {
-        Ok(table) => {
-            print!("{}", table.render());
-            true
-        }
-        Err(reason) => {
-            eprintln!("{reason}");
-            false
-        }
-    }
-}
-
-fn read(path: &OsString) -> Option<String> {
-    match fs::read_to_string(path) {
-        Ok(recording) => Some(recording),
-        Err(error) => {
-            eprintln!(
-                "the recording {} can't be read: {error}",
-                path.to_string_lossy()
-            );
-            None
-        }
-    }
+    let recording = fs::read_to_string(&path)
+        .map_err(|source| BenchmarkFailure::Unreadable { path, source })?;
+    table::Table::measure(&recording, executable_beside_benchmark()).map(|table| table.render())
 }
 
 fn executable_beside_benchmark() -> Option<u64> {
@@ -87,7 +66,7 @@ mod tests {
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
     use sniffer_engine::recording::{Entry, Opening, first_line};
 
-    use super::{executable_in, run};
+    use super::{BenchmarkFailure, executable_in, run};
 
     fn folder(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("sniffer-benchmark-{}-{name}", std::process::id()))
@@ -128,22 +107,32 @@ mod tests {
 
     #[test]
     fn refuses_an_invocation_without_a_recording() {
-        assert!(!run(std::iter::empty()));
+        assert!(matches!(
+            run(std::iter::empty()),
+            Err(BenchmarkFailure::Usage)
+        ));
     }
 
     #[test]
     fn refuses_an_invocation_with_two_recordings() {
-        assert!(!run([
-            OsString::from("one.recording"),
-            OsString::from("two.recording")
-        ]
-        .into_iter()));
+        assert!(matches!(
+            run([
+                OsString::from("one.recording"),
+                OsString::from("two.recording")
+            ]
+            .into_iter()),
+            Err(BenchmarkFailure::Usage)
+        ));
     }
 
     #[test]
     fn refuses_a_recording_that_is_not_there() {
         let missing = folder("missing").join("nothing.recording");
-        assert!(!run(std::iter::once(missing.into_os_string())));
+        let failure = run(std::iter::once(missing.clone().into_os_string()));
+        assert!(
+            matches!(failure, Err(BenchmarkFailure::Unreadable { ref path, .. }) if *path == missing.as_os_str()),
+            "{failure:?}"
+        );
     }
 
     #[test]
@@ -158,7 +147,11 @@ mod tests {
             fs::write(&path, recording()).map_err(|error| error.kind()),
             Ok(())
         );
-        assert!(run(std::iter::once(path.into_os_string())));
+        let rendered = run(std::iter::once(path.into_os_string()));
+        assert!(
+            rendered.is_ok_and(|table| table.contains("whole engine")),
+            "the table of the recording"
+        );
         assert_eq!(
             fs::remove_dir_all(&folder).map_err(|error| error.kind()),
             Ok(())

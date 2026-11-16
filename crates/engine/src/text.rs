@@ -60,7 +60,7 @@ fn tenths(bytes: u64, unit: u64, name: &str) -> String {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HardwareAddress(pub [u8; 6]);
+pub struct HardwareAddress(pub [u8; HARDWARE_ADDRESS_OCTETS]);
 
 impl HardwareAddress {
     #[must_use]

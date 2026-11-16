@@ -8,10 +8,11 @@ use sniffer_engine::peers::{PEER_LIMIT, Peers};
 use sniffer_engine::recording::{Entry, entries};
 use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
 
+use super::failure::BenchmarkFailure;
 use super::memory;
 use super::replay::Replay;
 
-const WAIT_LIMIT: Duration = Duration::from_secs(60);
+pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(60);
 const NANOSECONDS_PER_SECOND: u128 = 1_000_000_000;
 const POLL: Duration = Duration::from_micros(100);
 
@@ -62,7 +63,7 @@ impl Measurement {
     }
 }
 
-pub(crate) fn measure(recording: &str) -> Result<Vec<Measurement>, String> {
+pub(crate) fn measure(recording: &str) -> Result<Vec<Measurement>, BenchmarkFailure> {
     Mode::VARIANTS
         .iter()
         .copied()
@@ -70,7 +71,7 @@ pub(crate) fn measure(recording: &str) -> Result<Vec<Measurement>, String> {
         .collect()
 }
 
-fn measure_one(mode: Mode, recording: &str) -> Result<Measurement, String> {
+fn measure_one(mode: Mode, recording: &str) -> Result<Measurement, BenchmarkFailure> {
     let peak = memory::Peak::begin();
     let began = Instant::now();
     let (count, start) = match mode {
@@ -101,12 +102,12 @@ fn floor(recording: &str, began: Instant) -> (u64, Duration) {
     (count, start)
 }
 
-fn parse(recording: &str, began: Instant) -> Result<(u64, Duration), String> {
+fn parse(recording: &str, began: Instant) -> Result<(u64, Duration), BenchmarkFailure> {
     let mut count = 0;
     let mut start = Duration::ZERO;
     let mut bytes = 0_u64;
     for entry in entries(recording.as_bytes()) {
-        if let Entry::Datagram(datagram) = entry.map_err(|error| format!("{error:?}"))? {
+        if let Entry::Datagram(datagram) = entry.map_err(BenchmarkFailure::Recording)? {
             count += 1;
             bytes = bytes.wrapping_add(u64::from(datagram.bytes));
             if count == 1 {
@@ -118,12 +119,12 @@ fn parse(recording: &str, began: Instant) -> Result<(u64, Duration), String> {
     Ok((count, start))
 }
 
-fn parse_and_table(recording: &str, began: Instant) -> Result<(u64, Duration), String> {
+fn parse_and_table(recording: &str, began: Instant) -> Result<(u64, Duration), BenchmarkFailure> {
     let mut peers = Peers::default();
     let mut count = 0;
     let mut start = Duration::ZERO;
     for entry in entries(recording.as_bytes()) {
-        if let Entry::Datagram(datagram) = entry.map_err(|error| format!("{error:?}"))? {
+        if let Entry::Datagram(datagram) = entry.map_err(BenchmarkFailure::Recording)? {
             count += 1;
             if count == 1 {
                 start = began.elapsed();
@@ -135,40 +136,37 @@ fn parse_and_table(recording: &str, began: Instant) -> Result<(u64, Duration), S
     Ok((count, start))
 }
 
-fn whole_engine(recording: &str, began: Instant) -> Result<(u64, Duration), String> {
+fn whole_engine(recording: &str, began: Instant) -> Result<(u64, Duration), BenchmarkFailure> {
     let datagrams = datagrams(recording)?;
-    let total = u64::try_from(datagrams.len())
-        .map_err(|_| "the recording holds more datagrams than the benchmark counts".to_owned())?;
+    let total = u64::try_from(datagrams.len()).map_err(|_| BenchmarkFailure::TooManyDatagrams)?;
     let replay = Replay::new(datagrams);
     let stopping = replay.stopping();
-    let sniffer = Sniffer::assemble(Parts::offline(Box::new(replay)), None).map_err(|error| {
-        format!(
-            "the engine did not start: {} {:?}",
-            error.thread, error.failure
-        )
-    })?;
+    let sniffer = Sniffer::assemble(Parts::offline(Box::new(replay)), None)
+        .map_err(BenchmarkFailure::EngineStart)?;
     let outcome = run_replay(&sniffer, total, began);
     stopping.store(true, Ordering::Release);
-    let stopped = sniffer
-        .stop()
-        .map_err(|error| format!("the engine did not stop: {error:?}"));
+    let stopped = sniffer.stop().map_err(BenchmarkFailure::EngineStop);
     stopped.and(outcome)
 }
 
-fn datagrams(recording: &str) -> Result<Vec<Datagram>, String> {
+fn datagrams(recording: &str) -> Result<Vec<Datagram>, BenchmarkFailure> {
     let mut found = Vec::new();
     for entry in entries(recording.as_bytes()) {
-        if let Entry::Datagram(datagram) = entry.map_err(|error| format!("{error:?}"))? {
+        if let Entry::Datagram(datagram) = entry.map_err(BenchmarkFailure::Recording)? {
             found.push(datagram);
         }
     }
     Ok(found)
 }
 
-fn run_replay(sniffer: &Sniffer, total: u64, began: Instant) -> Result<(u64, Duration), String> {
+fn run_replay(
+    sniffer: &Sniffer,
+    total: u64,
+    began: Instant,
+) -> Result<(u64, Duration), BenchmarkFailure> {
     let deadline = began
         .checked_add(WAIT_LIMIT)
-        .ok_or_else(|| "the benchmark's deadline is too far away".to_owned())?;
+        .ok_or(BenchmarkFailure::DeadlineTooFar)?;
     for (need, step) in [
         (Need::Settled(None), "finish checking the capture"),
         (Need::Started(None), "open the replay"),
@@ -176,50 +174,39 @@ fn run_replay(sniffer: &Sniffer, total: u64, began: Instant) -> Result<(u64, Dur
         match sniffer.ready(&[need], Some(deadline), &|| false) {
             Readiness::Ready => {}
             Readiness::Stopped(why) => {
-                return Err(format!("a service stopped before the replay: {why:?}"));
+                return Err(BenchmarkFailure::StoppedBeforeReplay(why));
             }
             Readiness::Late(_) | Readiness::Interrupted => {
-                return Err(format!(
-                    "the engine did not {step} in {} seconds",
-                    WAIT_LIMIT.as_secs()
-                ));
+                return Err(BenchmarkFailure::NotReady { step });
             }
         }
     }
     let capture = sniffer.capture();
     if capture.state.live_run().is_none() {
-        let refusal = capture.start_refusal;
-        return Err(format!("the engine refused the replay: {refusal:?}"));
+        return Err(BenchmarkFailure::ReplayRefused(capture.start_refusal));
     }
     let mut count = sniffer.handled().total();
-    let mut start = Duration::ZERO;
+    let mut start = None;
     loop {
-        if count > 0 && start.is_zero() {
-            start = began.elapsed();
+        if count > 0 && start.is_none() {
+            start = Some(began.elapsed());
         }
         if count >= total {
             break;
         }
         if began.elapsed() >= WAIT_LIMIT {
-            return Err(format!(
-                "the replay handled {count} of {total} datagrams in {} seconds",
-                WAIT_LIMIT.as_secs()
-            ));
+            return Err(BenchmarkFailure::ReplayIncomplete {
+                handled: count,
+                total,
+            });
         }
         if let Some(stopped) = sniffer.died() {
-            return Err(format!("a service stopped during the replay: {stopped:?}"));
+            return Err(BenchmarkFailure::StoppedDuringReplay(stopped));
         }
         sniffer.wait(if count == 0 { Duration::ZERO } else { POLL });
         count = sniffer.handled().total();
     }
-    Ok((
-        count,
-        if start.is_zero() {
-            began.elapsed()
-        } else {
-            start
-        },
-    ))
+    Ok((count, start.unwrap_or_else(|| began.elapsed())))
 }
 
 #[cfg(test)]

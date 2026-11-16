@@ -409,7 +409,7 @@ fn stop_error(
 ) -> Result<(), StopError> {
     let still_running = outcomes.iter().find_map(|outcome| match outcome {
         Err(FinishError::StillRunning(thread)) => Some(thread.clone()),
-        _ => None,
+        Ok(()) | Err(FinishError::Stopped(_)) => None,
     });
     let stopped = outcomes
         .into_iter()

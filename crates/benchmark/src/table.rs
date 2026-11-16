@@ -1,5 +1,6 @@
 use sniffer_engine::text;
 
+use super::failure::BenchmarkFailure;
 use super::measure::{self, Measurement};
 
 const MODE_WIDTH: usize = 17;
@@ -17,7 +18,10 @@ pub(crate) struct Table {
 }
 
 impl Table {
-    pub(crate) fn measure(recording: &str, executable_bytes: Option<u64>) -> Result<Self, String> {
+    pub(crate) fn measure(
+        recording: &str,
+        executable_bytes: Option<u64>,
+    ) -> Result<Self, BenchmarkFailure> {
         measure::measure(recording).map(|measurements| Self {
             measurements,
             executable_bytes,
@@ -198,7 +202,7 @@ mod tests {
         match Table::measure("not a recording\n", None) {
             Ok(_) => panic!("a file that is not a recording must be refused"),
             Err(reason) => {
-                assert_eq!(reason, "NotARecording");
+                assert_eq!(reason.to_string(), "NotARecording");
             }
         }
     }
