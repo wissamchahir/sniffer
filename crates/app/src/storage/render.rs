@@ -48,7 +48,15 @@ pub(super) fn history(found: &[PeerHistory]) -> String {
     } else {
         found
             .iter()
-            .map(|found| format!("{} {}", found.address, wording::peer_summary(found)))
+            .enumerate()
+            .map(|(index, found)| {
+                format!(
+                    "{}. {} {}",
+                    index.saturating_add(1),
+                    found.address,
+                    wording::peer_summary(found)
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -100,8 +108,11 @@ pub(super) fn peer_json(peer: IpAddr, found: &Found<'_>) -> Json {
 pub(super) fn history_list_json(found: &[PeerHistory]) -> Json {
     Json::Object(vec![(
         "peers",
-        Json::list(found, |found| {
-            let mut members = vec![("address", Json::address(found.address))];
+        Json::list(found.iter().enumerate(), |(index, found)| {
+            let mut members = vec![
+                ("row", Json::count(index.saturating_add(1))),
+                ("address", Json::address(found.address)),
+            ];
             members.extend(summary(found));
             Json::Object(members)
         }),

@@ -186,6 +186,7 @@ pub(crate) enum CommandFailure {
     ServiceStopped(String),
     NotebookProblem(String),
     Late(String),
+    Ambiguous(String),
     Interrupted,
     Reported,
 }
@@ -194,6 +195,7 @@ impl CommandFailure {
     fn exit_code(&self) -> u8 {
         match self {
             Self::Usage(_) => 2,
+            Self::Ambiguous(_) => 3,
             Self::Unable(_)
             | Self::ServiceStopped(_)
             | Self::NotebookProblem(_)
@@ -210,6 +212,7 @@ impl CommandFailure {
             Self::ServiceStopped(_) => "service_stopped",
             Self::NotebookProblem(_) => "notebook_problem",
             Self::Late(_) => "late",
+            Self::Ambiguous(_) => "ambiguous_peer",
             Self::Interrupted => "interrupted",
             Self::Reported => "reported",
         }
@@ -221,7 +224,8 @@ impl CommandFailure {
             | Self::Unable(message)
             | Self::ServiceStopped(message)
             | Self::NotebookProblem(message)
-            | Self::Late(message) => Some(message),
+            | Self::Late(message)
+            | Self::Ambiguous(message) => Some(message),
             Self::Interrupted | Self::Reported => None,
         }
     }
@@ -232,7 +236,8 @@ impl CommandFailure {
             | Self::Unable(message)
             | Self::ServiceStopped(message)
             | Self::NotebookProblem(message)
-            | Self::Late(message) => message,
+            | Self::Late(message)
+            | Self::Ambiguous(message) => message,
             Self::Interrupted => wording::INTERRUPTED,
             Self::Reported => wording::REPORTED,
         };
@@ -424,6 +429,7 @@ fn dispatch(
         | CommandFailure::ServiceStopped(_)
         | CommandFailure::NotebookProblem(_)
         | CommandFailure::Late(_)
+        | CommandFailure::Ambiguous(_)
         | CommandFailure::Interrupted
         | CommandFailure::Reported => failure,
     })

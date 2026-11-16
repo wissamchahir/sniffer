@@ -881,6 +881,34 @@ fn a_storage_only_start_saves_the_notebook_without_the_other_services() {
     assert_eq!(again.stop(), Ok(()));
 }
 
+#[test]
+fn a_storage_only_start_lists_every_label_with_its_peer() {
+    let scratch = Scratch::new();
+    let first = Ipv4Addr::new(203, 0, 113, 7);
+    let second = Ipv4Addr::new(203, 0, 113, 8);
+    let unlabelled = Ipv4Addr::new(203, 0, 113, 9);
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+    for (peer, text) in [
+        (first, Some("Friend")),
+        (second, Some("Rival")),
+        (unlabelled, None),
+    ] {
+        let edit = Edit::Label {
+            peer: peer.into(),
+            text: text.and_then(NonEmptyText::parse),
+        };
+        assert_eq!(storage.edit(edit), Ok(()));
+    }
+    assert_eq!(
+        storage.labels(),
+        Ok(vec![
+            (first.into(), "Friend".to_owned()),
+            (second.into(), "Rival".to_owned())
+        ])
+    );
+    assert_eq!(storage.stop(), Ok(()));
+}
+
 struct HeldPinger {
     started: mpsc::Sender<()>,
     gate: Mutex<mpsc::Receiver<()>>,

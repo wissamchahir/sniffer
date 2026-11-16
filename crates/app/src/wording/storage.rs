@@ -21,16 +21,16 @@ use super::general::{
     ALL_DEVICES, AUTOMATIC, JSON_LINES_OPTION, JSON_OPTION, ON_OR_OFF, counted, given_twice, shown,
 };
 
-pub(crate) const LABEL_USAGE: &str = "sniffer label --peer ADDRESS [--text TEXT] [--json]";
+pub(crate) const LABEL_USAGE: &str = "sniffer label --peer PEER [--text TEXT] [--json]";
 pub(crate) const LABEL_SUMMARY: &str = "Saves a peer's label, or clears it without --text";
-pub(crate) const NOTE_USAGE: &str = "sniffer note --peer ADDRESS [--text TEXT] [--json]";
+pub(crate) const NOTE_USAGE: &str = "sniffer note --peer PEER [--text TEXT] [--json]";
 pub(crate) const NOTE_SUMMARY: &str = "Saves a peer's note, or clears it without --text";
-pub(crate) const LIST_USAGE: &str = "sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check]) [--json]";
+pub(crate) const LIST_USAGE: &str = "sniffer list (--peer PEER --add LIST | --peer PEER --remove LIST | --add LIST --from FILE [--check]) [--json]";
 pub(crate) const LIST_SUMMARY: &str =
     "Adds a peer to one of your lists, takes it off, or adds every address in a file";
 pub(crate) const CHOOSE_USAGE: &str = "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]";
 pub(crate) const CHOOSE_SUMMARY: &str = "Remembers the adapter, the device and switch mirroring that watch and status use without flags";
-pub(crate) const PEER_USAGE: &str = "sniffer peer --peer ADDRESS [--json]";
+pub(crate) const PEER_USAGE: &str = "sniffer peer --peer PEER [--json]";
 pub(crate) const PEER_SUMMARY: &str = "Prints a peer's label, note, lists, source-dated details, history, packet sizes and time between packets";
 pub(crate) const HISTORY_USAGE: &str = "sniffer history [--json]";
 pub(crate) const HISTORY_SUMMARY: &str =
@@ -79,9 +79,9 @@ const CHECK_OPTION: CommandOption = CommandOption::new(
 
 const PEER_OPTION: CommandOption = CommandOption::new(
     PEER_FLAG,
-    Some("ADDRESS"),
+    Some("PEER"),
     None,
-    "Names the peer, an IPv4 or IPv6 address",
+    "Names the peer: an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history",
 );
 pub(crate) const LABEL_OPTIONS: &[CommandOption] = &[
     PEER_OPTION,
@@ -96,6 +96,7 @@ pub(crate) const LABEL_OPTIONS: &[CommandOption] = &[
 pub(crate) const LABEL_EXAMPLES: &[&str] = &[
     "sniffer label --peer 203.0.113.7 --text \"Friend from GTA\"",
     "sniffer label --peer 203.0.113.7",
+    "sniffer label --peer \"Friend from GTA\" --text Pal",
     "sniffer label --peer 203.0.113.7 --text Friend --json",
 ];
 pub(crate) const NOTE_OPTIONS: &[CommandOption] = &[
@@ -176,6 +177,7 @@ pub(crate) const CHOOSE_EXAMPLES: &[&str] = &[
 pub(crate) const PEER_OPTIONS: &[CommandOption] = &[PEER_OPTION, JSON_OPTION];
 pub(crate) const PEER_EXAMPLES: &[&str] = &[
     "sniffer peer --peer 203.0.113.7",
+    "sniffer peer --peer 1",
     "sniffer peer --peer 203.0.113.7 --json",
 ];
 pub(crate) const HISTORY_EXAMPLES: &[&str] = &["sniffer history", "sniffer history --json"];
@@ -209,6 +211,21 @@ pub(crate) fn no_peer() -> String {
 
 pub(crate) fn not_an_address(given: &str) -> String {
     format!("{PEER_FLAG} takes an IP address, not {given}.")
+}
+
+pub(crate) fn not_a_peer(given: &str) -> String {
+    format!(
+        "{PEER_FLAG} takes an IP address, one of your labels or a row number from sniffer history, not {given}."
+    )
+}
+
+pub(crate) fn shared_label(label: &str, peers: &[IpAddr]) -> String {
+    let addresses: Vec<String> = peers.iter().map(IpAddr::to_string).collect();
+    format!(
+        "More than one peer has the label {}, so nothing changed: {}. Give one of their addresses.",
+        shown(label),
+        addresses.join(", ")
+    )
 }
 
 pub(crate) fn add_and_remove() -> String {

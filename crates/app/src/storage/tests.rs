@@ -869,7 +869,7 @@ fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
         (
             2,
             "",
-            "--peer is needed.\nUsage: sniffer label --peer ADDRESS [--text TEXT] [--json]\n"
+            "--peer is needed.\nUsage: sniffer label --peer PEER [--text TEXT] [--json]\n"
         )
     );
     assert_eq!(
@@ -877,7 +877,7 @@ fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
         (
             2,
             "",
-            "--peer takes an IP address, not example.com.\nUsage: sniffer note --peer ADDRESS [--text TEXT] [--json]\n"
+            "--peer takes an IP address, one of your labels or a row number from sniffer history, not example.com.\nUsage: sniffer note --peer PEER [--text TEXT] [--json]\n"
         )
     );
     assert_eq!(
@@ -896,7 +896,7 @@ fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
         (
             2,
             "",
-            "Give --add or --remove, not both.\nUsage: sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check]) [--json]\n"
+            "Give --add or --remove, not both.\nUsage: sniffer list (--peer PEER --add LIST | --peer PEER --remove LIST | --add LIST --from FILE [--check]) [--json]\n"
         )
     );
     assert_eq!(
@@ -1288,7 +1288,7 @@ fn watch_records_history_and_shows_labels() {
         said(&run(&scratch, &["history"])),
         (
             0,
-            "74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n",
+            "1. 74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n",
             ""
         )
     );
@@ -1309,7 +1309,7 @@ fn watch_records_history_and_shows_labels() {
         said(&history),
         (
             0,
-            "{\"peers\":[{\"address\":\"74.125.250.129\",\"first_seen\":\"2025-11-07T14:16:25Z\",\"last_seen\":\"2025-11-07T14:16:25Z\",\"sniffs\":1,\"joins\":1,\"rejoins\":0}]}\n",
+            "{\"peers\":[{\"row\":1,\"address\":\"74.125.250.129\",\"first_seen\":\"2025-11-07T14:16:25Z\",\"last_seen\":\"2025-11-07T14:16:25Z\",\"sniffs\":1,\"joins\":1,\"rejoins\":0}]}\n",
             ""
         )
     );
@@ -1348,6 +1348,184 @@ fn watch_records_history_and_shows_labels() {
             "{key} is no name watch --save uses"
         );
     }
+}
+
+const OLDER_PEER: &str = "74.125.250.129";
+const NEWER_PEER: &str = "74.125.250.130";
+
+fn two_peers_in_history(scratch: &Scratch) {
+    let heard = |remote: &str, seconds: u64| {
+        [Direction::Sent, Direction::Received].map(|direction| {
+            CaptureEvent::Datagram(Datagram {
+                direction,
+                bytes: 60,
+                time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985 + seconds),
+                ..Datagram::sample(remote.parse().expect("an address"))
+            })
+        })
+    };
+    let watched = run_on(
+        scratch,
+        &["watch", "--for", "1"],
+        [heard(OLDER_PEER, 0), heard(NEWER_PEER, 10)].concat(),
+    );
+    assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+    let history = run(scratch, &["history"]);
+    let addresses: Vec<&str> = history
+        .output
+        .lines()
+        .filter_map(|line| line.split(' ').nth(1))
+        .collect();
+    assert_eq!(addresses, [NEWER_PEER, OLDER_PEER]);
+}
+
+fn exported(scratch: &Scratch, name: &str) -> String {
+    let path = scratch.path().join(name);
+    let path = path.to_str().expect("a text path");
+    assert_eq!(run(scratch, &["export", path]).code, 0);
+    std::fs::read_to_string(path).expect("an exported notebook")
+}
+
+#[test]
+fn names_a_peer_by_address_by_label_in_any_case_or_by_its_row_in_history() {
+    let scratch = Scratch::new();
+    two_peers_in_history(&scratch);
+    for (arguments, saved) in [
+        (
+            &["label", "--peer", OLDER_PEER, "--text", "Friend"][..],
+            format!("Saved {OLDER_PEER}'s label, Friend.\n"),
+        ),
+        (
+            &["note", "--peer", "fRiEnD", "--text", "By label"],
+            format!("Saved {OLDER_PEER}'s note.\n"),
+        ),
+        (
+            &["note", "--peer", "1", "--text", "By row"],
+            format!("Saved {NEWER_PEER}'s note.\n"),
+        ),
+        (
+            &["list", "--peer", "2", "--add", "Friends"],
+            format!("Added {OLDER_PEER} to Friends.\n"),
+        ),
+        (
+            &["label", "--peer", "2", "--text", "Row two"],
+            format!("Saved {OLDER_PEER}'s label, Row two.\n"),
+        ),
+    ] {
+        assert_eq!(said(&run(&scratch, arguments)), (0, saved.as_str(), ""));
+    }
+    let by_label = run(&scratch, &["peer", "--peer", "row TWO"]);
+    assert_eq!(by_label.code, 0, "{}", by_label.errors);
+    let lines: Vec<&str> = by_label.output.lines().take(4).collect();
+    assert_eq!(
+        lines,
+        [
+            OLDER_PEER,
+            "Label: Row two",
+            "Note: By label",
+            "Lists: Friends"
+        ]
+    );
+    let by_row = run(&scratch, &["peer", "--peer", "1"]);
+    assert_eq!(by_row.code, 0, "{}", by_row.errors);
+    let lines: Vec<&str> = by_row.output.lines().take(3).collect();
+    assert_eq!(lines, [NEWER_PEER, "Label: none", "Note: By row"]);
+}
+
+#[test]
+fn a_label_that_is_a_number_wins_over_the_row_of_that_number() {
+    let scratch = Scratch::new();
+    two_peers_in_history(&scratch);
+    assert_eq!(
+        run(&scratch, &["label", "--peer", NEWER_PEER, "--text", "2"]).code,
+        0
+    );
+    assert_eq!(
+        said(&run(&scratch, &["note", "--peer", "2", "--text", "Hi"])),
+        (0, format!("Saved {NEWER_PEER}'s note.\n").as_str(), "")
+    );
+}
+
+#[test]
+fn a_label_two_peers_share_stops_the_command_with_exit_3_and_changes_nothing() {
+    let scratch = Scratch::new();
+    two_peers_in_history(&scratch);
+    for peer in [OLDER_PEER, NEWER_PEER] {
+        assert_eq!(
+            run(&scratch, &["label", "--peer", peer, "--text", "Rival"]).code,
+            0
+        );
+    }
+    let before = exported(&scratch, "before.json");
+    let sentence = format!(
+        "More than one peer has the label rival, so nothing changed: {OLDER_PEER}, {NEWER_PEER}. Give one of their addresses.\n"
+    );
+    let refused = run(&scratch, &["label", "--peer", "rival", "--text", "Other"]);
+    assert_eq!(said(&refused), (3, "", sentence.as_str()));
+    assert_eq!(
+        run(&scratch, &["label", "--peer", "RIVAL", "--text", "Other"]).code,
+        3
+    );
+    for arguments in [
+        &["note", "--peer", "rival", "--text", "x"][..],
+        &["list", "--peer", "rival", "--add", "Friends"],
+        &["peer", "--peer", "rival"],
+    ] {
+        assert_eq!(run(&scratch, arguments).code, 3, "{arguments:?}");
+    }
+    let json = run(&scratch, &["label", "--peer", "rival", "--json"]);
+    assert_eq!(json.code, 3);
+    assert_eq!(
+        json.errors,
+        format!(
+            "{{\"error\":{{\"code\":\"ambiguous_peer\",\"message\":\"{}\"}}}}\n",
+            sentence.trim_end()
+        )
+    );
+    assert_eq!(exported(&scratch, "after.json"), before);
+}
+
+#[test]
+fn refuses_text_that_is_no_address_label_or_row() {
+    let scratch = Scratch::new();
+    two_peers_in_history(&scratch);
+    for given in ["nobody", "0", "3", "-1"] {
+        let outcome = run(&scratch, &["note", "--peer", given, "--text", "x"]);
+        assert_eq!(
+            said(&outcome),
+            (
+                2,
+                "",
+                format!(
+                    "--peer takes an IP address, one of your labels or a row number from sniffer history, not {given}.\nUsage: sniffer note --peer PEER [--text TEXT] [--json]\n"
+                )
+                .as_str()
+            )
+        );
+    }
+}
+
+#[test]
+fn says_why_a_label_cannot_be_read_when_the_notebook_is_newer() {
+    let scratch = Scratch::new();
+    assert_eq!(
+        run(
+            &scratch,
+            &["label", "--peer", OLDER_PEER, "--text", "Friend"]
+        )
+        .code,
+        0
+    );
+    let file = scratch.folders().local().join("Sniffer.sqlite");
+    let mut bytes = std::fs::read(&file).expect("a notebook");
+    bytes
+        .get_mut(60..64)
+        .expect("a header")
+        .copy_from_slice(&99_u32.to_be_bytes());
+    std::fs::write(&file, bytes).expect("a newer notebook");
+    let refused = run(&scratch, &["note", "--peer", "friend", "--text", "x"]);
+    assert_eq!(refused.code, 1, "{}", refused.errors);
+    assert!(refused.errors.contains("newer"), "{}", refused.errors);
 }
 
 #[test]

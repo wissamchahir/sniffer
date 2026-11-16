@@ -107,8 +107,9 @@ pub(crate) use storage::{
     address_list_refused, check_twice, check_without_from, create_failure, device_chosen,
     edit_error, export_failure, exported, from_with_peer, from_without_add, imported, label_saved,
     log_problem, mirroring_chosen, neither_add_nor_remove, no_choice, no_peer,
-    not_a_hardware_address, not_an_address, not_on_or_off, note_saved, notebook_refused,
-    read_failure, removed, replace_twice, storage_problem, write_failure,
+    not_a_hardware_address, not_a_peer, not_an_address, not_on_or_off, note_saved,
+    notebook_refused, read_failure, removed, replace_twice, shared_label, storage_problem,
+    write_failure,
 };
 pub(crate) use traceroute::{
     TRACEROUTE_ARGUMENTS, TRACEROUTE_EXAMPLES, TRACEROUTE_OPTIONS, TRACEROUTE_SUMMARY,

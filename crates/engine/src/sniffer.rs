@@ -448,6 +448,10 @@ impl StorageOnly {
         self.storage.read(|stored| stored.notes(peer))
     }
 
+    pub fn labels(&self) -> Result<Vec<(IpAddr, String)>, Problem> {
+        self.storage.read(Stored::labels)
+    }
+
     #[must_use]
     pub fn alert_settings(&self) -> AlertSettings {
         self.storage.read(Stored::alerts)

@@ -497,6 +497,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn refuses_a_target_that_exists_and_keeps_its_bytes() {
+        let recording = Recording::new();
+        fs::write(&recording.file, evening()).expect("the recording is written");
+        let numbers = Recording::new();
+        fs::write(&numbers.file, "my own numbers").expect("an existing file");
+        let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
+        assert_eq!(
+            (outcome.code, outcome.errors),
+            (
+                1,
+                format!(
+                    "Sniffer couldn't save the numbers to {}: the file already exists\n",
+                    numbers.path()
+                )
+            )
+        );
+        assert_eq!(
+            fs::read_to_string(&numbers.file).expect("the existing file"),
+            "my own numbers"
+        );
+        assert_eq!(part_files(&numbers), Vec::<String>::new());
+    }
+
     struct Vanishing(String);
 
     impl Write for Vanishing {
