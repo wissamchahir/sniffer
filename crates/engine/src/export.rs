@@ -8,11 +8,13 @@ use crate::json;
 use crate::lists::ip_types::{Classification, Matched};
 use crate::location::NetworkName;
 use crate::lookups::ResolvedHostname;
+use crate::peers::Traffic;
 use crate::ports::PortTrail;
-use crate::rates::{Peak, Peaks};
+use crate::rates::{Peak, Peaks, Rate};
 use crate::session::{Kind, Owner, State};
 use crate::sightings::{Sighting, Sightings, TrafficSighting};
 use crate::source::Source;
+use crate::storage::StoredJoin;
 use crate::text;
 
 struct Column {
@@ -30,7 +32,7 @@ enum Cell {
     Flag(bool),
 }
 
-const COLUMNS: &[Column] = &[
+const LEADING_COLUMNS: &[Column] = &[
     Column {
         name: "address",
         cell: |sighting, _| Cell::Text(sighting.address.to_string()),
@@ -52,272 +54,9 @@ const COLUMNS: &[Column] = &[
         name: "country_source_date",
         cell: |sighting, _| source_date(sighting.country_source),
     },
-    Column {
-        name: "sent_bytes",
-        cell: |sighting, _| traffic_number(sighting, |traffic| traffic.sent.bytes),
-    },
-    Column {
-        name: "sent_packets",
-        cell: |sighting, _| traffic_number(sighting, |traffic| traffic.sent.packets),
-    },
-    Column {
-        name: "sent_smallest_packet",
-        cell: |sighting, _| {
-            sighting
-                .traffic
-                .and_then(|traffic| traffic.sent.sizes)
-                .map_or(Cell::Unknown, |sizes| {
-                    Cell::Number(u64::from(sizes.smallest))
-                })
-        },
-    },
-    Column {
-        name: "sent_largest_packet",
-        cell: |sighting, _| {
-            sighting
-                .traffic
-                .and_then(|traffic| traffic.sent.sizes)
-                .map_or(Cell::Unknown, |sizes| {
-                    Cell::Number(u64::from(sizes.largest))
-                })
-        },
-    },
-    Column {
-        name: "sent_rate_packets",
-        cell: |sighting, now| {
-            sighting.traffic.map_or(Cell::Unknown, |traffic| {
-                Cell::Number(u64::from(traffic.sent_rates.at(now).packets))
-            })
-        },
-    },
-    Column {
-        name: "sent_rate_bytes",
-        cell: |sighting, now| {
-            sighting.traffic.map_or(Cell::Unknown, |traffic| {
-                Cell::Number(traffic.sent_rates.at(now).bytes)
-            })
-        },
-    },
-    Column {
-        name: "sent_packets_peak",
-        cell: |sighting, now| {
-            peak_number(
-                sent_peaks(sighting, now),
-                |peaks| peaks.packets,
-                |peak| u64::from(peak.rate.packets),
-            )
-        },
-    },
-    Column {
-        name: "sent_packets_peak_bytes",
-        cell: |sighting, now| {
-            peak_number(
-                sent_peaks(sighting, now),
-                |peaks| peaks.packets,
-                |peak| peak.rate.bytes,
-            )
-        },
-    },
-    Column {
-        name: "sent_packets_peak_at",
-        cell: |sighting, now| peak_time(sent_peaks(sighting, now), |peaks| peaks.packets),
-    },
-    Column {
-        name: "sent_bytes_peak_packets",
-        cell: |sighting, now| {
-            peak_number(
-                sent_peaks(sighting, now),
-                |peaks| peaks.bytes,
-                |peak| u64::from(peak.rate.packets),
-            )
-        },
-    },
-    Column {
-        name: "sent_bytes_peak",
-        cell: |sighting, now| {
-            peak_number(
-                sent_peaks(sighting, now),
-                |peaks| peaks.bytes,
-                |peak| peak.rate.bytes,
-            )
-        },
-    },
-    Column {
-        name: "sent_bytes_peak_at",
-        cell: |sighting, now| peak_time(sent_peaks(sighting, now), |peaks| peaks.bytes),
-    },
-    Column {
-        name: "received_bytes",
-        cell: |sighting, _| traffic_number(sighting, |traffic| traffic.received.bytes),
-    },
-    Column {
-        name: "received_packets",
-        cell: |sighting, _| traffic_number(sighting, |traffic| traffic.received.packets),
-    },
-    Column {
-        name: "received_smallest_packet",
-        cell: |sighting, _| {
-            sighting
-                .traffic
-                .and_then(|traffic| traffic.received.sizes)
-                .map_or(Cell::Unknown, |sizes| {
-                    Cell::Number(u64::from(sizes.smallest))
-                })
-        },
-    },
-    Column {
-        name: "received_largest_packet",
-        cell: |sighting, _| {
-            sighting
-                .traffic
-                .and_then(|traffic| traffic.received.sizes)
-                .map_or(Cell::Unknown, |sizes| {
-                    Cell::Number(u64::from(sizes.largest))
-                })
-        },
-    },
-    Column {
-        name: "received_rate_packets",
-        cell: |sighting, now| {
-            sighting.traffic.map_or(Cell::Unknown, |traffic| {
-                Cell::Number(u64::from(traffic.received_rates.at(now).packets))
-            })
-        },
-    },
-    Column {
-        name: "received_rate_bytes",
-        cell: |sighting, now| {
-            sighting.traffic.map_or(Cell::Unknown, |traffic| {
-                Cell::Number(traffic.received_rates.at(now).bytes)
-            })
-        },
-    },
-    Column {
-        name: "received_packets_peak",
-        cell: |sighting, now| {
-            peak_number(
-                received_peaks(sighting, now),
-                |peaks| peaks.packets,
-                |peak| u64::from(peak.rate.packets),
-            )
-        },
-    },
-    Column {
-        name: "received_packets_peak_bytes",
-        cell: |sighting, now| {
-            peak_number(
-                received_peaks(sighting, now),
-                |peaks| peaks.packets,
-                |peak| peak.rate.bytes,
-            )
-        },
-    },
-    Column {
-        name: "received_packets_peak_at",
-        cell: |sighting, now| peak_time(received_peaks(sighting, now), |peaks| peaks.packets),
-    },
-    Column {
-        name: "received_bytes_peak_packets",
-        cell: |sighting, now| {
-            peak_number(
-                received_peaks(sighting, now),
-                |peaks| peaks.bytes,
-                |peak| u64::from(peak.rate.packets),
-            )
-        },
-    },
-    Column {
-        name: "received_bytes_peak",
-        cell: |sighting, now| {
-            peak_number(
-                received_peaks(sighting, now),
-                |peaks| peaks.bytes,
-                |peak| peak.rate.bytes,
-            )
-        },
-    },
-    Column {
-        name: "received_bytes_peak_at",
-        cell: |sighting, now| peak_time(received_peaks(sighting, now), |peaks| peaks.bytes),
-    },
-    Column {
-        name: "remote_ports_first",
-        cell: |sighting, _| {
-            traffic_number(sighting, |traffic| u64::from(traffic.remote_ports.first))
-        },
-    },
-    Column {
-        name: "remote_ports_last",
-        cell: |sighting, _| {
-            traffic_number(sighting, |traffic| u64::from(traffic.remote_ports.last))
-        },
-    },
-    Column {
-        name: "remote_ports_between",
-        cell: |sighting, _| traffic_between(sighting, |traffic| traffic.remote_ports),
-    },
-    Column {
-        name: "remote_ports_has_more",
-        cell: |sighting, _| traffic_flag(sighting, |traffic| traffic.remote_ports.has_more),
-    },
-    Column {
-        name: "remote_ports_changes",
-        cell: |sighting, _| {
-            traffic_number(sighting, |traffic| u64::from(traffic.remote_ports.changes))
-        },
-    },
-    Column {
-        name: "local_ports_first",
-        cell: |sighting, _| {
-            traffic_number(sighting, |traffic| u64::from(traffic.local_ports.first))
-        },
-    },
-    Column {
-        name: "local_ports_last",
-        cell: |sighting, _| traffic_number(sighting, |traffic| u64::from(traffic.local_ports.last)),
-    },
-    Column {
-        name: "local_ports_between",
-        cell: |sighting, _| traffic_between(sighting, |traffic| traffic.local_ports),
-    },
-    Column {
-        name: "local_ports_has_more",
-        cell: |sighting, _| traffic_flag(sighting, |traffic| traffic.local_ports.has_more),
-    },
-    Column {
-        name: "local_ports_changes",
-        cell: |sighting, _| {
-            traffic_number(sighting, |traffic| u64::from(traffic.local_ports.changes))
-        },
-    },
-    Column {
-        name: "received_gap_count",
-        cell: |sighting, _| {
-            gap_number(sighting, |spread| {
-                u64::try_from(spread.count).unwrap_or(u64::MAX)
-            })
-        },
-    },
-    Column {
-        name: "received_gap_smallest",
-        cell: |sighting, _| gap_number(sighting, |spread| spread.minimum),
-    },
-    Column {
-        name: "received_gap_lower_quartile",
-        cell: |sighting, _| gap_number(sighting, |spread| spread.lower_quartile),
-    },
-    Column {
-        name: "received_gap_median",
-        cell: |sighting, _| gap_number(sighting, |spread| spread.median),
-    },
-    Column {
-        name: "received_gap_upper_quartile",
-        cell: |sighting, _| gap_number(sighting, |spread| spread.upper_quartile),
-    },
-    Column {
-        name: "received_gap_largest",
-        cell: |sighting, _| gap_number(sighting, |spread| spread.maximum),
-    },
+];
+
+const TRAILING_COLUMNS: &[Column] = &[
     Column {
         name: "last_packet",
         cell: |sighting, _| {
@@ -525,20 +264,267 @@ const COLUMNS: &[Column] = &[
     },
 ];
 
+type Named = (StaticText<'static>, Cell);
+
+struct DirectionNames {
+    bytes: StaticText<'static>,
+    packets: StaticText<'static>,
+    smallest_packet: StaticText<'static>,
+    largest_packet: StaticText<'static>,
+    rate_packets: StaticText<'static>,
+    rate_bytes: StaticText<'static>,
+    packets_peak: StaticText<'static>,
+    packets_peak_bytes: StaticText<'static>,
+    packets_peak_at: StaticText<'static>,
+    bytes_peak_packets: StaticText<'static>,
+    bytes_peak: StaticText<'static>,
+    bytes_peak_at: StaticText<'static>,
+}
+
+const SENT: DirectionNames = DirectionNames {
+    bytes: "sent_bytes",
+    packets: "sent_packets",
+    smallest_packet: "sent_smallest_packet",
+    largest_packet: "sent_largest_packet",
+    rate_packets: "sent_rate_packets",
+    rate_bytes: "sent_rate_bytes",
+    packets_peak: "sent_packets_peak",
+    packets_peak_bytes: "sent_packets_peak_bytes",
+    packets_peak_at: "sent_packets_peak_at",
+    bytes_peak_packets: "sent_bytes_peak_packets",
+    bytes_peak: "sent_bytes_peak",
+    bytes_peak_at: "sent_bytes_peak_at",
+};
+
+const RECEIVED: DirectionNames = DirectionNames {
+    bytes: "received_bytes",
+    packets: "received_packets",
+    smallest_packet: "received_smallest_packet",
+    largest_packet: "received_largest_packet",
+    rate_packets: "received_rate_packets",
+    rate_bytes: "received_rate_bytes",
+    packets_peak: "received_packets_peak",
+    packets_peak_bytes: "received_packets_peak_bytes",
+    packets_peak_at: "received_packets_peak_at",
+    bytes_peak_packets: "received_bytes_peak_packets",
+    bytes_peak: "received_bytes_peak",
+    bytes_peak_at: "received_bytes_peak_at",
+};
+
+struct PortNames {
+    first: StaticText<'static>,
+    last: StaticText<'static>,
+    between: StaticText<'static>,
+    has_more: StaticText<'static>,
+    changes: StaticText<'static>,
+}
+
+const REMOTE_PORTS: PortNames = PortNames {
+    first: "remote_ports_first",
+    last: "remote_ports_last",
+    between: "remote_ports_between",
+    has_more: "remote_ports_has_more",
+    changes: "remote_ports_changes",
+};
+
+const LOCAL_PORTS: PortNames = PortNames {
+    first: "local_ports_first",
+    last: "local_ports_last",
+    between: "local_ports_between",
+    has_more: "local_ports_has_more",
+    changes: "local_ports_changes",
+};
+
+fn row(sighting: &Sighting, now: SystemTime) -> impl Iterator<Item = Named> {
+    let cell = move |column: &Column| (column.name, (column.cell)(sighting, now));
+    LEADING_COLUMNS
+        .iter()
+        .map(cell)
+        .chain(traffic_cells(sighting.traffic.as_ref(), now))
+        .chain(TRAILING_COLUMNS.iter().map(cell))
+}
+
+fn column_names() -> impl Iterator<Item = StaticText<'static>> {
+    LEADING_COLUMNS
+        .iter()
+        .map(|column| column.name)
+        .chain(traffic_cells(None, SystemTime::UNIX_EPOCH).map(|(name, _)| name))
+        .chain(TRAILING_COLUMNS.iter().map(|column| column.name))
+}
+
+fn traffic_cells(
+    traffic: Option<&TrafficSighting>,
+    now: SystemTime,
+) -> impl Iterator<Item = Named> {
+    let sent_rates = traffic.map(|traffic| &traffic.sent_rates);
+    let received_rates = traffic.map(|traffic| &traffic.received_rates);
+    amount_cells(&SENT, traffic.map(|traffic| traffic.sent))
+        .into_iter()
+        .chain(rate_cells(&SENT, sent_rates.map(|rates| rates.at(now))))
+        .chain(peak_cells(&SENT, sent_rates.map(|rates| rates.peaks(now))))
+        .chain(amount_cells(
+            &RECEIVED,
+            traffic.map(|traffic| traffic.received),
+        ))
+        .chain(rate_cells(
+            &RECEIVED,
+            received_rates.map(|rates| rates.at(now)),
+        ))
+        .chain(peak_cells(
+            &RECEIVED,
+            received_rates.map(|rates| rates.peaks(now)),
+        ))
+        .chain(port_cells(
+            &REMOTE_PORTS,
+            traffic.map(|traffic| traffic.remote_ports),
+        ))
+        .chain(port_cells(
+            &LOCAL_PORTS,
+            traffic.map(|traffic| traffic.local_ports),
+        ))
+        .chain(gap_cells(traffic.and_then(|traffic| traffic.received_gaps)))
+}
+
+fn join_cells(join: &StoredJoin) -> impl Iterator<Item = Named> {
+    [
+        ("session_first_seen", Cell::Time(join.first)),
+        ("session_last_seen", Cell::Time(join.last)),
+    ]
+    .into_iter()
+    .chain(amount_cells(&SENT, Some(join.sent)))
+    .chain(peak_cells(&SENT, Some(join.sent_peaks)))
+    .chain(amount_cells(&RECEIVED, Some(join.received)))
+    .chain(peak_cells(&RECEIVED, Some(join.received_peaks)))
+    .chain(port_cells(&REMOTE_PORTS, join.remote_ports))
+    .chain(port_cells(&LOCAL_PORTS, join.local_ports))
+    .chain(gap_cells(join.gaps))
+}
+
+fn amount_cells(names: &DirectionNames, traffic: Option<Traffic>) -> [Named; 4] {
+    let sizes = traffic.and_then(|traffic| traffic.sizes);
+    [
+        (names.bytes, number(traffic.map(|traffic| traffic.bytes))),
+        (
+            names.packets,
+            number(traffic.map(|traffic| traffic.packets)),
+        ),
+        (
+            names.smallest_packet,
+            number(sizes.map(|sizes| u64::from(sizes.smallest))),
+        ),
+        (
+            names.largest_packet,
+            number(sizes.map(|sizes| u64::from(sizes.largest))),
+        ),
+    ]
+}
+
+fn rate_cells(names: &DirectionNames, rate: Option<Rate>) -> [Named; 2] {
+    [
+        (
+            names.rate_packets,
+            number(rate.map(|rate| u64::from(rate.packets))),
+        ),
+        (names.rate_bytes, number(rate.map(|rate| rate.bytes))),
+    ]
+}
+
+fn peak_cells(names: &DirectionNames, peaks: Option<Peaks>) -> [Named; 6] {
+    let packets = peaks.and_then(|peaks| peaks.packets);
+    let bytes = peaks.and_then(|peaks| peaks.bytes);
+    [
+        (
+            names.packets_peak,
+            number(packets.map(|peak| u64::from(peak.rate.packets))),
+        ),
+        (
+            names.packets_peak_bytes,
+            number(packets.map(|peak| peak.rate.bytes)),
+        ),
+        (names.packets_peak_at, time(packets)),
+        (
+            names.bytes_peak_packets,
+            number(bytes.map(|peak| u64::from(peak.rate.packets))),
+        ),
+        (names.bytes_peak, number(bytes.map(|peak| peak.rate.bytes))),
+        (names.bytes_peak_at, time(bytes)),
+    ]
+}
+
+fn port_cells(names: &PortNames, trail: Option<PortTrail>) -> [Named; 5] {
+    [
+        (
+            names.first,
+            number(trail.map(|trail| u64::from(trail.first))),
+        ),
+        (names.last, number(trail.map(|trail| u64::from(trail.last)))),
+        (
+            names.between,
+            trail.map_or(Cell::Unknown, |trail| {
+                Cell::Text(
+                    trail
+                        .between
+                        .ports()
+                        .map(|port| port.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
+            }),
+        ),
+        (
+            names.has_more,
+            trail.map_or(Cell::Unknown, |trail| Cell::Flag(trail.has_more)),
+        ),
+        (
+            names.changes,
+            number(trail.map(|trail| u64::from(trail.changes))),
+        ),
+    ]
+}
+
+fn gap_cells(gaps: Option<Spread>) -> [Named; 6] {
+    [
+        (
+            "received_gap_count",
+            number(gaps.map(|gaps| u64::try_from(gaps.count).unwrap_or(u64::MAX))),
+        ),
+        (
+            "received_gap_smallest",
+            number(gaps.map(|gaps| gaps.minimum)),
+        ),
+        (
+            "received_gap_lower_quartile",
+            number(gaps.map(|gaps| gaps.lower_quartile)),
+        ),
+        ("received_gap_median", number(gaps.map(|gaps| gaps.median))),
+        (
+            "received_gap_upper_quartile",
+            number(gaps.map(|gaps| gaps.upper_quartile)),
+        ),
+        (
+            "received_gap_largest",
+            number(gaps.map(|gaps| gaps.maximum)),
+        ),
+    ]
+}
+
+fn number(value: Option<u64>) -> Cell {
+    value.map_or(Cell::Unknown, Cell::Number)
+}
+
+fn time(peak: Option<Peak>) -> Cell {
+    peak.map_or(Cell::Unknown, |peak| Cell::Time(peak.start))
+}
+
 #[must_use]
 pub fn csv(sightings: &Sightings, now: SystemTime) -> String {
     let mut text = String::new();
     write_record(
         &mut text,
-        COLUMNS
-            .iter()
-            .map(|column| Cell::Text(column.name.to_owned())),
+        column_names().map(|name| Cell::Text(name.to_owned())),
     );
     for sighting in shown(sightings) {
-        write_record(
-            &mut text,
-            COLUMNS.iter().map(|column| (column.cell)(sighting, now)),
-        );
+        write_record(&mut text, row(sighting, now).map(|(_, cell)| cell));
     }
     text
 }
@@ -559,16 +545,28 @@ pub fn json(sightings: &Sightings, now: SystemTime) -> String {
 #[must_use]
 pub fn json_row(sighting: &Sighting, now: SystemTime) -> String {
     let mut text = String::from("{");
-    for (index, column) in COLUMNS.iter().enumerate() {
-        if index > 0 {
-            text.push(',');
-        }
-        json::write_text(column.name, &mut text);
-        text.push(':');
-        write_json_cell(&(column.cell)(sighting, now), &mut text);
-    }
+    write_members(row(sighting, now), &mut text);
     text.push('}');
     text
+}
+
+#[must_use]
+pub fn join_json(join: &StoredJoin) -> String {
+    let mut text = format!("{{\"sniff\":{},", join.sniff);
+    write_members(join_cells(join), &mut text);
+    text.push('}');
+    text
+}
+
+fn write_members(members: impl Iterator<Item = Named>, text: &mut String) {
+    for (position, (name, cell)) in members.enumerate() {
+        if position > 0 {
+            text.push(',');
+        }
+        json::write_text(name, text);
+        text.push(':');
+        write_json_cell(&cell, text);
+    }
 }
 
 #[must_use]
@@ -639,65 +637,6 @@ pub fn seconds_text(duration: Duration) -> String {
         duration.as_secs(),
         crate::time::decimals(duration.subsec_nanos())
     )
-}
-
-fn traffic_number(sighting: &Sighting, read: impl FnOnce(TrafficSighting) -> u64) -> Cell {
-    sighting
-        .traffic
-        .map_or(Cell::Unknown, |traffic| Cell::Number(read(traffic)))
-}
-
-fn traffic_between(sighting: &Sighting, read: impl FnOnce(TrafficSighting) -> PortTrail) -> Cell {
-    sighting.traffic.map_or(Cell::Unknown, |traffic| {
-        let between = read(traffic)
-            .between
-            .ports()
-            .map(|port| port.to_string())
-            .collect::<Vec<_>>()
-            .join(" ");
-        Cell::Text(between)
-    })
-}
-
-fn traffic_flag(sighting: &Sighting, read: impl FnOnce(TrafficSighting) -> bool) -> Cell {
-    sighting
-        .traffic
-        .map_or(Cell::Unknown, |traffic| Cell::Flag(read(traffic)))
-}
-
-fn gap_number(sighting: &Sighting, read: impl FnOnce(Spread) -> u64) -> Cell {
-    sighting
-        .traffic
-        .and_then(|traffic| traffic.received_gaps)
-        .map_or(Cell::Unknown, |spread| Cell::Number(read(spread)))
-}
-
-fn sent_peaks(sighting: &Sighting, now: SystemTime) -> Option<Peaks> {
-    sighting
-        .traffic
-        .map(|traffic| traffic.sent_rates.peaks(now))
-}
-
-fn received_peaks(sighting: &Sighting, now: SystemTime) -> Option<Peaks> {
-    sighting
-        .traffic
-        .map(|traffic| traffic.received_rates.peaks(now))
-}
-
-fn peak_number(
-    peaks: Option<Peaks>,
-    choose: impl FnOnce(Peaks) -> Option<Peak>,
-    read: impl FnOnce(Peak) -> u64,
-) -> Cell {
-    peaks
-        .and_then(choose)
-        .map_or(Cell::Unknown, |peak| Cell::Number(read(peak)))
-}
-
-fn peak_time(peaks: Option<Peaks>, choose: impl FnOnce(Peaks) -> Option<Peak>) -> Cell {
-    peaks
-        .and_then(choose)
-        .map_or(Cell::Unknown, |peak| Cell::Time(peak.start))
 }
 
 fn optional_text(content: Option<&str>) -> Cell {

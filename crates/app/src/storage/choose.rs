@@ -10,6 +10,7 @@ use crate::command::{
     with_storage,
 };
 use crate::json::Json;
+use crate::table;
 use crate::wording;
 
 pub(super) fn choose(
@@ -72,6 +73,6 @@ pub(super) fn choose(
         .collect();
     with_storage(host, |storage| {
         storage.edit(Edit::Set(values))?;
-        print(output, format, || format!("{}\n", done.join("\n")), || json)
+        print(output, format, || table::text(&done), || json)
     })
 }

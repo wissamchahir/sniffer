@@ -13,6 +13,7 @@ use crate::command::{
 };
 use crate::json::Json;
 use crate::storage::address;
+use crate::table;
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
@@ -185,7 +186,7 @@ fn send(
                 };
                 let mut lines = vec![heading];
                 lines.extend(listed.map_or_default(peer_lines));
-                format!("{}\n", lines.join("\n"))
+                table::text(&lines)
             },
             || {
                 Json::Object(vec![

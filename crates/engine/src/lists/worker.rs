@@ -192,11 +192,16 @@ impl ListsService {
                     outcome: Err(Failure::Unstarted(Message::new(error.to_string()))),
                     ..lost
                 };
-                self.lists.update(|lists| lists.trial = Some(trial.clone()));
-                if let Some(reply) = self.trial_replies.remove(&number) {
-                    reply.send(TrialAnswer::Tried(trial));
-                }
+                self.tried(number, trial);
             }
+        }
+    }
+
+    pub(super) fn tried(&mut self, number: u64, trial: Trial) {
+        self.trials.remove(&number);
+        self.lists.update(|lists| lists.trial = Some(trial.clone()));
+        if let Some(reply) = self.trial_replies.remove(&number) {
+            reply.send(TrialAnswer::Tried(trial));
         }
     }
 }

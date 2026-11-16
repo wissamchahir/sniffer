@@ -346,6 +346,7 @@ Gaps are between packets received from the peer, by each packet's own time, and 
 `export::csv(&sightings, now)` and `export::json(&sightings, now)` write the rows `sniffer watch` shows, in its order, with hidden peers left out.
 `now` is the read time a rate and a peak are counted against, so a rate is the last whole second that ended before it, and a peak is a whole second that ended before it.
 Both writers use one column list, so a new column is one line in the engine and appears in both files.
+`export::join_json(&join)` writes one `StoredJoin` as the object `sniffer peer --json` lists under `history.sessions`: its `sniff`, `session_first_seen` and `session_last_seen`, then the traffic, port and gap columns of the file, written by the same code under the same names, without the two rate columns a saved join has no rate for.
 `export::json_row(&sighting, now)` writes one row, which `sniffer peer --json` and `sniffer type --json` print, and `export::json_text`, `export::seconds_text` and `export::owner_key` write a text, a duration and an owner as the file does, so the app's `--json` output writes every value as `watch --save FILE.json` does.
 
 ```text
