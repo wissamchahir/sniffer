@@ -20,6 +20,7 @@ const DNS_SECTION_MASK: u32 = 0b11;
 const DNS_CHARACTER_SET_SHIFT: u32 = 3;
 const DNS_CHARACTER_SET_MASK: u32 = 0b11;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WindowsLookups;
 
 impl LookupSystem for WindowsLookups {

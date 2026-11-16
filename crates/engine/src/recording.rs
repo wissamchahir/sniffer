@@ -18,6 +18,10 @@ use crate::text::HardwareAddress;
 use crate::time::microseconds_since_epoch;
 
 const TITLE: &str = "sniffer-recording";
+const ABSENT: &str = "-";
+const FLAG_FORBIDDEN: &str = "D";
+const FLAG_ZERO_IDENTIFICATION: &str = "Z";
+const FLAGS_FORBIDDEN_AND_ZERO_IDENTIFICATION: &str = "DZ";
 
 pub const LONGEST_LINE: usize = 16_384;
 const LONGEST_NOTE: usize = LONGEST_LINE - 33;
@@ -426,7 +430,7 @@ impl fmt::Display for Hardware {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             Some(address) => HardwareAddress(address).fmt(formatter),
-            None => formatter.write_str("-"),
+            None => formatter.write_str(ABSENT),
         }
     }
 }
@@ -436,21 +440,21 @@ struct HeaderFields(Option<Header>);
 impl fmt::Display for HeaderFields {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some(header) = self.0 else {
-            return formatter.write_str("- - - -");
+            return write!(formatter, "{ABSENT} {ABSENT} {ABSENT} {ABSENT}");
         };
         let flags = match header.fragmentation {
             Some(Fragmentation {
                 is_forbidden: true,
                 has_zero_identification: true,
-            }) => "DZ",
+            }) => FLAGS_FORBIDDEN_AND_ZERO_IDENTIFICATION,
             Some(Fragmentation {
                 is_forbidden: true, ..
-            }) => "D",
+            }) => FLAG_FORBIDDEN,
             Some(Fragmentation {
                 has_zero_identification: true,
                 ..
-            }) => "Z",
-            Some(_) | None => "-",
+            }) => FLAG_ZERO_IDENTIFICATION,
+            Some(_) | None => ABSENT,
         };
         write!(
             formatter,
@@ -546,7 +550,7 @@ fn datagram(
     let (local, remote, bytes, address, header_fields) = match layout {
         Layout::One => {
             let [local, remote, bytes] = exactly(fields)?;
-            (local, remote, bytes, "-", None)
+            (local, remote, bytes, ABSENT, None)
         }
         Layout::Two | Layout::Three => {
             let [local, remote, bytes, address] = exactly(fields)?;
@@ -573,7 +577,7 @@ fn datagram(
         }
     };
     let hardware = match address {
-        "-" => None,
+        ABSENT => None,
         address => Some(hardware(address)?),
     };
     let (local, remote) = endpoints(local, remote)?;
@@ -581,7 +585,7 @@ fn datagram(
         return None;
     }
     let header = match header_fields {
-        None | Some(["-", "-", "-", "-"]) => None,
+        None | Some([ABSENT, ABSENT, ABSENT, ABSENT]) => None,
         Some(header_fields) => Some(header_of(
             header_fields,
             local.is_ipv4() && remote.is_ipv4(),
@@ -615,7 +619,7 @@ fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
     let [local, remote, address] = exactly(fields)?;
     let (local, remote) = endpoints(local, remote)?;
     let hardware = match address {
-        "-" => None,
+        ABSENT => None,
         address => Some(hardware(address)?),
     };
     Some(Syn {
@@ -637,17 +641,17 @@ fn header_of(
 ) -> Option<Header> {
     let fragmentation = if is_ipv4 {
         let (is_forbidden, has_zero_identification) = match flags {
-            "-" => (false, false),
-            "D" => (true, false),
-            "Z" => (false, true),
-            "DZ" => (true, true),
+            ABSENT => (false, false),
+            FLAG_FORBIDDEN => (true, false),
+            FLAG_ZERO_IDENTIFICATION => (false, true),
+            FLAGS_FORBIDDEN_AND_ZERO_IDENTIFICATION => (true, true),
             _ => return None,
         };
         Some(Fragmentation {
             is_forbidden,
             has_zero_identification,
         })
-    } else if flags == "-" {
+    } else if flags == ABSENT {
         None
     } else {
         return None;

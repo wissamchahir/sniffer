@@ -5,6 +5,7 @@ use crate::sizes::bytes_of;
 
 const DIGEST_LENGTH: u32 = bytes_of::<[u8; SHA_256_BYTES]>();
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WindowsLists;
 
 impl ListsSystem for WindowsLists {

@@ -149,6 +149,7 @@ pub(crate) enum Step {
     Add(Target),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SortedPeers<'book> {
     pub shown: Vec<Observed>,
     pub hidden: Vec<(Observed, &'book Rule)>,

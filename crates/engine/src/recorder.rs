@@ -70,6 +70,7 @@ impl From<FinishError> for RecordingError {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Feed(Feed),
     Syn(Syn),

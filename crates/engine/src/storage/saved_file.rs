@@ -23,6 +23,7 @@ pub enum SaveFailure {
     Other(io::Error),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedFile {
     path: PathBuf,
     policy: Policy,

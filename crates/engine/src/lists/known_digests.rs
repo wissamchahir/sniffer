@@ -58,7 +58,7 @@ pub(crate) const KNOWN: [(&[u8], Digest); 5] = [
     NOT_A_DATABASE_FROM_SHASUM_A_256,
 ];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct KnownDigests {
     is_refusing: bool,
 }

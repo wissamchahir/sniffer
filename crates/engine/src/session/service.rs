@@ -7,6 +7,7 @@ use crate::capturing::Feed;
 use crate::service::{Moment, Publisher, Service, Sink};
 use crate::storage::Event as StorageEvent;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct EveryAddressUnlisted;
 
 impl Owners for EveryAddressUnlisted {

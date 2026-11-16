@@ -93,6 +93,7 @@ impl Default for Ipv6Reply {
 const IPV4_REPLY_BYTES: u32 = bytes_of::<Ipv4Reply>();
 const IPV6_REPLY_BYTES: u32 = bytes_of::<Ipv6Reply>();
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WindowsPinger;
 
 impl Pinger for WindowsPinger {

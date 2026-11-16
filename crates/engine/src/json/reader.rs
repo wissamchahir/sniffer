@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use super::{FALSE_WORD, NULL_WORD, TRUE_WORD};
 use crate::text::HEXADECIMAL_RADIX;
 
 const HIGH_SURROGATES: Range<u32> = 0xD800..0xDC00;
@@ -267,15 +268,15 @@ impl<'text> Reader<'text, '_> {
                 Ok(Expect::AfterValue)
             }
             Some(b't') => {
-                self.literal("true", Scalar::Boolean(true), visitor)?;
+                self.literal(TRUE_WORD, Scalar::Boolean(true), visitor)?;
                 Ok(Expect::AfterValue)
             }
             Some(b'f') => {
-                self.literal("false", Scalar::Boolean(false), visitor)?;
+                self.literal(FALSE_WORD, Scalar::Boolean(false), visitor)?;
                 Ok(Expect::AfterValue)
             }
             Some(b'n') => {
-                self.literal("null", Scalar::Null, visitor)?;
+                self.literal(NULL_WORD, Scalar::Null, visitor)?;
                 Ok(Expect::AfterValue)
             }
             Some(b'-' | b'0'..=b'9') => {
@@ -326,9 +327,9 @@ impl<'text> Reader<'text, '_> {
                     }
                 }
                 Some(b'"') => self.pass_over_string()?,
-                Some(b't') => self.word("true")?,
-                Some(b'f') => self.word("false")?,
-                Some(b'n') => self.word("null")?,
+                Some(b't') => self.word(TRUE_WORD)?,
+                Some(b'f') => self.word(FALSE_WORD)?,
+                Some(b'n') => self.word(NULL_WORD)?,
                 Some(b'-' | b'0'..=b'9') => {
                     self.number()?;
                 }

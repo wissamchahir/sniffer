@@ -28,6 +28,7 @@ use crate::text::HardwareAddress;
 
 use super::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WindowsNeighbours;
 
 impl Neighbours for WindowsNeighbours {
