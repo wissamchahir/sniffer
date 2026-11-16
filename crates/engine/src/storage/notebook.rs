@@ -179,6 +179,7 @@ pub enum Edit {
     ChooseDevice(DeviceChoice),
     ChooseMirroring(Mirroring),
     LineTarget(IpAddr),
+    LookupsEnabled(bool),
     SetAlert {
         kind: AlertKind,
         is_enabled: bool,
@@ -213,6 +214,7 @@ pub(crate) enum Change {
     ChoseDevice(DeviceChoice),
     ChoseMirroring(Mirroring),
     ChoseTarget(IpAddr),
+    SetLookups(bool),
     SetAlert { kind: AlertKind, is_enabled: bool },
 }
 
@@ -266,6 +268,9 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         }
         Edit::LineTarget(target) => {
             settings::set_line_target(database, *target).map(Change::ChoseTarget)
+        }
+        Edit::LookupsEnabled(is_enabled) => {
+            settings::set_lookups_enabled(database, *is_enabled).map(Change::SetLookups)
         }
         Edit::SetAlert { kind, is_enabled } => settings::set_alert(database, *kind, *is_enabled)
             .map(|(kind, is_enabled)| Change::SetAlert { kind, is_enabled }),

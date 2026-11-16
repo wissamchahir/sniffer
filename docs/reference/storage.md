@@ -43,7 +43,7 @@ Delete it in Registry Editor to forget it, and Sniffer writes it again at the ne
 
 Sniffer opens both databases with SQLite's exclusive locking mode, so one Sniffer process holds them for as long as it runs.
 Another Sniffer, or any other tool, can't read or write them until it closes.
-While `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose`, `alerts`, `types` and `unhide` say another Sniffer is using the storage.
+While `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose`, `settings`, `set`, `alerts`, `types` and `unhide` say another Sniffer is using the storage.
 
 ## Cache
 

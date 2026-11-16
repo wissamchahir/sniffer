@@ -198,6 +198,9 @@ fn lookup_failure(failure: &LookupFailure) -> String {
         LookupFailure::Unsaved(reason) => {
             format!("Sniffer couldn't save the answer: {}", reason.text())
         }
+        LookupFailure::Off => {
+            "Lookups are off, and sniffer set lookups.enabled on turns them on".to_owned()
+        }
     }
 }
 
@@ -421,6 +424,10 @@ mod tests {
             (
                 LookupFailure::Unsaved(Message::new("the disk is full")),
                 "Sniffer couldn't save the answer: the disk is full",
+            ),
+            (
+                LookupFailure::Off,
+                "Lookups are off, and sniffer set lookups.enabled on turns them on",
             ),
         ];
         for (failure, sentence) in failures {

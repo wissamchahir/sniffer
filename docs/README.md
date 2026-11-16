@@ -39,6 +39,7 @@ Every doc, sorted by what you need from it.
 | Doc                                               | Covers                                                          |
 | ------------------------------------------------- | --------------------------------------------------------------- |
 | [Command line](reference/command-line.md)         | Every command and option, with example output                   |
+| [Settings](reference/settings.md)                 | Every setting, what it takes, its default and what it does      |
 | [Peer details](reference/peer-details.md)         | What Sniffer knows about a peer, and its source                 |
 | [IP data](reference/ip-data.md)                   | Every list, its source and its license                          |
 | [Limits](reference/limits.md)                     | What the beta can't do, and how far its capture was measured    |

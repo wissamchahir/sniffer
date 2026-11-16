@@ -169,6 +169,16 @@ pub(crate) fn run_with(
     folders: Result<Folders, FolderError>,
     clock: &Clock,
 ) -> LookupRun {
+    run_enabled(system, network, folders, clock, true)
+}
+
+pub(crate) fn run_enabled(
+    system: Box<dyn LookupSystem>,
+    network: Arc<dyn Network>,
+    folders: Result<Folders, FolderError>,
+    clock: &Clock,
+    is_enabled: bool,
+) -> LookupRun {
     let changes = Changes::with_clock(clock.clone());
     let peers = Arc::new(Mutex::new(None));
     let kept = Arc::clone(&peers);
@@ -182,6 +192,7 @@ pub(crate) fn run_with(
             mailbox,
             Arc::new(Registry::built_in()),
         )
+        .enabled(is_enabled)
     })
     .expect("the lookups service starts");
     let peers = peers
@@ -194,6 +205,34 @@ pub(crate) fn run_with(
         handle,
         peers,
     }
+}
+
+#[test]
+fn asks_nothing_and_says_lookups_are_off_while_they_are_disabled() {
+    let fake = Fake::resolving(
+        ScriptedLookups::default()
+            .pointing(GOOGLE, &["dns.google"])
+            .addressing("dns.google", &[GOOGLE]),
+    );
+    let running = run_enabled(
+        Box::new(fake.lookups.clone()),
+        Arc::new(fake.network.clone()),
+        fake.folders(),
+        &fake.clock,
+        false,
+    );
+    fake.set_reach(Reach::Internet);
+    assert!(running.peers.has_delivered(GOOGLE));
+    assert!(running.handle.has_sent(Command::look_up(GOOGLE_V6)));
+    let is_off = |answers: &Answers| {
+        answers.hostname == Lookup::Failed(LookupFailure::Off)
+            && answers.registration == Lookup::Failed(LookupFailure::Off)
+    };
+    assert!(running.has_settled(GOOGLE, is_off));
+    assert!(running.has_settled(GOOGLE_V6, is_off));
+    assert!(running.handle.has_flushed());
+    assert_eq!(fake.lookups.asked(), Vec::<String>::new());
+    assert_eq!(fake.fetched(), Vec::<String>::new());
 }
 
 #[test]

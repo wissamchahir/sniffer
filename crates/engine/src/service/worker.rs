@@ -1,0 +1,50 @@
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
+}
+
+pub struct Worker {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+    pub(crate) fn spawn(
+        name: &str,
+        stack: Option<usize>,
+        work: impl FnOnce(&Stop) + Send + 'static,
+    ) -> io::Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let given = Stop(Arc::clone(&stop));
+        let thread = thread::Builder::new().name(name.to_owned());
+        let thread = match stack {
+            Some(size) => thread.stack_size(size),
+            None => thread,
+        };
+        thread.spawn(move || work(&given)).map(|thread| Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}

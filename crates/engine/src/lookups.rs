@@ -62,6 +62,7 @@ pub enum LookupFailure {
     Stopped,
     Lost,
     Unsaved(Message),
+    Off,
 }
 
 impl From<FetchError> for LookupFailure {
@@ -332,6 +333,12 @@ impl Lookups {
     pub(crate) fn fail_registration(&mut self, address: impl Into<IpAddr>, reason: LookupFailure) {
         if let Some(answers) = self.found.get_mut(&address.into()) {
             answers.registration = StoredAnswer::Failed(reason);
+        }
+    }
+
+    pub(crate) fn fail_hostname(&mut self, address: impl Into<IpAddr>, reason: LookupFailure) {
+        if let Some(answers) = self.found.get_mut(&address.into()) {
+            answers.hostname = StoredAnswer::Failed(reason);
         }
     }
 

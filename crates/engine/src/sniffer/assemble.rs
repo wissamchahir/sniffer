@@ -1,0 +1,329 @@
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use super::Sniffer;
+use crate::analysis::NetworkOwners;
+use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed, Subscription};
+use crate::devices::Neighbours;
+use crate::folders::{FolderError, Folders};
+use crate::line::{LineService, LineState, Pinger};
+use crate::lists::{Lists, ListsService, ListsSystem, Sources};
+use crate::local_time::ZoneClock;
+use crate::lookups::{self, LookupService, LookupSystem, Lookups};
+use crate::network::Network;
+#[cfg(windows)]
+use crate::network::WindowsNetwork;
+use crate::service::Sink;
+use crate::service::{
+    Changes, Clock, Commands, Handle, Mailbox, Service, StartError, StartFailure, Step, start,
+};
+use crate::session::{Numbers, Owners, Session, SessionService};
+use crate::special::Registry;
+use crate::storage::{Event, StorageService, Stored};
+
+#[derive(Default)]
+pub(super) struct Wiring(OnceLock<StartError>);
+
+impl Wiring {
+    pub(super) fn join(&self, is_joined: bool, next: Step) {
+        if !is_joined {
+            let _ = self.0.set(StartError {
+                thread: CaptureService::THREAD.to_owned(),
+                failure: StartFailure::StoppedBefore(next),
+            });
+        }
+    }
+
+    pub(super) fn check(&self) -> Result<(), StartError> {
+        self.0.get().map_or(Ok(()), |error| {
+            Err(StartError {
+                thread: error.thread.clone(),
+                failure: error.failure.clone(),
+            })
+        })
+    }
+}
+
+pub struct Parts {
+    pub capture: Box<dyn CaptureSystem>,
+    pub folders: Result<Folders, FolderError>,
+    pub network: Arc<dyn Network>,
+    pub lookups: Box<dyn LookupSystem>,
+    pub lists: Arc<dyn ListsSystem>,
+    pub line: Box<dyn Pinger>,
+    pub neighbours: Box<dyn Neighbours>,
+    pub zones: Box<dyn ZoneClock>,
+    pub clock: Clock,
+}
+
+pub struct SessionParts {
+    pub numbers: Numbers,
+    pub owners: Box<dyn Owners>,
+}
+
+#[cfg(windows)]
+impl Parts {
+    #[must_use]
+    pub fn windows() -> Self {
+        Self {
+            capture: Box::new(crate::capturing::WindowsCapture::default()),
+            folders: Folders::locate(),
+            network: Arc::new(WindowsNetwork::open()),
+            lookups: Box::new(lookups::WindowsLookups),
+            lists: Arc::new(crate::lists::WindowsLists),
+            line: Box::new(crate::line::WindowsPinger),
+            neighbours: Box::new(crate::devices::WindowsNeighbours),
+            zones: Box::new(crate::local_time::WindowsZoneClock::default()),
+            clock: Clock::system(),
+        }
+    }
+}
+
+fn history_sink<S: Service>(
+    mailbox: &Mailbox<S>,
+    wrap: impl Fn(Vec<Feed>) -> S::Event + Send + Sync + 'static,
+) -> Sink<Vec<Feed>> {
+    mailbox.sink_weighing(
+        wrap,
+        |feeds| feeds.iter().any(Feed::is_run_letter),
+        |feeds| u64::try_from(feeds.len()).unwrap_or(u64::MAX),
+    )
+}
+
+fn start_session(
+    parts: SessionParts,
+    events: Option<Mailbox<StorageService>>,
+    capture: Commands<CaptureService>,
+    changes: &Changes,
+    wiring: Arc<Wiring>,
+) -> Result<Handle<SessionService>, StartError> {
+    let SessionParts { numbers, owners } = parts;
+    start(Session::new(numbers), changes, move |publisher, mailbox| {
+        let fallback = Sink::new(|_: Event| false);
+        let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
+        wiring.join(
+            capture.has_subscribed(Subscription::History(history_sink(&mailbox, |feeds| feeds))),
+            Step::SessionFeed,
+        );
+        SessionService::new(publisher, owners, history)
+    })
+}
+
+struct LookupInputs {
+    system: Box<dyn LookupSystem>,
+    network: Arc<dyn Network>,
+    folders: Result<Folders, FolderError>,
+    special: Arc<Registry>,
+    is_enabled: bool,
+}
+
+fn start_lookups(
+    changes: &Changes,
+    capture: &Handle<CaptureService>,
+    inputs: LookupInputs,
+    wiring: &Arc<Wiring>,
+) -> Result<Handle<LookupService>, StartError> {
+    let feeds = capture.commands();
+    let wire = Arc::clone(wiring);
+    start(Lookups::default(), changes, move |publisher, mailbox| {
+        wire.join(
+            feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
+            Step::LookupPeers,
+        );
+        let LookupInputs {
+            system,
+            network,
+            folders,
+            special,
+            is_enabled,
+        } = inputs;
+        LookupService::new(publisher, system, network, folders, mailbox, special)
+            .enabled(is_enabled)
+    })
+}
+
+fn start_capturing(
+    changes: &Changes,
+    system: Box<dyn CaptureSystem>,
+    special: Arc<Registry>,
+) -> Result<Handle<CaptureService>, StartError> {
+    let log = changes.log();
+    start(Capturing::default(), changes, move |publisher, mailbox| {
+        CaptureService::new(publisher, system, mailbox, special).logging(log)
+    })
+}
+
+fn start_storage(
+    changes: &Changes,
+    capture: &Handle<CaptureService>,
+    folders: Result<Folders, FolderError>,
+    wiring: &Arc<Wiring>,
+) -> Result<(Handle<StorageService>, Option<Mailbox<StorageService>>), StartError> {
+    let feed = capture.commands();
+    let wire = Arc::clone(wiring);
+    let mut events = None;
+    let slot = &mut events;
+    let storage = start(Stored::default(), changes, move |publisher, mailbox| {
+        let service = StorageService::new(publisher, folders);
+        wire.join(
+            feed.has_subscribed(Subscription::History(history_sink(&mailbox, Event::Feeds))),
+            Step::HistoryFeed,
+        );
+        *slot = Some(mailbox);
+        service
+    });
+    let storage = storage?;
+    wiring.join(
+        capture.has_sent(Command::Choose(
+            storage.read(|stored| stored.choice().clone()),
+        )),
+        Step::SavedAdapterChoice,
+    );
+    wiring.join(
+        capture.has_sent(Command::ChooseDevice(storage.read(Stored::device_choice))),
+        Step::SavedDeviceChoice,
+    );
+    wiring.join(
+        capture.has_sent(Command::ChooseMirroring(storage.read(Stored::mirroring))),
+        Step::SavedMirroring,
+    );
+    wiring.check()?;
+    Ok((storage, events))
+}
+
+fn start_lists(
+    changes: &Changes,
+    capture: &Handle<CaptureService>,
+    system: Arc<dyn ListsSystem>,
+    network: Arc<dyn Network>,
+    folders: Result<Folders, FolderError>,
+    special: Arc<Registry>,
+    wiring: &Arc<Wiring>,
+) -> Result<Handle<ListsService>, StartError> {
+    let commands = capture.commands();
+    let wire = Arc::clone(wiring);
+    let lists = start(Lists::default(), changes, move |publisher, mailbox| {
+        ListsService::new(
+            publisher,
+            Sources {
+                system,
+                network,
+                folders,
+            },
+            mailbox,
+            Box::new(move |feed| {
+                wire.join(
+                    commands.has_subscribed(Subscription::Feed(feed)),
+                    Step::ListFeed,
+                );
+            }),
+            special,
+        )
+    });
+    let lists = lists?;
+    wiring.check()?;
+    Ok(lists)
+}
+
+fn start_line(
+    changes: &Changes,
+    capture: &Handle<CaptureService>,
+    target: IpAddr,
+    pinger: Box<dyn Pinger>,
+    wiring: &Arc<Wiring>,
+) -> Result<Handle<LineService>, StartError> {
+    let feed = capture.commands();
+    let wire = Arc::clone(wiring);
+    start(
+        LineState::new(target),
+        changes,
+        move |publisher, mailbox| {
+            wire.join(
+                feed.has_subscribed(Subscription::Runs(
+                    mailbox.sink_reserving_room(|feed| feed, Feed::is_run_letter),
+                )),
+                Step::LineFeed,
+            );
+            LineService::new(publisher, pinger)
+        },
+    )
+}
+
+impl Sniffer {
+    pub fn assemble(parts: Parts, session: Option<SessionParts>) -> Result<Self, StartError> {
+        let Parts {
+            capture: capture_system,
+            folders,
+            network,
+            lookups: lookup_system,
+            lists: lists_system,
+            line: line_system,
+            neighbours,
+            zones,
+            clock,
+        } = parts;
+        let changes = Changes::with_clock(clock).logging(&folders);
+        let wiring = Arc::new(Wiring::default());
+        let special = Arc::new(Registry::built_in());
+        let capture = start_capturing(&changes, capture_system, Arc::clone(&special))?;
+        let (storage, events) = start_storage(&changes, &capture, folders.clone(), &wiring)?;
+        let started = start_line(
+            &changes,
+            &capture,
+            storage.read(Stored::line_target),
+            line_system,
+            &wiring,
+        );
+        let line = started?;
+        wiring.check()?;
+        let lookups = start_lookups(
+            &changes,
+            &capture,
+            LookupInputs {
+                system: lookup_system,
+                network: Arc::clone(&network),
+                folders: folders.clone(),
+                special: Arc::clone(&special),
+                is_enabled: storage.read(Stored::is_lookups_enabled),
+            },
+            &wiring,
+        );
+        let lookups = lookups?;
+        wiring.check()?;
+        let lists = start_lists(
+            &changes,
+            &capture,
+            lists_system,
+            network,
+            folders,
+            Arc::clone(&special),
+            &wiring,
+        );
+        let lists = lists?;
+        let session = session
+            .map(|session| {
+                start_session(
+                    session,
+                    events,
+                    capture.commands(),
+                    &changes,
+                    Arc::clone(&wiring),
+                )
+            })
+            .transpose()?;
+        wiring.check()?;
+        Ok(Self {
+            changes,
+            capture,
+            storage,
+            lookups,
+            lists,
+            line,
+            session,
+            neighbours,
+            owners: NetworkOwners::built_in(),
+            zones,
+            alerts: Mutex::default(),
+        })
+    }
+}

@@ -84,6 +84,36 @@ fn says_when_windows_will_not_report_address_changes() {
 }
 
 #[test]
+fn counts_a_capture_only_once_its_adapter_and_mirroring_are_recorded() {
+    const OPENINGS: usize = 4000;
+    let computer = TestCapture::opened();
+    let opener = computer.clone();
+    let special = Arc::new(Registry::built_in());
+    let (events, _heard) = mpsc::channel();
+    let sink = Sink::new(move |event| events.send(event).is_ok());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..OPENINGS {
+                assert_eq!(
+                    opener.open(
+                        &capture(),
+                        Mirroring::On,
+                        sink.clone(),
+                        Arc::clone(&special)
+                    ),
+                    Ok(())
+                );
+            }
+        });
+        while computer.open_count() < OPENINGS {
+            let count = computer.open_count();
+            assert!(computer.opened_mirroring().len() >= count);
+            assert!(computer.opened_adapters().len() >= count);
+        }
+    });
+}
+
+#[test]
 fn ends_every_capture_with_exactly_one_ended() {
     let computer = TestCapture::opened();
     let (heard, _sink) = opened(&computer);

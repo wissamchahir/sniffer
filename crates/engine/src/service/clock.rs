@@ -1,0 +1,91 @@
+use std::sync::Arc;
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant, SystemTime};
+
+#[cfg(any(test, feature = "test-support"))]
+use super::Service;
+#[cfg(any(test, feature = "test-support"))]
+use super::mailbox::Letter;
+#[cfg(any(test, feature = "test-support"))]
+use super::stepping::{self, Stepping};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    pub instant: Instant,
+    pub wall: SystemTime,
+}
+
+#[derive(Clone)]
+pub struct Clock {
+    read: Arc<dyn Fn() -> Moment + Send + Sync>,
+    #[cfg(any(test, feature = "test-support"))]
+    stepping: Option<Arc<Stepping>>,
+}
+
+impl Clock {
+    #[must_use]
+    pub fn system() -> Self {
+        Self {
+            read: Arc::new(|| Moment {
+                instant: Instant::now(),
+                wall: SystemTime::now(),
+            }),
+            #[cfg(any(test, feature = "test-support"))]
+            stepping: None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn from(source: impl Fn() -> Moment + Send + Sync + 'static) -> Self {
+        Self {
+            read: Arc::new(source),
+            stepping: None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn stepped(
+        source: impl Fn() -> Moment + Send + Sync + 'static,
+        stepping: Arc<Stepping>,
+    ) -> Self {
+        Self {
+            read: Arc::new(source),
+            stepping: Some(stepping),
+        }
+    }
+
+    pub(crate) fn now(&self) -> Moment {
+        (self.read)()
+    }
+
+    pub(crate) fn receive<T>(
+        &self,
+        from: &Receiver<T>,
+        longest: Duration,
+    ) -> Result<T, RecvTimeoutError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(stepping) = &self.stepping {
+            return stepping.receive(from, longest);
+        }
+        from.recv_timeout(longest)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn follow<S: Service>(
+        &self,
+        letters: SyncSender<Letter<S>>,
+        presence: Arc<stepping::Presence>,
+    ) {
+        if let Some(stepping) = &self.stepping {
+            stepping.follow(letters, presence);
+        }
+    }
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self::system()
+    }
+}

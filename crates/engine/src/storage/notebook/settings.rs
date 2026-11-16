@@ -14,6 +14,7 @@ const ADAPTER: &str = "adapter";
 const DEVICE: &str = "device";
 const LINE_TARGET: &str = "line-target";
 const MIRRORING: &str = "mirroring";
+const LOOKUPS: &str = "lookups-enabled";
 const ALERT_PREFIX: &str = "alert-";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub(crate) struct Settings {
     device: DeviceChoice,
     mirroring: Mirroring,
     line_target: IpAddr,
+    is_lookups_enabled: bool,
     alerts: AlertSettings,
 }
 
@@ -32,6 +34,7 @@ impl Default for Settings {
             device: DeviceChoice::default(),
             mirroring: Mirroring::default(),
             line_target: DEFAULT_TARGET,
+            is_lookups_enabled: true,
             alerts: AlertSettings::default(),
         }
     }
@@ -45,12 +48,13 @@ impl Settings {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
         let found = read(
             database,
-            "SELECT name, value FROM settings WHERE name = ? OR name = ? OR name = ? OR name = ?",
+            "SELECT name, value FROM settings WHERE name = ? OR name = ? OR name = ? OR name = ? OR name = ?",
             &[
                 Value::Text(ADAPTER),
                 Value::Text(LINE_TARGET),
                 Value::Text(DEVICE),
                 Value::Text(MIRRORING),
+                Value::Text(LOOKUPS),
             ],
             |row| Ok((row.required_text(0)?, row.required_text(1)?)),
         )?;
@@ -81,6 +85,13 @@ impl Settings {
             .find(|(name, _)| name.as_str() == LINE_TARGET)
             .and_then(|(_, text)| text.parse().ok())
             .unwrap_or(DEFAULT_TARGET);
+        let is_lookups_enabled = found
+            .rows
+            .iter()
+            .rev()
+            .find(|(name, _)| name.as_str() == LOOKUPS)
+            .and_then(|(_, text)| switch_of(text))
+            .unwrap_or(true);
         let alert_rows = read(
             database,
             "SELECT name, value FROM settings WHERE name LIKE 'alert-%'",
@@ -108,6 +119,7 @@ impl Settings {
                 device,
                 mirroring,
                 line_target,
+                is_lookups_enabled,
                 alerts,
             },
             found.skipped + alert_rows.skipped,
@@ -130,6 +142,10 @@ impl Settings {
         self.line_target = target;
     }
 
+    pub(crate) fn apply_lookups_enabled(&mut self, is_enabled: bool) {
+        self.is_lookups_enabled = is_enabled;
+    }
+
     pub(crate) fn apply_alert(&mut self, kind: AlertKind, is_enabled: bool) {
         self.alerts = self.alerts.with(kind, is_enabled);
     }
@@ -148,6 +164,10 @@ impl Settings {
 
     pub(crate) fn line_target(&self) -> IpAddr {
         self.line_target
+    }
+
+    pub(crate) fn is_lookups_enabled(&self) -> bool {
+        self.is_lookups_enabled
     }
 
     pub(crate) fn alerts(&self) -> AlertSettings {
@@ -179,6 +199,14 @@ pub(crate) fn choose_mirroring(
 pub(crate) fn set_line_target(database: &Database, target: IpAddr) -> Result<IpAddr, EditError> {
     write(database, LINE_TARGET, &target.to_string())?;
     Ok(target)
+}
+
+pub(crate) fn set_lookups_enabled(
+    database: &Database,
+    is_enabled: bool,
+) -> Result<bool, EditError> {
+    write(database, LOOKUPS, switch_word(is_enabled))?;
+    Ok(is_enabled)
 }
 
 pub(crate) fn set_alert(
