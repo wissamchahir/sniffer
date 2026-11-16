@@ -1,4 +1,4 @@
-use super::general::JSON_ONLY;
+use super::general::{JSON_ONLY, ON_OR_OFF_TAKES};
 use crate::command::CommandText;
 use sniffer_engine::setting::{Kind, Setting};
 
@@ -39,7 +39,7 @@ pub(crate) const fn setting_takes(kind: Kind) -> &'static str {
         Kind::Adapter => "an ID from sniffer adapters, or automatic",
         Kind::Device => "a hardware address, or all",
         Kind::Address => "an IPv4 or IPv6 address",
-        Kind::Switch => "on or off",
+        Kind::Switch => ON_OR_OFF_TAKES,
     }
 }
 

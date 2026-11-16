@@ -243,6 +243,8 @@ pub(crate) const ADAPTER_OPTION: CommandOption = CommandOption::new(
 pub(crate) const AUTOMATIC: &[&str] = &["automatic"];
 pub(crate) const ALL_DEVICES: &[&str] = &["all"];
 pub(crate) const ON_OR_OFF: &[&str] = &["on", "off"];
+pub(crate) const ON_OR_OFF_TAKES: &str = "on or off";
+pub(crate) const OFF_DEFAULT: &str = "off";
 pub(crate) const RUN_FOR_OPTION: CommandOption = CommandOption::new(
     FOR_FLAG,
     Some("N"),

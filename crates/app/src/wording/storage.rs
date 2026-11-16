@@ -18,7 +18,8 @@ use crate::command::{
 };
 
 use super::general::{
-    ALL_DEVICES, AUTOMATIC, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, ON_OR_OFF, counted, shown,
+    ALL_DEVICES, AUTOMATIC, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, OFF_DEFAULT, ON_OR_OFF,
+    ON_OR_OFF_TAKES, counted, shown,
 };
 
 pub(crate) const LABEL_COMMAND: CommandText = CommandText {
@@ -114,8 +115,8 @@ pub(crate) const CHOOSE_COMMAND: CommandText = CommandText {
     .with_values(ALL_DEVICES),
     CommandOption::new(
         MIRROR_FLAG,
-        Some("on or off"),
-        Some("off"),
+        Some(ON_OR_OFF_TAKES),
+        Some(OFF_DEFAULT),
         "Opens the adapter in promiscuous mode, to hear what a switch mirrors to it",
     )
     .with_values(ON_OR_OFF),
@@ -271,7 +272,7 @@ pub(crate) fn no_choice() -> String {
 }
 
 pub(crate) fn not_on_or_off(flag: &str, given: &str) -> String {
-    format!("{flag} takes on or off, not {given}.")
+    format!("{flag} takes {ON_OR_OFF_TAKES}, not {given}.")
 }
 
 pub(crate) fn read_failure(path: &str, why: impl Display) -> String {

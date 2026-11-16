@@ -635,40 +635,39 @@ fn help(
             || {
                 Json::Object(vec![(
                     "commands",
-                    Json::list(commands(), |command| {
-                        Json::Object(vec![
-                            ("name", Json::text(command.name)),
-                            ("usage", Json::text(command.text.usage)),
-                            ("summary", Json::text(command.text.summary)),
-                        ])
-                    }),
+                    Json::list(commands(), |command| Json::Object(summary_members(command))),
                 )])
             },
         )
     }
 }
 
-fn command_json(command: &Subcommand) -> Json {
-    Json::Object(vec![
+fn summary_members(command: &Subcommand) -> Vec<(&'static str, Json)> {
+    vec![
         ("name", Json::text(command.name)),
         ("usage", Json::text(command.text.usage)),
         ("summary", Json::text(command.text.summary)),
-        (
-            "options",
-            Json::list(command.text.options, |option| {
-                Json::Object(vec![
-                    ("option", Json::text(option.flag)),
-                    ("takes", Json::optional(option.takes, Json::text)),
-                    ("default", Json::optional(option.default, Json::text)),
-                    ("does", Json::text(option.does)),
-                ])
-            }),
-        ),
-        (
-            "examples",
-            Json::list(command.text.examples, |example| Json::text(*example)),
-        ),
-    ])
+    ]
+}
+
+fn command_json(command: &Subcommand) -> Json {
+    let mut members = summary_members(command);
+    members.push((
+        "options",
+        Json::list(command.text.options, |option| {
+            Json::Object(vec![
+                ("option", Json::text(option.flag)),
+                ("takes", Json::optional(option.takes, Json::text)),
+                ("default", Json::optional(option.default, Json::text)),
+                ("does", Json::text(option.does)),
+            ])
+        }),
+    ));
+    members.push((
+        "examples",
+        Json::list(command.text.examples, |example| Json::text(*example)),
+    ));
+    Json::Object(members)
 }
 
 fn about(

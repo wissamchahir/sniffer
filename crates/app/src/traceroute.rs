@@ -8,7 +8,7 @@ use crate::command::{
     CommandFailure, HOPS_FLAG, Host, Options, Subcommand, chosen_format, options, positional,
     print, with_pinging,
 };
-use crate::json::Json;
+use crate::json::{Json, KIND_KEY};
 use crate::ping::{echo_address, not_one_host, reply_members, timeout, unreachable_json};
 use crate::wording;
 
@@ -56,7 +56,7 @@ fn traceroute(
             },
             || {
                 Json::Object(vec![
-                    ("kind", Json::text("start")),
+                    (KIND_KEY, Json::text("start")),
                     ("target", Json::address(target)),
                     ("hops", Json::count(maximum_hops)),
                     ("timeout_seconds", Json::Seconds(request.timeout)),
@@ -73,7 +73,7 @@ fn traceroute(
                         || format!("{}\n", wording::trace_hop(&hop)),
                         || {
                             Json::Object(vec![
-                                ("kind", Json::text("hop")),
+                                (KIND_KEY, Json::text("hop")),
                                 ("hop", Json::count(hop.number)),
                                 (
                                     "replies",
@@ -117,7 +117,7 @@ fn ending_json(ending: Ending, last_hop: u8) -> Json {
         Ending::Interrupted => ("interrupted", None, None, None),
     };
     Json::Object(vec![
-        ("kind", Json::text("end")),
+        (KIND_KEY, Json::text("end")),
         ("ending", Json::text(word)),
         ("last_hop", Json::count(last_hop)),
         ("from", Json::optional(from, Json::address)),

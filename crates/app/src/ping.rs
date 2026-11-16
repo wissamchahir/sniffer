@@ -11,10 +11,13 @@ use crate::command::{
     COUNT_FLAG, CommandFailure, Format, Host, Options, PEER_FLAG, Subcommand, TIMEOUT_FLAG,
     chosen_format, options, positional, print, with_pinging, with_storage,
 };
-use crate::json::Json;
+use crate::json::{Json, KIND_KEY};
 use crate::storage::address;
 use crate::table;
 use crate::wording;
+
+const REPLY: &str = "reply";
+const ANSWERED: &str = "answered";
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "ping",
@@ -152,14 +155,14 @@ fn ping_peer(
 
 pub(crate) fn reply_members(reply: &Reply) -> Vec<(&'static str, Json)> {
     let (word, unreachable, code) = match *reply {
-        Reply::Answered { .. } => ("answered", None, None),
+        Reply::Answered { .. } => (ANSWERED, None, None),
         Reply::HopLimitExceeded { .. } => ("hop_limit_exceeded", None, None),
         Reply::Unreachable { kind, .. } => ("unreachable", Some(kind), None),
         Reply::TimedOut => ("timed_out", None, None),
         Reply::Failed { code } => ("failed", None, Some(code)),
     };
     vec![
-        ("reply", Json::text(word)),
+        (REPLY, Json::text(word)),
         ("from", Json::optional(reply.responder(), Json::address)),
         (
             "delay_seconds",
@@ -181,9 +184,9 @@ pub(crate) fn unreachable_json(kind: Unreachable) -> Json {
 
 fn tally_json(tally: &Tally) -> Json {
     Json::Object(vec![
-        ("kind", Json::text("tally")),
+        (KIND_KEY, Json::text("tally")),
         ("sent", Json::count(tally.sent)),
-        ("answered", Json::count(tally.answered)),
+        (ANSWERED, Json::count(tally.answered)),
         ("lost", Json::count(tally.lost())),
         (
             "smallest_seconds",
@@ -225,7 +228,7 @@ fn send(
             },
             || {
                 Json::Object(vec![
-                    ("kind", Json::text("start")),
+                    (KIND_KEY, Json::text("start")),
                     ("target", Json::address(target)),
                     ("count", Json::count(count)),
                     ("timeout_seconds", Json::Seconds(timeout)),
@@ -240,7 +243,7 @@ fn send(
                 format,
                 || format!("{}\n", wording::echo_reply(&reply, target, timeout)),
                 || {
-                    let mut members = vec![("kind", Json::text("reply"))];
+                    let mut members = vec![(KIND_KEY, Json::text(REPLY))];
                     members.extend(reply_members(&reply));
                     Json::Object(members)
                 },
