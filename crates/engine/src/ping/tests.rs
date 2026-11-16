@@ -13,6 +13,8 @@ use crate::test_support::{Asked, ManualClock, ScriptedPinger};
 const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
 const ROUTER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
 
+const MIDDLE: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9));
+
 fn milliseconds(milliseconds: u64) -> Duration {
     Duration::from_millis(milliseconds)
 }
@@ -234,8 +236,6 @@ fn pings_the_address_of_one_host_wherever_it_is() {
         );
     }
 }
-
-const MIDDLE: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9));
 
 fn expired(from: IpAddr, milliseconds: u64) -> Reply {
     Reply::HopLimitExceeded {

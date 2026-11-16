@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fmt::Write as _;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
@@ -16,21 +19,6 @@ use crate::source::Source;
 use crate::storage::StoredJoin;
 use crate::text;
 use crate::{StaticText, time};
-
-struct Column {
-    name: StaticText<'static>,
-    cell: fn(&Sighting, SystemTime) -> Cell,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Cell {
-    Unknown,
-    Number(u64),
-    Seconds(Duration),
-    Text(String),
-    Time(SystemTime),
-    Flag(bool),
-}
 
 const SESSION_FIRST_SEEN: &str = "session_first_seen";
 const SESSION_LAST_SEEN: &str = "session_last_seen";
@@ -269,23 +257,6 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
 ];
 
-type Named = (StaticText<'static>, Cell);
-
-struct DirectionNames {
-    bytes: StaticText<'static>,
-    packets: StaticText<'static>,
-    smallest_packet: StaticText<'static>,
-    largest_packet: StaticText<'static>,
-    rate_packets: StaticText<'static>,
-    rate_bytes: StaticText<'static>,
-    packets_peak: StaticText<'static>,
-    packets_peak_bytes: StaticText<'static>,
-    packets_peak_at: StaticText<'static>,
-    bytes_peak_packets: StaticText<'static>,
-    bytes_peak: StaticText<'static>,
-    bytes_peak_at: StaticText<'static>,
-}
-
 const SENT: DirectionNames = DirectionNames {
     bytes: "sent_bytes",
     packets: "sent_packets",
@@ -316,14 +287,6 @@ const RECEIVED: DirectionNames = DirectionNames {
     bytes_peak_at: "received_bytes_peak_at",
 };
 
-struct PortNames {
-    first: StaticText<'static>,
-    last: StaticText<'static>,
-    between: StaticText<'static>,
-    has_more: StaticText<'static>,
-    changes: StaticText<'static>,
-}
-
 const REMOTE_PORTS: PortNames = PortNames {
     first: "remote_ports_first",
     last: "remote_ports_last",
@@ -339,6 +302,46 @@ const LOCAL_PORTS: PortNames = PortNames {
     has_more: "local_ports_has_more",
     changes: "local_ports_changes",
 };
+
+struct Column {
+    name: StaticText<'static>,
+    cell: fn(&Sighting, SystemTime) -> Cell,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Cell {
+    Unknown,
+    Number(u64),
+    Seconds(Duration),
+    Text(String),
+    Time(SystemTime),
+    Flag(bool),
+}
+
+type Named = (StaticText<'static>, Cell);
+
+struct DirectionNames {
+    bytes: StaticText<'static>,
+    packets: StaticText<'static>,
+    smallest_packet: StaticText<'static>,
+    largest_packet: StaticText<'static>,
+    rate_packets: StaticText<'static>,
+    rate_bytes: StaticText<'static>,
+    packets_peak: StaticText<'static>,
+    packets_peak_bytes: StaticText<'static>,
+    packets_peak_at: StaticText<'static>,
+    bytes_peak_packets: StaticText<'static>,
+    bytes_peak: StaticText<'static>,
+    bytes_peak_at: StaticText<'static>,
+}
+
+struct PortNames {
+    first: StaticText<'static>,
+    last: StaticText<'static>,
+    between: StaticText<'static>,
+    has_more: StaticText<'static>,
+    changes: StaticText<'static>,
+}
 
 fn row(sighting: &Sighting, now: SystemTime) -> impl Iterator<Item = Named> {
     let cell = move |column: &Column| (column.name, (column.cell)(sighting, now));
@@ -758,6 +761,3 @@ fn relay(state: State) -> Option<IpAddr> {
         State::Active | State::Quiet | State::Left | State::Paused => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

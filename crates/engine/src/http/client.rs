@@ -247,6 +247,73 @@ impl Http {
     }
 }
 
+struct Guarded<'body> {
+    body: &'body mut dyn Read,
+    deadline: Option<Instant>,
+    stop: Option<&'body AtomicBool>,
+    reached: Option<FetchError>,
+}
+
+impl Read for Guarded<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if self.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
+            self.reached = Some(FetchError::Stopped);
+            return Err(io::Error::from(io::ErrorKind::Other));
+        }
+        if is_overdue(self.deadline) {
+            self.reached = Some(FetchError::TimedOut);
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
+        }
+        self.body.read(bytes)
+    }
+}
+
+pub(super) enum Saving<'sink> {
+    Writing(&'sink mut dyn Write),
+    Failed,
+}
+
+impl Saving<'_> {
+    pub(super) fn failure(&self, error: &io::Error) -> FetchError {
+        match self {
+            Self::Failed => FetchError::Unsaved(Message::new(error.to_string())),
+            Self::Writing(_) => FetchError::Interrupted(Message::new(error.to_string())),
+        }
+    }
+}
+
+impl Write for Saving<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = match self {
+            Self::Writing(sink) => sink.write(bytes),
+            Self::Failed => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+        };
+        match written {
+            Ok(written_length) if written_length > 0 => Ok(written_length),
+            Ok(_) => {
+                *self = Self::Failed;
+                Ok(0)
+            }
+            Err(error) => {
+                *self = Self::Failed;
+                Err(error)
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let flushed = match self {
+            Self::Writing(sink) => sink.flush(),
+            Self::Failed => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+        };
+        if let Some(error) = flushed.err() {
+            *self = Self::Failed;
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
 fn condition(validators: &Validators) -> Option<Header> {
     validators
         .entity_tag
@@ -310,75 +377,8 @@ fn receive(
     saving.flush().map_err(|error| saving.failure(&error))
 }
 
-struct Guarded<'body> {
-    body: &'body mut dyn Read,
-    deadline: Option<Instant>,
-    stop: Option<&'body AtomicBool>,
-    reached: Option<FetchError>,
-}
-
-impl Read for Guarded<'_> {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        if self.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
-            self.reached = Some(FetchError::Stopped);
-            return Err(io::Error::from(io::ErrorKind::Other));
-        }
-        if is_overdue(self.deadline) {
-            self.reached = Some(FetchError::TimedOut);
-            return Err(io::Error::from(io::ErrorKind::TimedOut));
-        }
-        self.body.read(bytes)
-    }
-}
-
 fn is_overdue(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|present_deadline| Instant::now() >= present_deadline)
-}
-
-pub(super) enum Saving<'sink> {
-    Writing(&'sink mut dyn Write),
-    Failed,
-}
-
-impl Saving<'_> {
-    pub(super) fn failure(&self, error: &io::Error) -> FetchError {
-        match self {
-            Self::Failed => FetchError::Unsaved(Message::new(error.to_string())),
-            Self::Writing(_) => FetchError::Interrupted(Message::new(error.to_string())),
-        }
-    }
-}
-
-impl Write for Saving<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let written = match self {
-            Self::Writing(sink) => sink.write(bytes),
-            Self::Failed => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-        };
-        match written {
-            Ok(written_length) if written_length > 0 => Ok(written_length),
-            Ok(_) => {
-                *self = Self::Failed;
-                Ok(0)
-            }
-            Err(error) => {
-                *self = Self::Failed;
-                Err(error)
-            }
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        let flushed = match self {
-            Self::Writing(sink) => sink.flush(),
-            Self::Failed => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-        };
-        if let Some(error) = flushed.err() {
-            *self = Self::Failed;
-            return Err(error);
-        }
-        Ok(())
-    }
 }
 
 pub(super) fn wait_asked_for(text: &str, received: SystemTime) -> Option<Duration> {

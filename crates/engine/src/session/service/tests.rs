@@ -26,6 +26,133 @@ use crate::test_support::{has_started, until};
 const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
 const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
 
+#[derive(Debug)]
+struct Companies;
+
+impl Owners for Companies {
+    fn owner(&self, _address: IpAddr) -> Owner {
+        Owner::Company
+    }
+}
+
+struct Running {
+    handle: Handle<SessionService>,
+    feed: Sink<Feed>,
+    clock: ManualClock,
+}
+
+impl Running {
+    fn new(numbers: Numbers) -> Self {
+        let clock = ManualClock::default();
+        let changes = Changes::with_clock(clock.clock());
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(
+            Session::new(numbers),
+            &changes,
+            move |publisher, mailbox| {
+                drop(sinks.send(mailbox.sink(|feed| vec![feed])));
+                SessionService::new(
+                    publisher,
+                    Arc::new(EveryAddressUnlisted),
+                    Sink::new(|_: StorageEvent| true),
+                )
+            },
+        )
+        .expect("the session service starts");
+        let feed = sink.recv().expect("a feed sink");
+        Self {
+            handle,
+            feed,
+            clock,
+        }
+    }
+
+    fn send(&self, feed: Feed) {
+        assert!(self.feed.has_delivered(feed));
+        assert!(self.handle.has_flushed());
+    }
+
+    fn packet(&self, remote: Ipv4Addr, time: SystemTime) {
+        for &direction in Direction::VARIANTS {
+            self.send(Feed::Datagram(Datagram {
+                ports: Ports {
+                    local: 3072,
+                    remote: 3072,
+                },
+                direction,
+                bytes: 60,
+                time,
+                ..Datagram::sample(remote.into())
+            }));
+        }
+    }
+
+    fn wall(&self) -> SystemTime {
+        self.clock.clock().now().wall
+    }
+
+    fn instant(&self) -> Instant {
+        self.clock.clock().now().instant
+    }
+
+    fn phase(&self) -> Phase {
+        self.handle.read(Session::phase)
+    }
+
+    fn state(&self, address: Ipv4Addr) -> Option<State> {
+        self.handle.read(|session| state_of(session, address))
+    }
+
+    fn received(&self, address: Ipv4Addr) -> u64 {
+        self.handle.read(|session| {
+            session
+                .peer(address.into())
+                .map_or(0, |peer| peer.latest.received.packets)
+        })
+    }
+
+    fn next_change(&self) -> Option<SystemTime> {
+        self.handle.read(Session::next_change)
+    }
+
+    fn next_wake(&self) -> Option<Instant> {
+        self.handle.read(Session::next_wake)
+    }
+}
+
+#[derive(Debug)]
+struct Gate {
+    visits: AtomicUsize,
+    held_at: usize,
+    release: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+impl Gate {
+    fn new(held_at: usize) -> (Self, mpsc::Sender<()>) {
+        let (sender, receiver) = mpsc::channel();
+        (
+            Self {
+                visits: AtomicUsize::new(0),
+                held_at,
+                release: Mutex::new(Some(receiver)),
+            },
+            sender,
+        )
+    }
+}
+
+impl Owners for Gate {
+    fn owner(&self, _address: IpAddr) -> Owner {
+        let visit = self.visits.fetch_add(1, Ordering::AcqRel).saturating_add(1);
+        if visit == self.held_at
+            && let Some(release) = self.release.lock().recovered().take()
+        {
+            release.recv().unwrap_or_default();
+        }
+        Owner::Unlisted
+    }
+}
+
 fn computer() -> TestCapture {
     let time = SystemTime::now();
     let packets = move |remote: Ipv4Addr| {
@@ -90,15 +217,6 @@ fn milliseconds(time: SystemTime) -> SystemTime {
     after_epoch(Duration::from_millis(
         u64::try_from(since.as_millis()).unwrap_or(u64::MAX),
     ))
-}
-
-#[derive(Debug)]
-struct Companies;
-
-impl Owners for Companies {
-    fn owner(&self, _address: IpAddr) -> Owner {
-        Owner::Company
-    }
 }
 
 fn report(changes: &[(&str, &str)]) -> Numbers {
@@ -284,91 +402,6 @@ fn follows_the_capture_feed_and_wakes_for_each_timer() {
     );
     assert!(sniffer.stop_capture());
     assert!(has_seen(&sniffer, |current| current.phase() == Phase::Closed));
-}
-
-struct Running {
-    handle: Handle<SessionService>,
-    feed: Sink<Feed>,
-    clock: ManualClock,
-}
-
-impl Running {
-    fn new(numbers: Numbers) -> Self {
-        let clock = ManualClock::default();
-        let changes = Changes::with_clock(clock.clock());
-        let (sinks, sink) = mpsc::channel();
-        let handle = start(
-            Session::new(numbers),
-            &changes,
-            move |publisher, mailbox| {
-                drop(sinks.send(mailbox.sink(|feed| vec![feed])));
-                SessionService::new(
-                    publisher,
-                    Arc::new(EveryAddressUnlisted),
-                    Sink::new(|_: StorageEvent| true),
-                )
-            },
-        )
-        .expect("the session service starts");
-        let feed = sink.recv().expect("a feed sink");
-        Self {
-            handle,
-            feed,
-            clock,
-        }
-    }
-
-    fn send(&self, feed: Feed) {
-        assert!(self.feed.has_delivered(feed));
-        assert!(self.handle.has_flushed());
-    }
-
-    fn packet(&self, remote: Ipv4Addr, time: SystemTime) {
-        for &direction in Direction::VARIANTS {
-            self.send(Feed::Datagram(Datagram {
-                ports: Ports {
-                    local: 3072,
-                    remote: 3072,
-                },
-                direction,
-                bytes: 60,
-                time,
-                ..Datagram::sample(remote.into())
-            }));
-        }
-    }
-
-    fn wall(&self) -> SystemTime {
-        self.clock.clock().now().wall
-    }
-
-    fn instant(&self) -> Instant {
-        self.clock.clock().now().instant
-    }
-
-    fn phase(&self) -> Phase {
-        self.handle.read(Session::phase)
-    }
-
-    fn state(&self, address: Ipv4Addr) -> Option<State> {
-        self.handle.read(|session| state_of(session, address))
-    }
-
-    fn received(&self, address: Ipv4Addr) -> u64 {
-        self.handle.read(|session| {
-            session
-                .peer(address.into())
-                .map_or(0, |peer| peer.latest.received.packets)
-        })
-    }
-
-    fn next_change(&self) -> Option<SystemTime> {
-        self.handle.read(Session::next_change)
-    }
-
-    fn next_wake(&self) -> Option<Instant> {
-        self.handle.read(Session::next_wake)
-    }
 }
 
 #[test]
@@ -625,39 +658,6 @@ fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
         (1, 2, 1)
     );
     assert_eq!(sniffer.stop(), Ok(()));
-}
-
-#[derive(Debug)]
-struct Gate {
-    visits: AtomicUsize,
-    held_at: usize,
-    release: Mutex<Option<mpsc::Receiver<()>>>,
-}
-
-impl Gate {
-    fn new(held_at: usize) -> (Self, mpsc::Sender<()>) {
-        let (sender, receiver) = mpsc::channel();
-        (
-            Self {
-                visits: AtomicUsize::new(0),
-                held_at,
-                release: Mutex::new(Some(receiver)),
-            },
-            sender,
-        )
-    }
-}
-
-impl Owners for Gate {
-    fn owner(&self, _address: IpAddr) -> Owner {
-        let visit = self.visits.fetch_add(1, Ordering::AcqRel).saturating_add(1);
-        if visit == self.held_at
-            && let Some(release) = self.release.lock().recovered().take()
-        {
-            release.recv().unwrap_or_default();
-        }
-        Owner::Unlisted
-    }
 }
 
 #[test]

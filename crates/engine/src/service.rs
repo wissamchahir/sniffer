@@ -1,14 +1,3 @@
-use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
-
-use crate::capture::STATISTICS_INTERVAL;
-use crate::log::{Log, LogEntry};
-use crate::message::Message;
-
 mod clock;
 mod lifecycle;
 mod mailbox;
@@ -21,6 +10,20 @@ mod publisher;
 #[cfg(any(test, feature = "testing"))]
 mod stepping;
 mod worker;
+
+#[cfg(test)]
+pub(crate) mod tests;
+
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::capture::STATISTICS_INTERVAL;
+use crate::log::{Log, LogEntry};
+use crate::message::Message;
 
 pub use clock::{Clock, Moment};
 #[cfg(test)]
@@ -315,6 +318,3 @@ where
         thread::sleep(DRAIN_POLL);
     }
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

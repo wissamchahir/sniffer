@@ -53,24 +53,6 @@ impl Drop for Entered {
     }
 }
 
-fn enter(here: Here) -> Entered {
-    Entered(HERE.with(|current| current.replace(Some(here))))
-}
-
-pub(crate) fn enter_service(presence: &Arc<Presence>) -> Entered {
-    enter(Here::Service(Arc::clone(presence)))
-}
-
-pub(crate) fn enter_errand(
-    errands: &Arc<AtomicU64>,
-    ring: &Arc<dyn Fn() + Send + Sync>,
-) -> Entered {
-    enter(Here::Errand {
-        errands: Arc::clone(errands),
-        ring: Arc::clone(ring),
-    })
-}
-
 impl Presence {
     fn whereabouts(&self) -> MutexGuard<'_, Whereabouts> {
         self.0.lock().recovered()
@@ -112,25 +94,6 @@ impl Presence {
         self.whereabouts()
             .askers
             .retain(|(waiting, _)| *waiting != asker);
-    }
-}
-
-pub fn waiting_outside<T>(work: impl FnOnce() -> T) -> T {
-    match HERE.with(|here| here.borrow().clone()) {
-        None => work(),
-        Some(Here::Errand { errands, ring }) => {
-            errands.fetch_sub(1, Ordering::SeqCst);
-            ring();
-            let done = work();
-            errands.fetch_add(1, Ordering::SeqCst);
-            done
-        }
-        Some(Here::Service(presence)) => {
-            presence.go_outside();
-            let done = work();
-            presence.come_back_inside();
-            done
-        }
     }
 }
 
@@ -210,6 +173,43 @@ impl Stepping {
             TryRecvError::Empty => RecvTimeoutError::Timeout,
             TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
         })
+    }
+}
+
+fn enter(here: Here) -> Entered {
+    Entered(HERE.with(|current| current.replace(Some(here))))
+}
+
+pub(crate) fn enter_service(presence: &Arc<Presence>) -> Entered {
+    enter(Here::Service(Arc::clone(presence)))
+}
+
+pub(crate) fn enter_errand(
+    errands: &Arc<AtomicU64>,
+    ring: &Arc<dyn Fn() + Send + Sync>,
+) -> Entered {
+    enter(Here::Errand {
+        errands: Arc::clone(errands),
+        ring: Arc::clone(ring),
+    })
+}
+
+pub fn waiting_outside<T>(work: impl FnOnce() -> T) -> T {
+    match HERE.with(|here| here.borrow().clone()) {
+        None => work(),
+        Some(Here::Errand { errands, ring }) => {
+            errands.fetch_sub(1, Ordering::SeqCst);
+            ring();
+            let done = work();
+            errands.fetch_add(1, Ordering::SeqCst);
+            done
+        }
+        Some(Here::Service(presence)) => {
+            presence.go_outside();
+            let done = work();
+            presence.come_back_inside();
+            done
+        }
     }
 }
 

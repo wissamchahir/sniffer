@@ -2,41 +2,6 @@ use std::sync::LazyLock;
 
 use crate::database::{DatabaseError, DatabaseRefusal, Row};
 
-pub(super) struct TrafficColumns {
-    pub(super) packets: &'static str,
-    pub(super) bytes: &'static str,
-    pub(super) smallest: &'static str,
-    pub(super) largest: &'static str,
-}
-
-pub(super) struct PeakColumns {
-    pub(super) packets: &'static str,
-    pub(super) bytes: &'static str,
-    pub(super) start: &'static str,
-}
-
-pub(super) struct PeaksColumns {
-    pub(super) packets: PeakColumns,
-    pub(super) bytes: PeakColumns,
-}
-
-pub(super) struct GapColumns {
-    pub(super) count: &'static str,
-    pub(super) smallest: &'static str,
-    pub(super) lower_quartile: &'static str,
-    pub(super) median: &'static str,
-    pub(super) upper_quartile: &'static str,
-    pub(super) largest: &'static str,
-}
-
-pub(super) struct PortColumns {
-    pub(super) first: &'static str,
-    pub(super) last: &'static str,
-    pub(super) between: &'static str,
-    pub(super) more: &'static str,
-    pub(super) changes: &'static str,
-}
-
 pub(super) const SNIFF: &str = "sniff";
 pub(super) const ADDRESS: &str = "address";
 pub(super) const NUMBER: &str = "number";
@@ -149,14 +114,6 @@ const MEASURES: [&str; 38] = [
     LOCAL_PORTS.changes,
 ];
 
-fn listed(columns: &[&str], each: impl Fn(&str) -> String) -> String {
-    columns
-        .iter()
-        .map(|column| each(column))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 pub(super) static INSERT: LazyLock<String> = LazyLock::new(|| {
     let columns: Vec<&str> = [SNIFF, ADDRESS].into_iter().chain(MEASURES).collect();
     format!(
@@ -179,6 +136,41 @@ pub(super) static SELECT: LazyLock<String> = LazyLock::new(|| {
         listed(&MEASURES, str::to_owned),
     )
 });
+
+pub(super) struct TrafficColumns {
+    pub(super) packets: &'static str,
+    pub(super) bytes: &'static str,
+    pub(super) smallest: &'static str,
+    pub(super) largest: &'static str,
+}
+
+pub(super) struct PeakColumns {
+    pub(super) packets: &'static str,
+    pub(super) bytes: &'static str,
+    pub(super) start: &'static str,
+}
+
+pub(super) struct PeaksColumns {
+    pub(super) packets: PeakColumns,
+    pub(super) bytes: PeakColumns,
+}
+
+pub(super) struct GapColumns {
+    pub(super) count: &'static str,
+    pub(super) smallest: &'static str,
+    pub(super) lower_quartile: &'static str,
+    pub(super) median: &'static str,
+    pub(super) upper_quartile: &'static str,
+    pub(super) largest: &'static str,
+}
+
+pub(super) struct PortColumns {
+    pub(super) first: &'static str,
+    pub(super) last: &'static str,
+    pub(super) between: &'static str,
+    pub(super) more: &'static str,
+    pub(super) changes: &'static str,
+}
 
 pub(super) struct Selected<'row, 'statement> {
     row: &'row Row<'statement>,
@@ -208,4 +200,12 @@ impl<'row, 'statement> Selected<'row, 'statement> {
     pub(super) fn text(&self, column: &str) -> Result<Option<String>, DatabaseError> {
         self.row.text(Self::position(column)?)
     }
+}
+
+fn listed(columns: &[&str], each: impl Fn(&str) -> String) -> String {
+    columns
+        .iter()
+        .map(|column| each(column))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

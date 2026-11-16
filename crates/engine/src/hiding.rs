@@ -1,3 +1,9 @@
+mod kind;
+mod proposal;
+
+#[cfg(test)]
+mod tests;
+
 use std::net::IpAddr;
 
 use crate::VariantArray;
@@ -6,9 +12,6 @@ use crate::lists::ip_types::{Classification, CompanyNetwork, IpType};
 use crate::lists::{AS_PREFIX, Observed};
 use crate::location::{AsNumber, Country, Locations};
 use crate::storage::Problem;
-
-mod kind;
-mod proposal;
 
 pub use kind::RuleKind;
 pub(crate) use proposal::approve;
@@ -275,6 +278,3 @@ fn has_company_name(organization: &str, company: &str) -> bool {
 fn fold_case(text: &str) -> String {
     text.to_lowercase()
 }
-
-#[cfg(test)]
-mod tests;

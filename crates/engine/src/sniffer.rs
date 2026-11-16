@@ -1,3 +1,10 @@
+mod assemble;
+mod readiness;
+mod waiting;
+
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::IpAddr;
@@ -49,10 +56,6 @@ use crate::storage::{
 };
 use crate::test_support::Rings;
 use crate::watching::DeviceChoice;
-
-mod assemble;
-mod readiness;
-mod waiting;
 
 pub use assemble::Parts;
 use assemble::{
@@ -935,17 +938,6 @@ pub(crate) struct Queues {
     pub(crate) session: Queue,
 }
 
-#[cfg(all(test, windows))]
-fn queue<S>(handle: &Handle<S>) -> Queue
-where
-    S: Service,
-{
-    Queue {
-        backlog: handle.backlog(),
-        left_behind: handle.left_behind(),
-    }
-}
-
 #[cfg(test)]
 impl Sniffer {
     pub(crate) fn stop_capture(&self) -> bool {
@@ -976,30 +968,6 @@ impl Sniffer {
 impl Rings for Sniffer {
     fn has_rung_within(&self, longest: Duration) -> bool {
         self.changes.has_woken_within(longest)
-    }
-}
-
-fn stop_error(
-    saved: Option<Problem>,
-    outcomes: Vec<Result<(), FinishError>>,
-) -> Result<(), StopError> {
-    let still_running = outcomes.iter().find_map(|outcome| match outcome {
-        Err(FinishError::StillRunning(thread)) => Some(thread.clone()),
-        Ok(()) | Err(FinishError::Stopped(_)) => None,
-    });
-    let stopped = outcomes
-        .into_iter()
-        .filter_map(Result::err)
-        .filter_map(|error| match error {
-            FinishError::Stopped(stopped) => Some(stopped),
-            FinishError::StillRunning(_) => None,
-        })
-        .min_by_key(|stopped| stopped.order);
-    match (saved, still_running, stopped) {
-        (Some(problem), _, _) => Err(StopError::Save(problem)),
-        (None, Some(thread), _) => Err(StopError::StillRunning(thread)),
-        (None, None, Some(present_stopped)) => Err(StopError::Service(present_stopped)),
-        (None, None, None) => Ok(()),
     }
 }
 
@@ -1102,5 +1070,37 @@ impl StorageOnly {
     }
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(all(test, windows))]
+fn queue<S>(handle: &Handle<S>) -> Queue
+where
+    S: Service,
+{
+    Queue {
+        backlog: handle.backlog(),
+        left_behind: handle.left_behind(),
+    }
+}
+
+fn stop_error(
+    saved: Option<Problem>,
+    outcomes: Vec<Result<(), FinishError>>,
+) -> Result<(), StopError> {
+    let still_running = outcomes.iter().find_map(|outcome| match outcome {
+        Err(FinishError::StillRunning(thread)) => Some(thread.clone()),
+        Ok(()) | Err(FinishError::Stopped(_)) => None,
+    });
+    let stopped = outcomes
+        .into_iter()
+        .filter_map(Result::err)
+        .filter_map(|error| match error {
+            FinishError::Stopped(stopped) => Some(stopped),
+            FinishError::StillRunning(_) => None,
+        })
+        .min_by_key(|stopped| stopped.order);
+    match (saved, still_running, stopped) {
+        (Some(problem), _, _) => Err(StopError::Save(problem)),
+        (None, Some(thread), _) => Err(StopError::StillRunning(thread)),
+        (None, None, Some(present_stopped)) => Err(StopError::Service(present_stopped)),
+        (None, None, None) => Ok(()),
+    }
+}

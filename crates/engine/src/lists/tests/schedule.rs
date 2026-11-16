@@ -35,7 +35,7 @@ fn assert_the_first_launch_fetched_what_is_due(refresher: &Refresher) {
     assert!(
         !refresher
             .special
-            .is_public(Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1))
+            .is_public(Ipv6Addr::new(0x2001, 0x0DB8, 0, 0, 0, 0, 0, 1))
     );
     assert!(
         refresher

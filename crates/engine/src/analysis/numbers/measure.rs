@@ -13,14 +13,6 @@ use crate::session::numbers::{
     SECONDS_SUFFIX, VALUE_SEPARATOR,
 };
 
-fn pairs(packets: &[&Packet]) -> impl Iterator<Item = (u64, u64)> {
-    packets
-        .iter()
-        .zip(packets.iter().skip(1))
-        .filter(|(first, second)| first.run == second.run)
-        .map(|(first, second)| (first.time, second.time))
-}
-
 struct Longest {
     value: Option<u64>,
     count: usize,
@@ -48,26 +40,6 @@ impl Longest {
         if self.count > before {
             self.sources = self.sources.saturating_add(1);
         }
-    }
-}
-
-fn measured(
-    longest: &Longest,
-    unit: impl Fn(u64) -> MeasuredValue,
-    sample: Sample,
-    source: Source,
-) -> Outcome {
-    match longest.value {
-        Some(longest_value) => Outcome::Measured {
-            value: unit(longest_value),
-            count: longest.count,
-            evidence: Evidence::Of {
-                sample,
-                sources: longest.sources,
-                source,
-            },
-        },
-        None => Outcome::NotMeasured(Unmeasured::Nothing(sample)),
     }
 }
 
@@ -419,6 +391,34 @@ struct JoinWindow {
     join: Span,
     playing: Span,
     next_session: Option<u64>,
+}
+
+fn pairs(packets: &[&Packet]) -> impl Iterator<Item = (u64, u64)> {
+    packets
+        .iter()
+        .zip(packets.iter().skip(1))
+        .filter(|(first, second)| first.run == second.run)
+        .map(|(first, second)| (first.time, second.time))
+}
+
+fn measured(
+    longest: &Longest,
+    unit: impl Fn(u64) -> MeasuredValue,
+    sample: Sample,
+    source: Source,
+) -> Outcome {
+    match longest.value {
+        Some(longest_value) => Outcome::Measured {
+            value: unit(longest_value),
+            count: longest.count,
+            evidence: Evidence::Of {
+                sample,
+                sources: longest.sources,
+                source,
+            },
+        },
+        None => Outcome::NotMeasured(Unmeasured::Nothing(sample)),
+    }
 }
 
 fn join_windows(timeline: &Timeline) -> Vec<JoinWindow> {

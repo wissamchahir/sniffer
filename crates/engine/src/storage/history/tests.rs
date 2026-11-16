@@ -28,6 +28,32 @@ use crate::times::{Overview, Times};
 
 const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
 
+pub(crate) struct Clock(Instant);
+
+impl Clock {
+    pub(crate) fn new() -> Self {
+        Self(Instant::now())
+    }
+
+    pub(crate) fn at(&self, seconds: u64) -> Moment {
+        Moment {
+            instant: self
+                .0
+                .checked_add(Duration::from_secs(seconds))
+                .unwrap_or(self.0),
+            wall: wall(seconds),
+        }
+    }
+}
+
+struct Opened {
+    scratch: Scratch,
+    history: Database,
+    clock: Clock,
+    run: Run,
+    recorder: HistoryRecorder,
+}
+
 pub(crate) fn datagram_at(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Datagram {
     Datagram {
         direction,
@@ -61,24 +87,6 @@ pub(crate) fn real_run() -> Run {
     capture.read(live).expect("a live run")
 }
 
-pub(crate) struct Clock(Instant);
-
-impl Clock {
-    pub(crate) fn new() -> Self {
-        Self(Instant::now())
-    }
-
-    pub(crate) fn at(&self, seconds: u64) -> Moment {
-        Moment {
-            instant: self
-                .0
-                .checked_add(Duration::from_secs(seconds))
-                .unwrap_or(self.0),
-            wall: wall(seconds),
-        }
-    }
-}
-
 pub(crate) fn wall(seconds: u64) -> SystemTime {
     after_epoch(Duration::from_secs(
         1_800_000_000_u64.saturating_add(seconds),
@@ -108,14 +116,6 @@ fn feed(recorder: &mut HistoryRecorder, history: &Database, heard: &Feed, moment
 
 fn is_failing(recorder: &HistoryRecorder) -> bool {
     matches!(recorder.health(), Health::Failing { .. })
-}
-
-struct Opened {
-    scratch: Scratch,
-    history: Database,
-    clock: Clock,
-    run: Run,
-    recorder: HistoryRecorder,
 }
 
 fn opened() -> Opened {

@@ -6,6 +6,9 @@ mod notes;
 mod render;
 mod target;
 
+#[cfg(test)]
+mod tests;
+
 use std::io::Write;
 use std::net::IpAddr;
 
@@ -21,12 +24,6 @@ use crate::command::{
 };
 use crate::json::Json;
 use crate::wording;
-
-impl From<Problem> for CommandFailure {
-    fn from(problem: Problem) -> Self {
-        Self::Unable(wording::storage_problem(&problem))
-    }
-}
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
@@ -71,6 +68,12 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     },
 ];
 
+impl From<Problem> for CommandFailure {
+    fn from(problem: Problem) -> Self {
+        Self::Unable(wording::storage_problem(&problem))
+    }
+}
+
 pub(crate) fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
     options
         .parsed(PEER_FLAG, wording::not_an_address)?
@@ -90,6 +93,3 @@ pub(super) fn save(
         print(output, format, || format!("{done}\n"), || json)
     })
 }
-
-#[cfg(test)]
-mod tests;

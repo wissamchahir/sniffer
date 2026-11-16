@@ -1,3 +1,33 @@
+#[cfg(not(windows))]
+#[link(name = "pcap")]
+unsafe extern "C" {
+    fn pcap_close(handle: *mut c_void);
+    fn pcap_geterr(handle: *mut c_void) -> *mut c_char;
+    fn pcap_compile(
+        handle: *mut c_void,
+        program: *mut BpfProgram,
+        expression: *const c_char,
+        optimize: c_int,
+        netmask: u32,
+    ) -> c_int;
+    fn pcap_setfilter(handle: *mut c_void, program: *mut BpfProgram) -> c_int;
+    fn pcap_freecode(program: *mut BpfProgram);
+    fn pcap_next_ex(
+        handle: *mut c_void,
+        header: *mut *mut PacketHeader,
+        data: *mut *const u8,
+    ) -> c_int;
+    fn pcap_stats(handle: *mut c_void, statistics: *mut PcapStat) -> c_int;
+    fn pcap_datalink(handle: *mut c_void) -> c_int;
+    fn pcap_findalldevs(head: *mut *mut PcapInterface, error: *mut c_char) -> c_int;
+    fn pcap_freealldevs(head: *mut PcapInterface);
+    #[cfg(test)]
+    fn pcap_open_offline(path: *const c_char, error: *mut c_char) -> *mut c_void;
+}
+
+#[cfg(test)]
+mod tests;
+
 use super::Linktype;
 #[cfg(windows)]
 use crate::npcap::NpcapLibrary;
@@ -167,65 +197,6 @@ impl Device {
     }
 }
 
-fn list_with(functions: &Functions) -> Result<Vec<Device>, Error> {
-    let mut head = ptr::null_mut();
-    let mut error = [0; ERROR_BUFFER_BYTES];
-    if unsafe { (functions.find_devices)(&raw mut head, error.as_mut_ptr()) } != 0_i32 {
-        return Err(Error::PcapError(text(error.as_mut_ptr())));
-    }
-    let listed = unsafe { devices_from(head) };
-    unsafe { (functions.free_devices)(head) };
-    listed
-}
-
-unsafe fn devices_from(mut current: *mut PcapInterface) -> Result<Vec<Device>, Error> {
-    let mut devices = Vec::new();
-    while let Some(entry) = unsafe { current.as_ref() } {
-        if entry.name.is_null() {
-            return Err(Error::InvalidString);
-        }
-        let name = text(entry.name);
-        let description = (!entry.description.is_null()).then(|| text(entry.description));
-        let mut addresses = Vec::new();
-        let mut address = entry.addresses;
-        while let Some(reported) = unsafe { address.as_ref() } {
-            if let Some(reported_address) = ipv4(reported.address) {
-                addresses.push(DeviceAddress {
-                    address: IpAddr::V4(reported_address),
-                    netmask: ipv4(reported.netmask).map(IpAddr::V4),
-                });
-            }
-            address = reported.next;
-        }
-        devices.push(Device {
-            name,
-            description,
-            addresses,
-        });
-        current = entry.next;
-    }
-    Ok(devices)
-}
-
-fn ipv4(address: *mut Sockaddr) -> Option<Ipv4Addr> {
-    let address_reference = unsafe { address.as_ref() }?;
-    if address_reference.family != ADDRESS_FAMILY_INTERNET {
-        return None;
-    }
-    let address_in = unsafe { &*ptr::from_ref(address_reference).cast::<SockaddrIn>() };
-    Some(Ipv4Addr::from(address_in.address))
-}
-
-fn text(pointer: *const c_char) -> String {
-    if pointer.is_null() {
-        String::new()
-    } else {
-        unsafe { CStr::from_ptr(pointer) }
-            .to_string_lossy()
-            .into_owned()
-    }
-}
-
 #[repr(C)]
 pub(crate) struct Packet<'frame> {
     pub header: &'frame PacketHeader,
@@ -351,44 +322,6 @@ impl Capture<Offline> {
     }
 }
 
-#[cfg(all(windows, test))]
-fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
-    if path.to_string_lossy().contains('\0') {
-        return Err(Error::InvalidInputString);
-    }
-    let file = File::open(path).map_err(|error| Error::PcapError(error.to_string()))?;
-    let handle = file.into_raw_handle();
-    let mut error = [0; ERROR_BUFFER_BYTES];
-    let capture = unsafe {
-        (functions.open_handle)(handle.expose_provenance().cast_signed(), error.as_mut_ptr())
-    };
-    if capture.is_null() {
-        return Err(Error::PcapError(text(error.as_mut_ptr())));
-    }
-    Ok(Capture {
-        handle: capture,
-        functions,
-        _marker: PhantomData,
-    })
-}
-
-#[cfg(all(not(windows), test))]
-fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
-    let path_c_string = CString::new(path.to_string_lossy().as_bytes())
-        .ok()
-        .ok_or(Error::InvalidInputString)?;
-    let mut error = [0; ERROR_BUFFER_BYTES];
-    let handle = unsafe { (functions.open_offline)(path_c_string.as_ptr(), error.as_mut_ptr()) };
-    if handle.is_null() {
-        return Err(Error::PcapError(text(error.as_mut_ptr())));
-    }
-    Ok(Capture {
-        handle,
-        functions,
-        _marker: PhantomData,
-    })
-}
-
 impl<T: Activated> Capture<T> {
     pub(crate) fn filter(&mut self, expression: &str) -> Result<(), Error> {
         let expression_c_string = CString::new(expression)
@@ -447,31 +380,6 @@ impl<T: Activated> Capture<T> {
     }
 }
 
-unsafe fn packet_from<'frame>(
-    header: *mut PacketHeader,
-    data: *const u8,
-) -> Result<Packet<'frame>, Error> {
-    let header_reference = unsafe { header.as_ref() }.ok_or(Error::NoHeader)?;
-    if header_reference.caplen == 0 {
-        return Ok(Packet {
-            header: header_reference,
-            data: &[],
-        });
-    }
-    let data_pointer = NonNull::new(data.cast_mut()).ok_or(Error::NoData)?;
-    let length = usize::try_from(header_reference.caplen)
-        .ok()
-        .ok_or(Error::NoData)?;
-    Ok(Packet {
-        header: header_reference,
-        data: unsafe { slice::from_raw_parts(data_pointer.as_ptr(), length) },
-    })
-}
-
-fn error_of(functions: &Functions, handle: *mut c_void) -> Error {
-    Error::PcapError(text(unsafe { (functions.error)(handle) }))
-}
-
 #[cfg(windows)]
 type Create = unsafe extern "C" fn(*const c_char, *mut c_char) -> *mut c_void;
 #[cfg(windows)]
@@ -523,21 +431,6 @@ struct Functions {
 }
 
 #[cfg(windows)]
-fn functions(library: &NpcapLibrary) -> Result<&'static Functions, Error> {
-    static FUNCTIONS: OnceLock<Result<Functions, Error>> = OnceLock::new();
-    FUNCTIONS
-        .get_or_init(|| unsafe { Functions::load(library.module()) })
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
-#[cfg(not(windows))]
-fn functions() -> &'static Functions {
-    static FUNCTIONS: OnceLock<Functions> = OnceLock::new();
-    FUNCTIONS.get_or_init(Functions::system)
-}
-
-#[cfg(windows)]
 impl Functions {
     unsafe fn load(module: sniffer_bindings::HMODULE) -> Result<Self, Error> {
         use sniffer_bindings::GetProcAddress;
@@ -576,33 +469,6 @@ impl Functions {
 }
 
 #[cfg(not(windows))]
-#[link(name = "pcap")]
-unsafe extern "C" {
-    fn pcap_close(handle: *mut c_void);
-    fn pcap_geterr(handle: *mut c_void) -> *mut c_char;
-    fn pcap_compile(
-        handle: *mut c_void,
-        program: *mut BpfProgram,
-        expression: *const c_char,
-        optimize: c_int,
-        netmask: u32,
-    ) -> c_int;
-    fn pcap_setfilter(handle: *mut c_void, program: *mut BpfProgram) -> c_int;
-    fn pcap_freecode(program: *mut BpfProgram);
-    fn pcap_next_ex(
-        handle: *mut c_void,
-        header: *mut *mut PacketHeader,
-        data: *mut *const u8,
-    ) -> c_int;
-    fn pcap_stats(handle: *mut c_void, statistics: *mut PcapStat) -> c_int;
-    fn pcap_datalink(handle: *mut c_void) -> c_int;
-    fn pcap_findalldevs(head: *mut *mut PcapInterface, error: *mut c_char) -> c_int;
-    fn pcap_freealldevs(head: *mut PcapInterface);
-    #[cfg(test)]
-    fn pcap_open_offline(path: *const c_char, error: *mut c_char) -> *mut c_void;
-}
-
-#[cfg(not(windows))]
 impl Functions {
     fn system() -> Self {
         Self {
@@ -622,5 +488,139 @@ impl Functions {
     }
 }
 
-#[cfg(test)]
-mod tests;
+fn list_with(functions: &Functions) -> Result<Vec<Device>, Error> {
+    let mut head = ptr::null_mut();
+    let mut error = [0; ERROR_BUFFER_BYTES];
+    if unsafe { (functions.find_devices)(&raw mut head, error.as_mut_ptr()) } != 0_i32 {
+        return Err(Error::PcapError(text(error.as_mut_ptr())));
+    }
+    let listed = unsafe { devices_from(head) };
+    unsafe { (functions.free_devices)(head) };
+    listed
+}
+
+unsafe fn devices_from(mut current: *mut PcapInterface) -> Result<Vec<Device>, Error> {
+    let mut devices = Vec::new();
+    while let Some(entry) = unsafe { current.as_ref() } {
+        if entry.name.is_null() {
+            return Err(Error::InvalidString);
+        }
+        let name = text(entry.name);
+        let description = (!entry.description.is_null()).then(|| text(entry.description));
+        let mut addresses = Vec::new();
+        let mut address = entry.addresses;
+        while let Some(reported) = unsafe { address.as_ref() } {
+            if let Some(reported_address) = ipv4(reported.address) {
+                addresses.push(DeviceAddress {
+                    address: IpAddr::V4(reported_address),
+                    netmask: ipv4(reported.netmask).map(IpAddr::V4),
+                });
+            }
+            address = reported.next;
+        }
+        devices.push(Device {
+            name,
+            description,
+            addresses,
+        });
+        current = entry.next;
+    }
+    Ok(devices)
+}
+
+fn ipv4(address: *mut Sockaddr) -> Option<Ipv4Addr> {
+    let address_reference = unsafe { address.as_ref() }?;
+    if address_reference.family != ADDRESS_FAMILY_INTERNET {
+        return None;
+    }
+    let address_in = unsafe { &*ptr::from_ref(address_reference).cast::<SockaddrIn>() };
+    Some(Ipv4Addr::from(address_in.address))
+}
+
+fn text(pointer: *const c_char) -> String {
+    if pointer.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(pointer) }
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+#[cfg(all(windows, test))]
+fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
+    if path.to_string_lossy().contains('\0') {
+        return Err(Error::InvalidInputString);
+    }
+    let file = File::open(path).map_err(|error| Error::PcapError(error.to_string()))?;
+    let handle = file.into_raw_handle();
+    let mut error = [0; ERROR_BUFFER_BYTES];
+    let capture = unsafe {
+        (functions.open_handle)(handle.expose_provenance().cast_signed(), error.as_mut_ptr())
+    };
+    if capture.is_null() {
+        return Err(Error::PcapError(text(error.as_mut_ptr())));
+    }
+    Ok(Capture {
+        handle: capture,
+        functions,
+        _marker: PhantomData,
+    })
+}
+
+#[cfg(all(not(windows), test))]
+fn offline(functions: &'static Functions, path: &Path) -> Result<Capture<Offline>, Error> {
+    let path_c_string = CString::new(path.to_string_lossy().as_bytes())
+        .ok()
+        .ok_or(Error::InvalidInputString)?;
+    let mut error = [0; ERROR_BUFFER_BYTES];
+    let handle = unsafe { (functions.open_offline)(path_c_string.as_ptr(), error.as_mut_ptr()) };
+    if handle.is_null() {
+        return Err(Error::PcapError(text(error.as_mut_ptr())));
+    }
+    Ok(Capture {
+        handle,
+        functions,
+        _marker: PhantomData,
+    })
+}
+
+unsafe fn packet_from<'frame>(
+    header: *mut PacketHeader,
+    data: *const u8,
+) -> Result<Packet<'frame>, Error> {
+    let header_reference = unsafe { header.as_ref() }.ok_or(Error::NoHeader)?;
+    if header_reference.caplen == 0 {
+        return Ok(Packet {
+            header: header_reference,
+            data: &[],
+        });
+    }
+    let data_pointer = NonNull::new(data.cast_mut()).ok_or(Error::NoData)?;
+    let length = usize::try_from(header_reference.caplen)
+        .ok()
+        .ok_or(Error::NoData)?;
+    Ok(Packet {
+        header: header_reference,
+        data: unsafe { slice::from_raw_parts(data_pointer.as_ptr(), length) },
+    })
+}
+
+fn error_of(functions: &Functions, handle: *mut c_void) -> Error {
+    Error::PcapError(text(unsafe { (functions.error)(handle) }))
+}
+
+#[cfg(windows)]
+fn functions(library: &NpcapLibrary) -> Result<&'static Functions, Error> {
+    static FUNCTIONS: OnceLock<Result<Functions, Error>> = OnceLock::new();
+    FUNCTIONS
+        .get_or_init(|| unsafe { Functions::load(library.module()) })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+#[cfg(not(windows))]
+fn functions() -> &'static Functions {
+    static FUNCTIONS: OnceLock<Functions> = OnceLock::new();
+    FUNCTIONS.get_or_init(Functions::system)
+}

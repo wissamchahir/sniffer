@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::num::ParseIntError;
 use std::str::FromStr;
 use std::{fmt, mem};
@@ -379,14 +382,6 @@ impl Snapshot {
     pub fn has_ended(&self) -> bool {
         has_ended(&self.state, self.npcap.as_ref(), &self.source)
     }
-}
-
-fn is_npcap_ready(npcap: Option<&Result<Npcap, Defect>>) -> bool {
-    matches!(npcap, Some(Ok(_)))
-}
-
-fn has_ended(state: &CaptureState, npcap: Option<&Result<Npcap, Defect>>, source: &Source) -> bool {
-    state.is_over() && (state.failure().is_some() || !is_npcap_ready(npcap) || !source.is_found())
 }
 
 impl Capturing {
@@ -946,5 +941,10 @@ impl Capturing {
     }
 }
 
-#[cfg(test)]
-mod tests;
+fn is_npcap_ready(npcap: Option<&Result<Npcap, Defect>>) -> bool {
+    matches!(npcap, Some(Ok(_)))
+}
+
+fn has_ended(state: &CaptureState, npcap: Option<&Result<Npcap, Defect>>, source: &Source) -> bool {
+    state.is_over() && (state.failure().is_some() || !is_npcap_ready(npcap) || !source.is_found())
+}

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -9,62 +12,6 @@ use crate::VariantArray;
 use crate::location::AsNumber;
 use crate::lookups::Family;
 use crate::source::Source;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
-pub enum IpType {
-    Local,
-    GameServer,
-    Relay,
-    Vpn,
-    Satellite,
-    Hosting,
-    Mobile,
-    Education,
-    Isp,
-    Unknown,
-}
-
-impl IpType {
-    #[must_use]
-    pub fn key<'key>(self) -> &'key str {
-        match self {
-            Self::Local => "local",
-            Self::GameServer => "game-server",
-            Self::Relay => "relay",
-            Self::Vpn => "vpn",
-            Self::Satellite => "satellite",
-            Self::Hosting => "hosting",
-            Self::Mobile => "mobile",
-            Self::Education => "education",
-            Self::Isp => "isp",
-            Self::Unknown => "unknown",
-        }
-    }
-
-    #[must_use]
-    pub fn of(text: &str) -> Option<Self> {
-        Self::VARIANTS
-            .iter()
-            .copied()
-            .find(|ip_type| ip_type.key().eq_ignore_ascii_case(text))
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Check {
-    Local,
-    Listed(Role),
-    Company(NetworkTable),
-    Mobile,
-    RegisteredHosting,
-    RegisteredEducation,
-    RegisteredIsp,
-}
-
-pub(super) struct Precedence {
-    pub(super) ip_type: IpType,
-    pub(super) check: Check,
-}
 
 pub(super) const PRECEDENCE: [Precedence; 17] = [
     Precedence {
@@ -136,6 +83,62 @@ pub(super) const PRECEDENCE: [Precedence; 17] = [
         check: Check::RegisteredIsp,
     },
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
+pub enum IpType {
+    Local,
+    GameServer,
+    Relay,
+    Vpn,
+    Satellite,
+    Hosting,
+    Mobile,
+    Education,
+    Isp,
+    Unknown,
+}
+
+impl IpType {
+    #[must_use]
+    pub fn key<'key>(self) -> &'key str {
+        match self {
+            Self::Local => "local",
+            Self::GameServer => "game-server",
+            Self::Relay => "relay",
+            Self::Vpn => "vpn",
+            Self::Satellite => "satellite",
+            Self::Hosting => "hosting",
+            Self::Mobile => "mobile",
+            Self::Education => "education",
+            Self::Isp => "isp",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    #[must_use]
+    pub fn of(text: &str) -> Option<Self> {
+        Self::VARIANTS
+            .iter()
+            .copied()
+            .find(|ip_type| ip_type.key().eq_ignore_ascii_case(text))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Check {
+    Local,
+    Listed(Role),
+    Company(NetworkTable),
+    Mobile,
+    RegisteredHosting,
+    RegisteredEducation,
+    RegisteredIsp,
+}
+
+pub(super) struct Precedence {
+    pub(super) ip_type: IpType,
+    pub(super) check: Check,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Matched<'list> {
@@ -214,14 +217,6 @@ pub struct Registered {
     pub organization: Option<String>,
 }
 
-#[must_use]
-pub fn organization<'text>(
-    organization: Option<&'text str>,
-    name: Option<&'text str>,
-) -> Option<&'text str> {
-    organization.or(name)
-}
-
 impl Registered {
     #[must_use]
     pub fn organization(&self) -> Option<&str> {
@@ -258,42 +253,10 @@ impl Names {
     }
 }
 
-pub(super) fn is_special(kind: &ListKind, family: Family) -> bool {
-    matches!(kind, ListKind::Special { family: held } if *held == family)
-}
-
-pub(super) fn registered(
-    ip_type: IpType,
-    shelved: &Shelved,
-    network: AsNumber,
-    is_stale: bool,
-) -> (Typing<'static>, Option<Source>) {
-    (
-        Typing {
-            ip_type,
-            matched: Matched::Network {
-                owner: shelved.entry().owner,
-                network,
-            },
-            is_stale,
-        },
-        super::state::list_source(shelved),
-    )
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompanyNetwork {
     pub company: String,
     pub network: AsNumber,
-}
-
-pub(crate) fn game_networks() -> impl Iterator<Item = CompanyNetwork> {
-    NetworkTables::built_in()
-        .companies(NetworkTable::GameServer)
-        .map(|(company, network)| CompanyNetwork {
-            company: company.to_owned(),
-            network: AsNumber(network),
-        })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -329,6 +292,46 @@ impl Evidence {
     }
 }
 
+#[must_use]
+pub fn organization<'text>(
+    organization: Option<&'text str>,
+    name: Option<&'text str>,
+) -> Option<&'text str> {
+    organization.or(name)
+}
+
+pub(super) fn is_special(kind: &ListKind, family: Family) -> bool {
+    matches!(kind, ListKind::Special { family: held } if *held == family)
+}
+
+pub(super) fn registered(
+    ip_type: IpType,
+    shelved: &Shelved,
+    network: AsNumber,
+    is_stale: bool,
+) -> (Typing<'static>, Option<Source>) {
+    (
+        Typing {
+            ip_type,
+            matched: Matched::Network {
+                owner: shelved.entry().owner,
+                network,
+            },
+            is_stale,
+        },
+        super::state::list_source(shelved),
+    )
+}
+
+pub(crate) fn game_networks() -> impl Iterator<Item = CompanyNetwork> {
+    NetworkTables::built_in()
+        .companies(NetworkTable::GameServer)
+        .map(|(company, network)| CompanyNetwork {
+            company: company.to_owned(),
+            network: AsNumber(network),
+        })
+}
+
 pub(super) fn reading<T>(answer: Answer<T>, says: impl Fn(T) -> bool) -> Evidence {
     match answer {
         Answer::Waiting | Answer::Offline => Evidence::Pending,
@@ -342,6 +345,3 @@ pub(super) fn reading<T>(answer: Answer<T>, says: impl Fn(T) -> bool) -> Evidenc
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

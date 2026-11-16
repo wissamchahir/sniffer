@@ -10,3 +10,5 @@ disallowed-methods = [
   { path = "std::net::UdpSocket::send", reason = "capture only listens, and Sniffer sends no datagram of its own" },
   { path = "std::net::UdpSocket::send_to", reason = "capture only listens, and Sniffer sends no datagram of its own" },
 ]
+source-item-ordering = ["module"]
+module-items-ordered-within-groupings = "none"

@@ -225,7 +225,7 @@ fn answers_a_final_failure_as_nothing_and_lets_the_type_settle() {
 #[test]
 fn waits_for_an_address_of_either_family_until_a_lookup_reads_it() {
     let answered = heard();
-    let address = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
+    let address = Ipv6Addr::new(0x2A00, 0x1450, 0x4001, 0x082F, 0, 0, 0, 0x200E);
     assert_eq!(
         (
             answered.hostname(IpAddr::V6(address)),

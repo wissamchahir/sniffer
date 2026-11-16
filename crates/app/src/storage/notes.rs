@@ -11,10 +11,6 @@ use crate::command::{
 use crate::json::Json;
 use crate::wording;
 
-fn text_of(options: &Options<'_>) -> Option<NonEmptyText> {
-    NonEmptyText::parse(options.get(TEXT_FLAG)?)
-}
-
 #[derive(Clone, Copy)]
 enum TextKind {
     Label,
@@ -49,6 +45,10 @@ impl TextKind {
             Self::Note => "note",
         }
     }
+}
+
+fn text_of(options: &Options<'_>) -> Option<NonEmptyText> {
+    NonEmptyText::parse(options.get(TEXT_FLAG)?)
 }
 
 fn text(

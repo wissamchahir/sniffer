@@ -9,6 +9,16 @@ use crate::command::{
 use crate::json::Json;
 use crate::wording;
 
+pub(super) struct Approval {
+    named: String,
+    target: Target,
+}
+
+pub(super) struct Confirmation<'given> {
+    given: &'given str,
+    target: Target,
+}
+
 pub(super) fn rules(
     arguments: &[String],
     output: &mut dyn Write,
@@ -82,16 +92,6 @@ pub(super) fn parsed_target(kind: RuleKind, given: &str) -> Option<Target> {
         return None;
     }
     wording::ip_type_named(given.trim()).map(Target::Type)
-}
-
-pub(super) struct Approval {
-    named: String,
-    target: Target,
-}
-
-pub(super) struct Confirmation<'given> {
-    given: &'given str,
-    target: Target,
 }
 
 pub(super) fn approvals(options: &Options<'_>) -> Result<Vec<Approval>, CommandFailure> {

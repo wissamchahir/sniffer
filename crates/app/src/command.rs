@@ -1,3 +1,6 @@
+#[cfg(test)]
+pub(crate) mod tests;
+
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Write};
 use std::str::FromStr;
@@ -19,6 +22,61 @@ use crate::{
     alerts, capture, check, completion, devices, lists, logs, lookups, ping, recording, settings,
     storage, traceroute, wording,
 };
+
+pub(crate) const FLAG_PREFIX: &str = "--";
+pub(crate) const ADAPTER_FLAG: &str = "--adapter";
+pub(crate) const DEVICE_FLAG: &str = "--device";
+pub(crate) const MIRROR_FLAG: &str = "--mirror";
+pub(crate) const FOR_FLAG: &str = "--for";
+pub(crate) const NUMBERS_FLAG: &str = "--numbers";
+pub(crate) const SAVE_FLAG: &str = "--save";
+pub(crate) const PROCESS_FLAG: &str = "--process";
+pub(crate) const TRY_FLAG: &str = "--try";
+pub(crate) const FROM_FLAG: &str = "--from";
+pub(crate) const CONFIRM_FLAG: &str = "--confirm";
+pub(crate) const PEER_FLAG: &str = "--peer";
+pub(crate) const TEXT_FLAG: &str = "--text";
+pub(crate) const ADD_FLAG: &str = "--add";
+pub(crate) const REMOVE_FLAG: &str = "--remove";
+pub(crate) const REPLACE_FLAG: &str = "--replace";
+pub(crate) const CHECK_FLAG: &str = "--check";
+pub(crate) const COUNT_FLAG: &str = "--count";
+pub(crate) const TIMEOUT_FLAG: &str = "--timeout";
+pub(crate) const HOPS_FLAG: &str = "--hops";
+pub(crate) const NEW_PEER_FLAG: &str = "--new-peer";
+pub(crate) const LISTED_PEER_FLAG: &str = "--listed-peer";
+pub(crate) const NEW_DEVICE_FLAG: &str = "--new-device";
+pub(crate) const LINE_LOSS_FLAG: &str = "--line-loss";
+pub(crate) const FOLLOW_FLAG: &str = "--follow";
+const GROUPS: &[&[Subcommand]] = &[
+    COMMANDS,
+    alerts::COMMANDS,
+    capture::COMMANDS,
+    check::COMMANDS,
+    devices::COMMANDS,
+    storage::COMMANDS,
+    recording::COMMANDS,
+    lookups::COMMANDS,
+    settings::COMMANDS,
+    lists::COMMANDS,
+    ping::COMMANDS,
+    traceroute::COMMANDS,
+    logs::COMMANDS,
+    completion::COMMANDS,
+];
+
+const COMMANDS: &[Subcommand] = &[
+    Subcommand {
+        name: "help",
+        text: wording::HELP_COMMAND,
+        run: help,
+    },
+    Subcommand {
+        name: "about",
+        text: wording::ABOUT_COMMAND,
+        run: about,
+    },
+];
 
 type StaticText<'text> = &'text str;
 
@@ -98,61 +156,6 @@ pub(crate) struct Subcommand {
     pub(crate) run: SubcommandRun,
 }
 
-pub(crate) const FLAG_PREFIX: &str = "--";
-pub(crate) const ADAPTER_FLAG: &str = "--adapter";
-pub(crate) const DEVICE_FLAG: &str = "--device";
-pub(crate) const MIRROR_FLAG: &str = "--mirror";
-pub(crate) const FOR_FLAG: &str = "--for";
-pub(crate) const NUMBERS_FLAG: &str = "--numbers";
-pub(crate) const SAVE_FLAG: &str = "--save";
-pub(crate) const PROCESS_FLAG: &str = "--process";
-pub(crate) const TRY_FLAG: &str = "--try";
-pub(crate) const FROM_FLAG: &str = "--from";
-pub(crate) const CONFIRM_FLAG: &str = "--confirm";
-pub(crate) const PEER_FLAG: &str = "--peer";
-pub(crate) const TEXT_FLAG: &str = "--text";
-pub(crate) const ADD_FLAG: &str = "--add";
-pub(crate) const REMOVE_FLAG: &str = "--remove";
-pub(crate) const REPLACE_FLAG: &str = "--replace";
-pub(crate) const CHECK_FLAG: &str = "--check";
-pub(crate) const COUNT_FLAG: &str = "--count";
-pub(crate) const TIMEOUT_FLAG: &str = "--timeout";
-pub(crate) const HOPS_FLAG: &str = "--hops";
-pub(crate) const NEW_PEER_FLAG: &str = "--new-peer";
-pub(crate) const LISTED_PEER_FLAG: &str = "--listed-peer";
-pub(crate) const NEW_DEVICE_FLAG: &str = "--new-device";
-pub(crate) const LINE_LOSS_FLAG: &str = "--line-loss";
-pub(crate) const FOLLOW_FLAG: &str = "--follow";
-const GROUPS: &[&[Subcommand]] = &[
-    COMMANDS,
-    alerts::COMMANDS,
-    capture::COMMANDS,
-    check::COMMANDS,
-    devices::COMMANDS,
-    storage::COMMANDS,
-    recording::COMMANDS,
-    lookups::COMMANDS,
-    settings::COMMANDS,
-    lists::COMMANDS,
-    ping::COMMANDS,
-    traceroute::COMMANDS,
-    logs::COMMANDS,
-    completion::COMMANDS,
-];
-
-const COMMANDS: &[Subcommand] = &[
-    Subcommand {
-        name: "help",
-        text: wording::HELP_COMMAND,
-        run: help,
-    },
-    Subcommand {
-        name: "about",
-        text: wording::ABOUT_COMMAND,
-        run: about,
-    },
-];
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CommandFailure {
     Usage(String),
@@ -230,6 +233,47 @@ pub(crate) enum Format {
     #[default]
     Text,
     Json,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Options<'given> {
+    values: Vec<(&'given str, &'given str)>,
+    switches: Vec<&'given str>,
+}
+
+impl<'given> Options<'given> {
+    pub(crate) fn get(&self, name: &str) -> Option<&'given str> {
+        self.values
+            .iter()
+            .find(|(given, _)| *given == name)
+            .map(|(_, argument)| *argument)
+    }
+
+    pub(crate) fn parsed<T>(
+        &self,
+        name: &str,
+        refused: fn(&str) -> String,
+    ) -> Result<Option<T>, CommandFailure>
+    where
+        T: FromStr,
+    {
+        self.get(name)
+            .map(|given| {
+                given
+                    .parse()
+                    .ok()
+                    .ok_or_else(|| CommandFailure::Usage(refused(given)))
+            })
+            .transpose()
+    }
+
+    pub(crate) fn is_given(&self, switch: &str) -> bool {
+        self.switches.contains(&switch)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'given str, &'given str)> + '_ {
+        self.values.iter().copied()
+    }
 }
 
 pub(crate) fn chosen_format(arguments: &[String]) -> Result<(Format, Vec<String>), CommandFailure> {
@@ -460,47 +504,6 @@ pub(crate) fn positional(arguments: &[String]) -> Option<(&str, &[String])> {
     (!first.starts_with(FLAG_PREFIX)).then_some((first.as_str(), rest))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Options<'given> {
-    values: Vec<(&'given str, &'given str)>,
-    switches: Vec<&'given str>,
-}
-
-impl<'given> Options<'given> {
-    pub(crate) fn get(&self, name: &str) -> Option<&'given str> {
-        self.values
-            .iter()
-            .find(|(given, _)| *given == name)
-            .map(|(_, argument)| *argument)
-    }
-
-    pub(crate) fn parsed<T>(
-        &self,
-        name: &str,
-        refused: fn(&str) -> String,
-    ) -> Result<Option<T>, CommandFailure>
-    where
-        T: FromStr,
-    {
-        self.get(name)
-            .map(|given| {
-                given
-                    .parse()
-                    .ok()
-                    .ok_or_else(|| CommandFailure::Usage(refused(given)))
-            })
-            .transpose()
-    }
-
-    pub(crate) fn is_given(&self, switch: &str) -> bool {
-        self.switches.contains(&switch)
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'given str, &'given str)> + '_ {
-        self.values.iter().copied()
-    }
-}
-
 pub(crate) fn options<'given>(
     arguments: &'given [String],
     table: &[CommandOption],
@@ -710,6 +713,3 @@ fn about(
         },
     )
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

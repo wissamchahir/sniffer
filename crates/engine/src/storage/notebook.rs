@@ -1,3 +1,12 @@
+mod merge;
+mod notes;
+mod peer_lists;
+mod rules;
+mod settings;
+
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
@@ -6,12 +15,6 @@ use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
 use crate::recording::LONGEST_LINE;
 use crate::storage::Stored;
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
-
-mod merge;
-mod notes;
-mod peer_lists;
-mod rules;
-mod settings;
 
 pub(crate) use notes::Notes;
 pub(crate) use peer_lists::PeerLists;
@@ -213,6 +216,34 @@ pub(crate) struct Loaded {
     pub skipped: usize,
 }
 
+pub(crate) struct Changed<T> {
+    pub(crate) value: T,
+    pub(crate) changes: Vec<Change>,
+}
+
+impl Changed<()> {
+    pub(crate) fn one(change: Change) -> Self {
+        Self {
+            value: (),
+            changes: vec![change],
+        }
+    }
+}
+
+struct Read<T> {
+    rows: Vec<T>,
+    skipped: usize,
+}
+
+impl<T> Read<T> {
+    fn new() -> Self {
+        Self {
+            rows: Vec::new(),
+            skipped: 0,
+        }
+    }
+}
+
 #[must_use]
 pub fn has_words(text: &str) -> bool {
     !text.trim().is_empty()
@@ -261,20 +292,6 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         }
         Edit::Set(values) => settings::write(transaction_database, values).map(Change::Set),
     })
-}
-
-pub(crate) struct Changed<T> {
-    pub(crate) value: T,
-    pub(crate) changes: Vec<Change>,
-}
-
-impl Changed<()> {
-    pub(crate) fn one(change: Change) -> Self {
-        Self {
-            value: (),
-            changes: vec![change],
-        }
-    }
 }
 
 pub(crate) fn import(
@@ -362,20 +379,6 @@ pub(crate) fn remove_rule(database: &Database, id: RuleId) -> Result<RuleId, Edi
     rules::remove(database, id)
 }
 
-struct Read<T> {
-    rows: Vec<T>,
-    skipped: usize,
-}
-
-impl<T> Read<T> {
-    fn new() -> Self {
-        Self {
-            rows: Vec::new(),
-            skipped: 0,
-        }
-    }
-}
-
 fn read<T>(
     database: &Database,
     sql: &str,
@@ -392,6 +395,3 @@ fn read<T>(
     })?;
     Ok(found)
 }
-
-#[cfg(test)]
-mod tests;

@@ -13,6 +13,8 @@ use crate::libpcap;
 #[cfg(windows)]
 use crate::npcap;
 
+const SHARING_OFF: ([u8; 4], [u8; 4]) = ([169, 254, 105, 10], [169, 254, 245, 29]);
+
 fn adapter(name: &str, description: &str, address: [u8; 4], prefix_length: u8) -> Adapter {
     let ipv4_address = Ipv4Addr::from(address);
     Adapter {
@@ -74,8 +76,6 @@ fn following(origin: Origin) -> CaptureAdapter {
         origin,
     }
 }
-
-const SHARING_OFF: ([u8; 4], [u8; 4]) = ([169, 254, 105, 10], [169, 254, 245, 29]);
 
 fn wifi_address() -> IpAddr {
     IpAddr::V4(Ipv4Addr::new(192, 168, 1, 17))

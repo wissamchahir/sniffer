@@ -1,3 +1,6 @@
+#[cfg(test)]
+pub(crate) mod tests;
+
 use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::time::Duration;
@@ -13,6 +16,13 @@ const NIBBLE_MASK: u8 = (1 << BITS_PER_HEXADECIMAL_DIGIT) - 1;
     reason = "a const cannot call From, and this widening never truncates"
 )]
 pub(super) const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
+
+#[cfg(feature = "fuzzing")]
+const FUZZ_ITEM_LIMIT: usize = 32;
+#[cfg(feature = "fuzzing")]
+const FUZZ_PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 137, 23));
+#[cfg(feature = "fuzzing")]
+const FUZZ_WORD_BYTES: usize = size_of::<u32>();
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResolvedHostname {
@@ -210,6 +220,74 @@ impl Resolution {
     }
 }
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Section {
+    Answer,
+    Authority,
+    Other,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Data {
+    Name(String),
+    Address(IpAddr),
+    Authority { minimum: Duration },
+    Other,
+}
+
+#[cfg(any(windows, test))]
+impl Data {
+    fn name(&self) -> Option<&str> {
+        match self {
+            Self::Name(name) => Some(name),
+            Self::Address(_) | Self::Authority { .. } | Self::Other => None,
+        }
+    }
+
+    fn address(&self) -> Option<IpAddr> {
+        match self {
+            Self::Address(address) => Some(*address),
+            Self::Name(_) | Self::Authority { .. } | Self::Other => None,
+        }
+    }
+
+    fn minimum(&self) -> Option<Duration> {
+        match self {
+            Self::Authority { minimum } => Some(*minimum),
+            Self::Name(_) | Self::Address(_) | Self::Other => None,
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DnsRecord {
+    section: Section,
+    data: Data,
+    lifetime: Duration,
+}
+
+#[cfg(any(windows, test))]
+impl DnsRecord {
+    pub(crate) fn new(section: Section, content: Data, lifetime: Duration) -> Self {
+        Self {
+            section,
+            data: content,
+            lifetime,
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    Answered,
+    Missing,
+    Failed(i32),
+}
+
 fn start_names(peer: IpAddr, lifetime: Duration, names: &[String]) -> LookupProgress {
     let mut remaining = valid_names(names);
     if let Some(name) = remaining.pop_front() {
@@ -291,74 +369,6 @@ fn valid_names(names: &[String]) -> VecDeque<String> {
 }
 
 #[cfg(any(windows, test))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Section {
-    Answer,
-    Authority,
-    Other,
-}
-
-#[cfg(any(windows, test))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Data {
-    Name(String),
-    Address(IpAddr),
-    Authority { minimum: Duration },
-    Other,
-}
-
-#[cfg(any(windows, test))]
-impl Data {
-    fn name(&self) -> Option<&str> {
-        match self {
-            Self::Name(name) => Some(name),
-            Self::Address(_) | Self::Authority { .. } | Self::Other => None,
-        }
-    }
-
-    fn address(&self) -> Option<IpAddr> {
-        match self {
-            Self::Address(address) => Some(*address),
-            Self::Name(_) | Self::Authority { .. } | Self::Other => None,
-        }
-    }
-
-    fn minimum(&self) -> Option<Duration> {
-        match self {
-            Self::Authority { minimum } => Some(*minimum),
-            Self::Name(_) | Self::Address(_) | Self::Other => None,
-        }
-    }
-}
-
-#[cfg(any(windows, test))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DnsRecord {
-    section: Section,
-    data: Data,
-    lifetime: Duration,
-}
-
-#[cfg(any(windows, test))]
-impl DnsRecord {
-    pub(crate) fn new(section: Section, content: Data, lifetime: Duration) -> Self {
-        Self {
-            section,
-            data: content,
-            lifetime,
-        }
-    }
-}
-
-#[cfg(any(windows, test))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Status {
-    Answered,
-    Missing,
-    Failed(i32),
-}
-
-#[cfg(any(windows, test))]
 pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) -> DnsReply {
     match status {
         Status::Answered => {
@@ -410,13 +420,6 @@ fn kept_lifetime(found: Option<Duration>) -> Duration {
         Duration::ZERO
     }
 }
-
-#[cfg(feature = "fuzzing")]
-const FUZZ_ITEM_LIMIT: usize = 32;
-#[cfg(feature = "fuzzing")]
-const FUZZ_PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 137, 23));
-#[cfg(feature = "fuzzing")]
-const FUZZ_WORD_BYTES: usize = size_of::<u32>();
 
 #[cfg(feature = "fuzzing")]
 #[must_use]
@@ -480,6 +483,3 @@ fn is_label(label: &str) -> bool {
             .next_back()
             .is_some_and(|byte| byte.is_ascii_alphanumeric())
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

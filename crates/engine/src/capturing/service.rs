@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashSet;
 use std::fmt::{Debug, Formatter};
 use std::net::IpAddr;
@@ -26,6 +29,8 @@ use super::state::{
 
 #[cfg(test)]
 use super::discovery::StartRefusal;
+
+pub(crate) const HISTORY_BATCH: usize = 64;
 
 #[derive(Debug)]
 pub enum Subscription {
@@ -123,8 +128,6 @@ impl Debug for CaptureService {
             .finish_non_exhaustive()
     }
 }
-
-pub(crate) const HISTORY_BATCH: usize = 64;
 
 #[derive(Debug)]
 struct OpenRun {
@@ -526,6 +529,3 @@ impl Service for CaptureService {
         self.send_heard();
     }
 }
-
-#[cfg(test)]
-mod tests;

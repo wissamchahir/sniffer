@@ -436,7 +436,7 @@ fn words_one_frame_from_the_typed_sightings() {
         devices: vec![DeviceSighting {
             device: Device {
                 address: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 17)),
-                hardware: [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03],
+                hardware: [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03],
             },
             maker: Some(Sourced {
                 value: "Intel Corporate".to_owned(),

@@ -13,6 +13,14 @@ use crate::message::Message;
 
 use super::{Endpoint, Process, ProcessName, Reading};
 
+struct Snapshot(HANDLE);
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        let _ignored = unsafe { CloseHandle(self.0) };
+    }
+}
+
 pub fn read() -> Result<Reading, Message> {
     let processes = processes()?;
     let mut endpoints = rows(
@@ -82,14 +90,6 @@ where
         .collect()
 }
 
-struct Snapshot(HANDLE);
-
-impl Drop for Snapshot {
-    fn drop(&mut self) {
-        let _ignored = unsafe { CloseHandle(self.0) };
-    }
-}
-
 fn processes() -> Result<Vec<Process>, Message> {
     let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS.cast_unsigned(), 0) };
     if handle == INVALID_HANDLE_VALUE {
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn reads_the_port_in_network_order_from_the_low_bytes() {
-        assert_eq!(port(u32::from_ne_bytes([0x0b, 0xb8, 0xff, 0xff])), 3_000);
+        assert_eq!(port(u32::from_ne_bytes([0x0B, 0xB8, 0xFF, 0xFF])), 3_000);
     }
 
     #[test]

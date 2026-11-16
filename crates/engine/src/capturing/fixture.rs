@@ -18,6 +18,10 @@ pub(crate) const PLAYER: [u8; 4] = [74, 125, 250, 129];
 pub(crate) const BLUETOOTH: &str = "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}";
 pub(crate) const PATIENCE: Duration = test_support::PATIENCE;
 
+pub(crate) const HOME: [u8; 4] = [192, 168, 1, 17];
+pub(crate) const IDLE: [u8; 4] = [169, 254, 105, 10];
+pub(crate) const SHARED: [u8; 4] = [192, 168, 137, 1];
+
 pub(crate) fn npcap() -> Npcap {
     test_support::standard()
 }
@@ -41,10 +45,6 @@ pub(crate) fn computer_adapters(
         ),
     ]
 }
-
-pub(crate) const HOME: [u8; 4] = [192, 168, 1, 17];
-pub(crate) const IDLE: [u8; 4] = [169, 254, 105, 10];
-pub(crate) const SHARED: [u8; 4] = [192, 168, 137, 1];
 
 pub(crate) fn listing(adapters: Vec<Adapter>, internet: [u8; 4]) -> Listing {
     Listing::new(adapters, Some(IpAddr::V4(Ipv4Addr::from(internet))))

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::io::{self, ErrorKind, Write as _};
 use std::path::{self, Path, PathBuf};
@@ -51,18 +54,6 @@ impl SavedFile {
     }
 }
 
-fn kept_failure(error: io::Error) -> SaveFailure {
-    let kind = error.kind();
-    let is_invalid_function = cfg!(windows) && error.raw_os_error() == Some(INVALID_FUNCTION);
-    if kind == ErrorKind::Unsupported || is_invalid_function {
-        SaveFailure::DriveCannotHold
-    } else if kind == ErrorKind::AlreadyExists {
-        SaveFailure::AlreadyExists
-    } else {
-        SaveFailure::Other(error)
-    }
-}
-
 trait Steps {
     fn write(&self, file: &mut fs::File, bytes: &[u8]) -> io::Result<()>;
     fn publish(&self, part: &Path, target: &Path, policy: Policy) -> io::Result<()>;
@@ -80,6 +71,28 @@ impl Steps for Disk {
             Policy::Replace => replace(part, target),
             Policy::KeepExisting => fs::hard_link(part, target),
         }
+    }
+}
+
+struct Part {
+    path: PathBuf,
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        drop(fs::remove_file(&self.path));
+    }
+}
+
+fn kept_failure(error: io::Error) -> SaveFailure {
+    let kind = error.kind();
+    let is_invalid_function = cfg!(windows) && error.raw_os_error() == Some(INVALID_FUNCTION);
+    if kind == ErrorKind::Unsupported || is_invalid_function {
+        SaveFailure::DriveCannotHold
+    } else if kind == ErrorKind::AlreadyExists {
+        SaveFailure::AlreadyExists
+    } else {
+        SaveFailure::Other(error)
     }
 }
 
@@ -149,16 +162,3 @@ fn folder_of(path: &Path) -> &Path {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
 }
-
-struct Part {
-    path: PathBuf,
-}
-
-impl Drop for Part {
-    fn drop(&mut self) {
-        drop(fs::remove_file(&self.path));
-    }
-}
-
-#[cfg(test)]
-mod tests;

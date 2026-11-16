@@ -25,6 +25,33 @@ const RFC_9110_DATE: &str = "Sun, 06 Nov 1994 08:49:37 GMT";
 const RFC_9110_DATE_SECONDS: u64 = 784_111_777;
 const RECEIVED_SECONDS: u64 = 1_794_009_600;
 
+#[derive(Default)]
+struct Disk {
+    saved: Vec<u8>,
+    is_full: bool,
+    is_out_of_room: bool,
+    is_unflushable: bool,
+}
+
+impl Write for Disk {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.is_full {
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
+        }
+        if self.is_out_of_room {
+            return Ok(0);
+        }
+        self.saved.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.is_unflushable {
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
+        }
+        Ok(())
+    }
+}
+
 #[test]
 fn reads_a_host_as_one_value_whatever_its_casing() {
     let upper = HttpsAddress::parse("https://RDAP.Example.NET/rdap").expect("an HTTPS address");
@@ -66,33 +93,6 @@ fn failing(reason: &str) -> ServedPages {
     let pages = ServedPages::default();
     pages.failing_missing(reason);
     pages
-}
-
-#[derive(Default)]
-struct Disk {
-    saved: Vec<u8>,
-    is_full: bool,
-    is_out_of_room: bool,
-    is_unflushable: bool,
-}
-
-impl Write for Disk {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.is_full {
-            return Err(io::Error::from(io::ErrorKind::StorageFull));
-        }
-        if self.is_out_of_room {
-            return Ok(0);
-        }
-        self.saved.write(bytes)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        if self.is_unflushable {
-            return Err(io::Error::from(io::ErrorKind::StorageFull));
-        }
-        Ok(())
-    }
 }
 
 fn address(text: &str) -> HttpsAddress {

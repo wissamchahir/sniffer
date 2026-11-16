@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -11,10 +14,6 @@ const SURROGATE_PAYLOAD_BITS: u32 = 10;
 const ESCAPE_HEX_DIGITS: usize = 4;
 const EVERY_BYTE: u64 = u64::from_le_bytes([1; size_of::<u64>()]);
 const EVERY_TOP_BIT: u64 = EVERY_BYTE << (u8::BITS - 1);
-
-fn zero_bytes(word: u64) -> u64 {
-    word.wrapping_sub(EVERY_BYTE) & !word & EVERY_TOP_BIT
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Step<'text> {
@@ -51,38 +50,6 @@ pub(crate) enum Part<'name> {
     Any,
 }
 
-pub(crate) fn texts_at<'text>(
-    text: &'text str,
-    deepest: usize,
-    patterns: &[&[Part<'_>]],
-) -> Result<Vec<Cow<'text, str>>, JsonError> {
-    let mut found = Vec::new();
-    visit(text, deepest, &mut |path, scalar| {
-        if let Scalar::Text(scalar_text) = scalar
-            && patterns.iter().any(|pattern| is_matching(pattern, path))
-        {
-            found.push(scalar_text);
-        }
-    })?;
-    Ok(found)
-}
-
-fn is_matching(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
-    pattern.len() == path.len() && is_leading_to(pattern, path)
-}
-
-fn is_leading_to(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
-    path.len() <= pattern.len()
-        && pattern
-            .iter()
-            .zip(path)
-            .all(|(part, step)| match (part, step) {
-                (Part::Key(name), Step::Key(key)) => name == key,
-                (Part::Each, Step::Index(_)) | (Part::Any, Step::Key(_)) => true,
-                _ => false,
-            })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Frame {
     Object,
@@ -103,56 +70,6 @@ struct Reader<'text, 'patterns> {
     frames: Vec<Frame>,
     path: Vec<Step<'text>>,
     patterns: Option<&'patterns [&'patterns [Part<'patterns>]]>,
-}
-
-pub(crate) fn visit<'text>(
-    text: &'text str,
-    deepest: usize,
-    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
-) -> Result<(), JsonError> {
-    walk(text, deepest, &mut |path, event| {
-        if let JsonEvent::Scalar(scalar) = event {
-            visitor(path, scalar);
-        }
-    })
-}
-
-pub(crate) fn visit_along<'text>(
-    text: &'text str,
-    deepest: usize,
-    patterns: &[&[Part<'_>]],
-    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
-) -> Result<(), JsonError> {
-    read(text, deepest, Some(patterns), &mut |path, event| {
-        if let JsonEvent::Scalar(scalar) = event {
-            visitor(path, scalar);
-        }
-    })
-}
-
-pub(crate) fn walk<'text>(
-    text: &'text str,
-    deepest: usize,
-    visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
-) -> Result<(), JsonError> {
-    read(text, deepest, None, visitor)
-}
-
-fn read<'text>(
-    text: &'text str,
-    deepest: usize,
-    patterns: Option<&[&[Part<'_>]]>,
-    visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
-) -> Result<(), JsonError> {
-    let mut reader = Reader {
-        text,
-        offset: 0,
-        deepest,
-        frames: Vec::new(),
-        path: Vec::new(),
-        patterns,
-    };
-    reader.document(visitor)
 }
 
 impl<'text> Reader<'text, '_> {
@@ -636,5 +553,88 @@ impl<'text> Reader<'text, '_> {
     }
 }
 
-#[cfg(test)]
-mod tests;
+fn zero_bytes(word: u64) -> u64 {
+    word.wrapping_sub(EVERY_BYTE) & !word & EVERY_TOP_BIT
+}
+
+pub(crate) fn texts_at<'text>(
+    text: &'text str,
+    deepest: usize,
+    patterns: &[&[Part<'_>]],
+) -> Result<Vec<Cow<'text, str>>, JsonError> {
+    let mut found = Vec::new();
+    visit(text, deepest, &mut |path, scalar| {
+        if let Scalar::Text(scalar_text) = scalar
+            && patterns.iter().any(|pattern| is_matching(pattern, path))
+        {
+            found.push(scalar_text);
+        }
+    })?;
+    Ok(found)
+}
+
+fn is_matching(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
+    pattern.len() == path.len() && is_leading_to(pattern, path)
+}
+
+fn is_leading_to(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
+    path.len() <= pattern.len()
+        && pattern
+            .iter()
+            .zip(path)
+            .all(|(part, step)| match (part, step) {
+                (Part::Key(name), Step::Key(key)) => name == key,
+                (Part::Each, Step::Index(_)) | (Part::Any, Step::Key(_)) => true,
+                _ => false,
+            })
+}
+
+pub(crate) fn visit<'text>(
+    text: &'text str,
+    deepest: usize,
+    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
+) -> Result<(), JsonError> {
+    walk(text, deepest, &mut |path, event| {
+        if let JsonEvent::Scalar(scalar) = event {
+            visitor(path, scalar);
+        }
+    })
+}
+
+pub(crate) fn visit_along<'text>(
+    text: &'text str,
+    deepest: usize,
+    patterns: &[&[Part<'_>]],
+    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
+) -> Result<(), JsonError> {
+    read(text, deepest, Some(patterns), &mut |path, event| {
+        if let JsonEvent::Scalar(scalar) = event {
+            visitor(path, scalar);
+        }
+    })
+}
+
+pub(crate) fn walk<'text>(
+    text: &'text str,
+    deepest: usize,
+    visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
+) -> Result<(), JsonError> {
+    read(text, deepest, None, visitor)
+}
+
+fn read<'text>(
+    text: &'text str,
+    deepest: usize,
+    patterns: Option<&[&[Part<'_>]]>,
+    visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
+) -> Result<(), JsonError> {
+    let mut reader = Reader {
+        text,
+        offset: 0,
+        deepest,
+        frames: Vec::new(),
+        path: Vec::new(),
+        patterns,
+    };
+    reader.document(visitor)
+}

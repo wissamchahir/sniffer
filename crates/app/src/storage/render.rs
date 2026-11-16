@@ -11,6 +11,14 @@ use crate::json::Json;
 use crate::table;
 use crate::wording;
 
+pub(super) struct Found<'found> {
+    pub(super) notes: &'found PeerNotes,
+    pub(super) history: Option<&'found PeerHistory>,
+    pub(super) sighting: Option<&'found Sighting>,
+    pub(super) peer_time: Option<&'found PeerTime>,
+    pub(super) now: SystemTime,
+}
+
 pub(super) fn peer(
     peer: IpAddr,
     notes: &PeerNotes,
@@ -59,14 +67,6 @@ pub(super) fn history(found: &[PeerSummary]) -> String {
             .collect()
     };
     table::text(&lines)
-}
-
-pub(super) struct Found<'found> {
-    pub(super) notes: &'found PeerNotes,
-    pub(super) history: Option<&'found PeerHistory>,
-    pub(super) sighting: Option<&'found Sighting>,
-    pub(super) peer_time: Option<&'found PeerTime>,
-    pub(super) now: SystemTime,
 }
 
 pub(super) fn peer_json(peer: IpAddr, found: &Found<'_>) -> Json {

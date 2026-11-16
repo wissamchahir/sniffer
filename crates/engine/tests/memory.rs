@@ -9,12 +9,24 @@ use sniffer_engine::devices::Devices;
 use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
 
-struct Counting;
-
 static HELD: AtomicUsize = AtomicUsize::new(0);
 static MOST_HELD: AtomicUsize = AtomicUsize::new(0);
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 static MEASURING: Mutex<()> = Mutex::new(());
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+#[cfg(windows)]
+const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 14_632_048;
+#[cfg(windows)]
+const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 742;
+#[cfg(windows)]
+const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
+#[cfg(windows)]
+const CEILING_DIVISOR: usize = 20;
+
+struct Counting;
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -31,9 +43,6 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.dealloc(pointer, layout) }
     }
 }
-
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
 
 fn datagram(host: u32, direction: Direction, millis: u64) -> Datagram {
     let [_, second, third, fourth] = host.to_be_bytes();
@@ -115,15 +124,6 @@ fn measures_the_memory_each_peer_holds() {
         assert_eq!(snapshot.count(), usize::try_from(count).expect("a count"));
     }
 }
-
-#[cfg(windows)]
-const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 14_632_048;
-#[cfg(windows)]
-const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 742;
-#[cfg(windows)]
-const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
-#[cfg(windows)]
-const CEILING_DIVISOR: usize = 20;
 
 #[cfg(windows)]
 fn filled_and_held(count: u32) -> (Peers, usize) {

@@ -30,7 +30,7 @@ const DOWNLOAD: &str = "https://npcap.com/#download";
 const HOTSPOT_SETTING: &str =
     "Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot)";
 const HOTSPOT_NAME: &str = "Microsoft Wi-Fi Direct Virtual Adapter #2 (Mobile Hotspot)";
-const CONSOLE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+const CONSOLE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 const OTHER_DEVICE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
 fn connected() -> ScriptedNeighbours {

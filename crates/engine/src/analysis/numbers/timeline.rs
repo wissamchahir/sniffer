@@ -17,44 +17,6 @@ pub(super) struct Segment {
     pub(super) run: usize,
 }
 
-pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
-    let mut sorted_notes: Vec<_> = notes.iter().collect();
-    sorted_notes.sort_by_key(|(time, _)| *time);
-    let mut current = Segment {
-        start: 0,
-        activity: None,
-        is_party_on: false,
-        region: 0,
-        run: 0,
-    };
-    let mut segments = vec![current];
-    for (time, note) in sorted_notes {
-        let previous = current;
-        match Marker::named(note) {
-            Some(Marker::Home) => current.activity = Some(Activity::Home),
-            Some(Marker::Joining) => current.activity = Some(Activity::Joining),
-            Some(Marker::Playing) => current.activity = Some(Activity::Playing),
-            Some(Marker::Idle) => current.activity = Some(Activity::Idle),
-            Some(Marker::PartyOn) => current.is_party_on = true,
-            Some(Marker::PartyOff) => current.is_party_on = false,
-            None => continue,
-        }
-        current.start = *time;
-        if !(is_in_play(previous.activity) && is_in_play(current.activity)) {
-            current.region = current.region.saturating_add(1);
-        }
-        if previous.activity != current.activity {
-            current.run = current.run.saturating_add(1);
-        }
-        segments.push(current);
-    }
-    segments
-}
-
-pub(super) fn is_in_play(activity: Option<Activity>) -> bool {
-    matches!(activity, Some(Activity::Playing | Activity::Idle))
-}
-
 pub(super) struct Timeline {
     pub(super) segments: Vec<Segment>,
 }
@@ -105,4 +67,42 @@ pub(super) struct Span {
     pub(super) activity: Option<Activity>,
     pub(super) start: u64,
     pub(super) end: Option<u64>,
+}
+
+pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
+    let mut sorted_notes: Vec<_> = notes.iter().collect();
+    sorted_notes.sort_by_key(|(time, _)| *time);
+    let mut current = Segment {
+        start: 0,
+        activity: None,
+        is_party_on: false,
+        region: 0,
+        run: 0,
+    };
+    let mut segments = vec![current];
+    for (time, note) in sorted_notes {
+        let previous = current;
+        match Marker::named(note) {
+            Some(Marker::Home) => current.activity = Some(Activity::Home),
+            Some(Marker::Joining) => current.activity = Some(Activity::Joining),
+            Some(Marker::Playing) => current.activity = Some(Activity::Playing),
+            Some(Marker::Idle) => current.activity = Some(Activity::Idle),
+            Some(Marker::PartyOn) => current.is_party_on = true,
+            Some(Marker::PartyOff) => current.is_party_on = false,
+            None => continue,
+        }
+        current.start = *time;
+        if !(is_in_play(previous.activity) && is_in_play(current.activity)) {
+            current.region = current.region.saturating_add(1);
+        }
+        if previous.activity != current.activity {
+            current.run = current.run.saturating_add(1);
+        }
+        segments.push(current);
+    }
+    segments
+}
+
+pub(super) fn is_in_play(activity: Option<Activity>) -> bool {
+    matches!(activity, Some(Activity::Playing | Activity::Idle))
 }

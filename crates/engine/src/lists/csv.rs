@@ -16,40 +16,6 @@ impl<Field: AsRef<str>> Record<Field> {
     }
 }
 
-pub(crate) fn is_blank(fields: &[Cow<'_, [u8]>]) -> bool {
-    fields.len() == 1
-        && fields
-            .first()
-            .is_some_and(|field| String::from_utf8_lossy(field).trim().is_empty())
-}
-
-pub(crate) fn rows(text: &str) -> impl Iterator<Item = Record<Cow<'_, str>>> {
-    let mut rows = Rows::new(text.as_bytes());
-    let mut fields = Vec::new();
-    iter::from_fn(move || {
-        let line = rows.next_into(&mut fields)?;
-        Some(Record {
-            line,
-            fields: fields.drain(..).map(text_of).collect(),
-        })
-    })
-}
-
-fn text_of(field: Cow<'_, [u8]>) -> Cow<'_, str> {
-    match field {
-        Cow::Borrowed(bytes) => String::from_utf8_lossy(bytes),
-        Cow::Owned(bytes) => Cow::Owned(String::from_utf8_lossy(&bytes).into_owned()),
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn records(text: &str) -> impl Iterator<Item = Record<String>> + '_ {
-    rows(text).map(|row| Record {
-        line: row.line,
-        fields: row.fields.into_iter().map(Cow::into_owned).collect(),
-    })
-}
-
 pub(crate) struct Rows<'input> {
     bytes: &'input [u8],
     position: usize,
@@ -144,6 +110,40 @@ impl<'input> Rows<'input> {
             }
         }
     }
+}
+
+pub(crate) fn is_blank(fields: &[Cow<'_, [u8]>]) -> bool {
+    fields.len() == 1
+        && fields
+            .first()
+            .is_some_and(|field| String::from_utf8_lossy(field).trim().is_empty())
+}
+
+pub(crate) fn rows(text: &str) -> impl Iterator<Item = Record<Cow<'_, str>>> {
+    let mut rows = Rows::new(text.as_bytes());
+    let mut fields = Vec::new();
+    iter::from_fn(move || {
+        let line = rows.next_into(&mut fields)?;
+        Some(Record {
+            line,
+            fields: fields.drain(..).map(text_of).collect(),
+        })
+    })
+}
+
+fn text_of(field: Cow<'_, [u8]>) -> Cow<'_, str> {
+    match field {
+        Cow::Borrowed(bytes) => String::from_utf8_lossy(bytes),
+        Cow::Owned(bytes) => Cow::Owned(String::from_utf8_lossy(&bytes).into_owned()),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn records(text: &str) -> impl Iterator<Item = Record<String>> + '_ {
+    rows(text).map(|row| Record {
+        line: row.line,
+        fields: row.fields.into_iter().map(Cow::into_owned).collect(),
+    })
 }
 
 fn without_carriage_return(piece: &[u8]) -> &[u8] {

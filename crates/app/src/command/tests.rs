@@ -28,6 +28,46 @@ use crate::wording::HELP_COMMAND;
 
 const HELP_LINE: &str = "  sniffer help";
 
+struct Releasing {
+    written: Vec<u8>,
+    release: Option<mpsc::Sender<()>>,
+}
+
+impl Write for Releasing {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.written.extend_from_slice(bytes);
+        drop(self.release.take());
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.written.flush()
+    }
+}
+
+struct ReportingErrors {
+    written: Arc<Mutex<Vec<u8>>>,
+    expected: &'static [u8],
+    reported: Option<mpsc::Sender<()>>,
+}
+
+impl Write for ReportingErrors {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut written = self.written.lock().recovered();
+        written.extend_from_slice(bytes);
+        if written.ends_with(self.expected)
+            && let Some(reported) = self.reported.take()
+        {
+            reported.send(()).unwrap_or_default();
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn help_lists_every_command_with_its_usage() {
     let outcome = run_without_engine(&["help"]);
@@ -204,7 +244,7 @@ fn runs_help_when_no_command_is_given() {
 #[cfg(unix)]
 fn unreadable_argument() -> OsString {
     use std::os::unix::ffi::OsStringExt as _;
-    OsString::from_vec(vec![0xff])
+    OsString::from_vec(vec![0xFF])
 }
 
 #[cfg(windows)]
@@ -469,46 +509,6 @@ fn refuses_a_deadline_no_instant_can_hold() {
             "--for is longer than Sniffer can wait.".to_owned()
         ))
     );
-}
-
-struct Releasing {
-    written: Vec<u8>,
-    release: Option<mpsc::Sender<()>>,
-}
-
-impl Write for Releasing {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.written.extend_from_slice(bytes);
-        drop(self.release.take());
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.written.flush()
-    }
-}
-
-struct ReportingErrors {
-    written: Arc<Mutex<Vec<u8>>>,
-    expected: &'static [u8],
-    reported: Option<mpsc::Sender<()>>,
-}
-
-impl Write for ReportingErrors {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let mut written = self.written.lock().recovered();
-        written.extend_from_slice(bytes);
-        if written.ends_with(self.expected)
-            && let Some(reported) = self.reported.take()
-        {
-            reported.send(()).unwrap_or_default();
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 #[test]

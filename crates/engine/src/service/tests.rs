@@ -81,18 +81,6 @@ impl Service for Counter {
     }
 }
 
-fn counter(tally: Publisher<Tally>, mailbox: Mailbox<Counter>) -> Counter {
-    Counter {
-        tally,
-        mailbox,
-        alarm: None,
-    }
-}
-
-fn has_ended<T>(changes: &Changes, view: &View<T>) -> bool {
-    until(changes, || !view.is_running())
-}
-
 struct Plain {
     log: Publisher<Vec<String>>,
     mailbox: Mailbox<Self>,
@@ -174,6 +162,338 @@ impl Service for Slow {
     }
 }
 
+struct Alarmed {
+    log: Publisher<Vec<String>>,
+    should_wake_now: bool,
+    units: u32,
+}
+
+impl Service for Alarmed {
+    type Command = String;
+    type Event = String;
+    type State = Vec<String>;
+
+    const THREAD: &str = "alarmed";
+
+    fn command(&mut self, word: String, _now: Moment) {
+        self.log.update(|log| log.push(word));
+    }
+
+    fn event(&mut self, word: String, _now: Moment) {
+        self.should_wake_now = true;
+        self.log.update(|log| log.push(word));
+    }
+
+    fn due(&self, now: Moment) -> Option<Instant> {
+        (self.should_wake_now || self.units > 0).then_some(now.instant)
+    }
+
+    fn wake(&mut self, _now: Moment) {
+        if self.units > 0 {
+            thread::sleep(Duration::from_millis(10));
+            self.units = self.units.saturating_sub(1);
+            self.log.update(|log| log.push("unit".to_owned()));
+        } else {
+            self.should_wake_now = false;
+            self.log.update(|log| log.push("wake".to_owned()));
+        }
+    }
+}
+
+struct Counting {
+    log: Publisher<Vec<String>>,
+    dues: Arc<AtomicUsize>,
+    doorbell: Doorbell,
+}
+
+impl Service for Counting {
+    type Command = String;
+    type Event = String;
+    type State = Vec<String>;
+
+    const THREAD: &str = "counting";
+
+    fn command(&mut self, word: String, _now: Moment) {
+        self.log.update(|log| log.push(word));
+    }
+
+    fn event(&mut self, word: String, _now: Moment) {
+        self.log.update(|log| log.push(word));
+    }
+
+    fn due(&self, _now: Moment) -> Option<Instant> {
+        self.dues.fetch_add(1, Ordering::Relaxed);
+        self.doorbell.ring();
+        None
+    }
+}
+
+struct Flood {
+    log: Publisher<Vec<String>>,
+    first_event: Option<Instant>,
+}
+
+impl Service for Flood {
+    type Command = ();
+    type Event = ();
+    type State = Vec<String>;
+
+    const THREAD: &str = "flood";
+
+    fn command(&mut self, (): (), _now: Moment) {}
+
+    fn event(&mut self, (): (), now: Moment) {
+        if self.first_event.is_none() {
+            self.first_event = Some(now.instant);
+        }
+        thread::sleep(Duration::from_millis(2));
+        self.log.update(|log| log.push("event".to_owned()));
+    }
+
+    fn due(&self, _now: Moment) -> Option<Instant> {
+        let first = self.first_event?;
+        first.checked_add(Duration::from_millis(20))
+    }
+
+    fn wake(&mut self, _now: Moment) {
+        self.log.update(|log| log.push("wake".to_owned()));
+    }
+}
+
+struct Timed {
+    log: Publisher<Vec<String>>,
+    alarm: Option<Instant>,
+}
+
+impl Service for Timed {
+    type Command = ();
+    type Event = ();
+    type State = Vec<String>;
+
+    const THREAD: &str = "timed";
+
+    fn begin(&mut self, now: Moment) {
+        self.alarm = now.instant.checked_add(Duration::from_millis(50));
+    }
+
+    fn command(&mut self, (): (), _now: Moment) {}
+
+    fn event(&mut self, (): (), _now: Moment) {
+        thread::sleep(Duration::from_millis(1));
+        self.log.update(|log| log.push("event".to_owned()));
+    }
+
+    fn due(&self, _now: Moment) -> Option<Instant> {
+        self.alarm
+    }
+
+    fn wake(&mut self, _now: Moment) {
+        self.alarm = None;
+        self.log.update(|log| log.push("wake".to_owned()));
+    }
+}
+
+struct Gated {
+    started: Sender<u32>,
+    gate: Receiver<()>,
+    heard: Sender<u32>,
+}
+
+impl Gated {
+    fn pass(&self, number: u32) {
+        self.started.send(number).unwrap_or_default();
+        self.gate.recv_timeout(PATIENCE).unwrap_or_default();
+        self.heard.send(number).unwrap_or_default();
+    }
+}
+
+impl Service for Gated {
+    type Command = u32;
+    type Event = u32;
+    type State = ();
+
+    const THREAD: &str = "gated";
+
+    fn command(&mut self, number: u32, _now: Moment) {
+        self.pass(number);
+    }
+
+    fn event(&mut self, number: u32, _now: Moment) {
+        self.pass(number);
+    }
+}
+
+struct Keeping {
+    heard: Sender<u32>,
+}
+
+impl Service for Keeping {
+    type Command = u32;
+    type Event = u32;
+    type State = ();
+
+    const THREAD: &str = "keeping";
+
+    fn command(&mut self, number: u32, _now: Moment) {
+        self.heard.send(number).unwrap_or_default();
+    }
+
+    fn event(&mut self, number: u32, _now: Moment) {
+        self.heard.send(number).unwrap_or_default();
+    }
+
+    fn end(&mut self, _now: Moment) {
+        self.heard.send(u32::MAX).unwrap_or_default();
+    }
+}
+
+struct Dying {
+    heard: Sender<u32>,
+}
+
+impl Service for Dying {
+    type Command = ();
+    type Event = ();
+    type State = ();
+
+    const THREAD: &str = "dying";
+
+    fn command(&mut self, (): (), now: Moment) {
+        self.event((), now);
+    }
+
+    fn event(&mut self, (): (), _now: Moment) {
+        panic!("the service gives up");
+    }
+
+    fn end(&mut self, _now: Moment) {
+        self.heard.send(u32::MAX).unwrap_or_default();
+    }
+}
+
+struct DyingEnd;
+
+impl Service for DyingEnd {
+    type Command = ();
+    type Event = ();
+    type State = ();
+
+    const THREAD: &str = "dying-end";
+
+    fn command(&mut self, (): (), _now: Moment) {}
+
+    fn event(&mut self, (): (), _now: Moment) {}
+
+    fn end(&mut self, _now: Moment) {
+        panic!("the end gives up");
+    }
+}
+
+struct DyingDrop;
+
+impl Service for DyingDrop {
+    type Command = ();
+    type Event = ();
+    type State = ();
+
+    const THREAD: &str = "dying-drop";
+
+    fn command(&mut self, (): (), _now: Moment) {}
+
+    fn event(&mut self, (): (), _now: Moment) {}
+}
+
+impl Drop for DyingDrop {
+    fn drop(&mut self) {
+        panic!("the service gives up as it drops");
+    }
+}
+
+enum Work {
+    Answer,
+    Panic,
+    Linger(Arc<AtomicBool>),
+    Unstartable,
+}
+
+struct Spawner {
+    log: Publisher<Vec<String>>,
+    mailbox: Mailbox<Self>,
+    workers: Vec<Worker>,
+}
+
+impl Service for Spawner {
+    type Command = Work;
+    type Event = String;
+    type State = Vec<String>;
+
+    const THREAD: &str = "spawner";
+
+    fn command(&mut self, work: Work, _now: Moment) {
+        let stack = matches!(work, Work::Unstartable).then_some(1 << 50_i32);
+        let spawned = self.mailbox.spawn(
+            "spawner-worker",
+            stack,
+            |answer| answer,
+            "lost".to_owned(),
+            move |stop| match work {
+                Work::Answer | Work::Unstartable => {
+                    thread::current().name().unwrap_or("unnamed").to_owned()
+                }
+                Work::Panic => panic!("the worker gives up"),
+                Work::Linger(is_over) => {
+                    while !stop.flag().load(Ordering::Acquire) {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    thread::sleep(Duration::from_millis(200));
+                    is_over.store(true, Ordering::Release);
+                    "stopped".to_owned()
+                }
+            },
+        );
+        match spawned {
+            Ok(worker) => self.workers.push(worker),
+            Err(_) => self.log.update(|log| log.push("unstarted".to_owned())),
+        }
+    }
+
+    fn event(&mut self, answer: String, _now: Moment) {
+        self.log.update(|log| log.push(answer));
+    }
+}
+
+struct Held {
+    started: Sender<()>,
+    gate: Receiver<()>,
+}
+
+impl Service for Held {
+    type Command = ();
+    type Event = ();
+    type State = ();
+
+    const THREAD: &str = "held";
+
+    fn command(&mut self, (): (), _now: Moment) {
+        self.started.send(()).unwrap_or_default();
+        self.gate.recv().unwrap_or_default();
+    }
+
+    fn event(&mut self, (): (), _now: Moment) {}
+}
+
+fn counter(tally: Publisher<Tally>, mailbox: Mailbox<Counter>) -> Counter {
+    Counter {
+        tally,
+        mailbox,
+        alarm: None,
+    }
+}
+
+fn has_ended<T>(changes: &Changes, view: &View<T>) -> bool {
+    until(changes, || !view.is_running())
+}
+
 #[test]
 fn runs_each_command_on_its_own_thread_and_publishes_the_result() {
     let changes = Changes::default();
@@ -237,44 +557,6 @@ fn wakes_only_once_its_clock_reaches_its_time() {
     assert_eq!(handle.stop(), Ok(()));
 }
 
-struct Alarmed {
-    log: Publisher<Vec<String>>,
-    should_wake_now: bool,
-    units: u32,
-}
-
-impl Service for Alarmed {
-    type Command = String;
-    type Event = String;
-    type State = Vec<String>;
-
-    const THREAD: &str = "alarmed";
-
-    fn command(&mut self, word: String, _now: Moment) {
-        self.log.update(|log| log.push(word));
-    }
-
-    fn event(&mut self, word: String, _now: Moment) {
-        self.should_wake_now = true;
-        self.log.update(|log| log.push(word));
-    }
-
-    fn due(&self, now: Moment) -> Option<Instant> {
-        (self.should_wake_now || self.units > 0).then_some(now.instant)
-    }
-
-    fn wake(&mut self, _now: Moment) {
-        if self.units > 0 {
-            thread::sleep(Duration::from_millis(10));
-            self.units = self.units.saturating_sub(1);
-            self.log.update(|log| log.push("unit".to_owned()));
-        } else {
-            self.should_wake_now = false;
-            self.log.update(|log| log.push("wake".to_owned()));
-        }
-    }
-}
-
 fn alarmed(events: u32, units: u32) -> (Changes, Handle<Alarmed>) {
     let changes = Changes::default();
     let handle = start(
@@ -304,34 +586,6 @@ fn a_batch_of_waiting_events_is_heard_before_its_timer_rings_again() {
         handle.read(Clone::clone),
         ["wake", "event", "event", "event", "wake"]
     );
-}
-
-struct Counting {
-    log: Publisher<Vec<String>>,
-    dues: Arc<AtomicUsize>,
-    doorbell: Doorbell,
-}
-
-impl Service for Counting {
-    type Command = String;
-    type Event = String;
-    type State = Vec<String>;
-
-    const THREAD: &str = "counting";
-
-    fn command(&mut self, word: String, _now: Moment) {
-        self.log.update(|log| log.push(word));
-    }
-
-    fn event(&mut self, word: String, _now: Moment) {
-        self.log.update(|log| log.push(word));
-    }
-
-    fn due(&self, _now: Moment) -> Option<Instant> {
-        self.dues.fetch_add(1, Ordering::Relaxed);
-        self.doorbell.ring();
-        None
-    }
 }
 
 #[test]
@@ -426,38 +680,6 @@ fn hears_each_waiting_event_while_due_work_remains() {
     }));
 }
 
-struct Flood {
-    log: Publisher<Vec<String>>,
-    first_event: Option<Instant>,
-}
-
-impl Service for Flood {
-    type Command = ();
-    type Event = ();
-    type State = Vec<String>;
-
-    const THREAD: &str = "flood";
-
-    fn command(&mut self, (): (), _now: Moment) {}
-
-    fn event(&mut self, (): (), now: Moment) {
-        if self.first_event.is_none() {
-            self.first_event = Some(now.instant);
-        }
-        thread::sleep(Duration::from_millis(2));
-        self.log.update(|log| log.push("event".to_owned()));
-    }
-
-    fn due(&self, _now: Moment) -> Option<Instant> {
-        let first = self.first_event?;
-        first.checked_add(Duration::from_millis(20))
-    }
-
-    fn wake(&mut self, _now: Moment) {
-        self.log.update(|log| log.push("wake".to_owned()));
-    }
-}
-
 #[test]
 fn a_flood_wakes_each_interval_before_its_last_event() {
     let changes = Changes::default();
@@ -487,39 +709,6 @@ fn a_flood_wakes_each_interval_before_its_last_event() {
     );
 }
 
-struct Timed {
-    log: Publisher<Vec<String>>,
-    alarm: Option<Instant>,
-}
-
-impl Service for Timed {
-    type Command = ();
-    type Event = ();
-    type State = Vec<String>;
-
-    const THREAD: &str = "timed";
-
-    fn begin(&mut self, now: Moment) {
-        self.alarm = now.instant.checked_add(Duration::from_millis(50));
-    }
-
-    fn command(&mut self, (): (), _now: Moment) {}
-
-    fn event(&mut self, (): (), _now: Moment) {
-        thread::sleep(Duration::from_millis(1));
-        self.log.update(|log| log.push("event".to_owned()));
-    }
-
-    fn due(&self, _now: Moment) -> Option<Instant> {
-        self.alarm
-    }
-
-    fn wake(&mut self, _now: Moment) {
-        self.alarm = None;
-        self.log.update(|log| log.push("wake".to_owned()));
-    }
-}
-
 #[test]
 fn a_time_that_comes_during_a_flood_wakes_before_its_last_event() {
     let changes = Changes::default();
@@ -543,36 +732,6 @@ fn a_time_that_comes_during_a_flood_wakes_before_its_last_event() {
             .is_some_and(|(present_wake, event)| present_wake < event),
         "wake at {wake:?}, last event at {last_event:?}"
     );
-}
-
-struct Gated {
-    started: Sender<u32>,
-    gate: Receiver<()>,
-    heard: Sender<u32>,
-}
-
-impl Gated {
-    fn pass(&self, number: u32) {
-        self.started.send(number).unwrap_or_default();
-        self.gate.recv_timeout(PATIENCE).unwrap_or_default();
-        self.heard.send(number).unwrap_or_default();
-    }
-}
-
-impl Service for Gated {
-    type Command = u32;
-    type Event = u32;
-    type State = ();
-
-    const THREAD: &str = "gated";
-
-    fn command(&mut self, number: u32, _now: Moment) {
-        self.pass(number);
-    }
-
-    fn event(&mut self, number: u32, _now: Moment) {
-        self.pass(number);
-    }
 }
 
 #[test]
@@ -742,92 +901,6 @@ fn stops_when_its_handle_is_dropped_and_refuses_letters_from_then_on() {
     assert!(has_ended(&changes, &view));
 }
 
-struct Keeping {
-    heard: Sender<u32>,
-}
-
-impl Service for Keeping {
-    type Command = u32;
-    type Event = u32;
-    type State = ();
-
-    const THREAD: &str = "keeping";
-
-    fn command(&mut self, number: u32, _now: Moment) {
-        self.heard.send(number).unwrap_or_default();
-    }
-
-    fn event(&mut self, number: u32, _now: Moment) {
-        self.heard.send(number).unwrap_or_default();
-    }
-
-    fn end(&mut self, _now: Moment) {
-        self.heard.send(u32::MAX).unwrap_or_default();
-    }
-}
-
-struct Dying {
-    heard: Sender<u32>,
-}
-
-impl Service for Dying {
-    type Command = ();
-    type Event = ();
-    type State = ();
-
-    const THREAD: &str = "dying";
-
-    fn command(&mut self, (): (), now: Moment) {
-        self.event((), now);
-    }
-
-    fn event(&mut self, (): (), _now: Moment) {
-        panic!("the service gives up");
-    }
-
-    fn end(&mut self, _now: Moment) {
-        self.heard.send(u32::MAX).unwrap_or_default();
-    }
-}
-
-struct DyingEnd;
-
-impl Service for DyingEnd {
-    type Command = ();
-    type Event = ();
-    type State = ();
-
-    const THREAD: &str = "dying-end";
-
-    fn command(&mut self, (): (), _now: Moment) {}
-
-    fn event(&mut self, (): (), _now: Moment) {}
-
-    fn end(&mut self, _now: Moment) {
-        panic!("the end gives up");
-    }
-}
-
-struct DyingDrop;
-
-impl Service for DyingDrop {
-    type Command = ();
-    type Event = ();
-    type State = ();
-
-    const THREAD: &str = "dying-drop";
-
-    fn command(&mut self, (): (), _now: Moment) {}
-
-    fn event(&mut self, (): (), _now: Moment) {}
-}
-
-impl Drop for DyingDrop {
-    fn drop(&mut self) {
-        panic!("the service gives up as it drops");
-    }
-}
-
 #[test]
 fn finish_handles_every_waiting_command_and_letter_before_it_ends() {
     let changes = Changes::default();
@@ -994,59 +1067,6 @@ fn a_slow_reader_never_holds_up_the_service() {
     assert!(!reader.is_finished());
     assert_eq!(release.send(()), Ok(()));
     assert_eq!(reader.join().ok(), Some(0));
-}
-
-enum Work {
-    Answer,
-    Panic,
-    Linger(Arc<AtomicBool>),
-    Unstartable,
-}
-
-struct Spawner {
-    log: Publisher<Vec<String>>,
-    mailbox: Mailbox<Self>,
-    workers: Vec<Worker>,
-}
-
-impl Service for Spawner {
-    type Command = Work;
-    type Event = String;
-    type State = Vec<String>;
-
-    const THREAD: &str = "spawner";
-
-    fn command(&mut self, work: Work, _now: Moment) {
-        let stack = matches!(work, Work::Unstartable).then_some(1 << 50_i32);
-        let spawned = self.mailbox.spawn(
-            "spawner-worker",
-            stack,
-            |answer| answer,
-            "lost".to_owned(),
-            move |stop| match work {
-                Work::Answer | Work::Unstartable => {
-                    thread::current().name().unwrap_or("unnamed").to_owned()
-                }
-                Work::Panic => panic!("the worker gives up"),
-                Work::Linger(is_over) => {
-                    while !stop.flag().load(Ordering::Acquire) {
-                        thread::sleep(Duration::from_millis(1));
-                    }
-                    thread::sleep(Duration::from_millis(200));
-                    is_over.store(true, Ordering::Release);
-                    "stopped".to_owned()
-                }
-            },
-        );
-        match spawned {
-            Ok(worker) => self.workers.push(worker),
-            Err(_) => self.log.update(|log| log.push("unstarted".to_owned())),
-        }
-    }
-
-    fn event(&mut self, answer: String, _now: Moment) {
-        self.log.update(|log| log.push(answer));
-    }
 }
 
 fn spawner() -> (Changes, Handle<Spawner>) {
@@ -1628,26 +1648,6 @@ fn the_doorbell_wakes_a_waiting_front_end_once_for_many_rings() {
     doorbell.ring();
     assert!(test_support::has_rung_already(&changes));
     assert!(!test_support::has_rung_already(&changes));
-}
-
-struct Held {
-    started: Sender<()>,
-    gate: Receiver<()>,
-}
-
-impl Service for Held {
-    type Command = ();
-    type Event = ();
-    type State = ();
-
-    const THREAD: &str = "held";
-
-    fn command(&mut self, (): (), _now: Moment) {
-        self.started.send(()).unwrap_or_default();
-        self.gate.recv().unwrap_or_default();
-    }
-
-    fn event(&mut self, (): (), _now: Moment) {}
 }
 
 #[test]

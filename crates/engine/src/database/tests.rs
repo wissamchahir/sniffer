@@ -15,6 +15,9 @@ use std::ptr::NonNull;
 use super::{Database, DatabaseError, Value};
 use crate::test_support::Scratch;
 
+const SQL_LENGTH_LIMIT: c_int = 1;
+const SHORTER_THAN_ROLLBACK: c_int = 7;
+
 fn words(database: &Database) -> Vec<(i64, Option<String>)> {
     let mut statement = database
         .prepare("SELECT number, word FROM words ORDER BY number")
@@ -403,9 +406,6 @@ fn writes_nothing_after_sqlite_ends_a_transaction_on_its_own() {
     );
     assert_eq!(words(&reopened), [(4, Some("four".to_owned()))]);
 }
-
-const SQL_LENGTH_LIMIT: c_int = 1;
-const SHORTER_THAN_ROLLBACK: c_int = 7;
 
 fn limit_sql_length(database: &Database, bytes: c_int) -> c_int {
     unsafe { super::sqlite3_limit(database.connection.as_ptr(), SQL_LENGTH_LIMIT, bytes) }

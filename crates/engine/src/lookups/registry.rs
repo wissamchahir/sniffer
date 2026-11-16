@@ -92,14 +92,6 @@ impl Job {
     }
 }
 
-pub(crate) fn base(text: &str) -> Result<HttpsAddress, AddressError> {
-    HttpsAddress::parse_list(text)
-}
-
-pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress> {
-    (!base.object().contains('?')).then(|| base.with_object(&format!("ip/{address}")))
-}
-
 #[derive(Debug)]
 pub struct Fetch {
     pub job: Job,
@@ -123,6 +115,14 @@ impl Drop for Courier {
     fn drop(&mut self) {
         self.worker.stop();
     }
+}
+
+pub(crate) fn base(text: &str) -> Result<HttpsAddress, AddressError> {
+    HttpsAddress::parse_list(text)
+}
+
+pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress> {
+    (!base.object().contains('?')).then(|| base.with_object(&format!("ip/{address}")))
 }
 
 pub(crate) fn start_courier(

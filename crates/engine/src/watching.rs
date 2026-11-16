@@ -62,8 +62,8 @@ mod tests {
     use crate::VariantArray as _;
     use crate::datagram::{Datagram, Direction};
 
-    const SONY: [u8; 6] = [0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03];
-    const PHONE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
+    const SONY: [u8; 6] = [0xA4, 0xFC, 0x77, 0x01, 0x02, 0x03];
+    const PHONE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
 
     fn datagram(direction: Direction, local_hardware: Option<[u8; 6]>) -> Datagram {
         Datagram {

@@ -144,27 +144,6 @@ impl Storage {
     }
 }
 
-fn opened(file: &Result<Database, Problem>) -> Result<&Database, Problem> {
-    file.as_ref().map_err(Clone::clone)
-}
-
-pub(super) fn open_file(file: File, folder: &Path) -> (Result<Database, Problem>, Option<Problem>) {
-    match file.open(folder) {
-        Ok(database) => (Ok(database), None),
-        Err(Unopened::Database(error)) if error.is_corrupt() => match file.set_aside(folder) {
-            Ok(kept_as) => {
-                let warning = Problem::Corrupt {
-                    file: file.name().to_owned(),
-                    kept_as,
-                };
-                (file.open(folder).map_err(Problem::from), Some(warning))
-            }
-            Err(problem) => (Err(problem.into()), None),
-        },
-        Err(problem) => (Err(problem.into()), None),
-    }
-}
-
 #[derive(Debug)]
 pub struct StorageService {
     stored: Publisher<Stored>,
@@ -336,5 +315,26 @@ impl Service for StorageService {
 
     fn end(&mut self, now: Moment) {
         self.finish(now);
+    }
+}
+
+fn opened(file: &Result<Database, Problem>) -> Result<&Database, Problem> {
+    file.as_ref().map_err(Clone::clone)
+}
+
+pub(super) fn open_file(file: File, folder: &Path) -> (Result<Database, Problem>, Option<Problem>) {
+    match file.open(folder) {
+        Ok(database) => (Ok(database), None),
+        Err(Unopened::Database(error)) if error.is_corrupt() => match file.set_aside(folder) {
+            Ok(kept_as) => {
+                let warning = Problem::Corrupt {
+                    file: file.name().to_owned(),
+                    kept_as,
+                };
+                (file.open(folder).map_err(Problem::from), Some(warning))
+            }
+            Err(problem) => (Err(problem.into()), None),
+        },
+        Err(problem) => (Err(problem.into()), None),
     }
 }

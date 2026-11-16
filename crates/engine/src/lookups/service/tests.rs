@@ -25,15 +25,9 @@ pub(crate) const GOOGLE_V6: IpAddr =
     IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
 pub(crate) const CONSOLE: IpAddr = ipv4([192, 168, 137, 2]);
 
-pub(crate) const fn ipv4(address: [u8; 4]) -> IpAddr {
-    IpAddr::V4(Ipv4Addr::new(
-        address[0], address[1], address[2], address[3],
-    ))
-}
-
-pub(crate) fn ipv6(text: &str) -> IpAddr {
-    IpAddr::V6(text.parse().expect("an address"))
-}
+pub(crate) const IANA: &str = "https://data.iana.org/rdap/ipv4.json";
+pub(crate) const IANA_V6: &str = "https://data.iana.org/rdap/ipv6.json";
+pub(crate) const ARIN: &str = "https://rdap.arin.net/registry/ip/8.8.8.8";
 
 #[derive(Clone)]
 pub(crate) struct Fake {
@@ -42,12 +36,6 @@ pub(crate) struct Fake {
     pub(crate) shelf_root: Option<PathBuf>,
     pub(crate) shelf_problem: Option<String>,
     pub(crate) clock: Clock,
-}
-
-pub(crate) fn pages(clock: &Clock) -> ServedPages {
-    let pages = ServedPages::default().with_clock(clock.clone());
-    pages.failing_missing("no such page in the fake");
-    pages
 }
 
 impl Default for Fake {
@@ -147,6 +135,22 @@ impl LookupRun {
             lookups.answers(address).as_ref().is_some_and(&is_done)
         })
     }
+}
+
+pub(crate) const fn ipv4(address: [u8; 4]) -> IpAddr {
+    IpAddr::V4(Ipv4Addr::new(
+        address[0], address[1], address[2], address[3],
+    ))
+}
+
+pub(crate) fn ipv6(text: &str) -> IpAddr {
+    IpAddr::V6(text.parse().expect("an address"))
+}
+
+pub(crate) fn pages(clock: &Clock) -> ServedPages {
+    let pages = ServedPages::default().with_clock(clock.clone());
+    pages.failing_missing("no such page in the fake");
+    pages
 }
 
 pub(crate) fn run(fake: &Fake) -> LookupRun {
@@ -432,10 +436,6 @@ fn reports_a_kept_answer_it_cannot_write() {
         "{problem:?}"
     );
 }
-
-pub(crate) const IANA: &str = "https://data.iana.org/rdap/ipv4.json";
-pub(crate) const IANA_V6: &str = "https://data.iana.org/rdap/ipv6.json";
-pub(crate) const ARIN: &str = "https://rdap.arin.net/registry/ip/8.8.8.8";
 
 pub(crate) fn bootstrap(fake: &Fake) {
     fake.serve(

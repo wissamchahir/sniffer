@@ -1,5 +1,7 @@
 use sniffer_engine::test_support::source_files;
 
+const TEST_ONLY: &str = "#[cfg(test)]";
+
 #[derive(Debug, PartialEq)]
 enum Token {
     Literal { line: usize, text: String },
@@ -8,8 +10,6 @@ enum Token {
     Semicolon,
     TestOnly,
 }
-
-const TEST_ONLY: &str = "#[cfg(test)]";
 
 fn tokens(source: &str) -> Vec<Token> {
     let characters: Vec<char> = source.chars().collect();

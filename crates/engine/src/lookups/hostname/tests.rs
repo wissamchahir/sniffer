@@ -14,7 +14,7 @@ use super::{
 use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
 const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
-const PLAYER_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0x567, 0x89ab));
+const PLAYER_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0x567, 0x89AB));
 const ELSEWHERE: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
 const DAY: Duration = Duration::from_secs(72_883);
 const MINUTE: Duration = Duration::from_secs(59);

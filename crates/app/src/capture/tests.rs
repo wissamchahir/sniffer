@@ -38,18 +38,228 @@ use sniffer_engine::test_support::{
     INTERNET_PEER, ManualClock, PATIENCE, after, before, reply_after, waiting_for, waiting_outside,
 };
 
-pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
-
-static IS_INTERRUPTED: AtomicBool = AtomicBool::new(false);
-
-fn is_interrupted() -> bool {
-    IS_INTERRUPTED.load(Ordering::Acquire)
-}
-
 use crate::command::tests::reference;
 use crate::export::Save;
 use crate::test_support::{Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
 use crate::{recording, waiting};
+
+pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
+
+static IS_INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+const NO_PICK: &str =
+    "Automatic picks no adapter. No console adapter and no internet connection.\n";
+
+const STANDARD_LINE: &str = "Npcap 1.86, captures as a standard user\n";
+const WI_FI_LINE: &str = "Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24\n";
+
+const ROUTER: [u8; 4] = [192, 168, 137, 1];
+const PHONE: [u8; 4] = [192, 168, 137, 31];
+const ROUTER_HARDWARE: [u8; 6] = [0x2C, 0x30, 0x33, 0x01, 0x02, 0x03];
+const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
+
+const REPORT: &str = "## Session numbers\n\n\
+    - Recording: synthetic.recording, 60 s, 900 packets\n\
+    - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
+    - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
+    - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
+    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
+    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
+    - Together within: 2 s, from 3 players, of a test, relay\n\
+    - Together count: 3 peers, from 1 switch, of a test, relay\n\
+    - Voice smallest: not measured, no party chat\n\
+    - Voice largest: not measured, no party chat\n\
+    - Relaying above: not measured, no peer relay\n";
+
+struct Unreadable;
+
+impl io::Read for Unreadable {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("the console is gone"))
+    }
+}
+
+#[derive(Debug)]
+struct HeldPinger(Mutex<Receiver<()>>);
+
+impl Pinger for HeldPinger {
+    fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> line::Reply {
+        waiting_outside(|| self.0.lock().recovered().recv()).unwrap_or_default();
+        reply_after(target, Some(Duration::from_millis(14)))
+    }
+}
+
+struct FailureAfterTheFirstFrame<'sniffer> {
+    written: Vec<u8>,
+    sniffer: &'sniffer Sniffer,
+    release: Option<Sender<()>>,
+}
+
+impl Write for FailureAfterTheFirstFrame<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.written.extend_from_slice(bytes);
+        if let Some(release) = self.release.take() {
+            release.send(()).unwrap_or_default();
+            if !test_support::until(self.sniffer, |capture| capture.state.failure().is_some()) {
+                return Err(io::Error::other(
+                    "the failure is heard before the first frame is written",
+                ));
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.written.flush()
+    }
+}
+
+struct Releasing<'sniffer> {
+    written: Vec<u8>,
+    sniffer: &'sniffer Sniffer,
+    release: Option<Sender<()>>,
+}
+
+impl Write for Releasing<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.written.extend_from_slice(bytes);
+        if let Some(release) = self.release.take() {
+            release.send(()).unwrap_or_default();
+            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(io::Error::other(
+                    "the packet is heard before the next frame",
+                ));
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.written.flush()
+    }
+}
+
+struct Delivering<'sniffer> {
+    written: Vec<u8>,
+    sniffer: &'sniffer Sniffer,
+    release: Option<Sender<()>>,
+}
+
+impl Write for Delivering<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.written.extend_from_slice(bytes);
+        if let Some(release) = self.release.take() {
+            release.send(()).unwrap_or_default();
+            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(io::Error::other(
+                    "the packet is heard before the frame is written",
+                ));
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.written.flush()
+    }
+}
+
+struct Timed<'sniffer> {
+    frames: Vec<Instant>,
+    sniffer: &'sniffer Sniffer,
+    release: Option<Sender<()>>,
+}
+
+impl Write for Timed<'_> {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::Error::other("frames arrive whole"))
+    }
+
+    fn write_all(&mut self, _bytes: &[u8]) -> io::Result<()> {
+        self.frames.push(self.sniffer.now().instant);
+        if let Some(release) = self.release.take() {
+            release.send(()).unwrap_or_default();
+            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(io::Error::other(
+                    "the packet is heard before the next frame",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn write_fmt(&mut self, arguments: Arguments<'_>) -> io::Result<()> {
+        self.write_all(arguments.to_string().as_bytes())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct RefusingOnFirstFrame<'sniffer> {
+    written: Vec<u8>,
+    sniffer: &'sniffer Sniffer,
+    computer: TestCapture,
+    release: Option<Sender<()>>,
+}
+
+impl Write for RefusingOnFirstFrame<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if let Some(release) = self.release.take() {
+            release.send(()).unwrap_or_default();
+            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
+                return Err(io::Error::other("the peer is heard before the resume"));
+            }
+            *self.computer.shared.refusal.lock().recovered() =
+                Some(Unopened::Thread(Message::new("the adapter refused Npcap")));
+        }
+        self.written.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.written.flush()
+    }
+}
+
+#[derive(Debug)]
+struct GatedOwners {
+    reached: Mutex<Option<Sender<()>>>,
+    release: Mutex<Option<Receiver<()>>>,
+}
+
+impl Owners for GatedOwners {
+    fn owner(&self, _address: IpAddr) -> Owner {
+        if let Some(reached) = self.reached.lock().recovered().take() {
+            reached.send(()).unwrap_or_default();
+        }
+        if let Some(release) = self.release.lock().recovered().take() {
+            release.recv().unwrap_or_default();
+        }
+        Owner::Unlisted
+    }
+}
+
+struct Stopping {
+    written: Vec<u8>,
+}
+
+impl Write for Stopping {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        IS_INTERRUPTED.store(true, Ordering::Release);
+        self.written.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn is_interrupted() -> bool {
+    IS_INTERRUPTED.load(Ordering::Acquire)
+}
 
 fn adapters(computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
     run_creating(
@@ -59,9 +269,6 @@ fn adapters(computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
         recording::create,
     )
 }
-
-const NO_PICK: &str =
-    "Automatic picks no adapter. No console adapter and no internet connection.\n";
 
 #[test]
 fn lists_every_adapter_with_the_one_automatic_picks() {
@@ -269,14 +476,6 @@ fn reads_pause_resume_and_notes_from_the_lines_you_type() {
     ));
 }
 
-struct Unreadable;
-
-impl io::Read for Unreadable {
-    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
-        Err(io::Error::other("the console is gone"))
-    }
-}
-
 #[test]
 fn pauses_by_you_when_you_type_pause() {
     let outcome = watch_typed(
@@ -296,9 +495,6 @@ fn pauses_by_you_when_you_type_pause() {
 fn last_frame(output: &str) -> &str {
     output.rsplit("\n\n").next().expect("a frame")
 }
-
-const STANDARD_LINE: &str = "Npcap 1.86, captures as a standard user\n";
-const WI_FI_LINE: &str = "Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24\n";
 
 #[test]
 fn watches_this_computers_own_traffic_when_no_console_adapter_exists() {
@@ -446,11 +642,6 @@ fn arp_claim(address: [u8; 4], hardware: [u8; 6]) -> Observation {
     })
 }
 
-const ROUTER: [u8; 4] = [192, 168, 137, 1];
-const PHONE: [u8; 4] = [192, 168, 137, 31];
-const ROUTER_HARDWARE: [u8; 6] = [0x2c, 0x30, 0x33, 0x01, 0x02, 0x03];
-const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
-
 #[test]
 fn warns_once_of_each_arp_spoofing_case_with_both_addresses() {
     let outcome = watch(&["--for", "1"], || {
@@ -501,19 +692,6 @@ fn warns_of_nothing_when_each_address_keeps_its_hardware_address() {
     assert_eq!(outcome.code, 0);
     assert!(!outcome.output.contains("Warning"), "{}", outcome.output);
 }
-
-const REPORT: &str = "## Session numbers\n\n\
-    - Recording: synthetic.recording, 60 s, 900 packets\n\
-    - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
-    - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
-    - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
-    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
-    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
-    - Together within: 2 s, from 3 players, of a test, relay\n\
-    - Together count: 3 peers, from 1 switch, of a test, relay\n\
-    - Voice smallest: not measured, no party chat\n\
-    - Voice largest: not measured, no party chat\n\
-    - Relaying above: not measured, no peer relay\n";
 
 fn report(scratch: &Scratch, name: &str, text: &str) -> PathBuf {
     let path = scratch.path().join(name);
@@ -763,16 +941,6 @@ fn says_no_answer_and_both_loss_counts_when_the_target_never_answers() {
     assert!(frame.contains(" lost, to 1.1.1.1\n"), "{frame}");
 }
 
-#[derive(Debug)]
-struct HeldPinger(Mutex<Receiver<()>>);
-
-impl Pinger for HeldPinger {
-    fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> line::Reply {
-        waiting_outside(|| self.0.lock().recovered().recv()).unwrap_or_default();
-        reply_after(target, Some(Duration::from_millis(14)))
-    }
-}
-
 fn held_until_settling() -> (HeldPinger, impl Fn() -> bool + Send + Sync + 'static) {
     let (release, released) = mpsc::channel();
     let release_slot = Mutex::new(Some(release));
@@ -812,31 +980,6 @@ fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
         last_frame(&outcome.output)
             .contains("Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1")
     );
-}
-
-struct FailureAfterTheFirstFrame<'sniffer> {
-    written: Vec<u8>,
-    sniffer: &'sniffer Sniffer,
-    release: Option<Sender<()>>,
-}
-
-impl Write for FailureAfterTheFirstFrame<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.written.extend_from_slice(bytes);
-        if let Some(release) = self.release.take() {
-            release.send(()).unwrap_or_default();
-            if !test_support::until(self.sniffer, |capture| capture.state.failure().is_some()) {
-                return Err(io::Error::other(
-                    "the failure is heard before the first frame is written",
-                ));
-            }
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.written.flush()
-    }
 }
 
 #[test]
@@ -1024,31 +1167,6 @@ fn says_when_it_cannot_save_the_table() {
         "{}",
         outcome.errors
     );
-}
-
-struct Releasing<'sniffer> {
-    written: Vec<u8>,
-    sniffer: &'sniffer Sniffer,
-    release: Option<Sender<()>>,
-}
-
-impl Write for Releasing<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.written.extend_from_slice(bytes);
-        if let Some(release) = self.release.take() {
-            release.send(()).unwrap_or_default();
-            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
-                return Err(io::Error::other(
-                    "the packet is heard before the next frame",
-                ));
-            }
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.written.flush()
-    }
 }
 
 #[test]
@@ -1263,31 +1381,6 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
     assert!(frames[2].contains("0 packets/s, 0 B/s"), "{text}");
 }
 
-struct Delivering<'sniffer> {
-    written: Vec<u8>,
-    sniffer: &'sniffer Sniffer,
-    release: Option<Sender<()>>,
-}
-
-impl Write for Delivering<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.written.extend_from_slice(bytes);
-        if let Some(release) = self.release.take() {
-            release.send(()).unwrap_or_default();
-            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
-                return Err(io::Error::other(
-                    "the packet is heard before the frame is written",
-                ));
-            }
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.written.flush()
-    }
-}
-
 #[test]
 fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
     let (release, released) = mpsc::channel();
@@ -1365,39 +1458,6 @@ fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_fir
     let frames: Vec<&str> = text.split("\n\n").collect();
     assert_eq!(frames.len(), 1, "{text}");
     assert!(frames[0].contains("\n0 peers\n"), "{text}");
-}
-
-struct Timed<'sniffer> {
-    frames: Vec<Instant>,
-    sniffer: &'sniffer Sniffer,
-    release: Option<Sender<()>>,
-}
-
-impl Write for Timed<'_> {
-    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
-        Err(io::Error::other("frames arrive whole"))
-    }
-
-    fn write_all(&mut self, _bytes: &[u8]) -> io::Result<()> {
-        self.frames.push(self.sniffer.now().instant);
-        if let Some(release) = self.release.take() {
-            release.send(()).unwrap_or_default();
-            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
-                return Err(io::Error::other(
-                    "the packet is heard before the next frame",
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn write_fmt(&mut self, arguments: Arguments<'_>) -> io::Result<()> {
-        self.write_all(arguments.to_string().as_bytes())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 #[test]
@@ -1640,32 +1700,6 @@ fn ends_saying_why_when_the_capture_fails() {
     );
 }
 
-struct RefusingOnFirstFrame<'sniffer> {
-    written: Vec<u8>,
-    sniffer: &'sniffer Sniffer,
-    computer: TestCapture,
-    release: Option<Sender<()>>,
-}
-
-impl Write for RefusingOnFirstFrame<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if let Some(release) = self.release.take() {
-            release.send(()).unwrap_or_default();
-            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
-                return Err(io::Error::other("the peer is heard before the resume"));
-            }
-            *self.computer.shared.refusal.lock().recovered() =
-                Some(Unopened::Thread(Message::new("the adapter refused Npcap")));
-        }
-        self.written.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.written.flush()
-    }
-}
-
 #[test]
 fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
     let (release, released) = mpsc::channel();
@@ -1813,24 +1847,6 @@ fn start(sniffer: &Sniffer) -> Readiness {
         None,
         &test_support::is_never_interrupted,
     )
-}
-
-#[derive(Debug)]
-struct GatedOwners {
-    reached: Mutex<Option<Sender<()>>>,
-    release: Mutex<Option<Receiver<()>>>,
-}
-
-impl Owners for GatedOwners {
-    fn owner(&self, _address: IpAddr) -> Owner {
-        if let Some(reached) = self.reached.lock().recovered().take() {
-            reached.send(()).unwrap_or_default();
-        }
-        if let Some(release) = self.release.lock().recovered().take() {
-            release.recv().unwrap_or_default();
-        }
-        Owner::Unlisted
-    }
 }
 
 #[test]
@@ -2020,22 +2036,6 @@ fn watch_ends_normally_when_the_console_asks_it_to_stop() {
     assert!(clock.now().instant.saturating_duration_since(started) <= STATISTICS_INTERVAL);
     assert_eq!(sniffer.stop(), Ok(()));
     IS_INTERRUPTED.store(false, Ordering::Release);
-}
-
-struct Stopping {
-    written: Vec<u8>,
-}
-
-impl Write for Stopping {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        IS_INTERRUPTED.store(true, Ordering::Release);
-        self.written.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 #[test]

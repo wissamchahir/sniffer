@@ -68,12 +68,6 @@ thread_local! {
 }
 
 #[cfg(any(test, feature = "testing"))]
-#[must_use]
-pub fn waiting_for() -> Option<Need> {
-    WAITING_FOR.with(|waiting| waiting.borrow().clone())
-}
-
-#[cfg(any(test, feature = "testing"))]
 pub(super) struct Waiting(Option<Need>);
 
 #[cfg(any(test, feature = "testing"))]
@@ -105,6 +99,12 @@ pub(super) struct Wait<'need> {
     pub(super) need: &'need Need,
     pub(super) deadline: Option<Instant>,
     pub(super) is_interrupted: &'need dyn Fn() -> bool,
+}
+
+#[cfg(any(test, feature = "testing"))]
+#[must_use]
+pub fn waiting_for() -> Option<Need> {
+    WAITING_FOR.with(|waiting| waiting.borrow().clone())
 }
 
 pub(super) fn has_caught_up<S>(
@@ -175,6 +175,16 @@ mod tests {
 
     const STEADY_DELAY: Duration = Duration::from_millis(14);
 
+    #[derive(Debug)]
+    struct HeldPinger(Mutex<Receiver<()>>);
+
+    impl Pinger for HeldPinger {
+        fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
+            self.0.lock().recovered().recv().unwrap_or_default();
+            reply_after(target, Some(STEADY_DELAY))
+        }
+    }
+
     fn is_never_interrupted() -> bool {
         false
     }
@@ -205,16 +215,6 @@ mod tests {
             .on(clock)
             .build()
             .expect("the services start")
-    }
-
-    #[derive(Debug)]
-    struct HeldPinger(Mutex<Receiver<()>>);
-
-    impl Pinger for HeldPinger {
-        fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-            self.0.lock().recovered().recv().unwrap_or_default();
-            reply_after(target, Some(STEADY_DELAY))
-        }
     }
 
     #[test]

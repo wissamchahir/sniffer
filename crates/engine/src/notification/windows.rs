@@ -32,6 +32,8 @@ thread_local! {
     static RUNNING: Cell<*const c_void> = const { Cell::new(ptr::null()) };
 }
 
+static DEADLINES: Deadlines = Deadlines::new("dns-timeout");
+
 pub(crate) struct CallbackRegistration<Callback: Send + Sync + 'static> {
     handle: HANDLE,
     callback: *mut Callback,
@@ -133,14 +135,6 @@ impl AddressChanges {
     }
 }
 
-unsafe extern "system" fn address_changed(
-    context: *const c_void,
-    _row: *const MIB_UNICASTIPADDRESS_ROW,
-    _change: MIB_NOTIFICATION_TYPE,
-) {
-    unsafe { CallbackRegistration::<AddressCallback>::deliver(context, |callback| callback()) };
-}
-
 type ConnectivityCallback = Box<dyn Fn(NL_NETWORK_CONNECTIVITY_HINT) + Send + Sync>;
 
 pub(crate) struct ConnectivityChanges {
@@ -175,15 +169,6 @@ impl ConnectivityChanges {
     }
 }
 
-unsafe extern "system" fn connectivity_changed(
-    context: *const c_void,
-    hint: NL_NETWORK_CONNECTIVITY_HINT,
-) {
-    unsafe {
-        CallbackRegistration::<ConnectivityCallback>::deliver(context, |callback| callback(hint));
-    }
-}
-
 pub(crate) enum DnsOutcome<'result> {
     Answered(&'result DNS_QUERY_RAW_RESULT),
     Missing,
@@ -213,8 +198,6 @@ struct Deadlines {
     waiting: Mutex<Waiting>,
     changed: Condvar,
 }
-
-static DEADLINES: Deadlines = Deadlines::new("dns-timeout");
 
 impl Deadlines {
     const fn new(name: &'static str) -> Self {
@@ -305,6 +288,23 @@ impl DnsQuery {
         drop(panic::catch_unwind(AssertUnwindSafe(|| {
             pending_answer(outcome);
         })));
+    }
+}
+
+unsafe extern "system" fn address_changed(
+    context: *const c_void,
+    _row: *const MIB_UNICASTIPADDRESS_ROW,
+    _change: MIB_NOTIFICATION_TYPE,
+) {
+    unsafe { CallbackRegistration::<AddressCallback>::deliver(context, |callback| callback()) };
+}
+
+unsafe extern "system" fn connectivity_changed(
+    context: *const c_void,
+    hint: NL_NETWORK_CONNECTIVITY_HINT,
+) {
+    unsafe {
+        CallbackRegistration::<ConnectivityCallback>::deliver(context, |callback| callback(hint));
     }
 }
 

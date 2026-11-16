@@ -81,7 +81,7 @@ fn opens_a_database_whose_tree_loops_and_refuses_it_when_counted() {
             .expect("the looping tree still opens");
         let cities = Cities::open(looping(CITIES_V6)).expect("the looping tree still opens");
         let address = IpAddr::from(Ipv6Addr::new(
-            0x2a00, 0x1450, 0x4001, 0x82f, 0, 0, 0, 0x200e,
+            0x2A00, 0x1450, 0x4001, 0x82F, 0, 0, 0, 0x200E,
         ));
         drop(opened.send((
             (networks.is_empty(), networks.records(), networks.walked()),
@@ -297,7 +297,7 @@ fn locates_an_ipv6_address_in_the_country_and_city_of_its_city_row() {
     locations.set_cities(Arc::new(
         Cities::open(CITIES_V6.to_vec()).expect("the fixture is a city database"),
     ));
-    let address = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
+    let address = Ipv6Addr::new(0x2A00, 0x1450, 0x4001, 0x082F, 0, 0, 0, 0x200E);
     assert_eq!(
         locations.locate(address),
         Location {

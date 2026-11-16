@@ -1,12 +1,3 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Linktype(pub i32);
-
-impl Linktype {
-    pub const ETHERNET: Self = Self(1);
-    pub const NULL: Self = Self(0);
-    pub const LINUX_SLL: Self = Self(113);
-}
-
 #[cfg(any(windows, test))]
 mod bindings;
 
@@ -18,3 +9,12 @@ pub(crate) use bindings::Offline;
 pub(crate) use bindings::{Activated, Capture, Device, PacketHeader};
 #[cfg(any(windows, test))]
 pub use bindings::{Error, Stat};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Linktype(pub i32);
+
+impl Linktype {
+    pub const ETHERNET: Self = Self(1);
+    pub const NULL: Self = Self(0);
+    pub const LINUX_SLL: Self = Self(113);
+}

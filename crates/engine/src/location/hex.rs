@@ -56,7 +56,7 @@ mod tests {
     fn reads_bytes_from_hexadecimal_digits_and_whitespace() {
         assert_eq!(
             decode("00 ff\n1a\tB2\r\n"),
-            Ok(vec![0x00, 0xff, 0x1a, 0xb2])
+            Ok(vec![0x00, 0xFF, 0x1A, 0xB2])
         );
         assert_eq!(decode(""), Ok(Vec::new()));
     }

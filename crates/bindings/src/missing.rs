@@ -1,3 +1,5 @@
+pub mod as_u16;
+
 use std::net::{SocketAddrV4, SocketAddrV6};
 
 use crate::{
@@ -9,20 +11,20 @@ use crate::{
     non_upper_case_globals,
     reason = "Windows names its known folders this way"
 )]
-pub const FOLDERID_LocalAppData: GUID = GUID::from_u128(0xf1b3_2785_6fba_4fcf_9d55_7b8e_7f15_7091);
+pub const FOLDERID_LocalAppData: GUID = GUID::from_u128(0xF1B3_2785_6FBA_4FCF_9D55_7B8E_7F15_7091);
 
 #[expect(
     non_upper_case_globals,
     reason = "Windows names its known folders this way"
 )]
 pub const FOLDERID_RoamingAppData: GUID =
-    GUID::from_u128(0x3eb6_85db_65f9_4cf6_a03a_e3ef_6572_9f3d);
+    GUID::from_u128(0x3EB6_85DB_65F9_4CF6_A03A_E3EF_6572_9F3D);
 
 #[expect(
     non_upper_case_globals,
     reason = "Windows names its known folders this way"
 )]
-pub const FOLDERID_System: GUID = GUID::from_u128(0x1ac1_4e77_02e7_4e5d_b744_2eb1_ae51_98b7);
+pub const FOLDERID_System: GUID = GUID::from_u128(0x1AC1_4E77_02E7_4E5D_B744_2EB1_AE51_98B7);
 
 impl From<SocketAddrV4> for SOCKADDR_INET {
     fn from(address: SocketAddrV4) -> Self {
@@ -92,5 +94,3 @@ mod tests {
         assert_eq!(unsafe { ipv6.Anonymous.sin6_scope_id }, 9);
     }
 }
-
-pub mod as_u16;

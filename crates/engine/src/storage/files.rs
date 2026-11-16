@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -6,6 +9,28 @@ use crate::StaticText;
 use crate::database::{Database, DatabaseError};
 use crate::message::Message;
 use crate::storage::{history, notebook};
+
+const TABLE_NAMES: &str = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+const NOTEBOOK_APPLICATION: i64 = 0x534E_464E;
+const HISTORY_APPLICATION: i64 = 0x534E_4648;
+
+const NOTEBOOK: Filing<'static> = Filing {
+    name: "Sniffer.sqlite",
+    application: NOTEBOOK_APPLICATION,
+    settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
+    tables: notebook::TABLES,
+    layouts: notebook::LAYOUTS,
+    repair: None,
+};
+
+const HISTORY: Filing<'static> = Filing {
+    name: "History.sqlite",
+    application: HISTORY_APPLICATION,
+    settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+    tables: history::TABLES,
+    layouts: history::LAYOUTS,
+    repair: Some(history::add_missing_gap_columns),
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum File {
@@ -73,10 +98,6 @@ impl Sidecar {
     }
 }
 
-const TABLE_NAMES: &str = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
-const NOTEBOOK_APPLICATION: i64 = 0x534E_464E;
-const HISTORY_APPLICATION: i64 = 0x534E_4648;
-
 type Repair = fn(&Database) -> Result<(), DatabaseError>;
 
 struct Filing<'text> {
@@ -87,24 +108,6 @@ struct Filing<'text> {
     layouts: &'text [&'text str],
     repair: Option<Repair>,
 }
-
-const NOTEBOOK: Filing<'static> = Filing {
-    name: "Sniffer.sqlite",
-    application: NOTEBOOK_APPLICATION,
-    settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
-    tables: notebook::TABLES,
-    layouts: notebook::LAYOUTS,
-    repair: None,
-};
-
-const HISTORY: Filing<'static> = Filing {
-    name: "History.sqlite",
-    application: HISTORY_APPLICATION,
-    settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
-    tables: history::TABLES,
-    layouts: history::LAYOUTS,
-    repair: Some(history::add_missing_gap_columns),
-};
 
 impl File {
     fn filing<'filing>(self) -> &'filing Filing<'static> {
@@ -376,6 +379,3 @@ pub(crate) fn read_integer(database: &Database, sql: &str) -> Result<i64, Databa
     })?;
     Ok(found)
 }
-
-#[cfg(test)]
-mod tests;

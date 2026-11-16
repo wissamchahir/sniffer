@@ -87,6 +87,30 @@ pub struct Sightings {
     pub problems: Vec<Problem>,
 }
 
+pub(crate) struct Placings(HashMap<IpAddr, (usize, Located)>);
+
+impl Placings {
+    pub(crate) fn country_code(&self, address: IpAddr) -> Option<String> {
+        let (_, located) = self.0.get(&address)?;
+        located
+            .country
+            .as_ref()
+            .map(|country| country.value.code.clone())
+    }
+
+    pub(crate) fn take(&mut self, address: IpAddr) -> Located {
+        let Entry::Occupied(mut entry) = self.0.entry(address) else {
+            return Located::default();
+        };
+        let (left, located) = entry.get_mut();
+        if *left > 1 {
+            *left = left.saturating_sub(1);
+            return located.clone();
+        }
+        entry.remove().1
+    }
+}
+
 pub(crate) fn give_rate_factors(rows: &mut [Sighting], now: SystemTime) {
     let mut counted: Vec<&mut Sighting> = rows
         .iter_mut()
@@ -137,30 +161,6 @@ pub(crate) fn organization_of(
         }),
         registration.map(|present_registration| present_registration.source),
     )
-}
-
-pub(crate) struct Placings(HashMap<IpAddr, (usize, Located)>);
-
-impl Placings {
-    pub(crate) fn country_code(&self, address: IpAddr) -> Option<String> {
-        let (_, located) = self.0.get(&address)?;
-        located
-            .country
-            .as_ref()
-            .map(|country| country.value.code.clone())
-    }
-
-    pub(crate) fn take(&mut self, address: IpAddr) -> Located {
-        let Entry::Occupied(mut entry) = self.0.entry(address) else {
-            return Located::default();
-        };
-        let (left, located) = entry.get_mut();
-        if *left > 1 {
-            *left = left.saturating_sub(1);
-            return located.clone();
-        }
-        entry.remove().1
-    }
 }
 
 pub(crate) fn listings(

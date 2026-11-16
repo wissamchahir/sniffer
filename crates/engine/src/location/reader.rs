@@ -52,14 +52,6 @@ pub(crate) struct MaxMindDatabase {
     layout: MaxMindLayout,
 }
 
-fn built_in_reader(layout: MaxMindLayout) -> Option<Reader<Cow<'static, [u8]>>> {
-    let bytes = match layout {
-        MaxMindLayout::Countries => BUILT_IN_COUNTRIES,
-        MaxMindLayout::Networks => BUILT_IN_NETWORKS,
-    };
-    Reader::from_source(Cow::Borrowed(bytes)).ok()
-}
-
 impl MaxMindDatabase {
     pub(super) fn built_in(layout: MaxMindLayout) -> Option<Self> {
         Some(Self {
@@ -172,50 +164,6 @@ impl MaxMindDatabase {
 
 type Records = OnceLock<Result<usize, GeoIpError>>;
 
-fn most_items<S>(reader: &Reader<S>) -> Result<usize, GeoIpError>
-where
-    S: AsRef<[u8]>,
-{
-    usize::try_from(reader.metadata().node_count)
-        .map(|nodes| nodes.saturating_add(1))
-        .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
-}
-
-fn has_a_record<S>(reader: &Reader<S>) -> bool
-where
-    S: AsRef<[u8]>,
-{
-    most_items(reader).is_ok_and(|limit| {
-        reader
-            .networks(WithinOptions::default())
-            .is_ok_and(|networks| networks.take(limit).any(|network| network.is_ok()))
-    })
-}
-
-fn count<S>(reader: &Reader<S>) -> Result<usize, GeoIpError>
-where
-    S: AsRef<[u8]>,
-{
-    #[cfg(test)]
-    WALKS.with(|walks| walks.set(walks.get().saturating_add(1)));
-    let limit = most_items(reader)?;
-    let networks = reader
-        .networks(WithinOptions::default())
-        .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
-    let mut items = 0_usize;
-    let mut records = 0_usize;
-    for network in networks {
-        items = items.saturating_add(1);
-        if items > limit {
-            return Err(GeoIpError::Loops);
-        }
-        if network.is_ok() {
-            records = records.saturating_add(1);
-        }
-    }
-    Ok(records)
-}
-
 #[derive(Debug)]
 enum CityReader {
     Loaded(Reader<Vec<u8>>),
@@ -250,17 +198,6 @@ impl CityReader {
             Self::Mapped(reader) => city(reader, address),
         }
     }
-}
-
-fn city<S>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::City<'_>>
-where
-    S: AsRef<[u8]>,
-{
-    reader
-        .lookup(address)
-        .ok()?
-        .decode::<geoip2::City<'_>>()
-        .ok()?
 }
 
 #[derive(Debug)]
@@ -360,6 +297,69 @@ impl Cities {
         };
         (place.region.is_some() || place.city.is_some()).then_some(place)
     }
+}
+
+fn built_in_reader(layout: MaxMindLayout) -> Option<Reader<Cow<'static, [u8]>>> {
+    let bytes = match layout {
+        MaxMindLayout::Countries => BUILT_IN_COUNTRIES,
+        MaxMindLayout::Networks => BUILT_IN_NETWORKS,
+    };
+    Reader::from_source(Cow::Borrowed(bytes)).ok()
+}
+
+fn most_items<S>(reader: &Reader<S>) -> Result<usize, GeoIpError>
+where
+    S: AsRef<[u8]>,
+{
+    usize::try_from(reader.metadata().node_count)
+        .map(|nodes| nodes.saturating_add(1))
+        .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
+}
+
+fn has_a_record<S>(reader: &Reader<S>) -> bool
+where
+    S: AsRef<[u8]>,
+{
+    most_items(reader).is_ok_and(|limit| {
+        reader
+            .networks(WithinOptions::default())
+            .is_ok_and(|networks| networks.take(limit).any(|network| network.is_ok()))
+    })
+}
+
+fn count<S>(reader: &Reader<S>) -> Result<usize, GeoIpError>
+where
+    S: AsRef<[u8]>,
+{
+    #[cfg(test)]
+    WALKS.with(|walks| walks.set(walks.get().saturating_add(1)));
+    let limit = most_items(reader)?;
+    let networks = reader
+        .networks(WithinOptions::default())
+        .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
+    let mut items = 0_usize;
+    let mut records = 0_usize;
+    for network in networks {
+        items = items.saturating_add(1);
+        if items > limit {
+            return Err(GeoIpError::Loops);
+        }
+        if network.is_ok() {
+            records = records.saturating_add(1);
+        }
+    }
+    Ok(records)
+}
+
+fn city<S>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::City<'_>>
+where
+    S: AsRef<[u8]>,
+{
+    reader
+        .lookup(address)
+        .ok()?
+        .decode::<geoip2::City<'_>>()
+        .ok()?
 }
 
 fn autonomous_system<'reader>(

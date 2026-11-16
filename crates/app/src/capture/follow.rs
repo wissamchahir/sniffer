@@ -26,6 +26,22 @@ pub(super) enum Typed {
     Note(String),
 }
 
+pub(crate) struct Recorded<'recording> {
+    pub(crate) path: &'recording str,
+    pub(crate) recording: &'recording Recording,
+}
+
+#[derive(Default)]
+pub(crate) struct Frames<'save> {
+    pub(crate) format: Format,
+    pub(crate) save: Option<&'save mut Save>,
+}
+
+struct Shown {
+    revision: Revision,
+    at: Instant,
+}
+
 pub(super) fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
     let (sender, lines) = mpsc::channel();
     thread::spawn(move || {
@@ -39,17 +55,6 @@ pub(super) fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
         }
     });
     lines
-}
-
-pub(crate) struct Recorded<'recording> {
-    pub(crate) path: &'recording str,
-    pub(crate) recording: &'recording Recording,
-}
-
-#[derive(Default)]
-pub(crate) struct Frames<'save> {
-    pub(crate) format: Format,
-    pub(crate) save: Option<&'save mut Save>,
 }
 
 pub(super) fn show(
@@ -242,11 +247,6 @@ pub(crate) fn follow(
         }
         has_ended = sniffer.capture().has_ended();
     }
-}
-
-struct Shown {
-    revision: Revision,
-    at: Instant,
 }
 
 fn obey(sniffer: &Sniffer, typed: &Receiver<Typed>, recorded: Option<&Recorded<'_>>) {

@@ -1,3 +1,5 @@
+pub(crate) const TENTHS_PER_WHOLE: u128 = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sizes {
     pub smallest: u16,
@@ -18,8 +20,6 @@ impl Sizes {
         self.largest = self.largest.max(bytes);
     }
 }
-
-pub(crate) const TENTHS_PER_WHOLE: u128 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Average {

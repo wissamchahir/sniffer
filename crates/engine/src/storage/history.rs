@@ -1,3 +1,11 @@
+mod join_columns;
+mod query;
+mod seen;
+mod table;
+
+#[cfg(test)]
+pub(crate) mod tests;
+
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::iter;
@@ -11,11 +19,6 @@ use crate::datagram::Datagram;
 use crate::peers::Flow;
 use crate::service::Moment;
 
-mod join_columns;
-mod query;
-mod seen;
-mod table;
-
 use self::query::JoinNumber;
 use self::table::write_run;
 pub use query::{PeerHistory, PeerSummary, SniffNumber, StoredJoin};
@@ -26,12 +29,6 @@ use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6};
 pub(crate) use table::{LAYOUTS, TABLES, add_missing_gap_columns};
 
 pub(super) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
-
-pub(super) fn counted(count: i64) -> Result<u64, DatabaseError> {
-    u64::try_from(count)
-        .ok()
-        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::CountBelowZero))
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Health {
@@ -360,5 +357,8 @@ impl HistoryRecorder {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
+pub(super) fn counted(count: i64) -> Result<u64, DatabaseError> {
+    u64::try_from(count)
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::CountBelowZero))
+}

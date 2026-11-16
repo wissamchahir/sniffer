@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::io::{BufRead, Read as _};
 use std::net::SocketAddr;
 use std::str;
@@ -30,11 +33,6 @@ const LONGEST_NOTE: usize = LONGEST_LINE - 33;
     reason = "a const cannot call From, and this widening never truncates"
 )]
 const LONGEST_LINE_WITH_ENDING: u64 = LONGEST_LINE as u64 + 2;
-
-#[must_use]
-pub fn first_line() -> String {
-    format!("{TITLE} {}", Layout::NUMBER)
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 enum Keyword {
@@ -149,17 +147,6 @@ impl Note {
     }
 }
 
-fn cut(text: &str, longest: usize) -> &str {
-    if text.len() <= longest {
-        return text;
-    }
-    let mut end = longest;
-    while !text.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    text.split_at_checked(end).map_or("", |(start, _)| start)
-}
-
 impl fmt::Display for Note {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
@@ -185,18 +172,6 @@ impl fmt::Display for Opening {
             one_line(&self.adapter.to_string())
         )
     }
-}
-
-fn one_line(text: &str) -> String {
-    text.chars()
-        .map(|character| {
-            if character.is_control() || character.is_whitespace() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -468,6 +443,157 @@ impl fmt::Display for HeaderFields {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadError {
+    NotARecording,
+    Newer {
+        found: u64,
+        known: u64,
+    },
+    Unreadable {
+        line: usize,
+    },
+    TooLong {
+        line: usize,
+    },
+    Cut {
+        line: usize,
+    },
+    Run {
+        named: RunNumber,
+        open: Option<RunNumber>,
+    },
+    Failed(Message),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Stage {
+    Header,
+    Body(Layout),
+    Rejected,
+    Finished(Layout),
+}
+
+#[derive(Debug)]
+pub struct Entries<R> {
+    input: R,
+    stage: Stage,
+    line: usize,
+    bytes: Vec<u8>,
+}
+
+enum Line<'text> {
+    Whole(Option<&'text str>),
+    Cut,
+}
+
+impl<R: BufRead> Entries<R> {
+    #[must_use]
+    pub fn can_hold_syns(&self) -> bool {
+        match self.stage {
+            Stage::Header | Stage::Rejected => false,
+            Stage::Body(layout) | Stage::Finished(layout) => layout.has_syn(),
+        }
+    }
+
+    fn next_line(&mut self) -> Option<Result<Line<'_>, ReadError>> {
+        self.bytes.clear();
+        let read = self
+            .input
+            .by_ref()
+            .take(LONGEST_LINE_WITH_ENDING)
+            .read_until(b'\n', &mut self.bytes);
+        match read {
+            Ok(0) => None,
+            Ok(_) => {
+                self.line = self.line.saturating_add(1);
+                let line = match self.bytes.strip_suffix(b"\n") {
+                    Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
+                    None if self.bytes.len() > LONGEST_LINE => {
+                        return Some(Err(ReadError::TooLong { line: self.line }));
+                    }
+                    None => return Some(Ok(Line::Cut)),
+                };
+                if line.len() > LONGEST_LINE {
+                    return Some(Err(ReadError::TooLong { line: self.line }));
+                }
+                Some(Ok(Line::Whole(str::from_utf8(line).ok())))
+            }
+            Err(error) => Some(Err(ReadError::Failed(Message::new(error.to_string())))),
+        }
+    }
+
+    fn first(&mut self) -> Result<Layout, ReadError> {
+        match self.next_line() {
+            Some(Ok(Line::Whole(Some(line)))) => version(line),
+            Some(Err(error)) => Err(error),
+            Some(Ok(_)) | None => Err(ReadError::NotARecording),
+        }
+    }
+}
+
+impl<R: BufRead> Iterator for Entries<R> {
+    type Item = Result<Entry, ReadError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let layout = match self.stage {
+            Stage::Rejected | Stage::Finished(_) => return None,
+            Stage::Header => match self.first() {
+                Ok(layout) => {
+                    self.stage = Stage::Body(layout);
+                    layout
+                }
+                Err(error) => {
+                    self.stage = Stage::Rejected;
+                    return Some(Err(error));
+                }
+            },
+            Stage::Body(layout) => layout,
+        };
+        let line = self.line.saturating_add(1);
+        let item = match self.next_line()? {
+            Ok(Line::Whole(Some(text))) => parse(text, layout)
+                .filter(|entry| written(entry, layout) == text)
+                .ok_or(ReadError::Unreadable { line }),
+            Ok(Line::Whole(None)) => Err(ReadError::Unreadable { line }),
+            Ok(Line::Cut) => Err(ReadError::Cut { line }),
+            Err(error) => Err(error),
+        };
+        if item.is_err() {
+            self.stage = Stage::Finished(layout);
+        }
+        Some(item)
+    }
+}
+
+#[must_use]
+pub fn first_line() -> String {
+    format!("{TITLE} {}", Layout::NUMBER)
+}
+
+fn cut(text: &str, longest: usize) -> &str {
+    if text.len() <= longest {
+        return text;
+    }
+    let mut end = longest;
+    while !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    text.split_at_checked(end).map_or("", |(start, _)| start)
+}
+
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if character.is_control() || character.is_whitespace() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
 fn written(entry: &Entry, layout: Layout) -> String {
     fmt::from_fn(|formatter| entry.write(formatter, layout)).to_string()
 }
@@ -705,45 +831,6 @@ fn hexadecimal(text: &str) -> Option<u8> {
         .flatten()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ReadError {
-    NotARecording,
-    Newer {
-        found: u64,
-        known: u64,
-    },
-    Unreadable {
-        line: usize,
-    },
-    TooLong {
-        line: usize,
-    },
-    Cut {
-        line: usize,
-    },
-    Run {
-        named: RunNumber,
-        open: Option<RunNumber>,
-    },
-    Failed(Message),
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Stage {
-    Header,
-    Body(Layout),
-    Rejected,
-    Finished(Layout),
-}
-
-#[derive(Debug)]
-pub struct Entries<R> {
-    input: R,
-    stage: Stage,
-    line: usize,
-    bytes: Vec<u8>,
-}
-
 pub fn entries<R>(input: R) -> Entries<R>
 where
     R: BufRead,
@@ -768,56 +855,6 @@ pub(crate) fn reads_bytes(bytes: &[u8]) -> usize {
     count
 }
 
-enum Line<'text> {
-    Whole(Option<&'text str>),
-    Cut,
-}
-
-impl<R: BufRead> Entries<R> {
-    #[must_use]
-    pub fn can_hold_syns(&self) -> bool {
-        match self.stage {
-            Stage::Header | Stage::Rejected => false,
-            Stage::Body(layout) | Stage::Finished(layout) => layout.has_syn(),
-        }
-    }
-
-    fn next_line(&mut self) -> Option<Result<Line<'_>, ReadError>> {
-        self.bytes.clear();
-        let read = self
-            .input
-            .by_ref()
-            .take(LONGEST_LINE_WITH_ENDING)
-            .read_until(b'\n', &mut self.bytes);
-        match read {
-            Ok(0) => None,
-            Ok(_) => {
-                self.line = self.line.saturating_add(1);
-                let line = match self.bytes.strip_suffix(b"\n") {
-                    Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
-                    None if self.bytes.len() > LONGEST_LINE => {
-                        return Some(Err(ReadError::TooLong { line: self.line }));
-                    }
-                    None => return Some(Ok(Line::Cut)),
-                };
-                if line.len() > LONGEST_LINE {
-                    return Some(Err(ReadError::TooLong { line: self.line }));
-                }
-                Some(Ok(Line::Whole(str::from_utf8(line).ok())))
-            }
-            Err(error) => Some(Err(ReadError::Failed(Message::new(error.to_string())))),
-        }
-    }
-
-    fn first(&mut self) -> Result<Layout, ReadError> {
-        match self.next_line() {
-            Some(Ok(Line::Whole(Some(line)))) => version(line),
-            Some(Err(error)) => Err(error),
-            Some(Ok(_)) | None => Err(ReadError::NotARecording),
-        }
-    }
-}
-
 fn version(line: &str) -> Result<Layout, ReadError> {
     let number = line
         .strip_prefix(TITLE)
@@ -835,40 +872,3 @@ fn version(line: &str) -> Result<Layout, ReadError> {
     }
     Layout::of(found).ok_or(ReadError::NotARecording)
 }
-
-impl<R: BufRead> Iterator for Entries<R> {
-    type Item = Result<Entry, ReadError>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let layout = match self.stage {
-            Stage::Rejected | Stage::Finished(_) => return None,
-            Stage::Header => match self.first() {
-                Ok(layout) => {
-                    self.stage = Stage::Body(layout);
-                    layout
-                }
-                Err(error) => {
-                    self.stage = Stage::Rejected;
-                    return Some(Err(error));
-                }
-            },
-            Stage::Body(layout) => layout,
-        };
-        let line = self.line.saturating_add(1);
-        let item = match self.next_line()? {
-            Ok(Line::Whole(Some(text))) => parse(text, layout)
-                .filter(|entry| written(entry, layout) == text)
-                .ok_or(ReadError::Unreadable { line }),
-            Ok(Line::Whole(None)) => Err(ReadError::Unreadable { line }),
-            Ok(Line::Cut) => Err(ReadError::Cut { line }),
-            Err(error) => Err(error),
-        };
-        if item.is_err() {
-            self.stage = Stage::Finished(layout);
-        }
-        Some(item)
-    }
-}
-
-#[cfg(test)]
-mod tests;

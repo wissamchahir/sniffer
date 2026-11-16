@@ -1,3 +1,5 @@
+mod alone;
+
 use std::env;
 use std::fs;
 use std::iter;
@@ -30,6 +32,10 @@ use crate::special::Registry;
 use crate::test_support::{INTERNET_PEER, Scratch, fixed};
 
 const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.txt");
+
+const CONSOLE_TEREDO: [u8; 16] = [
+    0x20, 0x01, 0, 0, 0x41, 0x36, 0xE3, 0x78, 0x80, 0, 0x3C, 0xAF, 0x3F, 0x57, 0x76, 0xE8,
+];
 
 struct Recording {
     path: PathBuf,
@@ -64,7 +70,7 @@ impl Recording {
 
     pub(super) fn of(frames: &[(u32, u32, Vec<u8>)], cut_bytes: usize) -> Self {
         let mut file = Vec::new();
-        for number in [0xa1b2_c3d4_u32, 0x0004_0002, 0, 0, 0xFFFF, 1] {
+        for number in [0xA1B2_C3D4_u32, 0x0004_0002, 0, 0, 0xFFFF, 1] {
             file.extend_from_slice(&number.to_le_bytes());
         }
         for (seconds, microseconds, bytes) in frames {
@@ -98,6 +104,30 @@ impl Recording {
 impl Drop for Recording {
     fn drop(&mut self) {
         fs::remove_file(&self.path).expect("the recording is removed");
+    }
+}
+
+struct Script {
+    link_type: libpcap::Linktype,
+    frames: Vec<Next<'static>>,
+    statistics: Result<Option<Statistics>, Fault>,
+}
+
+impl Frames for Script {
+    fn link_type(&self) -> libpcap::Linktype {
+        self.link_type
+    }
+
+    fn next_frame(&mut self) -> Next<'_> {
+        if self.frames.is_empty() {
+            Next::Finished
+        } else {
+            self.frames.remove(0)
+        }
+    }
+
+    fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
+        self.statistics.clone()
     }
 }
 
@@ -312,10 +342,6 @@ fn expected_peers_beside_unread_packets() -> Vec<(String, Traffic, Traffic)> {
     ]
 }
 
-const CONSOLE_TEREDO: [u8; 16] = [
-    0x20, 0x01, 0, 0, 0x41, 0x36, 0xe3, 0x78, 0x80, 0, 0x3c, 0xaf, 0x3f, 0x57, 0x76, 0xe8,
-];
-
 fn unread_teredo_packet() -> Vec<u8> {
     let mut packet = Vec::new();
     etherparse::PacketBuilder::ipv6(PLAYER_V6, CONSOLE_TEREDO, 64)
@@ -343,10 +369,10 @@ fn counts_only_the_ipv6_and_teredo_packets_it_cannot_read() {
     let mut inner = Vec::new();
     etherparse::PacketBuilder::ipv6(
         [
-            0x20, 0x01, 0, 0, 0x41, 0x36, 0xe3, 0x78, 0x80, 0, 0x3c, 0xaf, 0x3f, 0x57, 0x76, 0xe8,
+            0x20, 0x01, 0, 0, 0x41, 0x36, 0xE3, 0x78, 0x80, 0, 0x3C, 0xAF, 0x3F, 0x57, 0x76, 0xE8,
         ],
         [
-            0x20, 0x01, 0, 0, 0x41, 0x36, 0xe3, 0x78, 0x80, 0, 0x63, 0xbf, 0xae, 0xf3, 0xd7, 0xf8,
+            0x20, 0x01, 0, 0, 0x41, 0x36, 0xE3, 0x78, 0x80, 0, 0x63, 0xBF, 0xAE, 0xF3, 0xD7, 0xF8,
         ],
         64,
     )
@@ -359,7 +385,7 @@ fn counts_only_the_ipv6_and_teredo_packets_it_cannot_read() {
         .udp(50_000, 3544)
         .write(&mut readable, &inner)
         .expect("the frame is built");
-    let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
+    let multicast = [0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFB];
     let other = [
         0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x08,
     ];
@@ -398,7 +424,7 @@ fn reads_the_ipv6_peers_and_counts_only_the_teredo_tunnel() {
         .write(&mut game, &[0; 20])
         .expect("the frame is built");
     let tunnel = unread_teredo_packet();
-    let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
+    let multicast = [0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFB];
     let frames: Vec<(u32, u32, Vec<u8>)> = [
         ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10),
         ipv6_udp(PLAYER_V6, CONSOLE_V6, (6672, 6672), 10),
@@ -684,30 +710,6 @@ fn fails_on_a_recording_that_is_cut_short() {
     assert!(matches!(end, Conclusion::Failed(_)), "{end:?}");
 }
 
-struct Script {
-    link_type: libpcap::Linktype,
-    frames: Vec<Next<'static>>,
-    statistics: Result<Option<Statistics>, Fault>,
-}
-
-impl Frames for Script {
-    fn link_type(&self) -> libpcap::Linktype {
-        self.link_type
-    }
-
-    fn next_frame(&mut self) -> Next<'_> {
-        if self.frames.is_empty() {
-            Next::Finished
-        } else {
-            self.frames.remove(0)
-        }
-    }
-
-    fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
-        self.statistics.clone()
-    }
-}
-
 #[test]
 fn reports_statistics_when_they_are_due() {
     let statistics = Statistics {
@@ -846,8 +848,6 @@ fn removes_a_recording_while_a_child_started_during_its_replay_runs() {
     let output = child.wait_with_output().expect("the child ends");
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
-
-mod alone;
 
 #[test]
 fn a_recording_has_no_kernel_statistics() {
@@ -1078,7 +1078,7 @@ fn reads_each_frame_as_the_one_event_it_carries() {
     use etherparse::ArpOperation;
 
     const PEER_V6: [u8; 16] = [
-        0x2a, 0x00, 0x14, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x09,
+        0x2A, 0x00, 0x14, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x09,
     ];
     let game = udp([192, 168, 1, 17], [74, 125, 250, 129], (50_000, 3478), 20);
     let mut tunnel_to_a_left_out_port = unread_teredo_packet();
@@ -1096,7 +1096,7 @@ fn reads_each_frame_as_the_one_event_it_carries() {
         ipv6_udp(PLAYER_V6, PEER_V6, (6672, 6672), 10),
         ipv6_udp(
             CONSOLE_V6,
-            [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
             (6672, 6672),
             10,
         ),

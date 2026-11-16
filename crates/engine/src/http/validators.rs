@@ -4,13 +4,6 @@ use std::time::SystemTime;
 #[cfg(any(test, feature = "testing"))]
 use super::date;
 
-fn is_field_value(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_graphic() || byte == b' ' || byte == b'\t')
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntityTag(String);
 
@@ -75,4 +68,11 @@ impl Validators {
             last_modified: last_modified.and_then(LastModified::parse),
         }
     }
+}
+
+fn is_field_value(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte == b' ' || byte == b'\t')
 }

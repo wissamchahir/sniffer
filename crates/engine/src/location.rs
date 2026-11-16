@@ -1,11 +1,14 @@
-use std::fmt;
-
 mod atlas;
 mod geofeed;
 #[cfg(test)]
 mod hex;
 mod reader;
 mod zones;
+
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
 
 pub use atlas::Locations;
 pub(crate) use atlas::Origin;
@@ -17,6 +20,7 @@ pub(crate) use zones::{Coordinates, ZoneCities};
 
 #[cfg(test)]
 use reader::BUILT_IN_NETWORKS;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Country {
     pub code: String,
@@ -55,6 +59,3 @@ pub struct Place {
     pub region: Option<String>,
     pub city: Option<String>,
 }
-
-#[cfg(test)]
-mod tests;

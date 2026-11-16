@@ -1,3 +1,6 @@
+#[cfg(test)]
+pub(crate) mod tests;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
@@ -280,26 +283,6 @@ impl<'report> Lines<'report> {
     }
 }
 
-fn seconds(text: &str) -> Option<Duration> {
-    text.strip_suffix(SECONDS_SUFFIX)
-        .and_then(|present_text| present_text.parse().ok())
-        .map(Microseconds::as_duration)
-}
-
-fn amount<T>(text: &str, unit: &str) -> Option<T>
-where
-    T: TryFrom<u64>,
-{
-    let amount = whole(text.strip_suffix(unit)?)?;
-    T::try_from(amount).ok()
-}
-
-fn times(text: &str) -> Option<Ratio> {
-    text.strip_suffix(TIMES_SUFFIX)
-        .and_then(millionths)
-        .map(|millionths| Ratio { millionths })
-}
-
 impl Numbers {
     pub fn read(report: &str) -> Result<Self, Refusal> {
         let lines = Lines::of(report)?;
@@ -440,5 +423,22 @@ impl Numbers {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
+fn seconds(text: &str) -> Option<Duration> {
+    text.strip_suffix(SECONDS_SUFFIX)
+        .and_then(|present_text| present_text.parse().ok())
+        .map(Microseconds::as_duration)
+}
+
+fn amount<T>(text: &str, unit: &str) -> Option<T>
+where
+    T: TryFrom<u64>,
+{
+    let amount = whole(text.strip_suffix(unit)?)?;
+    T::try_from(amount).ok()
+}
+
+fn times(text: &str) -> Option<Ratio> {
+    text.strip_suffix(TIMES_SUFFIX)
+        .and_then(millionths)
+        .map(|millionths| Ratio { millionths })
+}

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::time::SystemTime;
@@ -133,6 +136,12 @@ struct RetryColumns {
     told: &'static str,
 }
 
+#[derive(Clone, Copy)]
+enum Encoding {
+    Escaped,
+    Plain,
+}
+
 pub(crate) fn encode<'memory>(
     memories: impl IntoIterator<Item = (&'memory str, &'memory Memory)>,
 ) -> Vec<u8> {
@@ -222,12 +231,6 @@ fn version(ledger: &str) -> Result<Option<u64>, UnreadLedger> {
 
 fn unknown(_: &str) -> FailureKind {
     FailureKind::Unknown
-}
-
-#[derive(Clone, Copy)]
-enum Encoding {
-    Escaped,
-    Plain,
 }
 
 fn memories<'ledger>(
@@ -333,6 +336,3 @@ fn text(field: &str, encoding: Encoding) -> Option<String> {
         Encoding::Plain => field.to_owned(),
     })
 }
-
-#[cfg(test)]
-mod tests;

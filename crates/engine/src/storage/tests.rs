@@ -1,3 +1,5 @@
+mod alone;
+
 use crate::database::{Database, DatabaseFailure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -37,6 +39,8 @@ use crate::storage::service::open_file;
 use crate::test_support::{self, FRIEND, ManualClock, TestCapture, TestEngine, approved};
 use crate::test_support::{PATIENCE, has_started, settle, until};
 use crate::test_support::{Scratch, ScriptedPinger};
+
+const KILLED_FOLDER: &str = "SNIFFER_KILLED_FOLDER";
 
 pub(crate) fn refuse_joins(folders: &Folders) {
     let database = File::History.open(folders.local()).expect("history opens");
@@ -1813,8 +1817,6 @@ fn stop_saves_every_packet_the_capture_already_fed() {
     assert_eq!(everyone.len(), PEER_LIMIT);
 }
 
-const KILLED_FOLDER: &str = "SNIFFER_KILLED_FOLDER";
-
 #[test]
 fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
     use std::io::{BufRead as _, BufReader};
@@ -1869,8 +1871,6 @@ fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
     );
     assert_eq!(found.first().map(|peer| peer.join_count), Some(1));
 }
-
-mod alone;
 
 #[test]
 fn stop_says_when_the_last_save_failed() {

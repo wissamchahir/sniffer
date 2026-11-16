@@ -31,6 +31,51 @@ use crate::test_support::{self, Opening, TestCapture, wi_fi};
 use crate::test_support::{Outcome, run_creating};
 use crate::{recording, wording};
 
+const SONY: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
+const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+
+const OLDER_PEER: &str = "74.125.250.129";
+const NEWER_PEER: &str = "74.125.250.130";
+
+const REPORT: &str = "## Session numbers\n\n\
+    - Recording: synthetic.recording, 60 s, 900 packets\n\
+    - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
+    - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
+    - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
+    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
+    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
+    - Together within: 2 s, from 3 players, of a test, relay\n\
+    - Together count: 3 peers, from 1 switch, of a test, relay\n\
+    - Voice smallest: not measured, no party chat\n\
+    - Voice largest: not measured, no party chat\n\
+    - Relaying above: not measured, no peer relay\n";
+
+struct Unwritable;
+
+impl Write for Unwritable {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::Error::from(ErrorKind::PermissionDenied))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Unflushed;
+
+impl Write for Unflushed {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::Error::from(ErrorKind::PermissionDenied))
+    }
+}
+
+type Creator = fn(&str) -> io::Result<Box<dyn Write + Send>>;
+
 fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
     run_on(scratch, arguments, Vec::new())
 }
@@ -96,9 +141,6 @@ fn assert_peer(outcome: &Outcome, address: &str, lines: &[&str]) {
         outcome.output
     );
 }
-
-const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
-const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
 fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> Observation {
     Observation::Datagram(Datagram {
@@ -696,30 +738,6 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
     );
 }
 
-struct Unwritable;
-
-impl Write for Unwritable {
-    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
-        Err(io::Error::from(ErrorKind::PermissionDenied))
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-struct Unflushed;
-
-impl Write for Unflushed {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Err(io::Error::from(ErrorKind::PermissionDenied))
-    }
-}
-
 #[expect(
     clippy::unnecessary_wraps,
     reason = "a command creates its file through a fallible function"
@@ -735,8 +753,6 @@ fn unwritable(_path: &str) -> io::Result<Box<dyn Write + Send>> {
 fn unflushed(_path: &str) -> io::Result<Box<dyn Write + Send>> {
     Ok(Box::new(Unflushed))
 }
-
-type Creator = fn(&str) -> io::Result<Box<dyn Write + Send>>;
 
 #[test]
 fn says_why_an_export_file_cannot_be_written() {
@@ -1471,9 +1487,6 @@ fn watch_records_history_and_shows_labels() {
     }
 }
 
-const OLDER_PEER: &str = "74.125.250.129";
-const NEWER_PEER: &str = "74.125.250.130";
-
 fn two_peers_in_history(scratch: &Scratch) {
     let heard = |remote: &str, seconds: u64| {
         [Direction::Sent, Direction::Received].map(|direction| {
@@ -1918,19 +1931,6 @@ fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
     );
     assert!(!printed.output.contains("Sniff 2,"), "{}", printed.output);
 }
-
-const REPORT: &str = "## Session numbers\n\n\
-    - Recording: synthetic.recording, 60 s, 900 packets\n\
-    - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
-    - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
-    - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
-    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
-    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
-    - Together within: 2 s, from 3 players, of a test, relay\n\
-    - Together count: 3 peers, from 1 switch, of a test, relay\n\
-    - Voice smallest: not measured, no party chat\n\
-    - Voice largest: not measured, no party chat\n\
-    - Relaying above: not measured, no peer relay\n";
 
 #[test]
 fn peer_prints_the_time_between_the_packets_it_received() {

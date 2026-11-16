@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
@@ -267,36 +270,6 @@ impl Shown {
     }
 }
 
-fn shown_capture(capture: &Snapshot) -> Snapshot {
-    let state = match &capture.state {
-        CaptureState::Capturing { run, statistics } => CaptureState::Capturing {
-            run: run.clone(),
-            statistics: statistics.map(|present_statistics| Statistics {
-                received: 0,
-                dropped: present_statistics.dropped,
-            }),
-        },
-        state @ (CaptureState::Stopped
-        | CaptureState::Paused { .. }
-        | CaptureState::Failed { .. }) => state.clone(),
-    };
-    let source = if state.run().is_some() {
-        Source::Unchecked
-    } else {
-        capture.source.clone()
-    };
-    Snapshot {
-        source,
-        state,
-        peer_count: 0,
-        device_choice: DeviceChoice::AllDevices,
-        can_tell_devices_apart: true,
-        choice: Choice::Automatic,
-        start_refusal: None,
-        ..capture.clone()
-    }
-}
-
 impl Table {
     fn of(view: &View) -> Self {
         let sightings = &view.sightings;
@@ -425,5 +398,32 @@ impl ShownSession {
     }
 }
 
-#[cfg(test)]
-mod tests;
+fn shown_capture(capture: &Snapshot) -> Snapshot {
+    let state = match &capture.state {
+        CaptureState::Capturing { run, statistics } => CaptureState::Capturing {
+            run: run.clone(),
+            statistics: statistics.map(|present_statistics| Statistics {
+                received: 0,
+                dropped: present_statistics.dropped,
+            }),
+        },
+        state @ (CaptureState::Stopped
+        | CaptureState::Paused { .. }
+        | CaptureState::Failed { .. }) => state.clone(),
+    };
+    let source = if state.run().is_some() {
+        Source::Unchecked
+    } else {
+        capture.source.clone()
+    };
+    Snapshot {
+        source,
+        state,
+        peer_count: 0,
+        device_choice: DeviceChoice::AllDevices,
+        can_tell_devices_apart: true,
+        choice: Choice::Automatic,
+        start_refusal: None,
+        ..capture.clone()
+    }
+}

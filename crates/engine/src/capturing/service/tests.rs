@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod snapshot_benchmark;
+
 use crate::capture::NpcapError;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -88,6 +91,30 @@ impl Bench {
 
     fn change_addresses(&self, adapters: Vec<Adapter>) {
         self.capture.change_adapters(adapters);
+    }
+}
+
+struct Held {
+    heard: Sender<Feed>,
+    gate: Receiver<()>,
+    is_blocked: bool,
+}
+
+impl Service for Held {
+    type Command = ();
+    type Event = Feed;
+    type State = ();
+
+    const THREAD: &str = "held";
+
+    fn command(&mut self, (): (), _now: Moment) {}
+
+    fn event(&mut self, feed: Feed, _now: Moment) {
+        if self.is_blocked {
+            self.is_blocked = false;
+            self.gate.recv_timeout(PATIENCE).unwrap_or_default();
+        }
+        drop(self.heard.send(feed));
     }
 }
 
@@ -321,7 +348,7 @@ fn from_device(remote: Ipv4Addr, local_hardware: [u8; 6], direction: Direction) 
 fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     let heard = subscribed(&bench);
-    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     let other = Ipv4Addr::new(203, 0, 113, 9);
     assert!(
@@ -950,30 +977,6 @@ fn a_run_sink_hears_each_run_but_no_datagram() {
     assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
 }
 
-struct Held {
-    heard: Sender<Feed>,
-    gate: Receiver<()>,
-    is_blocked: bool,
-}
-
-impl Service for Held {
-    type Command = ();
-    type Event = Feed;
-    type State = ();
-
-    const THREAD: &str = "held";
-
-    fn command(&mut self, (): (), _now: Moment) {}
-
-    fn event(&mut self, feed: Feed, _now: Moment) {
-        if self.is_blocked {
-            self.is_blocked = false;
-            self.gate.recv_timeout(PATIENCE).unwrap_or_default();
-        }
-        drop(self.heard.send(feed));
-    }
-}
-
 fn feed_datagram() -> Feed {
     match datagram(Direction::Sent) {
         Observation::Datagram(packet) => Feed::Datagram(packet),
@@ -1083,9 +1086,6 @@ fn a_dead_feed_sink_stops_hearing_the_feed() {
     ));
     assert_eq!(visits.load(Ordering::Acquire), 1);
 }
-
-#[cfg(windows)]
-mod snapshot_benchmark;
 
 #[test]
 fn prints_the_service_and_its_system_without_what_they_hold() {

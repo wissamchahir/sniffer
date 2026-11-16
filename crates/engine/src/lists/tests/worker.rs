@@ -20,6 +20,19 @@ use crate::service::{FINISH_PATIENCE, Reply};
 use crate::test_support::fixtures::NETWORKS;
 use crate::test_support::{settle, until};
 
+const PROBES: [&str; 6] = [
+    "173.245.48.1",
+    "45.142.26.2",
+    "10.1.2.3",
+    "8.8.8.8",
+    "1.1.1.1",
+    "2606:4700::1",
+];
+
+type Answers = Vec<(IpAddr, Classification<'static>, Option<u32>)>;
+type Records = Vec<(&'static str, Option<usize>, Age)>;
+type Seen = (Records, Answers);
+
 #[test]
 fn carries_on_when_a_download_thread_stops() {
     let mut computer = Computer::new();
@@ -512,19 +525,6 @@ fn asks_again_when_the_network_returns_after_a_zero_retry_after() {
     assert_eq!(refresher.handle.stop(), Ok(()));
     drop(fs::remove_dir_all(computer.root.path()));
 }
-
-const PROBES: [&str; 6] = [
-    "173.245.48.1",
-    "45.142.26.2",
-    "10.1.2.3",
-    "8.8.8.8",
-    "1.1.1.1",
-    "2606:4700::1",
-];
-
-type Answers = Vec<(IpAddr, Classification<'static>, Option<u32>)>;
-type Records = Vec<(&'static str, Option<usize>, Age)>;
-type Seen = (Records, Answers);
 
 fn what_a_user_sees(refresher: &Refresher) -> Seen {
     refresher.handle.read(|lists| {

@@ -22,11 +22,11 @@ mod tests {
             Some(UNIX_EPOCH + Duration::from_secs(NOW)),
         );
         assert_eq!(
-            lists.maker([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]).as_deref(),
+            lists.maker([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]).as_deref(),
             Some("Nokia Shanghai Bell Co., Ltd.")
         );
         assert_eq!(
-            lists.sourced_maker([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]),
+            lists.sourced_maker([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]),
             Some(Sourced {
                 value: "Nokia Shanghai Bell Co., Ltd.".to_owned(),
                 source: Source::list(
@@ -35,11 +35,11 @@ mod tests {
                 ),
             })
         );
-        assert_eq!(lists.maker([0xac, 0xde, 0x48, 0, 0, 0]), None);
+        assert_eq!(lists.maker([0xAC, 0xDE, 0x48, 0, 0, 0]), None);
         for unmade in [
-            [0xb8, 0x4c, 0x87, 0x12, 0x34, 0x56],
-            [0xe4, 0xf1, 0x4c, 0x12, 0x34, 0x56],
-            [0x02, 0x60, 0x8c, 0x9a, 0xbc, 0xde],
+            [0xB8, 0x4C, 0x87, 0x12, 0x34, 0x56],
+            [0xE4, 0xF1, 0x4C, 0x12, 0x34, 0x56],
+            [0x02, 0x60, 0x8C, 0x9A, 0xBC, 0xDE],
             [0x11, 0x11, 0x11, 0, 0, 1],
             [0x20, 0x20, 0x20, 0x12, 0x34, 0x56],
             [0x30, 0x30, 0x30, 0x12, 0x34, 0x56],
@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn names_the_maker_of_a_medium_assignment_inside_an_ieee_block() {
-        let hardware = [0xc8, 0x5c, 0xe2, 0x7a, 0xbc, 0xde];
+        let hardware = [0xC8, 0x5C, 0xE2, 0x7A, 0xBC, 0xDE];
         let lists = holding_at(
             &[("ieee-oui", IEEE_BLOCK)],
             Some(UNIX_EPOCH + Duration::from_secs(NOW)),
@@ -65,7 +65,7 @@ mod tests {
             Some("SYNERGY SYSTEMS AND SOLUTIONS")
         );
         assert_eq!(
-            lists_with_medium.maker([0xc8, 0x5c, 0xe2, 0x8a, 0xbc, 0xde]),
+            lists_with_medium.maker([0xC8, 0x5C, 0xE2, 0x8A, 0xBC, 0xDE]),
             None
         );
         assert_eq!(
@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn names_the_maker_of_a_small_assignment_inside_an_ieee_block() {
         let ieee_block = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,8C1F64,IEEE Registration Authority,445 Hoes Lane Piscataway NJ US 08554 \r\n";
-        let hardware = [0x8c, 0x1f, 0x64, 0xaf, 0xa1, 0x23];
+        let hardware = [0x8C, 0x1F, 0x64, 0xAF, 0xA1, 0x23];
         let lists = holding_at(
             &[("ieee-oui", ieee_block), ("ieee-mas", SMALL)],
             Some(UNIX_EPOCH + Duration::from_secs(NOW)),
@@ -91,7 +91,7 @@ mod tests {
             lists.maker(hardware).as_deref(),
             Some("DATA ELECTRONIC DEVICES, INC")
         );
-        assert_eq!(lists.maker([0x8c, 0x1f, 0x64, 0xaf, 0xb1, 0x23]), None);
+        assert_eq!(lists.maker([0x8C, 0x1F, 0x64, 0xAF, 0xB1, 0x23]), None);
     }
 
     #[test]
@@ -103,7 +103,7 @@ mod tests {
             Some(UNIX_EPOCH + Duration::from_secs(NOW)),
         );
         assert_eq!(
-            lists.maker([0x40, 0xd8, 0x55, 0x0d, 0x71, 0x23]).as_deref(),
+            lists.maker([0x40, 0xD8, 0x55, 0x0D, 0x71, 0x23]).as_deref(),
             Some("Avant Technologies")
         );
     }

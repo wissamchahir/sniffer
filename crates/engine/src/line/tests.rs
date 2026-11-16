@@ -18,14 +18,6 @@ use crate::test_support::{
 
 const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
-fn answering(answers: impl IntoIterator<Item = Option<Duration>>) -> ScriptedPinger {
-    ScriptedPinger::replying(
-        answers
-            .into_iter()
-            .map(|answer| reply_after(CLOUDFLARE.into(), answer)),
-    )
-}
-
 struct Started {
     changes: Changes,
     handle: Handle<Monitor>,
@@ -92,6 +84,14 @@ impl Started {
     fn state(&self) -> Quality {
         self.handle.read(Clone::clone)
     }
+}
+
+fn answering(answers: impl IntoIterator<Item = Option<Duration>>) -> ScriptedPinger {
+    ScriptedPinger::replying(
+        answers
+            .into_iter()
+            .map(|answer| reply_after(CLOUDFLARE.into(), answer)),
+    )
 }
 
 fn run(number: u64) -> Run {

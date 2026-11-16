@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::net::IpAddr;
@@ -15,6 +18,8 @@ pub use crate::sizes::Average;
 use crate::sizes::Sizes;
 
 pub const PEER_LIMIT: usize = 20_000;
+
+const CHUNK: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PacketsBeforeConsoleSent {
@@ -132,8 +137,6 @@ impl Peer {
         self.last_packet = self.last_packet.max(datagram.time);
     }
 }
-
-const CHUNK: usize = 16;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Peers {
@@ -334,6 +337,3 @@ impl Roster {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

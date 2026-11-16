@@ -386,7 +386,7 @@ fn leaves_out_a_new_peer_past_the_limit_and_keeps_a_known_one() {
 #[test]
 fn keeps_a_peers_new_hardware_address() {
     let mut roster = Roster::holding(1);
-    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     assert_eq!(
         roster.record(from_device([74, 125, 250, 129], sony, Direction::Sent, 1)),

@@ -7,6 +7,8 @@ const SCHEME: &str = "https://";
 const HTTPS_PORT: u16 = 443;
 const IPV6_LITERAL_NAME: [&str; 2] = ["net", "ipv6-literal"];
 
+const ESCAPED_SPACE: &str = "%20";
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HostName(String);
 
@@ -130,8 +132,6 @@ fn after_https_scheme(text: &str) -> Option<&str> {
     let (scheme, rest) = (text.get(..SCHEME.len())?, text.get(SCHEME.len()..)?);
     scheme.eq_ignore_ascii_case(SCHEME).then_some(rest)
 }
-
-const ESCAPED_SPACE: &str = "%20";
 
 fn is_plain_text(text: &str) -> bool {
     text.bytes()

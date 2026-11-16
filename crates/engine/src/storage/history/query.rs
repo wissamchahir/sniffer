@@ -122,6 +122,14 @@ impl PeerHistory {
     }
 }
 
+struct Row {
+    address: IpAddr,
+    first_seen: SystemTime,
+    last_seen: SystemTime,
+    sniffs: u64,
+    join_count: u64,
+}
+
 pub(crate) fn everyone(
     history: &Database,
     now: SystemTime,
@@ -151,14 +159,6 @@ pub(crate) fn sessions_before(
             Ok(())
         })?;
     Ok(count)
-}
-
-struct Row {
-    address: IpAddr,
-    first_seen: SystemTime,
-    last_seen: SystemTime,
-    sniffs: u64,
-    join_count: u64,
 }
 
 fn summaries(

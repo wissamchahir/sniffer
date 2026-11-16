@@ -1,6 +1,9 @@
 pub mod numbers;
 mod owners;
 
+#[cfg(test)]
+pub(crate) mod tests;
+
 pub use owners::{NetworkOwners, owner};
 
 use std::collections::{BTreeMap, HashMap};
@@ -122,14 +125,6 @@ pub struct Counts {
     pub fragmentation: FragmentationCounts,
     pub with_header: u64,
     pub without_header: u64,
-}
-
-fn count<Value>(counted: &mut Counted<Value>, value: Value)
-where
-    Value: Ord,
-{
-    let times = counted.entry(value).or_insert(0);
-    *times = times.saturating_add(1);
 }
 
 impl Series {
@@ -367,6 +362,14 @@ impl Tally<'_> {
     }
 }
 
+fn count<Value>(counted: &mut Counted<Value>, value: Value)
+where
+    Value: Ord,
+{
+    let times = counted.entry(value).or_insert(0);
+    *times = times.saturating_add(1);
+}
+
 pub fn gather(
     input: impl BufRead,
     name: &str,
@@ -434,6 +437,3 @@ fn gaps(packets: &[Packet], is_counted: impl Fn(&Packet) -> bool) -> Vec<(u64, u
     }
     gaps
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

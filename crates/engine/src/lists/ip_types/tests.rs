@@ -36,6 +36,11 @@ const COUNTED_BY_APNIC: AsNumber = AsNumber(3_007);
 const ANNOUNCED_BY_GCORE_ON_RIPESTAT: &str = "193.36.180.0/24";
 const ANNOUNCED_BY_MULLVAD_ON_RIPESTAT: &str = "2a10:7402::/32";
 
+const SILENT: Heard = Heard {
+    hostname: Answer::Nothing,
+    registered: Answer::Nothing,
+};
+
 struct Heard {
     hostname: Answer<Hostname<'static>>,
     registered: Answer<Box<Registered>>,
@@ -66,11 +71,6 @@ where
 fn named(name: &str, is_verified: bool) -> Answer<Hostname<'_>> {
     Answer::Found(Hostname { name, is_verified })
 }
-
-const SILENT: Heard = Heard {
-    hostname: Answer::Nothing,
-    registered: Answer::Nothing,
-};
 
 fn blocks(texts: &[&str]) -> Index {
     Index::Blocks(Blocks::new(
@@ -649,7 +649,7 @@ fn names_the_list_that_decided_each_type_and_when_it_arrived() {
     let (_, source) =
         lists.classify_with_source(&lists.locations(), Ipv4Addr::new(7, 7, 7, 7), None, &SILENT);
     assert_eq!(source, None);
-    let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+    let link_local = Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 1);
     let (_, link_local_source) =
         lists.classify_with_source(&lists.locations(), link_local, None, &SILENT);
     assert_eq!(
@@ -1196,7 +1196,7 @@ fn shows_the_country_city_network_and_type_of_an_ipv6_address() {
         ],
         &[],
     );
-    let address = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
+    let address = Ipv6Addr::new(0x2A00, 0x1450, 0x4001, 0x082F, 0, 0, 0, 0x200E);
     let locations = lists.locations();
     assert_eq!(
         locations
@@ -1272,7 +1272,7 @@ fn decides_local_from_the_special_list_it_holds() {
         second.observe(GOOGLE, &SILENT).classification,
         known(IpType::GameServer, Matched::List("Valve"))
     );
-    let reserved = Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1);
+    let reserved = Ipv6Addr::new(0x2001, 0x0DB8, 0, 0, 0, 0, 0, 1);
     assert_eq!(
         first.observe(reserved, &SILENT).classification,
         known(IpType::Local, Matched::List("IANA"))
@@ -1284,7 +1284,7 @@ fn decides_local_from_the_special_list_it_holds() {
     );
     for tunnel in [
         Ipv6Addr::new(0x2002, 0x0808, 0x0808, 0, 0, 0, 0, 1),
-        Ipv6Addr::new(0x2001, 0, 0x4136, 0xe378, 0x8000, 0x63bf, 0xf7f7, 0xf7f7),
+        Ipv6Addr::new(0x2001, 0, 0x4136, 0xE378, 0x8000, 0x63BF, 0xF7F7, 0xF7F7),
     ] {
         assert_eq!(
             first.observe(tunnel, &SILENT).classification,

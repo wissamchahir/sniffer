@@ -15,10 +15,10 @@ use crate::test_support::after_epoch;
 
 const CONSOLE: [u8; 4] = [192, 168, 137, 23];
 const PHONE: [u8; 4] = [192, 168, 137, 50];
-const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+const SONY: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 const PHONE_HARDWARE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 const RANDOM: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
-const ROUTER: [u8; 6] = [0xac, 0xde, 0x48, 0x00, 0x00, 0x01];
+const ROUTER: [u8; 6] = [0xAC, 0xDE, 0x48, 0x00, 0x00, 0x01];
 
 fn at(seconds: u64) -> SystemTime {
     after_epoch(Duration::from_secs(seconds))
@@ -268,12 +268,12 @@ fn leaves_out_every_row_that_is_not_a_device() {
     let reading = Reading {
         neighbour_table: Ok(vec![
             row(
-                [0x01, 0x00, 0x5e, 0x00, 0x00, 0x01],
+                [0x01, 0x00, 0x5E, 0x00, 0x00, 0x01],
                 &["224.0.0.1"],
                 NeighbourState::Usable,
             ),
             row(
-                [0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+                [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
                 &["192.168.137.255"],
                 NeighbourState::Usable,
             ),
@@ -295,7 +295,7 @@ fn leaves_out_every_row_that_is_not_a_device() {
         [
             captured("192.168.137.99", SONY),
             captured("192.168.137.1", ROUTER),
-            captured("224.0.0.2", [0x01, 0x00, 0x5e, 0x00, 0x00, 0x02]),
+            captured("224.0.0.2", [0x01, 0x00, 0x5E, 0x00, 0x00, 0x02]),
         ],
     );
     assert_eq!(neighbourhood.problems, []);

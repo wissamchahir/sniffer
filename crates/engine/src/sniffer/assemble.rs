@@ -138,6 +138,14 @@ impl Pinger for NoPinger {
     }
 }
 
+pub(super) struct LookupInputs {
+    pub(super) system: Box<dyn LookupSystem>,
+    pub(super) network: Arc<dyn Network>,
+    pub(super) folders: Result<Folders, FolderError>,
+    pub(super) special: Arc<Registry>,
+    pub(super) is_enabled: bool,
+}
+
 pub(super) fn history_sink<S>(
     mailbox: &Mailbox<S>,
     wrap: impl Fn(Vec<Feed>) -> S::Event + Send + Sync + 'static,
@@ -173,14 +181,6 @@ pub(super) fn start_session(
         SessionService::new(publisher, owners, history)
     });
     wiring.checked(started)
-}
-
-pub(super) struct LookupInputs {
-    pub(super) system: Box<dyn LookupSystem>,
-    pub(super) network: Arc<dyn Network>,
-    pub(super) folders: Result<Folders, FolderError>,
-    pub(super) special: Arc<Registry>,
-    pub(super) is_enabled: bool,
 }
 
 pub(super) fn start_lookups(

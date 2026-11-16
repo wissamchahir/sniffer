@@ -17,54 +17,6 @@ const HARDWARE_ADDRESS_DIGITS: usize = HARDWARE_ADDRESS_OCTETS * DIGITS_PER_OCTE
 const DOTTED_GROUPS: usize = 3;
 const DIGITS_PER_DOTTED_GROUP: usize = HARDWARE_ADDRESS_DIGITS / DOTTED_GROUPS;
 
-#[must_use]
-pub fn size(bytes: u64) -> String {
-    larger_than_bytes(bytes).unwrap_or_else(|| format!("{bytes} B"))
-}
-
-#[must_use]
-pub fn average_size(average: Average) -> String {
-    larger_than_bytes(average.whole)
-        .unwrap_or_else(|| format!("{}.{} B", average.whole, average.tenths))
-}
-
-#[must_use]
-pub fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text =
-        String::with_capacity(digits.len().saturating_add(digits.len() / DIGITS_PER_GROUP));
-    for (position, digit) in digits.chars().enumerate() {
-        if position > 0
-            && digits
-                .len()
-                .saturating_sub(position)
-                .is_multiple_of(DIGITS_PER_GROUP)
-        {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
-}
-
-fn larger_than_bytes(bytes: u64) -> Option<String> {
-    match bytes {
-        0..BYTES_PER_KILOBYTE => None,
-        BYTES_PER_KILOBYTE..BYTES_PER_MEGABYTE => Some(tenths(bytes, BYTES_PER_KILOBYTE, "kB")),
-        BYTES_PER_MEGABYTE..BYTES_PER_GIGABYTE => Some(tenths(bytes, BYTES_PER_MEGABYTE, "MB")),
-        _ => Some(tenths(bytes, BYTES_PER_GIGABYTE, "GB")),
-    }
-}
-
-fn tenths(bytes: u64, unit: u64, name: &str) -> String {
-    let tenths = bytes.checked_div(unit / TENTHS_PER_WHOLE).unwrap_or(0);
-    format!(
-        "{}.{} {name}",
-        tenths / TENTHS_PER_WHOLE,
-        tenths % TENTHS_PER_WHOLE
-    )
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HardwareAddress(pub [u8; HARDWARE_ADDRESS_OCTETS]);
 
@@ -132,6 +84,54 @@ impl fmt::Display for HardwareAddress {
 }
 
 #[must_use]
+pub fn size(bytes: u64) -> String {
+    larger_than_bytes(bytes).unwrap_or_else(|| format!("{bytes} B"))
+}
+
+#[must_use]
+pub fn average_size(average: Average) -> String {
+    larger_than_bytes(average.whole)
+        .unwrap_or_else(|| format!("{}.{} B", average.whole, average.tenths))
+}
+
+#[must_use]
+pub fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text =
+        String::with_capacity(digits.len().saturating_add(digits.len() / DIGITS_PER_GROUP));
+    for (position, digit) in digits.chars().enumerate() {
+        if position > 0
+            && digits
+                .len()
+                .saturating_sub(position)
+                .is_multiple_of(DIGITS_PER_GROUP)
+        {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+fn larger_than_bytes(bytes: u64) -> Option<String> {
+    match bytes {
+        0..BYTES_PER_KILOBYTE => None,
+        BYTES_PER_KILOBYTE..BYTES_PER_MEGABYTE => Some(tenths(bytes, BYTES_PER_KILOBYTE, "kB")),
+        BYTES_PER_MEGABYTE..BYTES_PER_GIGABYTE => Some(tenths(bytes, BYTES_PER_MEGABYTE, "MB")),
+        _ => Some(tenths(bytes, BYTES_PER_GIGABYTE, "GB")),
+    }
+}
+
+fn tenths(bytes: u64, unit: u64, name: &str) -> String {
+    let tenths = bytes.checked_div(unit / TENTHS_PER_WHOLE).unwrap_or(0);
+    format!(
+        "{}.{} {name}",
+        tenths / TENTHS_PER_WHOLE,
+        tenths % TENTHS_PER_WHOLE
+    )
+}
+
+#[must_use]
 pub fn shown(text: &str) -> String {
     let mut line = String::with_capacity(text.len());
     for character in text.chars() {
@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn reads_a_hardware_address_with_hexadecimal_digits_only() {
-        let sony = Some(HardwareAddress([0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03]));
+        let sony = Some(HardwareAddress([0xA4, 0xFC, 0x77, 0x01, 0x02, 0x03]));
         assert_eq!(HardwareAddress::parse("A4:FC:77:01:02:03"), sony);
         assert_eq!(HardwareAddress::parse("a4-fc-77-01-02-03"), sony);
         for refused in [

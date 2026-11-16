@@ -23,6 +23,11 @@ mod tests {
     use crate::test_support::fixtures::{CITIES, CITIES_ATLAS, COUNTRIES, NETWORKS};
     use crate::test_support::{INTERNET_PEER, NOW};
 
+    const CLOUDFLARE_LOCAL_IP_RANGES: &[u8] =
+        b"104.28.67.232/32,,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n104.28.88.131/32,ES,ES-MD,Madrid,\n";
+
+    type Told = (Option<(String, Source)>, Option<(Place, Source)>);
+
     fn refreshed() -> Lists {
         holding_at(
             &[
@@ -48,11 +53,6 @@ mod tests {
             })
         );
     }
-
-    const CLOUDFLARE_LOCAL_IP_RANGES: &[u8] =
-        b"104.28.67.232/32,,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n104.28.88.131/32,ES,ES-MD,Madrid,\n";
-
-    type Told = (Option<(String, Source)>, Option<(Place, Source)>);
 
     fn told(lists: &Lists, address: &str) -> Told {
         let located = lists.located(address.parse::<IpAddr>().expect("an address"));

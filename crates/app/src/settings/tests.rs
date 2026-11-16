@@ -15,6 +15,18 @@ use crate::command::tests::reference::assert_documented;
 use crate::test_support::{self, Opening, Outcome, Scratch, TestCapture, run_creating, wi_fi};
 use crate::{recording, wording};
 
+const ALL_DEFAULT: &str = "Setting          Value      Default    Source   Does\n\
+    capture.adapter  automatic  automatic  default  The adapter that status, watch and record capture on\n\
+    capture.device   all        all        default  The device whose packets count, or every device\n\
+    line.target      1.1.1.1    1.1.1.1    default  The address your line pings once a second while a capture runs\n\
+    lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n";
+
+const SET_USAGE: &str = "Usage: sniffer set NAME VALUE [--json]\n";
+
+const GOOGLE_ADDRESS: IpAddr = IpAddr::V4(GOOGLE);
+
+const REFERENCE_HEADINGS: [&str; 4] = ["Setting", "Takes", "Default", "Does"];
+
 fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
     let folders = scratch.folders();
     run_creating(
@@ -28,14 +40,6 @@ fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
         recording::create,
     )
 }
-
-const ALL_DEFAULT: &str = "Setting          Value      Default    Source   Does\n\
-    capture.adapter  automatic  automatic  default  The adapter that status, watch and record capture on\n\
-    capture.device   all        all        default  The device whose packets count, or every device\n\
-    line.target      1.1.1.1    1.1.1.1    default  The address your line pings once a second while a capture runs\n\
-    lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n";
-
-const SET_USAGE: &str = "Usage: sniffer set NAME VALUE [--json]\n";
 
 #[test]
 fn lists_every_setting_with_its_default_until_you_change_one() {
@@ -217,8 +221,6 @@ fn a_choice_set_that_cannot_save_every_choice_saves_none() {
     assert_eq!(run(&scratch, &["settings"]).output, ALL_DEFAULT);
 }
 
-const GOOGLE_ADDRESS: IpAddr = IpAddr::V4(GOOGLE);
-
 fn registry_pages() -> ServedPages {
     let pages = ServedPages::default();
     pages.failing_missing("no such page in the fake");
@@ -329,8 +331,6 @@ fn sends_no_lookup_request_in_a_capture_or_a_details_command_while_lookups_are_o
             .all(|(address, _)| !address.contains("rdap"))
     );
 }
-
-const REFERENCE_HEADINGS: [&str; 4] = ["Setting", "Takes", "Default", "Does"];
 
 fn reference() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/settings.md");

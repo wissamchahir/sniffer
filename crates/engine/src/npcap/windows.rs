@@ -41,6 +41,51 @@ impl NpcapLibrary {
     }
 }
 
+struct Library(HMODULE);
+
+impl Library {
+    fn load() -> Option<Self> {
+        let path = npcap_folder()?.join("wpcap.dll");
+        let module = unsafe {
+            LoadLibraryExW(
+                &HSTRING::from(path.as_path()),
+                None,
+                (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).cast_unsigned(),
+            )
+        };
+        (!module.0.is_null()).then_some(Self(module))
+    }
+
+    fn version(&self) -> Option<String> {
+        let symbol = unsafe { GetProcAddress(self.0, s!("pcap_lib_version")) }?;
+        let report_version = unsafe {
+            mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                unsafe extern "C" fn() -> *const c_char,
+            >(symbol)
+        };
+        let text = unsafe { report_version() };
+        if text.is_null() {
+            return None;
+        }
+        Some(
+            unsafe { CStr::from_ptr(text) }
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
+
+    fn keep_loaded(self) {
+        let _ignored = ManuallyDrop::new(self);
+    }
+}
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        let _ignored = unsafe { FreeLibrary(self.0) };
+    }
+}
+
 pub fn detect() -> Result<NpcapLibrary, Defect> {
     let library = Library::load();
     let install = NpcapInstall {
@@ -90,51 +135,6 @@ fn registry_number(key: PCWSTR, entry: PCWSTR) -> Option<u32> {
     (status.0 == ERROR_SUCCESS).then_some(number)
 }
 
-struct Library(HMODULE);
-
-impl Library {
-    fn load() -> Option<Self> {
-        let path = npcap_folder()?.join("wpcap.dll");
-        let module = unsafe {
-            LoadLibraryExW(
-                &HSTRING::from(path.as_path()),
-                None,
-                (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32).cast_unsigned(),
-            )
-        };
-        (!module.0.is_null()).then_some(Self(module))
-    }
-
-    fn version(&self) -> Option<String> {
-        let symbol = unsafe { GetProcAddress(self.0, s!("pcap_lib_version")) }?;
-        let report_version = unsafe {
-            mem::transmute::<
-                unsafe extern "system" fn() -> isize,
-                unsafe extern "C" fn() -> *const c_char,
-            >(symbol)
-        };
-        let text = unsafe { report_version() };
-        if text.is_null() {
-            return None;
-        }
-        Some(
-            unsafe { CStr::from_ptr(text) }
-                .to_string_lossy()
-                .into_owned(),
-        )
-    }
-
-    fn keep_loaded(self) {
-        let _ignored = ManuallyDrop::new(self);
-    }
-}
-
-impl Drop for Library {
-    fn drop(&mut self) {
-        let _ignored = unsafe { FreeLibrary(self.0) };
-    }
-}
-
 fn npcap_folder() -> Option<PathBuf> {
     known_folder(&FOLDERID_System)
         .ok()
@@ -143,6 +143,47 @@ fn npcap_folder() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    mod alone {
+        use sniffer_bindings::w;
+
+        use super::{Library, detect, is_loaded, loaded_module, npcap_folder, wpcap};
+
+        #[test]
+        #[ignore = "runs alone in a fresh process, started by the test of the same name"]
+        fn binds_npcap_packet_library_from_npcap_folder_with_npcap() {
+            assert_eq!(loaded_module(w!("Packet.dll")), None);
+            let library = Library::load().expect("Npcap's library loads");
+            let packet = loaded_module(w!("Packet.dll")).expect("Packet.dll loaded with it");
+            let expected = npcap_folder().expect("Npcap's folder").join("Packet.dll");
+            assert!(
+                packet
+                    .as_os_str()
+                    .eq_ignore_ascii_case(expected.as_os_str()),
+                "{} instead of {}",
+                packet.display(),
+                expected.display()
+            );
+            drop(library);
+        }
+
+        #[test]
+        #[ignore = "runs alone in a fresh process, started by the test of the same name"]
+        fn keeps_npcap_loaded_after_a_successful_detection_with_npcap() {
+            assert!(!is_loaded(&wpcap()));
+            assert_eq!(detect().map(|_| ()), Ok(()));
+            assert!(is_loaded(&wpcap()));
+        }
+
+        #[test]
+        #[ignore = "runs alone in a fresh process, started by the test of the same name"]
+        fn unloads_the_npcap_library_it_drops_with_npcap() {
+            let library = Library::load().expect("Npcap's library loads");
+            assert!(is_loaded(&wpcap()));
+            drop(library);
+            assert!(!is_loaded(&wpcap()));
+        }
+    }
+
     use std::env;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -289,46 +330,5 @@ mod tests {
     #[test]
     fn unloads_the_npcap_library_it_drops_with_npcap() {
         run_alone("npcap::windows::tests::alone::unloads_the_npcap_library_it_drops_with_npcap");
-    }
-
-    mod alone {
-        use sniffer_bindings::w;
-
-        use super::{Library, detect, is_loaded, loaded_module, npcap_folder, wpcap};
-
-        #[test]
-        #[ignore = "runs alone in a fresh process, started by the test of the same name"]
-        fn binds_npcap_packet_library_from_npcap_folder_with_npcap() {
-            assert_eq!(loaded_module(w!("Packet.dll")), None);
-            let library = Library::load().expect("Npcap's library loads");
-            let packet = loaded_module(w!("Packet.dll")).expect("Packet.dll loaded with it");
-            let expected = npcap_folder().expect("Npcap's folder").join("Packet.dll");
-            assert!(
-                packet
-                    .as_os_str()
-                    .eq_ignore_ascii_case(expected.as_os_str()),
-                "{} instead of {}",
-                packet.display(),
-                expected.display()
-            );
-            drop(library);
-        }
-
-        #[test]
-        #[ignore = "runs alone in a fresh process, started by the test of the same name"]
-        fn keeps_npcap_loaded_after_a_successful_detection_with_npcap() {
-            assert!(!is_loaded(&wpcap()));
-            assert_eq!(detect().map(|_| ()), Ok(()));
-            assert!(is_loaded(&wpcap()));
-        }
-
-        #[test]
-        #[ignore = "runs alone in a fresh process, started by the test of the same name"]
-        fn unloads_the_npcap_library_it_drops_with_npcap() {
-            let library = Library::load().expect("Npcap's library loads");
-            assert!(is_loaded(&wpcap()));
-            drop(library);
-            assert!(!is_loaded(&wpcap()));
-        }
     }
 }

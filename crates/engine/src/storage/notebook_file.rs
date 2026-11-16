@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::net::IpAddr;
@@ -290,28 +293,6 @@ impl NotebookFile {
     }
 }
 
-fn members(root: &Json, section: Section) -> Result<&[(String, Json)], ImportFailure> {
-    match root.member(section.name()) {
-        None => Err(ImportFailure::Missing(section)),
-        Some(Json::Object(members)) => Ok(members),
-        Some(_) => Err(ImportFailure::NotObject(section)),
-    }
-}
-
-fn address_of(address: &str) -> Result<IpAddr, ImportFailure> {
-    address
-        .parse()
-        .ok()
-        .ok_or_else(|| entry(address, EntryProblem::NotAnAddress))
-}
-
-fn entry(address: &str, problem: EntryProblem) -> ImportFailure {
-    ImportFailure::Entry {
-        address: Message::new(address),
-        problem,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AddressList {
     addresses: Vec<IpAddr>,
@@ -389,6 +370,28 @@ impl AddressList {
     }
 }
 
+fn members(root: &Json, section: Section) -> Result<&[(String, Json)], ImportFailure> {
+    match root.member(section.name()) {
+        None => Err(ImportFailure::Missing(section)),
+        Some(Json::Object(members)) => Ok(members),
+        Some(_) => Err(ImportFailure::NotObject(section)),
+    }
+}
+
+fn address_of(address: &str) -> Result<IpAddr, ImportFailure> {
+    address
+        .parse()
+        .ok()
+        .ok_or_else(|| entry(address, EntryProblem::NotAnAddress))
+}
+
+fn entry(address: &str, problem: EntryProblem) -> ImportFailure {
+    ImportFailure::Entry {
+        address: Message::new(address),
+        problem,
+    }
+}
+
 fn bounded(reader: impl Read, longest: usize) -> Result<Vec<u8>, ReadProblem> {
     let limit = u64::try_from(longest).unwrap_or(u64::MAX).saturating_add(1);
     let mut bytes = Vec::new();
@@ -402,6 +405,3 @@ fn bounded(reader: impl Read, longest: usize) -> Result<Vec<u8>, ReadProblem> {
         Ok(bytes)
     }
 }
-
-#[cfg(test)]
-mod tests;

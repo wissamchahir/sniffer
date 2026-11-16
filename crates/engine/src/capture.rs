@@ -1,6 +1,9 @@
 #[cfg(windows)]
 mod windows;
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(any(windows, test))]
 use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
@@ -189,15 +192,6 @@ impl<T: libpcap::Activated> Frames for libpcap::Capture<T> {
 }
 
 #[cfg(any(windows, test))]
-fn time_of(header: &libpcap::PacketHeader) -> Option<SystemTime> {
-    let seconds = u64::try_from(header.ts.tv_sec).ok()?;
-    let microseconds = u64::try_from(header.ts.tv_usec).ok()?;
-    SystemTime::UNIX_EPOCH
-        .checked_add(Duration::from_secs(seconds))?
-        .checked_add(Duration::from_micros(microseconds))
-}
-
-#[cfg(any(windows, test))]
 struct Reporter<S: FnMut(Observation) -> bool> {
     send: S,
     end: Option<Conclusion>,
@@ -223,6 +217,15 @@ impl<S: FnMut(Observation) -> bool> Drop for Reporter<S> {
             .unwrap_or(Conclusion::Failed(Fault::Vanished));
         (self.send)(Observation::Ended(end));
     }
+}
+
+#[cfg(any(windows, test))]
+fn time_of(header: &libpcap::PacketHeader) -> Option<SystemTime> {
+    let seconds = u64::try_from(header.ts.tv_sec).ok()?;
+    let microseconds = u64::try_from(header.ts.tv_usec).ok()?;
+    SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(seconds))?
+        .checked_add(Duration::from_micros(microseconds))
 }
 
 #[cfg(any(windows, test))]
@@ -315,6 +318,3 @@ where
     capture.filter(&filter(network))?;
     Ok(capture)
 }
-
-#[cfg(test)]
-mod tests;

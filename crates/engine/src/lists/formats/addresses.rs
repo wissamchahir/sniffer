@@ -22,6 +22,12 @@ pub(crate) enum After {
     Nothing,
     Signature,
 }
+struct Line<'text> {
+    range: IpRange,
+    block: Subnet,
+    rest: &'text str,
+}
+
 pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Blocks, ParseError> {
     let ranges = match format {
         AddressFormat::Json { paths, after } => {
@@ -66,12 +72,6 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
             .collect(),
     };
     Ok(Blocks::new(ranges))
-}
-
-struct Line<'text> {
-    range: IpRange,
-    block: Subnet,
-    rest: &'text str,
 }
 
 fn lines<'text>(

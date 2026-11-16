@@ -1,3 +1,5 @@
+mod alone;
+
 use std::io::{self, ErrorKind, Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,6 +29,25 @@ impl Read for Counted<'_> {
         self.bytes_read = self.bytes_read.saturating_add(length);
         Ok(length)
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum InTheWay {
+    File,
+    DanglingLink,
+    LinkOutside,
+    ReadOnlyLinkOutside,
+}
+
+#[derive(Debug, PartialEq)]
+struct Outcome {
+    read_before: Result<Option<Vec<u8>>, ErrorKind>,
+    names_before: Result<Vec<FileName>, ErrorKind>,
+    removed: Result<(), ErrorKind>,
+    saved: Result<(), ErrorKind>,
+    read_after: Result<Option<Vec<u8>>, ErrorKind>,
+    is_a_real_folder: bool,
+    outside: Vec<(PathBuf, String)>,
 }
 
 fn shelf_under(root: &Path) -> Shelf {
@@ -420,25 +441,6 @@ fn the_next_write_rebuilds_a_missing_cache() {
     );
 }
 
-#[derive(Clone, Copy, Debug)]
-enum InTheWay {
-    File,
-    DanglingLink,
-    LinkOutside,
-    ReadOnlyLinkOutside,
-}
-
-#[derive(Debug, PartialEq)]
-struct Outcome {
-    read_before: Result<Option<Vec<u8>>, ErrorKind>,
-    names_before: Result<Vec<FileName>, ErrorKind>,
-    removed: Result<(), ErrorKind>,
-    saved: Result<(), ErrorKind>,
-    read_after: Result<Option<Vec<u8>>, ErrorKind>,
-    is_a_real_folder: bool,
-    outside: Vec<(PathBuf, String)>,
-}
-
 fn put_in_the_way(depth: usize, in_the_way: InTheWay) -> (Outcome, Outcome) {
     let scratch = Scratch::new();
     let chain = [
@@ -681,8 +683,6 @@ fn another_process_sweeping_the_shelf_keeps_a_download_in_flight() {
         Some(b"relays".to_vec())
     );
 }
-
-mod alone;
 
 #[test]
 fn holds_a_file_against_a_second_holder_until_it_is_dropped() {

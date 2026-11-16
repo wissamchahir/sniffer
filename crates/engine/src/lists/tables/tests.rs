@@ -225,7 +225,7 @@ fn refuses_a_file_that_isnt_whole_tables() {
         Err(ParseError::NoTableCap("hosting-share-cap".to_owned()))
     );
     assert!(matches!(
-        NetworkTables::parse(&[0xff]),
+        NetworkTables::parse(&[0xFF]),
         Err(ParseError::NotText(_))
     ));
 }

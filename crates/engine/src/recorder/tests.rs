@@ -31,22 +31,6 @@ use crate::test_support::{has_started, until};
 
 const PATIENCE: Duration = test_support::PATIENCE;
 
-fn create(path: &str) -> io::Result<Box<dyn Write + Send>> {
-    Ok(Box::new(fs::File::create_new(path)?))
-}
-
-fn scratch_file() -> PathBuf {
-    Scratch::new().path().join("recording")
-}
-
-fn delivering(events: Vec<Observation>) -> TestCapture {
-    TestCapture::with(vec![test_support::wi_fi()], Opening::Delivers(events))
-}
-
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().recovered()
-}
-
 #[derive(Clone, Default)]
 struct File(Arc<Mutex<Vec<u8>>>);
 
@@ -159,6 +143,22 @@ impl Write for Panicking {
     fn flush(&mut self) -> io::Result<()> {
         panic::panic_any("the disk vanished")
     }
+}
+
+fn create(path: &str) -> io::Result<Box<dyn Write + Send>> {
+    Ok(Box::new(fs::File::create_new(path)?))
+}
+
+fn scratch_file() -> PathBuf {
+    Scratch::new().path().join("recording")
+}
+
+fn delivering(events: Vec<Observation>) -> TestCapture {
+    TestCapture::with(vec![test_support::wi_fi()], Opening::Delivers(events))
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().recovered()
 }
 
 fn datagram(bytes: u16) -> Datagram {

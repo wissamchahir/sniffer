@@ -512,7 +512,7 @@ mod tests {
         "Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot)";
     const SHARING_SETTING: &str =
         "Network Connections, the adapter with internet, Properties, Sharing";
-    const CONSOLE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    const CONSOLE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 
     fn adapter(description: &str, origin: Origin) -> CaptureAdapter {
         CaptureAdapter {

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::io::Write;
 use std::net::IpAddr;
 
@@ -22,6 +25,13 @@ pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     text: wording::DETAILS_COMMAND,
     run: details,
 }];
+
+struct Found<'found> {
+    answers: &'found Answers,
+    place: Option<&'found Place>,
+    peer_time: Option<&'found PeerTime>,
+    owner: Owner,
+}
 
 fn details(
     arguments: &[String],
@@ -87,13 +97,6 @@ fn look_up(
     (is_answered(&answers.registration) && is_answered(&answers.hostname))
         .then_some(())
         .ok_or(CommandFailure::Reported)
-}
-
-struct Found<'found> {
-    answers: &'found Answers,
-    place: Option<&'found Place>,
-    peer_time: Option<&'found PeerTime>,
-    owner: Owner,
 }
 
 fn lookup_state<T>(lookup: &Lookup<T>) -> &'static str {
@@ -231,6 +234,3 @@ fn render(
         .collect();
     format!("{address}\n{}\n", body.join("\n"))
 }
-
-#[cfg(test)]
-mod tests;

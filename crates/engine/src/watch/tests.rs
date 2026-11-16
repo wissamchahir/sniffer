@@ -449,8 +449,8 @@ fn hands_over_each_alert_once_and_moves_when_one_comes_with_nothing_else_changed
     use crate::storage::{Edit, SettingValue};
     use crate::test_support::{CONSOLE, ScriptedNeighbours, hotspot};
 
-    const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
-    const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
+    const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
+    const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
     let phone = Ipv4Addr::new(192, 168, 137, 31);
     let row = |hardware, address: Ipv4Addr| NeighbourRow {
         hardware,

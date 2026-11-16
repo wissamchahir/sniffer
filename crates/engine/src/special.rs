@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, LazyLock, RwLock};
 
@@ -12,7 +15,7 @@ const BUILT_IN_REGISTRY_V6: &str = include_str!("special/iana-ipv6-special-regis
 const ADDRESS_BLOCK: &str = "Address Block";
 const GLOBALLY_REACHABLE: &str = "Globally Reachable";
 const SIX_TO_FOUR_PREFIX: u16 = 0x2002;
-const NAT64_PREFIX_SEGMENTS: [u16; 6] = [0x64, 0xff9b, 0, 0, 0, 0];
+const NAT64_PREFIX_SEGMENTS: [u16; 6] = [0x64, 0xFF9B, 0, 0, 0, 0];
 
 static BUILT_IN: LazyLock<SpecialBlocks> = LazyLock::new(|| SpecialBlocks {
     ipv4: family_blocks(BUILT_IN_REGISTRY, Family::Ipv4),
@@ -30,11 +33,6 @@ enum Reachability {
     Reachable,
     Unreachable,
     ByCarriedAddress,
-}
-
-#[must_use]
-pub fn is_public(address: impl Into<IpAddr>) -> bool {
-    BUILT_IN.is_public(address)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -137,6 +135,39 @@ impl SpecialBlocks {
     }
 }
 
+#[derive(Debug)]
+pub struct Registry(RwLock<Option<SpecialBlocks>>);
+
+impl Registry {
+    #[must_use]
+    pub fn built_in() -> Self {
+        Self(RwLock::new(Some(SpecialBlocks::built_in())))
+    }
+
+    #[cfg(test)]
+    fn from_text(text: &str) -> Self {
+        Self(RwLock::new(SpecialBlocks::parse(text, Family::Ipv4)))
+    }
+
+    pub(crate) fn install(&self, blocks: &SpecialBlocks) {
+        let mut held = self.0.write().recovered();
+        match held.as_mut() {
+            Some(installed) => installed.replace(blocks),
+            None => *held = Some(blocks.clone()),
+        }
+    }
+
+    pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
+        let specials = self.0.read().recovered().clone();
+        specials.is_some_and(|present_specials| present_specials.is_public(address))
+    }
+}
+
+#[must_use]
+pub fn is_public(address: impl Into<IpAddr>) -> bool {
+    BUILT_IN.is_public(address)
+}
+
 fn reachability(blocks: &[SpecialBlock], address: IpAddr) -> Reachability {
     if blocks.is_empty() {
         return Reachability::Unreachable;
@@ -174,34 +205,6 @@ fn carried(address: Ipv6Addr) -> Option<Ipv4Addr> {
     teredo::mapped(address).map(|(mapped, _)| mapped)
 }
 
-#[derive(Debug)]
-pub struct Registry(RwLock<Option<SpecialBlocks>>);
-
-impl Registry {
-    #[must_use]
-    pub fn built_in() -> Self {
-        Self(RwLock::new(Some(SpecialBlocks::built_in())))
-    }
-
-    #[cfg(test)]
-    fn from_text(text: &str) -> Self {
-        Self(RwLock::new(SpecialBlocks::parse(text, Family::Ipv4)))
-    }
-
-    pub(crate) fn install(&self, blocks: &SpecialBlocks) {
-        let mut held = self.0.write().recovered();
-        match held.as_mut() {
-            Some(installed) => installed.replace(blocks),
-            None => *held = Some(blocks.clone()),
-        }
-    }
-
-    pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
-        let specials = self.0.read().recovered().clone();
-        specials.is_some_and(|present_specials| present_specials.is_public(address))
-    }
-}
-
 fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
     let mut rows = rows(registry);
     let header = rows.next()?.fields;
@@ -224,6 +227,3 @@ fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
     }
     (!specials.is_empty()).then_some(specials)
 }
-
-#[cfg(test)]
-mod tests;

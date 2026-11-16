@@ -35,121 +35,22 @@ use crate::{VariantArray, capture, test_support};
 use sniffer_bindings::GetCurrentProcess;
 use sniffer_bindings::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 
-fn loaded_npcap() -> NpcapLibrary {
-    detect().expect("Npcap loads")
-}
-
-pub(in crate::capture) fn open_recording(path: &Path) -> libpcap::Capture<libpcap::Offline> {
-    let loaded = loaded_npcap();
-    libpcap::Capture::from_file(&loaded, path).expect("the recording opens")
-}
-
-#[test]
-fn opens_an_adapter_under_each_mirroring_with_npcap() {
-    let loaded = detect().expect("Npcap loads");
-    for &mirroring in Mirroring::VARIANTS {
-        assert!(
-            opened(&loaded, "\\Device\\NPF_Loopback", mirroring).is_ok(),
-            "{mirroring}"
-        );
-    }
-}
-
-#[test]
-fn reports_why_a_capture_could_not_start_with_npcap() {
-    let loaded = detect().expect("Npcap loads");
-    let (sender, receiver) = mpsc::channel();
-    start(
-        &loaded,
-        "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
-        Subnet::try_from("192.168.137.0/24").expect("a block"),
-        Mirroring::Off,
-        Arc::new(Registry::built_in()),
-        move |event| sender.send(event).is_ok(),
-    )
-    .expect("the capture thread starts");
-    let event = receiver.recv_timeout(PATIENCE).expect("an event");
-    assert!(
-        matches!(
-            event,
-            Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(_))))
-        ),
-        "{event:?}"
-    );
-}
-
 const DOCUMENTATION_ADDRESS: [u8; 4] = [192, 0, 2, 1];
 const DISCARD_PORT: u16 = 9;
-
-#[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test sends loopback traffic for the capture to hear"
-)]
-fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_reaches_the_internet()
- {
-    let loaded = detect().expect("Npcap loads");
-    let adapters = list(&loaded).expect("the system lists its adapters");
-    let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
-    let (sender, receiver) = mpsc::channel();
-    start(
-        &loaded,
-        adapter.name,
-        adapter.network,
-        Mirroring::Off,
-        Arc::new(Registry::built_in()),
-        move |event| sender.send(event).is_ok(),
-    )
-    .expect("the capture thread starts");
-    let probe = UdpSocket::bind("0.0.0.0:0").expect("a socket");
-    let deadline = Instant::now() + STATISTICS_INTERVAL * 5;
-    iter::from_fn(|| {
-        drop(probe.send_to(
-            &[0; 8],
-            (Ipv4Addr::from(DOCUMENTATION_ADDRESS), DISCARD_PORT),
-        ));
-        receiver
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .ok()
-    })
-    .find_map(|event| match event {
-        Observation::Statistics(statistics) if statistics.received > 0 => Some(statistics),
-        Observation::Statistics(_)
-        | Observation::Datagram(_)
-        | Observation::Unread(_)
-        | Observation::Arp(_)
-        | Observation::Syn(_)
-        | Observation::Idle
-        | Observation::Ended(_) => None,
-    })
-    .expect("the adapter reports its kernel count");
-}
-
-#[test]
-fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link_with_npcap() {
-    let loaded = detect().expect("Npcap loads");
-    let (sender, receiver) = mpsc::channel();
-    start(
-        &loaded,
-        "\\Device\\NPF_Loopback".to_owned(),
-        Subnet::try_from("127.0.0.0/8").expect("a block"),
-        Mirroring::Off,
-        Arc::new(Registry::built_in()),
-        move |event| sender.send(event).is_ok(),
-    )
-    .expect("the capture thread starts");
-    assert_eq!(
-        receiver.recv_timeout(PATIENCE).ok(),
-        Some(Observation::Ended(Conclusion::Failed(
-            Fault::UnreadableLink(0)
-        )))
-    );
-}
 
 const CONSOLE: [u8; 4] = [127, 0, 0, 1];
 const LOOPBACK_PEER: [u8; 4] = [127, 0, 0, 2];
 const FIRST_PUBLIC_HOST: u32 = 0x5100_0000;
 const LOOPBACK_HEADER_BYTES: usize = 4;
+
+const BLASTERS: usize = 3;
+const FLOOD_SECONDS: u64 = 10;
+const DRAIN_SECONDS: u64 = 10;
+
+const CEILING_DATAGRAMS: u32 = 5_000_000;
+const CEILING_DEADLINE: Duration = Duration::from_secs(60);
+
+const UNRESERVABLE_STACK_BYTES: usize = 1 << 50;
 
 #[derive(Clone, Copy, Debug, strum::Display, VariantArray)]
 enum Shape {
@@ -348,6 +249,243 @@ impl CaptureSystem for Flood {
     }
 }
 
+struct Queues {
+    capture: u64,
+    storage: u64,
+    lookups: u64,
+    lists: u64,
+    session: u64,
+    recorder: u64,
+}
+
+impl Queues {
+    fn backlogs(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
+        let queues = sniffer.queues();
+        Self {
+            capture: queues.capture.backlog,
+            storage: queues.storage.backlog,
+            lookups: queues.lookups.backlog,
+            lists: queues.lists.backlog,
+            session: queues.session.backlog,
+            recorder: recorder.backlog(),
+        }
+    }
+
+    fn left_behind(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
+        let queues = sniffer.queues();
+        Self {
+            capture: queues.capture.left_behind,
+            storage: queues.storage.left_behind,
+            lookups: queues.lookups.left_behind,
+            lists: queues.lists.left_behind,
+            session: queues.session.left_behind,
+            recorder: recorder.left_behind(),
+        }
+    }
+
+    fn largest(&self) -> u64 {
+        [
+            self.capture,
+            self.storage,
+            self.lookups,
+            self.lists,
+            self.session,
+            self.recorder,
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+    }
+
+    fn note(&mut self, latest: &Self) {
+        self.capture = self.capture.max(latest.capture);
+        self.storage = self.storage.max(latest.storage);
+        self.lookups = self.lookups.max(latest.lookups);
+        self.lists = self.lists.max(latest.lists);
+        self.session = self.session.max(latest.session);
+        self.recorder = self.recorder.max(latest.recorder);
+    }
+
+    #[expect(clippy::print_stdout, reason = "the test reports by printing")]
+    fn write(&self, label: &str, shape: Shape) {
+        println!(
+            "{shape} over loopback: {label}, capture {}, storage {}, lookups {}, lists {}, session {}, recorder {}",
+            self.capture, self.storage, self.lookups, self.lists, self.session, self.recorder
+        );
+    }
+}
+
+struct Measurement {
+    shape: Shape,
+    handled: u64,
+    total: u64,
+    elapsed: Duration,
+    delivered: u64,
+    read_in: Option<Duration>,
+    dropped: u64,
+    waiting: u64,
+    largest_backlog: u64,
+    is_ended_on_deadline: bool,
+}
+
+impl Measurement {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "a packet count is far below the 2^53 an f64 holds exactly"
+    )]
+    fn rate(count: u64, elapsed: Duration) -> f64 {
+        (count as f64 / elapsed.as_secs_f64()).round()
+    }
+
+    fn line(&self) -> String {
+        let capture = match self.read_in {
+            Some(read_in) => format!(
+                "capture thread read {} datagrams in {:.3} s, {} a second",
+                self.total,
+                read_in.as_secs_f64(),
+                Self::rate(self.total, read_in)
+            ),
+            None if self.delivered == self.total => format!(
+                "capture thread read {} datagrams in at most {:.3} s, at least {} a second",
+                self.delivered,
+                self.elapsed.as_secs_f64(),
+                Self::rate(self.delivered, self.elapsed)
+            ),
+            None => format!("capture thread read {} datagrams", self.delivered),
+        };
+        let ending = if self.is_ended_on_deadline {
+            format!(
+                "the {} second deadline ended the run before every datagram was handled",
+                CEILING_DEADLINE.as_secs()
+            )
+        } else if self.handled < self.total {
+            "the service handled every datagram that reached it".to_owned()
+        } else {
+            "the service handled every datagram".to_owned()
+        };
+        format!(
+            "{:?} from memory: service handled {} of {} datagrams in {:.3} s, {} a second; {capture}; {} letters dropped at the queue ceiling, {} left waiting, largest queue backlog {}; {ending}",
+            self.shape,
+            self.handled,
+            self.total,
+            self.elapsed.as_secs_f64(),
+            Self::rate(self.handled, self.elapsed),
+            self.dropped,
+            self.waiting,
+            self.largest_backlog
+        )
+    }
+}
+
+fn loaded_npcap() -> NpcapLibrary {
+    detect().expect("Npcap loads")
+}
+
+pub(in crate::capture) fn open_recording(path: &Path) -> libpcap::Capture<libpcap::Offline> {
+    let loaded = loaded_npcap();
+    libpcap::Capture::from_file(&loaded, path).expect("the recording opens")
+}
+
+#[test]
+fn opens_an_adapter_under_each_mirroring_with_npcap() {
+    let loaded = detect().expect("Npcap loads");
+    for &mirroring in Mirroring::VARIANTS {
+        assert!(
+            opened(&loaded, "\\Device\\NPF_Loopback", mirroring).is_ok(),
+            "{mirroring}"
+        );
+    }
+}
+
+#[test]
+fn reports_why_a_capture_could_not_start_with_npcap() {
+    let loaded = detect().expect("Npcap loads");
+    let (sender, receiver) = mpsc::channel();
+    start(
+        &loaded,
+        "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
+        Subnet::try_from("192.168.137.0/24").expect("a block"),
+        Mirroring::Off,
+        Arc::new(Registry::built_in()),
+        move |event| sender.send(event).is_ok(),
+    )
+    .expect("the capture thread starts");
+    let event = receiver.recv_timeout(PATIENCE).expect("an event");
+    assert!(
+        matches!(
+            event,
+            Observation::Ended(Conclusion::Failed(Fault::Npcap(NpcapError::Said(_))))
+        ),
+        "{event:?}"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test sends loopback traffic for the capture to hear"
+)]
+fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_reaches_the_internet()
+ {
+    let loaded = detect().expect("Npcap loads");
+    let adapters = list(&loaded).expect("the system lists its adapters");
+    let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
+    let (sender, receiver) = mpsc::channel();
+    start(
+        &loaded,
+        adapter.name,
+        adapter.network,
+        Mirroring::Off,
+        Arc::new(Registry::built_in()),
+        move |event| sender.send(event).is_ok(),
+    )
+    .expect("the capture thread starts");
+    let probe = UdpSocket::bind("0.0.0.0:0").expect("a socket");
+    let deadline = Instant::now() + STATISTICS_INTERVAL * 5;
+    iter::from_fn(|| {
+        drop(probe.send_to(
+            &[0; 8],
+            (Ipv4Addr::from(DOCUMENTATION_ADDRESS), DISCARD_PORT),
+        ));
+        receiver
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
+    })
+    .find_map(|event| match event {
+        Observation::Statistics(statistics) if statistics.received > 0 => Some(statistics),
+        Observation::Statistics(_)
+        | Observation::Datagram(_)
+        | Observation::Unread(_)
+        | Observation::Arp(_)
+        | Observation::Syn(_)
+        | Observation::Idle
+        | Observation::Ended(_) => None,
+    })
+    .expect("the adapter reports its kernel count");
+}
+
+#[test]
+fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link_with_npcap() {
+    let loaded = detect().expect("Npcap loads");
+    let (sender, receiver) = mpsc::channel();
+    start(
+        &loaded,
+        "\\Device\\NPF_Loopback".to_owned(),
+        Subnet::try_from("127.0.0.0/8").expect("a block"),
+        Mirroring::Off,
+        Arc::new(Registry::built_in()),
+        move |event| sender.send(event).is_ok(),
+    )
+    .expect("the capture thread starts");
+    assert_eq!(
+        receiver.recv_timeout(PATIENCE).ok(),
+        Some(Observation::Ended(Conclusion::Failed(
+            Fault::UnreadableLink(0)
+        )))
+    );
+}
+
 fn memory_frame() -> Vec<u8> {
     let mut frame = Vec::new();
     etherparse::PacketBuilder::ipv4(CONSOLE, CONSOLE, 64)
@@ -429,72 +567,6 @@ fn full_engine(
     (sniffer, delivered, recorder, scratch)
 }
 
-struct Queues {
-    capture: u64,
-    storage: u64,
-    lookups: u64,
-    lists: u64,
-    session: u64,
-    recorder: u64,
-}
-
-impl Queues {
-    fn backlogs(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
-        let queues = sniffer.queues();
-        Self {
-            capture: queues.capture.backlog,
-            storage: queues.storage.backlog,
-            lookups: queues.lookups.backlog,
-            lists: queues.lists.backlog,
-            session: queues.session.backlog,
-            recorder: recorder.backlog(),
-        }
-    }
-
-    fn left_behind(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
-        let queues = sniffer.queues();
-        Self {
-            capture: queues.capture.left_behind,
-            storage: queues.storage.left_behind,
-            lookups: queues.lookups.left_behind,
-            lists: queues.lists.left_behind,
-            session: queues.session.left_behind,
-            recorder: recorder.left_behind(),
-        }
-    }
-
-    fn largest(&self) -> u64 {
-        [
-            self.capture,
-            self.storage,
-            self.lookups,
-            self.lists,
-            self.session,
-            self.recorder,
-        ]
-        .into_iter()
-        .max()
-        .unwrap_or(0)
-    }
-
-    fn note(&mut self, latest: &Self) {
-        self.capture = self.capture.max(latest.capture);
-        self.storage = self.storage.max(latest.storage);
-        self.lookups = self.lookups.max(latest.lookups);
-        self.lists = self.lists.max(latest.lists);
-        self.session = self.session.max(latest.session);
-        self.recorder = self.recorder.max(latest.recorder);
-    }
-
-    #[expect(clippy::print_stdout, reason = "the test reports by printing")]
-    fn write(&self, label: &str, shape: Shape) {
-        println!(
-            "{shape} over loopback: {label}, capture {}, storage {}, lookups {}, lists {}, session {}, recorder {}",
-            self.capture, self.storage, self.lookups, self.lists, self.session, self.recorder
-        );
-    }
-}
-
 fn working_set_bytes() -> usize {
     let mut counters = PROCESS_MEMORY_COUNTERS::default();
     let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).expect("the structure fits");
@@ -503,10 +575,6 @@ fn working_set_bytes() -> usize {
         .ok()
         .map_or(0, |()| counters.WorkingSetSize)
 }
-
-const BLASTERS: usize = 3;
-const FLOOD_SECONDS: u64 = 10;
-const DRAIN_SECONDS: u64 = 10;
 
 #[expect(
     clippy::disallowed_methods,
@@ -624,72 +692,6 @@ fn flood(shape: Shape) {
     assert_eq!(recorder.finish().map(|_| ()), Ok(()));
     assert_eq!(sniffer.stop(), Ok(()));
     drop(scratch);
-}
-
-const CEILING_DATAGRAMS: u32 = 5_000_000;
-const CEILING_DEADLINE: Duration = Duration::from_secs(60);
-
-struct Measurement {
-    shape: Shape,
-    handled: u64,
-    total: u64,
-    elapsed: Duration,
-    delivered: u64,
-    read_in: Option<Duration>,
-    dropped: u64,
-    waiting: u64,
-    largest_backlog: u64,
-    is_ended_on_deadline: bool,
-}
-
-impl Measurement {
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_precision_loss,
-        reason = "a packet count is far below the 2^53 an f64 holds exactly"
-    )]
-    fn rate(count: u64, elapsed: Duration) -> f64 {
-        (count as f64 / elapsed.as_secs_f64()).round()
-    }
-
-    fn line(&self) -> String {
-        let capture = match self.read_in {
-            Some(read_in) => format!(
-                "capture thread read {} datagrams in {:.3} s, {} a second",
-                self.total,
-                read_in.as_secs_f64(),
-                Self::rate(self.total, read_in)
-            ),
-            None if self.delivered == self.total => format!(
-                "capture thread read {} datagrams in at most {:.3} s, at least {} a second",
-                self.delivered,
-                self.elapsed.as_secs_f64(),
-                Self::rate(self.delivered, self.elapsed)
-            ),
-            None => format!("capture thread read {} datagrams", self.delivered),
-        };
-        let ending = if self.is_ended_on_deadline {
-            format!(
-                "the {} second deadline ended the run before every datagram was handled",
-                CEILING_DEADLINE.as_secs()
-            )
-        } else if self.handled < self.total {
-            "the service handled every datagram that reached it".to_owned()
-        } else {
-            "the service handled every datagram".to_owned()
-        };
-        format!(
-            "{:?} from memory: service handled {} of {} datagrams in {:.3} s, {} a second; {capture}; {} letters dropped at the queue ceiling, {} left waiting, largest queue backlog {}; {ending}",
-            self.shape,
-            self.handled,
-            self.total,
-            self.elapsed.as_secs_f64(),
-            Self::rate(self.handled, self.elapsed),
-            self.dropped,
-            self.waiting,
-            self.largest_backlog
-        )
-    }
 }
 
 #[expect(clippy::print_stdout, reason = "the test reports by printing")]
@@ -837,8 +839,6 @@ fn measures_the_most_datagrams_the_capture_service_handles() {
         ceiling(shape);
     }
 }
-
-const UNRESERVABLE_STACK_BYTES: usize = 1 << 50;
 
 #[test]
 fn reports_a_capture_thread_that_windows_cannot_create_with_npcap() {

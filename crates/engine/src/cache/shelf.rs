@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Seek as _, Write};
 use std::path::{Path, PathBuf};
@@ -178,20 +181,6 @@ impl Shelf {
     }
 }
 
-fn bounded(reader: impl Read, longest: u64) -> io::Result<Vec<u8>> {
-    let limit = longest.saturating_add(1);
-    let mut bytes = Vec::new();
-    reader.take(limit).read_to_end(&mut bytes)?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > longest {
-        return Err(too_long());
-    }
-    Ok(bytes)
-}
-
-fn too_long() -> io::Error {
-    io::Error::from(ErrorKind::FileTooLarge)
-}
-
 #[derive(Debug)]
 pub(crate) struct Held {
     file: File,
@@ -276,5 +265,16 @@ impl Written {
     }
 }
 
-#[cfg(test)]
-mod tests;
+fn bounded(reader: impl Read, longest: u64) -> io::Result<Vec<u8>> {
+    let limit = longest.saturating_add(1);
+    let mut bytes = Vec::new();
+    reader.take(limit).read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > longest {
+        return Err(too_long());
+    }
+    Ok(bytes)
+}
+
+fn too_long() -> io::Error {
+    io::Error::from(ErrorKind::FileTooLarge)
+}

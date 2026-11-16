@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::ffi::c_void;
 use std::io::{self, Read};
 use std::ptr;
@@ -291,10 +294,6 @@ impl Exchange for WindowsExchange {
     }
 }
 
-fn said(reason: String) -> Unreached {
-    Unreached::Said(Message::new(reason))
-}
-
 struct Exchanged {
     request: ExchangeRequest,
     #[cfg_attr(not(test), expect(dead_code, reason = "held until the exchange drops"))]
@@ -327,6 +326,10 @@ impl Read for Body {
     }
 }
 
+fn said(reason: String) -> Unreached {
+    Unreached::Said(Message::new(reason))
+}
+
 fn text(
     query: impl Fn(Option<*mut c_void>, *mut u32) -> sniffer_bindings::Result<()>,
 ) -> sniffer_bindings::Result<String> {
@@ -351,6 +354,3 @@ fn milliseconds(budget: Duration) -> i32 {
         .unwrap_or(i32::MAX)
         .max(1)
 }
-
-#[cfg(test)]
-mod tests;

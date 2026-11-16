@@ -1,3 +1,9 @@
+#[cfg(windows)]
+mod windows;
+
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashSet;
 use std::fmt::Debug;
 use std::net::IpAddr;
@@ -9,6 +15,9 @@ use crate::datagram::Datagram;
 use crate::message::Message;
 use crate::peers::PEER_LIMIT;
 use crate::source::Sourced;
+
+#[cfg(windows)]
+pub use windows::WindowsNeighbours;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -153,34 +162,6 @@ pub struct Neighbourhood {
     pub problems: Vec<NeighbourProblem>,
 }
 
-pub fn merge(reading: Reading, captured: impl IntoIterator<Item = Device>) -> Neighbourhood {
-    let Reading {
-        neighbour_table,
-        hotspot,
-        own_hardware,
-    } = reading;
-    let mut merged = Merged::default();
-    let mut problems = Vec::new();
-    match neighbour_table {
-        Ok(rows) => merged.add(rows, NamedBy::NeighbourTable, &own_hardware),
-        Err(problem) => problems.push(NeighbourProblem::Table(problem)),
-    }
-    match hotspot {
-        Hotspot::NotRunning => {}
-        Hotspot::Clients(rows) => merged.add(rows, NamedBy::MobileHotspot, &own_hardware),
-        Hotspot::Unreadable(problem) => problems.push(NeighbourProblem::Hotspot(problem)),
-    }
-    for device in captured {
-        if is_device(device.hardware, &own_hardware) {
-            merged.record(device.hardware, vec![device.address], NamedBy::Captured);
-        }
-    }
-    Neighbourhood {
-        neighbours: merged.neighbours,
-        problems,
-    }
-}
-
 #[derive(Clone, Copy)]
 enum NamedBy {
     NeighbourTable,
@@ -240,6 +221,34 @@ impl Merged {
     }
 }
 
+pub fn merge(reading: Reading, captured: impl IntoIterator<Item = Device>) -> Neighbourhood {
+    let Reading {
+        neighbour_table,
+        hotspot,
+        own_hardware,
+    } = reading;
+    let mut merged = Merged::default();
+    let mut problems = Vec::new();
+    match neighbour_table {
+        Ok(rows) => merged.add(rows, NamedBy::NeighbourTable, &own_hardware),
+        Err(problem) => problems.push(NeighbourProblem::Table(problem)),
+    }
+    match hotspot {
+        Hotspot::NotRunning => {}
+        Hotspot::Clients(rows) => merged.add(rows, NamedBy::MobileHotspot, &own_hardware),
+        Hotspot::Unreadable(problem) => problems.push(NeighbourProblem::Hotspot(problem)),
+    }
+    for device in captured {
+        if is_device(device.hardware, &own_hardware) {
+            merged.record(device.hardware, vec![device.address], NamedBy::Captured);
+        }
+    }
+    Neighbourhood {
+        neighbours: merged.neighbours,
+        problems,
+    }
+}
+
 fn join(addresses: &mut Vec<IpAddr>, more: Vec<IpAddr>) {
     for address in more {
         if !addresses.contains(&address) {
@@ -256,12 +265,3 @@ fn is_device(hardware: [u8; 6], own_hardware: &[[u8; 6]]) -> bool {
         .all(|byte| *byte == 0);
     !is_group && !is_unspecified && !own_hardware.contains(&hardware)
 }
-
-#[cfg(windows)]
-mod windows;
-
-#[cfg(windows)]
-pub use windows::WindowsNeighbours;
-
-#[cfg(test)]
-mod tests;

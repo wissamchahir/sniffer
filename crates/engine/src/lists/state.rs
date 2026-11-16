@@ -748,6 +748,21 @@ impl Lists {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct ListCache {
+    pub(super) shelf: Shelf,
+    pub(super) ledger: Ledger,
+}
+
+impl ListCache {
+    pub(super) fn open(folders: &Folders) -> Result<Self, FolderError> {
+        let shelf = folders.cache(LISTS_SHELF)?;
+        let ledger = Ledger::new();
+        shelf.sweep();
+        Ok(Self { shelf, ledger })
+    }
+}
+
 #[must_use]
 pub fn credits() -> Vec<(StaticText<'static>, StaticText<'static>)> {
     CATALOGUE
@@ -784,21 +799,6 @@ pub(crate) fn list_source(shelved: &Shelved) -> Option<Source> {
         Age::NotDownloadedYet | Age::Unknown => return None,
     };
     Some(Source::list(shelved.entry(), as_of))
-}
-
-#[derive(Debug)]
-pub(super) struct ListCache {
-    pub(super) shelf: Shelf,
-    pub(super) ledger: Ledger,
-}
-
-impl ListCache {
-    pub(super) fn open(folders: &Folders) -> Result<Self, FolderError> {
-        let shelf = folders.cache(LISTS_SHELF)?;
-        let ledger = Ledger::new();
-        shelf.sweep();
-        Ok(Self { shelf, ledger })
-    }
 }
 
 pub(super) fn retiring(

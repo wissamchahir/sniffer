@@ -12,11 +12,6 @@ use crate::lists::csv;
 use crate::lists::index::{AssignmentSize, Category, Share};
 use crate::location::AsNumber;
 
-fn cuts(text: &str) -> impl Iterator<Item = &str> {
-    text.char_indices()
-        .map(move |(end, _)| text.get(..end).expect("a character boundary"))
-}
-
 const PIA: AddressFormat = AddressFormat::Json {
     paths: &[&[Key("regions"), Each, Key("servers"), Any, Each, Key("ip")]],
     after: After::Signature,
@@ -31,6 +26,11 @@ const AZURE: AddressFormat = AddressFormat::Json {
     ]],
     after: After::Nothing,
 };
+
+fn cuts(text: &str) -> impl Iterator<Item = &str> {
+    text.char_indices()
+        .map(move |(end, _)| text.get(..end).expect("a character boundary"))
+}
 
 fn holds(format: &AddressFormat, download: &str, inside: [u8; 4], outside: [u8; 4]) -> usize {
     let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
@@ -400,8 +400,8 @@ fn reads_a_published_sha256() {
     let digest = "9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc";
     let published =
         checksum(format!("{digest}  origin-asn.mmdb\n").as_bytes()).expect("a checksum file");
-    assert_eq!(published.first(), Some(&0x9e));
-    assert_eq!(published.last(), Some(&0xcc));
+    assert_eq!(published.first(), Some(&0x9E));
+    assert_eq!(published.last(), Some(&0xCC));
     for text in ["", "9eaee397", &digest.replace('9', "g"), "\u{feff}"] {
         assert_eq!(
             checksum(text.as_bytes()),
