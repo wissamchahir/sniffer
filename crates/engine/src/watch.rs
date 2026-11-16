@@ -27,6 +27,13 @@ use crate::watching::DeviceChoice;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Revision(u64);
 
+impl Revision {
+    #[must_use]
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Clone)]
 pub struct WatchView {
     pub revision: Revision,

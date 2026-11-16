@@ -3,9 +3,12 @@ use std::io::Write;
 use sniffer_engine::log::LogOnly;
 use sniffer_engine::sniffer::Parts;
 
-use crate::command::{CommandFailure, FOLLOW_FLAG, Host, Subcommand, unwritable};
+use crate::command::{
+    CommandFailure, FOLLOW_FLAG, Format, Host, Subcommand, chosen_format, unwritable,
+};
 #[cfg(all(windows, not(test)))]
 use crate::interrupt;
+use crate::json::Json;
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
@@ -22,7 +25,8 @@ fn logs(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let is_following = match arguments {
+    let (format, arguments) = chosen_format(arguments)?;
+    let is_following = match arguments.as_slice() {
         [] => false,
         [flag] if flag == FOLLOW_FLAG => true,
         [flag, again, ..] if flag == FOLLOW_FLAG && again == FOLLOW_FLAG => {
@@ -42,13 +46,15 @@ fn logs(
         let held = log
             .read()
             .map_err(|problem| CommandFailure::Unable(wording::log_problem(&problem)))?;
-        return output.write_all(&held).map_err(|error| unwritable(&error));
+        return output
+            .write_all(&shown(format, &held))
+            .map_err(|error| unwritable(&error));
     }
     #[cfg(all(windows, not(test)))]
     interrupt::listen(&log.doorbell());
     let followed = log.follow(
         &mut |fresh| {
-            output.write_all(fresh)?;
+            output.write_all(&shown(format, fresh))?;
             output.flush()
         },
         host.is_interrupted,
@@ -56,6 +62,24 @@ fn logs(
     #[cfg(all(windows, not(test)))]
     interrupt::stop_listening();
     followed.map_err(|problem| CommandFailure::Unable(wording::log_problem(&problem)))
+}
+
+fn shown(format: Format, lines: &[u8]) -> Vec<u8> {
+    match format {
+        Format::Text => lines.to_vec(),
+        Format::Json => {
+            let mut shown = Vec::new();
+            for line in String::from_utf8_lossy(lines).lines() {
+                let (time, event) = line.split_once(' ').unwrap_or((line, ""));
+                let json = Json::Object(vec![
+                    ("time", Json::text(time)),
+                    ("event", Json::text(event)),
+                ]);
+                let _ = writeln!(shown, "{json}");
+            }
+            shown
+        }
+    }
 }
 
 #[cfg(test)]
@@ -196,6 +220,20 @@ mod tests {
                 ""
             )
         );
+        let printed = run(&scratch, &["logs", "--json"], Vec::new());
+        assert_eq!(
+            (
+                printed.code,
+                printed.output.as_str(),
+                printed.errors.as_str()
+            ),
+            (
+                0,
+                "{\"time\":\"2026-11-16T10:00:00Z\",\"event\":\"capture 1 started\"}\n{\"time\":\"2026-11-16T10:00:01Z\",\"event\":\"capture 1 closed\"}\n",
+                ""
+            )
+        );
+        crate::command::tests::reference::assert_documented("logs", &printed.output);
     }
 
     #[test]
@@ -213,7 +251,7 @@ mod tests {
             assert_eq!(refused.code, 2, "{arguments:?}");
             assert_eq!(
                 refused.errors,
-                format!("{problem}\nUsage: sniffer logs [--follow]\n"),
+                format!("{problem}\nUsage: sniffer logs [--follow] [--json]\n"),
                 "{arguments:?}"
             );
         }

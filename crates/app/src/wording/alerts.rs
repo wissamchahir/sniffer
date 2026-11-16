@@ -3,13 +3,13 @@ use std::net::IpAddr;
 use sniffer_engine::alerts::{Alert, AlertKind, switch_word};
 use sniffer_engine::watching::DeviceChoice;
 
-use super::general::shown;
+use super::general::{JSON_OPTION, shown};
 use crate::command::{
     CommandOption, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
 };
 use crate::toast::{Blocker, Notice, Refusal, Step};
 
-pub(crate) const ALERTS_USAGE: &str = "sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)]";
+pub(crate) const ALERTS_USAGE: &str = "sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]";
 pub(crate) const ALERTS_SUMMARY: &str = "Lists your alerts, and turns each one on or off";
 pub(crate) const ALERTS_OPTIONS: &[CommandOption] = &[
     CommandOption::new(
@@ -36,10 +36,12 @@ pub(crate) const ALERTS_OPTIONS: &[CommandOption] = &[
         Some("off"),
         "Tells you when your line starts losing packets",
     ),
+    JSON_OPTION,
 ];
 pub(crate) const ALERTS_EXAMPLES: &[&str] = &[
     "sniffer alerts",
     "sniffer alerts --listed-peer on --line-loss on",
+    "sniffer alerts --json",
 ];
 pub(crate) const ALERT_HEADINGS: [&str; 3] = ["Alert", "State", "Tells you when"];
 

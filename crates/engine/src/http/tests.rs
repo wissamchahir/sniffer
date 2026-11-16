@@ -12,10 +12,11 @@ use crate::message::Message;
 use crate::test_support::{Page, ServedPages};
 use crate::time::Date;
 
+use super::client::{Saving, wait_asked_for};
 use super::{
     Accept, AddressError, Ceiling, Conditional, EntityTag, FetchError, Fetched, Header, Headers,
-    Http, HttpsAddress, LastModified, Outgoing, Request, RetryAfter, Saving, Validators,
-    date::http_date, wait_asked_for,
+    HostName, Http, HttpsAddress, LastModified, Outgoing, Request, RetryAfter, Validators,
+    date::http_date,
 };
 
 const LIST: &str = "https://data.iana.org/rdap/ipv4.json";
@@ -29,7 +30,7 @@ fn reads_a_host_as_one_value_whatever_its_casing() {
     let lower = HttpsAddress::parse("https://rdap.example.net/rdap").expect("an HTTPS address");
     assert_eq!(upper.host(), lower.host());
     assert_eq!(upper.host().text(), "rdap.example.net");
-    assert_eq!(super::HostName::parse("rdap.example.net/rdap"), None);
+    assert_eq!(HostName::parse("rdap.example.net/rdap"), None);
 }
 
 #[test]

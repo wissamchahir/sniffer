@@ -7,9 +7,11 @@ use sniffer_engine::devices::{Neighbour, Neighbourhood};
 use sniffer_engine::sniffer::Need;
 
 use crate::command::{
-    CommandFailure, Host, Subcommand, adapter_choice, flags, options, unwritable, with_engine,
+    CommandFailure, Host, Subcommand, adapter_choice, chosen_format, flags, options, print,
+    with_engine,
 };
 use crate::display;
+use crate::json::Json;
 use crate::table;
 use crate::wording::{self, UNKNOWN};
 
@@ -27,7 +29,8 @@ fn devices(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &flags(wording::DEVICES_OPTIONS))?;
+    let (format, arguments) = chosen_format(arguments)?;
+    let options = options(&arguments, &flags(wording::DEVICES_OPTIONS))?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {
         if let Some(choice) = &asked {
@@ -37,18 +40,80 @@ fn devices(
         crate::waiting::ready(sniffer, host, &[Need::Settled(Some(choice)), Need::Lists])?;
         let snapshot = sniffer.capture();
         let Some(adapter) = shown_adapter(&snapshot) else {
-            write!(
+            print(
                 output,
-                "{}",
-                display::capture(&snapshot, snapshot.peer_count)
-            )
-            .map_err(|error| unwritable(&error))?;
+                format,
+                || display::capture(&snapshot, snapshot.peer_count),
+                || {
+                    Json::Object(vec![
+                        ("devices", Json::List(Vec::new())),
+                        ("problems", Json::List(Vec::new())),
+                        (
+                            "capture",
+                            display::capture_json(&snapshot, snapshot.peer_count),
+                        ),
+                    ])
+                },
+            )?;
             return Err(CommandFailure::Reported);
         };
         let neighbourhood = sniffer.neighbours(&adapter);
-        let text = render(&neighbourhood);
-        write!(output, "{text}").map_err(|error| unwritable(&error))
+        print(
+            output,
+            format,
+            || render(&neighbourhood),
+            || {
+                Json::Object(vec![
+                    (
+                        "devices",
+                        Json::list(&neighbourhood.neighbours, neighbour_json),
+                    ),
+                    (
+                        "problems",
+                        Json::list(&neighbourhood.problems, |problem| {
+                            Json::text(wording::neighbour_problem(problem))
+                        }),
+                    ),
+                    (
+                        "capture",
+                        display::capture_json(&snapshot, snapshot.peer_count),
+                    ),
+                ])
+            },
+        )
     })
+}
+
+fn neighbour_json(neighbour: &Neighbour) -> Json {
+    let maker = neighbour.maker.as_ref();
+    Json::Object(vec![
+        ("hardware", Json::text(hardware(neighbour.hardware))),
+        (
+            "addresses",
+            Json::list(&neighbour.addresses, |&address| Json::address(address)),
+        ),
+        (
+            "maker",
+            Json::optional(maker, |maker| Json::text(&maker.value)),
+        ),
+        (
+            "maker_source",
+            Json::optional(maker, |maker| Json::text(maker.source.origin.to_string())),
+        ),
+        (
+            "maker_source_date",
+            Json::optional(maker, |maker| Json::Time(maker.source.as_of)),
+        ),
+        (
+            "is_neighbour_table",
+            Json::Flag(neighbour.seen_by.is_neighbour_table),
+        ),
+        (
+            "is_mobile_hotspot",
+            Json::Flag(neighbour.seen_by.is_mobile_hotspot),
+        ),
+        ("is_captured", Json::Flag(neighbour.seen_by.is_captured)),
+    ])
 }
 
 fn shown_adapter(snapshot: &Snapshot) -> Option<sniffer_engine::adapter::CaptureAdapter> {
@@ -233,6 +298,25 @@ mod tests {
     }
 
     #[test]
+    fn prints_each_device_as_json() {
+        let root = Scratch::new();
+        let prepared = run_creating(
+            &["lists"],
+            parts(root.clone(), Naming::new(reading())),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(prepared.code, 0, "{}", prepared.errors);
+        let outcome = devices(&["--json"], parts(root, Naming::new(reading())));
+        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+        assert_eq!(
+            outcome.output,
+            "{\"devices\":[{\"hardware\":\"28:6F:B9:01:02:03\",\"addresses\":[\"192.168.137.23\"],\"maker\":\"Nokia Shanghai Bell Co., Ltd.\",\"maker_source\":\"IEEE ieee-oui\",\"maker_source_date\":\"2026-11-07T12:00:00Z\",\"is_neighbour_table\":true,\"is_mobile_hotspot\":true,\"is_captured\":false}],\"problems\":[],\"capture\":{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}\",\"name\":\"Intel(R) Wi-Fi 6 AX201 160MHz\",\"network\":\"192.168.1.0/24\",\"origin\":\"this-pc\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24\",\"No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\",\"Stopped\",\"0 peers\"]}}\n"
+        );
+        crate::command::tests::reference::assert_documented("devices", &outcome.output);
+    }
+
+    #[test]
     fn says_which_source_could_not_be_read() {
         let reading = Reading {
             neighbour_table: Err(Message::new("the table refused")),
@@ -298,7 +382,7 @@ mod tests {
         assert_eq!(outcome.code, 2);
         assert_eq!(
             outcome.errors,
-            "Unknown option --for.\nUsage: sniffer devices [--adapter ID]\n"
+            "Unknown option --for.\nUsage: sniffer devices [--adapter ID] [--json]\n"
         );
     }
 

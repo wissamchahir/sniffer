@@ -4,11 +4,11 @@ use std::time::Duration;
 use sniffer_engine::line::{Reply, Unreachable};
 use sniffer_engine::ping::Tally;
 
-use super::general::counted;
+use super::general::{JSON_LINES_OPTION, counted};
 use crate::command::{COUNT_FLAG, CommandOption, PEER_FLAG, TIMEOUT_FLAG};
 
 pub(crate) const PING_USAGE: &str =
-    "sniffer ping (ADDRESS | --peer ADDRESS) [--count N] [--timeout MILLISECONDS]";
+    "sniffer ping (ADDRESS | --peer ADDRESS) [--count N] [--timeout MILLISECONDS] [--json]";
 pub(crate) const PING_SUMMARY: &str = "Sends ICMP echoes to an IPv4 or IPv6 address, or to a peer in your history, one a second, and prints each answer and the times";
 pub(crate) const PING_OPTIONS: &[CommandOption] = &[
     CommandOption::new(
@@ -29,11 +29,13 @@ pub(crate) const PING_OPTIONS: &[CommandOption] = &[
         Some("4000"),
         "Waits up to this many milliseconds for each answer, a whole number of 1 or more",
     ),
+    JSON_LINES_OPTION,
 ];
 pub(crate) const PING_EXAMPLES: &[&str] = &[
     "sniffer ping 1.1.1.1",
     "sniffer ping 1.1.1.1 --count 10 --timeout 1000",
     "sniffer ping --peer 162.159.207.0",
+    "sniffer ping 1.1.1.1 --json",
 ];
 pub(crate) const PING_ARGUMENTS: &str =
     "ping takes one IPv4 or IPv6 address, or --peer and the address of one peer.";

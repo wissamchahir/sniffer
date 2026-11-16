@@ -1,9 +1,12 @@
 use std::iter;
 
 use sniffer_engine::adapter::{Adapter, CaptureAdapter, Origin};
-use sniffer_engine::capturing::{Snapshot, Source};
+use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
+use sniffer_engine::line::LineState;
 use sniffer_engine::mirroring::Mirroring;
+use sniffer_engine::npcap::{CaptureAccess, NpcapProblem};
 
+use crate::json::Json;
 use crate::table;
 use crate::wording;
 
@@ -65,6 +68,121 @@ fn adapter(snapshot: &Snapshot) -> Result<&CaptureAdapter, String> {
         Source::Unlisted(reason) => Err(wording::unlisted(reason)),
         Source::Unchecked => Err(wording::LISTING_ADAPTERS.to_owned()),
     }
+}
+
+pub(crate) fn line_json(line: &LineState) -> Json {
+    Json::Object(vec![
+        ("target", Json::address(line.target)),
+        ("sent", Json::count(line.sent)),
+        ("lost", Json::count(line.lost)),
+        (
+            "delay",
+            Json::optional(line.delay, |delay| Json::Seconds(delay.last)),
+        ),
+        ("jitter", Json::optional(line.jitter, Json::Seconds)),
+    ])
+}
+
+pub(crate) fn capture_json(snapshot: &Snapshot, peers: usize) -> Json {
+    let (npcap, version, access) = match snapshot.npcap {
+        None => ("checking", None, None),
+        Some(Ok(npcap)) => ("ready", Some(npcap.version), Some(npcap.access)),
+        Some(Err(NpcapProblem::Missing)) => ("missing", None, None),
+        Some(Err(NpcapProblem::Broken)) => ("broken", None, None),
+        Some(Err(NpcapProblem::Outdated(version))) => ("outdated", Some(version), None),
+    };
+    let state = match snapshot.state {
+        CaptureState::Stopped => "stopped",
+        CaptureState::Capturing { .. } => "capturing",
+        CaptureState::Paused { .. } => "paused",
+        CaptureState::Failed { .. } => "failed",
+    };
+    Json::Object(vec![
+        ("npcap", Json::text(npcap)),
+        (
+            "npcap_version",
+            Json::optional(version, |version| Json::text(version.to_string())),
+        ),
+        (
+            "npcap_access",
+            Json::optional(access, |access| {
+                Json::text(match access {
+                    CaptureAccess::StandardUser => "standard_user",
+                    CaptureAccess::Administrators => "administrators",
+                })
+            }),
+        ),
+        (
+            "adapter",
+            Json::optional(adapter(snapshot).ok(), capture_adapter_json),
+        ),
+        ("mirroring", Json::text(snapshot.mirroring.to_string())),
+        ("device", Json::text(snapshot.device_choice.to_string())),
+        (
+            "process",
+            Json::optional(snapshot.process_choice.as_ref(), |process| {
+                Json::text(process.as_str())
+            }),
+        ),
+        ("state", Json::text(state)),
+        ("peers", Json::count(peers)),
+        ("other_devices", Json::count(snapshot.other_devices)),
+        ("other_processes", Json::count(snapshot.other_processes)),
+        (
+            "packets_before_console_sent",
+            Json::count(snapshot.packets_before_console_sent),
+        ),
+        (
+            "addresses_before_console_sent",
+            Json::count(snapshot.addresses_before_console_sent),
+        ),
+        ("left_out", Json::count(snapshot.left_out)),
+        ("unread_ipv6", Json::count(snapshot.unread_ipv6)),
+        ("unread_teredo", Json::count(snapshot.unread_teredo)),
+        (
+            "lines",
+            Json::list(capture_lines(snapshot, peers), Json::text),
+        ),
+    ])
+}
+
+fn capture_adapter_json(adapter: &CaptureAdapter) -> Json {
+    Json::Object(vec![
+        ("id", Json::text(adapter.id().to_string())),
+        ("name", Json::text(adapter.name())),
+        ("network", Json::text(adapter.network.to_string())),
+        ("origin", Json::text(adapter.origin.word())),
+    ])
+}
+
+pub(crate) fn adapters_json(
+    listed: &[Adapter],
+    automatic: Option<&CaptureAdapter>,
+    snapshot: &Snapshot,
+) -> Json {
+    Json::Object(vec![
+        (
+            "adapters",
+            Json::list(listed, |adapter| {
+                Json::Object(vec![
+                    ("id", Json::text(adapter.id().to_string())),
+                    ("name", Json::text(adapter.name())),
+                    (
+                        "addresses",
+                        Json::list(&adapter.addresses, |address| {
+                            Json::text(address.to_string())
+                        }),
+                    ),
+                    (
+                        "is_automatic",
+                        Json::Flag(automatic.is_some_and(|pick| pick.name == adapter.name)),
+                    ),
+                ])
+            }),
+        ),
+        ("automatic", Json::optional(automatic, capture_adapter_json)),
+        ("capture", capture_json(snapshot, snapshot.peer_count)),
+    ])
 }
 
 pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -> String {

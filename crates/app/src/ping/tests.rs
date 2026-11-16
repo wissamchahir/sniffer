@@ -17,8 +17,7 @@ use crate::test_support::{
 
 const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
 const ROUTER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
-const USAGE: &str =
-    "\nUsage: sniffer ping (ADDRESS | --peer ADDRESS) [--count N] [--timeout MILLISECONDS]";
+const USAGE: &str = "\nUsage: sniffer ping (ADDRESS | --peer ADDRESS) [--count N] [--timeout MILLISECONDS] [--json]";
 const FOUR_SECONDS: Duration = Duration::from_secs(4);
 const PING_ARGUMENTS: &str =
     "ping takes one IPv4 or IPv6 address, or --peer and the address of one peer.";
@@ -130,6 +129,38 @@ fn pings_an_ipv6_address_and_names_a_single_echo() {
              Sent 1 echo to 2001:db8::1: 1 answered, 0 lost (0%).\n\
              Time: smallest 2 ms, average 2 ms, largest 2 ms.\n"
     );
+}
+
+#[test]
+fn prints_one_json_object_per_line_as_it_goes() {
+    let pinger =
+        ScriptedPinger::replying([answered(11), Reply::TimedOut, answered(13), answered(0)]);
+    let outcome = pinged(&["203.0.113.7", "--json"], &pinger);
+    assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+    assert_eq!(
+        outcome.output,
+        "{\"kind\":\"start\",\"target\":\"203.0.113.7\",\"count\":4,\"timeout_seconds\":4,\"is_peer\":false,\"label\":null}\n{\"kind\":\"reply\",\"reply\":\"answered\",\"from\":\"203.0.113.7\",\"delay_seconds\":0.011,\"unreachable\":null,\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"timed_out\",\"from\":null,\"delay_seconds\":null,\"unreachable\":null,\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"answered\",\"from\":\"203.0.113.7\",\"delay_seconds\":0.013,\"unreachable\":null,\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"answered\",\"from\":\"203.0.113.7\",\"delay_seconds\":0,\"unreachable\":null,\"code\":null}\n{\"kind\":\"tally\",\"sent\":4,\"answered\":3,\"lost\":1,\"smallest_seconds\":0,\"average_seconds\":0.008,\"largest_seconds\":0.013,\"is_interrupted\":false}\n"
+    );
+    crate::command::tests::reference::assert_documented("ping", &outcome.output);
+    let pinger = ScriptedPinger::replying([
+        Reply::Unreachable {
+            from: ROUTER,
+            delay: Duration::from_millis(3),
+            kind: Unreachable::Host,
+        },
+        Reply::Failed { code: 11_050 },
+    ]);
+    let refused = pinged(&["203.0.113.7", "--count", "2", "--json"], &pinger);
+    assert_eq!(refused.code, 1);
+    assert_eq!(
+        refused.output,
+        "{\"kind\":\"start\",\"target\":\"203.0.113.7\",\"count\":2,\"timeout_seconds\":4,\"is_peer\":false,\"label\":null}\n{\"kind\":\"reply\",\"reply\":\"unreachable\",\"from\":\"192.0.2.1\",\"delay_seconds\":0.003,\"unreachable\":\"host\",\"code\":null}\n{\"kind\":\"reply\",\"reply\":\"failed\",\"from\":null,\"delay_seconds\":null,\"unreachable\":null,\"code\":11050}\n{\"kind\":\"tally\",\"sent\":2,\"answered\":0,\"lost\":2,\"smallest_seconds\":null,\"average_seconds\":null,\"largest_seconds\":null,\"is_interrupted\":false}\n"
+    );
+    assert_eq!(
+        refused.errors,
+        "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
+    );
+    crate::command::tests::reference::assert_documented("ping", &refused.output);
 }
 
 #[test]
@@ -350,6 +381,21 @@ fn pings_a_listed_peer_with_its_label_and_says_it_is_still_there() {
              203.0.113.7 answered, so it is still there.\n"
     );
     assert_eq!(pinger.asked(), asked(FOUR_SECONDS, 1));
+    let pinger = ScriptedPinger::replying([answered(9)]);
+    let json = pinged_peer(
+        &root,
+        &["--peer", "203.0.113.7", "--count", "1", "--json"],
+        &pinger,
+    );
+    assert_eq!((json.code, json.errors.as_str()), (0, ""));
+    assert!(
+        json.output.starts_with(
+            "{\"kind\":\"start\",\"target\":\"203.0.113.7\",\"count\":1,\"timeout_seconds\":4,\"is_peer\":true,\"label\":\"Friend from GTA\"}\n"
+        ),
+        "{}",
+        json.output
+    );
+    assert_eq!(json.output.lines().count(), 3);
 }
 
 #[test]

@@ -363,13 +363,29 @@ fn types_each_address_from_the_lists_it_kept() {
             "2001:db8::1",
             "104.28.0.5",
         ],
-        kept(root, Vec::new(), Vec::new()),
+        kept(root.clone(), Vec::new(), Vec::new()),
         "",
         crate::recording::create,
     );
     assert_eq!(
         outcome.output,
         "173.245.48.1     Hosting, Cloudflare\n192.168.1.1      Local, IANA\n8.8.8.8          Unknown (provisional)\n2001:db8::1      Local, IANA\n104.28.0.5       Unknown (provisional)\n"
+    );
+    let typed = run_creating(
+        &["type", "173.245.48.1", "--json"],
+        kept(root.clone(), Vec::new(), Vec::new()),
+        "",
+        crate::recording::create,
+    );
+    assert_eq!((typed.code, typed.errors.as_str()), (0, ""));
+    assert_eq!(
+        typed.output,
+        "{\"peers\":[{\"address\":\"173.245.48.1\",\"country\":null,\"country_source\":null,\"country_source_date\":null,\"sent_bytes\":null,\"sent_packets\":null,\"sent_smallest_packet\":null,\"sent_largest_packet\":null,\"sent_rate_packets\":null,\"sent_rate_bytes\":null,\"sent_packets_peak\":null,\"sent_packets_peak_bytes\":null,\"sent_packets_peak_at\":null,\"sent_bytes_peak_packets\":null,\"sent_bytes_peak\":null,\"sent_bytes_peak_at\":null,\"received_bytes\":null,\"received_packets\":null,\"received_smallest_packet\":null,\"received_largest_packet\":null,\"received_rate_packets\":null,\"received_rate_bytes\":null,\"received_packets_peak\":null,\"received_packets_peak_bytes\":null,\"received_packets_peak_at\":null,\"received_bytes_peak_packets\":null,\"received_bytes_peak\":null,\"received_bytes_peak_at\":null,\"remote_ports_first\":null,\"remote_ports_last\":null,\"remote_ports_between\":null,\"remote_ports_has_more\":null,\"remote_ports_changes\":null,\"local_ports_first\":null,\"local_ports_last\":null,\"local_ports_between\":null,\"local_ports_has_more\":null,\"local_ports_changes\":null,\"received_gap_count\":null,\"received_gap_smallest\":null,\"received_gap_lower_quartile\":null,\"received_gap_median\":null,\"received_gap_upper_quartile\":null,\"received_gap_largest\":null,\"last_packet\":null,\"region\":null,\"city\":null,\"place_source\":null,\"place_source_date\":null,\"network_number\":13335,\"network_name\":\"Cloudflare, Inc.\",\"network_source\":\"ip-location-db origin-asn\",\"network_source_date\":\"2026-11-16T00:00:00Z\",\"type\":\"hosting\",\"matched_kind\":\"list\",\"matched_name\":\"Cloudflare\",\"matched_network\":null,\"is_type_stale\":false,\"is_provisional\":false,\"classification_source\":\"Cloudflare cloudflare\",\"classification_source_date\":\"2026-11-07T12:00:00Z\",\"organization\":null,\"organization_source\":null,\"organization_source_date\":null,\"hostname\":null,\"is_hostname_verified\":null,\"hostname_source\":null,\"hostname_source_date\":null,\"label\":null,\"owner\":\"unlisted\",\"session_kind\":null,\"session_state\":null,\"session_relay\":null,\"session_rejoins\":null,\"session_first_seen\":null,\"session_last_seen\":null,\"session_last_rejoin\":null,\"session_stayed_seconds\":null}]}\n"
+    );
+    crate::command::tests::reference::assert_documented_with_rows(
+        "type",
+        &typed.output,
+        &["peers"],
     );
     for (arguments, error) in [
         (vec!["type"], "Give at least one IPv4 or IPv6 address."),
@@ -494,7 +510,7 @@ fn types_every_peer_of_a_capture() {
     });
     let outcome = run_creating(
         &["types", "--for", "1"],
-        kept(root.clone(), vec![wi_fi()], vec![peer]),
+        kept(root.clone(), vec![wi_fi()], vec![peer.clone()]),
         "",
         crate::recording::create,
     );
@@ -506,6 +522,22 @@ fn types_every_peer_of_a_capture() {
                 .ends_with("\n173.245.48.1     Hosting, Cloudflare\n"),
         "{}",
         outcome.output
+    );
+    let typed = run_creating(
+        &["types", "--for", "1", "--json"],
+        kept(root.clone(), vec![wi_fi()], vec![peer.clone()]),
+        "",
+        crate::recording::create,
+    );
+    assert_eq!((typed.code, typed.errors.as_str()), (0, ""));
+    assert_eq!(
+        typed.output,
+        "{\"capture\":{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}\",\"name\":\"Intel(R) Wi-Fi 6 AX201 160MHz\",\"network\":\"192.168.1.0/24\",\"origin\":\"this-pc\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"capturing\",\"peers\":1,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24\",\"No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\",\"Capturing, run 1\",\"1 peer\"]},\"peers\":[{\"address\":\"173.245.48.1\",\"country\":null,\"country_source\":null,\"country_source_date\":null,\"sent_bytes\":100,\"sent_packets\":1,\"sent_smallest_packet\":100,\"sent_largest_packet\":100,\"sent_rate_packets\":1,\"sent_rate_bytes\":100,\"sent_packets_peak\":1,\"sent_packets_peak_bytes\":100,\"sent_packets_peak_at\":\"2026-11-07T12:00:00Z\",\"sent_bytes_peak_packets\":1,\"sent_bytes_peak\":100,\"sent_bytes_peak_at\":\"2026-11-07T12:00:00Z\",\"received_bytes\":0,\"received_packets\":0,\"received_smallest_packet\":null,\"received_largest_packet\":null,\"received_rate_packets\":0,\"received_rate_bytes\":0,\"received_packets_peak\":null,\"received_packets_peak_bytes\":null,\"received_packets_peak_at\":null,\"received_bytes_peak_packets\":null,\"received_bytes_peak\":null,\"received_bytes_peak_at\":null,\"remote_ports_first\":3074,\"remote_ports_last\":3074,\"remote_ports_between\":\"\",\"remote_ports_has_more\":false,\"remote_ports_changes\":0,\"local_ports_first\":3074,\"local_ports_last\":3074,\"local_ports_between\":\"\",\"local_ports_has_more\":false,\"local_ports_changes\":0,\"received_gap_count\":null,\"received_gap_smallest\":null,\"received_gap_lower_quartile\":null,\"received_gap_median\":null,\"received_gap_upper_quartile\":null,\"received_gap_largest\":null,\"last_packet\":\"2026-11-07T12:00:00Z\",\"region\":null,\"city\":null,\"place_source\":null,\"place_source_date\":null,\"network_number\":13335,\"network_name\":\"Cloudflare, Inc.\",\"network_source\":\"ip-location-db origin-asn\",\"network_source_date\":\"2026-11-16T00:00:00Z\",\"type\":\"hosting\",\"matched_kind\":\"list\",\"matched_name\":\"Cloudflare\",\"matched_network\":null,\"is_type_stale\":false,\"is_provisional\":false,\"classification_source\":\"Cloudflare cloudflare\",\"classification_source_date\":\"2026-11-07T12:00:00Z\",\"organization\":null,\"organization_source\":null,\"organization_source_date\":null,\"hostname\":null,\"is_hostname_verified\":null,\"hostname_source\":null,\"hostname_source_date\":null,\"label\":null,\"owner\":\"unlisted\",\"session_kind\":null,\"session_state\":null,\"session_relay\":null,\"session_rejoins\":null,\"session_first_seen\":null,\"session_last_seen\":null,\"session_last_rejoin\":null,\"session_stayed_seconds\":null}]}\n"
+    );
+    crate::command::tests::reference::assert_documented_with_rows(
+        "types",
+        &typed.output,
+        &["peers"],
     );
     let unable = run_creating(
         &["types", "--for", "60"],
@@ -707,6 +739,15 @@ fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
     let listed = run(&["rules"]);
     assert_eq!(listed.code, 0, "{}", listed.errors);
     assert_eq!(listed.output, "rule 1: country FI\nrule 2: port 3074/udp\n");
+    let listed = run(&["rules", "--json"]);
+    assert_eq!(
+        (listed.code, listed.output.as_str()),
+        (
+            0,
+            "{\"rules\":[{\"rule\":1,\"kind\":\"country\",\"pattern\":\"FI\",\"is_on\":true},{\"rule\":2,\"kind\":\"port\",\"pattern\":\"3074/udp\",\"is_on\":true}]}\n"
+        )
+    );
+    crate::command::tests::reference::assert_documented("rules", &listed.output);
     let removed = run(&["unhide", "country", "FI"]);
     assert_eq!(removed.code, 0, "{}", removed.errors);
     assert_eq!(
@@ -716,8 +757,12 @@ fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
     let after = run(&["types", "--for", "1"]);
     assert!(after.output.contains("\n1 hidden\n"), "{}", after.output);
     assert!(!after.output.contains("country FI"), "{}", after.output);
-    let removed = run(&["unhide", "port", "3074/udp"]);
-    assert_eq!(removed.code, 0, "{}", removed.errors);
+    let removed = run(&["unhide", "port", "3074/udp", "--json"]);
+    assert_eq!(
+        (removed.code, removed.output.as_str()),
+        (0, "{\"kind\":\"port\",\"pattern\":\"3074/udp\"}\n")
+    );
+    crate::command::tests::reference::assert_documented("unhide", &removed.output);
     assert!(!run(&["types", "--for", "1"]).output.contains("hidden"));
     assert_eq!(run(&["unhide", "port", "3074/udp"]).code, 1);
     assert_eq!(run(&["rules"]).output, "No hide rules are kept.\n");
@@ -1138,6 +1183,28 @@ fn tries_a_list_once_from_another_address_and_keeps_nothing() {
             .lines()
             .any(|line| line.starts_with("cloudflare ") && line.contains("  4"))
     );
+    let refused_json = run_creating(
+        &[
+            "lists",
+            "--try",
+            "cloudflare",
+            "--from",
+            "https://example.com/page",
+            "--json",
+        ],
+        served(),
+        "",
+        crate::recording::create,
+    );
+    assert_eq!(refused_json.code, 1);
+    assert!(
+        refused_json.output.ends_with(
+            "\"problem\":null,\"trial\":{\"key\":\"cloudflare\",\"from\":\"https://example.com/page\",\"records\":null,\"error\":\"the download isn't the list: not JSON at byte 0\"}}\n"
+        ),
+        "{}",
+        refused_json.output
+    );
+    crate::command::tests::reference::assert_documented("lists", &refused_json.output);
     let accepted = run_creating(
         &[
             "lists",
@@ -1446,7 +1513,7 @@ fn a_lists_service_that_loaded_and_then_stopped_still_stops_a_command() {
     );
     assert_eq!(
         crate::waiting::answer(readiness),
-        Err(crate::command::CommandFailure::Unable(
+        Err(crate::command::CommandFailure::ServiceStopped(
             "Sniffer's lists service stopped: the lists service died after it loaded".to_owned()
         ))
     );
@@ -1637,4 +1704,25 @@ proptest! {
         }
         let _ = Target::from_entry(&given);
     }
+}
+
+#[test]
+fn prints_every_list_as_json() {
+    let outcome = run_creating(&["lists", "--json"], served(), "", crate::recording::create);
+    assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+    assert!(outcome.output.starts_with("{\"lists\":[{\"key\":\"iana\",\"owner\":\"IANA\",\"age\":\"built_in\",\"updated\":null,"), "{}", outcome.output);
+    for part in [
+        "{\"key\":\"cloudflare\",\"owner\":\"Cloudflare\",\"age\":\"updated\",\"updated\":\"2026-11-07T12:00:00Z\",\"is_stale\":false,\"is_fetching\":false,\"records\":4,\"error\":null}",
+        "{\"key\":\"nordvpn\",\"owner\":\"NordVPN\",\"age\":\"not_downloaded\",\"updated\":null,\"is_stale\":false,\"is_fetching\":false,\"records\":null,\"error\":\"the server answered 404\"}",
+    ] {
+        assert!(outcome.output.contains(part), "{part}\n{}", outcome.output);
+    }
+    assert!(
+        outcome
+            .output
+            .ends_with("],\"problem\":null,\"trial\":null}\n"),
+        "{}",
+        outcome.output
+    );
+    crate::command::tests::reference::assert_documented("lists", &outcome.output);
 }

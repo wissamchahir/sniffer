@@ -1,11 +1,12 @@
 use std::io::Write;
 
-use sniffer_engine::hiding::{HideError, Refusal, RuleKind, Target};
+use sniffer_engine::hiding::{HideError, Refusal, Rule, RuleKind, Target};
 use sniffer_engine::sniffer::Sniffer;
 
 use crate::command::{
-    CONFIRM_FLAG, CommandFailure, Host, Options, options, unwritable, with_engine,
+    CONFIRM_FLAG, CommandFailure, Host, Options, chosen_format, flags, options, print, with_engine,
 };
+use crate::json::Json;
 use crate::wording;
 
 pub(super) fn rules(
@@ -13,19 +14,24 @@ pub(super) fn rules(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    options(arguments, &[])?;
-    let text = with_engine(host, |sniffer| {
-        let kept = crate::storage::rules(sniffer)?;
-        if kept.is_empty() {
-            return Ok(format!("{}\n", wording::NO_RULES_KEPT));
-        }
-        Ok(kept.iter().fold(String::new(), |mut text, rule| {
-            text.push_str(&wording::rule_line(rule));
-            text.push('\n');
-            text
-        }))
-    })?;
-    write!(output, "{text}").map_err(|error| unwritable(&error))
+    let (format, arguments) = chosen_format(arguments)?;
+    options(&arguments, &flags(wording::JSON_ONLY))?;
+    let kept = with_engine(host, |sniffer| crate::storage::rules(sniffer))?;
+    print(
+        output,
+        format,
+        || {
+            if kept.is_empty() {
+                return format!("{}\n", wording::NO_RULES_KEPT);
+            }
+            kept.iter().fold(String::new(), |mut text, rule| {
+                text.push_str(&wording::rule_line(rule));
+                text.push('\n');
+                text
+            })
+        },
+        || Json::Object(vec![("rules", Json::list(&kept, rule_json))]),
+    )
 }
 
 pub(super) fn unhide(
@@ -33,7 +39,8 @@ pub(super) fn unhide(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let [kind, given] = arguments else {
+    let (format, arguments) = chosen_format(arguments)?;
+    let [kind, given] = arguments.as_slice() else {
         return Err(CommandFailure::Usage(wording::UNHIDE_ARGUMENTS.to_owned()));
     };
     let kind = RuleKind::named(kind)
@@ -54,7 +61,17 @@ pub(super) fn unhide(
         sniffer
             .remove_rule(id)
             .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        writeln!(output, "{}", wording::unhidden(&target)).map_err(|error| unwritable(&error))
+        print(
+            output,
+            format,
+            || format!("{}\n", wording::unhidden(&target)),
+            || {
+                Json::Object(vec![
+                    ("kind", Json::text(target.kind().name())),
+                    ("pattern", Json::Text(target.pattern())),
+                ])
+            },
+        )
     })
 }
 
@@ -169,4 +186,13 @@ pub(super) fn hide(
             Err(CommandFailure::Unable(wording::storage_problem(&problem)))
         }
     }
+}
+
+fn rule_json(rule: &Rule) -> Json {
+    Json::Object(vec![
+        ("rule", Json::Number(rule.id.0)),
+        ("kind", Json::text(rule.target.kind().name())),
+        ("pattern", Json::Text(rule.target.pattern())),
+        ("is_on", Json::Flag(rule.is_on)),
+    ])
 }

@@ -4,7 +4,10 @@ use std::net::IpAddr;
 use sniffer_engine::storage::{Edit, NonEmptyText};
 
 use super::{address, save};
-use crate::command::{CommandFailure, CommandOption, Host, Options, TEXT_FLAG, flags, options};
+use crate::command::{
+    CommandFailure, CommandOption, Host, Options, TEXT_FLAG, chosen_format, flags, options,
+};
+use crate::json::Json;
 use crate::wording;
 
 fn text_of(options: &Options<'_>) -> Option<NonEmptyText> {
@@ -38,6 +41,13 @@ impl TextKind {
             Self::Note => wording::note_saved(peer, text),
         }
     }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Label => "label",
+            Self::Note => "note",
+        }
+    }
 }
 
 fn text(
@@ -46,11 +56,17 @@ fn text(
     host: &Host<'_>,
     kind: TextKind,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &flags(kind.options()))?;
+    let (format, arguments) = chosen_format(arguments)?;
+    let options = options(&arguments, &flags(kind.options()))?;
     let peer = address(&options)?;
     let text = text_of(&options);
-    let done = kind.done(peer, text.as_ref().map(NonEmptyText::text));
-    save(host, kind.edit(peer, text), output, &done)
+    let shown = text.as_ref().map(NonEmptyText::text);
+    let done = kind.done(peer, shown);
+    let json = Json::Object(vec![
+        ("peer", Json::address(peer)),
+        (kind.key(), Json::optional(shown, Json::text)),
+    ]);
+    save(host, kind.edit(peer, text), output, format, &done, json)
 }
 
 pub(super) fn label(

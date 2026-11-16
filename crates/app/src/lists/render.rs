@@ -3,8 +3,9 @@ use std::iter;
 use std::time::SystemTime;
 
 use sniffer_engine::http::HttpsAddress;
-use sniffer_engine::lists::{ListStatus, Report, Trial};
+use sniffer_engine::lists::{Age, ListStatus, Report, Trial};
 
+use crate::json::Json;
 use crate::table;
 use crate::wording;
 
@@ -60,6 +61,63 @@ fn notices(
         wording::credits()
     );
     text
+}
+
+pub(super) fn lists_json(report: &Report, trial: Option<&Trial>) -> Json {
+    Json::Object(vec![
+        ("lists", Json::list(&report.statuses, status_json)),
+        (
+            "problem",
+            Json::optional(report.problem.as_ref(), |problem| {
+                Json::text(wording::lists_problem(problem))
+            }),
+        ),
+        (
+            "trial",
+            Json::optional(trial, |trial| {
+                Json::Object(vec![
+                    ("key", Json::text(&trial.key)),
+                    ("from", Json::text(trial.from.text())),
+                    (
+                        "records",
+                        Json::optional(trial.outcome.as_ref().ok(), |&records| {
+                            Json::count(records)
+                        }),
+                    ),
+                    (
+                        "error",
+                        Json::optional(trial.outcome.as_ref().err(), |failure| {
+                            Json::text(wording::list_failure(failure))
+                        }),
+                    ),
+                ])
+            }),
+        ),
+    ])
+}
+
+fn status_json(status: &ListStatus) -> Json {
+    let (age, updated) = match status.age {
+        Age::NotDownloadedYet => ("not_downloaded", None),
+        Age::BuiltIn => ("built_in", None),
+        Age::Updated(updated) => ("updated", Some(updated)),
+        Age::Unknown => ("unknown", None),
+    };
+    Json::Object(vec![
+        ("key", Json::text(status.key)),
+        ("owner", Json::text(status.owner)),
+        ("age", Json::text(age)),
+        ("updated", Json::optional(updated, Json::Time)),
+        ("is_stale", Json::Flag(status.is_stale)),
+        ("is_fetching", Json::Flag(status.is_fetching)),
+        ("records", Json::optional(status.records, Json::count)),
+        (
+            "error",
+            Json::optional(status.error.as_ref(), |failure| {
+                Json::text(wording::list_failure(failure))
+            }),
+        ),
+    ])
 }
 
 struct ListRow {

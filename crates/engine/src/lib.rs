@@ -72,7 +72,7 @@ mod tests {
 
     const SOURCES: [(&str, &str); 9] = [
         ("capture.rs", include_str!("capture.rs")),
-        ("http.rs", include_str!("http.rs")),
+        ("http/client.rs", include_str!("http/client.rs")),
         ("http/windows.rs", include_str!("http/windows.rs")),
         ("line.rs", include_str!("line.rs")),
         ("lookups/registry.rs", include_str!("lookups/registry.rs")),
@@ -112,7 +112,7 @@ mod tests {
             (&["recording.rs", "storage/notebook.rs"], "16_384"),
             (&["capture.rs", "line.rs"], "from_secs(1)"),
             (
-                &["http.rs", "http/windows.rs", "lookups/registry.rs"],
+                &["http/client.rs", "http/windows.rs", "lookups/registry.rs"],
                 "from_secs(30)",
             ),
         ];

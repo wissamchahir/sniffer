@@ -4,12 +4,12 @@ use std::time::Duration;
 use sniffer_engine::line::Reply;
 use sniffer_engine::ping::{Ending, Hop};
 
-use super::general::counted;
+use super::general::{JSON_LINES_OPTION, counted};
 use super::ping::unreachable_part;
 use crate::command::{CommandOption, HOPS_FLAG, TIMEOUT_FLAG};
 
 pub(crate) const TRACEROUTE_USAGE: &str =
-    "sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS]";
+    "sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS] [--json]";
 pub(crate) const TRACEROUTE_SUMMARY: &str = "Sends ICMP echoes to an IPv4 or IPv6 address with a hop limit that rises one hop at a time, and prints each hop's address and times";
 pub(crate) const TRACEROUTE_OPTIONS: &[CommandOption] = &[
     CommandOption::new(
@@ -24,10 +24,12 @@ pub(crate) const TRACEROUTE_OPTIONS: &[CommandOption] = &[
         Some("4000"),
         "Waits up to this many milliseconds for each probe, a whole number of 1 or more",
     ),
+    JSON_LINES_OPTION,
 ];
 pub(crate) const TRACEROUTE_EXAMPLES: &[&str] = &[
     "sniffer traceroute 1.1.1.1",
     "sniffer traceroute 1.1.1.1 --hops 15 --timeout 1000",
+    "sniffer traceroute 1.1.1.1 --json",
 ];
 pub(crate) const TRACEROUTE_ARGUMENTS: &str = "traceroute takes one IPv4 or IPv6 address.";
 

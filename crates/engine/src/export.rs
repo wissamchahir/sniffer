@@ -550,18 +550,31 @@ pub fn json(sightings: &Sightings, now: SystemTime) -> String {
         if position > 0 {
             text.push(',');
         }
-        text.push('{');
-        for (index, column) in COLUMNS.iter().enumerate() {
-            if index > 0 {
-                text.push(',');
-            }
-            json::write_text(column.name, &mut text);
-            text.push(':');
-            write_json_cell(&(column.cell)(sighting, now), &mut text);
-        }
-        text.push('}');
+        text.push_str(&json_row(sighting, now));
     }
     text.push(']');
+    text
+}
+
+#[must_use]
+pub fn json_row(sighting: &Sighting, now: SystemTime) -> String {
+    let mut text = String::from("{");
+    for (index, column) in COLUMNS.iter().enumerate() {
+        if index > 0 {
+            text.push(',');
+        }
+        json::write_text(column.name, &mut text);
+        text.push(':');
+        write_json_cell(&(column.cell)(sighting, now), &mut text);
+    }
+    text.push('}');
+    text
+}
+
+#[must_use]
+pub fn json_text(content: &str) -> String {
+    let mut text = String::new();
+    json::write_text(content, &mut text);
     text
 }
 
@@ -619,7 +632,8 @@ fn write_json_cell(cell: &Cell, text: &mut String) {
     }
 }
 
-fn seconds_text(duration: Duration) -> String {
+#[must_use]
+pub fn seconds_text(duration: Duration) -> String {
     let nanos = duration.subsec_nanos();
     if nanos == 0 {
         return duration.as_secs().to_string();
@@ -761,7 +775,8 @@ fn kind_key(kind: Kind) -> StaticText<'static> {
     }
 }
 
-fn owner_key(owner: Owner) -> StaticText<'static> {
+#[must_use]
+pub fn owner_key(owner: Owner) -> StaticText<'static> {
     match owner {
         Owner::Unlisted => "unlisted",
         Owner::Company => "company",

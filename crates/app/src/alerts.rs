@@ -6,8 +6,9 @@ use sniffer_engine::storage::Edit;
 
 use crate::command::{
     CommandFailure, Host, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
-    Subcommand, flags, options, unwritable, with_storage,
+    Subcommand, chosen_format, flags, options, print, with_storage,
 };
+use crate::json::Json;
 use crate::table;
 use crate::wording;
 
@@ -34,7 +35,8 @@ fn alerts(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &flags(wording::ALERTS_OPTIONS))?;
+    let (format, arguments) = chosen_format(arguments)?;
+    let options = options(&arguments, &flags(wording::ALERTS_OPTIONS))?;
     let mut switches = Vec::new();
     for &kind in AlertKind::VARIANTS {
         let flag = flag(kind);
@@ -50,16 +52,42 @@ fn alerts(
                 .edit(Edit::SetAlert { kind, is_enabled })
                 .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
         }
-        if switches.is_empty() {
-            write!(output, "{}", listing(storage.alert_settings()))
-                .map_err(|error| unwritable(&error))?;
+        let settings = storage.alert_settings();
+        let is_listing = switches.is_empty();
+        let shown: Vec<(AlertKind, bool)> = if is_listing {
+            AlertKind::VARIANTS
+                .iter()
+                .map(|&kind| (kind, settings.is_enabled(kind)))
+                .collect()
         } else {
-            for &(kind, is_enabled) in &switches {
-                writeln!(output, "{}", wording::alert_switched(kind, is_enabled))
-                    .map_err(|error| unwritable(&error))?;
-            }
-        }
-        Ok(())
+            switches
+        };
+        print(
+            output,
+            format,
+            || {
+                if is_listing {
+                    listing(settings)
+                } else {
+                    let lines: Vec<String> = shown
+                        .iter()
+                        .map(|&(kind, is_enabled)| wording::alert_switched(kind, is_enabled))
+                        .collect();
+                    format!("{}\n", lines.join("\n"))
+                }
+            },
+            || {
+                Json::Object(vec![(
+                    "alerts",
+                    Json::list(&shown, |&(kind, is_enabled)| {
+                        Json::Object(vec![
+                            ("name", Json::text(kind.word())),
+                            ("is_on", Json::Flag(is_enabled)),
+                        ])
+                    }),
+                )])
+            },
+        )
     })
 }
 
@@ -137,6 +165,30 @@ mod tests {
     }
 
     #[test]
+    fn lists_or_switches_alerts_as_one_json_object() {
+        let scratch = Scratch::new();
+        let switched = run(&scratch, &["alerts", "--line-loss", "on", "--json"]);
+        assert_eq!(
+            (
+                switched.code,
+                switched.output.as_str(),
+                switched.errors.as_str()
+            ),
+            (
+                0,
+                "{\"alerts\":[{\"name\":\"line-loss\",\"is_on\":true}]}\n",
+                ""
+            )
+        );
+        let listed = run(&scratch, &["alerts", "--json"]);
+        assert_eq!(
+            listed.output,
+            "{\"alerts\":[{\"name\":\"new-peer\",\"is_on\":false},{\"name\":\"listed-peer\",\"is_on\":false},{\"name\":\"new-device\",\"is_on\":false},{\"name\":\"line-loss\",\"is_on\":true}]}\n"
+        );
+        crate::command::tests::reference::assert_documented("alerts", &listed.output);
+    }
+
+    #[test]
     fn turns_alerts_on_and_off_and_remembers_them_in_the_notebook() {
         let scratch = Scratch::new();
         let on = run(
@@ -189,7 +241,7 @@ mod tests {
             (
                 2,
                 "",
-                "--new-peer takes on or off, not maybe.\nUsage: sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)]\n"
+                "--new-peer takes on or off, not maybe.\nUsage: sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]\n"
             )
         );
         assert_eq!(run(&scratch, &["alerts"]).output, NONE_ON);

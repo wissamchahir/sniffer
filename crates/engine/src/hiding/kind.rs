@@ -143,7 +143,8 @@ impl Target {
         }
     }
 
-    pub(crate) fn pattern(&self) -> String {
+    #[must_use]
+    pub fn pattern(&self) -> String {
         match self {
             Self::Address(address) => address.to_string(),
             Self::Block(block) => block.to_string(),

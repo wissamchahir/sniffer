@@ -1,0 +1,61 @@
+use super::validators::{EntityTag, LastModified, RetryAfter};
+
+const ENTITY_TAG: &str = "ETag";
+const LAST_MODIFIED: &str = "Last-Modified";
+const RETRY_AFTER: &str = "Retry-After";
+const CONTENT_LENGTH: &str = "Content-Length";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Header {
+    AcceptRdapJson,
+    IfNoneMatch(EntityTag),
+    IfModifiedSince(LastModified),
+}
+
+impl Header {
+    #[must_use]
+    pub fn line(&self) -> String {
+        match self {
+            Self::AcceptRdapJson => "Accept: application/rdap+json\r\n".to_owned(),
+            Self::IfNoneMatch(tag) => format!("If-None-Match: {}\r\n", tag.text()),
+            Self::IfModifiedSince(date) => format!("If-Modified-Since: {}\r\n", date.text()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Headers {
+    pub entity_tag: Option<EntityTag>,
+    pub last_modified: Option<LastModified>,
+    pub retry_after: Option<RetryAfter>,
+    pub content_length: Option<u64>,
+}
+
+impl Headers {
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        let mut headers = Self::default();
+        for line in raw.split('\n') {
+            let Some((name, field)) = line.trim_end_matches('\r').split_once(':') else {
+                continue;
+            };
+            let field = field.trim();
+            if name.eq_ignore_ascii_case(ENTITY_TAG) {
+                headers
+                    .entity_tag
+                    .get_or_insert_with(|| EntityTag::of(field.to_owned()));
+            } else if name.eq_ignore_ascii_case(LAST_MODIFIED) {
+                headers
+                    .last_modified
+                    .get_or_insert_with(|| LastModified::of(field.to_owned()));
+            } else if name.eq_ignore_ascii_case(RETRY_AFTER) {
+                headers
+                    .retry_after
+                    .get_or_insert_with(|| RetryAfter::of(field.to_owned()));
+            } else if name.eq_ignore_ascii_case(CONTENT_LENGTH) {
+                headers.content_length = headers.content_length.or_else(|| field.parse().ok());
+            }
+        }
+        headers
+    }
+}

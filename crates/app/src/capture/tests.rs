@@ -23,9 +23,9 @@ use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
 use sniffer_engine::sniffer::{Need, Parts, Readiness, SessionParts, Sniffer, Why};
 use sniffer_engine::watch::Watcher;
 
-use super::follow::{Typed, follow, show, typed_lines};
+use super::follow::{Frames, Typed, follow, show, typed_lines};
 use super::stopped;
-use crate::command::CommandFailure;
+use crate::command::{CommandFailure, Format};
 use crate::test_support::{
     CLASSED_PEERS, Outcome, classes_analysed, column, now, recording_of, run_creating,
     run_creating_with, run_without_engine,
@@ -224,7 +224,7 @@ fn refuses_an_option_status_does_not_take() {
     assert_eq!(outcome.code, 2);
     assert_eq!(
         outcome.errors,
-        "Unknown option --for.\nUsage: sniffer status [--adapter ID]\n"
+        "Unknown option --for.\nUsage: sniffer status [--adapter ID] [--json]\n"
     );
 }
 
@@ -871,7 +871,7 @@ fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
         Some(Duration::ZERO),
         &mut output,
         &host,
-        None,
+        Frames::default(),
         None,
     );
     assert_eq!(followed, Err(CommandFailure::Reported));
@@ -932,7 +932,7 @@ fn refuses_a_save_file_that_is_not_csv_or_json_before_capturing() {
     assert_eq!(
         outcome.errors,
         "--save takes a .csv or .json file, not table.txt.\n\
-         Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]\n"
+         Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]\n"
     );
 }
 
@@ -943,7 +943,7 @@ fn refuses_an_option_watch_does_not_take() {
     assert_eq!(
         outcome.errors,
         "Unknown option --hide-address.\n\
-         Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]\n"
+         Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]\n"
     );
 }
 
@@ -1081,7 +1081,10 @@ fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
         Some(Duration::from_secs(2)),
         &mut output,
         &host,
-        Some(&mut save),
+        Frames {
+            save: Some(&mut save),
+            ..Frames::default()
+        },
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1106,6 +1109,107 @@ fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
         "the second frame replaced the empty table: {saved}"
     );
     assert_eq!(saved.lines().count(), 2, "{saved}");
+}
+
+fn revision_of(line: &str) -> u64 {
+    line.strip_prefix("{\"revision\":")
+        .and_then(|rest| rest.split(',').next())
+        .and_then(|number| number.parse().ok())
+        .expect("a line that starts with its revision")
+}
+
+#[test]
+fn streams_one_json_line_for_each_revision_and_none_for_a_frame_that_did_not_change() {
+    let (release, released) = std::sync::mpsc::channel();
+    let sniffer = Sniffer::assemble(
+        crate::test_support::engine(TestCapture::with(
+            vec![wi_fi()],
+            Opening::DeliversWhen(
+                Arc::new(Mutex::new(released)),
+                vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
+            ),
+        ))
+        .parts(),
+        None,
+    )
+    .expect("the Sniffer starts");
+    let host = crate::test_support::host();
+    let mut output = Releasing {
+        written: Vec::new(),
+        sniffer: &sniffer,
+        release: Some(release),
+    };
+    let scratch = Scratch::new();
+    let path = scratch.path().join("stream.json");
+    let mut save = crate::export::Save::new(&path.to_string_lossy()).expect("a JSON save");
+    let followed = follow(
+        &sniffer,
+        Some(&Choice::Automatic),
+        Some(Duration::from_secs(3)),
+        &mut output,
+        &host,
+        Frames {
+            format: Format::Json,
+            save: Some(&mut save),
+        },
+        None,
+    );
+    assert_eq!(followed, Ok(()), "{followed:?}");
+    let written = std::mem::take(&mut output.written);
+    drop(output);
+    assert_eq!(sniffer.stop(), Ok(()));
+    let text = String::from_utf8(written).expect("the output is text");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    for line in &lines {
+        crate::command::tests::reference::assert_documented_with_rows("watch", line, &["peers"]);
+    }
+    assert!(revision_of(lines[0]) < revision_of(lines[1]), "{text}");
+    assert!(lines[0].contains("\"peers\":[]"), "{text}");
+    assert!(
+        lines[1].contains("\"address\":\"74.125.250.129\""),
+        "{text}"
+    );
+    assert!(lines[1].contains("\"state\":\"capturing\""), "{text}");
+    assert!(
+        lines[1].contains("\"line\":{\"target\":\"1.1.1.1\","),
+        "{text}"
+    );
+    let saved = fs::read_to_string(&path).expect("the table is saved");
+    assert!(saved.contains("74.125.250.129"), "{saved}");
+}
+
+#[test]
+fn prints_one_json_line_with_the_state_the_json_flag_names() {
+    let outcome = watch(&["--for", "0", "--json"], || {
+        TestCapture::with(
+            vec![wi_fi()],
+            Opening::Delivers(vec![datagram(INTERNET_PEER, Direction::Sent, 384)]),
+        )
+    });
+    assert_eq!(outcome.code, 0, "{}", outcome.errors);
+    assert_eq!(outcome.output.lines().count(), 1, "{}", outcome.output);
+    assert!(
+        outcome.output.starts_with("{\"revision\":1,"),
+        "{}",
+        outcome.output
+    );
+    crate::command::tests::reference::assert_documented_with_rows(
+        "watch",
+        &outcome.output,
+        &["peers"],
+    );
+}
+
+#[test]
+fn refuses_the_json_flag_twice_on_watch() {
+    let outcome = run_without_engine(&["watch", "--json", "--json"]);
+    assert_eq!(outcome.code, 2);
+    assert!(
+        outcome.errors.starts_with("{\"error\":{\"code\":\"usage\""),
+        "{}",
+        outcome.errors
+    );
 }
 
 #[test]
@@ -1148,7 +1252,7 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
         Some(Duration::from_secs(3)),
         &mut output,
         &host,
-        None,
+        Frames::default(),
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1214,7 +1318,7 @@ fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
         Some(STATISTICS_INTERVAL / 2),
         &mut output,
         &host,
-        None,
+        Frames::default(),
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1254,7 +1358,7 @@ fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_fir
         Some(Duration::ZERO),
         &mut output,
         &host,
-        None,
+        Frames::default(),
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1325,7 +1429,7 @@ fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
         Some(Duration::from_secs(2)),
         &mut output,
         &host,
-        None,
+        Frames::default(),
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1356,7 +1460,7 @@ fn follows_the_choice_the_engine_already_has() {
         Some(Duration::ZERO),
         &mut output,
         &host,
-        None,
+        Frames::default(),
         None,
     );
     assert_eq!(outcome, Ok(()));
@@ -1390,7 +1494,7 @@ fn follow_takes_its_deadline_from_the_clock_it_is_given() {
         Some(Duration::from_secs(2)),
         &mut output,
         &host,
-        None,
+        Frames::default(),
         None,
     );
     assert_eq!(outcome, Ok(()));
@@ -1599,7 +1703,7 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
         Some(Duration::from_secs(2)),
         &mut output,
         &host,
-        None,
+        Frames::default(),
         None,
     );
     assert_eq!(followed, Err(CommandFailure::Reported));
@@ -1667,7 +1771,7 @@ fn stops_when_the_capture_service_dies_while_checking_npcap() {
             None,
             &crate::test_support::is_never_interrupted
         )),
-        Err(CommandFailure::Unable(
+        Err(CommandFailure::ServiceStopped(
             "Sniffer's capturing service stopped: this PC's Npcap check fails".to_owned()
         ))
     );
@@ -1858,10 +1962,10 @@ fn show_waits_for_the_session_before_it_renders() {
             &host,
             None,
             None,
-            None,
+            &mut Frames::default(),
         )
         .err(),
-        Some(CommandFailure::Reported)
+        Some(CommandFailure::Interrupted)
     );
     assert!(output.is_empty());
     owner_release.send(()).expect("the session records");
@@ -1875,7 +1979,7 @@ fn refuses_a_duration_that_is_not_whole_seconds() {
     assert_eq!(outcome.code, 2);
     assert_eq!(
         outcome.errors,
-        "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]\n"
+        "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]\n"
     );
 }
 
@@ -1887,7 +1991,7 @@ fn refuses_a_duration_no_deadline_can_hold() {
     assert_eq!(outcome.output, "");
     assert_eq!(
         outcome.errors,
-        "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]\n"
+        "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]\n"
     );
 }
 
@@ -1916,7 +2020,7 @@ fn watch_ends_normally_when_the_console_asks_it_to_stop() {
         Some(Duration::from_secs(10)),
         &mut output,
         &host,
-        None,
+        Frames::default(),
         None,
     );
     assert_eq!(outcome, Ok(()));
@@ -1941,4 +2045,48 @@ impl Write for Stopping {
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
+}
+
+#[test]
+fn status_and_adapters_print_the_capture_as_one_json_object() {
+    let ready = status(&["--json"], || {
+        TestCapture::with(vec![wi_fi(), hotspot()], Opening::Panics)
+    });
+    assert_eq!((ready.code, ready.errors.as_str()), (0, ""));
+    assert_eq!(
+        ready.output,
+        "{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24\",\"Stopped\",\"0 peers\"]}\n"
+    );
+    crate::command::tests::reference::assert_documented("status", &ready.output);
+    let missing = status(&["--json"], || {
+        TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing)
+    });
+    assert_eq!(missing.code, 1);
+    assert_eq!(
+        missing.output,
+        "{\"npcap\":\"missing\",\"npcap_version\":null,\"npcap_access\":null,\"adapter\":null,\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap is missing. Its license doesn't let Sniffer install it for you, so install it from https://npcap.com/#download, then run Sniffer again.\"]}\n"
+    );
+    assert_eq!(
+        missing.errors,
+        "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
+    );
+    crate::command::tests::reference::assert_documented("status", &missing.output);
+    let listed = run_creating(
+        &["adapters", "--json"],
+        || {
+            crate::test_support::engine(TestCapture::with(
+                vec![wi_fi(), hotspot()],
+                Opening::Panics,
+            ))
+            .parts()
+        },
+        "",
+        crate::recording::create,
+    );
+    assert_eq!((listed.code, listed.errors.as_str()), (0, ""));
+    assert_eq!(
+        listed.output,
+        "{\"adapters\":[{\"id\":\"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}\",\"name\":\"Intel(R) Wi-Fi 6 AX201 160MHz\",\"addresses\":[\"192.168.1.17/24\"],\"is_automatic\":false},{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"addresses\":[\"192.168.137.1/24\"],\"is_automatic\":true}],\"automatic\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"capture\":{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24\",\"Stopped\",\"0 peers\"]}}\n"
+    );
+    crate::command::tests::reference::assert_documented("adapters", &listed.output);
 }

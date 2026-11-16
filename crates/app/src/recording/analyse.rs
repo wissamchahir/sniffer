@@ -7,10 +7,16 @@ use std::path::Path;
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sniffer_engine::analysis;
+use std::time::Duration;
+
+use sniffer_engine::VariantArray;
+use sniffer_engine::analysis::{self, Ending, Facts};
+use sniffer_engine::datagram::Direction;
+use sniffer_engine::export::owner_key;
 use sniffer_engine::location::Locations;
 
-use crate::command::{CommandFailure, Host, SAVE_FLAG, options, unwritable};
+use crate::command::{CommandFailure, Host, SAVE_FLAG, chosen_format, flags, options, print};
+use crate::json::Json;
 use crate::wording;
 use sniffer_engine::storage::sweep_parts;
 
@@ -23,8 +29,9 @@ pub(super) fn analyse(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (path, rest) = super::first_path(arguments, wording::NO_RECORDING_TO_ANALYSE)?;
-    let options = options(rest, &[SAVE_FLAG])?;
+    let (format, arguments) = chosen_format(arguments)?;
+    let (path, rest) = super::first_path(&arguments, wording::NO_RECORDING_TO_ANALYSE)?;
+    let options = options(rest, &flags(wording::ANALYSE_OPTIONS))?;
     let unable = |reason: &dyn std::fmt::Display| {
         CommandFailure::Unable(wording::unanalysable(path, reason))
     };
@@ -39,12 +46,94 @@ pub(super) fn analyse(
     })
     .map_err(|error| unable(&wording::read_error(&error)))?;
     let numbers = wording::numbers(&facts);
-    write!(output, "{}\n{numbers}", wording::report(&facts)).map_err(|error| unwritable(&error))?;
+    let report = wording::report(&facts);
+    print(
+        output,
+        format,
+        || format!("{report}\n{numbers}"),
+        || facts_json(&facts, &report, &numbers),
+    )?;
     if let Some(saved) = options.get(SAVE_FLAG) {
         save_numbers(saved, &numbers, host)
             .map_err(|error| CommandFailure::Unable(wording::numbers_unsaved(saved, &error)))?;
     }
     Ok(())
+}
+
+fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
+    let start = facts.first.unwrap_or_default();
+    let since = |time: u64| Json::Seconds(Duration::from_micros(time.saturating_sub(start)));
+    let ending = match facts.ending {
+        Ending::Ended => "ended",
+        Ending::Cut => "cut",
+        Ending::Unended => "unended",
+    };
+    let peers = facts.series.iter().map(|series| {
+        let mut members = vec![
+            ("address", Json::address(series.address)),
+            (
+                "country",
+                Json::optional(series.location.country.as_ref(), |country| {
+                    Json::text(&country.code)
+                }),
+            ),
+            (
+                "network_number",
+                Json::optional(series.location.network.as_ref(), |network| {
+                    Json::Number(u64::from(network.number.number()))
+                }),
+            ),
+            (
+                "network_name",
+                Json::optional(series.location.network.as_ref(), |network| {
+                    Json::text(&network.name)
+                }),
+            ),
+            ("owner", Json::text(owner_key(series.owner))),
+        ];
+        for &direction in Direction::VARIANTS {
+            let flow = series.flow(direction);
+            let (packets, bytes) = match direction {
+                Direction::Sent => ("sent_packets", "sent_bytes"),
+                Direction::Received => ("received_packets", "received_bytes"),
+            };
+            members.push((packets, Json::count(flow.packets)));
+            members.push((bytes, Json::Number(flow.bytes)));
+        }
+        Json::Object(members)
+    });
+    Json::Object(vec![
+        ("recording", Json::optional(facts.name.text(), Json::text)),
+        (
+            "observed_seconds",
+            Json::Seconds(Duration::from_micros(facts.observed)),
+        ),
+        ("runs", Json::count(facts.runs.len())),
+        ("packets", Json::Number(facts.packets)),
+        ("ending", Json::text(ending)),
+        (
+            "kernel",
+            Json::list(facts.kernel_statistics(), |statistics| {
+                Json::Object(vec![
+                    ("run", Json::Written(statistics.run.to_string())),
+                    ("received", Json::count(statistics.statistics.received)),
+                    ("dropped", Json::count(statistics.statistics.dropped)),
+                ])
+            }),
+        ),
+        (
+            "notes",
+            Json::list(&facts.notes, |(time, note)| {
+                Json::Object(vec![
+                    ("at_seconds", since(*time)),
+                    ("text", Json::text(note)),
+                ])
+            }),
+        ),
+        ("peers", Json::List(peers.collect())),
+        ("report", Json::text(report)),
+        ("numbers", Json::text(numbers)),
+    ])
 }
 
 fn part_path(saved: &str) -> String {
@@ -140,7 +229,24 @@ mod tests {
         assert!(outcome.output.ends_with(&saved));
         assert!(!saved.contains("81.2.0.1"));
         let plain = run_without_engine(&["analyse", recording.path()]);
-        assert_eq!((plain.code, plain.output), (0, outcome.output));
+        assert_eq!(
+            (plain.code, plain.output.as_str()),
+            (0, outcome.output.as_str())
+        );
+        let json = run_without_engine(&["analyse", recording.path(), "--json"]);
+        assert_eq!((json.code, json.errors.as_str()), (0, ""));
+        let report = outcome.output.strip_suffix(&saved).unwrap_or_default();
+        let report = report.strip_suffix('\n').unwrap_or_default();
+        for part in [
+            format!("{{\"recording\":{},", sniffer_engine::export::json_text(&name)),
+            "\"observed_seconds\":2,\"runs\":1,\"packets\":2,\"ending\":\"ended\",\"kernel\":[],\"notes\":[{\"at_seconds\":1,\"text\":\"home\"}],".to_owned(),
+            "\"peers\":[{\"address\":\"81.2.0.1\",\"country\":\"RU\",\"network_number\":12389,\"network_name\":\"PJSC Rostelecom\",\"owner\":\"unlisted\",\"sent_packets\":1,\"sent_bytes\":60,\"received_packets\":1,\"received_bytes\":60}],".to_owned(),
+            format!("\"report\":{},", sniffer_engine::export::json_text(report)),
+            format!("\"numbers\":{}}}\n", sniffer_engine::export::json_text(&saved)),
+        ] {
+            assert!(json.output.contains(&part), "{part}\n{}", json.output);
+        }
+        crate::command::tests::reference::assert_documented("analyse", &json.output);
     }
 
     #[test]

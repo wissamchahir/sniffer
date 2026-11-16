@@ -261,6 +261,140 @@ fn exports_a_notebook_refuses_an_existing_file_and_reports_what_it_holds() {
 }
 
 #[test]
+fn each_notebook_edit_prints_one_json_object_with_json() {
+    use crate::command::tests::reference::assert_documented;
+    let scratch = Scratch::new();
+    let edited = |arguments: &[&str], json: &str| {
+        let outcome = run(&scratch, arguments);
+        assert_eq!(said(&outcome), (0, json, ""), "{arguments:?}");
+        outcome.output
+    };
+    assert_documented(
+        "label",
+        &edited(
+            &[
+                "label",
+                "--peer",
+                "203.0.113.7",
+                "--text",
+                "Friend",
+                "--json",
+            ],
+            "{\"peer\":\"203.0.113.7\",\"label\":\"Friend\"}\n",
+        ),
+    );
+    assert_documented(
+        "note",
+        &edited(
+            &["note", "--peer", "203.0.113.7", "--json"],
+            "{\"peer\":\"203.0.113.7\",\"note\":null}\n",
+        ),
+    );
+    assert_documented(
+        "list",
+        &edited(
+            &[
+                "list",
+                "--peer",
+                "203.0.113.7",
+                "--add",
+                "Friends",
+                "--json",
+            ],
+            "{\"peer\":\"203.0.113.7\",\"list\":\"Friends\",\"is_listed\":true}\n",
+        ),
+    );
+    assert_documented(
+        "choose",
+        &edited(
+            &[
+                "choose",
+                "--adapter",
+                "automatic",
+                "--mirror",
+                "on",
+                "--json",
+            ],
+            "{\"adapter\":\"automatic\",\"device\":null,\"mirroring\":\"on\"}\n",
+        ),
+    );
+    edited(
+        &["choose", "--device", "a4-fc-77-01-02-03", "--json"],
+        "{\"adapter\":null,\"device\":\"A4:FC:77:01:02:03\",\"mirroring\":null}\n",
+    );
+    let path = scratch.path().join("notebook.json");
+    let path = path.to_str().expect("a text path");
+    let exported = run(&scratch, &["export", path, "--json"]);
+    assert_eq!(
+        said(&exported),
+        (
+            0,
+            format!(
+                "{{\"file\":{},\"labels\":1,\"notes\":0,\"list_entries\":1}}\n",
+                sniffer_engine::export::json_text(path)
+            )
+            .as_str(),
+            ""
+        )
+    );
+    assert_documented("export", &exported.output);
+    let imported = run(&scratch, &["import", path, "--check", "--json"]);
+    assert_eq!(
+        said(&imported),
+        (
+            0,
+            "{\"is_check\":true,\"is_replace\":false,\"labels\":{\"added\":0,\"kept\":1,\"replaced\":0},\"notes\":{\"added\":0,\"kept\":0,\"replaced\":0},\"list_entries\":{\"added\":0,\"kept\":1,\"replaced\":0}}\n",
+            ""
+        )
+    );
+    assert_documented("import", &imported.output);
+    let addresses = scratch.path().join("addresses.txt");
+    std::fs::write(&addresses, "198.51.100.20\nnot-an-address\n203.0.113.7\n")
+        .expect("an address list");
+    let addresses = addresses.to_str().expect("a text path");
+    let checked = run(
+        &scratch,
+        &[
+            "list", "--add", "Friends", "--from", addresses, "--check", "--json",
+        ],
+    );
+    assert_eq!(
+        said(&checked),
+        (
+            1,
+            "{\"list\":\"Friends\",\"is_check\":true,\"added\":1,\"kept\":1,\"replaced\":0,\"refused_lines\":[2]}\n",
+            format!(
+                "{{\"error\":{{\"code\":\"unable\",\"message\":{}}}}}\n",
+                sniffer_engine::export::json_text(&format!(
+                    "Sniffer couldn't read {addresses}: line 2 isn't an IPv4 or IPv6 address"
+                ))
+            )
+            .as_str()
+        )
+    );
+    assert_documented("list", &checked.output);
+    let removed = run(
+        &scratch,
+        &[
+            "list",
+            "--json",
+            "--peer",
+            "203.0.113.7",
+            "--remove",
+            "Friends",
+        ],
+    );
+    assert_eq!(
+        said(&removed),
+        (
+            0,
+            "{\"peer\":\"203.0.113.7\",\"list\":\"Friends\",\"is_listed\":false}\n",
+            ""
+        )
+    );
+}
+
+#[test]
 fn import_prints_added_kept_and_replaced_and_replace_wins() {
     let scratch = Scratch::new();
     for arguments in [
@@ -735,7 +869,7 @@ fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
         (
             2,
             "",
-            "--peer is needed.\nUsage: sniffer label --peer ADDRESS [--text TEXT]\n"
+            "--peer is needed.\nUsage: sniffer label --peer ADDRESS [--text TEXT] [--json]\n"
         )
     );
     assert_eq!(
@@ -743,7 +877,7 @@ fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
         (
             2,
             "",
-            "--peer takes an IP address, not example.com.\nUsage: sniffer note --peer ADDRESS [--text TEXT]\n"
+            "--peer takes an IP address, not example.com.\nUsage: sniffer note --peer ADDRESS [--text TEXT] [--json]\n"
         )
     );
     assert_eq!(
@@ -762,7 +896,7 @@ fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
         (
             2,
             "",
-            "Give --add or --remove, not both.\nUsage: sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check])\n"
+            "Give --add or --remove, not both.\nUsage: sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE [--check]) [--json]\n"
         )
     );
     assert_eq!(
@@ -777,7 +911,7 @@ fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
         (
             2,
             "",
-            "--adapter, --device or --mirror is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))\n"
+            "--adapter, --device or --mirror is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]\n"
         )
     );
     assert_eq!(
@@ -785,7 +919,7 @@ fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
         (
             2,
             "",
-            "--device takes a hardware address, not not-a-device.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))\n"
+            "--device takes a hardware address, not not-a-device.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]\n"
         )
     );
 }
@@ -855,7 +989,7 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
         (
             2,
             "",
-            "--mirror takes on or off, not maybe.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))\n"
+            "--mirror takes on or off, not maybe.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]\n"
         )
     );
     let chosen = run_creating(
@@ -1169,6 +1303,50 @@ fn watch_records_history_and_shows_labels() {
         "    Received packet sizes: 60 B smallest, 60.0 B average, 60 B largest\n",
     ] {
         assert!(peer.output.contains(line), "{}", peer.output);
+    }
+    let history = run(&scratch, &["history", "--json"]);
+    assert_eq!(
+        said(&history),
+        (
+            0,
+            "{\"peers\":[{\"address\":\"74.125.250.129\",\"first_seen\":\"2025-11-07T14:16:25Z\",\"last_seen\":\"2025-11-07T14:16:25Z\",\"sniffs\":1,\"joins\":1,\"rejoins\":0}]}\n",
+            ""
+        )
+    );
+    crate::command::tests::reference::assert_documented("history", &history.output);
+    let peer = run(&scratch, &["peer", "--peer", "74.125.250.129", "--json"]);
+    assert_eq!(peer.code, 0, "{}", peer.errors);
+    for part in [
+        "{\"address\":\"74.125.250.129\",\"label\":\"Google\",\"note\":null,\"lists\":[],",
+        "\"sighting\":{\"address\":\"74.125.250.129\",\"country\":\"US\",",
+        "\"label\":\"Google\",\"owner\":",
+        "\"history\":{\"first_seen\":\"2025-11-07T14:16:25Z\",\"last_seen\":\"2025-11-07T14:16:25Z\",\"sniffs\":1,\"joins\":1,\"rejoins\":0,",
+        "\"sessions\":[{\"sniff\":1,\"session_first_seen\":\"2025-11-07T14:16:25Z\",\"session_last_seen\":\"2025-11-07T14:16:25Z\",\"sent_bytes\":48,\"sent_packets\":1,\"sent_smallest_packet\":48,\"sent_largest_packet\":48,\"sent_packets_peak\":1,\"sent_packets_peak_bytes\":48,\"sent_packets_peak_at\":\"2025-11-07T14:16:25Z\",",
+        "\"remote_ports_first\":3074,\"remote_ports_last\":3074,\"remote_ports_between\":\"\",\"remote_ports_has_more\":false,\"remote_ports_changes\":0,",
+    ] {
+        assert!(peer.output.contains(part), "{part}\n{}", peer.output);
+    }
+    assert_eq!(peer.output.lines().count(), 1);
+    crate::command::tests::reference::assert_documented_with_rows(
+        "peer",
+        &peer.output,
+        &["sighting"],
+    );
+    let columns = sniffer_engine::export::csv(
+        &sniffer_engine::sightings::Sightings::default(),
+        sniffer_engine::test_support::clock(),
+    );
+    let columns: Vec<&str> = columns.trim_end().split(',').collect();
+    let paths =
+        sniffer_engine::test_support::json_paths(&peer.output).expect("the peer prints JSON");
+    for key in paths
+        .iter()
+        .filter_map(|path| path.strip_prefix("history.sessions."))
+    {
+        assert!(
+            key == "sniff" || columns.contains(&key),
+            "{key} is no name watch --save uses"
+        );
     }
 }
 
@@ -1769,7 +1947,7 @@ fn empty_text_clears_and_odd_text_prints_on_one_line() {
         (
             2,
             "",
-            "--adapter, --device or --mirror is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))\n"
+            "--adapter, --device or --mirror is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]\n"
         )
     );
     assert_eq!(

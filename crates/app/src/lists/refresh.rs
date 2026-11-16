@@ -5,8 +5,8 @@ use sniffer_engine::sniffer::{Need, Readiness};
 
 use super::render;
 use crate::command::{
-    CommandFailure, FROM_FLAG, Host, TRY_FLAG, deadline_at, flags, options, seconds, unwritable,
-    with_engine,
+    CommandFailure, FROM_FLAG, Format, Host, TRY_FLAG, chosen_format, deadline_at, flags, options,
+    seconds, unwritable, with_engine,
 };
 use crate::waiting;
 use crate::wording;
@@ -16,7 +16,8 @@ pub(super) fn lists(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &flags(wording::LISTS_OPTIONS))?;
+    let (format, arguments) = chosen_format(arguments)?;
+    let options = options(&arguments, &flags(wording::LISTS_OPTIONS))?;
     let longest = seconds(&options)?;
     let asked = match (options.get(TRY_FLAG), options.get(FROM_FLAG)) {
         (Some(key), Some(from)) => Some((
@@ -51,8 +52,12 @@ pub(super) fn lists(
             .as_ref()
             .filter(|_| asked.is_none() || is_tried);
         let is_failed = asked.is_some() && trial.is_none_or(|trial| trial.outcome.is_err());
+        let now = sniffer.now().wall;
         Ok((
-            render::lists(&report, sniffer.now().wall, trial, asked.as_ref()),
+            match format {
+                Format::Text => render::lists(&report, now, trial, asked.as_ref()),
+                Format::Json => format!("{}\n", render::lists_json(&report, trial)),
+            },
             is_failed,
         ))
     })?;

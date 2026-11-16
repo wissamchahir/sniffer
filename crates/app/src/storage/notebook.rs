@@ -1,12 +1,13 @@
 use std::fs::File;
 use std::io::Write;
 
-use sniffer_engine::storage::NotebookFile;
+use sniffer_engine::storage::{Counts, NotebookFile};
 
 use crate::command::{
-    CHECK_FLAG, CommandFailure, FLAG_PREFIX, Host, REPLACE_FLAG, options, positional, unwritable,
-    with_storage,
+    CHECK_FLAG, CommandFailure, FLAG_PREFIX, Host, REPLACE_FLAG, chosen_format, flags, options,
+    positional, print, with_storage,
 };
+use crate::json::Json;
 use crate::wording;
 
 pub(super) fn export(
@@ -14,9 +15,10 @@ pub(super) fn export(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (path, rest) = positional(arguments)
+    let (format, arguments) = chosen_format(arguments)?;
+    let (path, rest) = positional(&arguments)
         .ok_or_else(|| CommandFailure::Usage(wording::NO_EXPORT_FILE.to_owned()))?;
-    options(rest, &[])?;
+    options(rest, &flags(wording::JSON_ONLY))?;
     let export = with_storage(host, |storage| {
         storage
             .export()
@@ -28,8 +30,20 @@ pub(super) fn export(
         .map_err(|error| CommandFailure::Unable(wording::write_failure(path, error)))?;
     file.flush()
         .map_err(|error| CommandFailure::Unable(wording::write_failure(path, error)))?;
-    writeln!(output, "{}", wording::exported(path, export.contents()))
-        .map_err(|error| unwritable(&error))
+    let contents = export.contents();
+    print(
+        output,
+        format,
+        || format!("{}\n", wording::exported(path, contents)),
+        || {
+            Json::Object(vec![
+                ("file", Json::text(path)),
+                ("labels", Json::count(contents.labels)),
+                ("notes", Json::count(contents.notes)),
+                ("list_entries", Json::count(contents.lists)),
+            ])
+        },
+    )
 }
 
 pub(super) fn import(
@@ -37,10 +51,11 @@ pub(super) fn import(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
+    let (format, arguments) = chosen_format(arguments)?;
     let mut path = None;
     let mut is_replace = false;
     let mut is_check = false;
-    for argument in arguments {
+    for argument in &arguments {
         match argument.as_str() {
             REPLACE_FLAG if !is_replace => is_replace = true,
             REPLACE_FLAG => {
@@ -76,5 +91,26 @@ pub(super) fn import(
         }
         .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
     })?;
-    writeln!(output, "{}", wording::imported(&report)).map_err(|error| unwritable(&error))
+    print(
+        output,
+        format,
+        || format!("{}\n", wording::imported(&report)),
+        || {
+            Json::Object(vec![
+                ("is_check", Json::Flag(is_check)),
+                ("is_replace", Json::Flag(is_replace)),
+                ("labels", counts_json(&report.labels)),
+                ("notes", counts_json(&report.notes)),
+                ("list_entries", counts_json(&report.lists)),
+            ])
+        },
+    )
+}
+
+fn counts_json(counts: &Counts) -> Json {
+    Json::Object(vec![
+        ("added", Json::count(counts.added)),
+        ("kept", Json::count(counts.kept)),
+        ("replaced", Json::count(counts.replaced)),
+    ])
 }

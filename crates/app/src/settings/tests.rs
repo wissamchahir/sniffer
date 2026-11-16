@@ -33,7 +33,7 @@ const ALL_DEFAULT: &str = "Setting          Value      Default    Source   Does\
     line.target      1.1.1.1    1.1.1.1    default  The address your line pings once a second while a capture runs\n\
     lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n";
 
-const SET_USAGE: &str = "Usage: sniffer set NAME VALUE\n";
+const SET_USAGE: &str = "Usage: sniffer set NAME VALUE [--json]\n";
 
 #[test]
 fn lists_every_setting_with_its_default_until_you_change_one() {
@@ -65,8 +65,22 @@ fn sets_the_line_target_and_lists_it_as_yours() {
          line.target      9.9.9.9    1.1.1.1    you      The address your line pings once a second while a capture runs\n\
          lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n"
     );
-    let back = run(&scratch, &["set", "line.target", "1.1.1.1"]);
-    assert_eq!(back.output, "line.target is now 1.1.1.1.\n");
+    let listed = run(&scratch, &["settings", "--json"]);
+    assert_eq!(
+        (listed.code, listed.output.as_str(), listed.errors.as_str()),
+        (
+            0,
+            "{\"settings\":[{\"name\":\"capture.adapter\",\"value\":\"automatic\",\"default\":\"automatic\",\"source\":\"default\"},{\"name\":\"capture.device\",\"value\":\"all\",\"default\":\"all\",\"source\":\"default\"},{\"name\":\"line.target\",\"value\":\"9.9.9.9\",\"default\":\"1.1.1.1\",\"source\":\"you\"},{\"name\":\"lookups.enabled\",\"value\":\"on\",\"default\":\"on\",\"source\":\"default\"}]}\n",
+            ""
+        )
+    );
+    crate::command::tests::reference::assert_documented("settings", &listed.output);
+    let back = run(&scratch, &["set", "line.target", "1.1.1.1", "--json"]);
+    assert_eq!(
+        back.output,
+        "{\"name\":\"line.target\",\"value\":\"1.1.1.1\"}\n"
+    );
+    crate::command::tests::reference::assert_documented("set", &back.output);
     assert_eq!(run(&scratch, &["settings"]).output, ALL_DEFAULT);
 }
 
