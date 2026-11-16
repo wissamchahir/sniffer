@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
 use sniffer_engine::arp::Claim;
 use sniffer_engine::capture::{
-    CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Statistics, Unopened,
+    CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, STATISTICS_INTERVAL, Statistics, Unopened,
 };
 use sniffer_engine::lock::Recovered;
 
@@ -21,8 +21,10 @@ use sniffer_engine::processes::{Endpoint, Process, ProcessName, Reading};
 use sniffer_engine::service::Stopped;
 use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
 use sniffer_engine::sniffer::{Need, Parts, Readiness, SessionParts, Sniffer, Why};
+use sniffer_engine::watch::Watcher;
 
-use super::{STATISTICS_INTERVAL, Watcher, follow, show, stopped};
+use super::follow::{Typed, follow, show, typed_lines};
+use super::stopped;
 use crate::command::CommandFailure;
 use crate::test_support::{
     CLASSED_PEERS, Outcome, classes_analysed, column, now, recording_of, run_creating,
@@ -246,22 +248,16 @@ fn watch_typed(
 
 #[test]
 fn reads_pause_resume_and_notes_from_the_lines_you_type() {
-    let lines = super::typed_lines(Box::new(std::io::Cursor::new(
+    let lines = typed_lines(Box::new(std::io::Cursor::new(
         "pause\n resume \nfriend left\n",
     )));
+    assert!(matches!(lines.recv_timeout(PATIENCE), Ok(Typed::Pause)));
+    assert!(matches!(lines.recv_timeout(PATIENCE), Ok(Typed::Resume)));
     assert!(matches!(
         lines.recv_timeout(PATIENCE),
-        Ok(super::Typed::Pause)
+        Ok(Typed::Note(text)) if text == "friend left"
     ));
-    assert!(matches!(
-        lines.recv_timeout(PATIENCE),
-        Ok(super::Typed::Resume)
-    ));
-    assert!(matches!(
-        lines.recv_timeout(PATIENCE),
-        Ok(super::Typed::Note(text)) if text == "friend left"
-    ));
-    let lines = super::typed_lines(Box::new(std::io::BufReader::new(Unreadable)));
+    let lines = typed_lines(Box::new(std::io::BufReader::new(Unreadable)));
     assert!(matches!(
         lines.recv_timeout(PATIENCE),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected)

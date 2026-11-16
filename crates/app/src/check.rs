@@ -6,7 +6,7 @@ use crate::command::{
     CommandFailure, Host, Subcommand, adapter_choice, flags, options, seconds, unwritable,
     with_engine,
 };
-use crate::lists::collect;
+use crate::lists::types::collect;
 use crate::waiting;
 use crate::wording::{self, Captured};
 

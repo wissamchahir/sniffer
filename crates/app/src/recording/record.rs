@@ -4,7 +4,7 @@ use std::time::Duration;
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::sniffer::Sniffer;
 
-use crate::capture::{Recorded, follow};
+use crate::capture::follow::{Recorded, follow};
 use crate::command::{
     CommandFailure, Host, adapter_choice, flags, options, process_choice, seconds, unwritable,
     with_engine,

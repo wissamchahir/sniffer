@@ -24,7 +24,7 @@ use sniffer_engine::storage::refuse_rule;
 use sniffer_engine::capture::CaptureEvent;
 use sniffer_engine::datagram::Datagram;
 
-use super::{confirmed, parsed_target};
+use super::hiding::{confirmed, parsed_target};
 use crate::command::CONFIRM_FLAG;
 use crate::test_support::{
     Opening, TestCapture, ZONED_CITIES, fresh, kept, kept_with, now, pages_serving, run_creating,
