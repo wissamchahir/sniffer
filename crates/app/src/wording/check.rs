@@ -52,10 +52,10 @@ const SHARING_SETTING: &str = "Network Connections, the adapter with internet, P
 const NO_CONSOLE_ADAPTER: &str =
     "Windows reports no Mobile Hotspot or Internet Connection Sharing adapter";
 
-struct Problem {
-    title: String,
-    why: String,
-    remedy: String,
+pub(crate) struct Problem {
+    pub(crate) title: String,
+    pub(crate) why: String,
+    pub(crate) remedy: String,
 }
 
 pub(crate) struct Captured<'snapshot> {
@@ -92,7 +92,7 @@ pub(crate) fn check(check: &Check, captured: Option<&Captured<'_>>) -> String {
         .findings
         .iter()
         .enumerate()
-        .map(|(position, finding)| numbered(position + 1, &problem(finding)))
+        .map(|(position, finding)| numbered(position + 1, &check_problem(finding)))
         .collect();
     format!("{scope}\n{verdict}\n{players}\n{idle}{problems}")
 }
@@ -106,11 +106,6 @@ fn players_line(players: Players) -> String {
     }
 }
 
-pub(crate) fn check_problem(finding: &Finding) -> [String; 3] {
-    let Problem { title, why, remedy } = problem(finding);
-    [title, why, remedy]
-}
-
 fn numbered(number: usize, problem: &Problem) -> String {
     format!(
         "\n{number}. {}\n   {}\n   What to do: {}\n",
@@ -118,7 +113,7 @@ fn numbered(number: usize, problem: &Problem) -> String {
     )
 }
 
-fn problem(finding: &Finding) -> Problem {
+pub(crate) fn check_problem(finding: &Finding) -> Problem {
     match finding {
         Finding::Npcap(problem) => npcap(*problem),
         Finding::AdaptersUnlisted(failure) => adapters_unlisted(failure),

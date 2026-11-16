@@ -32,6 +32,9 @@ enum Cell {
     Flag(bool),
 }
 
+const SESSION_FIRST_SEEN: &str = "session_first_seen";
+const SESSION_LAST_SEEN: &str = "session_last_seen";
+
 const LEADING_COLUMNS: &[Column] = &[
     Column {
         name: "address",
@@ -231,7 +234,7 @@ const TRAILING_COLUMNS: &[Column] = &[
         },
     },
     Column {
-        name: "session_first_seen",
+        name: SESSION_FIRST_SEEN,
         cell: |sighting, _| {
             sighting
                 .session
@@ -239,7 +242,7 @@ const TRAILING_COLUMNS: &[Column] = &[
         },
     },
     Column {
-        name: "session_last_seen",
+        name: SESSION_LAST_SEEN,
         cell: |sighting, _| {
             sighting
                 .session
@@ -387,8 +390,8 @@ fn traffic_cells(
 
 fn join_cells(join: &StoredJoin) -> impl Iterator<Item = Named> {
     [
-        ("session_first_seen", Cell::Time(join.first)),
-        ("session_last_seen", Cell::Time(join.last)),
+        (SESSION_FIRST_SEEN, Cell::Time(join.first)),
+        (SESSION_LAST_SEEN, Cell::Time(join.last)),
     ]
     .into_iter()
     .chain(amount_cells(&SENT, Some(join.sent)))

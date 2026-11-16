@@ -128,7 +128,7 @@ impl ListRow {
         Self {
             key: status.key.to_owned(),
             owner: status.owner.to_owned(),
-            age: wording::list_age(&status.age, status.is_stale, status.is_fetching, now),
+            age: wording::list_age(status, now),
             records: status
                 .records
                 .map_or_else(String::new, |records| records.to_string()),

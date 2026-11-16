@@ -70,7 +70,7 @@ fn rows<Row: Copy>(
     endpoint: impl Fn(Row) -> Endpoint,
 ) -> Vec<Endpoint> {
     let count = table
-        .first_chunk::<4>()
+        .first_chunk::<{ size_of::<u32>() }>()
         .map_or(0, |count| u32::from_ne_bytes(*count));
     let count = usize::try_from(count).unwrap_or(usize::MAX);
     table

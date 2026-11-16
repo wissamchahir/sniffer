@@ -122,6 +122,13 @@ impl Ledger {
     }
 }
 
+#[derive(Default)]
+struct RetryColumns {
+    streak: String,
+    not_before: String,
+    told: &'static str,
+}
+
 pub(crate) fn encode<'memory>(
     memories: impl IntoIterator<Item = (&'memory str, &'memory Memory)>,
 ) -> Vec<u8> {
@@ -131,15 +138,17 @@ pub(crate) fn encode<'memory>(
         let error = memory.error().map(|error| error.kind().word());
         let retry = memory.retry().and_then(|retry| {
             let not_before = seconds(Some(retry.not_before()));
-            (!not_before.is_empty()).then(|| {
-                (
-                    retry.streak().to_string(),
-                    not_before,
-                    if retry.is_told() { TOLD } else { "" }.to_owned(),
-                )
+            (!not_before.is_empty()).then(|| RetryColumns {
+                streak: retry.streak().to_string(),
+                not_before,
+                told: if retry.is_told() { TOLD } else { "" },
             })
         });
-        let (streak, not_before, told) = retry.unwrap_or_default();
+        let RetryColumns {
+            streak,
+            not_before,
+            told,
+        } = retry.unwrap_or_default();
         let stamp = memory.stamp().map(Stamp::name);
         let _ = writeln!(
             ledger,

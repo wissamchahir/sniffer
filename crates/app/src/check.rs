@@ -65,12 +65,12 @@ fn check_json(check: &Check, seconds: Option<u64>) -> Json {
         .findings
         .iter()
         .map(|finding| {
-            let [title, why, remedy] = wording::check_problem(finding);
+            let problem = wording::check_problem(finding);
             Json::Object(vec![
                 ("kind", Json::text(kind(finding))),
-                ("title", Json::Text(title)),
-                ("why", Json::Text(why)),
-                ("what_to_do", Json::Text(remedy)),
+                ("title", Json::Text(problem.title)),
+                ("why", Json::Text(problem.why)),
+                ("what_to_do", Json::Text(problem.remedy)),
             ])
         })
         .collect();

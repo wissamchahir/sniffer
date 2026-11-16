@@ -6,8 +6,8 @@ use sniffer_engine::hiding::{Rule, RuleKind, Target};
 use sniffer_engine::http::{FetchError, HttpsAddress};
 use sniffer_engine::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched};
 use sniffer_engine::lists::{
-    Age, Failure, FailureKind, LedgerProblem, ListsProblem, ParseError, SavedFailure, Trial,
-    UnreadLedger,
+    Age, Failure, FailureKind, LedgerProblem, ListStatus, ListsProblem, ParseError, SavedFailure,
+    Trial, UnreadLedger,
 };
 use sniffer_engine::location::GeoIpError;
 
@@ -345,15 +345,19 @@ pub(crate) fn tried(trial: &Trial) -> String {
     }
 }
 
-pub(crate) fn list_age(age: &Age, is_stale: bool, is_fetching: bool, now: SystemTime) -> String {
-    let age = match age {
+pub(crate) fn list_age(status: &ListStatus, now: SystemTime) -> String {
+    let age = match &status.age {
         Age::NotDownloadedYet => "Not downloaded yet".to_owned(),
         Age::BuiltIn => "Built in".to_owned(),
         Age::Updated(updated) => format!("Updated {}", ago(now, *updated)),
         Age::Unknown => "Downloaded, age unknown".to_owned(),
     };
-    let stale = if is_stale { ", stale" } else { "" };
-    let fetching = if is_fetching { ", refreshing" } else { "" };
+    let stale = if status.is_stale { ", stale" } else { "" };
+    let fetching = if status.is_fetching {
+        ", refreshing"
+    } else {
+        ""
+    };
     format!("{age}{stale}{fetching}")
 }
 

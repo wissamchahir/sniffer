@@ -15,6 +15,8 @@ pub const VERSION: u32 = 1;
 pub const LONGEST_FILE: usize = 67_108_864;
 pub const MOST_ADDRESSES: usize = PEER_LIMIT;
 
+const FORMAT_KEY: &str = "format";
+const VERSION_KEY: &str = "version";
 const LONGEST_ADDRESS_LINE: usize = 64;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -161,13 +163,13 @@ impl NotebookFile {
 
     fn parse(bytes: &[u8]) -> Result<Self, ImportFailure> {
         let root = json::parse(bytes).ok_or(ImportFailure::NotJson)?;
-        let name = root.member("format").and_then(Json::text);
+        let name = root.member(FORMAT_KEY).and_then(Json::text);
         if name != Some(FORMAT) {
             return Err(ImportFailure::WrongFormat {
                 found: name.map(Message::new),
             });
         }
-        let version = match root.member("version") {
+        let version = match root.member(VERSION_KEY) {
             Some(Json::Number(number)) => *number,
             _ => return Err(ImportFailure::WrongVersion),
         };
@@ -278,11 +280,11 @@ impl NotebookFile {
                 .collect(),
         );
         let root = Json::Object(vec![
-            ("format".to_owned(), Json::Text(FORMAT.to_owned())),
-            ("version".to_owned(), Json::Number(f64::from(VERSION))),
-            ("labels".to_owned(), labels),
-            ("notes".to_owned(), notes),
-            ("lists".to_owned(), lists),
+            (FORMAT_KEY.to_owned(), Json::Text(FORMAT.to_owned())),
+            (VERSION_KEY.to_owned(), Json::Number(f64::from(VERSION))),
+            (Section::Labels.name().to_owned(), labels),
+            (Section::Notes.name().to_owned(), notes),
+            (Section::Lists.name().to_owned(), lists),
         ]);
         format!("{}\n", json::print(&root))
     }

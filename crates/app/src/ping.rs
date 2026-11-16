@@ -51,6 +51,38 @@ struct Listed {
     notes: PeerNotes,
 }
 
+enum Pinged<'listed> {
+    Address,
+    Peer(&'listed Listed),
+}
+
+impl Pinged<'_> {
+    fn is_peer(&self) -> bool {
+        matches!(self, Self::Peer(_))
+    }
+
+    fn label(&self) -> Option<&String> {
+        match self {
+            Self::Address => None,
+            Self::Peer(listed) => listed.notes.label.as_ref(),
+        }
+    }
+
+    fn heading(&self, target: IpAddr, count: u32, timeout: Duration) -> String {
+        match self {
+            Self::Address => wording::pinging(target, count, timeout),
+            Self::Peer(_) => wording::pinging_peer(target, count, timeout),
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
+        match self {
+            Self::Address => Vec::new(),
+            Self::Peer(listed) => peer_lines(listed),
+        }
+    }
+}
+
 fn listed(peer: IpAddr, host: &Host<'_>) -> Result<Listed, CommandFailure> {
     with_storage(host, |storage| {
         let notes = storage.notes(peer)?;
@@ -93,7 +125,13 @@ fn ping(
     };
     let target = echo_address(given)?;
     let options = options(rest, wording::PING_ADDRESS_OPTIONS)?;
-    send(request(target, &options)?, None, output, format, host)
+    send(
+        request(target, &options)?,
+        &Pinged::Address,
+        output,
+        format,
+        host,
+    )
 }
 
 fn ping_peer(
@@ -109,7 +147,7 @@ fn ping_peer(
     let peer = address(&options)?;
     let request = request(peer, &options)?;
     let listed = listed(peer, host)?;
-    send(request, Some(&listed), output, format, host)
+    send(request, &Pinged::Peer(&listed), output, format, host)
 }
 
 pub(crate) fn reply_members(reply: &Reply) -> Vec<(&'static str, Json)> {
@@ -165,7 +203,7 @@ fn tally_json(tally: &Tally) -> Json {
 
 fn send(
     request: PingRequest,
-    listed: Option<&Listed>,
+    pinged: &Pinged<'_>,
     output: &mut dyn Write,
     format: Format,
     host: &Host<'_>,
@@ -181,13 +219,8 @@ fn send(
             output,
             format,
             || {
-                let heading = if listed.is_some() {
-                    wording::pinging_peer(target, count, timeout)
-                } else {
-                    wording::pinging(target, count, timeout)
-                };
-                let mut lines = vec![heading];
-                lines.extend(listed.map_or_default(peer_lines));
+                let mut lines = vec![pinged.heading(target, count, timeout)];
+                lines.extend(pinged.lines());
                 table::text(&lines)
             },
             || {
@@ -196,14 +229,8 @@ fn send(
                     ("target", Json::address(target)),
                     ("count", Json::count(count)),
                     ("timeout_seconds", Json::Seconds(timeout)),
-                    ("is_peer", Json::Flag(listed.is_some())),
-                    (
-                        "label",
-                        Json::optional(
-                            listed.and_then(|listed| listed.notes.label.as_ref()),
-                            Json::text,
-                        ),
-                    ),
+                    ("is_peer", Json::Flag(pinged.is_peer())),
+                    ("label", Json::optional(pinged.label(), Json::text)),
                 ])
             },
         )?;
@@ -225,7 +252,7 @@ fn send(
             format,
             || {
                 let mut text = format!("\n{}", wording::ping_tally(target, count, &tally));
-                if listed.is_some() && tally.sent > 0 {
+                if pinged.is_peer() && tally.sent > 0 {
                     text.push_str(&wording::peer_verdict(target, tally.answered > 0));
                     text.push('\n');
                 }
