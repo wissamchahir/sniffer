@@ -1,5 +1,6 @@
 use std::fmt::Display;
 
+use sniffer_engine::hiding::RuleId;
 use sniffer_engine::rates::Factors;
 use sniffer_engine::source::Sourced;
 
@@ -60,8 +61,8 @@ pub(crate) fn hidden_count(count: usize) -> String {
     counted(count, "hidden", "hidden")
 }
 
-pub(crate) fn hidden_by(row: &str, rule: u64, target: &str) -> String {
-    format!("{row}, hidden by rule {rule}: {target}")
+pub(crate) fn hidden_by(row: &str, rule: RuleId, target: &str) -> String {
+    format!("{row}, hidden by rule {}: {target}", rule.0)
 }
 
 pub(crate) fn sighting_storage_problem(problem: &str) -> String {

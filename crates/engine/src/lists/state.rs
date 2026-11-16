@@ -10,7 +10,7 @@ use super::failure::Failure;
 use super::ledger::{Ledger, LedgerProblem};
 use super::refresh;
 use super::refresh::{Existing, Index, Refreshed};
-use super::schedule::{ListsService, Trial};
+use super::schedule::{ListsService, Trial, Watching};
 use super::upkeep::{Memory, Stamp, file_name};
 use crate::StaticText;
 use crate::cache::{FileName, LISTS_SHELF, Shelf};
@@ -420,9 +420,10 @@ impl ListsService {
     }
 
     pub(super) fn publish_problem(&mut self, problem: Option<ListsProblem>) {
-        let problem = match (&self.watch_problem, problem) {
-            (Some(watch), Some(problem)) => Some(ListsProblem::Many(vec![watch.clone(), problem])),
-            (Some(watch), None) => Some(watch.clone()),
+        let watch = matches!(self.watching, Watching::Unwatched).then_some(ListsProblem::Unwatched);
+        let problem = match (watch, problem) {
+            (Some(watch), Some(problem)) => Some(ListsProblem::Many(vec![watch, problem])),
+            (Some(watch), None) => Some(watch),
             (None, problem) => problem,
         };
         let _ = self.lists.update_if(

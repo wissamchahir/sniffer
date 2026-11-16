@@ -16,7 +16,8 @@ use crate::command::{
 };
 
 use super::general::{
-    AUTOMATIC, JSON_ONLY, JSON_OPTION, ago, counted, folder_error, shown, unreached,
+    AUTOMATIC, HTTP_STACK_NOT_OPENED, JSON_ONLY, JSON_OPTION, ago, counted, folder_error,
+    http_stack_failure, shown, unreached,
 };
 use super::lookups::as_number;
 
@@ -418,7 +419,7 @@ fn failure_kind(kind: FailureKind) -> &'static str {
     match kind {
         FailureKind::Unknown => "the last download failed",
         FailureKind::Address => "the list's address is no HTTPS address",
-        FailureKind::Stack => "Sniffer couldn't open Windows' HTTP stack",
+        FailureKind::Stack => HTTP_STACK_NOT_OPENED,
         FailureKind::Unreachable => "the server can't be reached",
         FailureKind::Status => "the server answered with an error code",
         FailureKind::TooLarge => "the download passed its ceiling",
@@ -448,12 +449,7 @@ fn failure_kind(kind: FailureKind) -> &'static str {
 pub(crate) fn list_failure(failure: &Failure) -> String {
     let words = match failure {
         Failure::Address(address) => format!("{address} is no HTTPS address"),
-        Failure::Fetch(FetchError::Stack(reason)) => {
-            format!(
-                "Sniffer couldn't open Windows' HTTP stack: {}",
-                reason.text()
-            )
-        }
+        Failure::Fetch(FetchError::Stack(reason)) => http_stack_failure(reason),
         Failure::Fetch(FetchError::Unreachable(reason)) => {
             format!("the server can't be reached: {}", unreached(reason))
         }

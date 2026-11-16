@@ -309,7 +309,7 @@ fn hidden_lines(sightings: &Sightings) -> Vec<String> {
     lines.extend(hidden.into_iter().map(|(sighting, rule)| {
         wording::hidden_by(
             &classification_row(sighting),
-            rule.id.0,
+            rule.id,
             &wording::shown(&wording::rule_target(&rule.target)),
         )
     }));

@@ -86,16 +86,12 @@ impl Category {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Share(u32);
 
 impl Share {
     pub(crate) const fn of(hundredths: u32) -> Self {
         Self(hundredths)
-    }
-
-    pub(crate) const fn value(self) -> u32 {
-        self.0
     }
 }
 

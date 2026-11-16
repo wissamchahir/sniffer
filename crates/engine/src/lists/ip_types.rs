@@ -449,7 +449,7 @@ impl Lists {
             return None;
         };
         let (highest, share_shelved) = facts.share?;
-        let highest = highest.map_or(0, Share::value);
+        let highest = highest.unwrap_or_default();
         let is_flagged = facts.flagged.is_some();
         let tables = self.tables();
         if highest >= tables.hosting_share_cap()

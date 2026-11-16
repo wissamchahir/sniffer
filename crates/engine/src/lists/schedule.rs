@@ -55,6 +55,12 @@ pub(super) enum Happening {
     Tried(u64, Trial),
 }
 
+pub(super) enum Watching {
+    NotStarted,
+    Reach(#[expect(dead_code, reason = "held until the service drops it")] Box<dyn Send>),
+    Unwatched,
+}
+
 pub struct ListsService {
     pub(super) lists: Publisher<Lists>,
     pub(super) system: Arc<dyn ListsSystem>,
@@ -63,8 +69,7 @@ pub struct ListsService {
     pub(super) mailbox: Mailbox<Self>,
     pub(super) special: Arc<Registry>,
     pub(super) place: Option<ListCache>,
-    pub(super) watch: Option<Box<dyn Send>>,
-    pub(super) watch_problem: Option<ListsProblem>,
+    pub(super) watching: Watching,
     pub(super) running: Option<ListRun>,
     pub(super) link: Link,
     pub(super) is_capturing: bool,
@@ -145,8 +150,7 @@ impl ListsService {
             mailbox,
             special: settings.special,
             place: None,
-            watch: None,
-            watch_problem: None,
+            watching: Watching::NotStarted,
             running: None,
             link: Link::Unsure,
             is_capturing: false,
@@ -256,15 +260,16 @@ impl Service for ListsService {
 
     fn begin(&mut self, now: Moment) {
         self.next_check = now.instant + self.check_every;
-        self.watch = self.network.watch_reach(
+        let watch = self.network.watch_reach(
             self.mailbox
                 .sink(|reach| Event(Happening::Link(Link::from_reach(reach)))),
         );
-        let is_unwatched = self.watch.is_none();
-        if is_unwatched {
+        self.watching = if let Some(watch) = watch {
+            Watching::Reach(watch)
+        } else {
             self.link = Link::Up;
-            self.watch_problem = Some(ListsProblem::Unwatched);
-        }
+            Watching::Unwatched
+        };
         let place = match &self.folders {
             Ok(folders) => ListCache::open(folders),
             Err(error) => Err(error.clone()),

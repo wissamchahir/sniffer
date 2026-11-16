@@ -71,10 +71,10 @@ impl Pinged<'_> {
         }
     }
 
-    fn heading(&self, target: IpAddr, count: u32, timeout: Duration) -> String {
+    fn heading(&self, request: &PingRequest) -> String {
         match self {
-            Self::Address => wording::pinging(target, count, timeout),
-            Self::Peer(_) => wording::pinging_peer(target, count, timeout),
+            Self::Address => wording::pinging(request),
+            Self::Peer(_) => wording::pinging_peer(request),
         }
     }
 
@@ -222,7 +222,7 @@ fn send(
             output,
             format,
             || {
-                let mut lines = vec![pinged.heading(target, count, timeout)];
+                let mut lines = vec![pinged.heading(&request)];
                 lines.extend(pinged.lines());
                 table::text(&lines)
             },

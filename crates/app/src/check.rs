@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::time::Duration;
 
 use sniffer_engine::check::{Check, Finding, Players};
 use sniffer_engine::sniffer::Need;
@@ -45,7 +46,7 @@ fn check(
             output,
             format,
             || wording::check(&check, captured.as_ref()),
-            || check_json(&check, longest.map(|longest| longest.as_secs())),
+            || check_json(&check, longest),
         )?;
         if check.findings.is_empty() {
             Ok(())
@@ -55,7 +56,7 @@ fn check(
     })
 }
 
-fn check_json(check: &Check, seconds: Option<u64>) -> Json {
+fn check_json(check: &Check, longest: Option<Duration>) -> Json {
     let peers_shown = match check.players {
         Players::NotCaptured => None,
         Players::NoneShown => Some(0),
@@ -75,7 +76,10 @@ fn check_json(check: &Check, seconds: Option<u64>) -> Json {
         })
         .collect();
     Json::Object(vec![
-        ("capture_seconds", Json::optional(seconds, Json::Number)),
+        (
+            "capture_seconds",
+            Json::optional(longest, |longest| Json::Number(longest.as_secs())),
+        ),
         ("peers_shown", Json::optional(peers_shown, Json::count)),
         ("problems", Json::List(problems)),
     ])

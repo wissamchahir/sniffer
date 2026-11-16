@@ -2,7 +2,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use sniffer_engine::line::{Reply, Unreachable};
-use sniffer_engine::ping::Tally;
+use sniffer_engine::ping::{PingRequest, Tally};
 
 use super::general::{JSON_LINES_OPTION, MICROSECONDS_PER_MILLISECOND, counted};
 use crate::command::{COUNT_FLAG, CommandOption, CommandText, PEER_FLAG, TIMEOUT_FLAG};
@@ -69,20 +69,20 @@ pub(crate) fn not_a_listed_peer(address: IpAddr) -> String {
     )
 }
 
-fn waiting(count: u32, timeout: Duration) -> String {
+fn waiting(request: &PingRequest) -> String {
     format!(
         "with {}, waiting up to {} for each.",
-        counted(count, "echo", "echoes"),
-        milliseconds(timeout)
+        counted(request.count, "echo", "echoes"),
+        milliseconds(request.timeout)
     )
 }
 
-pub(crate) fn pinging(target: IpAddr, count: u32, timeout: Duration) -> String {
-    format!("Pinging {target} {}", waiting(count, timeout))
+pub(crate) fn pinging(request: &PingRequest) -> String {
+    format!("Pinging {} {}", request.target, waiting(request))
 }
 
-pub(crate) fn pinging_peer(peer: IpAddr, count: u32, timeout: Duration) -> String {
-    format!("Pinging peer {peer} {}", waiting(count, timeout))
+pub(crate) fn pinging_peer(request: &PingRequest) -> String {
+    format!("Pinging peer {} {}", request.target, waiting(request))
 }
 
 pub(crate) fn peer_verdict(peer: IpAddr, is_answered: bool) -> String {

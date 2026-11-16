@@ -9,6 +9,7 @@ use sniffer_engine::text;
 use sniffer_engine::times::PeerTimes;
 
 use super::general::{MICROSECONDS_PER_MILLISECOND, NONE, counted};
+use super::sightings::NEVER;
 use super::{UNKNOWN, duration, shown, traffic, utc};
 
 pub(crate) const NEVER_SEEN: &str = "Never seen.";
@@ -108,7 +109,7 @@ fn time_text(time: Option<SystemTime>) -> String {
 }
 
 fn rejoin_text(time: Option<SystemTime>) -> String {
-    time.map_or_else(|| "Never".to_owned(), utc)
+    time.map_or_else(|| NEVER.to_owned(), utc)
 }
 
 fn stay_text(stayed: Option<Duration>) -> String {

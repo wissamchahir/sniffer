@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::http::Unreached;
+use sniffer_engine::message::Message;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::rates::Rate;
 use sniffer_engine::service::{Cause, StartError, StartFailure, Step, Stopped};
@@ -18,6 +19,11 @@ use super::lists::CREDITS_HEADING;
 use super::storage::storage_problem;
 
 pub(super) const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
+pub(crate) const HTTP_STACK_NOT_OPENED: &str = "Sniffer couldn't open Windows' HTTP stack";
+
+pub(crate) fn http_stack_failure(reason: &Message) -> String {
+    format!("{HTTP_STACK_NOT_OPENED}: {}", reason.text())
+}
 
 pub(crate) fn unreached(reason: &Unreached) -> String {
     match reason {

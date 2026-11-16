@@ -9,7 +9,9 @@ use sniffer_engine::lookups::{
     HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending, ResolvedHostname,
 };
 
-use super::general::{JSON_ONLY, UNKNOWN, folder_error, shown, source, unreached};
+use super::general::{
+    JSON_ONLY, UNKNOWN, folder_error, http_stack_failure, shown, source, unreached,
+};
 
 pub(crate) const DETAILS_COMMAND: CommandText = CommandText {
     usage: "sniffer details ADDRESS [--json]",
@@ -183,10 +185,7 @@ fn lookup_failure(failure: &LookupFailure) -> String {
 
 fn fetch_failure(failure: &FetchError) -> String {
     match failure {
-        FetchError::Stack(reason) => format!(
-            "Sniffer couldn't open Windows' HTTP stack: {}",
-            reason.text()
-        ),
+        FetchError::Stack(reason) => http_stack_failure(reason),
         FetchError::Unreachable(reason) => {
             format!("Couldn't reach the registry: {}", unreached(reason))
         }

@@ -63,7 +63,7 @@ fn traceroute(
                 ])
             },
         )?;
-        let mut last_hop = 0;
+        let mut last_hop = None;
         let ending = loop {
             match trace.next(host.is_interrupted) {
                 Step::Hop(hop) => {
@@ -84,7 +84,7 @@ fn traceroute(
                             ])
                         },
                     )?;
-                    last_hop = hop.number;
+                    last_hop = Some(hop.number);
                 }
                 Step::Ended(ending) => break ending,
             }
@@ -108,7 +108,7 @@ fn traceroute(
     })
 }
 
-fn ending_json(ending: Ending, last_hop: u8) -> Json {
+fn ending_json(ending: Ending, last_hop: Option<u8>) -> Json {
     let (word, from, unreachable, code) = match ending {
         Ending::Reached => ("reached", None, None, None),
         Ending::Unreachable { from, kind } => ("unreachable", Some(from), Some(kind), None),
@@ -119,7 +119,7 @@ fn ending_json(ending: Ending, last_hop: u8) -> Json {
     Json::Object(vec![
         (KIND_KEY, Json::text("end")),
         ("ending", Json::text(word)),
-        ("last_hop", Json::count(last_hop)),
+        ("last_hop", Json::count(last_hop.unwrap_or_default())),
         ("from", Json::optional(from, Json::address)),
         ("unreachable", Json::optional(unreachable, unreachable_json)),
         ("code", Json::optional(code, Json::count)),
