@@ -247,7 +247,7 @@ fn device_filter(capture: &Snapshot) -> Option<Finding> {
 }
 
 fn is_known_server(row: &Sighting) -> bool {
-    match row.classification {
+    match &row.classification {
         Classification::Known(typing) => matches!(
             typing.ip_type,
             IpType::GameServer | IpType::Relay | IpType::Hosting

@@ -245,11 +245,17 @@ The maintainer gave Sniffer permission to use these registries on 2026-11-15.
 | Data                                                                                      | How it arrives                                                             |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | IANA special ranges                                                                       | Built into the .exe for IPv4 and IPv6                                      |
+| Sniffer's network tables, the company networks, words and caps of IP types                | Built into the .exe, and daily from Sniffer's own server, Sniffer's choice |
 | ip-location-db's country and AS files                                                     | Built into the .exe for IPv4                                               |
 | DB-IP City Lite                                                                           | Downloaded on first run when no capture runs, about 60 MB, 127 MB unpacked |
 | Every other list                                                                          | Downloaded on first run, then refreshed                                    |
 
 So country and AS number work on a first run offline for IPv4, and Local works for either family.
+The network tables are the `network-tables` list, from [`network-tables.json`](https://sniffer.rs/data/network-tables.json), so a corrected or added row reaches Sniffer without a new .exe.
+Until that address serves the file, its download fails, `sniffer lists` shows its age as "Built in" beside that error, and Sniffer keeps using the copy built into the .exe.
+`scripts/check-network-tables.sh` fetches each row's source with GET, on macOS, Linux or Git Bash with `curl` and `jq`, checks that it still names the row's holder or word, checks each network's holder on [RIPEstat](https://stat.ripe.net/), and prints each row that no longer holds, so the file can be checked again before each publish.
+A row whose RIPEstat holder is spelled otherwise than its registry's names RIPEstat's spelling too, like AS45700's former holder, and a row that is Sniffer's own choice has nothing to fetch, so the script only counts it.
+The session owners in [peers.md](../concepts/peers.md) and the networks a hide rule asks to confirm come from the built-in copy only, so `sniffer analyse` and `sniffer watch` give one address the same owner.
 The daily country and AS downloads add IPv6 answers.
 
 ### Refreshing

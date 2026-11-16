@@ -34,6 +34,10 @@ Education comes before ISP, because APNIC counts users on university networks to
 
 ## Rules
 
+Every network, word and cap below is a row of [`network-tables.json`](../../crates/engine/src/lists/network-tables.json), which names the registry record that proves it and the date it was checked, or "Sniffer's own choice, unmeasured" with the date it was chosen.
+A network's row names its registry holder, as its RDAP record gave it on 2026-11-16.
+Sniffer builds that file in and downloads it again each day, as [ip-data.md](../reference/ip-data.md#built-in-or-downloaded) says, so the tables below are the built-in copy.
+
 ### Local
 
 The address is multicast, or the most specific IANA special-purpose range it falls in isn't globally reachable.

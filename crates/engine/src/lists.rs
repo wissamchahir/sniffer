@@ -9,11 +9,11 @@ pub mod ip_types;
 mod known_digests;
 mod ledger;
 mod month;
-mod names;
 mod observed;
 mod refresh;
 mod schedule;
 mod state;
+pub(crate) mod tables;
 #[cfg(test)]
 pub(crate) mod tests;
 mod upkeep;

@@ -93,7 +93,7 @@ impl Target {
                 .as_deref()
                 .is_some_and(|found| fold_case(found) == fold_case(organization)),
             Self::Type(ip_type) => matches!(
-                peer.classification,
+                &peer.classification,
                 Classification::Known(typing) if typing.ip_type == *ip_type
             ),
             Self::Country(country) => peer.country.as_ref() == Some(&country.code),

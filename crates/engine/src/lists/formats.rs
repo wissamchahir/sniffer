@@ -36,6 +36,9 @@ pub enum ParseError {
     NoPageFile { starts: String, ends: String },
     TwoPageFiles { first: String, second: String },
     NoRegistryRows,
+    NoTables,
+    BadTableRow { list: String, row: usize },
+    NoTableCap(String),
 }
 
 impl From<JsonError> for ParseError {

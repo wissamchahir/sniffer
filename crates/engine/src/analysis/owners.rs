@@ -1,19 +1,18 @@
 use std::net::IpAddr;
 
-use crate::company::{MICROSOFT_NETWORKS, ROCKSTAR_NETWORKS, SONY_NETWORKS};
+use crate::lists::tables::{NetworkTable, NetworkTables};
 use crate::location::{AsNumber, Location, Locations};
 use crate::session::{Owner, Owners};
 
-const COMPANIES: [(&[u32], Owner); 3] = [
-    (ROCKSTAR_NETWORKS, Owner::Company),
-    (SONY_NETWORKS, Owner::PartyHost),
-    (MICROSOFT_NETWORKS, Owner::PartyHost),
+const OWNERS: [(NetworkTable, Owner); 2] = [
+    (NetworkTable::GameCompany, Owner::Company),
+    (NetworkTable::PartyHost, Owner::PartyHost),
 ];
 
 fn owner_of(network: AsNumber) -> Owner {
-    COMPANIES
+    OWNERS
         .iter()
-        .find(|(networks, _)| networks.contains(&network.number()))
+        .find(|(table, _)| NetworkTables::built_in().has_network(*table, network.number()))
         .map_or(Owner::Unlisted, |(_, owner)| *owner)
 }
 

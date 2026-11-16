@@ -45,6 +45,7 @@ pub(crate) enum ListKind {
     Countries,
     Networks,
     Cities,
+    Tables,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1018,6 +1019,21 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 },
             },
         },
+        is_built_in: true,
+        every: DAILY,
+        credit: None,
+    },
+    CatalogueEntry {
+        key: "network-tables",
+        owner: "Sniffer",
+        kind: ListKind::Tables,
+        source: ListSource::Feed(Remote {
+            address: "https://sniffer.rs/data/network-tables.json",
+            expected: Expected {
+                measured: Bytes::of(17_011),
+                conditional: Unconditional,
+            },
+        }),
         is_built_in: true,
         every: DAILY,
         credit: None,

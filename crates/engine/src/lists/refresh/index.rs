@@ -6,6 +6,7 @@ use super::super::catalogue::{CatalogueEntry, ListKind};
 use super::super::failure::{Failure, SavedFailure};
 use super::super::formats::{self, ParseError};
 use super::super::index::{Blocks, Categories, Category, Makers, Networks, Shares};
+use super::super::tables::NetworkTables;
 use super::super::upkeep::{Stamp, file_name};
 use super::failures::unreadable;
 use crate::cache::Shelf;
@@ -22,6 +23,7 @@ pub(crate) enum Index {
     Special(SpecialBlocks),
     Database(Arc<MaxMindDatabase>),
     Cities(Arc<Cities>),
+    Tables(NetworkTables),
 }
 
 impl Index {
@@ -35,6 +37,7 @@ impl Index {
             Self::Special(blocks) => blocks.records(),
             Self::Database(database) => database.records(),
             Self::Cities(cities) => cities.records(),
+            Self::Tables(tables) => tables.records(),
         }
     }
 
@@ -47,7 +50,8 @@ impl Index {
             | Self::Networks(_)
             | Self::Shares(_)
             | Self::Makers(_)
-            | Self::Special(_) => self.records() == 0,
+            | Self::Special(_)
+            | Self::Tables(_) => self.records() == 0,
         }
     }
 
@@ -60,7 +64,8 @@ impl Index {
             | Self::Networks(_)
             | Self::Shares(_)
             | Self::Makers(_)
-            | Self::Special(_) => return Ok(self),
+            | Self::Special(_)
+            | Self::Tables(_) => return Ok(self),
         };
         match walked {
             Ok(_) => Ok(self),
@@ -77,7 +82,8 @@ impl Index {
             | Self::Shares(_)
             | Self::Makers(_)
             | Self::Special(_)
-            | Self::Database(_) => self,
+            | Self::Database(_)
+            | Self::Tables(_) => self,
         }
     }
 
@@ -90,7 +96,8 @@ impl Index {
             | Self::Networks(_)
             | Self::Shares(_)
             | Self::Makers(_)
-            | Self::Special(_) => None,
+            | Self::Special(_)
+            | Self::Tables(_) => None,
         }
     }
 
@@ -103,7 +110,8 @@ impl Index {
             | Self::Makers(_)
             | Self::Special(_)
             | Self::Database(_)
-            | Self::Cities(_) => None,
+            | Self::Cities(_)
+            | Self::Tables(_) => None,
         }
     }
 
@@ -116,7 +124,8 @@ impl Index {
             | Self::Makers(_)
             | Self::Special(_)
             | Self::Database(_)
-            | Self::Cities(_) => None,
+            | Self::Cities(_)
+            | Self::Tables(_) => None,
         }
     }
 
@@ -129,7 +138,8 @@ impl Index {
             | Self::Makers(_)
             | Self::Special(_)
             | Self::Database(_)
-            | Self::Cities(_) => None,
+            | Self::Cities(_)
+            | Self::Tables(_) => None,
         }
     }
 
@@ -142,7 +152,8 @@ impl Index {
             | Self::Makers(_)
             | Self::Special(_)
             | Self::Database(_)
-            | Self::Cities(_) => None,
+            | Self::Cities(_)
+            | Self::Tables(_) => None,
         }
     }
 
@@ -155,7 +166,8 @@ impl Index {
             | Self::Makers(_)
             | Self::Special(_)
             | Self::Database(_)
-            | Self::Cities(_) => false,
+            | Self::Cities(_)
+            | Self::Tables(_) => false,
         }
     }
 
@@ -168,7 +180,8 @@ impl Index {
             | Self::Shares(_)
             | Self::Special(_)
             | Self::Database(_)
-            | Self::Cities(_) => None,
+            | Self::Cities(_)
+            | Self::Tables(_) => None,
         }
     }
 
@@ -180,6 +193,21 @@ impl Index {
             | Self::Networks(_)
             | Self::Shares(_)
             | Self::Makers(_)
+            | Self::Database(_)
+            | Self::Cities(_)
+            | Self::Tables(_) => None,
+        }
+    }
+
+    pub(crate) fn tables(&self) -> Option<&NetworkTables> {
+        match self {
+            Self::Tables(tables) => Some(tables),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_)
             | Self::Database(_)
             | Self::Cities(_) => None,
         }
@@ -198,7 +226,11 @@ impl Index {
                     locations.add_geofeed(key, Arc::clone(geofeed));
                 }
             }
-            Self::Categories(_) | Self::Networks(_) | Self::Shares(_) | Self::Makers(_) => {}
+            Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Tables(_) => {}
         }
     }
 }
@@ -221,6 +253,7 @@ impl ListKind {
             Self::Cities => Cities::open(download)
                 .map(|cities| Index::Cities(Arc::new(cities)))
                 .map_err(ParseError::GeoIp),
+            Self::Tables => NetworkTables::parse(&download).map(Index::Tables),
         }
     }
 }

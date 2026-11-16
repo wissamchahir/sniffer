@@ -105,6 +105,7 @@ A size is a dated measurement, since each owner updates its list, and PIA's list
 A page entry has a size for its page and a size for the file behind it.
 A checksummed entry has a size for its file and one for its checksum.
 DB-IP City Lite's unpacked size was measured by unpacking its download.
+The network-tables size is that of the copy built into the .exe, since its address serves no file yet, and a test fails when the two differ.
 `scripts/check-list-sizes.sh` downloads every list again with GET, on macOS, Linux or Git Bash with `curl`, and prints its live size beside the size recorded here, so anyone can re-measure them.
 
 | List                     | Measured bytes |
@@ -152,6 +153,7 @@ DB-IP City Lite's unpacked size was measured by unpacking its download.
 | user-country checksum    | 84             |
 | origin-asn file          | 10,606,287     |
 | origin-asn checksum      | 82             |
+| network-tables           | 17,011         |
 | dbip-city-lite           | 60,125,343     |
 | dbip-city-lite unpacked  | 126,873,350    |
 | ieee-mas                 | 676,450        |

@@ -310,7 +310,7 @@ impl Row {
         if let Some(rule) = &sighting.hidden_by {
             return Self::Hidden {
                 address: sighting.address,
-                classification: sighting.classification,
+                classification: sighting.classification.clone(),
                 rule: rule.id,
                 target: rule.target.clone(),
             };
@@ -324,7 +324,7 @@ impl Row {
             received: traffic
                 .map(|traffic| (traffic.received, traffic.received_rates.at(view.now))),
             last_packet: traffic.map(|traffic| traffic.last_packet),
-            classification: sighting.classification,
+            classification: sighting.classification.clone(),
             organization: sighting.organization.clone(),
             hostname: sighting.hostname.clone(),
             label: sighting.label.clone(),

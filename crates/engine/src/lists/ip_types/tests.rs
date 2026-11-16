@@ -5,7 +5,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::{
     Answer, Classification, Evidence, Hostname, IpType, LookupAnswers, Matched, PRECEDENCE,
-    Registered, Typing, has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
+    Registered, Typing,
 };
 use crate::VariantArray;
 use crate::block::IpRange;
@@ -15,6 +15,7 @@ use crate::lists::catalogue::{CATALOGUE, ListKind};
 use crate::lists::formats::{addresses, categories, shares};
 use crate::lists::index::{Blocks, Categories, Category, Networks, Share, Shares};
 use crate::lists::refresh::Index;
+use crate::lists::tables::{BUILT_IN, NetworkTables};
 use crate::lists::{Lists, Shelved};
 use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
@@ -196,14 +197,53 @@ fn gives_every_type_but_unknown_a_row_in_the_precedence_table() {
 }
 
 #[test]
+fn reads_company_networks_from_the_downloaded_tables_once_they_are_held() {
+    let rockstar_service = Ipv4Addr::new(192, 81, 241, 100);
+    let rockstar = Some(AsNumber(46_555));
+    let company = |ip_type| {
+        known(
+            ip_type,
+            Matched::Company {
+                name: "Rockstar".into(),
+                network: AsNumber(46_555),
+            },
+        )
+    };
+    assert_eq!(
+        shelves(vec![], &[]).classify_on(rockstar_service, rockstar, &SILENT),
+        company(IpType::GameServer)
+    );
+    let moved = BUILT_IN.replace(
+        r#""table": "game-server", "company": "Rockstar""#,
+        r#""table": "hosting", "company": "Rockstar""#,
+    );
+    let downloaded =
+        || Index::Tables(NetworkTables::parse(moved.as_bytes()).expect("the edited tables read"));
+    assert_eq!(
+        shelves(vec![("network-tables", downloaded())], &[]).classify_on(
+            rockstar_service,
+            rockstar,
+            &SILENT
+        ),
+        company(IpType::Hosting)
+    );
+    assert!(
+        shelves(vec![("network-tables", downloaded())], &["network-tables"])
+            .classify_on(rockstar_service, rockstar, &SILENT)
+            .typing()
+            .is_stale
+    );
+}
+
+#[test]
 fn keeps_the_first_row_that_matches_and_names_whose_list_it_was() {
     let lists = world(&[]);
     let rockstar = Matched::Company {
-        name: "Rockstar",
+        name: "Rockstar".into(),
         network: AsNumber(46_555),
     };
     let starlink = Matched::Company {
-        name: "Starlink",
+        name: "Starlink".into(),
         network: AsNumber(14_593),
     };
     for (address, network, expected) in [
@@ -238,7 +278,7 @@ fn keeps_the_first_row_that_matches_and_names_whose_list_it_was() {
             known(
                 IpType::Vpn,
                 Matched::Company {
-                    name: "Mullvad",
+                    name: "Mullvad".into(),
                     network: AsNumber(216_025),
                 },
             ),
@@ -269,7 +309,7 @@ fn keeps_the_first_row_that_matches_and_names_whose_list_it_was() {
             known(
                 IpType::Hosting,
                 Matched::Company {
-                    name: "Gcore",
+                    name: "Gcore".into(),
                     network: AsNumber(199_524),
                 },
             ),
@@ -707,7 +747,13 @@ fn reads_a_mobile_only_network_as_mobile_before_the_registered_rules() {
     for (name, network, address) in ANNOUNCED_ON_RIPESTAT {
         assert_eq!(
             lists.classify_on(address, Some(network), &unanswered),
-            known(IpType::Mobile, Matched::Company { name, network }),
+            known(
+                IpType::Mobile,
+                Matched::Company {
+                    name: name.into(),
+                    network,
+                }
+            ),
             "{name}"
         );
     }
@@ -742,7 +788,13 @@ fn reads_research_networks_ipverse_files_as_hosting_as_education() {
     for (name, network, address) in ANNOUNCED_ON_RIPESTAT {
         assert_eq!(
             lists.classify_on(address, Some(network), &SILENT),
-            known(IpType::Education, Matched::Company { name, network }),
+            known(
+                IpType::Education,
+                Matched::Company {
+                    name: name.into(),
+                    network,
+                }
+            ),
             "{name}"
         );
     }
@@ -782,7 +834,7 @@ fn reads_comcast_networks_ipverse_files_as_hosting_as_isp() {
             known(
                 IpType::Isp,
                 Matched::Company {
-                    name: "Comcast",
+                    name: "Comcast".into(),
                     network
                 }
             ),
@@ -925,17 +977,17 @@ fn reads_mobile_from_the_answers_and_waits_for_them() {
         (
             named("109.56.0.1.mobile.3.dk", true),
             Answer::Nothing,
-            Classification::Known(by_name),
+            Classification::Known(by_name.clone()),
         ),
         (
             named("109.56.0.1.mobile.3.dk", false),
             Answer::Nothing,
-            Classification::Known(hosting),
+            Classification::Known(hosting.clone()),
         ),
         (
             named("abts-north-dynamic-78.145.186.223.airtelbroadband.in", true),
             Answer::Found(Box::new(mobile_pool.clone())),
-            Classification::Known(hosting),
+            Classification::Known(hosting.clone()),
         ),
         (
             named(
@@ -943,37 +995,37 @@ fn reads_mobile_from_the_answers_and_waits_for_them() {
                 false,
             ),
             mobile_by_registration(),
-            Classification::Known(by_registration),
+            Classification::Known(by_registration.clone()),
         ),
         (
             Answer::Nothing,
             mobile_by_registration(),
-            Classification::Known(by_registration),
+            Classification::Known(by_registration.clone()),
         ),
         (
             Answer::Nothing,
             Answer::Nothing,
-            Classification::Known(hosting),
+            Classification::Known(hosting.clone()),
         ),
         (
             Answer::Waiting,
             Answer::Nothing,
-            Classification::Provisional(hosting),
+            Classification::Provisional(hosting.clone()),
         ),
         (
             Answer::Nothing,
             Answer::Waiting,
-            Classification::Provisional(hosting),
+            Classification::Provisional(hosting.clone()),
         ),
         (
             named("x.example.net", false),
             Answer::Offline,
-            Classification::Provisional(hosting),
+            Classification::Provisional(hosting.clone()),
         ),
         (
             Answer::Waiting,
             Answer::Found(Box::new(mobile_pool.clone())),
-            Classification::Provisional(by_registration),
+            Classification::Provisional(by_registration.clone()),
         ),
     ] {
         let heard = Heard {
@@ -985,7 +1037,10 @@ fn reads_mobile_from_the_answers_and_waits_for_them() {
             expected
         );
     }
-    assert_eq!(Classification::Provisional(hosting).typing(), hosting);
+    assert_eq!(
+        Classification::Provisional(hosting.clone()).typing(),
+        &hosting
+    );
 }
 
 #[test]
@@ -1255,7 +1310,10 @@ fn reads_mobile_names_from_the_measured_carriers() {
         "a-mbb-b.example.net",
         "myvzw.com",
     ] {
-        assert!(is_a_mobile_line_name(name), "{name}");
+        assert!(
+            NetworkTables::built_in().is_a_mobile_line_name(name),
+            "{name}"
+        );
     }
     for name in [
         "95-209-113-12.bredband.example.se",
@@ -1264,7 +1322,10 @@ fn reads_mobile_names_from_the_measured_carriers() {
         "notmyvzw.com",
         "myvzw.com.example.net",
     ] {
-        assert!(!is_a_mobile_line_name(name), "{name}");
+        assert!(
+            !NetworkTables::built_in().is_a_mobile_line_name(name),
+            "{name}"
+        );
     }
 }
 
@@ -1277,9 +1338,12 @@ fn reads_fixed_lines_from_the_measured_carriers() {
         "abts-north-dynamic-246.32.79.171.airtelbroadband.in",
         "c-1-2-3-4.hsd1.cable.example.net",
     ] {
-        assert!(is_a_fixed_line_name(name), "{name}");
+        assert!(
+            NetworkTables::built_in().is_a_fixed_line_name(name),
+            "{name}"
+        );
     }
-    assert!(!is_a_fixed_line_name("109.56.0.1.mobile.3.dk"));
+    assert!(!NetworkTables::built_in().is_a_fixed_line_name("109.56.0.1.mobile.3.dk"));
 }
 
 #[test]
@@ -1301,7 +1365,10 @@ fn reads_mobile_registrations_from_the_measured_carriers() {
         "MF-CENTER-3G-Static-Pool",
         "Center Branch of OJSC MegaFon GPRS Static Pool",
     ] {
-        assert!(has_a_mobile_network(text), "{text}");
+        assert!(
+            NetworkTables::built_in().has_a_mobile_network(text),
+            "{text}"
+        );
     }
     for text in [
         "UK-TM-20091118",
@@ -1318,6 +1385,9 @@ fn reads_mobile_registrations_from_the_measured_carriers() {
         "SE-SONYMOBILE",
         "DMHS PartGmbB Steuerberater",
     ] {
-        assert!(!has_a_mobile_network(text), "{text}");
+        assert!(
+            !NetworkTables::built_in().has_a_mobile_network(text),
+            "{text}"
+        );
     }
 }
