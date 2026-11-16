@@ -9,7 +9,7 @@ use crate::devices::{Neighbour, NeighbourRow, NeighbourState, Neighbourhood, See
 use crate::hiding::Target;
 use crate::line::{DEFAULT_TARGET, ECHO_INTERVAL, LOG_LIMIT, LineState};
 use crate::sniffer::{Need, Readiness, Sniffer, StorageOnly};
-use crate::storage::Edit;
+use crate::storage::{Edit, SettingValue};
 use crate::test_support::{
     CONSOLE, FRIEND, GOOGLE, INTERNET_PEER, ManualClock, Opening, STEADY_DELAY, Scratch,
     ScriptedNeighbours, ScriptedPinger, TestCapture, TestEngine, UnpluggedPinger, hotspot,
@@ -77,10 +77,10 @@ fn switched_on(scratch: &Scratch, kinds: &[AlertKind], listed: &[(&str, Ipv4Addr
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
     for &kind in kinds {
         assert_eq!(
-            storage.edit(Edit::SetAlert {
+            storage.edit(Edit::from(SettingValue::Alert {
                 kind,
                 is_enabled: true
-            }),
+            })),
             Ok(())
         );
     }

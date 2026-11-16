@@ -397,7 +397,7 @@ impl Statement<'_> {
         }
         let mut positions = Vec::with_capacity(values.len());
         for (name, bound) in values {
-            let name = CString::new(*name)
+            let name = CString::new(format!(":{name}"))
                 .map_err(|_| DatabaseError::refused(DatabaseRefusal::NulInSql))?;
             let position = unsafe { sqlite3_bind_parameter_index(prepared, name.as_ptr()) };
             if position == 0 {

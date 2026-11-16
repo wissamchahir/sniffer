@@ -32,7 +32,7 @@ use crate::service::{
 };
 use crate::session::Owner;
 use crate::special::Registry;
-use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, ask};
+use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, SettingValue, ask};
 use crate::test_support::fixtures::CITIES_ZONES;
 use crate::test_support::{Computer, GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
 use crate::test_support::{PATIENCE, has_started, refuse_joins, settle, until};
@@ -437,7 +437,10 @@ fn sightings_of_names_the_addresses_it_is_given_without_the_capture() {
 fn reads_a_saved_mirroring_choice_and_sends_a_new_one_to_the_capture() {
     let scratch = Scratch::new();
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
-    assert_eq!(storage.edit(Edit::ChooseMirroring(Mirroring::On)), Ok(()));
+    assert_eq!(
+        storage.edit(Edit::from(SettingValue::Mirroring(Mirroring::On))),
+        Ok(())
+    );
     assert_eq!(storage.stop(), Ok(()));
     let sniffer = TestEngine::default()
         .capturing(one_pc())
@@ -464,7 +467,10 @@ fn reads_a_saved_device_choice_and_sends_a_new_one_to_the_capture() {
     let scratch = Scratch::new();
     let saved = DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]);
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
-    assert_eq!(storage.edit(Edit::ChooseDevice(saved)), Ok(()));
+    assert_eq!(
+        storage.edit(Edit::from(SettingValue::Device(saved))),
+        Ok(())
+    );
     assert_eq!(storage.stop(), Ok(()));
     let sniffer = TestEngine::default()
         .capturing(one_pc())
@@ -492,7 +498,10 @@ fn reads_a_saved_adapter_choice_and_sends_a_new_one_to_the_capture() {
     let scratch = Scratch::new();
     let saved = Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}"));
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
-    assert_eq!(storage.edit(Edit::Choose(saved.clone())), Ok(()));
+    assert_eq!(
+        storage.edit(Edit::from(SettingValue::Adapter(saved.clone()))),
+        Ok(())
+    );
     assert_eq!(storage.stop(), Ok(()));
     let sniffer = TestEngine::default()
         .capturing(one_pc())

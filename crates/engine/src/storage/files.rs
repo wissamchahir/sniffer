@@ -59,12 +59,15 @@ const TABLE_NAMES: &str = "SELECT name FROM sqlite_schema WHERE type = 'table' A
 const NOTEBOOK_APPLICATION: i64 = 0x534E_464E;
 const HISTORY_APPLICATION: i64 = 0x534E_4648;
 
+type Repair = fn(&Database) -> Result<(), DatabaseError>;
+
 struct Filing<'text> {
     name: &'text str,
     application: i64,
     settings: &'text str,
     tables: &'text [&'text str],
     layouts: &'text [&'text str],
+    repair: Option<Repair>,
 }
 
 const NOTEBOOK: Filing<'static> = Filing {
@@ -73,6 +76,7 @@ const NOTEBOOK: Filing<'static> = Filing {
     settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
     tables: crate::storage::notebook::TABLES,
     layouts: crate::storage::notebook::LAYOUTS,
+    repair: None,
 };
 
 const HISTORY: Filing<'static> = Filing {
@@ -81,6 +85,7 @@ const HISTORY: Filing<'static> = Filing {
     settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     tables: crate::storage::history::TABLES,
     layouts: crate::storage::history::LAYOUTS,
+    repair: Some(crate::storage::history::add_missing_gap_columns),
 };
 
 impl File {
@@ -132,8 +137,8 @@ impl File {
             found,
             (!is_marked).then_some(self.application()),
         )?;
-        if self == Self::History {
-            crate::storage::history::add_missing_gap_columns(&database)?;
+        if let Some(repair) = self.filing().repair {
+            repair(&database)?;
         }
         check_integrity(&database)?;
         Ok(database)

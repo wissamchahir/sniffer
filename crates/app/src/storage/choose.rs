@@ -2,7 +2,7 @@ use std::io::Write;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::mirroring::Mirroring;
-use sniffer_engine::storage::{Edit, has_words};
+use sniffer_engine::storage::{Edit, SettingValue, has_words};
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
@@ -64,22 +64,14 @@ pub(super) fn choose(
     if let Some(choice) = mirroring {
         done.push(wording::mirroring_chosen(choice));
     }
+    let values: Vec<SettingValue> = adapter
+        .map(SettingValue::Adapter)
+        .into_iter()
+        .chain(device.map(SettingValue::Device))
+        .chain(mirroring.map(SettingValue::Mirroring))
+        .collect();
     with_storage(host, |storage| {
-        if let Some(choice) = adapter {
-            storage
-                .edit(Edit::Choose(choice))
-                .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        }
-        if let Some(choice) = device {
-            storage
-                .edit(Edit::ChooseDevice(choice))
-                .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        }
-        if let Some(choice) = mirroring {
-            storage
-                .edit(Edit::ChooseMirroring(choice))
-                .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        }
+        storage.edit(Edit::Set(values))?;
         print(output, format, || format!("{}\n", done.join("\n")), || json)
     })
 }

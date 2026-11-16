@@ -13,6 +13,7 @@ use crate::ports::PortTrail;
 use crate::rates::Rates;
 use crate::service::Moment;
 
+mod join_columns;
 mod query;
 mod seen;
 mod table;

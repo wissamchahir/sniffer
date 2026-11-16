@@ -66,6 +66,10 @@ _Avoid_: Dump, pcap
 Everything you wrote on the PC: labels, notes, lists, hide rules and settings, in `Sniffer.sqlite`.
 _Avoid_: Database, profile
 
+**Setting**:
+A value the notebook keeps by name for this PC: the adapter, device and mirroring choices, the line target, the lookups switch and each alert switch; in code, one `SettingValue`.
+_Avoid_: Option, preference, config
+
 **History**:
 Every sniff's peers and joins, kept apart from the notebook in `History.sqlite`.
 _Avoid_: Log

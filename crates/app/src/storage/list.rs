@@ -103,7 +103,7 @@ fn add_from(
         } else {
             storage.add_to_list(list.clone(), addresses.clone())
         }
-        .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
+        .map_err(CommandFailure::from)
     })?;
     print(
         output,

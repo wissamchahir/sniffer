@@ -553,7 +553,7 @@ A `hop_limit` of `Some(n)` sets the IPv4 Time to Live, or the IPv6 Hop Limit, of
 The line sets none and counts only an `Answered` echo as answered, so a router's time exceeded or a refusal counts as lost.
 `jitter` is the RFC 3550 section 6.4.1 estimate over consecutive answered round-trip times, and it is 0 from the first answer.
 The line handles every run letter the capture sends, and a start or a resume records its first echo before the line counts the letter as handled, so `Need::Settled` waits for that echo.
-`Sniffer::line_target()` reads the target saved in `Sniffer.sqlite`, and `StorageOnly::edit(Edit::LineTarget(target))` saves a new one for the next `assemble`.
+`Sniffer::line_target()` reads the target saved in `Sniffer.sqlite`, and `StorageOnly::edit(Edit::from(SettingValue::LineTarget(target)))` saves a new one for the next `assemble`.
 A front end that changes the target while a capture runs keeps the old one until it starts Sniffer again, as the saved adapter choice does.
 
 ## Settings
@@ -671,7 +671,8 @@ Every edit is saved the moment it is made.
 | `Sniffer::turn_rule_off(RuleId)`                          | `Ok(())`, or the `Problem`                         |
 | `Sniffer::remove_rule(RuleId)`                            | `Ok(())`, or the `Problem`                         |
 
-`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`, `ChooseDevice(DeviceChoice)`, `ChooseMirroring(Mirroring)`; `LineTarget(IpAddr)`; `LookupsEnabled(bool)`; and `SetAlert { kind, is_enabled }`.
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; and `Set(Vec<SettingValue>)`, which saves every value it holds in one transaction, or none of them.
+`storage::SettingValue` is one of `Adapter(Choice)`, `Device(DeviceChoice)`, `Mirroring(Mirroring)`, `LineTarget(IpAddr)`, `Lookups(bool)` and `Alert { kind, is_enabled }`, and `Edit::from(value)` is the `Set` of that one value.
 A rule is added or turned on only through `Sniffer::hide`, and turned off or removed only through `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
 
 ```rust
@@ -692,21 +693,21 @@ A request dropped unanswered reads as `Problem::Stopped`.
 | `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`, `gaps: Option<Spread>`, `remote_ports: Option<PortTrail>`, `local_ports: Option<PortTrail>`                                          |
 | `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period; the app words them in `wording::seen`                                                                                                               |
 
-Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
-Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::choose_device(choice)`.
+Choosing an adapter in a window calls both `StorageOnly::edit(Edit::from(SettingValue::Adapter(choice)))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
+Choosing a device does the same with `SettingValue::Device(choice)` and `Sniffer::choose_device(choice)`.
 
 ### Alert switches
 
 `alerts::AlertKind` names the four alerts, `NewPeer`, `ListedPeer`, `NewDevice` and `LineLoss`, and `AlertKind::VARIANTS` lists them in that order, each with a `word()` such as `new-peer`, which `AlertKind::parse` reads back.
 `alerts::AlertSettings` says which are on: `is_enabled(kind)`, `has_any()` and `with(kind, is_enabled)`, and every alert is off in a notebook that has never saved one.
-`Edit::SetAlert { kind, is_enabled }` saves one switch the moment it is made, as a `settings` row named `alert-` and the kind's word, with the value `on` or `off`, and a row Sniffer can't read as `on` or `off` reads as off.
+`SettingValue::Alert { kind, is_enabled }` saves one switch the moment it is made, as a `settings` row named `alert-` and the kind's word, with the value `on` or `off`, and a row Sniffer can't read as `on` or `off` reads as off.
 `StorageOnly::alert_settings()` reads the saved `AlertSettings`, and `alerts::switch_of` and `alerts::switch_word` turn an `on` or `off` word into a `bool` and back.
 
 ```rust
 use sniffer_engine::alerts::AlertKind;
-use sniffer_engine::storage::Edit;
+use sniffer_engine::storage::{Edit, SettingValue};
 
-storage.edit(Edit::SetAlert { kind: AlertKind::LineLoss, is_enabled: true })
+storage.edit(Edit::from(SettingValue::Alert { kind: AlertKind::LineLoss, is_enabled: true }))
     .map_err(|problem| problem.to_string())?;
 let is_on = storage.alert_settings().is_enabled(AlertKind::LineLoss);
 ```
@@ -862,7 +863,7 @@ The lookups service looks up each public address the capture feeds it, by RDAP t
 A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
 `Sniffer::assemble` reads the saved `lookups.enabled` switch once, and while it is off the service sends no RDAP request and no DNS query, and answers every address with `Lookup::Failed(LookupFailure::Off)`.
-`StorageOnly::edit(Edit::LookupsEnabled(false))` saves the switch for the next `assemble`, and it is on by default.
+`StorageOnly::edit(Edit::from(SettingValue::Lookups(false)))` saves the switch for the next `assemble`, and it is on by default.
 
 ```rust
 use sniffer_engine::lookups::{Lookup, ResolvedHostname};

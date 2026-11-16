@@ -7,10 +7,12 @@ use crate::database::Database;
 use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
 use crate::hiding::RuleBook;
-use crate::hiding::{Approved, Outcome, Rule, RuleId, Step};
+use crate::hiding::{Approved, Outcome, RuleId, Step};
 use crate::service::{Moment, Publisher, Service};
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory};
-use crate::storage::notebook::{Change, Edit, ListName, Loaded, Notes, PeerLists, Settings};
+use crate::storage::notebook::{
+    Change, Changed, Edit, EditError, ListName, Loaded, Notes, PeerLists, Settings,
+};
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 
 use super::{history, notebook};
@@ -105,46 +107,11 @@ impl Storage {
     }
 
     fn load(&self) -> Result<Loaded, Problem> {
-        let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(notebook::load(database)?)
-    }
-
-    fn edit(&self, edit: &Edit) -> Result<Change, Problem> {
-        let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(notebook::apply(database, edit)?)
-    }
-
-    fn import(&self, file: &NotebookFile, is_replace: bool) -> Result<notebook::Imported, Problem> {
-        let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(notebook::import(database, file, is_replace)?)
-    }
-
-    fn add_to_list(
-        &self,
-        list: &ListName,
-        addresses: &AddressList,
-    ) -> Result<notebook::Joined, Problem> {
-        let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(notebook::add_to_list(database, list, addresses)?)
-    }
-
-    fn hide(&self, steps: Vec<Step>) -> Result<notebook::Hidden, Problem> {
-        let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(notebook::hide(database, steps)?)
-    }
-
-    fn change_rule(&self, id: RuleId, is_on: bool) -> Result<Rule, Problem> {
-        let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(notebook::change_rule(database, id, is_on)?)
-    }
-
-    fn remove_rule(&self, id: RuleId) -> Result<RuleId, Problem> {
-        let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(notebook::remove_rule(database, id)?)
+        Ok(notebook::load(opened(&self.notebook)?)?)
     }
 
     fn history(&mut self, query: &Query, now: Moment) -> Result<Vec<PeerHistory>, Problem> {
-        let database = self.history.as_ref().map_err(Clone::clone)?;
+        let database = opened(&self.history)?;
         self.recorder.save(database, now)?;
         Ok(match query {
             Query::Everyone => history::everyone(database, now.wall)?,
@@ -155,9 +122,8 @@ impl Storage {
     }
 
     fn sessions_before(&self, peer: IpAddr) -> Result<u64, Problem> {
-        let database = self.history.as_ref().map_err(Clone::clone)?;
         Ok(history::sessions_before(
-            database,
+            opened(&self.history)?,
             peer,
             self.recorder.current_number(),
         )?)
@@ -175,9 +141,12 @@ impl Storage {
     }
 
     pub(super) fn save(&mut self, now: Moment) -> Result<(), Problem> {
-        let database = self.history.as_ref().map_err(Clone::clone)?;
-        Ok(self.recorder.save(database, now)?)
+        Ok(self.recorder.save(opened(&self.history)?, now)?)
     }
+}
+
+fn opened(file: &Result<Database, Problem>) -> Result<&Database, Problem> {
+    file.as_ref().map_err(Clone::clone)
 }
 
 pub(super) fn open_file(file: File, folder: &Path) -> (Result<Database, Problem>, Option<Problem>) {
@@ -232,8 +201,17 @@ impl StorageService {
         Self { stored, storage }
     }
 
-    fn apply(&mut self, change: Change) {
-        self.stored.update(|stored| stored.apply(change));
+    fn write<T>(
+        &mut self,
+        work: impl FnOnce(&Database) -> Result<Changed<T>, EditError>,
+    ) -> Result<T, Problem> {
+        let changed = work(opened(&self.storage.notebook)?)?;
+        self.stored.update(|stored| {
+            for change in changed.changes {
+                stored.apply(change);
+            }
+        });
+        Ok(changed.value)
     }
 
     fn hide(&mut self, approved: Vec<Approved>) -> Result<Vec<Outcome>, Problem> {
@@ -248,23 +226,7 @@ impl StorageService {
         {
             return Ok(kept);
         }
-        let hidden = self.storage.hide(steps)?;
-        self.stored.update(|stored| {
-            for change in hidden.changes {
-                stored.apply(change);
-            }
-        });
-        Ok(hidden.outcomes)
-    }
-
-    fn switch(&mut self, id: RuleId, is_on: bool, reply: StorageReply<()>) {
-        match self.storage.change_rule(id, is_on) {
-            Ok(rule) => {
-                self.apply(Change::ChangedRule(rule));
-                reply.send(Ok(()));
-            }
-            Err(problem) => reply.send(Err(problem)),
-        }
+        self.write(|database| notebook::hide(database, steps))
     }
 
     fn hear(&mut self, feed: &Feed, now: Moment) {
@@ -313,48 +275,27 @@ impl Service for StorageService {
 
     fn command(&mut self, command: Command, now: Moment) {
         match command {
-            Command::Edit(edit, reply) => match self.storage.edit(&edit) {
-                Ok(change) => {
-                    self.apply(change);
-                    reply.send(Ok(()));
-                }
-                Err(problem) => reply.send(Err(problem)),
-            },
+            Command::Edit(edit, reply) => reply
+                .send(self.write(|database| notebook::apply(database, &edit).map(Changed::one))),
             Command::Import {
                 file,
                 is_replace,
                 reply,
-            } => match self.storage.import(&file, is_replace) {
-                Ok(imported) => {
-                    for change in imported.changes {
-                        self.apply(change);
-                    }
-                    reply.send(Ok(imported.report));
-                }
-                Err(problem) => reply.send(Err(problem)),
-            },
+            } => reply.send(self.write(|database| notebook::import(database, &file, is_replace))),
             Command::AddToList {
                 list,
                 addresses,
                 reply,
-            } => match self.storage.add_to_list(&list, &addresses) {
-                Ok(joined) => {
-                    for change in joined.changes {
-                        self.apply(change);
-                    }
-                    reply.send(Ok(joined.counts));
-                }
-                Err(problem) => reply.send(Err(problem)),
-            },
+            } => reply
+                .send(self.write(|database| notebook::add_to_list(database, &list, &addresses))),
             Command::Hide(approved, reply) => reply.send(self.hide(approved)),
-            Command::TurnRuleOff(id, reply) => self.switch(id, false, reply),
-            Command::RemoveRule(id, reply) => match self.storage.remove_rule(id) {
-                Ok(id) => {
-                    self.apply(Change::RemovedRule(id));
-                    reply.send(Ok(()));
-                }
-                Err(problem) => reply.send(Err(problem)),
-            },
+            Command::TurnRuleOff(id, reply) => reply.send(self.write(|database| {
+                notebook::change_rule(database, id, false)
+                    .map(|rule| Changed::one(Change::ChangedRule(rule)))
+            })),
+            Command::RemoveRule(id, reply) => reply.send(self.write(|database| {
+                notebook::remove_rule(database, id).map(|id| Changed::one(Change::RemovedRule(id)))
+            })),
             Command::History(query, reply) => {
                 let found = self.storage.history(&query, now);
                 self.report(&self.storage.health());

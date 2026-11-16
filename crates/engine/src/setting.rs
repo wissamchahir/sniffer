@@ -1,9 +1,7 @@
-use std::net::IpAddr;
-
 use crate::VariantArray;
 use crate::adapter::Choice;
 use crate::alerts::switch_of;
-use crate::storage::{Edit, Stored, has_words};
+use crate::storage::{Edit, SettingValue, Stored, has_words};
 use crate::watching::DeviceChoice;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
@@ -62,11 +60,12 @@ impl Setting {
             return None;
         }
         match self {
-            Self::CaptureAdapter => Some(Edit::Choose(Choice::parse(text))),
-            Self::CaptureDevice => DeviceChoice::parse(text).map(Edit::ChooseDevice),
-            Self::LineTarget => text.trim().parse::<IpAddr>().ok().map(Edit::LineTarget),
-            Self::LookupsEnabled => switch_of(text).map(Edit::LookupsEnabled),
+            Self::CaptureAdapter => Some(SettingValue::Adapter(Choice::parse(text))),
+            Self::CaptureDevice => DeviceChoice::parse(text).map(SettingValue::Device),
+            Self::LineTarget => text.trim().parse().ok().map(SettingValue::LineTarget),
+            Self::LookupsEnabled => switch_of(text).map(SettingValue::Lookups),
         }
+        .map(Edit::from)
     }
 }
 
@@ -77,7 +76,7 @@ mod tests {
     use super::{Kind, Setting};
     use crate::VariantArray;
     use crate::adapter::{AdapterId, Choice};
-    use crate::storage::Edit;
+    use crate::storage::{Edit, SettingValue};
     use crate::watching::DeviceChoice;
 
     #[test]
@@ -123,28 +122,32 @@ mod tests {
     fn turns_a_value_of_the_right_kind_into_its_edit_and_refuses_any_other() {
         assert_eq!(
             Setting::CaptureAdapter.edit("Automatic"),
-            Some(Edit::Choose(Choice::Automatic))
+            Some(Edit::from(SettingValue::Adapter(Choice::Automatic)))
         );
         assert_eq!(
             Setting::CaptureAdapter.edit("{ABC}"),
-            Some(Edit::Choose(Choice::Chosen(AdapterId::of("{ABC}"))))
+            Some(Edit::from(SettingValue::Adapter(Choice::Chosen(
+                AdapterId::of("{ABC}")
+            ))))
         );
         assert_eq!(Setting::CaptureAdapter.edit("  "), None);
         assert_eq!(
             Setting::CaptureDevice.edit("a4-fc-77-01-02-03"),
-            Some(Edit::ChooseDevice(DeviceChoice::Device([
+            Some(Edit::from(SettingValue::Device(DeviceChoice::Device([
                 0xA4, 0xFC, 0x77, 0x01, 0x02, 0x03
-            ])))
+            ]))))
         );
         assert_eq!(Setting::CaptureDevice.edit("laptop"), None);
         assert_eq!(
             Setting::LineTarget.edit(" 9.9.9.9 "),
-            Some(Edit::LineTarget(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9))))
+            Some(Edit::from(SettingValue::LineTarget(IpAddr::V4(
+                Ipv4Addr::new(9, 9, 9, 9)
+            ))))
         );
         assert_eq!(Setting::LineTarget.edit("quad9"), None);
         assert_eq!(
             Setting::LookupsEnabled.edit("OFF"),
-            Some(Edit::LookupsEnabled(false))
+            Some(Edit::from(SettingValue::Lookups(false)))
         );
         assert_eq!(Setting::LookupsEnabled.edit("yes"), None);
     }

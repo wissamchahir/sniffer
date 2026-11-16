@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use super::{
     AddressList, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
     FileFailure, ImportFailure, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, LastSave, ListName,
-    NonEmptyText, NotebookFile, Problem, ProblemFailure, Query, StorageReply, StorageService,
-    Stored, TextKind, ask, refuse_rule,
+    NonEmptyText, NotebookFile, Problem, ProblemFailure, Query, SettingValue, StorageReply,
+    StorageService, Stored, TextKind, ask, refuse_rule,
 };
 use crate::VariantArray;
 use crate::adapter::Choice;
@@ -144,7 +144,10 @@ fn a_saved_line_target_is_used_by_the_next_sniffer() {
     let folders = scratch.folders();
     let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage opens");
     let target = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
-    assert_eq!(storage.edit(Edit::LineTarget(target)), Ok(()));
+    assert_eq!(
+        storage.edit(Edit::from(SettingValue::LineTarget(target))),
+        Ok(())
+    );
     assert_eq!(storage.stop(), Ok(()));
     let pinger = RecordingPinger::default();
     let sniffer = TestEngine::default()
@@ -649,8 +652,8 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
             list: "Watch".to_owned(),
             peer: IpAddr::V6(FRIEND6),
         },
-        Edit::Choose(Choice::Chosen(crate::adapter::AdapterId::of(
-            "{D2C4A6E8-1B3D}",
+        Edit::from(SettingValue::Adapter(Choice::Chosen(
+            crate::adapter::AdapterId::of("{D2C4A6E8-1B3D}"),
         ))),
     ] {
         storage.edit(edit).expect("the edit is saved");
@@ -870,6 +873,40 @@ fn a_bad_entry_changes_nothing() {
     );
     assert_eq!(read_back(&storage), before);
     assert_eq!(storage.stop(), Ok(()));
+}
+
+#[test]
+fn a_check_reports_the_counts_its_import_then_makes() {
+    for is_replace in [false, true] {
+        let scratch = Scratch::new();
+        let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+        for edit in [
+            label("Own"),
+            Edit::Note {
+                peer: FRIEND.into(),
+                text: NonEmptyText::parse("File note"),
+            },
+            Edit::AddToList {
+                list: "Friends".to_owned(),
+                peer: FRIEND.into(),
+            },
+        ] {
+            storage.edit(edit).expect("the edit is saved");
+        }
+        let file = import_file("File");
+        let checked = storage
+            .check_import(&file, is_replace)
+            .expect("the import checks");
+        assert_eq!(storage.import(file, is_replace), Ok(checked));
+        let addresses = AddressList::check(Cursor::new("203.0.113.7\n198.51.100.20\n"))
+            .expect("the list checks");
+        let friends = ListName::parse("Friends").expect("a list name");
+        let checked = storage
+            .check_add_to_list(&friends, &addresses)
+            .expect("the list checks");
+        assert_eq!(storage.add_to_list(friends, addresses), Ok(checked));
+        assert_eq!(storage.stop(), Ok(()));
+    }
 }
 
 #[test]

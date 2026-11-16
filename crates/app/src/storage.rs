@@ -11,7 +11,7 @@ use std::net::IpAddr;
 
 use sniffer_engine::hiding::Rule;
 use sniffer_engine::sniffer::{Sniffer, StorageOnly};
-use sniffer_engine::storage::{Edit, PeerHistory, Query};
+use sniffer_engine::storage::{Edit, PeerHistory, Problem, Query};
 
 use self::choose::choose;
 use self::history::{history, peer};
@@ -23,6 +23,12 @@ use crate::command::{
 };
 use crate::json::Json;
 use crate::wording;
+
+impl From<Problem> for CommandFailure {
+    fn from(problem: Problem) -> Self {
+        Self::Unable(wording::storage_problem(&problem))
+    }
+}
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
@@ -92,9 +98,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
 ];
 
 pub(crate) fn rules(sniffer: &Sniffer) -> Result<Vec<Rule>, CommandFailure> {
-    sniffer
-        .rules()
-        .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
+    sniffer.rules().map_err(CommandFailure::from)
 }
 
 pub(crate) fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
@@ -115,9 +119,7 @@ pub(super) fn save(
     json: Json,
 ) -> Result<(), CommandFailure> {
     with_storage(host, |storage| {
-        storage
-            .edit(edit)
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
+        storage.edit(edit)?;
         print(output, format, || format!("{done}\n"), || json)
     })
 }
@@ -126,9 +128,7 @@ pub(crate) fn histories(
     storage: &StorageOnly,
     query: Query,
 ) -> Result<Vec<PeerHistory>, CommandFailure> {
-    storage
-        .history(query)
-        .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
+    storage.history(query).map_err(CommandFailure::from)
 }
 
 #[cfg(test)]

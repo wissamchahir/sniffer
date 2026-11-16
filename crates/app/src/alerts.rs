@@ -2,7 +2,7 @@ use std::io::Write;
 
 use sniffer_engine::VariantArray;
 use sniffer_engine::alerts::{AlertKind, AlertSettings, switch_of};
-use sniffer_engine::storage::Edit;
+use sniffer_engine::storage::{Edit, SettingValue};
 
 use crate::command::{
     CommandFailure, Host, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
@@ -47,9 +47,13 @@ fn alerts(
         }
     }
     with_storage(host, |storage| {
-        for &(kind, is_enabled) in &switches {
+        if !switches.is_empty() {
+            let values = switches
+                .iter()
+                .map(|&(kind, is_enabled)| SettingValue::Alert { kind, is_enabled })
+                .collect();
             storage
-                .edit(Edit::SetAlert { kind, is_enabled })
+                .edit(Edit::Set(values))
                 .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
         }
         let settings = storage.alert_settings();
@@ -122,6 +126,7 @@ mod tests {
     use sniffer_engine::lock::Recovered;
     use sniffer_engine::message::Message;
     use sniffer_engine::sniffer::Parts;
+    use sniffer_engine::storage::refuse_setting;
     use sniffer_engine::test_support::{
         CONSOLE, FRIEND, GOOGLE, STEADY_DELAY, ScriptedNeighbours, ScriptedPinger, reply_after,
     };
@@ -242,6 +247,32 @@ mod tests {
                 2,
                 "",
                 "--new-peer takes on or off, not maybe.\nUsage: sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]\n"
+            )
+        );
+        assert_eq!(run(&scratch, &["alerts"]).output, NONE_ON);
+    }
+
+    #[test]
+    fn an_alert_set_that_cannot_save_every_switch_saves_none() {
+        let scratch = Scratch::new();
+        assert_eq!(
+            refuse_setting(&scratch.folders(), "alert-line-loss"),
+            Ok(())
+        );
+        let refused = run(
+            &scratch,
+            &["alerts", "--listed-peer", "on", "--line-loss", "on"],
+        );
+        assert_eq!(
+            (
+                refused.code,
+                refused.output.as_str(),
+                refused.errors.as_str()
+            ),
+            (
+                1,
+                "",
+                "Sniffer couldn't use its storage: the disk said no\n"
             )
         );
         assert_eq!(run(&scratch, &["alerts"]).output, NONE_ON);

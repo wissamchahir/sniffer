@@ -17,8 +17,7 @@ pub(crate) fn resolve(options: &Options<'_>, host: &Host<'_>) -> Result<IpAddr, 
     with_storage(host, |storage| {
         let wanted = given.to_lowercase();
         let labelled: Vec<IpAddr> = storage
-            .labels()
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?
+            .labels()?
             .into_iter()
             .filter(|(_, label)| label.to_lowercase() == wanted)
             .map(|(peer, _)| peer)
