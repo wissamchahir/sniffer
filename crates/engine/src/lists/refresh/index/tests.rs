@@ -91,23 +91,28 @@ fn refuses_a_saved_database_whose_tree_loops() {
 
 #[test]
 fn opens_each_kind_of_database_and_refuses_another_kind() {
-    let kinds = [
+    for (kind, fixture) in [
         (ListKind::Countries, COUNTRIES),
         (ListKind::Networks, NETWORKS),
         (ListKind::Cities, CITIES),
-    ];
-    for (kind, fixture) in &kinds {
+    ] {
         let index = kind.parse(fixture.to_vec()).expect("the fixture opens");
         assert_eq!(index.records(), 1);
         assert_eq!(index.blocks(), None);
-        for (other, wrong) in &kinds {
-            if !std::ptr::eq(fixture, wrong) {
-                assert!(matches!(
-                    other.parse(fixture.to_vec()),
-                    Err(ParseError::GeoIp(_))
-                ));
-            }
-        }
+    }
+    for (kind, name, foreign, foreign_name) in [
+        (ListKind::Countries, "countries", NETWORKS, "networks"),
+        (ListKind::Countries, "countries", CITIES, "cities"),
+        (ListKind::Networks, "networks", COUNTRIES, "countries"),
+        (ListKind::Networks, "networks", CITIES, "cities"),
+        (ListKind::Cities, "cities", COUNTRIES, "countries"),
+        (ListKind::Cities, "cities", NETWORKS, "networks"),
+    ] {
+        let refusal = kind.parse(foreign.to_vec()).err();
+        assert!(
+            matches!(refusal, Some(ParseError::GeoIp(_))),
+            "the {name} list did not refuse the {foreign_name} fixture with a GeoIp error: {refusal:?}"
+        );
     }
     assert!(matches!(
         ListKind::Cities.parse(b"not a database".to_vec()),

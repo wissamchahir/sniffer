@@ -1,7 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use super::{
     DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, LOG_LIMIT, LineService, LineState, Pinger,
@@ -13,11 +12,10 @@ use crate::capturing::{Closing, Feed, Run, RunNumber};
 use crate::datagram::Datagram;
 use crate::service::{Changes, Handle, Service, Sink, start};
 use crate::test_support::{
-    Asked, FRIEND, GOOGLE, ManualClock, PATIENCE, ScriptedPinger, THIS_COMPUTER, reply_after, until,
+    Asked, FRIEND, GOOGLE, ManualClock, ScriptedPinger, THIS_COMPUTER, reply_after, until,
 };
 
 const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
-const CLOCK_READS_BEFORE_THE_FIRST_WAIT: u64 = 4;
 
 fn answering(answers: impl IntoIterator<Item = Option<Duration>>) -> ScriptedPinger {
     ScriptedPinger::replying(
@@ -256,11 +254,7 @@ fn sends_one_echo_each_second_with_a_one_second_timeout() {
 fn a_wake_after_a_full_interval_records_one_echo() {
     let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
-    let deadline = Instant::now() + PATIENCE;
-    while started.clock.reads() < CLOCK_READS_BEFORE_THE_FIRST_WAIT && Instant::now() < deadline {
-        thread::yield_now();
-    }
-    assert_eq!(started.clock.reads(), CLOCK_READS_BEFORE_THE_FIRST_WAIT);
+    assert!(started.handle.has_gone_idle());
     started.clock.advance(ECHO_INTERVAL);
     assert!(started.until(|state| state.sent >= 2));
     started.close();

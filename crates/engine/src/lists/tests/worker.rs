@@ -8,7 +8,7 @@ use super::fixtures::{
 use crate::connectivity::Reach;
 use crate::http::{EntityTag, FetchError, Header, HttpsAddress, Validators};
 use crate::lists::ip_types::Classification;
-use crate::lists::ledger;
+use crate::lists::ledger::{self, LedgerProblem};
 use crate::lists::upkeep::Memory;
 use crate::lists::{
     Age, Command as ListsCommand, Failure, KnownDigests, Lists, ListsProblem, ParseError, Trial,
@@ -119,7 +119,10 @@ fn says_when_the_lists_ledger_cannot_be_saved() {
         .is_some()
         && lists.is_idle()));
     let problem = refresher.handle.read(|lists| lists.problem().cloned());
-    assert!(matches!(problem, Some(ListsProblem::Ledger(_))));
+    assert!(
+        matches!(problem, Some(ListsProblem::Ledger(LedgerProblem::Save(_)))),
+        "{problem:?}"
+    );
     assert_eq!(refresher.handle.stop(), Ok(()));
     let _ = fs::remove_dir_all(computer.root.path());
 }
@@ -431,8 +434,13 @@ fn answers_each_trial_with_its_own_result() {
 
 #[test]
 fn keeps_the_wait_a_server_asked_for_across_a_launch() {
+    const RETRY_AFTER: u64 = 3600;
     let mut computer = Computer::new();
-    computer.retry_after = Some(("cloudflare".to_owned(), "3600".to_owned()));
+    computer.retry_after = Some(("cloudflare".to_owned(), RETRY_AFTER.to_string()));
+    let before = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_secs();
     let refresher = Refresher::start(&computer, unsubscribed(), None);
     assert!(settle(
         &refresher.changes,
@@ -456,11 +464,7 @@ fn keeps_the_wait_a_server_asked_for_across_a_launch() {
         .expect("a retry time")
         .parse()
         .expect("the ledger keeps the retry time");
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("after the epoch")
-        .as_secs();
-    assert!(not_before > now + 3000, "{line}");
+    assert!(not_before >= before + RETRY_AFTER, "{line}");
     let asked = computer.asked().len();
     let again = Refresher::start(&computer, unsubscribed(), None);
     assert!(settle(&again.changes, &again.handle, Lists::is_idle));

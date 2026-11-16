@@ -352,8 +352,18 @@ fn help_with_a_command_prints_its_usage_options_and_examples() {
     );
     let lines: Vec<&str> = outcome.output.lines().collect();
     assert_eq!(lines.first(), Some(&watch.text.usage));
-    assert!(lines.contains(&"Options:"));
-    assert!(lines.contains(&"Examples:"));
+    assert_eq!(lines.get(1), Some(&""));
+    assert_eq!(lines.get(2), Some(&watch.text.summary));
+    assert_eq!(lines.get(3), Some(&""));
+    assert_eq!(lines.get(4), Some(&"Options:"));
+    let options_line = lines.iter().position(|line| *line == "Options:");
+    let examples_line = lines.iter().position(|line| *line == "Examples:");
+    assert!(options_line < examples_line);
+    assert!(examples_line.is_some());
+    assert_eq!(
+        examples_line.and_then(|index| lines.get(index.checked_sub(1)?)),
+        Some(&"")
+    );
     for option in watch.text.options {
         assert!(
             lines

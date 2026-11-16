@@ -148,6 +148,12 @@ mod tests {
             .find(|process| process.id == this)
             .map(|process| process.name.clone())
             .expect("the snapshot lists this process");
+        let executable = std::env::current_exe().expect("the path of this test program");
+        let file_name = executable
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("the test program has a file name");
+        assert!(own.as_str().eq_ignore_ascii_case(file_name), "{own:?}");
         let owners = PortOwners::of(reading);
         assert_eq!(
             owners.owner(IpAddr::V4(Ipv4Addr::LOCALHOST), bound),

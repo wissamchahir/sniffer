@@ -193,29 +193,21 @@ fn reads_a_cell_with_two_blocks_and_a_footnote() {
          2002::/16 [3],N/A [3]\n",
     )
     .expect("a registry");
-    let blocks: Vec<String> = specials
+    let cells: Vec<(String, Reachability)> = specials
         .iter()
-        .map(|special| special.block.to_string())
+        .map(|special| (special.block.to_string(), special.reachability))
         .collect();
     assert_eq!(
-        blocks,
+        cells,
         [
-            "192.0.0.170/32",
-            "192.0.0.171/32",
-            "192.0.0.0/24",
-            "192.88.99.0/24",
-            "2001::/32",
-            "2002::/16"
+            ("192.0.0.170/32".to_string(), Reachability::Unreachable),
+            ("192.0.0.171/32".to_string(), Reachability::Unreachable),
+            ("192.0.0.0/24".to_string(), Reachability::Unreachable),
+            ("192.88.99.0/24".to_string(), Reachability::Unreachable),
+            ("2001::/32".to_string(), Reachability::ByCarriedAddress),
+            ("2002::/16".to_string(), Reachability::ByCarriedAddress),
         ]
     );
-    assert!(specials.iter().all(|special| {
-        let expected = if special.block.to_string().starts_with("200") {
-            Reachability::ByCarriedAddress
-        } else {
-            Reachability::Unreachable
-        };
-        special.reachability == expected
-    }));
 }
 
 #[test]

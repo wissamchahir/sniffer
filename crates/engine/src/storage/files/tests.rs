@@ -51,16 +51,15 @@ fn marks_each_file_as_its_own_and_refuses_another_program() {
         .expect("the notebook opens");
     assert_eq!(
         read_integer(&notebook, "PRAGMA application_id"),
-        Ok(File::Notebook.application())
+        Ok(0x534E_464E)
     );
-    assert_ne!(File::Notebook.application(), File::History.application());
     drop(notebook);
     let history = File::History
         .open(scratch.path())
         .expect("the history opens");
     assert_eq!(
         read_integer(&history, "PRAGMA application_id"),
-        Ok(File::History.application())
+        Ok(0x534E_4648)
     );
     drop(history);
 

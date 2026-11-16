@@ -165,19 +165,22 @@ fn a_failure_with_json_names_each_readiness_answer() {
             CommandFailure::Interrupted,
             "interrupted",
             "You stopped Sniffer before it was ready.",
+            "",
         ),
         (
             CommandFailure::Reported,
             "reported",
             "Sniffer couldn't do all of it, and its output says what went wrong.",
+            "",
         ),
         (
             CommandFailure::Late("Sniffer's lists service didn't answer in time.".to_owned()),
             "late",
             "Sniffer's lists service didn't answer in time.",
+            "Sniffer's lists service didn't answer in time.\n",
         ),
     ];
-    for (failure, code, message) in failures {
+    for (failure, code, message, expected_text) in failures {
         let mut errors = Vec::new();
         assert_eq!(super::write_failure(&failure, &mut errors, true), 1);
         assert_eq!(
@@ -188,9 +191,7 @@ fn a_failure_with_json_names_each_readiness_answer() {
         super::write_failure(&failure, &mut text, false);
         assert_eq!(
             String::from_utf8(text).expect("the errors are text"),
-            failure
-                .message()
-                .map_or_default(|message| format!("{message}\n"))
+            expected_text
         );
     }
 }

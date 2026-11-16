@@ -793,8 +793,8 @@ fn cuts_a_note_at_the_longest_line() {
 fn cuts_a_note_between_characters() {
     let text = "é".repeat(LONGEST_NOTE);
     let note = Note::new(&text).expect("a note");
-    assert!(note.to_string().len() <= LONGEST_NOTE);
-    assert!(text.starts_with(note.to_string().as_str()));
+    assert_eq!(note.to_string().len(), LONGEST_NOTE - 1);
+    assert_eq!(note.to_string(), "é".repeat((LONGEST_NOTE - 1) / 2));
 }
 
 #[test]
@@ -982,8 +982,16 @@ fn reads_a_longest_line_that_ends_in_a_carriage_return() {
     let adapter = "A".repeat(LONGEST_LINE - prefix.len());
     let line = format!("{prefix}{adapter}\r\n");
     assert_eq!(line.trim_end_matches("\r\n").len(), LONGEST_LINE);
+    let mut long = opening(RunNumber::of(1), Origin::ThisComputer);
+    long.adapter = AdapterId::of(&adapter);
     let read = read(&format!("{}\n{line}", first_line()));
-    assert!(matches!(read.first(), Some(Ok(Entry::Started { .. }))));
+    assert_eq!(
+        read,
+        [Ok(Entry::Started {
+            time: at(1_793_999_534_000_000),
+            opening: long,
+        })]
+    );
 }
 
 #[test]

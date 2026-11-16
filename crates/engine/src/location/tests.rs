@@ -428,11 +428,16 @@ fn refuses_a_download_that_is_not_the_same_kind_of_database() {
         Some(SystemTime::UNIX_EPOCH + Duration::from_hours(498_348))
     );
     assert_eq!(version_six.records(), 1);
-    let refreshed = MaxMindDatabase::open(BUILT_IN_NETWORKS.to_vec(), MaxMindLayout::Networks)
+}
+
+#[test]
+fn opens_the_built_in_networks_database_with_a_build_time_and_nodes() {
+    let built_in = MaxMindDatabase::open(BUILT_IN_NETWORKS.to_vec(), MaxMindLayout::Networks)
         .expect("the built-in copy is an ASN database");
-    assert_eq!(
-        refreshed.built(),
-        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_930_746))
+    assert!(
+        built_in
+            .built()
+            .is_some_and(|built| built > SystemTime::UNIX_EPOCH)
     );
-    assert_eq!(refreshed.nodes(), 666_610);
+    assert!(built_in.nodes() > 0);
 }

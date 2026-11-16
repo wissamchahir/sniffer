@@ -1242,6 +1242,11 @@ fn drops_a_first_fragment_too_short_for_its_header_or_its_own_bytes() {
     let mut claims_less = first_piece(&whole, 1480);
     claims_less[38..40].copy_from_slice(&1000_u16.to_be_bytes());
     assert_eq!(read(&claims_less), None);
+}
+
+#[test]
+fn counts_a_first_fragment_whose_udp_length_claims_more_than_it_holds_by_the_bytes_it_holds() {
+    let whole = udp(CONSOLE, PLAYER, (6672, 6672), 3000);
     let mut claims_most = first_piece(&whole, 8);
     claims_most[38..40].copy_from_slice(&65_515_u16.to_be_bytes());
     assert_eq!(read(&claims_most).map(|datagram| datagram.bytes), Some(28));
