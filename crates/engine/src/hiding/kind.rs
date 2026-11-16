@@ -18,10 +18,10 @@ pub enum RuleKind {
 }
 
 #[derive(Clone, Copy)]
-struct RuleKindEntry {
+pub(super) struct RuleKindEntry {
     name: StaticText<'static>,
     option: StaticText<'static>,
-    parse: fn(&str) -> Option<Target>,
+    pub(super) parse: fn(&str) -> Option<Target>,
 }
 
 fn country_of(text: &str) -> Option<Country> {
@@ -42,7 +42,7 @@ fn port_of(text: &str) -> Option<(u16, Option<Protocol>)> {
 const COUNTRY_CODE_LEN: usize = 2;
 
 impl RuleKind {
-    fn entry(self) -> RuleKindEntry {
+    pub(super) fn entry(self) -> RuleKindEntry {
         match self {
             Self::Address => RuleKindEntry {
                 name: "address",
@@ -116,57 +116,6 @@ impl RuleKind {
             .iter()
             .copied()
             .find(|kind| kind.option() == option)
-    }
-}
-
-impl Target {
-    #[must_use]
-    pub fn kind(&self) -> RuleKind {
-        match self {
-            Self::Address(_) => RuleKind::Address,
-            Self::Block(_) => RuleKind::Block,
-            Self::Network(_) => RuleKind::Network,
-            Self::Organization(_) => RuleKind::Organization,
-            Self::Type(_) => RuleKind::Type,
-            Self::Country(_) => RuleKind::Country,
-            Self::Port { .. } => RuleKind::Port,
-        }
-    }
-
-    #[must_use]
-    pub fn pattern(&self) -> String {
-        match self {
-            Self::Address(address) => address.to_string(),
-            Self::Block(block) => block.to_string(),
-            Self::Network(network) => format!("{AS_PREFIX}{}", network.number()),
-            Self::Organization(organization) => organization.clone(),
-            Self::Type(ip_type) => ip_type.key().to_owned(),
-            Self::Country(country) => country.code.clone(),
-            Self::Port { port, protocol } => match protocol {
-                Some(protocol) => format!("{port}/{}", protocol.name()),
-                None => port.to_string(),
-            },
-        }
-    }
-
-    pub(crate) fn stored(kind: RuleKind, pattern: &str) -> Option<Self> {
-        (kind.entry().parse)(pattern)
-    }
-
-    #[must_use]
-    pub fn parse(kind: RuleKind, text: &str) -> Option<Self> {
-        Self::stored(kind, text.trim())
-    }
-
-    #[must_use]
-    pub fn from_entry(entry: &str) -> Option<Self> {
-        let (kind, pattern) = entry.split_once(':')?;
-        Self::parse(RuleKind::named(kind)?, pattern)
-    }
-
-    #[must_use]
-    pub fn entry(&self) -> String {
-        format!("{}:{}", self.kind().name(), self.pattern())
     }
 }
 

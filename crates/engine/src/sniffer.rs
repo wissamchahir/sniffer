@@ -1,32 +1,47 @@
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::adapter::{CaptureAdapter, Choice};
-use crate::alerts::{AlertSettings, Tracker};
+use crate::adapter::{CaptureAdapter, Choice, Origin};
+use crate::alerts::{Alert, AlertKind, AlertSettings, Tracker};
 use crate::arp;
+use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{
     Adapters, CaptureService, Capturing, Command, Handled, PauseAnswer, ResumeAnswer, Snapshot,
+    StartAnswer, StartRefusal,
 };
-use crate::devices::{self, Device, Neighbourhood, Neighbours};
+use crate::check::{self, Evidence, assess, in_use};
+use crate::devices::{self, Device, Devices, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
-use crate::hiding::{self, HideError, Outcome, Rule, RuleId, Target};
+use crate::hiding::{self, HideError, Outcome, Rule, RuleBook, RuleId, SortedPeers, Target};
+use crate::http::HttpsAddress;
 use crate::line::{Monitor, Quality};
-use crate::lists::{Lists, ListsService, Report};
+use crate::lists::details::Located;
+use crate::lists::{self, Lists, ListsService, Observed, Report, TrialAnswer};
 use crate::local_time::{PeerTime, ZoneClock};
 use crate::location::{Locations, Place};
-use crate::lookups::{Answers, LookupProblem, LookupService};
+use crate::lock::Recovered as _;
+use crate::lookups::{
+    self, AnswerSet, Answers, LookUpAnswer, LookUpRefusal, LookupProblem, LookupService,
+};
 use crate::mirroring::Mirroring;
+use crate::peers::Peers;
 use crate::processes::ProcessName;
 use crate::recorder::{self, Recording, RecordingError};
-#[cfg(all(test, windows))]
-use crate::service::Service;
 use crate::service::{
-    self, Changes, Doorbell, FinishError, Handle, Moment, Reply, StartError, Stopped, Waited, start,
+    self, Changes, Doorbell, FinishError, Handle, Moment, Reply, Service, StartError, Stopped,
+    Waited, start,
 };
-use crate::session::{Owner, Owners, SessionService};
+use crate::session::{Numbers, Owner, Owners, Session, SessionService};
 use crate::setting::Setting;
+use crate::sightings::{
+    DeviceSighting, Placings, SessionSighting, Sighting, Sightings, SourcedHostnames,
+    SourcedRegistrations, TrafficSighting, classification_source, give_rate_factors, listings,
+    organization_of, sourced_maps,
+};
+use crate::special::Registry;
 use crate::storage::{
     AddressList, Command as StorageCommand, Counts, Edit, Export, ExportFailure, ImportReport,
     ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Problem, StorageService, Stored,
@@ -40,13 +55,16 @@ mod readiness;
 mod waiting;
 
 pub use assemble::Parts;
-#[cfg(test)]
-use assemble::Wiring;
+use assemble::{
+    LookupInputs, Wiring, start_capturing, start_line, start_lists, start_lookups, start_session,
+    start_storage,
+};
 use waiting::wait_for_answer;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use readiness::waiting_for;
 pub use readiness::{CAPTURE_PATIENCE, Need, Readiness, Why};
+use readiness::{Check, Wait, Waiting, ended, has_caught_up, is_looked_up, met};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answered {
@@ -344,6 +362,549 @@ impl Sniffer {
             storage.read(|stored| stored.final_save_problem.clone()),
             outcomes,
         )
+    }
+
+    #[must_use]
+    pub fn alerts(&self, sightings: &Sightings) -> Vec<Alert> {
+        let settings = self.storage_handle().read(Stored::alerts);
+        if !settings.has_any() {
+            return Vec::new();
+        }
+        let mut tracker = self.alert_tracker().lock().recovered();
+        let mut alerts = Vec::new();
+        if settings.is_enabled(AlertKind::NewPeer) || settings.is_enabled(AlertKind::ListedPeer) {
+            for address in tracker.new_peers(&sightings.rows) {
+                if settings.is_enabled(AlertKind::NewPeer) {
+                    alerts.push(Alert::NewPeer { address });
+                }
+                if settings.is_enabled(AlertKind::ListedPeer) {
+                    let lists = self
+                        .storage_handle()
+                        .read(|stored| stored.lists.of(address));
+                    if !lists.is_empty() {
+                        alerts.push(Alert::ListedPeer {
+                            address,
+                            lists: lists.into_iter().collect(),
+                        });
+                    }
+                }
+            }
+        }
+        if settings.is_enabled(AlertKind::NewDevice) {
+            alerts.extend(self.device_alerts(&mut tracker));
+        }
+        if settings.is_enabled(AlertKind::LineLoss) {
+            alerts.extend(self.line_alerts(&mut tracker));
+        }
+        alerts
+    }
+
+    fn device_alerts(&self, tracker: &mut Tracker) -> Vec<Alert> {
+        let adapter = self.capture_handle().read(|capturing| {
+            capturing
+                .state()
+                .run()
+                .map(|run| run.adapter.clone())
+                .filter(|adapter| adapter.origin != Origin::ThisComputer)
+        });
+        let Some(adapter) = adapter else {
+            return Vec::new();
+        };
+        let neighbourhood = self.neighbours(&adapter);
+        tracker
+            .new_devices(&neighbourhood)
+            .into_iter()
+            .map(|neighbour| Alert::NewDevice {
+                hardware: neighbour.hardware,
+                addresses: neighbour.addresses.clone(),
+                maker: neighbour.maker.as_ref().map(|maker| maker.value.clone()),
+            })
+            .collect()
+    }
+
+    fn line_alerts(&self, tracker: &mut Tracker) -> Vec<Alert> {
+        self.line_handle().read(|line| {
+            tracker
+                .line_losses(line)
+                .into_iter()
+                .map(|at| Alert::LineLoss {
+                    target: line.target,
+                    at,
+                    lost: line.lost,
+                    sent: line.sent,
+                })
+                .collect()
+        })
+    }
+
+    #[must_use]
+    pub fn check(&self) -> check::Check {
+        let capture = self.capture();
+        let neighbourhood = in_use(&capture)
+            .filter(|adapter| adapter.origin != Origin::ThisComputer)
+            .map(|adapter| self.neighbours(adapter));
+        let sightings = capture.state.run().map(|_| self.sightings());
+        let adapters = self.adapters();
+        assess(&Evidence {
+            capture,
+            adapters,
+            neighbourhood,
+            sightings,
+        })
+    }
+
+    #[must_use]
+    pub fn sightings(&self) -> Sightings {
+        let book = self.storage_handle().read(|stored| stored.rules.clone());
+        let (peers, devices) = self
+            .capture_handle()
+            .read(|capturing| (capturing.peers().clone(), capturing.devices().clone()));
+        let addresses: Vec<IpAddr> = peers.iter().map(|peer| peer.address).collect();
+        self.join(&book, &addresses, &peers, &devices)
+    }
+
+    #[must_use]
+    pub fn sightings_of(&self, addresses: &[IpAddr]) -> Sightings {
+        self.join(
+            &RuleBook::default(),
+            addresses,
+            &Peers::default(),
+            &Devices::default(),
+        )
+    }
+
+    fn join(
+        &self,
+        book: &RuleBook,
+        addresses: &[IpAddr],
+        peers: &Peers,
+        devices: &Devices,
+    ) -> Sightings {
+        let (answered, hostnames, registrations) = self.answered(addresses);
+        let (mut observed_peers, mut located, devices) = self.listed(addresses, &answered, devices);
+        for peer in &mut observed_peers {
+            peer.country = located.country_code(peer.address);
+            peer.ports = peers
+                .get(peer.address)
+                .map_or_else(Vec::new, |found| found.flow.remote_ports.all().collect());
+        }
+        let (labels, notes, problems) = self.labels_and_notes(addresses);
+        let session = self.sessions(addresses);
+        let SortedPeers { shown, hidden } = book.sort(observed_peers);
+        let mut rows: Vec<Sighting> = shown
+            .into_iter()
+            .map(|observed| (observed, None))
+            .chain(
+                hidden
+                    .into_iter()
+                    .map(|(observed, rule)| (observed, Some(rule))),
+            )
+            .map(|(observed, hidden_by)| {
+                let address = observed.address;
+                let Located {
+                    country,
+                    place,
+                    network,
+                    is_tunnel,
+                } = located.take(address);
+                let registration = registrations.get(&address);
+                let hostname = hostnames.get(&address);
+                let classification_source =
+                    classification_source(&observed, &hostnames, &registrations);
+                let (organization, organization_source) = organization_of(registration);
+                Sighting {
+                    address,
+                    traffic: peers.get(address).map(|peer| TrafficSighting {
+                        sent: peer.flow.sent,
+                        received: peer.flow.received,
+                        sent_rates: peer.flow.sent_rates,
+                        received_rates: peer.flow.received_rates,
+                        remote_ports: peer.flow.remote_ports,
+                        local_ports: peer.flow.local_ports,
+                        received_gaps: peer.flow.received_gaps.spread(),
+                        last_packet: peer.last_packet,
+                    }),
+                    country_source: country.as_ref().map(|country| country.source),
+                    country: country.map(|country| country.value),
+                    place_source: place.as_ref().map(|place| place.source),
+                    place: place.map(|place| place.value),
+                    network_source: network.as_ref().map(|network| network.source),
+                    network: network.map(|network| network.value),
+                    classification: observed.classification,
+                    classification_source,
+                    is_tunnel,
+                    owner: self.owner_of(address),
+                    organization,
+                    organization_source,
+                    hostname: hostname.map(|hostname| hostname.value.clone()),
+                    hostname_source: hostname.map(|hostname| hostname.source),
+                    label: labels.get(&address).cloned(),
+                    note: notes.get(&address).cloned(),
+                    seen_before: None,
+                    hidden_by: hidden_by.cloned(),
+                    session: session
+                        .as_ref()
+                        .and_then(|session| session.get(&address))
+                        .copied(),
+                    process: peers.process(address).cloned(),
+                    rate_factors: None,
+                }
+            })
+            .collect();
+        give_rate_factors(&mut rows, self.now().wall);
+        Sightings {
+            rows,
+            devices,
+            is_measured: session.is_some(),
+            problems,
+        }
+    }
+
+    fn answered(
+        &self,
+        addresses: &[IpAddr],
+    ) -> (AnswerSet, SourcedHostnames, SourcedRegistrations) {
+        self.lookups_handle()
+            .read(|lookups| sourced_maps(addresses, lookups))
+    }
+
+    fn listed(
+        &self,
+        addresses: &[IpAddr],
+        answered: &AnswerSet,
+        devices: &Devices,
+    ) -> (Vec<Observed>, Placings, Vec<DeviceSighting>) {
+        self.lists_handle()
+            .read(|lists| listings(lists, addresses, answered, devices))
+    }
+
+    fn labels_and_notes(
+        &self,
+        addresses: &[IpAddr],
+    ) -> (
+        HashMap<IpAddr, String>,
+        HashMap<IpAddr, String>,
+        Vec<Problem>,
+    ) {
+        self.storage_handle().read(|stored| {
+            let labels: HashMap<IpAddr, String> = addresses
+                .iter()
+                .filter_map(|address| {
+                    let label = stored.label(*address)?;
+                    Some((*address, label.to_owned()))
+                })
+                .collect();
+            let notes: HashMap<IpAddr, String> = addresses
+                .iter()
+                .filter_map(|address| {
+                    let note = stored.note(*address)?;
+                    Some((*address, note.to_owned()))
+                })
+                .collect();
+            let problems: Vec<Problem> = stored
+                .notebook_problem
+                .iter()
+                .chain(&stored.history_problem)
+                .chain(&stored.warnings)
+                .cloned()
+                .collect();
+            (labels, notes, problems)
+        })
+    }
+
+    fn sessions(&self, addresses: &[IpAddr]) -> Option<HashMap<IpAddr, SessionSighting>> {
+        self.session_handle().map(|handle| {
+            handle.read(|model| {
+                addresses
+                    .iter()
+                    .filter_map(|address| {
+                        let peer = model.peer(*address)?;
+                        let times = peer.times;
+                        Some((
+                            *address,
+                            SessionSighting {
+                                kind: peer.kind,
+                                state: peer.state,
+                                rejoins: u32::try_from(times.rejoins).unwrap_or(u32::MAX),
+                                first_seen: times.first_seen,
+                                last_seen: times.last_seen,
+                                last_rejoin: times.last_rejoin,
+                                stayed: times.stayed,
+                            },
+                        ))
+                    })
+                    .collect()
+            })
+        })
+    }
+
+    pub fn assemble(parts: Parts, numbers: Option<Numbers>) -> Result<Self, StartError> {
+        let Parts {
+            capture: capture_system,
+            folders,
+            network,
+            lookups: lookup_system,
+            lists: lists_system,
+            line: line_system,
+            neighbours,
+            zones,
+            owners,
+            clock,
+        } = parts;
+        let changes = Changes::with_clock(clock).logging(&folders);
+        let wiring = Arc::new(Wiring::default());
+        let special = Arc::new(Registry::built_in());
+        let capture = start_capturing(&changes, capture_system, Arc::clone(&special))?;
+        let (storage, events) = start_storage(&changes, &capture, folders.clone(), &wiring)?;
+        let started = start_line(
+            &changes,
+            &capture,
+            storage.read(Stored::line_target),
+            line_system,
+            &wiring,
+        );
+        let line = started?;
+        let lookups = start_lookups(
+            &changes,
+            &capture,
+            LookupInputs {
+                system: lookup_system,
+                network: Arc::clone(&network),
+                folders: folders.clone(),
+                special: Arc::clone(&special),
+                is_enabled: storage.read(Stored::is_lookups_enabled),
+            },
+            &wiring,
+        );
+        let lookups = lookups?;
+        let lists = start_lists(
+            &changes,
+            &capture,
+            lists_system,
+            network,
+            folders,
+            Arc::clone(&special),
+            &wiring,
+        );
+        let lists = lists?;
+        let session = numbers
+            .map(|loaded| {
+                start_session(
+                    loaded,
+                    Arc::clone(&owners),
+                    events,
+                    capture.commands(),
+                    &changes,
+                    &wiring,
+                )
+            })
+            .transpose()?;
+        Ok(Self {
+            changes,
+            capture,
+            storage,
+            lookups,
+            lists,
+            line,
+            session,
+            neighbours,
+            owners,
+            zones,
+            alerts: Mutex::default(),
+        })
+    }
+
+    #[must_use]
+    pub fn ready(
+        &self,
+        needs: &[Need],
+        deadline: Option<Instant>,
+        is_interrupted: &dyn Fn() -> bool,
+    ) -> Readiness {
+        let mut ordered: Vec<&Need> = needs.iter().collect();
+        ordered.sort_by_key(|need| need.rank());
+        ordered
+            .into_iter()
+            .map(|need| {
+                let _waiting = Waiting::on(need);
+                self.meet(&Wait {
+                    need,
+                    deadline: self.bound(need, deadline),
+                    is_interrupted,
+                })
+            })
+            .find(|readiness| *readiness != Readiness::Ready)
+            .unwrap_or(Readiness::Ready)
+    }
+
+    fn bound(&self, need: &Need, deadline: Option<Instant>) -> Option<Instant> {
+        if !need.is_capture() {
+            return deadline;
+        }
+        let patience = self
+            .changes
+            .clock()
+            .now()
+            .instant
+            .checked_add(CAPTURE_PATIENCE);
+        match (deadline, patience) {
+            (Some(deadline), Some(patience)) => Some(deadline.min(patience)),
+            (deadline, patience) => deadline.or(patience),
+        }
+    }
+
+    fn meet(&self, wait: &Wait<'_>) -> Readiness {
+        match wait.need {
+            Need::Started(choice) => self.start(choice.as_ref(), wait),
+            Need::Settled(choice) => self.until(wait, || self.settled(choice.as_ref())),
+            Need::Failed => self.until(wait, || {
+                ended(&self.capture).unwrap_or_else(|| {
+                    met(self
+                        .capture
+                        .read(|capturing| capturing.state().failure().is_some()))
+                })
+            }),
+            Need::Notebook => self.storage.read(Stored::readable).map_or_else(
+                |problem| Readiness::Stopped(Why::Notebook(problem)),
+                |()| Readiness::Ready,
+            ),
+            Need::Lists => self.until(wait, || self.lists_are(Lists::is_loaded)),
+            Need::Refreshed => self.until(wait, || self.lists_are(Lists::is_idle)),
+            Need::Tried { key, from } => self.try_list(key, from, wait),
+            Need::Addresses(addresses) => self.look_up(addresses, wait),
+        }
+    }
+
+    fn start(&self, choice: Option<&Choice>, wait: &Wait<'_>) -> Readiness {
+        if let Some(choice) = choice {
+            self.capture.has_sent(Command::Choose(choice.clone()));
+        }
+        self.ask(
+            &self.capture,
+            &StartAnswer::Refused(StartRefusal::Stopped),
+            Command::Start,
+            wait,
+        )
+        .map_or_else(|readiness| readiness, |_| Readiness::Ready)
+    }
+
+    fn try_list(&self, key: &str, from: &HttpsAddress, wait: &Wait<'_>) -> Readiness {
+        self.ask(
+            &self.lists,
+            &TrialAnswer::Stopped,
+            |reply| lists::Command::Try {
+                key: key.to_owned(),
+                from: from.clone(),
+                reply,
+            },
+            wait,
+        )
+        .map_or_else(|readiness| readiness, |_| Readiness::Ready)
+    }
+
+    fn look_up(&self, addresses: &[IpAddr], wait: &Wait<'_>) -> Readiness {
+        let mut waiting = Vec::new();
+        for address in addresses {
+            let answered = self.ask(
+                &self.lookups,
+                &LookUpAnswer::Refused(LookUpRefusal::Stopped),
+                |reply| lookups::Command::LookUp(*address, reply),
+                wait,
+            );
+            match answered {
+                Ok(LookUpAnswer::Refused(LookUpRefusal::NotPublic)) => {}
+                Ok(_) => waiting.push(*address),
+                Err(readiness) => return readiness,
+            }
+        }
+        self.until(wait, || {
+            ended(&self.lookups).unwrap_or_else(|| {
+                met(self.lookups.read(|lookups| is_looked_up(lookups, &waiting)))
+            })
+        })
+    }
+
+    fn ask<S, T>(
+        &self,
+        service: &Handle<S>,
+        lost: &T,
+        command: impl FnOnce(Reply<T>) -> S::Command,
+        wait: &Wait<'_>,
+    ) -> Result<T, Readiness>
+    where
+        S: Service,
+        T: Clone + PartialEq + Send + 'static,
+    {
+        let (reply, answer) = Reply::channel(lost.clone());
+        service.has_sent(command(reply));
+        match wait_for_answer(
+            &answer,
+            &self.changes.clock(),
+            wait.deadline,
+            wait.is_interrupted,
+        ) {
+            Waited::Ready(answer) if answer != *lost => Ok(answer),
+            Waited::Ready(_) | Waited::Stopped(_) => {
+                Err(self.until(wait, || ended(service).unwrap_or(Check::Waiting)))
+            }
+            Waited::Late => Err(Readiness::Late(wait.need.clone())),
+            Waited::Interrupted => Err(Readiness::Interrupted),
+        }
+    }
+
+    fn settled(&self, choice: Option<&Choice>) -> Check {
+        if let Some(stopped) = ended(&self.capture)
+            .or_else(|| self.session.as_ref().and_then(ended))
+            .or_else(|| ended(&self.line))
+        {
+            return stopped;
+        }
+        let (is_settled, feeds, runs) = self.capture.read(|capturing: &Capturing| {
+            (
+                capturing.is_settled() && choice.is_none_or(|choice| capturing.choice() == choice),
+                capturing.feeds_sent(),
+                capturing.runs_sent(),
+            )
+        });
+        let has_session_drained = self
+            .session
+            .as_ref()
+            .is_none_or(|session| has_caught_up(session, Session::feeds_seen, feeds));
+        let has_line_drained = has_caught_up(&self.line, Quality::runs_seen, runs);
+        met(is_settled && has_session_drained && has_line_drained)
+    }
+
+    fn lists_are(&self, is_ready: impl Fn(&Lists) -> bool) -> Check {
+        ended(&self.lists).unwrap_or_else(|| met(self.lists.read(is_ready)))
+    }
+
+    fn until(&self, wait: &Wait<'_>, check: impl Fn() -> Check) -> Readiness {
+        loop {
+            let check = check();
+            if matches!(check, Check::Met) {
+                return Readiness::Ready;
+            }
+            if (wait.is_interrupted)() {
+                return Readiness::Interrupted;
+            }
+            if let Check::Stopped(why) = check {
+                return Readiness::Stopped(why);
+            }
+            let now = self.changes.clock().now().instant;
+            if wait.deadline.is_some_and(|deadline| now >= deadline) {
+                return Readiness::Late(wait.need.clone());
+            }
+            match wait.deadline {
+                Some(deadline) => self.changes.wait(
+                    deadline
+                        .saturating_duration_since(now)
+                        .min(STATISTICS_INTERVAL),
+                ),
+                None => {
+                    let _ignored = self.changes.has_woken_within(STATISTICS_INTERVAL);
+                }
+            }
+        }
     }
 }
 

@@ -123,7 +123,7 @@ pub struct Numbers {
     relaying_above: Option<Measured<Ratio>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contradiction {
     Zero(Measurement),
     QuietNotBeforeLeft,

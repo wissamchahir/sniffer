@@ -31,14 +31,14 @@ use lifecycle::{Lifecycle, Running};
 #[cfg(test)]
 use mailbox::DATAGRAM_CEILING;
 pub(crate) use mailbox::MAILBOX_CEILING;
-pub(crate) use mailbox::{Cancel, Commands, Mailbox};
+pub use mailbox::{Cancel, Commands, Mailbox};
 use mailbox::{Inbox, Letter};
 pub use mailbox::{Reply, Sink};
 #[cfg(test)]
 pub(crate) use publisher::publishing;
 pub use publisher::{Changes, Doorbell};
-pub(crate) use publisher::{Publisher, View};
-pub(crate) use worker::Worker;
+pub use publisher::{Publisher, View};
+pub use worker::{Stop, Worker};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use stepping::Stepping;

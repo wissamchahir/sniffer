@@ -21,7 +21,7 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 | The engine builds no sentence a user reads | `displays_only_the_values_a_file_or_a_format_holds` lists every type the engine gives a `Display`, each a value a file or a format holds, and `builds_no_error_or_message_from_words_of_its_own` finds a `Message` or `io::Error` the engine makes from its own words |
 
 `#![deny(unreachable_pub)]` in `crates/engine/src/lib.rs` and `Sniffer`'s private fields are rules, so no test checks that they are there.
-Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
+Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap/bindings.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
 A source check that reads a whole crate walks its `src` folder through `sniffer_engine::test_support::source_files`, so a new file is checked without being listed, and `SourceFile::is_test_code` is the one rule for which files are tests: a file or folder named `tests` or `test_support`.
 
 ## Where a test lives

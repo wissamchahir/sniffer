@@ -1,4 +1,5 @@
 use std::mem;
+use std::net::IpAddr;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
@@ -6,20 +7,32 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
-use super::catalogue::{CATALOGUE, CatalogueEntry, GEONAMES, ListKind};
+use super::catalogue::{CATALOGUE, CatalogueEntry, GEONAMES, ListKind, Role};
+use super::details::Located;
 use super::failure::Failure;
+use super::index::Category;
+use super::ip_types::{
+    Answer, Check, Classification, Evidence, IpType, LookupAnswers, Matched, Names, PRECEDENCE,
+    RegisteredFacts, Typing, is_special, reading, registered,
+};
 use super::ledger::{Ledger, LedgerProblem};
+use super::observed::Observed;
 use super::refresh;
 use super::refresh::{Existing, Index, Refreshed};
-use super::schedule::{ListsService, Trial, Watching};
+use super::schedule::Trial;
+use super::tables::{NetworkTable, NetworkTables};
 use super::upkeep::{Memory, Stamp, file_name};
 use crate::StaticText;
 use crate::cache::{FileName, LISTS_SHELF, Shelf};
 use crate::folders::{FolderError, Folders};
-use crate::location::Locations;
-use crate::service::Moment;
-use crate::source::{Source, built_at};
-use crate::special::Registry;
+use crate::location::{AsNumber, Locations, Origin, Place, Zone, ZoneCities};
+use crate::lookups::Family;
+use crate::source::{Source, Sourced, built_at};
+use crate::special::{PublicAddress, Registry};
+
+const LOCALLY_ADMINISTERED: u8 = 0b10;
+const MULTICAST: u8 = 0b1;
+const NOT_MAKERS: [&str; 2] = ["IEEE Registration Authority", "Private"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Age {
@@ -332,6 +345,399 @@ impl Lists {
             })
             .collect()
     }
+
+    #[must_use]
+    pub fn located(&self, address: impl Into<IpAddr>) -> Located {
+        self.located_in(&self.locations(), address)
+    }
+
+    #[must_use]
+    pub fn located_in(&self, locations: &Locations, address: impl Into<IpAddr>) -> Located {
+        let address = address.into();
+        Located {
+            is_tunnel: locations.is_tunnel(address),
+            country: locations
+                .country(address)
+                .and_then(|(country, origin)| self.sourced(country, origin)),
+            place: locations
+                .placed(address)
+                .and_then(|(place, origin)| self.sourced(place, origin)),
+            network: locations.locate(address).network.and_then(|network| {
+                self.source_of(|kind| matches!(kind, ListKind::Networks))
+                    .map(|source| Sourced {
+                        value: network,
+                        source,
+                    })
+            }),
+        }
+    }
+
+    fn sourced<T>(&self, value: T, origin: Origin) -> Option<Sourced<T>> {
+        let source = match origin {
+            Origin::Geofeed(key) => self.row(key).and_then(list_source),
+            Origin::Cities => self.source_of(|kind| matches!(kind, ListKind::Cities)),
+            Origin::Countries => self.source_of(|kind| matches!(kind, ListKind::Countries)),
+        }?;
+        Some(Sourced { value, source })
+    }
+
+    #[must_use]
+    pub fn maker(&self, hardware: [u8; 6]) -> Option<String> {
+        self.sourced_maker(hardware).map(Sourced::into_value)
+    }
+
+    #[must_use]
+    pub fn sourced_maker(&self, hardware: [u8; 6]) -> Option<Sourced<String>> {
+        let [first, ..] = hardware;
+        if first & (LOCALLY_ADMINISTERED | MULTICAST) != 0 {
+            return None;
+        }
+        let (maker, shelved) = self.found(|index| {
+            index
+                .maker(hardware)
+                .filter(|maker| {
+                    !NOT_MAKERS
+                        .iter()
+                        .any(|name| maker.eq_ignore_ascii_case(name))
+                })
+                .map(str::to_owned)
+        })?;
+        Some(Sourced {
+            value: maker,
+            source: list_source(shelved)?,
+        })
+    }
+
+    #[must_use]
+    pub fn place(&self, address: impl Into<IpAddr>) -> Option<Place> {
+        self.locations().place(address)
+    }
+
+    #[must_use]
+    pub fn zone(&self, address: impl Into<IpAddr>) -> Option<Sourced<Zone>> {
+        let zone = self.locations().zone(address.into())?;
+        Some(Sourced {
+            value: zone,
+            source: ZoneCities::built_in()?.source(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn network(&self, address: impl Into<IpAddr>) -> Option<AsNumber> {
+        self.locations().network_number(address)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn classify_on(
+        &self,
+        address: impl Into<IpAddr>,
+        network: Option<AsNumber>,
+        lookups: &dyn LookupAnswers,
+    ) -> Classification<'static> {
+        self.classify_with_source(&self.locations(), address, network, lookups)
+            .0
+    }
+
+    pub(crate) fn classify_with_source(
+        &self,
+        locations: &Locations,
+        address: impl Into<IpAddr>,
+        network: Option<AsNumber>,
+        lookups: &dyn LookupAnswers,
+    ) -> (Classification<'static>, Option<Source>) {
+        let address = address.into();
+        let public = locations.public(address);
+        let mut heard: Option<Names> = None;
+        self.settled(address, public, network, lookups, &mut heard)
+            .unwrap_or_else(|| (self.decide(address, lookups, &mut heard), None))
+    }
+
+    fn settled(
+        &self,
+        address: IpAddr,
+        public: Option<PublicAddress>,
+        network: Option<AsNumber>,
+        lookups: &dyn LookupAnswers,
+        heard: &mut Option<Names>,
+    ) -> Option<(Classification<'static>, Option<Source>)> {
+        PRECEDENCE.iter().find_map(|row| match row.check {
+            Check::Local => public.is_none().then(|| {
+                let family = Family::of(address);
+                (
+                    Classification::Known(self.local(family)),
+                    self.source_of(|kind| is_special(kind, family)),
+                )
+            }),
+            Check::Listed(role) => self
+                .listed(address, role, row.ip_type, network)
+                .map(|(typing, source)| (Classification::Known(typing), source)),
+            Check::Company(table) => self.company(network, table, row.ip_type).map(|typing| {
+                (
+                    Classification::Known(typing),
+                    self.source_of(|kind| matches!(kind, ListKind::Networks)),
+                )
+            }),
+            Check::Mobile => {
+                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
+                (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
+                    let typing = Typing {
+                        ip_type: IpType::Mobile,
+                        matched: if heard.named_mobile == Evidence::Yes {
+                            Matched::Hostname
+                        } else {
+                            Matched::Registration
+                        },
+                        is_stale: false,
+                    };
+                    (heard.decided(typing), None)
+                })
+            }
+            Check::RegisteredHosting => {
+                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
+                self.registered_hosting(network)
+                    .map(|(typing, source)| (heard.decided(typing), source))
+            }
+            Check::RegisteredEducation => {
+                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
+                self.registered_education(network)
+                    .map(|(typing, source)| (heard.decided(typing), source))
+            }
+            Check::RegisteredIsp => {
+                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
+                self.registered_isp(network)
+                    .map(|(typing, source)| (heard.decided(typing), source))
+            }
+        })
+    }
+
+    fn decide(
+        &self,
+        address: IpAddr,
+        lookups: &dyn LookupAnswers,
+        heard: &mut Option<Names>,
+    ) -> Classification<'static> {
+        let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
+        heard.decided(Typing {
+            ip_type: IpType::Unknown,
+            matched: Matched::Nothing,
+            is_stale: self.is_network_list_stale(),
+        })
+    }
+
+    fn names(&self, address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
+        let tables = self.tables();
+        let hostname = lookups.hostname(address);
+        let named = |says: fn(&NetworkTables, &str) -> bool| {
+            reading(hostname, |hostname| {
+                hostname.is_verified && says(tables, hostname.name)
+            })
+        };
+        let fixed = named(NetworkTables::is_a_fixed_line_name);
+        let named_mobile = named(NetworkTables::is_a_mobile_line_name);
+        let registered_mobile = reading(lookups.registered(address), |registered| {
+            registered
+                .name
+                .iter()
+                .chain(&registered.remarks)
+                .any(|text| tables.has_a_mobile_network(text))
+        });
+        Names {
+            fixed,
+            named_mobile,
+            mobile: named_mobile.or(registered_mobile),
+        }
+    }
+
+    fn local(&self, family: Family) -> Typing<'static> {
+        let held = self.held(|kind| is_special(kind, family));
+        let matched = CATALOGUE
+            .iter()
+            .find(|entry| is_special(&entry.kind, family))
+            .map_or(Matched::Nothing, |entry| Matched::List(entry.owner));
+        Typing {
+            ip_type: IpType::Local,
+            matched,
+            is_stale: held.is_some_and(Shelved::is_stale),
+        }
+    }
+
+    fn listed(
+        &self,
+        address: IpAddr,
+        wanted: Role,
+        ip_type: IpType,
+        network: Option<AsNumber>,
+    ) -> Option<(Typing<'static>, Option<Source>)> {
+        if wanted == Role::Satellite
+            && network.is_some_and(|network| {
+                !self
+                    .tables()
+                    .has_network(NetworkTable::SatelliteFeed, network.number())
+            })
+        {
+            return None;
+        }
+        self.shelved.iter().find_map(|shelved| {
+            let entry = shelved.entry();
+            let ListKind::Addresses { role, .. } = &entry.kind else {
+                return None;
+            };
+            if *role != wanted {
+                return None;
+            }
+            let blocks = shelved.index().and_then(Index::blocks)?;
+            blocks.has_address(address).then(|| {
+                (
+                    Typing {
+                        ip_type,
+                        matched: Matched::List(entry.owner),
+                        is_stale: shelved.is_stale(),
+                    },
+                    list_source(shelved),
+                )
+            })
+        })
+    }
+
+    fn company(
+        &self,
+        network: Option<AsNumber>,
+        table: NetworkTable,
+        ip_type: IpType,
+    ) -> Option<Typing<'static>> {
+        let network = network?;
+        let name = self.tables().company(table, network.number())?;
+        Some(Typing {
+            ip_type,
+            matched: Matched::Company {
+                name: Arc::clone(name),
+                network,
+            },
+            is_stale: self
+                .shelved
+                .iter()
+                .filter(|shelved| {
+                    matches!(shelved.entry().kind, ListKind::Networks | ListKind::Tables)
+                })
+                .any(Shelved::is_stale),
+        })
+    }
+
+    fn registered_hosting(
+        &self,
+        network: Option<AsNumber>,
+    ) -> Option<(Typing<'static>, Option<Source>)> {
+        let network = network?;
+        let facts = self.registered_facts(network);
+        let (Category::Hosting, shelved) = facts.category? else {
+            return None;
+        };
+        let (highest, share_shelved) = facts.share?;
+        let highest = highest.unwrap_or_default();
+        let is_flagged = facts.flagged.is_some();
+        let tables = self.tables();
+        if highest >= tables.hosting_share_cap()
+            && !(is_flagged && highest <= tables.flagged_hosting_share_cap())
+        {
+            return None;
+        }
+        let is_stale = self.is_network_list_stale()
+            || shelved.is_stale()
+            || share_shelved.is_stale()
+            || facts
+                .flagged
+                .is_some_and(|((), flagged_shelved)| flagged_shelved.is_stale());
+        Some(registered(IpType::Hosting, shelved, network, is_stale))
+    }
+
+    fn registered_education(
+        &self,
+        network: Option<AsNumber>,
+    ) -> Option<(Typing<'static>, Option<Source>)> {
+        let network = network.filter(|network| {
+            !self
+                .tables()
+                .has_network(NetworkTable::NotEducation, network.number())
+        })?;
+        let (Category::Education, shelved) = self.registered_facts(network).category? else {
+            return None;
+        };
+        Some(registered(
+            IpType::Education,
+            shelved,
+            network,
+            self.is_network_list_stale() || shelved.is_stale(),
+        ))
+    }
+
+    fn registered_isp(
+        &self,
+        network: Option<AsNumber>,
+    ) -> Option<(Typing<'static>, Option<Source>)> {
+        let network = network?;
+        let facts = self.registered_facts(network);
+        let ((Some((Some(_), shelved)), _) | (_, Some((Category::Isp, shelved)))) =
+            (facts.share, facts.category)
+        else {
+            return None;
+        };
+        Some(registered(
+            IpType::Isp,
+            shelved,
+            network,
+            self.is_network_list_stale() || shelved.is_stale(),
+        ))
+    }
+
+    fn registered_facts(&self, network: AsNumber) -> RegisteredFacts<'_> {
+        RegisteredFacts {
+            category: self.found(|index| index.category(network).copied()),
+            share: self.found(|index| index.shares().map(|shares| shares.of(&network).copied())),
+            flagged: self.found(|index| index.has_network(network).then_some(())),
+        }
+    }
+
+    fn tables(&self) -> &NetworkTables {
+        match self.found(Index::tables) {
+            Some((tables, _)) => tables,
+            None => NetworkTables::built_in(),
+        }
+    }
+
+    fn is_network_list_stale(&self) -> bool {
+        self.held(|kind| matches!(kind, ListKind::Networks))
+            .is_some_and(Shelved::is_stale)
+    }
+
+    #[must_use]
+    pub fn observe(&self, address: impl Into<IpAddr>, lookups: &dyn LookupAnswers) -> Observed {
+        self.observe_in(&self.locations(), address, lookups)
+    }
+
+    #[must_use]
+    pub fn observe_in(
+        &self,
+        locations: &Locations,
+        address: impl Into<IpAddr>,
+        lookups: &dyn LookupAnswers,
+    ) -> Observed {
+        let address = address.into();
+        let network = locations.network_number(address);
+        let (classification, classification_source) =
+            self.classify_with_source(locations, address, network, lookups);
+        Observed {
+            address,
+            network,
+            organization: match lookups.registered(address) {
+                Answer::Found(registered) => registered.organization().map(str::to_owned),
+                Answer::Waiting | Answer::Offline | Answer::Nothing => None,
+            },
+            country: None,
+            ports: Vec::new(),
+            classification,
+            classification_source,
+        }
+    }
 }
 
 #[must_use]
@@ -383,54 +789,6 @@ impl ListCache {
         let ledger = Ledger::new();
         shelf.sweep();
         Ok(Self { shelf, ledger })
-    }
-}
-
-impl ListsService {
-    pub(super) fn load(&mut self, place: &mut ListCache, now: Moment) {
-        let mut problems = Vec::new();
-        let mut memories = match load_ledger(place, &mut problems) {
-            Some(memories) => {
-                sweep(place, &memories);
-                memories
-            }
-            None => Vec::new(),
-        };
-        let lists = shelve(place, &mut memories, &mut problems);
-        self.publish(lists, now, &problems);
-    }
-
-    fn publish(&mut self, shelved: Vec<Shelved>, now: Moment, problems: &[ListsProblem]) {
-        let special = &self.special;
-        self.lists.update(|published| {
-            published.shelved = shelved
-                .into_iter()
-                .map(|mut shelved| {
-                    if let Some(index) = shelved.index() {
-                        install_special(special, index);
-                    }
-                    let is_stale = shelved.entry().every.is_stale(shelved.memory(), now.wall);
-                    shelved.upkeep_mut().is_stale = is_stale;
-                    shelved
-                })
-                .collect();
-        });
-        if let Some(problem) = problem(problems) {
-            self.publish_problem(Some(problem));
-        }
-    }
-
-    pub(super) fn publish_problem(&mut self, problem: Option<ListsProblem>) {
-        let watch = matches!(self.watching, Watching::Unwatched).then_some(ListsProblem::Unwatched);
-        let problem = match (watch, problem) {
-            (Some(watch), Some(problem)) => Some(ListsProblem::Many(vec![watch, problem])),
-            (Some(watch), None) => Some(watch),
-            (None, problem) => problem,
-        };
-        let _ignored = self.lists.update_if(
-            |lists| lists.problem != problem,
-            |lists| lists.problem.clone_from(&problem),
-        );
     }
 }
 
@@ -490,7 +848,7 @@ pub(super) fn problem(problems: &[ListsProblem]) -> Option<ListsProblem> {
     }
 }
 
-fn load_ledger(
+pub(super) fn load_ledger(
     place: &mut ListCache,
     problems: &mut Vec<ListsProblem>,
 ) -> Option<Vec<(String, Memory)>> {
@@ -504,7 +862,7 @@ fn load_ledger(
     }
 }
 
-fn sweep(place: &ListCache, memories: &[(String, Memory)]) {
+pub(super) fn sweep(place: &ListCache, memories: &[(String, Memory)]) {
     let named: Vec<FileName> = CATALOGUE
         .iter()
         .filter_map(|entry| {
@@ -526,7 +884,7 @@ fn sweep(place: &ListCache, memories: &[(String, Memory)]) {
     }
 }
 
-fn shelve(
+pub(super) fn shelve(
     place: &ListCache,
     memories: &mut Vec<(String, Memory)>,
     problems: &mut Vec<ListsProblem>,
@@ -557,7 +915,7 @@ fn shelve(
         .collect()
 }
 
-fn install_special(special: &Registry, index: &Index) {
+pub(super) fn install_special(special: &Registry, index: &Index) {
     if let Some(blocks) = index.special() {
         special.install(blocks);
     }

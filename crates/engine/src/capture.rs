@@ -26,6 +26,8 @@ use crate::special::Registry;
 #[cfg(any(windows, test))]
 use etherparse::{IpNumber, Ipv6Header};
 
+#[cfg(any(windows, test))]
+pub use crate::libpcap::{Error as LibpcapError, Stat};
 #[cfg(windows)]
 pub use windows::start;
 
@@ -43,8 +45,8 @@ pub struct Statistics {
 }
 
 #[cfg(any(windows, test))]
-impl From<libpcap::Stat> for Statistics {
-    fn from(statistics: libpcap::Stat) -> Self {
+impl From<Stat> for Statistics {
+    fn from(statistics: Stat) -> Self {
         Self {
             received: statistics.received,
             dropped: statistics.dropped,

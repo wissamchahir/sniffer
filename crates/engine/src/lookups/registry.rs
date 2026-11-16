@@ -103,7 +103,7 @@ pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress>
 pub struct Fetch {
     pub job: Job,
     pub outcome: Result<Vec<u8>, FetchError>,
-    pub(crate) final_host: HostName,
+    pub final_host: HostName,
 }
 
 pub(crate) struct Courier {

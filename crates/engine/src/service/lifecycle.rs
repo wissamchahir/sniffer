@@ -30,7 +30,7 @@ pub enum Cause {
 pub struct Stopped {
     pub thread: String,
     pub cause: Cause,
-    pub(crate) order: u64,
+    pub order: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]

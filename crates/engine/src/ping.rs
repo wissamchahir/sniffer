@@ -106,7 +106,7 @@ pub struct Tally {
     pub smallest: Option<Duration>,
     pub largest: Option<Duration>,
     pub is_interrupted: bool,
-    total: Duration,
+    pub total: Duration,
 }
 
 impl Tally {

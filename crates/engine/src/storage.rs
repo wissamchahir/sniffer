@@ -24,7 +24,7 @@ pub(crate) use files::File;
 pub use files::FileFailure;
 #[cfg(test)]
 use files::Unopened;
-pub use history::{PeerHistory, PeerSummary, SeenCounts, StoredJoin};
+pub use history::{PeerHistory, PeerSummary, SeenCounts, SniffNumber, StoredJoin};
 use notebook::{Change, Notes, PeerLists, Settings};
 pub use notebook::{
     Edit, EditError, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, ListName, NonEmptyText,
@@ -44,12 +44,12 @@ pub struct Stored {
     pub(crate) lists: PeerLists,
     pub(crate) rules: RuleBook,
     pub(crate) settings: Settings,
-    pub skipped: usize,
+    pub(crate) skipped: usize,
     pub(crate) notebook_problem: Option<Problem>,
-    pub history_problem: Option<Problem>,
-    pub final_save_problem: Option<Problem>,
-    pub saved: LastSave,
-    pub warnings: Vec<Problem>,
+    pub(crate) history_problem: Option<Problem>,
+    pub(crate) final_save_problem: Option<Problem>,
+    pub(crate) saved: LastSave,
+    pub(crate) warnings: Vec<Problem>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

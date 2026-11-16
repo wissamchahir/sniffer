@@ -13,6 +13,8 @@ use crate::VariantArray;
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
 use crate::recording::RunLifecycle;
+#[cfg(test)]
+use crate::recording::{Entry, ReadError, Runs};
 use crate::times::Times;
 use clock::{Clock, TICK};
 
@@ -607,6 +609,25 @@ impl Session {
                 self.move_deadline(before, None);
             }
         }
+    }
+
+    #[cfg(test)]
+    fn replay(
+        numbers: Numbers,
+        entries: impl IntoIterator<Item = Entry>,
+        owners: &dyn Owners,
+    ) -> Result<Self, ReadError> {
+        let mut session = Self::new(numbers);
+        let mut runs = Runs::new();
+        for entry in entries {
+            if let Some(lifecycle) = runs.track(&entry)? {
+                session.apply(lifecycle, entry.time(), Instant::now());
+            }
+            if let Entry::Datagram(datagram) = entry {
+                session.has_rejoined(datagram, owners.owner(datagram.remote), Instant::now());
+            }
+        }
+        Ok(session)
     }
 }
 

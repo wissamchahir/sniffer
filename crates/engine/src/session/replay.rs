@@ -1,34 +1,4 @@
 #[cfg(test)]
-use std::time::Instant;
-
-use super::Session;
-#[cfg(test)]
-use super::{Numbers, Owners};
-#[cfg(test)]
-use crate::recording::{Entry, ReadError, Runs};
-
-impl Session {
-    #[cfg(test)]
-    fn replay(
-        numbers: Numbers,
-        entries: impl IntoIterator<Item = Entry>,
-        owners: &dyn Owners,
-    ) -> Result<Self, ReadError> {
-        let mut session = Self::new(numbers);
-        let mut runs = Runs::new();
-        for entry in entries {
-            if let Some(lifecycle) = runs.track(&entry)? {
-                session.apply(lifecycle, entry.time(), Instant::now());
-            }
-            if let Entry::Datagram(datagram) = entry {
-                session.has_rejoined(datagram, owners.owner(datagram.remote), Instant::now());
-            }
-        }
-        Ok(session)
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use std::io::Cursor;
     use std::iter;

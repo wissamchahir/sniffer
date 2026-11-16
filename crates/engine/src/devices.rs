@@ -119,6 +119,7 @@ pub trait Neighbours: Send + Sync + 'static {
     fn read(&self, adapter: &CaptureAdapter) -> Reading;
 }
 
+#[derive(Clone, Copy)]
 pub struct NoNeighbours;
 
 impl Neighbours for NoNeighbours {

@@ -115,6 +115,11 @@ pub struct Quality {
     pub delay: Option<Delay>,
     pub jitter: Option<Duration>,
     pub log: Vec<Echo>,
+    pub bookkeeping: Bookkeeping,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bookkeeping {
     previous: Option<Duration>,
     scaled_jitter: u64,
     runs_seen: u64,
@@ -136,14 +141,16 @@ impl Quality {
             delay: None,
             jitter: None,
             log: Vec::new(),
-            previous: None,
-            scaled_jitter: 0,
-            runs_seen: 0,
+            bookkeeping: Bookkeeping::default(),
         }
     }
 
     pub(crate) fn runs_seen(&self) -> u64 {
-        self.runs_seen
+        self.bookkeeping.runs_seen
+    }
+
+    fn see_run(&mut self) {
+        self.bookkeeping.runs_seen = self.bookkeeping.runs_seen.saturating_add(1);
     }
 
     pub(crate) fn record(&mut self, at: SystemTime, answer: Option<Duration>) {
@@ -157,24 +164,26 @@ impl Quality {
             kept.last = delay;
             kept.smallest = kept.smallest.min(delay);
             kept.largest = kept.largest.max(delay);
-            if let Some(previous) = self.previous {
+            if let Some(previous) = self.bookkeeping.previous {
                 let difference = delay
                     .saturating_sub(previous)
                     .max(previous.saturating_sub(delay));
                 let nanoseconds = u64::try_from(difference.as_nanos()).unwrap_or(u64::MAX);
                 let correction = self
+                    .bookkeeping
                     .scaled_jitter
                     .saturating_add(RFC_3550_JITTER_ROUNDING_HALF)
                     >> RFC_3550_JITTER_GAIN_SHIFT;
-                self.scaled_jitter = self
+                self.bookkeeping.scaled_jitter = self
+                    .bookkeeping
                     .scaled_jitter
                     .saturating_add(nanoseconds)
                     .saturating_sub(correction);
             }
             self.jitter = Some(Duration::from_nanos(
-                self.scaled_jitter >> RFC_3550_JITTER_GAIN_SHIFT,
+                self.bookkeeping.scaled_jitter >> RFC_3550_JITTER_GAIN_SHIFT,
             ));
-            self.previous = Some(delay);
+            self.bookkeeping.previous = Some(delay);
         } else {
             self.lost = self.lost.saturating_add(1);
         }
@@ -234,8 +243,7 @@ impl Service for Monitor {
             Feed::Paused(_) | Feed::Closed(_) => self.pinging = Pinging::Stopped,
             Feed::Datagram(_) => return,
         }
-        self.state
-            .update(|state| state.runs_seen = state.runs_seen.saturating_add(1));
+        self.state.update(Quality::see_run);
     }
 
     fn due(&self, _now: Moment) -> Option<Instant> {

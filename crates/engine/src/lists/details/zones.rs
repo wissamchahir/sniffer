@@ -1,26 +1,10 @@
-use std::net::IpAddr;
-
-use super::super::Lists;
-use crate::location::{Zone, ZoneCities};
-use crate::source::Sourced;
-
-impl Lists {
-    #[must_use]
-    pub fn zone(&self, address: impl Into<IpAddr>) -> Option<Sourced<Zone>> {
-        let zone = self.locations().zone(address.into())?;
-        Some(Sourced {
-            value: zone,
-            source: ZoneCities::built_in()?.source(),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
 
-    use super::{Lists, Zone};
+    use crate::lists::Lists;
     use crate::lists::details::holding;
+    use crate::location::Zone;
     use crate::source::{Origin, Provider};
     use crate::test_support::fixtures::CITIES_ZONES;
     use crate::text;

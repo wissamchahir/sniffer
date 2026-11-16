@@ -7,7 +7,6 @@ use crate::hiding::Rule;
 use crate::lists::ip_types::{Classification, IpType};
 use crate::npcap::Defect;
 use crate::sightings::{Sighting, Sightings};
-use crate::sniffer::Sniffer;
 use crate::watching::DeviceChoice;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,25 +89,7 @@ pub(crate) struct Evidence {
     pub(crate) sightings: Option<Sightings>,
 }
 
-impl Sniffer {
-    #[must_use]
-    pub fn check(&self) -> Check {
-        let capture = self.capture();
-        let neighbourhood = in_use(&capture)
-            .filter(|adapter| adapter.origin != Origin::ThisComputer)
-            .map(|adapter| self.neighbours(adapter));
-        let sightings = capture.state.run().map(|_| self.sightings());
-        let adapters = self.adapters();
-        assess(&Evidence {
-            capture,
-            adapters,
-            neighbourhood,
-            sightings,
-        })
-    }
-}
-
-fn in_use(capture: &Snapshot) -> Option<&CaptureAdapter> {
+pub(crate) fn in_use(capture: &Snapshot) -> Option<&CaptureAdapter> {
     match (capture.state.run(), &capture.source) {
         (Some(run), _) => Some(&run.adapter),
         (None, Source::Found(adapter)) => Some(adapter),

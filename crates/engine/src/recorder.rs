@@ -377,6 +377,48 @@ impl Recorder {
         }
         self.publish();
     }
+
+    fn hear(&mut self, feed: Feed, now: Moment) {
+        let time = now.wall;
+        let should_publish = matches!(feed, Feed::Closed(_));
+        let entry = match feed {
+            Feed::Started(run) => {
+                self.open_run = Some(OpenRun::of(&run));
+                Entry::Started {
+                    time,
+                    opening: run.opening(),
+                }
+            }
+            Feed::Resumed(run) => {
+                self.open_run = Some(OpenRun::of(&run));
+                Entry::Resumed {
+                    time,
+                    opening: run.opening(),
+                }
+            }
+            Feed::Datagram(datagram) => Entry::Datagram(datagram),
+            Feed::Paused(closing) => {
+                self.record_statistics(now, closing.run_statistics());
+                self.open_run = None;
+                Entry::Paused {
+                    time,
+                    run: closing.run,
+                }
+            }
+            Feed::Closed(closing) => {
+                self.record_statistics(now, closing.run_statistics());
+                self.open_run = None;
+                Entry::Closed {
+                    time,
+                    run: closing.run,
+                }
+            }
+        };
+        self.record(&entry);
+        if should_publish {
+            self.publish();
+        }
+    }
 }
 
 impl Service for Recorder {
@@ -424,50 +466,6 @@ impl Service for Recorder {
         self.statistics(now);
         self.record(&Entry::Ended { time: now.wall });
         self.flush();
-    }
-}
-
-impl Recorder {
-    fn hear(&mut self, feed: Feed, now: Moment) {
-        let time = now.wall;
-        let should_publish = matches!(feed, Feed::Closed(_));
-        let entry = match feed {
-            Feed::Started(run) => {
-                self.open_run = Some(OpenRun::of(&run));
-                Entry::Started {
-                    time,
-                    opening: run.opening(),
-                }
-            }
-            Feed::Resumed(run) => {
-                self.open_run = Some(OpenRun::of(&run));
-                Entry::Resumed {
-                    time,
-                    opening: run.opening(),
-                }
-            }
-            Feed::Datagram(datagram) => Entry::Datagram(datagram),
-            Feed::Paused(closing) => {
-                self.record_statistics(now, closing.run_statistics());
-                self.open_run = None;
-                Entry::Paused {
-                    time,
-                    run: closing.run,
-                }
-            }
-            Feed::Closed(closing) => {
-                self.record_statistics(now, closing.run_statistics());
-                self.open_run = None;
-                Entry::Closed {
-                    time,
-                    run: closing.run,
-                }
-            }
-        };
-        self.record(&entry);
-        if should_publish {
-            self.publish();
-        }
     }
 }
 

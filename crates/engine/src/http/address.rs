@@ -8,7 +8,7 @@ const HTTPS_PORT: u16 = 443;
 const IPV6_LITERAL_NAME: [&str; 2] = ["net", "ipv6-literal"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct HostName(String);
+pub struct HostName(String);
 
 impl HostName {
     pub(crate) fn parse(text: &str) -> Option<Self> {

@@ -847,15 +847,7 @@ fn removes_a_recording_while_a_child_started_during_its_replay_runs() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
-mod alone {
-    use std::io;
-
-    #[test]
-    #[ignore = "runs in a child process, started by the test that removes a recording beside it"]
-    fn waits_until_its_input_ends() {
-        io::copy(&mut io::stdin(), &mut io::sink()).expect("the input ends");
-    }
-}
+mod alone;
 
 #[test]
 fn a_recording_has_no_kernel_statistics() {

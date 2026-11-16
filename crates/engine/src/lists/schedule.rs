@@ -1,20 +1,26 @@
 use std::collections::HashMap;
+use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::Hasher;
-use super::catalogue::CATALOGUE;
+use super::catalogue::{CATALOGUE, CatalogueEntry};
 use super::failure::Failure;
 use super::ledger::LedgerProblem;
-use super::refresh::Refreshed;
-use super::state::{ListCache, Lists, ListsProblem, Shelved};
-use super::upkeep::{DownloadState, next_to_start, next_wake};
-use super::worker::ListRun;
+use super::refresh::{self, Order, Refresh, Refreshed};
+use super::state::{
+    ListCache, Lists, ListsProblem, Shelved, install_special, load_ledger, problem, record,
+    retiring, shelve, sweep,
+};
+use super::upkeep::{DownloadState, Memory, next_to_start, next_wake};
+use super::worker::{ListRun, Task};
 use crate::StaticText;
+use crate::cache::Shelf;
 use crate::capturing::Feed;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
-use crate::http::HttpsAddress;
+use crate::http::{FetchError, Http, HttpsAddress};
+use crate::message::Message;
 use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink, Worker};
 use crate::special::Registry;
@@ -248,6 +254,236 @@ impl ListsService {
                 shelved.memory_mut().network_returned();
             }
         });
+    }
+
+    fn task(
+        &self,
+        entry: &'static CatalogueEntry,
+        cache: Shelf,
+        now: Moment,
+    ) -> Result<Task, Failure> {
+        let exchange = self
+            .network
+            .exchange()
+            .map_err(|reason| Failure::Fetch(FetchError::Stack(Message::new(reason))))?;
+        Ok(Task {
+            entry,
+            cache,
+            now,
+            held: self
+                .lists
+                .read(|lists| lists.row(entry.key).cloned())
+                .unwrap_or_else(|| Shelved::new(entry)),
+            exchange,
+        })
+    }
+
+    fn mark_running(&mut self, key: StaticText<'static>, worker: Worker) {
+        self.running = Some(ListRun { key, worker });
+        self.lists.update(|lists| {
+            lists.is_idle = false;
+            if let Some(shelved) = lists.row_mut(key) {
+                shelved.upkeep_mut().is_fetching = true;
+            }
+        });
+    }
+
+    pub(super) fn start(&mut self, entry: &'static CatalogueEntry, cache: Shelf, now: Moment) {
+        let task = match self.task(entry, cache, now) {
+            Ok(task) => task,
+            Err(failure) => return self.accept(entry.key, Err(failure), now),
+        };
+        match self.spawn(task) {
+            Ok(worker) => self.mark_running(entry.key, worker),
+            Err(error) => self.accept(
+                entry.key,
+                Err(Failure::Unstarted(Message::new(error.to_string()))),
+                now,
+            ),
+        }
+    }
+
+    fn spawn(&self, task: Task) -> io::Result<Worker> {
+        let Task {
+            entry,
+            cache,
+            now,
+            held,
+            exchange,
+        } = task;
+        let system = Arc::clone(&self.system);
+        self.mailbox.spawn(
+            "lists-download",
+            self.stack,
+            move |result| {
+                Event(Happening::Finished {
+                    key: entry.key,
+                    result,
+                })
+            },
+            Err(Failure::Fetch(FetchError::Lost)),
+            move |stop| {
+                let mut http = Http::new(exchange);
+                let digest = |bytes: &[u8]| system.sha256(bytes);
+                let order = Order {
+                    entry,
+                    held: held.existing(),
+                    stop: stop.flag(),
+                    now: now.wall,
+                    digest: &digest,
+                };
+                Refresh::new(&order, &mut http, &cache).run()
+            },
+        )
+    }
+
+    pub(super) fn accept(&mut self, key: &str, result: Result<Refreshed, Failure>, now: Moment) {
+        self.running = self.running.take().filter(|running| running.key != key);
+        let held = self
+            .lists
+            .read(|lists| lists.row(key)?.memory().stamp().cloned());
+        let entry = self.lists.read(|lists| lists.row(key).map(Shelved::entry));
+        let retiring = entry.and_then(|entry| retiring(entry, held.as_ref(), &result));
+        let special = &self.special;
+        self.lists.update(|lists| {
+            lists.is_idle = false;
+            if let Some(shelved) = lists.row_mut(key) {
+                record(shelved, result, special, now.wall);
+            }
+        });
+        if self.has_remembered()
+            && let Some(place) = &self.place
+            && let Some(old) = retiring
+        {
+            drop(place.shelf.remove(&old));
+        }
+        self.pump(now);
+    }
+
+    fn has_remembered(&mut self) -> bool {
+        let memories: Vec<(&str, Memory)> = self.lists.read(|lists| {
+            lists
+                .shelved
+                .iter()
+                .map(|shelved| (shelved.entry().key, shelved.memory().clone()))
+                .collect()
+        });
+        let problem = self
+            .place
+            .as_mut()
+            .and_then(|place| place.ledger.save(&place.shelf, &memories).err())
+            .map(ListsProblem::Ledger);
+        let is_saved = self.place.is_some() && problem.is_none();
+        self.publish_problem(problem);
+        is_saved
+    }
+
+    pub(super) fn try_list(&mut self, Command::Try { key, from, reply }: Command) {
+        let held = self.lists.read(|lists| {
+            lists
+                .row(&key)
+                .map(|shelved| (shelved.entry(), shelved.clone()))
+        });
+        let exchange = self.network.exchange();
+        self.next_trial = self.next_trial.saturating_add(1);
+        let number = self.next_trial;
+        self.trial_replies.insert(number, reply);
+        let lost = Trial {
+            key: key.clone(),
+            from: from.clone(),
+            outcome: Err(Failure::ThreadStopped),
+        };
+        let spawned = self.mailbox.spawn(
+            "lists-trial",
+            self.stack,
+            |(number, trial): (u64, Trial)| Event(Happening::Tried(number, trial)),
+            (number, lost.clone()),
+            move |stop| {
+                let outcome = match (held, exchange) {
+                    (None, _) => Err(Failure::UnknownList(key.clone())),
+                    (Some(_), Err(reason)) => {
+                        Err(Failure::Fetch(FetchError::Stack(Message::new(reason))))
+                    }
+                    (Some((entry, shelved)), Ok(exchange)) => {
+                        let existing = shelved.existing();
+                        refresh::trial(
+                            entry,
+                            &from,
+                            &existing,
+                            stop.flag(),
+                            &mut Http::new(exchange),
+                        )
+                    }
+                };
+                (number, Trial { key, from, outcome })
+            },
+        );
+        match spawned {
+            Ok(worker) => {
+                self.trials.insert(number, worker);
+            }
+            Err(error) => {
+                let trial = Trial {
+                    outcome: Err(Failure::Unstarted(Message::new(error.to_string()))),
+                    ..lost
+                };
+                self.tried(number, trial);
+            }
+        }
+    }
+
+    pub(super) fn tried(&mut self, number: u64, trial: Trial) {
+        self.trials.remove(&number);
+        self.lists.update(|lists| lists.trial = Some(trial.clone()));
+        if let Some(reply) = self.trial_replies.remove(&number) {
+            reply.send(TrialAnswer::Tried(trial));
+        }
+    }
+
+    pub(super) fn load(&mut self, place: &mut ListCache, now: Moment) {
+        let mut problems = Vec::new();
+        let mut memories = match load_ledger(place, &mut problems) {
+            Some(memories) => {
+                sweep(place, &memories);
+                memories
+            }
+            None => Vec::new(),
+        };
+        let lists = shelve(place, &mut memories, &mut problems);
+        self.publish(lists, now, &problems);
+    }
+
+    fn publish(&mut self, shelved: Vec<Shelved>, now: Moment, problems: &[ListsProblem]) {
+        let special = &self.special;
+        self.lists.update(|published| {
+            published.shelved = shelved
+                .into_iter()
+                .map(|mut shelved| {
+                    if let Some(index) = shelved.index() {
+                        install_special(special, index);
+                    }
+                    let is_stale = shelved.entry().every.is_stale(shelved.memory(), now.wall);
+                    shelved.upkeep_mut().is_stale = is_stale;
+                    shelved
+                })
+                .collect();
+        });
+        if let Some(problem) = problem(problems) {
+            self.publish_problem(Some(problem));
+        }
+    }
+
+    pub(super) fn publish_problem(&mut self, problem: Option<ListsProblem>) {
+        let watch = matches!(self.watching, Watching::Unwatched).then_some(ListsProblem::Unwatched);
+        let problem = match (watch, problem) {
+            (Some(watch), Some(problem)) => Some(ListsProblem::Many(vec![watch, problem])),
+            (Some(watch), None) => Some(watch),
+            (None, problem) => problem,
+        };
+        let _ignored = self.lists.update_if(
+            |lists| lists.problem != problem,
+            |lists| lists.problem.clone_from(&problem),
+        );
     }
 }
 

@@ -7,8 +7,7 @@ mod date;
 mod headers;
 mod validators;
 
-pub(crate) use address::HostName;
-pub use address::{AddressError, HttpsAddress};
+pub use address::{AddressError, HostName, HttpsAddress};
 pub use client::{
     Accept, Ceiling, Conditional, Exchange, FetchError, Fetched, Http, Incoming, Outgoing, Request,
     Unreached,

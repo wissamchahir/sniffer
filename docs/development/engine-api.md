@@ -544,7 +544,7 @@ let target = sniffer.line_target();               // IpAddr, 1.1.1.1 by default
 
 | Type                                         | Fields                                                                                                                                               |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `line::Quality`                            | `target: IpAddr`; `sent` and `lost`, this session's echoes and unanswered ones; `delay: Option<Delay>`; `jitter: Option<Duration>`; `log: Vec<Echo>` |
+| `line::Quality`                            | `target: IpAddr`; `sent` and `lost`, this session's echoes and unanswered ones; `delay: Option<Delay>`; `jitter: Option<Duration>`; `log: Vec<Echo>`; `bookkeeping: Bookkeeping`, the counters `record` keeps and the app never reads |
 | `line::Delay`                                | `last`, `smallest` and `largest`, the session's round-trip times                                                                                     |
 | `line::Echo`                                 | `at: SystemTime`, `delay: Option<Duration>`; `None` is an unanswered echo                                                                            |
 | `line::Pinger`                               | `echo(target, timeout, hop_limit) -> Reply`, the trait a test replaces, and `ping(target, timeout) -> Option<Duration>` over it                      |
@@ -592,7 +592,7 @@ let tally = run.tally();                              // sent, answered, lost(),
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ping::Request`       | `target: IpAddr`, `count: u32`, `timeout: Duration`                                                                                                |
 | `ping::Ping`              | `next(is_interrupted) -> Option<line::Reply>`, which sends one echo and answers `None` once `count` echoes went or the check says to stop          |
-| `ping::Tally`             | `sent`, `answered`, `smallest` and `largest` of the answers, `is_interrupted`; `lost()` and `average()`                                            |
+| `ping::Tally`             | `sent`, `answered`, `smallest` and `largest` of the answers, `total`, the sum of their delays, `is_interrupted`; `lost()` and `average()`                                            |
 | `ping::NotOneHost`        | the address `ping` refused: `0.0.0.0`, `::`, a multicast address or `255.255.255.255`                                                              |
 | `ping::DEFAULT_COUNT`     | 4, Microsoft's `ping` default                                                                                                                      |
 | `ping::DEFAULT_TIMEOUT`   | 4,000 milliseconds, Microsoft's `ping` default                                                                                                     |

@@ -1,8 +1,7 @@
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use super::Sniffer;
 use crate::analysis::NetworkOwners;
 #[cfg(windows)]
 use crate::capturing::WindowsCapture;
@@ -92,6 +91,23 @@ impl Parts {
             clock: Clock::system(),
         }
     }
+
+    #[cfg(windows)]
+    #[must_use]
+    pub fn windows() -> Self {
+        Self {
+            capture: Box::new(WindowsCapture::default()),
+            folders: Folders::locate(),
+            network: Arc::new(WindowsConnection::open()),
+            lookups: Box::new(lookups::WindowsSystem),
+            lists: Arc::new(WindowsHasher),
+            line: Box::new(WindowsPinger),
+            neighbours: Box::new(WindowsNeighbours),
+            zones: Box::new(WindowsZoneClock::default()),
+            owners: Arc::new(NetworkOwners::built_in()),
+            clock: Clock::system(),
+        }
+    }
 }
 
 struct NoLookups;
@@ -118,26 +134,7 @@ impl Pinger for NoPinger {
     }
 }
 
-#[cfg(windows)]
-impl Parts {
-    #[must_use]
-    pub fn windows() -> Self {
-        Self {
-            capture: Box::new(WindowsCapture::default()),
-            folders: Folders::locate(),
-            network: Arc::new(WindowsConnection::open()),
-            lookups: Box::new(lookups::WindowsSystem),
-            lists: Arc::new(WindowsHasher),
-            line: Box::new(WindowsPinger),
-            neighbours: Box::new(WindowsNeighbours),
-            zones: Box::new(WindowsZoneClock::default()),
-            owners: Arc::new(NetworkOwners::built_in()),
-            clock: Clock::system(),
-        }
-    }
-}
-
-fn history_sink<S>(
+pub(super) fn history_sink<S>(
     mailbox: &Mailbox<S>,
     wrap: impl Fn(Vec<Feed>) -> S::Event + Send + Sync + 'static,
 ) -> Sink<Vec<Feed>>
@@ -151,7 +148,7 @@ where
     )
 }
 
-fn start_session(
+pub(super) fn start_session(
     numbers: Numbers,
     owners: Arc<dyn Owners>,
     events: Option<Mailbox<StorageService>>,
@@ -172,15 +169,15 @@ fn start_session(
     wiring.checked(started)
 }
 
-struct LookupInputs {
-    system: Box<dyn LookupSystem>,
-    network: Arc<dyn Network>,
-    folders: Result<Folders, FolderError>,
-    special: Arc<Registry>,
-    is_enabled: bool,
+pub(super) struct LookupInputs {
+    pub(super) system: Box<dyn LookupSystem>,
+    pub(super) network: Arc<dyn Network>,
+    pub(super) folders: Result<Folders, FolderError>,
+    pub(super) special: Arc<Registry>,
+    pub(super) is_enabled: bool,
 }
 
-fn start_lookups(
+pub(super) fn start_lookups(
     changes: &Changes,
     capture: &Handle<CaptureService>,
     inputs: LookupInputs,
@@ -206,7 +203,7 @@ fn start_lookups(
     wiring.checked(started)
 }
 
-fn start_capturing(
+pub(super) fn start_capturing(
     changes: &Changes,
     system: Box<dyn CaptureSystem>,
     special: Arc<Registry>,
@@ -217,7 +214,7 @@ fn start_capturing(
     })
 }
 
-fn start_storage(
+pub(super) fn start_storage(
     changes: &Changes,
     capture: &Handle<CaptureService>,
     folders: Result<Folders, FolderError>,
@@ -255,7 +252,7 @@ fn start_storage(
     Ok((storage, events))
 }
 
-fn start_lists(
+pub(super) fn start_lists(
     changes: &Changes,
     capture: &Handle<CaptureService>,
     system: Arc<dyn Hasher>,
@@ -287,7 +284,7 @@ fn start_lists(
     wiring.checked(lists)
 }
 
-fn start_line(
+pub(super) fn start_line(
     changes: &Changes,
     capture: &Handle<CaptureService>,
     target: IpAddr,
@@ -306,82 +303,4 @@ fn start_line(
         Monitor::new(publisher, pinger)
     });
     wiring.checked(started)
-}
-
-impl Sniffer {
-    pub fn assemble(parts: Parts, numbers: Option<Numbers>) -> Result<Self, StartError> {
-        let Parts {
-            capture: capture_system,
-            folders,
-            network,
-            lookups: lookup_system,
-            lists: lists_system,
-            line: line_system,
-            neighbours,
-            zones,
-            owners,
-            clock,
-        } = parts;
-        let changes = Changes::with_clock(clock).logging(&folders);
-        let wiring = Arc::new(Wiring::default());
-        let special = Arc::new(Registry::built_in());
-        let capture = start_capturing(&changes, capture_system, Arc::clone(&special))?;
-        let (storage, events) = start_storage(&changes, &capture, folders.clone(), &wiring)?;
-        let started = start_line(
-            &changes,
-            &capture,
-            storage.read(Stored::line_target),
-            line_system,
-            &wiring,
-        );
-        let line = started?;
-        let lookups = start_lookups(
-            &changes,
-            &capture,
-            LookupInputs {
-                system: lookup_system,
-                network: Arc::clone(&network),
-                folders: folders.clone(),
-                special: Arc::clone(&special),
-                is_enabled: storage.read(Stored::is_lookups_enabled),
-            },
-            &wiring,
-        );
-        let lookups = lookups?;
-        let lists = start_lists(
-            &changes,
-            &capture,
-            lists_system,
-            network,
-            folders,
-            Arc::clone(&special),
-            &wiring,
-        );
-        let lists = lists?;
-        let session = numbers
-            .map(|loaded| {
-                start_session(
-                    loaded,
-                    Arc::clone(&owners),
-                    events,
-                    capture.commands(),
-                    &changes,
-                    &wiring,
-                )
-            })
-            .transpose()?;
-        Ok(Self {
-            changes,
-            capture,
-            storage,
-            lookups,
-            lists,
-            line,
-            session,
-            neighbours,
-            owners,
-            zones,
-            alerts: Mutex::default(),
-        })
-    }
 }

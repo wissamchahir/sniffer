@@ -1,16 +1,14 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use super::catalogue::{CATALOGUE, ListKind, Role};
+use super::Shelved;
+use super::catalogue::{ListKind, Role};
 use super::index::{Category, Share};
-use super::refresh::Index;
 use super::tables::{NetworkTable, NetworkTables};
-use super::{Lists, Shelved};
 use crate::VariantArray;
-use crate::location::{AsNumber, Locations};
+use crate::location::AsNumber;
 use crate::lookups::Family;
 use crate::source::Source;
-use crate::special::PublicAddress;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
 pub enum IpType {
@@ -53,7 +51,7 @@ impl IpType {
 }
 
 #[derive(Clone, Copy)]
-enum Check {
+pub(super) enum Check {
     Local,
     Listed(Role),
     Company(NetworkTable),
@@ -63,12 +61,12 @@ enum Check {
     RegisteredIsp,
 }
 
-struct Precedence {
-    ip_type: IpType,
-    check: Check,
+pub(super) struct Precedence {
+    pub(super) ip_type: IpType,
+    pub(super) check: Check,
 }
 
-const PRECEDENCE: [Precedence; 17] = [
+pub(super) const PRECEDENCE: [Precedence; 17] = [
     Precedence {
         ip_type: IpType::Local,
         check: Check::Local,
@@ -237,310 +235,21 @@ pub trait LookupAnswers {
     fn registered(&self, address: IpAddr) -> Answer<&Registered>;
 }
 
-impl Lists {
-    #[cfg(test)]
-    pub(crate) fn network(&self, address: impl Into<IpAddr>) -> Option<AsNumber> {
-        self.locations().network_number(address)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn classify_on(
-        &self,
-        address: impl Into<IpAddr>,
-        network: Option<AsNumber>,
-        lookups: &dyn LookupAnswers,
-    ) -> Classification<'static> {
-        self.classify_with_source(&self.locations(), address, network, lookups)
-            .0
-    }
-
-    pub(crate) fn classify_with_source(
-        &self,
-        locations: &Locations,
-        address: impl Into<IpAddr>,
-        network: Option<AsNumber>,
-        lookups: &dyn LookupAnswers,
-    ) -> (Classification<'static>, Option<Source>) {
-        let address = address.into();
-        let public = locations.public(address);
-        let mut heard: Option<Names> = None;
-        self.settled(address, public, network, lookups, &mut heard)
-            .unwrap_or_else(|| (self.decide(address, lookups, &mut heard), None))
-    }
-
-    fn settled(
-        &self,
-        address: IpAddr,
-        public: Option<PublicAddress>,
-        network: Option<AsNumber>,
-        lookups: &dyn LookupAnswers,
-        heard: &mut Option<Names>,
-    ) -> Option<(Classification<'static>, Option<Source>)> {
-        PRECEDENCE.iter().find_map(|row| match row.check {
-            Check::Local => public.is_none().then(|| {
-                let family = Family::of(address);
-                (
-                    Classification::Known(self.local(family)),
-                    self.source_of(|kind| is_special(kind, family)),
-                )
-            }),
-            Check::Listed(role) => self
-                .listed(address, role, row.ip_type, network)
-                .map(|(typing, source)| (Classification::Known(typing), source)),
-            Check::Company(table) => self.company(network, table, row.ip_type).map(|typing| {
-                (
-                    Classification::Known(typing),
-                    self.source_of(|kind| matches!(kind, ListKind::Networks)),
-                )
-            }),
-            Check::Mobile => {
-                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
-                (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
-                    let typing = Typing {
-                        ip_type: IpType::Mobile,
-                        matched: if heard.named_mobile == Evidence::Yes {
-                            Matched::Hostname
-                        } else {
-                            Matched::Registration
-                        },
-                        is_stale: false,
-                    };
-                    (heard.decided(typing), None)
-                })
-            }
-            Check::RegisteredHosting => {
-                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
-                self.registered_hosting(network)
-                    .map(|(typing, source)| (heard.decided(typing), source))
-            }
-            Check::RegisteredEducation => {
-                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
-                self.registered_education(network)
-                    .map(|(typing, source)| (heard.decided(typing), source))
-            }
-            Check::RegisteredIsp => {
-                let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
-                self.registered_isp(network)
-                    .map(|(typing, source)| (heard.decided(typing), source))
-            }
-        })
-    }
-
-    fn decide(
-        &self,
-        address: IpAddr,
-        lookups: &dyn LookupAnswers,
-        heard: &mut Option<Names>,
-    ) -> Classification<'static> {
-        let heard = *heard.get_or_insert_with(|| self.names(address, lookups));
-        heard.decided(Typing {
-            ip_type: IpType::Unknown,
-            matched: Matched::Nothing,
-            is_stale: self.is_network_list_stale(),
-        })
-    }
-
-    fn names(&self, address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
-        let tables = self.tables();
-        let hostname = lookups.hostname(address);
-        let named = |says: fn(&NetworkTables, &str) -> bool| {
-            reading(hostname, |hostname| {
-                hostname.is_verified && says(tables, hostname.name)
-            })
-        };
-        let fixed = named(NetworkTables::is_a_fixed_line_name);
-        let named_mobile = named(NetworkTables::is_a_mobile_line_name);
-        let registered_mobile = reading(lookups.registered(address), |registered| {
-            registered
-                .name
-                .iter()
-                .chain(&registered.remarks)
-                .any(|text| tables.has_a_mobile_network(text))
-        });
-        Names {
-            fixed,
-            named_mobile,
-            mobile: named_mobile.or(registered_mobile),
-        }
-    }
-
-    fn local(&self, family: Family) -> Typing<'static> {
-        let held = self.held(|kind| is_special(kind, family));
-        let matched = CATALOGUE
-            .iter()
-            .find(|entry| is_special(&entry.kind, family))
-            .map_or(Matched::Nothing, |entry| Matched::List(entry.owner));
-        Typing {
-            ip_type: IpType::Local,
-            matched,
-            is_stale: held.is_some_and(Shelved::is_stale),
-        }
-    }
-
-    fn listed(
-        &self,
-        address: IpAddr,
-        wanted: Role,
-        ip_type: IpType,
-        network: Option<AsNumber>,
-    ) -> Option<(Typing<'static>, Option<Source>)> {
-        if wanted == Role::Satellite
-            && network.is_some_and(|network| {
-                !self
-                    .tables()
-                    .has_network(NetworkTable::SatelliteFeed, network.number())
-            })
-        {
-            return None;
-        }
-        self.shelved.iter().find_map(|shelved| {
-            let entry = shelved.entry();
-            let ListKind::Addresses { role, .. } = &entry.kind else {
-                return None;
-            };
-            if *role != wanted {
-                return None;
-            }
-            let blocks = shelved.index().and_then(Index::blocks)?;
-            blocks.has_address(address).then(|| {
-                (
-                    Typing {
-                        ip_type,
-                        matched: Matched::List(entry.owner),
-                        is_stale: shelved.is_stale(),
-                    },
-                    super::state::list_source(shelved),
-                )
-            })
-        })
-    }
-
-    fn company(
-        &self,
-        network: Option<AsNumber>,
-        table: NetworkTable,
-        ip_type: IpType,
-    ) -> Option<Typing<'static>> {
-        let network = network?;
-        let name = self.tables().company(table, network.number())?;
-        Some(Typing {
-            ip_type,
-            matched: Matched::Company {
-                name: Arc::clone(name),
-                network,
-            },
-            is_stale: self
-                .shelved
-                .iter()
-                .filter(|shelved| {
-                    matches!(shelved.entry().kind, ListKind::Networks | ListKind::Tables)
-                })
-                .any(Shelved::is_stale),
-        })
-    }
-
-    fn registered_hosting(
-        &self,
-        network: Option<AsNumber>,
-    ) -> Option<(Typing<'static>, Option<Source>)> {
-        let network = network?;
-        let facts = self.registered_facts(network);
-        let (Category::Hosting, shelved) = facts.category? else {
-            return None;
-        };
-        let (highest, share_shelved) = facts.share?;
-        let highest = highest.unwrap_or_default();
-        let is_flagged = facts.flagged.is_some();
-        let tables = self.tables();
-        if highest >= tables.hosting_share_cap()
-            && !(is_flagged && highest <= tables.flagged_hosting_share_cap())
-        {
-            return None;
-        }
-        let is_stale = self.is_network_list_stale()
-            || shelved.is_stale()
-            || share_shelved.is_stale()
-            || facts
-                .flagged
-                .is_some_and(|((), flagged_shelved)| flagged_shelved.is_stale());
-        Some(registered(IpType::Hosting, shelved, network, is_stale))
-    }
-
-    fn registered_education(
-        &self,
-        network: Option<AsNumber>,
-    ) -> Option<(Typing<'static>, Option<Source>)> {
-        let network = network.filter(|network| {
-            !self
-                .tables()
-                .has_network(NetworkTable::NotEducation, network.number())
-        })?;
-        let (Category::Education, shelved) = self.registered_facts(network).category? else {
-            return None;
-        };
-        Some(registered(
-            IpType::Education,
-            shelved,
-            network,
-            self.is_network_list_stale() || shelved.is_stale(),
-        ))
-    }
-
-    fn registered_isp(
-        &self,
-        network: Option<AsNumber>,
-    ) -> Option<(Typing<'static>, Option<Source>)> {
-        let network = network?;
-        let facts = self.registered_facts(network);
-        let ((Some((Some(_), shelved)), _) | (_, Some((Category::Isp, shelved)))) =
-            (facts.share, facts.category)
-        else {
-            return None;
-        };
-        Some(registered(
-            IpType::Isp,
-            shelved,
-            network,
-            self.is_network_list_stale() || shelved.is_stale(),
-        ))
-    }
-
-    fn registered_facts(&self, network: AsNumber) -> RegisteredFacts<'_> {
-        RegisteredFacts {
-            category: self.found(|index| index.category(network).copied()),
-            share: self.found(|index| index.shares().map(|shares| shares.of(&network).copied())),
-            flagged: self.found(|index| index.has_network(network).then_some(())),
-        }
-    }
-
-    fn tables(&self) -> &NetworkTables {
-        match self.found(Index::tables) {
-            Some((tables, _)) => tables,
-            None => NetworkTables::built_in(),
-        }
-    }
-
-    fn is_network_list_stale(&self) -> bool {
-        self.held(|kind| matches!(kind, ListKind::Networks))
-            .is_some_and(Shelved::is_stale)
-    }
-}
-
-struct RegisteredFacts<'lists> {
-    category: Option<(Category, &'lists Shelved)>,
-    share: Option<(Option<Share>, &'lists Shelved)>,
-    flagged: Option<((), &'lists Shelved)>,
+pub(super) struct RegisteredFacts<'lists> {
+    pub(super) category: Option<(Category, &'lists Shelved)>,
+    pub(super) share: Option<(Option<Share>, &'lists Shelved)>,
+    pub(super) flagged: Option<((), &'lists Shelved)>,
 }
 
 #[derive(Clone, Copy)]
-struct Names {
-    fixed: Evidence,
-    named_mobile: Evidence,
-    mobile: Evidence,
+pub(super) struct Names {
+    pub(super) fixed: Evidence,
+    pub(super) named_mobile: Evidence,
+    pub(super) mobile: Evidence,
 }
 
 impl Names {
-    fn decided(self, typing: Typing<'static>) -> Classification<'static> {
+    pub(super) fn decided(self, typing: Typing<'static>) -> Classification<'static> {
         if self.fixed.not().and(self.mobile) == Evidence::Pending {
             Classification::Provisional(typing)
         } else {
@@ -549,11 +258,11 @@ impl Names {
     }
 }
 
-fn is_special(kind: &ListKind, family: Family) -> bool {
+pub(super) fn is_special(kind: &ListKind, family: Family) -> bool {
     matches!(kind, ListKind::Special { family: held } if *held == family)
 }
 
-fn registered(
+pub(super) fn registered(
     ip_type: IpType,
     shelved: &Shelved,
     network: AsNumber,
@@ -588,7 +297,7 @@ pub(crate) fn game_networks() -> impl Iterator<Item = CompanyNetwork> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Evidence {
+pub(super) enum Evidence {
     Pending,
     No,
     Yes,
@@ -611,7 +320,7 @@ impl Evidence {
         }
     }
 
-    fn or(self, other: Self) -> Self {
+    pub(super) fn or(self, other: Self) -> Self {
         match (self, other) {
             (Self::Yes, _) | (_, Self::Yes) => Self::Yes,
             (Self::No, Self::No) => Self::No,
@@ -620,7 +329,7 @@ impl Evidence {
     }
 }
 
-fn reading<T>(answer: Answer<T>, says: impl Fn(T) -> bool) -> Evidence {
+pub(super) fn reading<T>(answer: Answer<T>, says: impl Fn(T) -> bool) -> Evidence {
     match answer {
         Answer::Waiting | Answer::Offline => Evidence::Pending,
         Answer::Nothing => Evidence::No,

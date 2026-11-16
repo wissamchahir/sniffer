@@ -3,18 +3,11 @@ use std::cell::RefCell;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use super::{Sniffer, wait_for_answer};
 use crate::adapter::Choice;
-use crate::capture::STATISTICS_INTERVAL;
-use crate::capturing::{Capturing, Command, StartAnswer, StartRefusal};
 use crate::http::HttpsAddress;
-use crate::line::Quality;
-use crate::lists;
-use crate::lists::{Lists, TrialAnswer};
-use crate::lookups::{self, Answers, LookUpAnswer, LookUpRefusal, Lookups};
-use crate::service::{Cause, Handle, Reply, Service, Stopped, Waited};
-use crate::session::Session;
-use crate::storage::{Problem, Stored};
+use crate::lookups::{Answers, Lookups};
+use crate::service::{Cause, Handle, Service, Stopped};
+use crate::storage::Problem;
 
 pub const CAPTURE_PATIENCE: Duration = Duration::from_secs(30);
 
@@ -31,7 +24,7 @@ pub enum Need {
 }
 
 impl Need {
-    fn rank(&self) -> u8 {
+    pub(super) fn rank(&self) -> u8 {
         match self {
             Self::Started(_) => 0,
             Self::Settled(_) => 1,
@@ -44,7 +37,7 @@ impl Need {
         }
     }
 
-    fn is_capture(&self) -> bool {
+    pub(super) fn is_capture(&self) -> bool {
         matches!(self, Self::Started(_) | Self::Settled(_))
     }
 }
@@ -63,7 +56,7 @@ pub enum Readiness {
     Interrupted,
 }
 
-enum Check {
+pub(super) enum Check {
     Met,
     Waiting,
     Stopped(Why),
@@ -81,11 +74,11 @@ pub fn waiting_for() -> Option<Need> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-struct Waiting(Option<Need>);
+pub(super) struct Waiting(Option<Need>);
 
 #[cfg(any(test, feature = "test-support"))]
 impl Waiting {
-    fn on(need: &Need) -> Self {
+    pub(super) fn on(need: &Need) -> Self {
         Self(WAITING_FOR.with(|waiting| waiting.replace(Some(need.clone()))))
     }
 }
@@ -99,228 +92,37 @@ impl Drop for Waiting {
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
-struct Waiting;
+pub(super) struct Waiting;
 
 #[cfg(not(any(test, feature = "test-support")))]
 impl Waiting {
-    fn on(_need: &Need) -> Self {
+    pub(super) fn on(_need: &Need) -> Self {
         Self
     }
 }
 
-struct Wait<'need> {
-    need: &'need Need,
-    deadline: Option<Instant>,
-    is_interrupted: &'need dyn Fn() -> bool,
+pub(super) struct Wait<'need> {
+    pub(super) need: &'need Need,
+    pub(super) deadline: Option<Instant>,
+    pub(super) is_interrupted: &'need dyn Fn() -> bool,
 }
 
-impl Sniffer {
-    #[must_use]
-    pub fn ready(
-        &self,
-        needs: &[Need],
-        deadline: Option<Instant>,
-        is_interrupted: &dyn Fn() -> bool,
-    ) -> Readiness {
-        let mut ordered: Vec<&Need> = needs.iter().collect();
-        ordered.sort_by_key(|need| need.rank());
-        ordered
-            .into_iter()
-            .map(|need| {
-                let _waiting = Waiting::on(need);
-                self.meet(&Wait {
-                    need,
-                    deadline: self.bound(need, deadline),
-                    is_interrupted,
-                })
-            })
-            .find(|readiness| *readiness != Readiness::Ready)
-            .unwrap_or(Readiness::Ready)
-    }
-
-    fn bound(&self, need: &Need, deadline: Option<Instant>) -> Option<Instant> {
-        if !need.is_capture() {
-            return deadline;
-        }
-        let patience = self
-            .changes
-            .clock()
-            .now()
-            .instant
-            .checked_add(CAPTURE_PATIENCE);
-        match (deadline, patience) {
-            (Some(deadline), Some(patience)) => Some(deadline.min(patience)),
-            (deadline, patience) => deadline.or(patience),
-        }
-    }
-
-    fn meet(&self, wait: &Wait<'_>) -> Readiness {
-        match wait.need {
-            Need::Started(choice) => self.start(choice.as_ref(), wait),
-            Need::Settled(choice) => self.until(wait, || self.settled(choice.as_ref())),
-            Need::Failed => self.until(wait, || {
-                ended(&self.capture).unwrap_or_else(|| {
-                    met(self
-                        .capture
-                        .read(|capturing| capturing.state().failure().is_some()))
-                })
-            }),
-            Need::Notebook => self.storage.read(Stored::readable).map_or_else(
-                |problem| Readiness::Stopped(Why::Notebook(problem)),
-                |()| Readiness::Ready,
-            ),
-            Need::Lists => self.until(wait, || self.lists_are(Lists::is_loaded)),
-            Need::Refreshed => self.until(wait, || self.lists_are(Lists::is_idle)),
-            Need::Tried { key, from } => self.try_list(key, from, wait),
-            Need::Addresses(addresses) => self.look_up(addresses, wait),
-        }
-    }
-
-    fn start(&self, choice: Option<&Choice>, wait: &Wait<'_>) -> Readiness {
-        if let Some(choice) = choice {
-            self.capture.has_sent(Command::Choose(choice.clone()));
-        }
-        self.ask(
-            &self.capture,
-            &StartAnswer::Refused(StartRefusal::Stopped),
-            Command::Start,
-            wait,
-        )
-        .map_or_else(|readiness| readiness, |_| Readiness::Ready)
-    }
-
-    fn try_list(&self, key: &str, from: &HttpsAddress, wait: &Wait<'_>) -> Readiness {
-        self.ask(
-            &self.lists,
-            &TrialAnswer::Stopped,
-            |reply| lists::Command::Try {
-                key: key.to_owned(),
-                from: from.clone(),
-                reply,
-            },
-            wait,
-        )
-        .map_or_else(|readiness| readiness, |_| Readiness::Ready)
-    }
-
-    fn look_up(&self, addresses: &[IpAddr], wait: &Wait<'_>) -> Readiness {
-        let mut waiting = Vec::new();
-        for address in addresses {
-            let answered = self.ask(
-                &self.lookups,
-                &LookUpAnswer::Refused(LookUpRefusal::Stopped),
-                |reply| lookups::Command::LookUp(*address, reply),
-                wait,
-            );
-            match answered {
-                Ok(LookUpAnswer::Refused(LookUpRefusal::NotPublic)) => {}
-                Ok(_) => waiting.push(*address),
-                Err(readiness) => return readiness,
-            }
-        }
-        self.until(wait, || {
-            ended(&self.lookups).unwrap_or_else(|| {
-                met(self.lookups.read(|lookups| is_looked_up(lookups, &waiting)))
-            })
-        })
-    }
-
-    fn ask<S, T>(
-        &self,
-        service: &Handle<S>,
-        lost: &T,
-        command: impl FnOnce(Reply<T>) -> S::Command,
-        wait: &Wait<'_>,
-    ) -> Result<T, Readiness>
-    where
-        S: Service,
-        T: Clone + PartialEq + Send + 'static,
-    {
-        let (reply, answer) = Reply::channel(lost.clone());
-        service.has_sent(command(reply));
-        match wait_for_answer(
-            &answer,
-            &self.changes.clock(),
-            wait.deadline,
-            wait.is_interrupted,
-        ) {
-            Waited::Ready(answer) if answer != *lost => Ok(answer),
-            Waited::Ready(_) | Waited::Stopped(_) => {
-                Err(self.until(wait, || ended(service).unwrap_or(Check::Waiting)))
-            }
-            Waited::Late => Err(Readiness::Late(wait.need.clone())),
-            Waited::Interrupted => Err(Readiness::Interrupted),
-        }
-    }
-
-    fn settled(&self, choice: Option<&Choice>) -> Check {
-        if let Some(stopped) = ended(&self.capture)
-            .or_else(|| self.session.as_ref().and_then(ended))
-            .or_else(|| ended(&self.line))
-        {
-            return stopped;
-        }
-        let (is_settled, feeds, runs) = self.capture.read(|capturing: &Capturing| {
-            (
-                capturing.is_settled() && choice.is_none_or(|choice| capturing.choice() == choice),
-                capturing.feeds_sent(),
-                capturing.runs_sent(),
-            )
-        });
-        let has_session_drained = self
-            .session
-            .as_ref()
-            .is_none_or(|session| has_caught_up(session, Session::feeds_seen, feeds));
-        let has_line_drained = has_caught_up(&self.line, Quality::runs_seen, runs);
-        met(is_settled && has_session_drained && has_line_drained)
-    }
-
-    fn lists_are(&self, is_ready: impl Fn(&Lists) -> bool) -> Check {
-        ended(&self.lists).unwrap_or_else(|| met(self.lists.read(is_ready)))
-    }
-
-    fn until(&self, wait: &Wait<'_>, check: impl Fn() -> Check) -> Readiness {
-        loop {
-            let check = check();
-            if matches!(check, Check::Met) {
-                return Readiness::Ready;
-            }
-            if (wait.is_interrupted)() {
-                return Readiness::Interrupted;
-            }
-            if let Check::Stopped(why) = check {
-                return Readiness::Stopped(why);
-            }
-            let now = self.changes.clock().now().instant;
-            if wait.deadline.is_some_and(|deadline| now >= deadline) {
-                return Readiness::Late(wait.need.clone());
-            }
-            match wait.deadline {
-                Some(deadline) => self.changes.wait(
-                    deadline
-                        .saturating_duration_since(now)
-                        .min(STATISTICS_INTERVAL),
-                ),
-                None => {
-                    let _ignored = self.changes.has_woken_within(STATISTICS_INTERVAL);
-                }
-            }
-        }
-    }
-}
-
-fn has_caught_up<S>(service: &Handle<S>, seen: impl Fn(&S::State) -> u64, sent: u64) -> bool
+pub(super) fn has_caught_up<S>(
+    service: &Handle<S>,
+    seen: impl Fn(&S::State) -> u64,
+    sent: u64,
+) -> bool
 where
     S: Service,
 {
     service.read(seen).saturating_add(service.left_behind()) >= sent
 }
 
-fn met(is_met: bool) -> Check {
+pub(super) fn met(is_met: bool) -> Check {
     if is_met { Check::Met } else { Check::Waiting }
 }
 
-fn ended<S>(service: &Handle<S>) -> Option<Check>
+pub(super) fn ended<S>(service: &Handle<S>) -> Option<Check>
 where
     S: Service,
 {
@@ -334,7 +136,7 @@ where
     })
 }
 
-fn is_looked_up(lookups: &Lookups, addresses: &[IpAddr]) -> bool {
+pub(super) fn is_looked_up(lookups: &Lookups, addresses: &[IpAddr]) -> bool {
     addresses.iter().all(|address| {
         lookups
             .answers(*address)

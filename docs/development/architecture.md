@@ -104,8 +104,8 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 ### One interface
 
 `Sniffer` in `crates/engine/src/sniffer.rs` holds every service's handle and hands none out: a front end reads through methods that answer what it shows, such as `Sniffer::capture`, `Sniffer::lists` and `Sniffer::sightings`, and acts through intents, such as `Sniffer::ready`, `Sniffer::choose` and `Sniffer::pause`, never through a closure over a service's state.
-`Sniffer::assemble`, in `crates/engine/src/sniffer/assemble.rs`, starts the services from a `Parts` in one order and subscribes each to the capture's feeds, and `crates/engine/src/sniffer/waiting.rs` waits for a service's answer, up to a deadline on the engine's clock when it has one, for `Sniffer::pause`, `Sniffer::resume` and `Sniffer::ready`.
-Only the engine's own joins reach the handles: `sightings.rs` reads each service once for a row, `Sniffer::record` hands the recorder the capture's handle, and a service's own tests may reach that service's handle.
+`Sniffer::assemble`, in `crates/engine/src/sniffer.rs`, starts the services from a `Parts` in one order and subscribes each to the capture's feeds, and `crates/engine/src/sniffer/waiting.rs` waits for a service's answer, up to a deadline on the engine's clock when it has one, for `Sniffer::pause`, `Sniffer::resume` and `Sniffer::ready`.
+Only the engine's own joins reach the handles: `Sniffer::sightings` reads each service once for a row, `Sniffer::record` hands the recorder the capture's handle, and a service's own tests may reach that service's handle.
 A command that needs one part of the engine opens that part alone, as `StorageOnly` opens the notebook and `ping::Prober` sends echoes, so it starts no capture, lookups or list download.
 The engine's tests need a few states no intent reaches, and `Sniffer` keeps them in test-only methods: `stop_capture`, `has_flushed_capture` and `queues`, each service's backlog and the letters it left behind.
 
@@ -118,7 +118,7 @@ Whether a capture has ended for good is the engine's rule too, `Snapshot::has_en
 
 ### Ready to read
 
-A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/readiness.rs`, before it reads the services' snapshots.
+A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer.rs`, before it reads the services' snapshots.
 
 - It names what it needs as `sniffer::Need` values: the capture started or settled, its run ended, the notebook readable, the lists loaded or refreshed, a list tried, or addresses looked up.
 - The engine meets them in one order, whatever order they are named in, so the start-up order between services lives in one place.
@@ -127,13 +127,13 @@ A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/rea
 
 ### The setup check
 
-`Sniffer::check` in `crates/engine/src/check.rs` joins one read of the capture's snapshot, the adapter list, the devices Windows names on the console's adapter and, once a capture ran, the sightings into findings, so a front end learns what is wrong with the setup from one call.
+`Sniffer::check` in `crates/engine/src/sniffer.rs` joins one read of the capture's snapshot, the adapter list, the devices Windows names on the console's adapter and, once a capture ran, the sightings into findings, so a front end learns what is wrong with the setup from one call.
 Each finding is a value, and the program words it, with the Windows setting that fixes it, in `crates/app/src/wording/check.rs`.
 The check changes nothing: it reads state the services already hold.
 
 ### Alerts
 
-`Sniffer::alerts` in `crates/engine/src/alerts.rs` joins the peer rows a front end already read, the notebook's lists, the neighbour reading `Sniffer::neighbours` gives and the line's echoes into the alerts that happened since its last call, so a front end learns what to tell you from one call.
+`Sniffer::alerts` in `crates/engine/src/sniffer.rs` joins the peer rows a front end already read, the notebook's lists, the neighbour reading `Sniffer::neighbours` gives and the line's echoes into the alerts that happened since its last call, so a front end learns what to tell you from one call.
 A `Tracker`, kept in `Sniffer` behind a lock, remembers the addresses, hardware addresses and echoes it already looked at, so each alert comes once.
 It reads only for the alerts you switched on, changes nothing and sends nothing.
 The program, not the engine, raises each notification: `crates/app/src/toast.rs` groups a frame's alerts into one `Notice` for each kind, `Host::notify` hands it to `toast::show` in `crates/app/src/toast/windows.rs`, and a test replaces `Host::notify`.

@@ -1,12 +1,8 @@
-use std::fmt::{self, Write as _};
+use std::fmt;
 
-use crate::analysis::Facts;
 use crate::microseconds::Microseconds;
 use crate::session::Measurement;
-use crate::session::numbers::{
-    BYTES_SUFFIX, EVIDENCE_SEPARATOR, FROM_PREFIX, HEADING, ITEM_PREFIX, NOT_MEASURED,
-    PACKETS_SUFFIX, PEERS_SUFFIX, RECORDING, SECONDS_SUFFIX, VALUE_SEPARATOR,
-};
+use crate::session::numbers::{BYTES_SUFFIX, PACKETS_SUFFIX, PEERS_SUFFIX, SECONDS_SUFFIX};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeasuredValue {
@@ -86,45 +82,4 @@ pub enum Prose {
     Evidence(Evidence),
     How(Measurement),
     Unmeasured(Unmeasured),
-}
-
-impl Facts {
-    #[must_use]
-    pub fn section(&self, prose: impl Fn(Prose) -> String) -> String {
-        let mut text = String::new();
-        let recording_name = self
-            .name
-            .text()
-            .map_or_else(|| prose(Prose::UnnamedRecording), str::to_owned);
-        writeln!(
-            text,
-            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{recording_name}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
-            Microseconds::of(self.observed),
-            self.packets
-        )
-        .unwrap_or_default();
-        for (measurement, outcome) in self.measure() {
-            match outcome {
-                Outcome::Measured {
-                    value: measured,
-                    count,
-                    evidence,
-                } => writeln!(
-                    text,
-                    "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {}{EVIDENCE_SEPARATOR}{}",
-                    prose(Prose::Evidence(evidence)),
-                    prose(Prose::How(measurement))
-                ),
-                Outcome::NotMeasured(why) => {
-                    writeln!(
-                        text,
-                        "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{NOT_MEASURED}{}",
-                        prose(Prose::Unmeasured(why))
-                    )
-                }
-            }
-            .unwrap_or_default();
-        }
-        text
-    }
 }

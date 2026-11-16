@@ -161,7 +161,7 @@ impl CaptureState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Closing {
     pub run: RunNumber,
     pub statistics: Option<Statistics>,
@@ -221,8 +221,8 @@ impl Transition {
                 run,
                 list: RunList::Same,
             } => Feed::Resumed(run.clone()),
-            Self::Paused(closing) => Feed::Paused(closing.clone()),
-            Self::Closed(closing) => Feed::Closed(closing.clone()),
+            Self::Paused(closing) => Feed::Paused(*closing),
+            Self::Closed(closing) => Feed::Closed(*closing),
         }
     }
 
@@ -245,7 +245,7 @@ pub enum StartAnswer {
     Refused(StartRefusal),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseAnswer {
     Paused(RunNumber),
     AlreadyPaused(RunNumber),

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Instant, SystemTime};
 
-use crate::connectivity::Link;
+pub use crate::connectivity::Link;
 use crate::folders::FolderError;
 use crate::http::{AddressError, FetchError};
 use crate::lists::ip_types::{self, Answer, Registered};

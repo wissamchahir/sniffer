@@ -115,6 +115,35 @@ impl Adapter {
             origin,
         }
     }
+
+    #[cfg(any(windows, test))]
+    pub(super) fn from_reported(
+        name: String,
+        description: String,
+        reported: &[ReportedAddress],
+    ) -> Result<Self, ListFailure> {
+        if let Some((host, problem)) = console_netmask_problem(&description, reported) {
+            return Err(ListFailure::ConsoleNetmask {
+                adapter: name,
+                host,
+                problem,
+            });
+        }
+        let addresses = reported
+            .iter()
+            .filter_map(|reported| {
+                Some(InterfaceAddress {
+                    address: reported.address,
+                    network: network(*reported)?,
+                })
+            })
+            .collect();
+        Ok(Self {
+            name,
+            description,
+            addresses,
+        })
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -179,37 +208,6 @@ fn console_netmask_problem(
         }
     }?;
     Some((host, problem))
-}
-
-impl Adapter {
-    #[cfg(any(windows, test))]
-    pub(super) fn from_reported(
-        name: String,
-        description: String,
-        reported: &[ReportedAddress],
-    ) -> Result<Self, ListFailure> {
-        if let Some((host, problem)) = console_netmask_problem(&description, reported) {
-            return Err(ListFailure::ConsoleNetmask {
-                adapter: name,
-                host,
-                problem,
-            });
-        }
-        let addresses = reported
-            .iter()
-            .filter_map(|reported| {
-                Some(InterfaceAddress {
-                    address: reported.address,
-                    network: network(*reported)?,
-                })
-            })
-            .collect();
-        Ok(Self {
-            name,
-            description,
-            addresses,
-        })
-    }
 }
 
 #[cfg(any(windows, test))]

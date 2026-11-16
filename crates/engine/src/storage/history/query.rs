@@ -66,7 +66,7 @@ pub struct StoredJoin {
     pub local_ports: Option<PortTrail>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerSummary {
     pub address: IpAddr,
     pub first_seen: SystemTime,

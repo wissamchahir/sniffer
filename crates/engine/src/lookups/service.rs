@@ -9,16 +9,20 @@ pub(crate) mod tests;
 use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::hostname::{DnsReply, Resolution};
+use super::hostname::{DnsReply, Family, LookupProgress, Question, Resolution};
 use super::kept::Kept;
-use super::registry::{Courier, Fetch, start_courier};
-use super::{Bootstrap, KeptAnswers, LookupFailure, LookupProblem, LookupSystem, Lookups};
+use super::registry::{Courier, Fetch, Job, spacing, start_courier};
+use super::{
+    Bootstrap, Host, KeptAnswers, LookupFailure, LookupProblem, LookupSystem, Lookups, Pending,
+    Registration, Settled,
+};
 use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
-use crate::http::FetchError;
+use crate::http::{FetchError, HostName, NOT_FOUND, TOO_MANY_REQUESTS};
+use crate::json;
 use crate::message::Message;
 use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply as ServiceReply, Service};
@@ -269,6 +273,368 @@ impl LookupService {
         );
         self.resolve_next(now);
         self.fetch_next(now);
+    }
+
+    pub(super) fn resolve_next(&mut self, now: Moment) {
+        if !self.link.can_download() || self.resolution.is_some() {
+            return;
+        }
+        if let Some(waiting) = self.hostnames.due(now) {
+            self.lookups.update(|lookups| {
+                lookups.work_hostname(waiting.address, Pending::InFlight { host: Host::Open });
+            });
+            self.walk(Resolution::pointer(waiting.address), now);
+        } else if let Some(paused) = self.paused_walks.pop_front() {
+            self.ask(paused.resolution, &paused.question);
+        }
+    }
+
+    fn ask(&mut self, resolution: Resolution, question: &Question) {
+        self.resolution = Some(resolution);
+        let reply = self.mailbox.sink(Event::Resolved);
+        self.system.resolve(question, reply);
+    }
+
+    fn walk(&mut self, progress: LookupProgress, now: Moment) {
+        match progress {
+            LookupProgress::Ask {
+                resolution,
+                question,
+            } => {
+                if matches!(
+                    resolution,
+                    Resolution::Address {
+                        fallback: Some(_),
+                        ..
+                    }
+                ) {
+                    self.paused_walks.push_back(PausedWalk {
+                        resolution,
+                        question,
+                    });
+                    self.resolve_next(now);
+                } else {
+                    self.ask(resolution, &question);
+                }
+            }
+            LookupProgress::Done {
+                peer,
+                hostname,
+                lifetime,
+            } => {
+                self.hostnames.succeed(peer);
+                let hostname = hostname.map_or(Settled::Nothing, Settled::Found);
+                if let Some(kept) = self.shelving.kept() {
+                    kept.keep_hostname(peer, &hostname, lifetime, now.wall);
+                }
+                let problem = self.kept_problem();
+                self.lookups.update(|lookups| {
+                    lookups.settle_hostname(peer, hostname, now.wall);
+                    lookups.set_problem(problem);
+                });
+                self.resolve_next(now);
+            }
+            LookupProgress::Failed { peer, .. } if !self.link.can_download() => {
+                self.hostnames.add_first(peer, now.instant, None);
+                self.lookups.update(|lookups| {
+                    lookups.work_hostname(peer, Pending::Queued { host: Host::Open });
+                });
+                self.resolve_next(now);
+            }
+            LookupProgress::Failed { peer, reason } => {
+                let delay = self.hostnames.failed(peer);
+                self.hostnames.add(peer, now.instant + delay, None);
+                self.lookups.update(|lookups| {
+                    lookups.work_hostname(
+                        peer,
+                        Pending::Retrying {
+                            reason: LookupFailure::Hostname(reason),
+                            host: Host::Open,
+                        },
+                    );
+                });
+                self.resolve_next(now);
+            }
+        }
+    }
+
+    pub(super) fn resolved(&mut self, reply: DnsReply, now: Moment) {
+        if let Some(resolution) = self.resolution.take() {
+            self.walk(resolution.advance(reply), now);
+        }
+    }
+
+    pub(super) fn fetch_next(&mut self, now: Moment) {
+        if !self.link.can_download() || self.fetching != Fetching::Idle {
+            return;
+        }
+        let missing = self
+            .registrations
+            .each()
+            .find_map(|waiting| self.missing_bootstraps.due(waiting.address, now.instant));
+        let job = match missing {
+            Some(family) => Job::bootstrap(family),
+            None if self.registrations.is_empty() => None,
+            None => self.next_registration(now),
+        };
+        let Some(job) = job else {
+            return;
+        };
+        let peer = job.peer();
+        let host = self.hosts.of(job.host());
+        let is_sent = self
+            .courier
+            .running()
+            .is_some_and(|courier| courier.has_sent(job, self.mailbox.errand()));
+        if is_sent && let Some(address) = peer {
+            self.lookups.update(|lookups| {
+                lookups.work_registration(address, Pending::InFlight { host });
+            });
+        }
+        if is_sent {
+            self.fetching = Fetching::Sent {
+                has_link_changed: false,
+            };
+        }
+    }
+
+    fn next_registration(&mut self, now: Moment) -> Option<Job> {
+        loop {
+            let waiting = self.registrations.take_where(|waiting| {
+                !self.missing_bootstraps.is_missing(waiting.address)
+                    && waiting.due(&self.bootstrap, &self.hosts) <= now.instant
+            })?;
+            let address = waiting.address;
+            let job = self
+                .bootstrap
+                .base(address)
+                .and_then(|base| Job::registration(base, address));
+            if let Some(job) = job {
+                return Some(job);
+            }
+            let reason = match self.bootstrap.refusal(address) {
+                Some(refusal) => LookupFailure::BootstrapRefused(refusal),
+                None => LookupFailure::NoRegistry,
+            };
+            self.fail_registration(address, reason);
+        }
+    }
+
+    pub(super) fn fetched(&mut self, fetch: Fetch, now: Moment) {
+        let is_interrupted = !self.link.can_download()
+            || self.fetching
+                == Fetching::Sent {
+                    has_link_changed: true,
+                };
+        self.fetching = Fetching::Idle;
+        match &fetch.job {
+            Job::Bootstrap { family, .. } => {
+                self.bootstrap_fetched(*family, fetch.outcome, now, is_interrupted);
+            }
+            Job::Registration { peer, .. } => {
+                let address = *peer;
+                let first_host = fetch.job.host();
+                if first_host != &fetch.final_host {
+                    self.host_answered(first_host, now);
+                }
+                self.registration_fetched(
+                    address,
+                    &fetch.final_host,
+                    fetch.outcome,
+                    now,
+                    is_interrupted,
+                );
+            }
+        }
+        self.fetch_next(now);
+    }
+
+    fn bootstrap_fetched(
+        &mut self,
+        family: Family,
+        outcome: Result<Vec<u8>, FetchError>,
+        now: Moment,
+        is_interrupted: bool,
+    ) {
+        let read = outcome
+            .as_ref()
+            .ok()
+            .and_then(|bytes| json::parse(bytes))
+            .and_then(|file| Bootstrap::read(&file));
+        if let Some(bootstrap) = read {
+            self.bootstrap.merge(bootstrap);
+            self.missing_bootstraps.found(family);
+            return;
+        }
+        if is_interrupted {
+            return;
+        }
+        let wait = match &outcome {
+            Err(FetchError::Status { wait, .. }) => *wait,
+            _ => None,
+        };
+        self.missing_bootstraps.missed(family, now, wait);
+        let reason = match outcome {
+            Ok(_) => LookupFailure::BootstrapUnreadable,
+            Err(error) => LookupFailure::Fetch(error),
+        };
+        let waiting: Vec<IpAddr> = self
+            .registrations
+            .each()
+            .map(|waiting| waiting.address)
+            .filter(|address| Family::of(*address) == family)
+            .collect();
+        for address in waiting {
+            let host = self.host_state(address);
+            self.retry_registration(address, host, reason.clone());
+        }
+    }
+
+    fn registration_fetched(
+        &mut self,
+        address: IpAddr,
+        host: &HostName,
+        outcome: Result<Vec<u8>, FetchError>,
+        now: Moment,
+        is_interrupted: bool,
+    ) {
+        match outcome {
+            Ok(bytes) => {
+                self.host_answered(host, now);
+                self.registration_answer(address, host, &bytes, now);
+            }
+            Err(FetchError::Status {
+                code: NOT_FOUND, ..
+            }) => {
+                self.host_answered(host, now);
+                self.keep_registration(address, Settled::Nothing, now);
+            }
+            Err(FetchError::Status { code, wait })
+                if code == TOO_MANY_REQUESTS || wait.is_some() =>
+            {
+                self.registration_refused(address, host, code, wait, now);
+            }
+            Err(_) if is_interrupted => {
+                self.waiting_again(address, now);
+            }
+            Err(error) => {
+                self.registration_failed(address, host, LookupFailure::Fetch(error), now);
+            }
+        }
+    }
+
+    fn host_answered(&mut self, host: &HostName, now: Moment) {
+        self.hosts.answered(host, spacing(host), now);
+        self.show_host(host);
+    }
+
+    fn registration_answer(&mut self, address: IpAddr, host: &HostName, bytes: &[u8], now: Moment) {
+        match json::parse(bytes).and_then(|answer| Registration::read(&answer, address)) {
+            Some(registration) => {
+                self.registrations.succeed(address);
+                self.keep_registration(address, Settled::Found(registration), now);
+            }
+            None => {
+                self.registration_failed(address, host, LookupFailure::AnswerUnreadable, now);
+            }
+        }
+    }
+
+    fn registration_refused(
+        &mut self,
+        address: IpAddr,
+        host: &HostName,
+        code: u16,
+        wait: Option<Duration>,
+        now: Moment,
+    ) {
+        self.hosts.refused(host, wait, spacing(host), now);
+        self.registrations
+            .add_first(address, now.instant, Some(host.clone()));
+        self.show_host(host);
+        let state = self.hosts.of(host);
+        self.retry_registration(
+            address,
+            state,
+            LookupFailure::Fetch(FetchError::Status { code, wait }),
+        );
+    }
+
+    fn keep_registration(
+        &mut self,
+        address: IpAddr,
+        registration: Settled<Registration>,
+        now: Moment,
+    ) {
+        if let Some(kept) = self.shelving.kept() {
+            kept.keep_registration(address, &registration, now.wall);
+        }
+        let problem = self.kept_problem();
+        self.lookups.update(|lookups| {
+            lookups.settle_registration(address, registration, now.wall);
+            lookups.set_problem(problem);
+        });
+    }
+
+    fn waiting_again(&mut self, address: IpAddr, now: Moment) {
+        self.registrations.add_first(address, now.instant, None);
+        let host = self.host_state(address);
+        self.lookups.update(|lookups| {
+            lookups.work_registration(address, Pending::Queued { host });
+        });
+    }
+
+    fn registration_failed(
+        &mut self,
+        address: IpAddr,
+        host: &HostName,
+        reason: LookupFailure,
+        now: Moment,
+    ) {
+        let delay = self.registrations.failed(address);
+        self.registrations
+            .add(address, now.instant + delay, Some(host.clone()));
+        let state = self.hosts.of(host);
+        self.retry_registration(address, state, reason);
+    }
+
+    pub(super) fn fail_registration(&mut self, address: IpAddr, reason: LookupFailure) {
+        self.lookups
+            .update(|lookups| lookups.fail_registration(address, reason));
+    }
+
+    fn retry_registration(&mut self, address: IpAddr, host: Host, reason: LookupFailure) {
+        self.lookups.update(|lookups| {
+            lookups.work_registration(address, Pending::Retrying { reason, host });
+        });
+    }
+
+    fn host_state(&self, address: IpAddr) -> Host {
+        self.bootstrap
+            .base(address)
+            .map_or(Host::Open, |base| self.hosts.of(base.host()))
+    }
+
+    pub(super) fn show_host(&mut self, host: &HostName) {
+        let state = self.hosts.of(host);
+        let waiting: Vec<IpAddr> = self
+            .registrations
+            .each()
+            .map(|waiting| waiting.address)
+            .filter(|address| {
+                self.bootstrap
+                    .base(*address)
+                    .is_some_and(|base| base.host() == host)
+            })
+            .collect();
+        if waiting.is_empty() {
+            return;
+        }
+        self.lookups.update(|lookups| {
+            for address in waiting {
+                lookups.show_host(address, state);
+            }
+        });
     }
 }
 

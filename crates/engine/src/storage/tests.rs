@@ -1868,56 +1868,7 @@ fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
     assert_eq!(found.first().map(|peer| peer.join_count), Some(1));
 }
 
-mod alone {
-    use std::env;
-    use std::io::{self, Write as _};
-    use std::net::IpAddr;
-    use std::path::PathBuf;
-
-    use super::KILLED_FOLDER;
-    use crate::capturing::Feed;
-    use crate::datagram::Direction;
-    use crate::storage::files::File;
-    use crate::storage::history::HistoryRecorder;
-    use crate::storage::history::tests::{Clock, datagram, real_run};
-    use crate::storage::notebook::apply;
-    use crate::storage::{Edit, NonEmptyText};
-    use crate::test_support::FRIEND;
-
-    #[test]
-    #[ignore = "runs in a child process that the parent test kills"]
-    #[expect(clippy::print_stdout, reason = "the test reports by printing")]
-    fn writes_and_waits_to_be_killed() {
-        let folder = env::var_os(KILLED_FOLDER).expect("the folder of the parent test");
-        let folder = PathBuf::from(folder);
-        let notebook = File::Notebook.open(&folder).expect("the notebook opens");
-        let history = File::History.open(&folder).expect("history opens");
-        for edit in [
-            Edit::Label {
-                peer: IpAddr::from(FRIEND),
-                text: NonEmptyText::parse("Killed friend"),
-            },
-            Edit::AddToList {
-                list: "Friends".to_owned(),
-                peer: IpAddr::from(FRIEND),
-            },
-        ] {
-            apply(&notebook, &edit).expect("the edit saves");
-        }
-        let clock = Clock::new();
-        let mut recorder = HistoryRecorder::default();
-        recorder.feed(&Feed::Started(real_run()), &history, clock.at(0));
-        recorder.feed(
-            &datagram(FRIEND, Direction::Sent, 100, 1),
-            &history,
-            clock.at(1),
-        );
-        recorder.save(&history, clock.at(6)).expect("history saves");
-        println!("written");
-        io::stdout().flush().expect("the output flushes");
-        io::copy(&mut io::stdin(), &mut io::sink()).expect("the input ends");
-    }
-}
+mod alone;
 
 #[test]
 fn stop_says_when_the_last_save_failed() {

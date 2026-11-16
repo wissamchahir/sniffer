@@ -9,7 +9,7 @@ use etherparse::{
 use crate::VariantArray;
 use crate::arp::Claim;
 use crate::block::Subnet;
-use crate::libpcap;
+pub use crate::libpcap::Linktype;
 use crate::special::Registry;
 use crate::teredo::{self, TunnelReading};
 use crate::test_support::THIS_COMPUTER;
@@ -18,7 +18,7 @@ const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;
 pub(crate) const LEFT_OUT_PORTS: [u16; 2] = [DOMAIN_NAME_PORT, NETWORK_TIME_PORT];
 const TEREDO_PORT: u16 = 3544;
-const RAW_IP: libpcap::Linktype = libpcap::Linktype(12);
+const RAW_IP: Linktype = Linktype(12);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum LinkLayer {
@@ -28,9 +28,9 @@ pub enum LinkLayer {
 
 impl LinkLayer {
     #[must_use]
-    pub fn of(link_type: libpcap::Linktype) -> Option<Self> {
+    pub fn of(link_type: Linktype) -> Option<Self> {
         match link_type {
-            libpcap::Linktype::ETHERNET => Some(Self::Ethernet),
+            Linktype::ETHERNET => Some(Self::Ethernet),
             RAW_IP => Some(Self::Ip),
             _ => None,
         }

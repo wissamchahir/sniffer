@@ -121,9 +121,7 @@ impl Fake {
     pub(crate) fn fetched_at(&self) -> Vec<(String, Instant)> {
         self.network.pages().asked_at()
     }
-}
 
-impl Fake {
     fn folders(&self) -> Result<Folders, FolderError> {
         if let Some(problem) = &self.shelf_problem {
             return Err(FolderError::Windows(Message::new(problem.clone())));
