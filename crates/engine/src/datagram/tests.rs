@@ -1,12 +1,12 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
 
+use crate::test_support::fixed;
 use etherparse::{
     IpDscp, IpEcn, IpHeaders, Ipv4Extensions, Ipv4Header, Ipv6Extensions, Ipv6Header,
     PacketBuilder, PacketBuilderStep, TcpHeader, VlanId,
 };
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use super::{
     AddressReading, Datagram, Direction, Fragmentation, FrameReading, Header, LinkLayer, Ports,
@@ -33,15 +33,6 @@ pub(crate) struct DatagramSpecification {
     pub(crate) trailing: usize,
     pub(crate) has_tag: bool,
     pub(crate) piece: Piece,
-}
-
-pub(crate) fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    }
 }
 
 fn address(local: Ipv4Addr) -> impl Strategy<Value = Ipv4Addr> {

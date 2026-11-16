@@ -4,19 +4,14 @@ use sniffer_engine::log::LogOnly;
 use sniffer_engine::sniffer::Parts;
 
 use crate::command::{
-    CommandFailure, FOLLOW_FLAG, Format, Host, Subcommand, chosen_format, unwritable,
+    CommandFailure, FOLLOW_FLAG, Format, Host, Subcommand, chosen_format, options, unwritable,
 };
-#[cfg(all(windows, not(test)))]
-use crate::interrupt;
 use crate::json::Json;
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "logs",
-    usage: wording::LOGS_USAGE,
-    summary: wording::LOGS_SUMMARY,
-    options: wording::LOGS_OPTIONS,
-    examples: wording::LOGS_EXAMPLES,
+    text: wording::LOGS_COMMAND,
     run: logs,
 }];
 
@@ -26,20 +21,7 @@ fn logs(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let is_following = match arguments.as_slice() {
-        [] => false,
-        [flag] if flag == FOLLOW_FLAG => true,
-        [flag, again, ..] if flag == FOLLOW_FLAG && again == FOLLOW_FLAG => {
-            return Err(CommandFailure::Usage(wording::given_twice(FOLLOW_FLAG)));
-        }
-        _ => {
-            let stray = arguments
-                .iter()
-                .find(|given| *given != FOLLOW_FLAG)
-                .map_or(FOLLOW_FLAG, String::as_str);
-            return Err(CommandFailure::Usage(wording::unknown_option(stray)));
-        }
-    };
+    let is_following = options(&arguments, wording::LOGS_COMMAND.options)?.is_given(FOLLOW_FLAG);
     let Parts { folders, clock, .. } = (host.parts)();
     let log = LogOnly::open(folders, clock);
     if !is_following {
@@ -50,8 +32,7 @@ fn logs(
             .write_all(&shown(format, &held))
             .map_err(|error| unwritable(&error));
     }
-    #[cfg(all(windows, not(test)))]
-    interrupt::listen(&log.doorbell());
+    host.listener.listen(&log.doorbell());
     let followed = log.follow(
         &mut |fresh| {
             output.write_all(&shown(format, fresh))?;
@@ -59,8 +40,7 @@ fn logs(
         },
         host.is_interrupted,
     );
-    #[cfg(all(windows, not(test)))]
-    interrupt::stop_listening();
+    host.listener.stop_listening();
     followed.map_err(|problem| CommandFailure::Unable(wording::log_problem(&problem)))
 }
 
@@ -96,7 +76,7 @@ mod tests {
     use sniffer_engine::test_support::{Opening, Scratch, TestCapture, wi_fi};
 
     use crate::test_support::CLASSED_PEERS;
-    use crate::test_support::{Outcome, run_creating, run_creating_with};
+    use crate::test_support::{Listens, Moment, Outcome, run_creating, run_creating_with};
 
     fn parts_of(
         scratch: &Scratch,
@@ -182,6 +162,32 @@ mod tests {
             let count = kept_entries.iter().filter(|kept| **kept == entry).count();
             assert_eq!(count, 1, "{entry}: only the second capture's line is kept");
         }
+    }
+
+    #[test]
+    fn listens_for_ctrl_c_only_while_it_follows() {
+        let scratch = Scratch::new();
+        let parts = parts_of(&scratch, Vec::new());
+        let listens = Listens::default();
+        let is_interrupted = || true;
+        let host = crate::test_support::host()
+            .assembling(&parts)
+            .interrupted_by(&is_interrupted)
+            .listening_to(&listens);
+        let given =
+            |words: &[&str]| -> Vec<String> { words.iter().map(|&word| word.to_owned()).collect() };
+        let (mut output, mut errors) = (Vec::new(), Vec::new());
+        let read = crate::command::run(&given(&["logs"]), &mut output, &mut errors, &host);
+        assert_eq!(read, 0, "{}", String::from_utf8_lossy(&errors));
+        assert_eq!(listens.moments(), []);
+        let followed = crate::command::run(
+            &given(&["logs", "--follow"]),
+            &mut output,
+            &mut errors,
+            &host,
+        );
+        assert_eq!(followed, 0, "{}", String::from_utf8_lossy(&errors));
+        assert_eq!(listens.moments(), [Moment::Listening, Moment::Stopped]);
     }
 
     #[test]

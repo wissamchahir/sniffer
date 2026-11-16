@@ -1,6 +1,6 @@
 use std::fmt;
 use std::fs;
-use std::io::{self, BufRead, BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -18,9 +18,8 @@ use crate::service::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RecordingFailure {
-    Write(Message),
-    Read(Message),
+pub struct RecordingFailure {
+    pub reason: Message,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -70,11 +69,6 @@ impl From<FinishError> for RecordingError {
             FinishError::StillRunning(thread) => Self::StillRunning(thread),
         }
     }
-}
-
-pub enum Command {
-    Note(Note),
-    Unread(io::Error),
 }
 
 pub enum Event {
@@ -170,11 +164,10 @@ pub struct Recorder {
     progress: Publisher<Progress>,
     written: Written,
     output: Output,
-    read_failure: Option<RecordingFailure>,
     capture: View<Capturing>,
     open_run: Option<OpenRun>,
     next_save: Option<Instant>,
-    is_joined: Arc<AtomicBool>,
+    has_joined: bool,
 }
 
 pub struct Recording {
@@ -256,27 +249,7 @@ impl Recording {
 
     #[must_use]
     pub fn note(&self, text: &str) -> bool {
-        Note::new(text).is_some_and(|note| self.recorder.has_sent(Command::Note(note)))
-    }
-
-    pub fn take_notes(&self, reader: Box<dyn BufRead + Send>) {
-        let notes = self.recorder.commands();
-        thread::spawn(move || {
-            for line in reader.lines() {
-                let should_continue = match line {
-                    Ok(line) => {
-                        Note::new(&line).is_none_or(|note| notes.has_sent(Command::Note(note)))
-                    }
-                    Err(error) => {
-                        let _ = notes.has_sent(Command::Unread(error));
-                        false
-                    }
-                };
-                if !should_continue {
-                    break;
-                }
-            }
-        });
+        Note::new(text).is_some_and(|note| self.recorder.has_sent(note))
     }
 
     pub fn finish(self) -> Result<Progress, RecordingError> {
@@ -308,25 +281,22 @@ impl Recorder {
         output: Output,
         capture: &Commands<CaptureService>,
         view: View<Capturing>,
-        is_joined: &Arc<AtomicBool>,
+        is_joined: &AtomicBool,
     ) -> Self {
-        is_joined.store(
-            capture.has_subscribed(Subscription::Feed(
-                mailbox.sink_reserving_room(Event::Feed, Feed::is_run_letter),
-            )) && capture.has_subscribed(Subscription::Syns(
-                mailbox.sink_reserving_room(Event::Syn, |_: &Syn| false),
-            )),
-            Ordering::Release,
-        );
+        let has_joined = capture.has_subscribed(Subscription::Feed(
+            mailbox.sink_reserving_room(Event::Feed, Feed::is_run_letter),
+        )) && capture.has_subscribed(Subscription::Syns(
+            mailbox.sink_reserving_room(Event::Syn, |_: &Syn| false),
+        ));
+        is_joined.store(has_joined, Ordering::Release);
         Self {
             progress,
             written: Written::default(),
             output,
-            read_failure: None,
             capture: view,
             open_run: None,
             next_save: None,
-            is_joined: Arc::clone(is_joined),
+            has_joined,
         }
     }
 
@@ -341,8 +311,16 @@ impl Recorder {
         }
     }
 
+    fn record(&mut self, entry: &Entry) {
+        if self.write(entry) {
+            self.written.count(entry);
+        }
+    }
+
     fn fail(&mut self, error: &io::Error) {
-        let failure = RecordingFailure::Write(Message::new(error.to_string()));
+        let failure = RecordingFailure {
+            reason: Message::new(error.to_string()),
+        };
         self.output.fail(failure);
         self.publish();
     }
@@ -352,11 +330,7 @@ impl Recorder {
             datagrams: self.written.datagrams,
             notes: self.written.notes,
             closed: self.written.closed,
-            failure: self
-                .output
-                .failure()
-                .or(self.read_failure.as_ref())
-                .cloned(),
+            failure: self.output.failure().cloned(),
         };
         self.progress.update(|current| *current = progress);
     }
@@ -379,7 +353,7 @@ impl Recorder {
             && open.statistics != Some(statistics.statistics)
         {
             open.statistics = Some(statistics.statistics);
-            self.write(&Entry::Statistics {
+            self.record(&Entry::Statistics {
                 time: now.wall,
                 statistics,
             });
@@ -395,7 +369,7 @@ impl Recorder {
 }
 
 impl Service for Recorder {
-    type Command = Command;
+    type Command = Note;
     type Event = Event;
     type State = Progress;
 
@@ -404,40 +378,24 @@ impl Service for Recorder {
     fn begin(&mut self, now: Moment) {
         self.write(&first_line());
         self.flush();
-        if self.is_joined.load(Ordering::Acquire) {
+        if self.has_joined {
             self.output.keep();
         }
         self.next_save = now.instant.checked_add(STATISTICS_INTERVAL);
     }
 
-    fn command(&mut self, command: Command, now: Moment) {
-        match command {
-            Command::Note(note) => {
-                let entry = Entry::Note {
-                    time: now.wall,
-                    note,
-                };
-                if self.write(&entry) {
-                    self.written.count(&entry);
-                }
-                self.publish();
-            }
-            Command::Unread(error) => {
-                self.read_failure = Some(RecordingFailure::Read(Message::new(error.to_string())));
-                self.publish();
-            }
-        }
+    fn command(&mut self, note: Note, now: Moment) {
+        self.record(&Entry::Note {
+            time: now.wall,
+            note,
+        });
+        self.publish();
     }
 
     fn event(&mut self, event: Event, now: Moment) {
         match event {
             Event::Feed(feed) => self.hear(feed, now),
-            Event::Syn(syn) => {
-                let entry = Entry::Syn(syn);
-                if self.write(&entry) {
-                    self.written.count(&entry);
-                }
-            }
+            Event::Syn(syn) => self.record(&Entry::Syn(syn)),
         }
     }
 
@@ -453,7 +411,7 @@ impl Service for Recorder {
 
     fn end(&mut self, now: Moment) {
         self.statistics(now);
-        self.write(&Entry::Ended { time: now.wall });
+        self.record(&Entry::Ended { time: now.wall });
         self.flush();
     }
 }
@@ -495,9 +453,7 @@ impl Recorder {
                 }
             }
         };
-        if self.write(&entry) {
-            self.written.count(&entry);
-        }
+        self.record(&entry);
         if should_publish {
             self.publish();
         }

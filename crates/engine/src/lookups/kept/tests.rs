@@ -3,8 +3,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use super::ANSWER_CEILING;
 use super::{KEPT_LIFETIME, Kept, KeptAnswer, Key, UNTIL, found_lines, lines, read_registration};
@@ -48,15 +48,6 @@ fn google() -> Registration {
         country: Some("US".to_owned()),
         abuse: Some("network-abuse@google.com".to_owned()),
         remarks: vec!["first remark".to_owned(), "second remark".to_owned()],
-    }
-}
-
-fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
     }
 }
 

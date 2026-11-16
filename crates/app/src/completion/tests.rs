@@ -12,7 +12,7 @@ fn the_script_holds_every_command_and_option_of_the_registry() {
             "{} is missing",
             command.name
         );
-        for option in command.options {
+        for option in command.text.options {
             assert!(
                 script.contains(&format!("            '{}' = ", option.flag)),
                 "{} {} is missing",
@@ -37,7 +37,7 @@ fn the_script_holds_the_values_each_option_knows_and_marks_the_rest() {
 #[test]
 fn every_option_that_takes_on_or_off_or_automatic_lists_it() {
     for command in commands() {
-        for option in command.options {
+        for option in command.text.options {
             if option.takes == Some("on or off") {
                 assert_eq!(option.values, ["on", "off"], "{}", option.flag);
             }
@@ -75,8 +75,16 @@ fn completion_powershell_prints_the_script_and_exits_with_0() {
 fn help_names_the_completion_command_and_its_example() {
     let outcome = run_without_engine(&["help", "completion"]);
     assert_eq!(outcome.code, 0);
-    assert!(outcome.output.starts_with(wording::COMPLETION_USAGE));
-    assert!(outcome.output.contains(wording::COMPLETION_EXAMPLES[0]));
+    assert!(
+        outcome
+            .output
+            .starts_with(wording::COMPLETION_COMMAND.usage)
+    );
+    assert!(
+        outcome
+            .output
+            .contains(wording::COMPLETION_COMMAND.examples[0])
+    );
 }
 
 #[test]
@@ -93,7 +101,7 @@ fn completion_with_another_shell_or_none_is_refused_with_its_usage() {
             format!(
                 "{}\nUsage: {}\n",
                 wording::COMPLETION_ARGUMENTS,
-                wording::COMPLETION_USAGE
+                wording::COMPLETION_COMMAND.usage
             ),
             "{arguments:?}"
         );

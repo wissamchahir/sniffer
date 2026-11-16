@@ -6,7 +6,7 @@ use sniffer_engine::storage::{Edit, NonEmptyText};
 use super::save;
 use super::target::resolve;
 use crate::command::{
-    CommandFailure, CommandOption, Host, Options, TEXT_FLAG, chosen_format, flags, options,
+    CommandFailure, CommandOption, Host, Options, TEXT_FLAG, chosen_format, options,
 };
 use crate::json::Json;
 use crate::wording;
@@ -31,8 +31,8 @@ impl TextKind {
 
     fn options(self) -> &'static [CommandOption] {
         match self {
-            Self::Label => wording::LABEL_OPTIONS,
-            Self::Note => wording::NOTE_OPTIONS,
+            Self::Label => wording::LABEL_COMMAND.options,
+            Self::Note => wording::NOTE_COMMAND.options,
         }
     }
 
@@ -58,7 +58,7 @@ fn text(
     kind: TextKind,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(kind.options()))?;
+    let options = options(&arguments, kind.options())?;
     let peer = resolve(&options, host)?;
     let text = text_of(&options);
     let shown = text.as_ref().map(NonEmptyText::text);

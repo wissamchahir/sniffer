@@ -1,5 +1,4 @@
 use std::fmt::Write as _;
-use std::iter;
 use std::time::SystemTime;
 
 use sniffer_engine::http::HttpsAddress;
@@ -21,15 +20,11 @@ pub(super) fn lists(
 }
 
 fn layout(statuses: &[ListStatus], now: SystemTime) -> String {
-    let rows = iter::once(wording::LIST_HEADINGS.map(str::to_owned))
-        .chain(
-            statuses
-                .iter()
-                .map(|status| ListRow::of(status, now).cells()),
-        )
-        .map(Vec::from);
+    let rows = statuses
+        .iter()
+        .map(|status| Vec::from(ListRow::of(status, now).cells()));
     let mut text = String::new();
-    for line in table::lines(rows) {
+    for line in table::headed(&wording::LIST_HEADINGS, rows) {
         text.push_str(&line);
         text.push('\n');
     }

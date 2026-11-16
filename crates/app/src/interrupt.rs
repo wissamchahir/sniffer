@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use sniffer_engine::lock::Recovered;
 use sniffer_engine::service::Doorbell;
 
+use crate::command::Listener;
+
 static IS_REQUESTED: AtomicBool = AtomicBool::new(false);
 static DOORBELL: Mutex<Option<Doorbell>> = Mutex::new(None);
 
@@ -28,12 +30,16 @@ pub(crate) fn reset() {
     IS_REQUESTED.store(false, Ordering::Release);
 }
 
-pub(crate) fn listen(doorbell: &Doorbell) {
-    *self::doorbell() = Some(doorbell.clone());
-}
+pub(crate) struct ConsoleListener;
 
-pub(crate) fn stop_listening() {
-    *doorbell() = None;
+impl Listener for ConsoleListener {
+    fn listen(&self, doorbell: &Doorbell) {
+        *self::doorbell() = Some(doorbell.clone());
+    }
+
+    fn stop_listening(&self) {
+        *doorbell() = None;
+    }
 }
 
 #[cfg(test)]
@@ -47,7 +53,8 @@ mod tests {
     use sniffer_engine::service::Changes;
     use sniffer_engine::test_support::has_rung_already;
 
-    use super::{is_requested, listen, request, reset, serialize_interrupt_tests, stop_listening};
+    use super::{ConsoleListener, is_requested, request, reset, serialize_interrupt_tests};
+    use crate::command::Listener;
 
     #[test]
     fn keeps_an_interrupt_that_arrived_before_a_command_listens() {
@@ -56,13 +63,13 @@ mod tests {
         assert!(!is_requested());
         request();
         let changes = Changes::default();
-        listen(&changes.doorbell());
+        ConsoleListener.listen(&changes.doorbell());
         assert!(is_requested());
         request();
         assert!(has_rung_already(&changes));
         reset();
         assert!(!is_requested());
-        stop_listening();
+        ConsoleListener.stop_listening();
         request();
         assert!(!has_rung_already(&changes));
         assert!(is_requested());

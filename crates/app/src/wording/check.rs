@@ -16,26 +16,27 @@ use super::capture::{
 };
 use super::general::{ADAPTER_OPTION, JSON_OPTION, counted, duration, shown};
 use super::lists::{ip_type, rule_target};
-use crate::command::{CommandOption, FOR_FLAG};
+use crate::command::{CommandOption, CommandText, FOR_FLAG};
 
-pub(crate) const CHECK_USAGE: &str = "sniffer check [--adapter ID] [--for N] [--json]";
-pub(crate) const CHECK_OPTIONS: &[CommandOption] = &[
-    ADAPTER_OPTION,
-    CommandOption::new(
-        FOR_FLAG,
-        Some("N"),
-        None,
-        "Also captures this many whole seconds, then checks the console and the peers",
-    ),
-    JSON_OPTION,
-];
-pub(crate) const CHECK_EXAMPLES: &[&str] = &[
-    "sniffer check",
-    "sniffer check --for 30",
-    "sniffer check --for 30 --json",
-];
-pub(crate) const CHECK_SUMMARY: &str = "Checks Npcap, the adapters and console sharing, and with --for N a capture of N seconds, and says what to do about each problem";
-
+pub(crate) const CHECK_COMMAND: CommandText = CommandText {
+    usage: "sniffer check [--adapter ID] [--for N] [--json]",
+    summary: "Checks Npcap, the adapters and console sharing, and with --for N a capture of N seconds, and says what to do about each problem",
+    options: &[
+        ADAPTER_OPTION,
+        CommandOption::new(
+            FOR_FLAG,
+            Some("N"),
+            None,
+            "Also captures this many whole seconds, then checks the console and the peers",
+        ),
+        JSON_OPTION,
+    ],
+    examples: &[
+        "sniffer check",
+        "sniffer check --for 30",
+        "sniffer check --for 30 --json",
+    ],
+};
 const CHECKED: &str = "Checked Npcap, the adapters and console sharing";
 const NOTHING_WRONG: &str = "Nothing wrong found.";
 const ADD_FOR: &str = "Add --for N to capture N seconds and check the console and the peers too.";
@@ -105,15 +106,9 @@ fn players_line(players: Players) -> String {
     }
 }
 
-pub(crate) fn check_problems(check: &Check) -> Vec<[String; 3]> {
-    check
-        .findings
-        .iter()
-        .map(|finding| {
-            let Problem { title, why, remedy } = problem(finding);
-            [title, why, remedy]
-        })
-        .collect()
+pub(crate) fn check_problem(finding: &Finding) -> [String; 3] {
+    let Problem { title, why, remedy } = problem(finding);
+    [title, why, remedy]
 }
 
 fn numbered(number: usize, problem: &Problem) -> String {

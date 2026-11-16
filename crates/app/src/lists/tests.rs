@@ -3,8 +3,8 @@ use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use sniffer_engine::VariantArray;
 use sniffer_engine::block::AddressBlock;
@@ -1628,15 +1628,6 @@ fn says_when_it_cannot_hash_a_list_download() {
     );
 }
 
-fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    }
-}
-
 fn a_target() -> impl Strategy<Value = Target> {
     prop_oneof![
         any::<u32>().prop_map(|bits| Target::Address(Ipv4Addr::from_bits(bits).into())),
@@ -1669,7 +1660,7 @@ proptest! {
         let given = entries.join(",");
         let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
         let options =
-            crate::command::options(&arguments, &[CONFIRM_FLAG]).expect("a confirmation");
+            crate::command::options(&arguments, crate::wording::TYPES_COMMAND.options).expect("a confirmation");
         let expected: Vec<&str> = entries.iter().map(String::as_str).collect();
         prop_assert_eq!(confirmed(&options), expected, "{}", given);
     }
@@ -1679,7 +1670,7 @@ proptest! {
         prop_assume!(!given.starts_with("--"));
         let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
         let options =
-            crate::command::options(&arguments, &[CONFIRM_FLAG]).expect("a confirmation");
+            crate::command::options(&arguments, crate::wording::TYPES_COMMAND.options).expect("a confirmation");
         let parts = confirmed(&options);
         prop_assert_eq!(parts.join(","), given.as_str(), "{}", given);
         for part in parts.iter().skip(1) {

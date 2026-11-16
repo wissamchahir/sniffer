@@ -1,18 +1,25 @@
+use super::general::JSON_ONLY;
+use crate::command::CommandText;
 use sniffer_engine::setting::{Kind, Setting};
 
 use sniffer_engine::VariantArray;
 
-pub(crate) const SETTINGS_USAGE: &str = "sniffer settings [--json]";
-pub(crate) const SETTINGS_SUMMARY: &str =
-    "Lists every setting with its value, its default and whether you set it";
-pub(crate) const SETTINGS_EXAMPLES: &[&str] = &["sniffer settings", "sniffer settings --json"];
-pub(crate) const SET_USAGE: &str = "sniffer set NAME VALUE [--json]";
-pub(crate) const SET_SUMMARY: &str = "Changes one setting that sniffer settings lists";
-pub(crate) const SET_EXAMPLES: &[&str] = &[
-    "sniffer set line.target 8.8.8.8",
-    "sniffer set lookups.enabled off",
-    "sniffer set lookups.enabled off --json",
-];
+pub(crate) const SETTINGS_COMMAND: CommandText = CommandText {
+    usage: "sniffer settings [--json]",
+    summary: "Lists every setting with its value, its default and whether you set it",
+    options: JSON_ONLY,
+    examples: &["sniffer settings", "sniffer settings --json"],
+};
+pub(crate) const SET_COMMAND: CommandText = CommandText {
+    usage: "sniffer set NAME VALUE [--json]",
+    summary: "Changes one setting that sniffer settings lists",
+    options: JSON_ONLY,
+    examples: &[
+        "sniffer set line.target 8.8.8.8",
+        "sniffer set lookups.enabled off",
+        "sniffer set lookups.enabled off --json",
+    ],
+};
 pub(crate) const SET_ARGUMENTS: &str = "sniffer set takes a setting's name and its value.";
 pub(crate) const SETTING_HEADINGS: [&str; 5] = ["Setting", "Value", "Default", "Source", "Does"];
 

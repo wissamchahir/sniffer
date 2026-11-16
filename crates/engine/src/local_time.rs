@@ -1,6 +1,10 @@
+#[cfg(any(test, feature = "test-support"))]
+mod scripted;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use scripted::ScriptedZoneClock;
 #[cfg(windows)]
 pub use windows::WindowsZoneClock;
 
@@ -9,12 +13,6 @@ use std::time::SystemTime;
 use crate::VariantArray;
 use crate::location::Zone;
 use crate::source::Sourced;
-
-const DAYS_PER_WEEK: i64 = 7;
-const THURSDAY_AFTER_SUNDAY: i64 = 4;
-const SECONDS_PER_MINUTE: i64 = 60;
-const MINUTES_PER_HOUR: i64 = 60;
-const SECONDS_PER_HOUR: i64 = SECONDS_PER_MINUTE * MINUTES_PER_HOUR;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Weekday {
@@ -57,48 +55,6 @@ impl ZoneClock for NoZoneClock {
 pub struct PeerTime {
     pub zone: Sourced<Zone>,
     pub time: Option<LocalTime>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-#[derive(Clone, Debug, Default)]
-pub struct ScriptedZoneClock {
-    offsets: Vec<(&'static str, i32)>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl ScriptedZoneClock {
-    #[must_use]
-    pub fn keeping(mut self, zone: &'static str, utc_offset_minutes: i32) -> Self {
-        self.offsets.push((zone, utc_offset_minutes));
-        self
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl ZoneClock for ScriptedZoneClock {
-    fn read(&self, zone: Zone, at: SystemTime) -> Option<LocalTime> {
-        use std::time::UNIX_EPOCH;
-
-        use crate::time::SECONDS_PER_DAY;
-
-        let (_, utc_offset_minutes) = self
-            .offsets
-            .iter()
-            .find(|(name, _)| *name == zone.as_str())?;
-        let seconds = i64::try_from(at.duration_since(UNIX_EPOCH).ok()?.as_secs())
-            .ok()?
-            .checked_add(i64::from(*utc_offset_minutes) * SECONDS_PER_MINUTE)?;
-        let seconds_of_day = seconds.rem_euclid(SECONDS_PER_DAY);
-        Some(LocalTime {
-            weekday: Weekday::after_sunday(
-                (seconds.div_euclid(SECONDS_PER_DAY) + THURSDAY_AFTER_SUNDAY)
-                    .rem_euclid(DAYS_PER_WEEK),
-            )?,
-            hour: u8::try_from(seconds_of_day / SECONDS_PER_HOUR).ok()?,
-            minute: u8::try_from(seconds_of_day % SECONDS_PER_HOUR / SECONDS_PER_MINUTE).ok()?,
-            utc_offset_minutes: *utc_offset_minutes,
-        })
-    }
 }
 
 #[cfg(test)]

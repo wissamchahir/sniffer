@@ -157,13 +157,13 @@ mod tests {
 
     impl crate::session::Owners for Listed {
         fn owner(&self, address: std::net::IpAddr) -> crate::session::Owner {
-            analysis::owner(&analysis::tests::locate(address))
+            analysis::owner(&crate::test_support::recording_text::locate(address))
         }
     }
 
     #[test]
     fn the_service_burst_stream_lasts_was_measured_from_is_not_a_relay_stream() {
-        use crate::analysis::tests::{RELAY, STARTED, line, packet, recording};
+        use crate::test_support::recording_text::{RELAY, STARTED, line, packet, recording};
         let text = recording(&[
             line(0, STARTED),
             line(1000, "note home"),

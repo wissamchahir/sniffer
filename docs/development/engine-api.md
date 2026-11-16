@@ -252,6 +252,8 @@ let resumed = matches!(sniffer.resume(), Waited::Ready(ResumeAnswer::Resumed(_))
 `watching::DeviceChoice` is `AllDevices`, the default, or `Device([u8; 6])`.
 `DeviceChoice::parse(text)` takes `all` in any case, six pairs of hexadecimal digits separated by `:` or `-`, three groups of four separated by `.`, or twelve digits with no separator, in any case.
 `Display` writes `all` or the address in capitals with colons, such as `A4:FC:77:01:02:03`.
+`text::HardwareAddress([u8; 6])` writes that form, the one a recording, a device choice and `sniffer devices` share.
+`HardwareAddress::parse(text)` reads the hardware forms `DeviceChoice::parse` takes, with hexadecimal digits only, for a device choice and for the hotspot clients Windows lists.
 
 With a device chosen, a datagram is kept only when `Datagram.local_hardware` equals it, in either direction.
 A datagram with `local_hardware` `None` is left out, and `Snapshot::can_tell_devices_apart` turns false, so the frame can say the adapter can't tell devices apart.
@@ -336,6 +338,7 @@ Gaps are between packets received from the peer, by each packet's own time, and 
 `Traffic::sizes` holds the smallest and largest `Datagram.bytes` of that direction, and `Traffic::average_size()` answers `sizes::Average { whole, tenths }`, the stored bytes divided by the stored packets with no floating point, or `None` for no packets.
 `text::size(bytes)` writes a size in 1,000-byte units, the ones `wording::traffic` writes a `Traffic` in.
 `text::average_size(average)` writes an `Average` on the same ladder, with one decimal below 1,000 bytes too.
+`text::grouped(number)` writes a count with a comma between each group of three digits, such as `1,234,567`, as the app's counts and the benchmark's table show them.
 
 ## Saving the peer table
 
@@ -785,14 +788,13 @@ The recorder creates the file exclusively, writes the first line and flushes it 
 It writes every `Feed` item, the kernel's statistics when they change and once more on a pause or a close, and an end line.
 Its published state is `recorder::Progress { datagrams, notes, closed, failure }`.
 It publishes that state on the statistics tick, on a note, on a failure, when a run closes and when the recording ends.
-`Progress::failure` is a `recorder::RecordingFailure`: `Write(Message)`, the file could not be written, or `Read(Message)`, a note could not be read.
-`Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words of `recording::Marker`'s variants, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
+`Progress::failure` is a `recorder::RecordingFailure { reason: Message }`, why the file could not be written.
+`Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words of `recording::Marker`'s variants, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
 `Recording::note(text)` takes one note a front end read itself, as `Note::new` folds it, and says whether the recorder took it: an empty line or a finished recording takes none.
-A read error ends the notes and publishes `Read(Message)`, whose message is the reader's own text.
 `Sniffer::left_behind()` counts the letters the capture service left behind when its queue was full, and a front end adds it to `Recording::left_behind()` to say how many packets a recording missed.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
 `RecordingError` is `Create { path, reason: Message }`, `Start(StartError)`, `Stopped(Stopped)`, `StillRunning(thread)` or `Failed(RecordingFailure)`.
-`Failed` carries why the recorder could not write the file or read a note, `Stopped` says the recorder thread panicked, and `StillRunning` names the thread that didn't end within its 30-second deadline, so a recording that failed is never reported saved.
+`Failed` carries why the recorder could not write the file, `Stopped` says the recorder thread panicked, and `StillRunning` names the thread that didn't end within its 30-second deadline, so a recording that failed is never reported saved.
 `recording::entries(reader)` reads a recording back, and its `recording::ReadError` is `NotARecording`, `Newer { found, known }`, `Unreadable { line }`, `TooLong { line }`, `Cut { line }`, `Run { named, open }` or `Failed(Message)`, the reader's own text.
 The app writes every sentence for these, so the engine reports a kind and never the words a person reads.
 
@@ -800,7 +802,7 @@ The app writes every sentence for these, so the engine reports a kind and never 
 let recording = sniffer
     .record(path, |path| Ok(Box::new(std::fs::File::create_new(path)?)))
     .map_err(|error| word_the_recording_error(error))?;
-recording.take_notes(Box::new(std::io::stdin().lock()));
+let is_taken = recording.note("joining");
 let written = recording.progress().datagrams;
 let saved = recording.finish().map_err(|error| word_the_recording_error(error))?;
 ```

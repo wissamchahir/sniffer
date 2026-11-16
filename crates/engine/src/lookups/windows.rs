@@ -13,7 +13,7 @@ use super::LookupSystem;
 use super::hostname::{
     Data, DnsRecord, DnsReply, Family, HostnameFailure, Question, Section, Status, reply,
 };
-use crate::notification::{QUERY_TIMEOUT, ToastOutcome, query};
+use crate::notification::{DnsOutcome, QUERY_TIMEOUT, query};
 use crate::service::Sink;
 
 const DNS_SECTION_MASK: u32 = 0b11;
@@ -53,9 +53,9 @@ fn resolve(question: &Question, sink: Sink<DnsReply>) {
     });
 }
 
-fn answer(outcome: &ToastOutcome<'_>, question: &Question) -> DnsReply {
+fn answer(outcome: &DnsOutcome<'_>, question: &Question) -> DnsReply {
     match outcome {
-        ToastOutcome::Answered(result) => {
+        DnsOutcome::Answered(result) => {
             let status = match result.queryStatus.0 {
                 0 => Status::Answered,
                 code if code == DNS_INFO_NO_RECORDS || code == DNS_ERROR_RCODE_NAME_ERROR => {
@@ -65,9 +65,9 @@ fn answer(outcome: &ToastOutcome<'_>, question: &Question) -> DnsReply {
             };
             reply(status, &unsafe { records(result.queryRecords) }, question)
         }
-        ToastOutcome::Missing => DnsReply::Failed(HostnameFailure::NoResult),
-        ToastOutcome::Refused(status) => DnsReply::Failed(HostnameFailure::Refused(*status)),
-        ToastOutcome::TimedOut => DnsReply::Failed(HostnameFailure::TimedOut(QUERY_TIMEOUT)),
+        DnsOutcome::Missing => DnsReply::Failed(HostnameFailure::NoResult),
+        DnsOutcome::Refused(status) => DnsReply::Failed(HostnameFailure::Refused(*status)),
+        DnsOutcome::TimedOut => DnsReply::Failed(HostnameFailure::TimedOut(QUERY_TIMEOUT)),
     }
 }
 
@@ -133,7 +133,7 @@ mod tests {
     use crate::lookups::hostname::{
         Data, DnsRecord, DnsReply, Family, HostnameFailure, Question, Section,
     };
-    use crate::notification::{QUERY_TIMEOUT, ToastOutcome};
+    use crate::notification::{DnsOutcome, QUERY_TIMEOUT};
     use crate::service::Sink;
 
     fn flags(section: i32, charset: i32) -> DNS_RECORDA_0 {
@@ -351,7 +351,7 @@ mod tests {
                 u64::from(DNS_QUERY_WIRE_ONLY.cast_unsigned()),
                 move |outcome| {
                     let seen = match outcome {
-                        ToastOutcome::Answered(result) => {
+                        DnsOutcome::Answered(result) => {
                             let mut parsed = 0_u32;
                             let mut next: *const DNS_RECORDA = result.queryRecords;
                             while let Some(record) = unsafe { next.as_ref() } {
@@ -394,9 +394,9 @@ mod tests {
                                 is_truncated,
                             )
                         }
-                        ToastOutcome::Missing => ("no result".to_owned(), true),
-                        ToastOutcome::Refused(status) => (format!("refused {status}"), true),
-                        ToastOutcome::TimedOut => ("timed out".to_owned(), true),
+                        DnsOutcome::Missing => ("no result".to_owned(), true),
+                        DnsOutcome::Refused(status) => (format!("refused {status}"), true),
+                        DnsOutcome::TimedOut => ("timed out".to_owned(), true),
                     };
                     let _ = sender.send(seen);
                 },
@@ -413,15 +413,15 @@ mod tests {
     fn says_why_windows_gave_no_answer() {
         let pointer = Question::Pointer(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)));
         assert_eq!(
-            answer(&ToastOutcome::TimedOut, &pointer),
+            answer(&DnsOutcome::TimedOut, &pointer),
             DnsReply::Failed(HostnameFailure::TimedOut(QUERY_TIMEOUT))
         );
         assert_eq!(
-            answer(&ToastOutcome::Refused(9506), &pointer),
+            answer(&DnsOutcome::Refused(9506), &pointer),
             DnsReply::Failed(HostnameFailure::Refused(9506))
         );
         assert_eq!(
-            answer(&ToastOutcome::Missing, &pointer),
+            answer(&DnsOutcome::Missing, &pointer),
             DnsReply::Failed(HostnameFailure::NoResult)
         );
     }

@@ -16,9 +16,9 @@ use sniffer_engine::test_support::{
     INTERNET_PEER, PATIENCE, THIS_COMPUTER, recorded_computer, until,
 };
 
-use super::super::Recording;
 use super::record_to;
 use crate::command::run;
+use crate::test_support::Recording;
 use crate::test_support::{Opening, Scratch, TestCapture, wi_fi};
 use crate::test_support::{run_creating, run_without_engine};
 use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
@@ -379,9 +379,7 @@ fn saves_every_packet_the_capture_delivered() {
         Some([Entry::Closed { .. }, Entry::Ended { .. }])
     ));
     assert!(outcome.output.ends_with(&format!(
-        "\nSaved {} and {} to {}.\n",
-        crate::wording::counted(50_u64, "packet", "packets"),
-        crate::wording::counted(0_u64, "note", "notes"),
+        "\nSaved 50 packets and 0 notes to {}.\n",
         recording.path()
     )));
 }
@@ -493,16 +491,17 @@ fn says_when_the_capture_service_left_packets_behind() {
     .expect("the recording finishes");
     assert_eq!(sniffer.stop(), Ok(()));
     let text = String::from_utf8(output).expect("the output is text");
-    let expected = format!(
-        ", leaving {} behind",
-        crate::wording::counted(left_behind, "packet", "packets")
+    assert_eq!(left_behind, 1);
+    assert_eq!(
+        text.matches(", leaving 1 packet behind").count(),
+        2,
+        "{text}"
     );
-    assert_eq!(text.matches(&expected).count(), 2, "{text}");
     let saved = text
         .lines()
         .find(|line| line.starts_with("Saved "))
         .expect("a saved line");
-    assert!(saved.contains(&expected), "{saved}");
+    assert!(saved.contains(", leaving 1 packet behind"), "{saved}");
 }
 
 #[test]

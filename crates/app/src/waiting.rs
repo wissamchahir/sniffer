@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 
 use crate::command::{CommandFailure, Host};
@@ -9,6 +11,23 @@ pub(crate) fn ready(
     needs: &[Need],
 ) -> Result<(), CommandFailure> {
     answer(sniffer.ready(needs, None, host.is_interrupted))
+}
+
+pub(crate) enum Reached {
+    Ready,
+    Late,
+}
+
+pub(crate) fn ready_by(
+    sniffer: &Sniffer,
+    host: &Host<'_>,
+    needs: &[Need],
+    deadline: Option<Instant>,
+) -> Result<Reached, CommandFailure> {
+    match sniffer.ready(needs, deadline, host.is_interrupted) {
+        Readiness::Late(_) => Ok(Reached::Late),
+        readiness => answer(readiness).map(|()| Reached::Ready),
+    }
 }
 
 pub(crate) fn answer(readiness: Readiness) -> Result<(), CommandFailure> {

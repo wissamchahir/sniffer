@@ -14,26 +14,17 @@ use crate::wording;
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "adapters",
-        usage: wording::ADAPTERS_USAGE,
-        summary: wording::ADAPTERS_SUMMARY,
-        options: wording::JSON_ONLY,
-        examples: wording::ADAPTERS_EXAMPLES,
+        text: wording::ADAPTERS_COMMAND,
         run: adapters,
     },
     Subcommand {
         name: "status",
-        usage: wording::STATUS_USAGE,
-        summary: wording::STATUS_SUMMARY,
-        options: wording::STATUS_OPTIONS,
-        examples: wording::STATUS_EXAMPLES,
+        text: wording::STATUS_COMMAND,
         run: status,
     },
     Subcommand {
         name: "watch",
-        usage: wording::WATCH_USAGE,
-        summary: wording::WATCH_SUMMARY,
-        options: wording::WATCH_OPTIONS,
-        examples: wording::WATCH_EXAMPLES,
+        text: wording::WATCH_COMMAND,
         run: watch,
     },
 ];

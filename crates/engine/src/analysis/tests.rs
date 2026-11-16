@@ -13,87 +13,10 @@ use crate::location::{AsNumber, Location, Locations, NetworkName};
 use crate::recording::RunStatistics;
 use crate::session::Owners;
 use crate::test_support::INTERNET_PEER;
-
-pub(crate) const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
-pub(crate) const RELAY: Ipv4Addr = Ipv4Addr::new(185, 56, 65, 1);
-pub(crate) const VOICE: Ipv4Addr = Ipv4Addr::new(100, 42, 96, 9);
-
-pub(crate) fn locate(address: IpAddr) -> Location {
-    let IpAddr::V4(address) = address else {
-        return Location::default();
-    };
-    Location {
-        country: None,
-        network: match address {
-            RELAY => Some(NetworkName {
-                number: AsNumber(46_555),
-                name: "Rockstar Games".to_owned(),
-            }),
-            VOICE => Some(NetworkName {
-                number: AsNumber(33_353),
-                name: "Sony Interactive Entertainment".to_owned(),
-            }),
-            _ => None,
-        },
-    }
-}
-
-pub(crate) fn line(milliseconds: u64, rest: &str) -> String {
-    format!(
-        "{}.{:06} {rest}\n",
-        1_793_999_000 + milliseconds / 1000,
-        milliseconds % 1000 * 1000
-    )
-}
-
-pub(crate) fn packet_between(
-    milliseconds: u64,
-    direction: &str,
-    ports: (u16, u16),
-    remote: Ipv4Addr,
-    bytes: u16,
-) -> String {
-    line(
-        milliseconds,
-        &format!(
-            "{direction} {}:{} {remote}:{} {bytes} - - - - -",
-            crate::test_support::CONSOLE,
-            ports.0,
-            ports.1
-        ),
-    )
-}
-
-pub(crate) fn packet(milliseconds: u64, direction: &str, remote: Ipv4Addr, bytes: u16) -> String {
-    packet_between(milliseconds, direction, (6672, 6672), remote, bytes)
-}
-
-fn packet_with_header(
-    milliseconds: u64,
-    direction: &str,
-    remote: Ipv4Addr,
-    bytes: u16,
-    header: &str,
-) -> String {
-    line(
-        milliseconds,
-        &format!(
-            "{direction} {}:6672 {remote}:6672 {bytes} - {header}",
-            crate::test_support::CONSOLE
-        ),
-    )
-}
-
-pub(crate) fn ipv6_packet(milliseconds: u64, direction: &str, remote: &str, bytes: u16) -> String {
-    line(
-        milliseconds,
-        &format!("{direction} 192.168.137.23:6672 [{remote}]:6672 {bytes} - - - - -"),
-    )
-}
-
-pub(crate) fn recording(lines: &[String]) -> String {
-    format!("{}\n{}", crate::recording::first_line(), lines.concat())
-}
+use crate::test_support::recording_text::{
+    PLAYER, RELAY, STARTED, VOICE, ipv6_packet, line, locate, packet, packet_between,
+    packet_with_header, recording,
+};
 
 pub(crate) fn prose(prose: Prose) -> String {
     format!("{prose:?}").replace(", ", " ")
@@ -102,8 +25,6 @@ pub(crate) fn prose(prose: Prose) -> String {
 pub(crate) fn facts(text: &str) -> Facts {
     gather(text.as_bytes(), "test.recording", &locate).expect("a recording")
 }
-
-pub(crate) const STARTED: &str = "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}";
 
 #[test]
 fn numbers_each_run_once_and_closes_it_once() {

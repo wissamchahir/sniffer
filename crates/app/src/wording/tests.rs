@@ -1,5 +1,4 @@
-use std::fs;
-use std::path::{Path, PathBuf};
+use sniffer_engine::test_support::source_files;
 
 #[derive(Debug, PartialEq)]
 enum Token {
@@ -202,46 +201,18 @@ fn sentences(source: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
-fn production_files(folder: &Path, files: &mut Vec<PathBuf>) {
-    let mut entries: Vec<PathBuf> = fs::read_dir(folder)
-        .expect("the source folder lists")
-        .map(|entry| entry.expect("a source folder entry reads").path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        if path.is_dir() {
-            if name != "wording" && name != "tests" {
-                production_files(&path, files);
-            }
-        } else if path.extension().is_some_and(|extension| extension == "rs")
-            && !["wording.rs", "tests.rs", "test_support.rs"].contains(&name)
-        {
-            files.push(path);
-        }
-    }
-}
-
 #[test]
 fn every_sentence_the_program_shows_comes_from_wording() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    production_files(&folder, &mut files);
+    let files = source_files(env!("CARGO_MANIFEST_DIR")).expect("the sources read");
     let found: Vec<String> = files
         .iter()
-        .flat_map(|path| {
-            let source = fs::read_to_string(path).expect("a source file reads");
-            let name = path
-                .strip_prefix(&folder)
-                .unwrap_or(path)
-                .display()
-                .to_string();
-            sentences(&source)
+        .filter(|file| {
+            !file.is_test_code() && file.path != "wording.rs" && !file.path.starts_with("wording/")
+        })
+        .flat_map(|file| {
+            sentences(&file.text)
                 .into_iter()
-                .map(move |(line, text)| format!("{name}:{line}: \"{text}\""))
+                .map(move |(line, text)| format!("{}:{line}: \"{text}\"", file.path))
         })
         .collect();
     assert!(

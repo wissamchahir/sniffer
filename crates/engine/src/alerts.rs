@@ -140,8 +140,8 @@ pub(crate) struct Tracker {
 impl Tracker {
     fn new_peers(&mut self, rows: &[Sighting]) -> Vec<IpAddr> {
         rows.iter()
-            .filter(|row| self.peers.insert(row.address))
             .filter(|row| row.hidden_by.is_none())
+            .filter(|row| self.peers.insert(row.address))
             .map(|row| row.address)
             .collect()
     }

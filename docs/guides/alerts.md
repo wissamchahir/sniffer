@@ -27,6 +27,7 @@ Sniffer saves the switches in your notebook, so they hold from one run to the ne
 
 - A peer is new when this run's table first keeps its address, so Sniffer doesn't read your history, and a peer you met last week is new again in the next run.
 - A hide rule keeps a peer out of the alerts as well as the table, so hiding a relay silences its alert, and [hiding-peers.md](hiding-peers.md) covers the rules.
+- A peer whose hide rule you turn off or remove appears in the table then, so its new peer and listed peer alerts come then.
 - A listed peer's alert comes beside its new peer alert when you switched both on.
 - A device is new when Windows' neighbour table, the Mobile Hotspot's clients or the packets Sniffer heard name it after the first look, and the first look is the devices already there.
 - A device that leaves and comes back isn't told twice, and the alert reads nothing while Sniffer captures this PC's own traffic, since there is no console network to read.

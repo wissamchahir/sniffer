@@ -8,8 +8,8 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 
 use super::super::testing::{
-    answer, answering, asked_headers, changed, day, entry, kept, month, order, ready, refresh,
-    serving, stored,
+    answer, answering, asked_headers, changed, day, kept, month, order, ready, refresh, serving,
+    stored,
 };
 use super::super::{Existing, Index, Refreshed, load};
 use super::{Capped, Refresh, Unpacking, admit, request};
@@ -22,6 +22,7 @@ use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
 use crate::lists::{KnownDigests, ListsSystem};
 use crate::location::GeoIpError;
+use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{
     CITIES, CITIES_V6, CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS,
     looping,
@@ -104,7 +105,7 @@ fn keeps_a_good_download_and_reads_it_back_at_launch() {
     let (_scratch, shelf, stop, validators) = ready();
     let (mut http, _) = answering(200, CLOUDFLARE);
     let refreshed = refresh(
-        &order(entry("cloudflare"), 0, &stop, &validators),
+        &order(catalogue_entry("cloudflare"), 0, &stop, &validators),
         &mut http,
         &shelf,
     );
@@ -116,7 +117,7 @@ fn keeps_a_good_download_and_reads_it_back_at_launch() {
     );
     assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
     assert_eq!(
-        load(entry("cloudflare"), &shelf, None)
+        load(catalogue_entry("cloudflare"), &shelf, None)
             .expect("the cache reads")
             .map(|index| index.records()),
         Some(4)
@@ -130,7 +131,7 @@ fn asks_whether_a_list_changed_and_keeps_it_when_it_did_not() {
     let validators = Validators::parse(Some("\"seven\"".to_owned()), None);
     let (mut http, heard) = answering(304, b"");
     let refreshed = refresh(
-        &order(entry("mullvad"), 566, &stop, &validators),
+        &order(catalogue_entry("mullvad"), 566, &stop, &validators),
         &mut http,
         &shelf,
     );
@@ -145,7 +146,7 @@ fn asks_whether_a_list_changed_and_keeps_it_when_it_did_not() {
     assert_eq!(kept(refreshed).map(|(stamp, _)| stamp.is_some()), None);
     assert_eq!(
         changed(refresh(
-            &order(entry("mullvad"), 566, &stop, &validators),
+            &order(catalogue_entry("mullvad"), 566, &stop, &validators),
             &mut http,
             &shelf
         ))
@@ -160,7 +161,7 @@ fn leaves_the_last_good_copy_when_a_download_is_refused() {
     let (mut http, _) = answering(200, CLOUDFLARE);
     assert!(matches!(
         refresh(
-            &order(entry("cloudflare"), 0, &stop, &validators),
+            &order(catalogue_entry("cloudflare"), 0, &stop, &validators),
             &mut http,
             &shelf
         ),
@@ -201,7 +202,7 @@ fn leaves_the_last_good_copy_when_a_download_is_refused() {
         let (mut http, _) = answering(status, body);
         assert_eq!(
             refresh(
-                &order(entry("cloudflare"), held, stop, &validators),
+                &order(catalogue_entry("cloudflare"), held, stop, &validators),
                 &mut http,
                 &shelf
             )
@@ -220,7 +221,7 @@ fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
     let (mut http, heard) = answering(200, CLOUDFLARE);
     assert_eq!(
         refresh(
-            &order(entry("cloudflare"), 0, &stopped, &validators),
+            &order(catalogue_entry("cloudflare"), 0, &stopped, &validators),
             &mut http,
             &shelf
         )
@@ -233,7 +234,7 @@ fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
         .expect("the shelf stages");
     io::Write::write_all(&mut staged, CLOUDFLARE).expect("the stage writes");
     let written = staged.written().expect("the stage completes");
-    let stopped_order = order(entry("cloudflare"), 0, &stopped, &validators);
+    let stopped_order = order(catalogue_entry("cloudflare"), 0, &stopped, &validators);
     assert_eq!(
         Refresh::new(&stopped_order, &mut http, &shelf)
             .keep(
@@ -254,7 +255,7 @@ fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
     let mut http = Http::new(Box::new(pages));
     assert_eq!(
         refresh(
-            &order(entry("cloudflare"), 0, &midway, &validators),
+            &order(catalogue_entry("cloudflare"), 0, &midway, &validators),
             &mut http,
             &shelf
         )
@@ -271,7 +272,7 @@ fn keeps_ipverse_trimmed_to_its_hosting_isp_and_education_networks() {
     let (mut http, _) = answering(200, networks);
     assert!(matches!(
         refresh(
-            &order(entry("ipverse"), 0, &stop, &validators),
+            &order(catalogue_entry("ipverse"), 0, &stop, &validators),
             &mut http,
             &shelf
         ),
@@ -285,7 +286,7 @@ fn keeps_ipverse_trimmed_to_its_hosting_isp_and_education_networks() {
         )
     );
     assert_eq!(
-        load(entry("ipverse"), &shelf, None)
+        load(catalogue_entry("ipverse"), &shelf, None)
             .expect("the cache reads")
             .map(|index| index.records()),
         Some(2)
@@ -307,7 +308,7 @@ fn refuses_a_database_older_than_the_one_in_use() {
         cities.built(),
         Some(UNIX_EPOCH + Duration::from_hours(498_192))
     );
-    let iana = entry("iana");
+    let iana = catalogue_entry("iana");
     let (mut http, _) = answering(200, b"Address Block,Globally Reachable\n10.0.0.0/8,False\n");
     let mut later = order(iana, 0, &stop, &validators);
     later.held.built = Some(UNIX_EPOCH + Duration::from_secs(1));
@@ -339,7 +340,7 @@ fn takes_the_one_file_azures_page_names() {
         ("ServiceTags", answer(200, tags)),
     ]);
     let refreshed = refresh(
-        &order(entry("azure"), 0, &stop, &validators),
+        &order(catalogue_entry("azure"), 0, &stop, &validators),
         &mut http,
         &shelf,
     );
@@ -360,7 +361,7 @@ fn takes_the_one_file_azures_page_names() {
         ]);
         assert!(matches!(
             refresh(
-                &order(entry("azure"), 0, &stop, &validators),
+                &order(catalogue_entry("azure"), 0, &stop, &validators),
                 &mut http,
                 &shelf
             ),
@@ -372,7 +373,7 @@ fn takes_the_one_file_azures_page_names() {
 #[test]
 fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
     let (_scratch, shelf, stop, validators) = ready();
-    let origin = entry("origin-asn");
+    let origin = catalogue_entry("origin-asn");
     let (mut http, _) = serving(vec![
         ("sha256", answer(200, &KnownDigests::published(NETWORKS))),
         ("latest/origin-asn", answer(200, NETWORKS)),
@@ -440,7 +441,7 @@ fn says_when_the_download_cannot_be_hashed() {
         ("sha256", answer(200, &KnownDigests::published(NETWORKS))),
         ("latest/origin-asn", answer(200, NETWORKS)),
     ]);
-    let mut order = order(entry("origin-asn"), 0, &stop, &validators);
+    let mut order = order(catalogue_entry("origin-asn"), 0, &stop, &validators);
     order.digest = &|bytes| KnownDigests::refusing().sha256(bytes);
     assert_eq!(
         refresh(&order, &mut http, &shelf).err(),
@@ -452,7 +453,7 @@ fn says_when_the_download_cannot_be_hashed() {
 #[test]
 fn keeps_the_old_geoip_file_until_the_ledger_names_the_new_one() {
     let (_scratch, shelf, stop, validators) = ready();
-    let origin = entry("origin-asn");
+    let origin = catalogue_entry("origin-asn");
     let old = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
     let mut staged = shelf.stage(&old).expect("the shelf stages");
     io::Write::write_all(&mut staged, NETWORKS).expect("the old file writes");
@@ -500,7 +501,7 @@ fn asks_for_each_monthly_packed_file_without_a_validator() {
 #[test]
 fn keeps_last_months_city_file_until_this_months_is_published() {
     let (_scratch, shelf, stop, validators) = ready();
-    let cities = entry("dbip-city-lite");
+    let cities = catalogue_entry("dbip-city-lite");
     let mut packed = GzEncoder::new(Vec::new(), Compression::default());
     io::Write::write_all(&mut packed, CITIES).expect("the fixture packs");
     let packed = packed.finish().expect("the fixture packs");
@@ -557,7 +558,7 @@ fn keeps_last_months_city_file_until_this_months_is_published() {
 #[test]
 fn keeps_a_city_file_that_arrived_already_unpacked() {
     let (_scratch, shelf, stop, validators) = ready();
-    let cities = entry("dbip-city-lite");
+    let cities = catalogue_entry("dbip-city-lite");
     let (mut http, _) = serving(vec![("2026-11", answer(200, CITIES))]);
     let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
     let (stamp, _) = kept(refreshed).expect("the unpacked file is kept");
@@ -584,7 +585,7 @@ fn placed(index: &Index, address: impl Into<IpAddr>) -> Option<String> {
 #[test]
 fn maps_the_city_file_and_keeps_answering_while_it_is_replaced_and_removed() {
     let (_scratch, shelf, stop, validators) = ready();
-    let cities = entry("dbip-city-lite");
+    let cities = catalogue_entry("dbip-city-lite");
     let helsinki = Ipv4Addr::new(1, 2, 3, 4);
     let frankfurt = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
     let (mut http, _) = serving(vec![
@@ -637,7 +638,7 @@ fn maps_the_city_file_and_keeps_answering_while_it_is_replaced_and_removed() {
 #[test]
 fn refuses_a_downloaded_city_file_whose_tree_loops_and_keeps_nothing() {
     let (_scratch, shelf, stop, validators) = ready();
-    let cities = entry("dbip-city-lite");
+    let cities = catalogue_entry("dbip-city-lite");
     let (mut http, _) = serving(vec![("2026-11", answer(200, &looping(CITIES_V6)))]);
     assert_eq!(
         refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf).err(),
@@ -721,7 +722,12 @@ fn leaves_everything_as_it_was_when_any_step_of_a_source_fails() {
     ] {
         let (mut http, _) = serving(answers);
         assert_eq!(
-            refresh(&order(entry(key), 0, &stop, &validators), &mut http, &shelf).err(),
+            refresh(
+                &order(catalogue_entry(key), 0, &stop, &validators),
+                &mut http,
+                &shelf
+            )
+            .err(),
             Some(busy()),
             "{key}"
         );
@@ -746,7 +752,7 @@ fn says_when_the_shelf_cannot_be_written() {
     let validators = Validators::default();
     let (mut http, _) = answering(200, CLOUDFLARE);
     let failure = refresh(
-        &order(entry("cloudflare"), 0, &stop, &validators),
+        &order(catalogue_entry("cloudflare"), 0, &stop, &validators),
         &mut http,
         &shelf,
     )

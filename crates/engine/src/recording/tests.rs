@@ -5,9 +5,9 @@ use std::io::{self, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::test_support::fixed;
 use etherparse::{IpDscp, IpEcn};
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use super::{
     Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Message, Note, Opening, ReadError, RunLifecycle,
@@ -1203,12 +1203,7 @@ fn an_entry() -> impl Strategy<Value = Entry> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 256,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    })]
+    #![proptest_config(fixed(256))]
 
     #[test]
     fn reads_back_every_entry_it_writes(entry in an_entry()) {

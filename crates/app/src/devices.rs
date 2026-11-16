@@ -1,14 +1,14 @@
-use std::fmt::Write as _;
 use std::io::Write;
 use std::net::IpAddr;
 
 use sniffer_engine::capturing::{Snapshot, Source};
 use sniffer_engine::devices::{Neighbour, Neighbourhood};
 use sniffer_engine::sniffer::Need;
+use sniffer_engine::text::HardwareAddress;
 
 use crate::command::{
-    CommandFailure, Host, Subcommand, adapter_choice, chosen_format, flags, options, print,
-    with_engine,
+    CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, options,
+    print, with_engine,
 };
 use crate::display;
 use crate::json::Json;
@@ -17,10 +17,7 @@ use crate::wording::{self, UNKNOWN};
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "devices",
-    usage: wording::DEVICES_USAGE,
-    summary: wording::DEVICES_SUMMARY,
-    options: wording::DEVICES_OPTIONS,
-    examples: wording::DEVICES_EXAMPLES,
+    text: wording::DEVICES_COMMAND,
     run: devices,
 }];
 
@@ -30,13 +27,10 @@ fn devices(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::DEVICES_OPTIONS))?;
+    let options = options(&arguments, wording::DEVICES_COMMAND.options)?;
     let asked = adapter_choice(&options);
     with_engine(host, |sniffer| {
-        if let Some(choice) = &asked {
-            let _ = sniffer.choose(choice.clone());
-        }
-        let choice = asked.unwrap_or_else(|| sniffer.choice());
+        let choice = chosen_adapter(sniffer, asked);
         crate::waiting::ready(sniffer, host, &[Need::Settled(Some(choice)), Need::Lists])?;
         let snapshot = sniffer.capture();
         let Some(adapter) = shown_adapter(&snapshot) else {
@@ -87,7 +81,10 @@ fn devices(
 fn neighbour_json(neighbour: &Neighbour) -> Json {
     let maker = neighbour.maker.as_ref();
     Json::Object(vec![
-        ("hardware", Json::text(hardware(neighbour.hardware))),
+        (
+            "hardware",
+            Json::text(HardwareAddress(neighbour.hardware).to_string()),
+        ),
         (
             "addresses",
             Json::list(&neighbour.addresses, |&address| Json::address(address)),
@@ -124,14 +121,9 @@ fn shown_adapter(snapshot: &Snapshot) -> Option<sniffer_engine::adapter::Capture
 }
 
 fn render(neighbourhood: &Neighbourhood) -> String {
-    let mut lines = table::lines(
-        std::iter::once(
-            wording::DEVICE_HEADINGS
-                .iter()
-                .map(|title| (*title).to_owned())
-                .collect(),
-        )
-        .chain(neighbourhood.neighbours.iter().map(row)),
+    let mut lines = table::headed(
+        &wording::DEVICE_HEADINGS,
+        neighbourhood.neighbours.iter().map(row),
     );
     lines.extend(
         neighbourhood
@@ -144,7 +136,7 @@ fn render(neighbourhood: &Neighbourhood) -> String {
 
 fn row(neighbour: &Neighbour) -> Vec<String> {
     vec![
-        hardware(neighbour.hardware),
+        HardwareAddress(neighbour.hardware).to_string(),
         addresses(&neighbour.addresses),
         neighbour.maker.as_ref().map_or_else(
             || UNKNOWN.to_owned(),
@@ -158,17 +150,6 @@ fn row(neighbour: &Neighbour) -> Vec<String> {
         ),
         wording::seen_by(neighbour.seen_by),
     ]
-}
-
-fn hardware(hardware: [u8; 6]) -> String {
-    let mut text = String::new();
-    for (position, byte) in hardware.iter().enumerate() {
-        if position > 0 {
-            text.push(':');
-        }
-        let _ = write!(text, "{byte:02X}");
-    }
-    text
 }
 
 fn addresses(addresses: &[IpAddr]) -> String {

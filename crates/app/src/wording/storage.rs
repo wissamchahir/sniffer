@@ -13,138 +13,91 @@ use sniffer_engine::storage::{
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandOption, DEVICE_FLAG, FOLLOW_FLAG, FROM_FLAG,
-    MIRROR_FLAG, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, TEXT_FLAG,
+    ADAPTER_FLAG, ADD_FLAG, CHECK_FLAG, CommandOption, CommandText, DEVICE_FLAG, FOLLOW_FLAG,
+    FROM_FLAG, MIRROR_FLAG, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, TEXT_FLAG,
 };
 
 use super::general::{
-    ALL_DEVICES, AUTOMATIC, JSON_LINES_OPTION, JSON_OPTION, ON_OR_OFF, counted, given_twice, shown,
+    ALL_DEVICES, AUTOMATIC, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, ON_OR_OFF, counted, shown,
 };
 
-pub(crate) const LABEL_USAGE: &str = "sniffer label --peer PEER [--text TEXT] [--json]";
-pub(crate) const LABEL_SUMMARY: &str = "Saves a peer's label, or clears it without --text";
-pub(crate) const NOTE_USAGE: &str = "sniffer note --peer PEER [--text TEXT] [--json]";
-pub(crate) const NOTE_SUMMARY: &str = "Saves a peer's note, or clears it without --text";
-pub(crate) const LIST_USAGE: &str = "sniffer list (--peer PEER --add LIST | --peer PEER --remove LIST | --add LIST --from FILE [--check]) [--json]";
-pub(crate) const LIST_SUMMARY: &str =
-    "Adds a peer to one of your lists, takes it off, or adds every address in a file";
-pub(crate) const CHOOSE_USAGE: &str = "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]";
-pub(crate) const CHOOSE_SUMMARY: &str = "Remembers the adapter, the device and switch mirroring that watch and status use without flags";
-pub(crate) const PEER_USAGE: &str = "sniffer peer --peer PEER [--json]";
-pub(crate) const PEER_SUMMARY: &str = "Prints a peer's label, note, lists, source-dated details, history, packet sizes and time between packets";
-pub(crate) const HISTORY_USAGE: &str = "sniffer history [--json]";
-pub(crate) const HISTORY_SUMMARY: &str =
-    "Lists every peer in your history, with its sniffs and joins";
-pub(crate) const EXPORT_USAGE: &str = "sniffer export FILE [--json]";
-pub(crate) const EXPORT_SUMMARY: &str = "Writes your labels, notes and lists to one new file";
-pub(crate) const LOGS_USAGE: &str = "sniffer logs [--follow] [--json]";
-pub(crate) const LOGS_SUMMARY: &str = "Prints Sniffer's log of when its parts started, stopped or failed, and keeps printing new lines with --follow until Ctrl+C";
-
-pub(crate) const LOGS_OPTIONS: &[CommandOption] = &[
-    CommandOption::new(
-        FOLLOW_FLAG,
-        None,
-        None,
-        "Keeps reading the log each second and prints each new line until Ctrl+C",
-    ),
-    JSON_LINES_OPTION,
-];
-pub(crate) const LOGS_EXAMPLES: &[&str] = &[
-    "sniffer logs",
-    "sniffer logs --follow",
-    "sniffer logs --follow --json",
-];
-
-pub(crate) fn log_problem(problem: &LogProblem) -> String {
-    match problem {
-        LogProblem::Folder(error) => format!(
-            "Sniffer couldn't find your AppData folders: {}",
-            super::general::folder_error(error)
+pub(crate) const LABEL_COMMAND: CommandText = CommandText {
+    usage: "sniffer label --peer PEER [--text TEXT] [--json]",
+    summary: "Saves a peer's label, or clears it without --text",
+    options: &[
+        PEER_OPTION,
+        CommandOption::new(
+            TEXT_FLAG,
+            Some("TEXT"),
+            None,
+            "Saves this text as the label, and clears the label without it",
         ),
-        LogProblem::Unreadable(why) => format!("Sniffer couldn't read its log: {}", why.text()),
-        LogProblem::Unwritable(error) => super::unwritable(error),
-    }
-}
-
-pub(crate) const IMPORT_USAGE: &str = "sniffer import FILE [--replace] [--check] [--json]";
-pub(crate) const IMPORT_SUMMARY: &str =
-    "Merges a notebook file into yours, or lets the file win with --replace";
-
-const CHECK_OPTION: CommandOption = CommandOption::new(
-    CHECK_FLAG,
-    None,
-    None,
-    "Reads the file as the real command would, prints what it would do and every refused line, and changes nothing",
-);
-
-const PEER_OPTION: CommandOption = CommandOption::new(
-    PEER_FLAG,
-    Some("PEER"),
-    None,
-    "Names the peer: an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history",
-);
-pub(crate) const LABEL_OPTIONS: &[CommandOption] = &[
-    PEER_OPTION,
-    CommandOption::new(
-        TEXT_FLAG,
-        Some("TEXT"),
-        None,
-        "Saves this text as the label, and clears the label without it",
-    ),
-    JSON_OPTION,
-];
-pub(crate) const LABEL_EXAMPLES: &[&str] = &[
-    "sniffer label --peer 203.0.113.7 --text \"Friend from GTA\"",
-    "sniffer label --peer 203.0.113.7",
-    "sniffer label --peer \"Friend from GTA\" --text Pal",
-    "sniffer label --peer 203.0.113.7 --text Friend --json",
-];
-pub(crate) const NOTE_OPTIONS: &[CommandOption] = &[
-    PEER_OPTION,
-    CommandOption::new(
-        TEXT_FLAG,
-        Some("TEXT"),
-        None,
-        "Saves this text as the note, and clears the note without it",
-    ),
-    JSON_OPTION,
-];
-pub(crate) const NOTE_EXAMPLES: &[&str] = &[
-    "sniffer note --peer 203.0.113.7 --text \"Met in a heist\"",
-    "sniffer note --peer 203.0.113.7",
-    "sniffer note --peer 203.0.113.7 --json",
-];
-pub(crate) const LIST_OPTIONS: &[CommandOption] = &[
-    PEER_OPTION,
-    CommandOption::new(
-        ADD_FLAG,
-        Some("LIST"),
-        None,
-        "Adds the peer, or every address in the --from file, to this list",
-    ),
-    CommandOption::new(
-        REMOVE_FLAG,
-        Some("LIST"),
-        None,
-        "Takes the peer off this list",
-    ),
-    CommandOption::new(
-        FROM_FLAG,
-        Some("FILE"),
-        None,
-        "Reads one IPv4 or IPv6 address per line from this text file, to add to the --add list",
-    ),
-    CHECK_OPTION,
-    JSON_OPTION,
-];
-pub(crate) const LIST_EXAMPLES: &[&str] = &[
-    "sniffer list --peer 203.0.113.7 --add Friends",
-    "sniffer list --peer 203.0.113.7 --remove Friends",
-    "sniffer list --add Friends --from addresses.txt",
-    "sniffer list --add Friends --from addresses.txt --check",
-    "sniffer list --peer 203.0.113.7 --add Friends --json",
-];
-pub(crate) const CHOOSE_OPTIONS: &[CommandOption] = &[
+        JSON_OPTION,
+    ],
+    examples: &[
+        "sniffer label --peer 203.0.113.7 --text \"Friend from GTA\"",
+        "sniffer label --peer 203.0.113.7",
+        "sniffer label --peer \"Friend from GTA\" --text Pal",
+        "sniffer label --peer 203.0.113.7 --text Friend --json",
+    ],
+};
+pub(crate) const NOTE_COMMAND: CommandText = CommandText {
+    usage: "sniffer note --peer PEER [--text TEXT] [--json]",
+    summary: "Saves a peer's note, or clears it without --text",
+    options: &[
+        PEER_OPTION,
+        CommandOption::new(
+            TEXT_FLAG,
+            Some("TEXT"),
+            None,
+            "Saves this text as the note, and clears the note without it",
+        ),
+        JSON_OPTION,
+    ],
+    examples: &[
+        "sniffer note --peer 203.0.113.7 --text \"Met in a heist\"",
+        "sniffer note --peer 203.0.113.7",
+        "sniffer note --peer 203.0.113.7 --json",
+    ],
+};
+pub(crate) const LIST_COMMAND: CommandText = CommandText {
+    usage: "sniffer list (--peer PEER --add LIST | --peer PEER --remove LIST | --add LIST --from FILE [--check]) [--json]",
+    summary: "Adds a peer to one of your lists, takes it off, or adds every address in a file",
+    options: &[
+        PEER_OPTION,
+        CommandOption::new(
+            ADD_FLAG,
+            Some("LIST"),
+            None,
+            "Adds the peer, or every address in the --from file, to this list",
+        ),
+        CommandOption::new(
+            REMOVE_FLAG,
+            Some("LIST"),
+            None,
+            "Takes the peer off this list",
+        ),
+        CommandOption::new(
+            FROM_FLAG,
+            Some("FILE"),
+            None,
+            "Reads one IPv4 or IPv6 address per line from this text file, to add to the --add list",
+        ),
+        CHECK_OPTION,
+        JSON_OPTION,
+    ],
+    examples: &[
+        "sniffer list --peer 203.0.113.7 --add Friends",
+        "sniffer list --peer 203.0.113.7 --remove Friends",
+        "sniffer list --add Friends --from addresses.txt",
+        "sniffer list --add Friends --from addresses.txt --check",
+        "sniffer list --peer 203.0.113.7 --add Friends --json",
+    ],
+};
+pub(crate) const CHOOSE_COMMAND: CommandText = CommandText {
+    usage: "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]",
+    summary: "Remembers the adapter, the device and switch mirroring that watch and status use without flags",
+    options: &[
     CommandOption::new(
         ADAPTER_FLAG,
         Some("ID"),
@@ -167,40 +120,101 @@ pub(crate) const CHOOSE_OPTIONS: &[CommandOption] = &[
     )
     .with_values(ON_OR_OFF),
     JSON_OPTION,
-];
-pub(crate) const CHOOSE_EXAMPLES: &[&str] = &[
+],
+    examples: &[
     "sniffer choose --adapter automatic",
     "sniffer choose --device A4:FC:77:01:02:03",
     "sniffer choose --mirror on",
     "sniffer choose --adapter automatic --json",
-];
-pub(crate) const PEER_OPTIONS: &[CommandOption] = &[PEER_OPTION, JSON_OPTION];
-pub(crate) const PEER_EXAMPLES: &[&str] = &[
-    "sniffer peer --peer 203.0.113.7",
-    "sniffer peer --peer 1",
-    "sniffer peer --peer 203.0.113.7 --json",
-];
-pub(crate) const HISTORY_EXAMPLES: &[&str] = &["sniffer history", "sniffer history --json"];
-pub(crate) const EXPORT_EXAMPLES: &[&str] = &[
-    "sniffer export notebook.json",
-    "sniffer export notebook.json --json",
-];
-pub(crate) const IMPORT_OPTIONS: &[CommandOption] = &[
-    CommandOption::new(
-        REPLACE_FLAG,
-        None,
-        None,
-        "Lets the file's label, note or list entry win where both hold one and they differ",
-    ),
-    CHECK_OPTION,
-    JSON_OPTION,
-];
-pub(crate) const IMPORT_EXAMPLES: &[&str] = &[
-    "sniffer import notebook.json",
-    "sniffer import notebook.json --replace",
-    "sniffer import notebook.json --check",
-    "sniffer import notebook.json --check --json",
-];
+],
+};
+pub(crate) const PEER_COMMAND: CommandText = CommandText {
+    usage: "sniffer peer --peer PEER [--json]",
+    summary: "Prints a peer's label, note, lists, source-dated details, history, packet sizes and time between packets",
+    options: &[PEER_OPTION, JSON_OPTION],
+    examples: &[
+        "sniffer peer --peer 203.0.113.7",
+        "sniffer peer --peer 1",
+        "sniffer peer --peer 203.0.113.7 --json",
+    ],
+};
+pub(crate) const HISTORY_COMMAND: CommandText = CommandText {
+    usage: "sniffer history [--json]",
+    summary: "Lists every peer in your history, with its sniffs and joins",
+    options: JSON_ONLY,
+    examples: &["sniffer history", "sniffer history --json"],
+};
+pub(crate) const EXPORT_COMMAND: CommandText = CommandText {
+    usage: "sniffer export FILE [--json]",
+    summary: "Writes your labels, notes and lists to one new file",
+    options: JSON_ONLY,
+    examples: &[
+        "sniffer export notebook.json",
+        "sniffer export notebook.json --json",
+    ],
+};
+pub(crate) const LOGS_COMMAND: CommandText = CommandText {
+    usage: "sniffer logs [--follow] [--json]",
+    summary: "Prints Sniffer's log of when its parts started, stopped or failed, and keeps printing new lines with --follow until Ctrl+C",
+    options: &[
+        CommandOption::new(
+            FOLLOW_FLAG,
+            None,
+            None,
+            "Keeps reading the log each second and prints each new line until Ctrl+C",
+        ),
+        JSON_LINES_OPTION,
+    ],
+    examples: &[
+        "sniffer logs",
+        "sniffer logs --follow",
+        "sniffer logs --follow --json",
+    ],
+};
+pub(crate) fn log_problem(problem: &LogProblem) -> String {
+    match problem {
+        LogProblem::Folder(error) => format!(
+            "Sniffer couldn't find your AppData folders: {}",
+            super::general::folder_error(error)
+        ),
+        LogProblem::Unreadable(why) => format!("Sniffer couldn't read its log: {}", why.text()),
+        LogProblem::Unwritable(error) => super::unwritable(error),
+    }
+}
+
+pub(crate) const IMPORT_COMMAND: CommandText = CommandText {
+    usage: "sniffer import FILE [--replace] [--check] [--json]",
+    summary: "Merges a notebook file into yours, or lets the file win with --replace",
+    options: &[
+        CommandOption::new(
+            REPLACE_FLAG,
+            None,
+            None,
+            "Lets the file's label, note or list entry win where both hold one and they differ",
+        ),
+        CHECK_OPTION,
+        JSON_OPTION,
+    ],
+    examples: &[
+        "sniffer import notebook.json",
+        "sniffer import notebook.json --replace",
+        "sniffer import notebook.json --check",
+        "sniffer import notebook.json --check --json",
+    ],
+};
+const CHECK_OPTION: CommandOption = CommandOption::new(
+    CHECK_FLAG,
+    None,
+    None,
+    "Reads the file as the real command would, prints what it would do and every refused line, and changes nothing",
+);
+
+const PEER_OPTION: CommandOption = CommandOption::new(
+    PEER_FLAG,
+    Some("PEER"),
+    None,
+    "Names the peer: an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history",
+);
 pub(crate) const NO_EXPORT_FILE: &str = "Give the file to export to.";
 pub(crate) const NO_IMPORT_FILE: &str = "Give the file to import.";
 pub(crate) const MORE_THAN_ONE_IMPORT_FILE: &str = "Give one file to import.";
@@ -246,14 +260,6 @@ pub(crate) fn from_with_peer() -> String {
 
 pub(crate) fn check_without_from() -> String {
     format!("{CHECK_FLAG} needs {ADD_FLAG} LIST {FROM_FLAG} FILE.")
-}
-
-pub(crate) fn replace_twice() -> String {
-    given_twice(REPLACE_FLAG)
-}
-
-pub(crate) fn check_twice() -> String {
-    given_twice(CHECK_FLAG)
 }
 
 pub(crate) fn not_a_hardware_address(given: &str) -> String {

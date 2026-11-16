@@ -22,10 +22,12 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 
 `#![deny(unreachable_pub)]` in `crates/engine/src/lib.rs` and `Sniffer`'s private fields are rules, so no test checks that they are there.
 Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
+A source check that reads a whole crate walks its `src` folder through `sniffer_engine::test_support::source_files`, so a new file is checked without being listed, and `SourceFile::is_test_code` is the one rule for which files are tests: a file or folder named `tests` or `test_support`.
 
 ## Where a test lives
 
 A module's tests sit in the module's own file until they pass 400 lines, then they move to the sibling `tests.rs`, which the module declares with `#[cfg(test)] mod tests;`.
+A property test takes its configuration from `test_support::fixed(cases)`, one in each crate, with a fixed seed and no saved failures, so every run tries the same cases.
 
 ## The test runner
 
@@ -82,12 +84,13 @@ Each seam a test replaces has one scripted test adapter, kept beside the seam, t
 - `sniffer_engine::test_support::adapter` builds every network adapter a test lists, and `wi_fi` and `hotspot` are the two the tests share.
 - `sniffer_engine::test_support::Scratch` is the one temporary folder: a test that writes a file writes it in a `Scratch`, which is fresh for each test and removed when the test drops it, and `Scratch::folders` gives the engine its folders inside it.
 - `crate::test_support::host` is the one builder of the app's `Host`, with no engine and nothing typed, and a test names only what it changes, such as `assembling` for its parts or `interrupted_by` for its interrupt check.
+- A command hands each engine's doorbell to `Host::listener`, which rings it on Ctrl+C on Windows and listens to nothing in a test, and `listening_to` swaps in `Listens`, which records when a command listens and stops.
   `crate::test_support::TypedLines` hands a command its typed lines, and once the command has taken them, `TypedLines::wait_once_taken` in its interrupt check waits until every line was read, so typed input lands before stepped time moves on; `run_creating_with` in `crate::command::tests` does so for every command it runs.
 - `sniffer_engine::lists::KnownDigests` answers the hashing seam with real SHA-256 digests from a table of fixed inputs, each named by its source, and `KnownDigests::refusing` answers as a failed BCrypt call does.
   A Windows test checks every digest in the table against BCrypt, and an input outside the table ends the test, so no test passes on a wrong digest.
 - `sniffer_engine::local_time::ScriptedZoneClock` answers the zone clock seam from the UTC offset in minutes a test gives each zone, and `TestEngine::zoning` hands it to the engine, so a test needs no ICU.
 - `TestEngine::owning` hands the engine the `session::Owners` a test scripts, and `TestEngine::with_session(numbers, owners)` starts the session model with them too, so the session's peer kind and each sighting's owner come from the same script; without either the engine asks `analysis::NetworkOwners::built_in()`.
-- `sniffer_engine::test_support::ScriptedNeighbours` answers the neighbour seam from the table rows a test gives it: `showing` sets the first reading, `then` adds each later one, `show` replaces them between two reads, and `reads` counts how often the engine read, so a test of the alerts can add a device between two looks and prove that nothing was read while no capture ran, and `TestEngine::naming` hands it to the engine.
+- `sniffer_engine::test_support::ScriptedNeighbours` answers the neighbour seam from the table rows a test gives it, or from a whole reading with `answering` when Windows could not read the table or the hotspot: `showing` sets the first reading, `then` adds each later one, `show` replaces them between two reads, and `reads` counts how often the engine read, so a test of the alerts can add a device between two looks and prove that nothing was read while no capture ran, and `TestEngine::naming` hands it to the engine.
   The Windows tests read `WindowsZoneClock` at fixed instants, with and without daylight saving time, and check that Windows' ICU knows every zone of the built-in cities.
 - `sniffer_engine::network::ScriptedNetwork` answers the network seam: it serves the pages of a `ServedPages`, or refuses with a reason, reports the reach the test names to every watcher, and can go offline when an address is fetched.
   A service that has to stop is scripted by name, with `dying_in_watch` or `dying_in_exchange`, and a start the test holds is scripted with a `Hold` it releases.

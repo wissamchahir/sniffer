@@ -10,7 +10,7 @@ use sniffer_engine::sniffer::{CAPTURE_PATIENCE, Need, StopError, Why};
 use sniffer_engine::source::{Origin, Source};
 use sniffer_engine::text;
 
-use crate::command::{ADAPTER_FLAG, CommandOption, FOR_FLAG, PROCESS_FLAG};
+use crate::command::{ADAPTER_FLAG, CommandOption, CommandText, FOR_FLAG, PROCESS_FLAG};
 use crate::json::JSON_FLAG;
 use crate::table;
 
@@ -65,19 +65,7 @@ pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> Stri
 pub(crate) fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
     let count = count.number();
     let unit = if count == 1 { singular } else { plural };
-    format!("{} {unit}", grouped(count))
-}
-
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
-    for (position, digit) in digits.chars().enumerate() {
-        if position > 0 && (digits.len() - position).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
+    format!("{} {unit}", text::grouped(count))
 }
 
 pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {
@@ -223,18 +211,22 @@ pub(super) fn folder_error(error: &FolderError) -> String {
     }
 }
 
-pub(crate) const HELP_USAGE: &str = "sniffer help [COMMAND] [--json]";
-pub(crate) const HELP_SUMMARY: &str =
-    "Lists every command with its usage, or prints one command's options and examples";
-pub(crate) const HELP_EXAMPLES: &[&str] = &[
-    "sniffer help",
-    "sniffer help watch",
-    "sniffer help watch --json",
-];
-pub(crate) const ABOUT_USAGE: &str = "sniffer about [--json]";
-pub(crate) const ABOUT_SUMMARY: &str =
-    "Prints Sniffer's version, its copyright holder and license, and credits the data it reads";
-pub(crate) const ABOUT_EXAMPLES: &[&str] = &["sniffer about", "sniffer about --json"];
+pub(crate) const HELP_COMMAND: CommandText = CommandText {
+    usage: "sniffer help [COMMAND] [--json]",
+    summary: "Lists every command with its usage, or prints one command's options and examples",
+    options: JSON_ONLY,
+    examples: &[
+        "sniffer help",
+        "sniffer help watch",
+        "sniffer help watch --json",
+    ],
+};
+pub(crate) const ABOUT_COMMAND: CommandText = CommandText {
+    usage: "sniffer about [--json]",
+    summary: "Prints Sniffer's version, its copyright holder and license, and credits the data it reads",
+    options: JSON_ONLY,
+    examples: &["sniffer about", "sniffer about --json"],
+};
 pub(crate) const COMMANDS_HEADING: &str = "Commands:";
 pub(crate) const OPTIONS_HEADING: &str = "Options:";
 pub(crate) const EXAMPLES_HEADING: &str = "Examples:";
@@ -294,12 +286,8 @@ pub(crate) fn command_help(
     options: &[CommandOption],
     examples: &[&str],
 ) -> String {
-    let headings = OPTION_HEADINGS
-        .iter()
-        .map(|heading| (*heading).to_owned())
-        .collect();
     let rows = options.iter().map(option_cells);
-    let table = table::lines(std::iter::once(headings).chain(rows));
+    let table = table::headed(&OPTION_HEADINGS, rows);
     [
         usage.to_owned(),
         summary.to_owned(),

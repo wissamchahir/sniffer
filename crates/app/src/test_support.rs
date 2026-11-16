@@ -10,14 +10,11 @@ use sniffer_engine::test_support::{Page, ServedPages};
 use crate::toast::{Notice, Refusal};
 
 pub(crate) use sniffer_engine::test_support::UnpluggedPinger;
-#[cfg(test)]
 pub(crate) use sniffer_engine::test_support::clock as now;
-#[cfg(test)]
 pub(crate) use sniffer_engine::test_support::{
     Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi,
 };
 
-#[cfg(test)]
 pub(crate) fn until(
     sniffer: &sniffer_engine::sniffer::Sniffer,
     is_done: impl Fn(&sniffer_engine::capturing::Snapshot) -> bool,
@@ -25,7 +22,6 @@ pub(crate) fn until(
     until_true(sniffer, || is_done(&sniffer.capture()))
 }
 
-#[cfg(test)]
 pub(crate) const CLASSED_PEERS: [std::net::Ipv4Addr; 5] = [
     std::net::Ipv4Addr::new(104, 255, 104, 10),
     std::net::Ipv4Addr::new(185, 56, 64, 1),
@@ -34,31 +30,22 @@ pub(crate) const CLASSED_PEERS: [std::net::Ipv4Addr; 5] = [
     std::net::Ipv4Addr::new(81, 2, 69, 160),
 ];
 
-#[cfg(test)]
 pub(crate) fn recording_of(peers: &[std::net::Ipv4Addr]) -> String {
-    use std::fmt::Write as _;
+    use sniffer_engine::test_support::recording_text::{STARTED, line, packet, recording};
 
-    let mut text = format!(
-        "{}\n1793999000.000000 started 1 mobile-hotspot 192.168.137.0/24 {{3C5D6B5A}}\n",
-        sniffer_engine::recording::first_line()
-    );
-    let mut milliseconds: u64 = 0;
+    let mut lines = vec![line(0, STARTED)];
+    let mut milliseconds: u64 = 1_000;
     for peer in peers {
         for direction in ["sent", "received", "sent", "received"] {
             milliseconds += 100;
-            let _ = writeln!(
-                text,
-                "{}.{:06} {direction} 192.168.137.23:6672 {peer}:6672 60 - - - - -",
-                1_793_999_001 + milliseconds / 1_000,
-                milliseconds % 1_000 * 1_000
-            );
+            lines.push(packet(milliseconds, direction, peer, 60));
         }
     }
-    text.push_str("1793999010.000000 closed 1\n1793999010.000000 ended\n");
-    text
+    lines.push(line(10_000, "closed 1"));
+    lines.push(line(10_000, "ended"));
+    recording(&lines)
 }
 
-#[cfg(test)]
 pub(crate) fn classes_analysed(recording: &str) -> Vec<(String, String)> {
     let scratch = sniffer_engine::test_support::Scratch::new();
     let path = scratch.path().join("classes.recording");
@@ -78,7 +65,6 @@ pub(crate) fn classes_analysed(recording: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-#[cfg(test)]
 pub(crate) fn column(frame: &str, heading: &str) -> Vec<String> {
     let mut lines = frame
         .lines()
@@ -103,7 +89,6 @@ pub(crate) fn column(frame: &str, heading: &str) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
 pub(crate) fn until_true(
     sniffer: &sniffer_engine::sniffer::Sniffer,
     is_done: impl Fn() -> bool,
@@ -111,7 +96,6 @@ pub(crate) fn until_true(
     sniffer_engine::test_support::until(sniffer, is_done)
 }
 
-#[cfg(test)]
 pub(crate) fn engine(
     capture: sniffer_engine::test_support::TestCapture,
 ) -> sniffer_engine::test_support::TestEngine {
@@ -121,19 +105,16 @@ pub(crate) fn engine(
         .watching(sniffer_engine::network::UnpluggedNetwork)
 }
 
-#[cfg(test)]
 pub(crate) fn stepped() -> sniffer_engine::test_support::TestEngine {
     sniffer_engine::test_support::TestEngine::default()
         .on(&sniffer_engine::test_support::ManualClock::stepped_by_waits())
 }
 
-#[cfg(test)]
 pub(crate) struct TypedLines {
     pub(crate) typed: Typed,
     has_read: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
-#[cfg(test)]
 impl TypedLines {
     pub(crate) fn new(text: &str) -> Self {
         let (is_read, has_read) = std::sync::mpsc::channel();
@@ -158,20 +139,17 @@ impl TypedLines {
     }
 }
 
-#[cfg(test)]
 struct Typing {
     text: std::io::Cursor<String>,
     _is_read: std::sync::mpsc::Sender<()>,
 }
 
-#[cfg(test)]
 impl std::io::Read for Typing {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         self.text.read(bytes)
     }
 }
 
-#[cfg(test)]
 impl std::io::BufRead for Typing {
     fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
         self.text.fill_buf()
@@ -182,24 +160,19 @@ impl std::io::BufRead for Typing {
     }
 }
 
-#[cfg(test)]
 type Typed = std::sync::Mutex<Option<Box<dyn std::io::BufRead + Send>>>;
 
-#[cfg(test)]
 static NOTHING_TYPED: Typed = std::sync::Mutex::new(None);
 
-#[cfg(test)]
 fn no_engine() -> sniffer_engine::sniffer::Parts {
     unreachable!("this test assembles no engine")
 }
 
-#[cfg(test)]
 pub(crate) struct ClosesAt {
     pub(crate) written: Vec<u8>,
     pub(crate) at: &'static str,
 }
 
-#[cfg(test)]
 impl ClosesAt {
     pub(crate) fn new(at: &'static str) -> Self {
         Self {
@@ -209,7 +182,6 @@ impl ClosesAt {
     }
 }
 
-#[cfg(test)]
 impl std::io::Write for ClosesAt {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.written.extend_from_slice(bytes);
@@ -225,12 +197,10 @@ impl std::io::Write for ClosesAt {
     }
 }
 
-#[cfg(test)]
 pub(crate) fn is_never_interrupted() -> bool {
     false
 }
 
-#[cfg(test)]
 #[expect(
     clippy::unnecessary_wraps,
     reason = "the host's notifier answers with a Result"
@@ -239,7 +209,39 @@ pub(crate) fn accepts_notice(_: &crate::toast::Notice) -> Result<(), crate::toas
     Ok(())
 }
 
-#[cfg(test)]
+struct ListensToNothing;
+
+impl crate::command::Listener for ListensToNothing {
+    fn listen(&self, _: &sniffer_engine::service::Doorbell) {}
+
+    fn stop_listening(&self) {}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Moment {
+    Listening,
+    Stopped,
+}
+
+#[derive(Default)]
+pub(crate) struct Listens(std::sync::Mutex<Vec<Moment>>);
+
+impl Listens {
+    pub(crate) fn moments(&self) -> Vec<Moment> {
+        self.0.lock().expect("the moments").clone()
+    }
+}
+
+impl crate::command::Listener for Listens {
+    fn listen(&self, _: &sniffer_engine::service::Doorbell) {
+        self.0.lock().expect("the moments").push(Moment::Listening);
+    }
+
+    fn stop_listening(&self) {
+        self.0.lock().expect("the moments").push(Moment::Stopped);
+    }
+}
+
 pub(crate) fn host() -> crate::command::Host<'static> {
     crate::command::Host {
         parts: &no_engine,
@@ -247,11 +249,11 @@ pub(crate) fn host() -> crate::command::Host<'static> {
         create: &crate::recording::create,
         is_interrupted: &is_never_interrupted,
         notify: &accepts_notice,
+        listener: &ListensToNothing,
         pending_stop: std::sync::Mutex::new(None),
     }
 }
 
-#[cfg(test)]
 impl<'host> crate::command::Host<'host> {
     pub(crate) fn assembling(
         mut self,
@@ -282,6 +284,11 @@ impl<'host> crate::command::Host<'host> {
         self
     }
 
+    pub(crate) fn listening_to(mut self, listener: &'host Listens) -> Self {
+        self.listener = listener;
+        self
+    }
+
     pub(crate) fn notifying(
         mut self,
         notify: &'host (dyn Fn(&crate::toast::Notice) -> Result<(), crate::toast::Refusal> + Sync),
@@ -291,14 +298,12 @@ impl<'host> crate::command::Host<'host> {
     }
 }
 
-#[cfg(test)]
 pub(crate) struct Outcome {
     pub(crate) code: u8,
     pub(crate) output: String,
     pub(crate) errors: String,
 }
 
-#[cfg(test)]
 pub(crate) fn run_creating(
     arguments: &[&str],
     parts: impl Fn() -> Parts + Send + 'static,
@@ -308,7 +313,6 @@ pub(crate) fn run_creating(
     run_creating_with(arguments, parts, typed, create, is_never_interrupted)
 }
 
-#[cfg(test)]
 pub(crate) fn run_creating_with(
     arguments: &[&str],
     parts: impl Fn() -> Parts + Send + 'static,
@@ -326,7 +330,6 @@ pub(crate) fn run_creating_with(
     )
 }
 
-#[cfg(test)]
 pub(crate) fn run_notifying(
     arguments: &[&str],
     parts: impl Fn() -> Parts + Send + 'static,
@@ -366,43 +369,33 @@ pub(crate) fn run_notifying(
         .expect("the command ends in time")
 }
 
-#[cfg(test)]
 pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
     run_creating(arguments, || unreachable!(), "", crate::recording::create)
 }
 
-#[cfg(test)]
 const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
 
-#[cfg(test)]
 pub(crate) const ZONED_CITIES: &[u8] = include_bytes!("../tests/cities-zones.mmdb.gz");
 
-#[cfg(test)]
 const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
 
-#[cfg(test)]
 const COUNTRIES_CHECKSUM: &[u8] =
     b"96f60dfbe497b04691503e3544431c368ebdbcac30f3d90ee382bdab3be3e898  user-country.mmdb\n";
 
-#[cfg(test)]
 const ORIGIN_ASN_CHECKSUM: &[u8] =
     b"9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc  origin-asn.mmdb\n";
 
-#[cfg(test)]
 const BOOTSTRAP: &[u8] =
     b"{\"services\":[[[\"8.0.0.0/8\",\"173.245.48.0/20\"],[\"https://rdap.arin.net/registry/\"]]]}";
 
-#[cfg(test)]
 pub(crate) fn served_network() -> ScriptedNetwork {
     ScriptedNetwork::serving(pages())
 }
 
-#[cfg(test)]
 fn pages() -> ServedPages {
     pages_serving(CITIES)
 }
 
-#[cfg(test)]
 pub(crate) fn pages_serving(cities: &'static [u8]) -> ServedPages {
     let pages = ServedPages::default();
     pages.panics_on("example.com/panic");
@@ -431,12 +424,10 @@ pub(crate) fn pages_serving(cities: &'static [u8]) -> ServedPages {
     pages
 }
 
-#[cfg(test)]
 pub(crate) fn fresh() -> Scratch {
     Scratch::new()
 }
 
-#[cfg(test)]
 pub(crate) fn kept(
     root: Scratch,
     adapters: Vec<Adapter>,
@@ -445,7 +436,6 @@ pub(crate) fn kept(
     kept_with(root, adapters, events, ScriptedLookups::default())
 }
 
-#[cfg(test)]
 pub(crate) fn kept_with(
     root: Scratch,
     adapters: Vec<Adapter>,
@@ -462,5 +452,40 @@ pub(crate) fn kept_with(
                 Opening::Delivers(events.clone()),
             ))
             .parts()
+    }
+}
+
+pub(crate) fn fixed(cases: u32) -> proptest::test_runner::Config {
+    proptest::test_runner::Config {
+        cases,
+        rng_seed: proptest::test_runner::RngSeed::Fixed(0),
+        failure_persistence: None,
+        ..proptest::test_runner::Config::default()
+    }
+}
+
+pub(crate) struct Recording {
+    pub(crate) file: std::path::PathBuf,
+    _scratch: sniffer_engine::test_support::Scratch,
+}
+
+impl Recording {
+    pub(crate) fn new() -> Self {
+        let scratch = sniffer_engine::test_support::Scratch::new();
+        Self {
+            file: scratch.path().join("test.recording"),
+            _scratch: scratch,
+        }
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        self.file.to_str().expect("a path in text")
+    }
+
+    pub(crate) fn entries(&self) -> Vec<sniffer_engine::recording::Entry> {
+        let text = std::fs::read(&self.file).expect("the recording");
+        sniffer_engine::recording::entries(text.as_slice())
+            .collect::<Result<_, _>>()
+            .expect("whole entries")
     }
 }

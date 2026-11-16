@@ -73,87 +73,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 61] = [
-        ("alerts.rs", include_str!("alerts.rs")),
-        ("capture.rs", include_str!("capture.rs")),
-        ("capture/tests.rs", include_str!("capture/tests.rs")),
-        ("check.rs", include_str!("check.rs")),
-        ("check/tests.rs", include_str!("check/tests.rs")),
-        ("command.rs", include_str!("command.rs")),
-        ("completion.rs", include_str!("completion.rs")),
-        ("completion/tests.rs", include_str!("completion/tests.rs")),
-        ("command/tests.rs", include_str!("command/tests.rs")),
-        ("devices.rs", include_str!("devices.rs")),
-        ("display.rs", include_str!("display.rs")),
-        ("export.rs", include_str!("export.rs")),
-        ("interrupt.rs", include_str!("interrupt.rs")),
-        ("json.rs", include_str!("json.rs")),
-        ("lists.rs", include_str!("lists.rs")),
-        ("lists/render.rs", include_str!("lists/render.rs")),
-        ("lists/tests.rs", include_str!("lists/tests.rs")),
-        ("logs.rs", include_str!("logs.rs")),
-        ("lookups.rs", include_str!("lookups.rs")),
-        ("lookups/tests.rs", include_str!("lookups/tests.rs")),
-        ("main.rs", include_str!("main.rs")),
-        ("ping.rs", include_str!("ping.rs")),
-        ("ping/tests.rs", include_str!("ping/tests.rs")),
-        ("recording.rs", include_str!("recording.rs")),
-        ("recording/analyse.rs", include_str!("recording/analyse.rs")),
-        ("recording/record.rs", include_str!("recording/record.rs")),
-        (
-            "recording/record/tests.rs",
-            include_str!("recording/record/tests.rs"),
-        ),
-        ("session.rs", include_str!("session.rs")),
-        ("settings.rs", include_str!("settings.rs")),
-        ("settings/tests.rs", include_str!("settings/tests.rs")),
-        ("sightings.rs", include_str!("sightings.rs")),
-        ("sightings/tests.rs", include_str!("sightings/tests.rs")),
-        ("storage.rs", include_str!("storage.rs")),
-        ("storage/render.rs", include_str!("storage/render.rs")),
-        ("storage/tests.rs", include_str!("storage/tests.rs")),
-        ("table.rs", include_str!("table.rs")),
-        ("toast.rs", include_str!("toast.rs")),
-        ("toast/windows.rs", include_str!("toast/windows.rs")),
-        ("test_support.rs", include_str!("test_support.rs")),
-        ("traceroute.rs", include_str!("traceroute.rs")),
-        ("waiting.rs", include_str!("waiting.rs")),
-        ("windows.rs", include_str!("windows.rs")),
-        ("wording.rs", include_str!("wording.rs")),
-        ("wording/alerts.rs", include_str!("wording/alerts.rs")),
-        ("wording/analysis.rs", include_str!("wording/analysis.rs")),
-        (
-            "wording/analysis/tests.rs",
-            include_str!("wording/analysis/tests.rs"),
-        ),
-        ("wording/capture.rs", include_str!("wording/capture.rs")),
-        ("wording/check.rs", include_str!("wording/check.rs")),
-        (
-            "wording/completion.rs",
-            include_str!("wording/completion.rs"),
-        ),
-        ("wording/general.rs", include_str!("wording/general.rs")),
-        ("wording/lists.rs", include_str!("wording/lists.rs")),
-        (
-            "wording/lists/tests.rs",
-            include_str!("wording/lists/tests.rs"),
-        ),
-        ("wording/lookups.rs", include_str!("wording/lookups.rs")),
-        ("wording/ping.rs", include_str!("wording/ping.rs")),
-        ("wording/recording.rs", include_str!("wording/recording.rs")),
-        ("wording/session.rs", include_str!("wording/session.rs")),
-        ("wording/settings.rs", include_str!("wording/settings.rs")),
-        ("wording/storage.rs", include_str!("wording/storage.rs")),
-        (
-            "wording/storage/tests.rs",
-            include_str!("wording/storage/tests.rs"),
-        ),
-        ("wording/tests.rs", include_str!("wording/tests.rs")),
-        (
-            "wording/traceroute.rs",
-            include_str!("wording/traceroute.rs"),
-        ),
-    ];
+    use sniffer_engine::test_support::source_files;
 
     #[test]
     fn every_app_test_engine_runs_on_a_clock_its_waits_step() {
@@ -161,11 +81,13 @@ mod tests {
             concat!("TestEngine", "::default()"),
             concat!("ManualClock", "::default()"),
         ];
-        for (name, source) in SOURCES {
+        let files = source_files(env!("CARGO_MANIFEST_DIR")).expect("the sources read");
+        for file in files.iter().filter(|file| file.path != "test_support.rs") {
             for needle in unstepped {
                 assert!(
-                    name == "test_support.rs" || !source.contains(needle),
-                    "{name} builds an engine on {needle}, whose clock no wait steps, so a timed wait never ends"
+                    !file.text.contains(needle),
+                    "{} builds an engine on {needle}, whose clock no wait steps, so a timed wait never ends",
+                    file.path
                 );
             }
         }

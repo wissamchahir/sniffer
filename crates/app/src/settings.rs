@@ -4,7 +4,7 @@ use sniffer_engine::VariantArray;
 use sniffer_engine::setting::Setting;
 
 use crate::command::{
-    CommandFailure, Host, Subcommand, chosen_format, flags, options, print, with_storage,
+    CommandFailure, Host, Subcommand, chosen_format, options, print, with_storage,
 };
 use crate::json::Json;
 use crate::table;
@@ -13,18 +13,12 @@ use crate::wording;
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "settings",
-        usage: wording::SETTINGS_USAGE,
-        summary: wording::SETTINGS_SUMMARY,
-        options: wording::JSON_ONLY,
-        examples: wording::SETTINGS_EXAMPLES,
+        text: wording::SETTINGS_COMMAND,
         run: settings,
     },
     Subcommand {
         name: "set",
-        usage: wording::SET_USAGE,
-        summary: wording::SET_SUMMARY,
-        options: wording::JSON_ONLY,
-        examples: wording::SET_EXAMPLES,
+        text: wording::SET_COMMAND,
         run: set,
     },
 ];
@@ -35,7 +29,7 @@ fn settings(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    options(&arguments, &flags(wording::JSON_ONLY))?;
+    options(&arguments, wording::JSON_ONLY)?;
     with_storage(host, |storage| {
         let values: Vec<(Setting, String, String)> = Setting::VARIANTS
             .iter()
@@ -45,10 +39,6 @@ fn settings(
             output,
             format,
             || {
-                let headings = wording::SETTING_HEADINGS
-                    .iter()
-                    .map(|heading| (*heading).to_owned())
-                    .collect();
                 let rows = values.iter().map(|(setting, value, default)| {
                     vec![
                         setting.name().to_owned(),
@@ -58,7 +48,7 @@ fn settings(
                         wording::setting_does(*setting).to_owned(),
                     ]
                 });
-                let lines = table::lines(std::iter::once(headings).chain(rows));
+                let lines = table::headed(&wording::SETTING_HEADINGS, rows);
                 format!("{}\n", lines.join("\n"))
             },
             || {
@@ -96,9 +86,7 @@ fn set(
         .edit(given)
         .ok_or_else(|| CommandFailure::Usage(wording::wrong_setting_value(setting, given)))?;
     with_storage(host, |storage| {
-        storage
-            .edit(edit)
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
+        storage.edit(edit)?;
         let value = storage.setting(setting);
         print(
             output,

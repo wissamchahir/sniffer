@@ -1,8 +1,9 @@
 use crate::http::Unreached;
+use crate::test_support::catalogue_entry;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use super::{
     DownloadState, Memory, Retry, Stamp, file_name, is_day, next_to_start, next_wake, retry,
@@ -33,15 +34,6 @@ fn month(name: &str) -> Month {
     Month::parse(name).expect("a month")
 }
 
-fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    }
-}
-
 fn a_stamp() -> impl Strategy<Value = Stamp> {
     prop_oneof![
         (0_u32..100_000_000).prop_map(|day| Stamp::Day(format!("{day:08}"))),
@@ -49,13 +41,6 @@ fn a_stamp() -> impl Strategy<Value = Stamp> {
             Stamp::Month(Month::parse(&format!("{year:04}-{month:02}")).expect("a month"))
         }),
     ]
-}
-
-fn entry(key: &str) -> &'static CatalogueEntry {
-    CATALOGUE
-        .iter()
-        .find(|entry| entry.key == key)
-        .expect("a catalogue entry")
 }
 
 fn waiting(seconds: u64) -> Retry {
@@ -289,24 +274,30 @@ fn names_one_file_for_a_list_and_the_stamp_its_source_uses() {
     let day = Stamp::Day("20261107".to_owned());
     let monthly = Stamp::Month(month("2026-11"));
     assert_eq!(
-        file_name(entry("origin-asn"), Some(&day)),
+        file_name(catalogue_entry("origin-asn"), Some(&day)),
         FileName::new("origin-asn-20261107.mmdb")
     );
     assert_eq!(
-        file_name(entry("dbip-city-lite"), Some(&monthly)),
+        file_name(catalogue_entry("dbip-city-lite"), Some(&monthly)),
         FileName::new("dbip-city-lite-2026-11.mmdb")
     );
     assert_eq!(
-        file_name(entry("cloudflare"), None),
+        file_name(catalogue_entry("cloudflare"), None),
         FileName::new("cloudflare")
     );
     assert_eq!(
-        file_name(entry("cloudflare"), Some(&day)),
+        file_name(catalogue_entry("cloudflare"), Some(&day)),
         FileName::new("cloudflare")
     );
-    assert_eq!(file_name(entry("origin-asn"), Some(&monthly)), None);
-    assert_eq!(file_name(entry("dbip-city-lite"), Some(&day)), None);
-    assert_eq!(file_name(entry("dbip-city-lite"), None), None);
+    assert_eq!(
+        file_name(catalogue_entry("origin-asn"), Some(&monthly)),
+        None
+    );
+    assert_eq!(
+        file_name(catalogue_entry("dbip-city-lite"), Some(&day)),
+        None
+    );
+    assert_eq!(file_name(catalogue_entry("dbip-city-lite"), None), None);
     let broken = CatalogueEntry {
         key: "bad/name",
         owner: "somebody",
@@ -335,37 +326,45 @@ fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
         next_to_start([(entry, memory)].into_iter(), state, now).map(|entry| entry.key)
     };
     assert_eq!(
-        start(entry("cloudflare"), &due, DownloadState::Ready),
+        start(catalogue_entry("cloudflare"), &due, DownloadState::Ready),
         Some("cloudflare")
     );
     assert_eq!(
-        start(entry("cloudflare"), &due, DownloadState::Capturing),
+        start(
+            catalogue_entry("cloudflare"),
+            &due,
+            DownloadState::Capturing
+        ),
         Some("cloudflare")
     );
     assert_eq!(
-        start(entry("ipverse"), &due, DownloadState::Ready),
+        start(catalogue_entry("ipverse"), &due, DownloadState::Ready),
         Some("ipverse")
     );
     assert_eq!(
-        start(entry("ipverse"), &due, DownloadState::Capturing),
-        None
-    );
-    assert_eq!(
-        start(entry("cloudflare"), &confirmed(NOW), DownloadState::Ready),
+        start(catalogue_entry("ipverse"), &due, DownloadState::Capturing),
         None
     );
     assert_eq!(
         start(
-            entry("cloudflare"),
+            catalogue_entry("cloudflare"),
+            &confirmed(NOW),
+            DownloadState::Ready
+        ),
+        None
+    );
+    assert_eq!(
+        start(
+            catalogue_entry("cloudflare"),
             &Memory::default().failed_until(waiting(NOW + 60)),
             DownloadState::Ready
         ),
         None
     );
-    assert!(DownloadState::Ready.can_start(entry("cloudflare")));
-    assert!(DownloadState::Capturing.can_start(entry("cloudflare")));
-    assert!(!DownloadState::Capturing.can_start(entry("ipverse")));
-    assert!(!DownloadState::Unavailable.can_start(entry("cloudflare")));
+    assert!(DownloadState::Ready.can_start(catalogue_entry("cloudflare")));
+    assert!(DownloadState::Capturing.can_start(catalogue_entry("cloudflare")));
+    assert!(!DownloadState::Capturing.can_start(catalogue_entry("ipverse")));
+    assert!(!DownloadState::Unavailable.can_start(catalogue_entry("cloudflare")));
 }
 
 #[test]

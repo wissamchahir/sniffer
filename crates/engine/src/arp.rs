@@ -377,7 +377,7 @@ pub(crate) mod tests {
     }
 
     proptest! {
-        #![proptest_config(crate::datagram::tests::fixed(256))]
+        #![proptest_config(crate::test_support::fixed(256))]
 
         #[test]
         fn reads_any_bytes_without_panicking(frame in proptest::collection::vec(any::<u8>(), 0..80)) {

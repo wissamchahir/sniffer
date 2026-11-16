@@ -1,6 +1,5 @@
-use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -12,68 +11,32 @@ use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::AddressBlock;
 use crate::capturing::{Closing, Feed, Run, RunNumber};
 use crate::datagram::Datagram;
-use crate::lock::Recovered;
 use crate::service::{Changes, Handle, Service, Sink, start};
-use crate::test_support::{GOOGLE, ManualClock, PATIENCE, THIS_COMPUTER, reply_after, until};
+use crate::test_support::{
+    Asked, FRIEND, GOOGLE, ManualClock, PATIENCE, ScriptedPinger, THIS_COMPUTER, reply_after, until,
+};
 
-const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
 const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 const CLOCK_READS_BEFORE_THE_FIRST_WAIT: u64 = 4;
 
-#[derive(Clone, Default)]
-struct FakePinger {
-    answers: Arc<Mutex<VecDeque<Option<Duration>>>>,
-    asked: Arc<Mutex<Vec<(IpAddr, Duration)>>>,
-    hop_limits: Arc<Mutex<Vec<Option<u8>>>>,
-}
-
-impl FakePinger {
-    fn answering(answers: Vec<Option<Duration>>) -> Self {
-        Self {
-            answers: Arc::new(Mutex::new(answers.into())),
-            asked: Arc::default(),
-            hop_limits: Arc::default(),
-        }
-    }
-
-    fn hop_limits(&self) -> Vec<Option<u8>> {
-        self.hop_limits.lock().recovered().clone()
-    }
-
-    fn asked(&self) -> Vec<(IpAddr, Duration)> {
-        self.asked.lock().recovered().clone()
-    }
-}
-
-impl Pinger for FakePinger {
-    fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
-        self.asked.lock().recovered().push((target, timeout));
-        self.hop_limits.lock().recovered().push(hop_limit);
-        reply_after(
-            target,
-            self.answers.lock().recovered().pop_front().flatten(),
-        )
-    }
-}
-
-struct Fixed(Reply);
-
-impl Pinger for Fixed {
-    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        self.0
-    }
+fn answering(answers: impl IntoIterator<Item = Option<Duration>>) -> ScriptedPinger {
+    ScriptedPinger::replying(
+        answers
+            .into_iter()
+            .map(|answer| reply_after(CLOUDFLARE.into(), answer)),
+    )
 }
 
 struct Started {
     changes: Changes,
     handle: Handle<LineService>,
     feed: Sink<Feed>,
-    pinger: FakePinger,
+    pinger: ScriptedPinger,
     clock: ManualClock,
 }
 
 impl Started {
-    fn new(target: IpAddr, pinger: FakePinger) -> Self {
+    fn new(target: IpAddr, pinger: ScriptedPinger) -> Self {
         let clock = ManualClock::default();
         let changes = Changes::with_clock(clock.clock());
         let (sinks, sink) = mpsc::channel();
@@ -150,7 +113,7 @@ fn milliseconds(milliseconds: u64) -> Duration {
 
 #[test]
 fn nothing_is_measured_before_the_capture_starts() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.advance(Duration::from_secs(10));
     let state = started.state();
     assert_eq!(state.target, IpAddr::V4(CLOUDFLARE));
@@ -164,7 +127,7 @@ fn nothing_is_measured_before_the_capture_starts() {
 #[test]
 fn an_answer_sets_the_last_smallest_and_largest_delay() {
     let answers = [20_u64, 40, 30].map(|value| Some(milliseconds(value)));
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::answering(answers.into()));
+    let started = Started::new(CLOUDFLARE.into(), answering(answers));
     started.run();
     assert_eq!(
         started.state().delay,
@@ -193,7 +156,7 @@ fn an_answer_sets_the_last_smallest_and_largest_delay() {
 #[test]
 fn jitter_follows_the_rfc_3550_sequence() {
     let answers = [20_u64, 20, 30, 30].map(|value| Some(milliseconds(value)));
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::answering(answers.into()));
+    let started = Started::new(CLOUDFLARE.into(), answering(answers));
     started.run();
     assert_eq!(started.state().jitter, Some(Duration::ZERO));
     for (position, expected) in [0_u64, 625_000, 585_937].into_iter().enumerate() {
@@ -209,7 +172,7 @@ fn jitter_follows_the_rfc_3550_sequence() {
 #[test]
 fn a_timeout_is_lost_and_keeps_the_last_answer() {
     let answers = vec![Some(milliseconds(20)), None];
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::answering(answers));
+    let started = Started::new(CLOUDFLARE.into(), answering(answers));
     started.run();
     started.advance(ECHO_INTERVAL);
     assert!(started.until(|state| state.lost == 1));
@@ -230,7 +193,7 @@ fn a_timeout_is_lost_and_keeps_the_last_answer() {
 
 #[test]
 fn a_resume_after_a_pause_records_one_echo_at_the_resume() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     started.pause();
     started.clock.advance(Duration::from_secs(3));
@@ -247,7 +210,7 @@ fn a_resume_after_a_pause_records_one_echo_at_the_resume() {
 
 #[test]
 fn no_echo_runs_while_paused_or_after_the_capture_closes() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     started.pause();
     started.advance(Duration::from_secs(3));
@@ -262,11 +225,15 @@ fn no_echo_runs_while_paused_or_after_the_capture_closes() {
 
 #[test]
 fn sends_one_echo_each_second_with_a_one_second_timeout() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     assert_eq!(
         started.pinger.asked(),
-        [(IpAddr::V4(CLOUDFLARE), ECHO_TIMEOUT)]
+        [Asked {
+            target: IpAddr::V4(CLOUDFLARE),
+            timeout: ECHO_TIMEOUT,
+            hop_limit: None,
+        }]
     );
     started.advance(ECHO_INTERVAL.saturating_sub(Duration::from_millis(1)));
     assert_eq!(started.state().sent, 1);
@@ -280,14 +247,14 @@ fn sends_one_echo_each_second_with_a_one_second_timeout() {
             .pinger
             .asked()
             .iter()
-            .all(|(_, timeout)| *timeout == ECHO_TIMEOUT)
+            .all(|asked| asked.timeout == ECHO_TIMEOUT)
     );
     assert_eq!(started.handle.stop(), Ok(()));
 }
 
 #[test]
 fn a_wake_after_a_full_interval_records_one_echo() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     let deadline = Instant::now() + PATIENCE;
     while started.clock.reads() < CLOCK_READS_BEFORE_THE_FIRST_WAIT && Instant::now() < deadline {
@@ -313,7 +280,7 @@ fn a_wake_after_a_full_interval_records_one_echo() {
 
 #[test]
 fn the_only_address_it_pings_is_the_configured_one() {
-    let started = Started::new(FRIEND.into(), FakePinger::default());
+    let started = Started::new(FRIEND.into(), ScriptedPinger::default());
     started.run();
     assert!(
         started
@@ -327,7 +294,7 @@ fn the_only_address_it_pings_is_the_configured_one() {
             .pinger
             .asked()
             .into_iter()
-            .map(|(target, _)| target)
+            .map(|asked| asked.target)
             .collect::<Vec<_>>(),
         [IpAddr::V4(FRIEND), IpAddr::V4(FRIEND)]
     );
@@ -367,7 +334,7 @@ fn the_state_before_the_first_echo_is_all_none() {
 
 #[test]
 fn a_datagram_does_not_start_an_echo() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     assert!(
         started
             .feed
@@ -381,10 +348,7 @@ fn a_datagram_does_not_start_an_echo() {
 
 #[test]
 fn an_echo_is_answered_by_the_configured_target_only() {
-    let started = Started::new(
-        CLOUDFLARE.into(),
-        FakePinger::answering(vec![Some(milliseconds(14))]),
-    );
+    let started = Started::new(CLOUDFLARE.into(), answering(vec![Some(milliseconds(14))]));
     started.run();
     let state = started.state();
     assert_eq!(state.target, IpAddr::V4(CLOUDFLARE));
@@ -399,7 +363,7 @@ fn an_echo_is_answered_by_the_configured_target_only() {
 
 #[test]
 fn a_lost_echo_has_no_delay() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     let state = started.state();
     assert_eq!(state.sent, 1);
@@ -412,7 +376,7 @@ fn a_lost_echo_has_no_delay() {
 
 #[test]
 fn a_resumed_run_pings_at_once_after_a_pause() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     started.pause();
     started.advance(Duration::from_secs(2));
@@ -424,7 +388,7 @@ fn a_resumed_run_pings_at_once_after_a_pause() {
 #[test]
 fn a_run_that_starts_and_stops_at_once_still_records_its_first_echo() {
     let changes = Changes::default();
-    let pinger = FakePinger::default();
+    let pinger = ScriptedPinger::default();
     let publisher = crate::service::publishing(LineState::new(CLOUDFLARE.into()), &changes);
     let mut service = LineService::new(publisher, Box::new(pinger.clone()));
     let now = changes.clock().now();
@@ -442,7 +406,7 @@ fn a_run_that_starts_and_stops_at_once_still_records_its_first_echo() {
 
 #[test]
 fn the_first_echo_waits_for_the_captures_start() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     assert_eq!(started.state().sent, 0);
     started.advance(Duration::from_secs(3));
     assert_eq!(started.state().sent, 0);
@@ -452,7 +416,7 @@ fn the_first_echo_waits_for_the_captures_start() {
 
 #[test]
 fn a_datagram_from_a_peer_never_becomes_the_target() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     for remote in [GOOGLE, FRIEND] {
         assert!(
@@ -466,7 +430,7 @@ fn a_datagram_from_a_peer_never_becomes_the_target() {
             .pinger
             .asked()
             .into_iter()
-            .map(|(target, _)| target)
+            .map(|asked| asked.target)
             .collect::<Vec<_>>(),
         [IpAddr::V4(CLOUDFLARE)]
     );
@@ -475,11 +439,19 @@ fn a_datagram_from_a_peer_never_becomes_the_target() {
 
 #[test]
 fn the_line_sets_no_hop_limit_on_any_echo() {
-    let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     started.advance(ECHO_INTERVAL);
     assert!(started.until(|state| state.sent == 2));
-    assert_eq!(started.pinger.hop_limits(), [None, None]);
+    assert_eq!(
+        started
+            .pinger
+            .asked()
+            .iter()
+            .map(|asked| asked.hop_limit)
+            .collect::<Vec<_>>(),
+        [None, None]
+    );
     assert_eq!(started.handle.stop(), Ok(()));
 }
 
@@ -502,7 +474,11 @@ fn only_an_answer_from_the_target_counts_as_a_delay() {
         (Reply::Failed { code: 11_050 }, None),
     ];
     for (reply, counted) in replies {
-        assert_eq!(Fixed(reply).ping(from, ECHO_TIMEOUT), counted, "{reply:?}");
+        assert_eq!(
+            ScriptedPinger::replying([reply]).ping(from, ECHO_TIMEOUT),
+            counted,
+            "{reply:?}"
+        );
     }
 }
 

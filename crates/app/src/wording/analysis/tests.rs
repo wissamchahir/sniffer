@@ -1,80 +1,19 @@
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 
 use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasured};
 use sniffer_engine::analysis::{Facts, Packet, Series, gather};
 use sniffer_engine::datagram::{Direction, Fragmentation, Header, Ports};
-use sniffer_engine::location::{AsNumber, Location, NetworkName};
-use sniffer_engine::recording::first_line;
+use sniffer_engine::location::Location;
 use sniffer_engine::session::{Measurement, Owner};
+use sniffer_engine::test_support::recording_text::{
+    PLAYER, RELAY, STARTED, VOICE, line, locate, packet, packet_between, packet_with_header,
+    recording,
+};
 
 use super::{numbers, peer, prose, report};
 
-const STARTED: &str = "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}";
-const PLAYER: &str = "81.12.40.7";
-const RELAY: &str = "185.56.65.1";
-const VOICE: &str = "100.42.96.9";
-
-fn line(milliseconds: u64, rest: &str) -> String {
-    format!(
-        "{}.{:06} {rest}\n",
-        1_793_999_000 + milliseconds / 1000,
-        milliseconds % 1000 * 1000
-    )
-}
-
-fn packet_between(
-    milliseconds: u64,
-    direction: &str,
-    ports: (u16, u16),
-    remote: &str,
-    bytes: u16,
-) -> String {
-    line(
-        milliseconds,
-        &format!(
-            "{direction} 192.168.137.23:{} {remote}:{} {bytes} - - - - -",
-            ports.0, ports.1
-        ),
-    )
-}
-
-fn packet(milliseconds: u64, direction: &str, remote: &str, bytes: u16) -> String {
-    packet_between(milliseconds, direction, (6672, 6672), remote, bytes)
-}
-
-fn packet_with_header(
-    milliseconds: u64,
-    direction: &str,
-    remote: &str,
-    bytes: u16,
-    header: &str,
-) -> String {
-    line(
-        milliseconds,
-        &format!("{direction} 192.168.137.23:6672 {remote}:6672 {bytes} - {header}"),
-    )
-}
-
-fn locate(address: IpAddr) -> Location {
-    let named = |number, name: &str| {
-        Some(NetworkName {
-            number: AsNumber(number),
-            name: name.to_owned(),
-        })
-    };
-    Location {
-        country: None,
-        network: match address.to_string().as_str() {
-            RELAY => named(46_555, "Rockstar Games"),
-            VOICE => named(33_353, "Sony Interactive Entertainment"),
-            _ => None,
-        },
-    }
-}
-
 fn facts_named(name: &str, lines: &[String]) -> Facts {
-    let text = format!("{}\n{}", first_line(), lines.concat());
-    gather(text.as_bytes(), name, &locate).expect("a recording")
+    gather(recording(lines).as_bytes(), name, &locate).expect("a recording")
 }
 
 fn facts(lines: &[String]) -> Facts {

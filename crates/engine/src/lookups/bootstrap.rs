@@ -84,8 +84,8 @@ impl Bootstrap {
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+    use crate::test_support::fixed;
     use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
 
     use super::Bootstrap;
     use crate::block::AddressBlock;
@@ -322,12 +322,7 @@ pub(crate) mod tests {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig {
-            cases: 256,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        })]
+        #![proptest_config(fixed(256))]
 
         #[test]
         fn reads_any_json_document_without_panicking(document in any::<String>()) {

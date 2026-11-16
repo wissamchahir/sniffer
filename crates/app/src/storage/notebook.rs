@@ -4,7 +4,7 @@ use std::io::Write;
 use sniffer_engine::storage::{Counts, NotebookFile};
 
 use crate::command::{
-    CHECK_FLAG, CommandFailure, FLAG_PREFIX, Host, REPLACE_FLAG, chosen_format, flags, options,
+    CHECK_FLAG, CommandFailure, Host, REPLACE_FLAG, chosen_format, options, options_and_one_word,
     positional, print, with_storage,
 };
 use crate::json::Json;
@@ -18,7 +18,7 @@ pub(super) fn export(
     let (format, arguments) = chosen_format(arguments)?;
     let (path, rest) = positional(&arguments)
         .ok_or_else(|| CommandFailure::Usage(wording::NO_EXPORT_FILE.to_owned()))?;
-    options(rest, &flags(wording::JSON_ONLY))?;
+    options(rest, wording::JSON_ONLY)?;
     let export = with_storage(host, |storage| {
         storage
             .export()
@@ -52,32 +52,13 @@ pub(super) fn import(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let mut path = None;
-    let mut is_replace = false;
-    let mut is_check = false;
-    for argument in &arguments {
-        match argument.as_str() {
-            REPLACE_FLAG if !is_replace => is_replace = true,
-            REPLACE_FLAG => {
-                return Err(CommandFailure::Usage(wording::replace_twice()));
-            }
-            CHECK_FLAG if !is_check => is_check = true,
-            CHECK_FLAG => {
-                return Err(CommandFailure::Usage(wording::check_twice()));
-            }
-            given if given.starts_with(FLAG_PREFIX) => {
-                return Err(CommandFailure::Usage(wording::unknown_option(given)));
-            }
-            given => match path {
-                None => path = Some(given),
-                Some(_) => {
-                    return Err(CommandFailure::Usage(
-                        wording::MORE_THAN_ONE_IMPORT_FILE.to_owned(),
-                    ));
-                }
-            },
-        }
-    }
+    let (given, path) = options_and_one_word(
+        &arguments,
+        wording::IMPORT_COMMAND.options,
+        wording::MORE_THAN_ONE_IMPORT_FILE,
+    )?;
+    let is_replace = given.is_given(REPLACE_FLAG);
+    let is_check = given.is_given(CHECK_FLAG);
     let path = path.ok_or_else(|| CommandFailure::Usage(wording::NO_IMPORT_FILE.to_owned()))?;
     let file = File::open(path)
         .map_err(|error| CommandFailure::Unable(wording::read_failure(path, error)))?;

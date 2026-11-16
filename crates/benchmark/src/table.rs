@@ -1,3 +1,5 @@
+use sniffer_engine::text;
+
 use super::measure::{self, Measurement};
 
 pub(crate) struct Table {
@@ -22,10 +24,10 @@ impl Table {
             format!(
                 "{:<17}{:>10} {:<11}{:>11.6}{:>12}{:>20}{:>12.6}\n",
                 measurement.mode.name(),
-                grouped(measurement.count),
+                text::grouped(measurement.count),
                 measurement.mode.unit(),
                 measurement.elapsed.as_secs_f64(),
-                grouped(measurement.rate()),
+                text::grouped(measurement.rate()),
                 bytes(u64::try_from(measurement.most_held).unwrap_or(u64::MAX)),
                 measurement.start.as_secs_f64()
             )
@@ -43,19 +45,7 @@ impl Table {
 
 fn bytes(count: u64) -> String {
     let unit = if count == 1 { "byte" } else { "bytes" };
-    format!("{} {unit}", grouped(count))
-}
-
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
-    for (position, digit) in digits.chars().enumerate() {
-        if position > 0 && (digits.len() - position).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
+    format!("{} {unit}", text::grouped(count))
 }
 
 #[cfg(test)]

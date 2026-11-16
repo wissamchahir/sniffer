@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use crate::capturing::Feed;
 use crate::http::HttpsAddress;
-use crate::lists::catalogue::{CATALOGUE, CatalogueEntry};
 use crate::lists::{
     Command as ListsCommand, Failure, ListStatus, Lists, ListsService, ListsSystem, Settings,
     Sources, TrialAnswer,
@@ -17,13 +16,6 @@ use crate::test_support::settle;
 pub(super) use crate::test_support::{Computer, MULLVAD, TAG};
 
 pub(super) const PATIENCE: Duration = crate::test_support::PATIENCE;
-
-pub(super) fn entry(key: &str) -> &'static CatalogueEntry {
-    CATALOGUE
-        .iter()
-        .find(|entry| entry.key == key)
-        .expect("a catalogue entry")
-}
 
 pub(super) struct Refresher {
     pub(super) changes: Changes,

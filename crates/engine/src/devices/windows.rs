@@ -24,6 +24,7 @@ use sniffer_bindings::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
 use crate::adapter::CaptureAdapter;
 use crate::message::Message;
+use crate::text::HardwareAddress;
 
 use super::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
 
@@ -88,7 +89,7 @@ fn adapter_list() -> Result<Vec<u64>, Message> {
         GetAdaptersAddresses(AF_UNSPEC.cast_unsigned(), flags, None, None, &raw mut size)
     };
     if first != ERROR_BUFFER_OVERFLOW.cast_unsigned() {
-        return Err(win32(first));
+        return Err(Message::of_system_error(first));
     }
     let length = usize::try_from(size)
         .map_err(|_| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
@@ -104,7 +105,7 @@ fn adapter_list() -> Result<Vec<u64>, Message> {
         )
     };
     if status != NO_ERROR.cast_unsigned() {
-        return Err(win32(status));
+        return Err(Message::of_system_error(status));
     }
     Ok(buffer)
 }
@@ -175,7 +176,7 @@ fn neighbour_status(status: i32) -> Result<(), Message> {
     if status == NO_ERROR || status == ERROR_NOT_FOUND {
         Ok(())
     } else {
-        Err(win32(status.cast_unsigned()))
+        Err(Message::of_system_error(status.cast_unsigned()))
     }
 }
 
@@ -201,11 +202,6 @@ fn state_of(state: NL_NEIGHBOR_STATE) -> NeighbourState {
     } else {
         NeighbourState::Usable
     }
-}
-
-fn win32(status: u32) -> Message {
-    let code = i32::try_from(status).unwrap_or(i32::MAX);
-    Message::new(io::Error::from_raw_os_error(code).to_string())
 }
 
 fn hotspot() -> Hotspot {
@@ -255,7 +251,7 @@ fn clients() -> Hotspot {
 
 fn named_client(client: &NetworkOperatorTetheringClient) -> Option<NeighbourRow> {
     let mac_address = client.MacAddress().ok()?;
-    let hardware = parse_hardware(&mac_address.to_string_lossy())?;
+    let hardware = HardwareAddress::parse(&mac_address.to_string_lossy())?.0;
     let mut addresses = Vec::new();
     if let Ok(names) = client.HostNames() {
         for name in names {
@@ -278,15 +274,6 @@ fn named_client(client: &NetworkOperatorTetheringClient) -> Option<NeighbourRow>
     })
 }
 
-fn parse_hardware(text: &str) -> Option<[u8; 6]> {
-    let mut bytes = [0_u8; 6];
-    let mut parts = text.split([':', '-']);
-    for byte in &mut bytes {
-        *byte = u8::from_str_radix(parts.next()?, 16).ok()?;
-    }
-    parts.next().is_none().then_some(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
@@ -298,8 +285,7 @@ mod tests {
     };
 
     use super::{
-        adapter_list, hotspot_of_profile_error, ip_address, listed, neighbour_status,
-        parse_hardware, state_of,
+        adapter_list, hotspot_of_profile_error, ip_address, listed, neighbour_status, state_of,
     };
     use crate::adapter::{choose, internet_address, list};
     use crate::devices::Hotspot;
@@ -362,26 +348,6 @@ mod tests {
             ip_address(SOCKADDR_INET::from(SocketAddrV6::new(six, 0, 0, 0))),
             Some(IpAddr::V6(six))
         );
-    }
-
-    #[test]
-    fn reads_a_hardware_address_in_each_common_form() {
-        assert_eq!(
-            parse_hardware("A4:FC:77:01:02:03"),
-            Some([0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03])
-        );
-        assert_eq!(
-            parse_hardware("a4-fc-77-01-02-03"),
-            Some([0xa4, 0xfc, 0x77, 0x01, 0x02, 0x03])
-        );
-        for refused in [
-            "A4:FC:77:01:02",
-            "A4:FC:77:01:02:03:04",
-            "A4:FC:77:01:02:GG",
-            "A4:FC:77:01:02:03:",
-        ] {
-            assert_eq!(parse_hardware(refused), None, "{refused}");
-        }
     }
 
     #[test]

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use crate::VariantArray;
 use crate::message::Message;
@@ -1075,15 +1075,6 @@ fn writes_each_header_in_its_wire_form() {
         .line(),
         format!("If-Modified-Since: {RFC_9110_DATE}\r\n")
     );
-}
-
-fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    }
 }
 
 fn days_in_month(year: i64, month: u8) -> u8 {

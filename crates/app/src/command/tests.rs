@@ -14,14 +14,17 @@ use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::message::Message;
 use sniffer_engine::service::{StartError, StartFailure};
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use super::{
-    ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, commands, deadline_at, main, options,
-    positional, run, unable_to_start, with_engine,
+    CommandFailure, CommandOption, FLAG_PREFIX, FOR_FLAG, commands, deadline_at, main, options,
+    options_and_one_word, positional, run, unable_to_start, with_engine, with_pinging,
+    with_storage,
 };
-use crate::test_support::{Opening, Outcome, Scratch, TestCapture, run_without_engine, wi_fi};
+use crate::test_support::{
+    Listens, Moment, Opening, Outcome, Scratch, TestCapture, run_without_engine, wi_fi,
+};
 
 const PATIENCE: Duration = sniffer_engine::test_support::PATIENCE;
 
@@ -37,15 +40,15 @@ fn help_lists_every_command_with_its_usage() {
             .output
             .lines()
             .any(|line| line.starts_with(HELP_LINE)
-                && line.ends_with(&format!("  {}", crate::wording::HELP_SUMMARY)))
+                && line.ends_with(&format!("  {}", crate::wording::HELP_COMMAND.summary)))
     );
     for command in commands() {
         assert!(
             outcome
                 .output
                 .lines()
-                .any(|line| line.trim_start().starts_with(command.usage)
-                    && line.ends_with(command.summary)),
+                .any(|line| line.trim_start().starts_with(command.text.usage)
+                    && line.ends_with(command.text.summary)),
             "{} is missing from help",
             command.name
         );
@@ -287,7 +290,8 @@ fn given(arguments: &[&str]) -> Vec<String> {
 #[test]
 fn reads_each_option_with_its_value_in_any_order() {
     let arguments = given(&["--for", "10", "--adapter", "{D2C4A6E8}"]);
-    let found = options(&arguments, &["--adapter", "--for"]).expect("the options are known");
+    let found =
+        options(&arguments, &valued(&["--adapter", "--for"])).expect("the options are known");
     assert_eq!(found.get("--adapter"), Some("{D2C4A6E8}"));
     assert_eq!(found.get("--for"), Some("10"));
 }
@@ -305,29 +309,120 @@ fn reads_the_first_argument_that_is_not_an_option() {
 #[test]
 fn keeps_the_options_in_the_order_they_are_given() {
     let arguments = given(&["--hide-block", "8.8.8.0/24", "--hide-type", "hosting"]);
-    let found =
-        options(&arguments, &["--hide-block", "--hide-type"]).expect("the options are known");
+    let found = options(&arguments, &valued(&["--hide-block", "--hide-type"]))
+        .expect("the options are known");
     assert_eq!(
         found.iter().collect::<Vec<_>>(),
         [("--hide-block", "8.8.8.0/24"), ("--hide-type", "hosting")]
     );
 }
 
+fn valued(flags: &[&'static str]) -> Vec<CommandOption> {
+    flags
+        .iter()
+        .map(|flag| CommandOption::new(flag, Some("VALUE"), None, "does"))
+        .collect()
+}
+
+fn registered() -> impl Iterator<Item = &'static CommandOption> {
+    commands().flat_map(|command| command.text.options.iter())
+}
+
+fn valued_flags() -> Vec<&'static str> {
+    registered()
+        .filter(|option| option.takes.is_some())
+        .map(|option| option.flag)
+        .collect()
+}
+
 #[test]
-fn reads_every_flag_it_names() {
-    for flag in ALL_FLAGS {
+fn reads_every_flag_each_command_names_as_its_table_says() {
+    for option in registered() {
+        let flag = option.flag;
         assert!(flag.starts_with(FLAG_PREFIX), "{flag}");
-        let arguments = given(&[flag, "value"]);
-        let found = options(&arguments, &[flag]).expect("the flag is known");
-        assert_eq!(found.get(flag), Some("value"), "{flag}");
+        let table = [CommandOption::new(flag, option.takes, None, "does")];
+        if option.takes.is_some() {
+            let arguments = given(&[flag, "value"]);
+            let found = options(&arguments, &table).expect("the flag is known");
+            assert_eq!(found.get(flag), Some("value"), "{flag}");
+            assert!(!found.is_given(flag), "{flag}");
+        } else {
+            let arguments = given(&[flag]);
+            let found = options(&arguments, &table).expect("the switch is known");
+            assert!(found.is_given(flag), "{flag}");
+            assert_eq!(found.get(flag), None, "{flag}");
+        }
     }
+    assert!(
+        valued_flags().contains(&FOR_FLAG),
+        "a valued flag is registered"
+    );
+    assert!(
+        registered().any(|option| option.takes.is_none() && option.flag == "--follow"),
+        "a switch is registered"
+    );
+}
+
+#[test]
+fn reads_a_switch_without_taking_the_next_word_as_its_value() {
+    let table = [
+        CommandOption::new("--check", None, None, "does"),
+        CommandOption::new("--for", Some("N"), None, "does"),
+    ];
+    let arguments = given(&["--check", "--for", "5"]);
+    let found = options(&arguments, &table).expect("the options are known");
+    assert!(found.is_given("--check"));
+    assert!(!found.is_given("--for"));
+    assert_eq!(found.get("--for"), Some("5"));
+    assert_eq!(
+        options(&given(&["--check", "5"]), &table),
+        Err(CommandFailure::Usage("Unknown option 5.".to_owned()))
+    );
+    assert_eq!(
+        options(&given(&["--for", "--check"]), &table),
+        Err(CommandFailure::Usage("--for needs a value.".to_owned()))
+    );
+    assert_eq!(
+        options(&given(&["--check", "--for", "5", "--check"]), &table),
+        Err(CommandFailure::Usage("--check is given twice.".to_owned()))
+    );
+}
+
+#[test]
+fn reads_one_word_anywhere_and_refuses_a_second_where_it_stands() {
+    let table = [
+        CommandOption::new("--replace", None, None, "does"),
+        CommandOption::new("--check", None, None, "does"),
+    ];
+    let read = |words: &[&str]| {
+        let arguments = given(words);
+        options_and_one_word(&arguments, &table, "One file.")
+            .map(|(found, word)| (found.is_given("--replace"), word.map(str::to_owned)))
+    };
+    assert_eq!(
+        read(&["--replace", "a.json"]),
+        Ok((true, Some("a.json".to_owned())))
+    );
+    assert_eq!(
+        read(&["a.json", "--check"]),
+        Ok((false, Some("a.json".to_owned())))
+    );
+    assert_eq!(read(&["--check"]), Ok((false, None)));
+    assert_eq!(
+        read(&["a.json", "b.json", "--nope"]),
+        Err(CommandFailure::Usage("One file.".to_owned()))
+    );
+    assert_eq!(
+        read(&["a.json", "--nope", "b.json"]),
+        Err(CommandFailure::Usage("Unknown option --nope.".to_owned()))
+    );
 }
 
 #[test]
 fn refuses_an_option_without_its_value() {
     let arguments = given(&["--for"]);
     assert_eq!(
-        options(&arguments, &["--for"]),
+        options(&arguments, &valued(&["--for"])),
         Err(CommandFailure::Usage("--for needs a value.".to_owned()))
     );
 }
@@ -336,12 +431,12 @@ fn refuses_an_option_without_its_value() {
 fn refuses_an_option_as_the_value_of_another() {
     let arguments = given(&["--adapter", "--for", "10"]);
     assert_eq!(
-        options(&arguments, &["--adapter", "--for"]),
+        options(&arguments, &valued(&["--adapter", "--for"])),
         Err(CommandFailure::Usage("--adapter needs a value.".to_owned()))
     );
     let arguments = given(&["--adapter", "--for"]);
     assert_eq!(
-        options(&arguments, &["--adapter"]),
+        options(&arguments, &valued(&["--adapter"])),
         Err(CommandFailure::Usage("--adapter needs a value.".to_owned()))
     );
 }
@@ -350,7 +445,7 @@ fn refuses_an_option_as_the_value_of_another() {
 fn refuses_an_option_given_twice() {
     let arguments = given(&["--for", "10", "--for", "20"]);
     assert_eq!(
-        options(&arguments, &["--for"]),
+        options(&arguments, &valued(&["--for"])),
         Err(CommandFailure::Usage("--for is given twice.".to_owned()))
     );
 }
@@ -564,6 +659,86 @@ fn a_failed_command_waits_for_a_last_save_still_running_when_it_stops() {
     assert_eq!(second.stop(), Ok(()));
 }
 
+fn offline_parts(folder: &Scratch) -> impl Fn() -> sniffer_engine::sniffer::Parts + use<> {
+    let folders = folder.folders();
+    move || {
+        crate::test_support::stepped()
+            .capturing(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(Vec::new()),
+            ))
+            .with_folders(Ok(folders.clone()))
+            .watching(sniffer_engine::network::ScriptedNetwork::offline())
+            .parts()
+    }
+}
+
+#[test]
+fn listens_for_ctrl_c_while_an_engine_works_and_stops_once_it_stopped() {
+    let folder = Scratch::new();
+    let parts = offline_parts(&folder);
+    let listens = Listens::default();
+    let host = crate::test_support::host()
+        .assembling(&parts)
+        .listening_to(&listens);
+    let outcome = with_engine(&host, |_| Ok(listens.moments()));
+    assert_eq!(outcome, Ok(vec![Moment::Listening]));
+    assert_eq!(listens.moments(), [Moment::Listening, Moment::Stopped]);
+    let interrupted = with_engine(&host, |_| Err::<(), _>(CommandFailure::Interrupted));
+    assert_eq!(interrupted, Err(CommandFailure::Interrupted));
+    assert_eq!(
+        listens.moments(),
+        [
+            Moment::Listening,
+            Moment::Stopped,
+            Moment::Listening,
+            Moment::Stopped
+        ]
+    );
+}
+
+#[test]
+fn keeps_listening_until_a_failed_command_stops_its_engine() {
+    let folder = Scratch::new();
+    let parts = offline_parts(&folder);
+    let listens = Listens::default();
+    let host = crate::test_support::host()
+        .assembling(&parts)
+        .listening_to(&listens);
+    let failed = with_engine(&host, |_| {
+        Err::<(), _>(CommandFailure::Unable("the work failed.".to_owned()))
+    });
+    assert_eq!(
+        failed,
+        Err(CommandFailure::Unable("the work failed.".to_owned()))
+    );
+    assert_eq!(listens.moments(), [Moment::Listening]);
+    host.stop_pending();
+    assert_eq!(listens.moments(), [Moment::Listening, Moment::Stopped]);
+    drop(host);
+    assert_eq!(listens.moments(), [Moment::Listening, Moment::Stopped]);
+}
+
+#[test]
+fn listens_while_it_pings_and_never_for_storage_alone() {
+    let folder = Scratch::new();
+    let parts = offline_parts(&folder);
+    let listens = Listens::default();
+    let host = crate::test_support::host()
+        .assembling(&parts)
+        .listening_to(&listens);
+    let pinged = with_pinging(&host, |_| {
+        Err::<(), _>(CommandFailure::Unable("the ping failed.".to_owned()))
+    });
+    assert_eq!(
+        pinged,
+        Err(CommandFailure::Unable("the ping failed.".to_owned()))
+    );
+    assert_eq!(listens.moments(), [Moment::Listening, Moment::Stopped]);
+    assert_eq!(with_storage(&host, |_| Ok(())), Ok(()));
+    assert_eq!(listens.moments(), [Moment::Listening, Moment::Stopped]);
+}
+
 #[test]
 fn says_which_thread_could_not_start() {
     let error = StartError {
@@ -580,25 +755,16 @@ fn says_which_thread_could_not_start() {
     );
 }
 
-fn fixed(cases: u32) -> ProptestConfig {
-    ProptestConfig {
-        cases,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    }
-}
-
 proptest! {
     #![proptest_config(fixed(256))]
 
     #[test]
     fn reads_back_every_option_it_is_given(
-        flag in prop::sample::select(ALL_FLAGS.to_vec()),
+        flag in prop::sample::select(valued_flags()),
         value in "[a-z0-9._][a-z0-9._-]{0,11}",
     ) {
         let arguments = given(&[flag, &value]);
-        let found = options(&arguments, &[flag]).expect("a known option");
+        let found = options(&arguments, &valued(&[flag])).expect("a known option");
         prop_assert_eq!(found.get(flag), Some(value.as_str()));
         let fields: Vec<(&str, &str)> = found.iter().collect();
         prop_assert_eq!(fields, [(flag, value.as_str())]);
@@ -607,7 +773,7 @@ proptest! {
     #[test]
     fn reads_every_whole_number_of_seconds(seconds in 0_u64..=1_000_000_000) {
         let arguments = given(&[FOR_FLAG, &seconds.to_string()]);
-        let found = options(&arguments, &[FOR_FLAG]).expect("a known option");
+        let found = options(&arguments, &valued(&[FOR_FLAG])).expect("a known option");
         prop_assert_eq!(super::seconds(&found), Ok(Some(Duration::from_secs(seconds))));
     }
 
@@ -615,7 +781,7 @@ proptest! {
     fn refuses_text_that_is_no_whole_second_count(text in any::<String>()) {
         prop_assume!(!text.starts_with("--"));
         let arguments = given(&[FOR_FLAG, &text]);
-        let found = options(&arguments, &[FOR_FLAG]).expect("a known option");
+        let found = options(&arguments, &valued(&[FOR_FLAG])).expect("a known option");
         if text.parse::<u64>().is_err() {
             prop_assert!(
                 matches!(super::seconds(&found), Err(CommandFailure::Usage(_))),

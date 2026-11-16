@@ -1,9 +1,14 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 const DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH: i64 = 719_468;
 const DAYS_PER_ERA: i64 = 146_097;
 const YEARS_PER_ERA: i64 = 400;
 const DAYS_PER_YEAR: i64 = 365;
 const MONTHS_PER_YEAR: i64 = 12;
 
+pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
+const MINUTES_PER_HOUR: i64 = 60;
+pub(crate) const SECONDS_PER_HOUR: i64 = SECONDS_PER_MINUTE * MINUTES_PER_HOUR;
 pub(crate) const SECONDS_PER_DAY: i64 = 86_400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,9 +60,30 @@ pub(crate) fn days_of_date(date: Date) -> i64 {
     era * DAYS_PER_ERA + day_of_era - DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH
 }
 
+pub(crate) fn seconds_since_epoch(time: SystemTime) -> Option<u64> {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_secs())
+}
+
+pub(crate) fn microseconds_since_epoch(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH).map_or(0, |since| {
+        u64::try_from(since.as_micros()).unwrap_or(u64::MAX)
+    })
+}
+
+pub(crate) fn parse_seconds_since_epoch(text: &str) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::from_secs(text.parse().ok()?))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Date, date_of_days, days_of_date};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::{
+        Date, date_of_days, days_of_date, microseconds_since_epoch, parse_seconds_since_epoch,
+        seconds_since_epoch,
+    };
 
     fn date(year: i64, month: u8, day: u8) -> Date {
         Date { year, month, day }
@@ -89,5 +115,31 @@ mod tests {
         assert_eq!(days_of_date(date(2100, 3, 1)), 47_541);
         assert_eq!(date_of_days(-25_508), date(1900, 3, 1));
         assert_eq!(days_of_date(date(1900, 3, 1)), -25_508);
+    }
+
+    #[test]
+    fn writes_whole_seconds_since_the_epoch_and_reads_them_back() {
+        let time = UNIX_EPOCH + Duration::from_millis(1_793_999_534_250);
+        assert_eq!(seconds_since_epoch(time), Some(1_793_999_534));
+        assert_eq!(
+            parse_seconds_since_epoch("1793999534"),
+            Some(UNIX_EPOCH + Duration::from_secs(1_793_999_534))
+        );
+        assert_eq!(
+            seconds_since_epoch(UNIX_EPOCH - Duration::from_secs(1)),
+            None
+        );
+        assert_eq!(parse_seconds_since_epoch("-1"), None);
+        assert_eq!(parse_seconds_since_epoch("soon"), None);
+    }
+
+    #[test]
+    fn counts_microseconds_since_the_epoch_and_none_before_it() {
+        let time = UNIX_EPOCH + Duration::from_micros(1_793_999_534_000_007);
+        assert_eq!(microseconds_since_epoch(time), 1_793_999_534_000_007);
+        assert_eq!(
+            microseconds_since_epoch(UNIX_EPOCH - Duration::from_secs(1)),
+            0
+        );
     }
 }

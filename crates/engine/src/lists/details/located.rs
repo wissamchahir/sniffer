@@ -57,19 +57,12 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use crate::lists::Lists;
-    use crate::lists::catalogue::CATALOGUE;
     use crate::lists::details::holding_at;
     use crate::location::{AsNumber, Country, NetworkName, Place};
     use crate::source::{Source, Sourced, built_at};
+    use crate::test_support::catalogue_entry;
     use crate::test_support::fixtures::{CITIES, CITIES_ATLAS, COUNTRIES, NETWORKS};
     use crate::test_support::{INTERNET_PEER, NOW};
-
-    fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry {
-        CATALOGUE
-            .iter()
-            .find(|entry| entry.key == key)
-            .expect("a catalogue entry")
-    }
 
     fn refreshed() -> Lists {
         holding_at(
@@ -92,7 +85,7 @@ mod tests {
                 value: Country {
                     code: "FI".to_owned(),
                 },
-                source: Source::list(entry("dbip-city-lite"), at),
+                source: Source::list(catalogue_entry("dbip-city-lite"), at),
             })
         );
     }
@@ -129,9 +122,9 @@ mod tests {
             ],
             Some(at),
         );
-        let geofeed = Source::list(entry("cloudflare-egress"), at);
-        let db_ip = Source::list(entry("dbip-city-lite"), at);
-        let user_country = Source::list(entry("user-country"), built_at());
+        let geofeed = Source::list(catalogue_entry("cloudflare-egress"), at);
+        let db_ip = Source::list(catalogue_entry("dbip-city-lite"), at);
+        let user_country = Source::list(catalogue_entry("user-country"), built_at());
         assert_eq!(
             told(&lists, "104.28.88.130"),
             (
@@ -177,7 +170,7 @@ mod tests {
                     number: AsNumber(64_500),
                     name: "Fixture Networks".to_owned(),
                 },
-                source: Source::list(entry("origin-asn"), at),
+                source: Source::list(catalogue_entry("origin-asn"), at),
             })
         );
     }
@@ -193,7 +186,7 @@ mod tests {
                     region: Some("Uusimaa".to_owned()),
                     city: Some("Helsinki".to_owned()),
                 },
-                source: Source::list(entry("dbip-city-lite"), at),
+                source: Source::list(catalogue_entry("dbip-city-lite"), at),
             })
         );
     }
@@ -203,11 +196,11 @@ mod tests {
         let built_in = Lists::default().located(INTERNET_PEER);
         assert_eq!(
             built_in.country.as_ref().map(|country| country.source),
-            Some(Source::list(entry("user-country"), built_at()))
+            Some(Source::list(catalogue_entry("user-country"), built_at()))
         );
         assert_eq!(
             built_in.network.as_ref().map(|network| network.source),
-            Some(Source::list(entry("origin-asn"), built_at()))
+            Some(Source::list(catalogue_entry("origin-asn"), built_at()))
         );
         let at = UNIX_EPOCH + Duration::from_secs(NOW);
         let refreshed = holding_at(
@@ -217,11 +210,11 @@ mod tests {
         .located(Ipv4Addr::new(1, 2, 3, 4));
         assert_eq!(
             refreshed.country.as_ref().map(|country| country.source),
-            Some(Source::list(entry("user-country"), at))
+            Some(Source::list(catalogue_entry("user-country"), at))
         );
         assert_eq!(
             refreshed.network.as_ref().map(|network| network.source),
-            Some(Source::list(entry("origin-asn"), at))
+            Some(Source::list(catalogue_entry("origin-asn"), at))
         );
     }
 

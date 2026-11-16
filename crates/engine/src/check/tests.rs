@@ -8,9 +8,7 @@ use crate::adapter::{Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Or
 use crate::capture::{CaptureEvent, CaptureFailure};
 use crate::capturing::{Adapters, CaptureState, Capturing, PauseReason, Run, RunNumber, Snapshot};
 use crate::datagram::{Datagram, Unread};
-use crate::devices::{
-    Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState, Neighbours, Reading,
-};
+use crate::devices::{Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState, Reading};
 use crate::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::message::Message;
@@ -19,8 +17,8 @@ use crate::session::Owner;
 use crate::sightings::{Sighting, Sightings};
 use crate::sniffer::{Need, Readiness, Sniffer};
 use crate::test_support::{
-    GOOGLE, HOTSPOT, HOTSPOT_ID, Opening, Scratch, TestCapture, TestEngine, WI_FI_DESCRIPTION,
-    WI_FI_ID, adapter, hotspot, outdated_npcap, until, wi_fi,
+    GOOGLE, HOTSPOT, HOTSPOT_ID, Opening, Scratch, ScriptedNeighbours, TestCapture, TestEngine,
+    WI_FI_DESCRIPTION, WI_FI_ID, adapter, hotspot, outdated_npcap, until, wi_fi,
 };
 use crate::watching::DeviceChoice;
 
@@ -28,42 +26,30 @@ const NOWHERE: &str = "{00000000-0000-0000-0000-000000000000}";
 const CONSOLE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
 const OTHER_DEVICE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
-struct Naming(Reading);
-
-impl Neighbours for Naming {
-    fn read(&self, _adapter: &CaptureAdapter) -> Reading {
-        self.0.clone()
-    }
-}
-
-fn reading(rows: Vec<NeighbourRow>) -> Reading {
-    Reading {
-        neighbour_table: Ok(rows),
-        hotspot: Hotspot::NotRunning,
-        own_hardware: Vec::new(),
-    }
-}
-
-fn connected() -> Reading {
-    reading(vec![NeighbourRow {
+fn connected() -> ScriptedNeighbours {
+    ScriptedNeighbours::showing(vec![NeighbourRow {
         hardware: CONSOLE,
         addresses: vec![Ipv4Addr::new(192, 168, 137, 23).into()],
         state: NeighbourState::Usable,
     }])
 }
 
-fn engine(capture: TestCapture, reading: Reading, scratch: &Scratch) -> Sniffer {
+fn engine(capture: TestCapture, neighbours: ScriptedNeighbours, scratch: &Scratch) -> Sniffer {
     TestEngine::default()
         .capturing(capture)
         .keeping(scratch)
-        .naming(Naming(reading))
+        .naming(neighbours)
         .build()
         .expect("the services start")
 }
 
-fn checked_with(capture: TestCapture, choice: Option<Choice>, reading: Reading) -> Check {
+fn checked_with(
+    capture: TestCapture,
+    choice: Option<Choice>,
+    neighbours: ScriptedNeighbours,
+) -> Check {
     let scratch = Scratch::new();
-    let sniffer = engine(capture, reading, &scratch);
+    let sniffer = engine(capture, neighbours, &scratch);
     if let Some(choice) = &choice {
         assert!(sniffer.choose(choice.clone()));
     }
@@ -86,11 +72,11 @@ fn has_seen(sniffer: &Sniffer, is_seen: impl Fn(&Snapshot) -> bool) {
 
 fn captured(
     capture: TestCapture,
-    reading: Reading,
+    neighbours: ScriptedNeighbours,
     scratch: &Scratch,
     is_seen: impl Fn(&Snapshot) -> bool,
 ) -> (Sniffer, Check) {
-    let sniffer = engine(capture, reading, scratch);
+    let sniffer = engine(capture, neighbours, scratch);
     assert_eq!(
         sniffer.ready(
             &[Need::Notebook, Need::Lists, Need::Started(None)],
@@ -249,7 +235,7 @@ fn says_when_windows_lists_no_device_on_the_console_adapter() {
     let check = checked_with(
         computer(vec![wi_fi(), hotspot()]),
         None,
-        reading(Vec::new()),
+        ScriptedNeighbours::default(),
     );
     let [Finding::NoConsoleSeen(none)] = check.findings.as_slice() else {
         panic!("one finding about the console: {:?}", check.findings);
@@ -264,11 +250,11 @@ fn says_when_windows_lists_no_device_on_the_console_adapter() {
 
 #[test]
 fn keeps_what_windows_could_not_read_beside_a_console_it_did_not_see() {
-    let unreadable = Reading {
+    let unreadable = ScriptedNeighbours::answering(Reading {
         neighbour_table: Err(Message::new("the table is gone")),
         hotspot: Hotspot::Unreadable(Message::new("no tethering")),
         own_hardware: Vec::new(),
-    };
+    });
     let check = checked_with(computer(vec![wi_fi(), hotspot()]), None, unreadable);
     let [Finding::NoConsoleSeen(none)] = check.findings.as_slice() else {
         panic!("one finding about the console: {:?}", check.findings);
@@ -287,7 +273,7 @@ fn says_no_console_sent_a_packet_it_keeps_while_it_captured() {
     let scratch = Scratch::new();
     let (sniffer, check) = captured(
         delivering(vec![wi_fi(), hotspot()], Vec::new()),
-        reading(Vec::new()),
+        ScriptedNeighbours::default(),
         &scratch,
         |_| true,
     );
@@ -328,7 +314,7 @@ fn counts_the_packets_that_came_for_a_device_before_it_sent() {
     });
     let (sniffer, check) = captured(
         delivering(vec![wi_fi(), hotspot()], vec![received]),
-        reading(Vec::new()),
+        ScriptedNeighbours::default(),
         &scratch,
         |capture| capture.packets_before_console_sent == 1,
     );
@@ -371,7 +357,7 @@ fn says_how_many_teredo_and_ipv6_packets_it_cannot_turn_into_a_peer() {
                 CaptureEvent::Unread(Unread::Ipv6),
             ],
         ),
-        reading(Vec::new()),
+        ScriptedNeighbours::default(),
         &scratch,
         |capture| capture.unread_teredo == 1 && capture.unread_ipv6 == 2,
     );
@@ -390,7 +376,7 @@ fn says_when_a_chosen_device_leaves_out_the_packets_of_every_other_device() {
         vec![wi_fi(), hotspot()],
         vec![peer(GOOGLE, Some(OTHER_DEVICE))],
     );
-    let sniffer = engine(capture, reading(Vec::new()), &scratch);
+    let sniffer = engine(capture, ScriptedNeighbours::default(), &scratch);
     assert!(sniffer.choose_device(DeviceChoice::Device(CONSOLE)));
     assert_eq!(
         sniffer.ready(
@@ -417,7 +403,7 @@ fn says_when_a_chosen_device_leaves_out_the_packets_of_every_other_device() {
 fn says_when_a_chosen_device_matches_nothing_because_packets_carry_no_hardware_address() {
     let scratch = Scratch::new();
     let capture = delivering(vec![wi_fi(), hotspot()], vec![peer(GOOGLE, None)]);
-    let sniffer = engine(capture, reading(Vec::new()), &scratch);
+    let sniffer = engine(capture, ScriptedNeighbours::default(), &scratch);
     assert!(sniffer.choose_device(DeviceChoice::Device(CONSOLE)));
     assert_eq!(
         sniffer.ready(

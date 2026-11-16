@@ -66,8 +66,7 @@ pub mod watching;
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::{Path, PathBuf};
+    use crate::test_support::{SourceFile, source_files};
 
     const SOURCES: [(&str, &str); 9] = [
         ("capture.rs", include_str!("capture.rs")),
@@ -132,34 +131,23 @@ mod tests {
         }
     }
 
-    fn production_files(folder: &Path, files: &mut Vec<PathBuf>) {
-        let mut entries: Vec<PathBuf> = fs::read_dir(folder)
-            .expect("the source folder lists")
-            .map(|entry| entry.expect("a source folder entry reads").path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            let name = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-            if path.is_dir() {
-                if name != "tests" && name != "test_support" {
-                    production_files(&path, files);
-                }
-            } else if path.extension().is_some_and(|extension| extension == "rs")
-                && !["tests.rs", "test_support.rs"].contains(&name)
-            {
-                files.push(path);
-            }
-        }
+    fn production_files() -> Vec<SourceFile> {
+        source_files(env!("CARGO_MANIFEST_DIR"))
+            .expect("the sources read")
+            .into_iter()
+            .filter(|file| !file.is_test_code())
+            .collect()
+    }
+
+    fn before_its_tests(source: &str) -> &str {
+        source
+            .find("#[cfg(test)]\nmod tests {")
+            .or_else(|| source.find("#[cfg(test)]\npub(crate) mod tests {"))
+            .map_or(source, |end| source.get(..end).unwrap_or(source))
     }
 
     fn displayed_types(source: &str) -> Vec<String> {
-        let production = source
-            .find("#[cfg(test)]\nmod tests {")
-            .or_else(|| source.find("#[cfg(test)]\npub(crate) mod tests {"))
-            .map_or(source, |end| source.get(..end).unwrap_or(source));
+        let production = before_its_tests(source);
         production
             .lines()
             .filter(|line| line.trim_start().starts_with("impl"))
@@ -175,16 +163,9 @@ mod tests {
 
     #[test]
     fn displays_only_the_values_a_file_or_a_format_holds() {
-        let mut files = Vec::new();
-        production_files(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut files,
-        );
-        let mut displayed: Vec<String> = files
+        let mut displayed: Vec<String> = production_files()
             .iter()
-            .flat_map(|path| {
-                displayed_types(&fs::read_to_string(path).expect("a source file reads"))
-            })
+            .flat_map(|file| displayed_types(&file.text))
             .collect();
         displayed.sort();
         assert_eq!(
@@ -197,6 +178,7 @@ mod tests {
                 "DeviceChoice",
                 "Entry",
                 "Hardware",
+                "HardwareAddress",
                 "HeaderFields",
                 "HexProblem",
                 "HttpsAddress",
@@ -214,7 +196,6 @@ mod tests {
                 "RunNumber",
                 "SniffNumber",
                 "Time",
-                "WrittenReport",
             ]
         );
     }
@@ -226,10 +207,7 @@ mod tests {
     }
 
     fn worded_reasons(source: &str) -> Vec<String> {
-        let production = source
-            .find("#[cfg(test)]\nmod tests {")
-            .or_else(|| source.find("#[cfg(test)]\npub(crate) mod tests {"))
-            .map_or(source, |end| source.get(..end).unwrap_or(source));
+        let production = before_its_tests(source);
         let mut found = Vec::new();
         for maker in ["Message::new(", "io::Error::other(", "io::Error::new("] {
             for (start, _) in production.match_indices(maker) {
@@ -263,18 +241,12 @@ mod tests {
 
     #[test]
     fn builds_no_error_or_message_from_words_of_its_own() {
-        let mut files = Vec::new();
-        production_files(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut files,
-        );
-        let found: Vec<String> = files
+        let found: Vec<String> = production_files()
             .iter()
-            .flat_map(|path| {
-                let source = fs::read_to_string(path).expect("a source file reads");
-                worded_reasons(&source)
+            .flat_map(|file| {
+                worded_reasons(&file.text)
                     .into_iter()
-                    .map(move |literal| format!("{}: {literal}", path.display()))
+                    .map(move |literal| format!("{}: {literal}", file.path))
             })
             .collect();
         assert_eq!(found, Vec::<String>::new());

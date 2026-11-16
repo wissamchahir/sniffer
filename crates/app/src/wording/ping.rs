@@ -5,38 +5,42 @@ use sniffer_engine::line::{Reply, Unreachable};
 use sniffer_engine::ping::Tally;
 
 use super::general::{JSON_LINES_OPTION, counted};
-use crate::command::{COUNT_FLAG, CommandOption, PEER_FLAG, TIMEOUT_FLAG};
+use crate::command::{COUNT_FLAG, CommandOption, CommandText, PEER_FLAG, TIMEOUT_FLAG};
 
-pub(crate) const PING_USAGE: &str =
-    "sniffer ping (ADDRESS | --peer ADDRESS) [--count N] [--timeout MILLISECONDS] [--json]";
-pub(crate) const PING_SUMMARY: &str = "Sends ICMP echoes to an IPv4 or IPv6 address, or to a peer in your history, one a second, and prints each answer and the times";
-pub(crate) const PING_OPTIONS: &[CommandOption] = &[
-    CommandOption::new(
-        PEER_FLAG,
-        Some("ADDRESS"),
-        None,
-        "Pings a peer in your history by its address, and refuses an address that is not in it",
-    ),
-    CommandOption::new(
-        COUNT_FLAG,
-        Some("N"),
-        Some("4"),
-        "Sends this many echoes, a whole number of 1 or more",
-    ),
-    CommandOption::new(
-        TIMEOUT_FLAG,
-        Some("MILLISECONDS"),
-        Some("4000"),
-        "Waits up to this many milliseconds for each answer, a whole number of 1 or more",
-    ),
-    JSON_LINES_OPTION,
-];
-pub(crate) const PING_EXAMPLES: &[&str] = &[
-    "sniffer ping 1.1.1.1",
-    "sniffer ping 1.1.1.1 --count 10 --timeout 1000",
-    "sniffer ping --peer 162.159.207.0",
-    "sniffer ping 1.1.1.1 --json",
-];
+pub(crate) const PING_COMMAND: CommandText = CommandText {
+    usage: "sniffer ping (ADDRESS | --peer ADDRESS) [--count N] [--timeout MILLISECONDS] [--json]",
+    summary: "Sends ICMP echoes to an IPv4 or IPv6 address, or to a peer in your history, one a second, and prints each answer and the times",
+    options: &[
+        CommandOption::new(
+            PEER_FLAG,
+            Some("ADDRESS"),
+            None,
+            "Pings a peer in your history by its address, and refuses an address that is not in it",
+        ),
+        COUNT_OPTION,
+        TIMEOUT_OPTION,
+        JSON_LINES_OPTION,
+    ],
+    examples: &[
+        "sniffer ping 1.1.1.1",
+        "sniffer ping 1.1.1.1 --count 10 --timeout 1000",
+        "sniffer ping --peer 162.159.207.0",
+        "sniffer ping 1.1.1.1 --json",
+    ],
+};
+const COUNT_OPTION: CommandOption = CommandOption::new(
+    COUNT_FLAG,
+    Some("N"),
+    Some("4"),
+    "Sends this many echoes, a whole number of 1 or more",
+);
+const TIMEOUT_OPTION: CommandOption = CommandOption::new(
+    TIMEOUT_FLAG,
+    Some("MILLISECONDS"),
+    Some("4000"),
+    "Waits up to this many milliseconds for each answer, a whole number of 1 or more",
+);
+pub(crate) const PING_ADDRESS_OPTIONS: &[CommandOption] = &[COUNT_OPTION, TIMEOUT_OPTION];
 pub(crate) const PING_ARGUMENTS: &str =
     "ping takes one IPv4 or IPv6 address, or --peer and the address of one peer.";
 

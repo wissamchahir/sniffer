@@ -1,7 +1,7 @@
 use std::time::Duration;
 
+use crate::test_support::fixed;
 use proptest::prelude::*;
-use proptest::test_runner::RngSeed;
 
 use super::{Contradiction, HEADING, Measurement, Message, Numbers, RecordingFacts, Refusal};
 use crate::VariantArray;
@@ -395,12 +395,7 @@ fn says_which_numbers_the_model_cannot_skip() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 256,
-        rng_seed: RngSeed::Fixed(0),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    })]
+    #![proptest_config(fixed(256))]
 
     #[test]
     fn reads_any_report_without_panicking(report in any::<String>()) {

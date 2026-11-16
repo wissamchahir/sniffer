@@ -9,9 +9,9 @@ use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_MAXIMUM_HOPS, DEFAULT_TIMEOUT}
 
 use std::collections::BTreeSet;
 
-use sniffer_engine::test_support::json_paths;
+use sniffer_engine::test_support::{json_paths, source_files};
 
-use super::super::{CommandFailure, CommandOption, Subcommand, commands, flags};
+use super::super::{CommandFailure, CommandOption, Subcommand, commands};
 use crate::command::tests::run_without_engine;
 use crate::json::JSON_FLAG;
 use crate::wording::{self, OPTION_HEADINGS, option_cells};
@@ -153,27 +153,27 @@ fn differences(reference: &str) -> Vec<String> {
             found.push(format!("{} has no section", command.name));
             continue;
         };
-        if section.usage.as_deref() != Some(command.usage) {
+        if section.usage.as_deref() != Some(command.text.usage) {
             found.push(format!(
                 "{} usage is {:?}, not {:?}",
-                command.name, section.usage, command.usage
+                command.name, section.usage, command.text.usage
             ));
         }
-        if section.rows != registry_rows(command.options) {
+        if section.rows != registry_rows(command.text.options) {
             found.push(format!(
                 "{} options are {:?}, not {:?}",
                 command.name,
                 section.rows,
-                registry_rows(command.options)
+                registry_rows(command.text.options)
             ));
         }
-        if section.examples != command.examples {
+        if section.examples != command.text.examples {
             found.push(format!(
                 "{} examples are {:?}, not {:?}",
-                command.name, section.examples, command.examples
+                command.name, section.examples, command.text.examples
             ));
         }
-        if !listed.iter().any(|usage| usage == command.usage) {
+        if !listed.iter().any(|usage| usage == command.text.usage) {
             found.push(format!("{} is not in the Commands table", command.name));
         }
     }
@@ -183,7 +183,7 @@ fn differences(reference: &str) -> Vec<String> {
         }
     }
     for usage in &listed {
-        if !commands().any(|command| command.usage == usage) {
+        if !commands().any(|command| command.text.usage == usage) {
             found.push(format!(
                 "{usage} is in the Commands table but not a command"
             ));
@@ -235,6 +235,7 @@ fn command(name: &str) -> &'static Subcommand {
 
 fn option<'command>(name: &str, flag: &str) -> &'command CommandOption {
     command(name)
+        .text
         .options
         .iter()
         .find(|option| option.flag == flag)
@@ -244,7 +245,7 @@ fn option<'command>(name: &str, flag: &str) -> &'command CommandOption {
 #[test]
 fn every_option_is_in_its_usage_and_every_example_uses_registered_options() {
     for command in commands() {
-        for option in command.options {
+        for option in command.text.options {
             let is_hide_rule = option.flag.starts_with("--hide-");
             let shown = if is_hide_rule {
                 "--hide-KIND"
@@ -252,14 +253,14 @@ fn every_option_is_in_its_usage_and_every_example_uses_registered_options() {
                 option.flag
             };
             assert!(
-                command.usage.contains(shown),
+                command.text.usage.contains(shown),
                 "{} usage lacks {}",
                 command.name,
                 option.flag
             );
         }
-        let registered = flags(command.options);
-        for example in command.examples {
+        let registered = flags(command.text.options);
+        for example in command.text.examples {
             assert!(
                 example.starts_with(&format!("sniffer {} ", command.name))
                     || *example == format!("sniffer {}", command.name),
@@ -278,7 +279,7 @@ fn every_option_is_in_its_usage_and_every_example_uses_registered_options() {
             }
         }
         assert!(
-            !command.examples.is_empty(),
+            !command.text.examples.is_empty(),
             "{} has no example",
             command.name
         );
@@ -287,7 +288,7 @@ fn every_option_is_in_its_usage_and_every_example_uses_registered_options() {
 
 #[test]
 fn the_hide_options_are_the_engine_s_rule_options() {
-    let registered = flags(command("types").options);
+    let registered = flags(command("types").text.options);
     for &kind in RuleKind::VARIANTS {
         assert!(registered.contains(&kind.option()), "{}", kind.option());
     }
@@ -295,7 +296,7 @@ fn the_hide_options_are_the_engine_s_rule_options() {
 
 #[test]
 fn the_alert_switches_are_the_alert_options() {
-    let registered: Vec<&str> = flags(command("alerts").options)
+    let registered: Vec<&str> = flags(command("alerts").text.options)
         .into_iter()
         .filter(|&flag| flag != JSON_FLAG)
         .collect();
@@ -309,8 +310,8 @@ fn the_alert_switches_are_the_alert_options() {
 #[test]
 fn the_label_and_note_options_take_the_same_flags() {
     assert_eq!(
-        flags(command("label").options),
-        flags(command("note").options)
+        flags(command("label").text.options),
+        flags(command("note").text.options)
     );
 }
 
@@ -341,14 +342,19 @@ fn help_with_a_command_prints_its_usage_options_and_examples() {
         outcome.output,
         format!(
             "{}\n",
-            wording::command_help(watch.usage, watch.summary, watch.options, watch.examples)
+            wording::command_help(
+                watch.text.usage,
+                watch.text.summary,
+                watch.text.options,
+                watch.text.examples
+            )
         )
     );
     let lines: Vec<&str> = outcome.output.lines().collect();
-    assert_eq!(lines.first(), Some(&watch.usage));
+    assert_eq!(lines.first(), Some(&watch.text.usage));
     assert!(lines.contains(&"Options:"));
     assert!(lines.contains(&"Examples:"));
-    for option in watch.options {
+    for option in watch.text.options {
         assert!(
             lines
                 .iter()
@@ -358,7 +364,7 @@ fn help_with_a_command_prints_its_usage_options_and_examples() {
             option.flag
         );
     }
-    for example in watch.examples {
+    for example in watch.text.examples {
         assert!(
             lines.contains(&format!("  {example}").as_str()),
             "{example}"
@@ -420,7 +426,7 @@ pub(crate) fn assert_documented_with_rows(name: &str, output: &str, rows: &[&str
 fn every_command_that_takes_json_has_a_sample_that_parses() {
     let (documented, _) = sections(&reference());
     for command in commands() {
-        let is_json = flags(command.options).contains(&JSON_FLAG);
+        let is_json = flags(command.text.options).contains(&JSON_FLAG);
         let sample: Vec<&str> = documented
             .get(command.name)
             .map_or_default(|section| section.json.iter().map(String::as_str).collect());
@@ -438,6 +444,7 @@ fn every_command_that_takes_json_has_a_sample_that_parses() {
         if is_json {
             assert!(
                 command
+                    .text
                     .examples
                     .iter()
                     .any(|example| example.split_whitespace().any(|word| word == JSON_FLAG)),
@@ -483,30 +490,15 @@ fn the_error_table_names_every_failure_code_and_its_exit_code() {
     assert_eq!(documented, registered);
 }
 
-fn production_sources(folder: &Path, sources: &mut String) {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            production_sources(&path, sources);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            sources.push_str(&fs::read_to_string(&path).unwrap_or_default());
-        }
-    }
-}
-
 #[test]
 fn every_command_that_takes_json_has_a_test_that_checks_its_keys() {
-    let mut sources = String::new();
-    production_sources(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut sources,
-    );
-    let joined: String = sources.split_whitespace().collect();
+    let files = source_files(env!("CARGO_MANIFEST_DIR")).expect("the sources read");
+    let joined: String = files
+        .iter()
+        .flat_map(|file| file.text.split_whitespace())
+        .collect();
     for command in commands() {
-        if !flags(command.options).contains(&JSON_FLAG) {
+        if !flags(command.text.options).contains(&JSON_FLAG) {
             continue;
         }
         let checked = [
@@ -519,4 +511,8 @@ fn every_command_that_takes_json_has_a_test_that_checks_its_keys() {
             command.name
         );
     }
+}
+
+fn flags(options: &[CommandOption]) -> Vec<&'static str> {
+    options.iter().map(|option| option.flag).collect()
 }

@@ -53,7 +53,8 @@ In five rounds interleaved with the old join it took 90.5 to 95.7 ms, median 92.
 No packet can make the packet reader panic, since it returns nothing for a frame it cannot read, and the tests and the fuzz target say so.
 The property tests in `crates/engine/src/datagram.rs` read 1,024 arbitrary byte strings of up to 2,048 bytes as Ethernet and as raw IP, and 256 generated IPv4 frames and 1,024 mangled IPv6 and Teredo frames with up to 8 changed bytes and a cut end, and a frame that reads always names a public peer.
 One 30-minute campaign of the `datagram` fuzz target ran 29,239,131 inputs at 16,234 a second on a macOS 27 machine with 10 logical cores on 2026-11-14 at `94050849`, reached `cov: 1076` and `ft: 1390`, peaked at 433 MB, and found no crash, measured with `cargo +nightly fuzz run datagram --fuzz-dir fuzz -- -max_total_time=1800 -timeout=10 -print_final_stats=1` on a copy of the 22 committed seeds.
-The campaign proves only the packet reader; the fuzz targets for the other readers of a stranger's bytes are not built yet.
+The campaign proves only the packet reader.
+The other readers of a stranger's bytes, the JSON, list, DNS answer, recording and address block readers, have fuzz targets too, listed in [testing.md](../development/testing.md#fuzzing), and no campaign of theirs is measured here yet.
 
 ## Throughput and kernel drops
 

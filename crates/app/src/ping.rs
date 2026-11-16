@@ -9,18 +9,15 @@ use sniffer_engine::storage::{PeerHistory, PeerNotes, Query};
 
 use crate::command::{
     COUNT_FLAG, CommandFailure, Format, Host, Options, PEER_FLAG, Subcommand, TIMEOUT_FLAG,
-    chosen_format, flags, options, positional, print, with_pinging, with_storage,
+    chosen_format, options, positional, print, with_pinging, with_storage,
 };
 use crate::json::Json;
-use crate::storage::{address, histories};
+use crate::storage::address;
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "ping",
-    usage: wording::PING_USAGE,
-    summary: wording::PING_SUMMARY,
-    options: wording::PING_OPTIONS,
-    examples: wording::PING_EXAMPLES,
+    text: wording::PING_COMMAND,
     run: ping,
 }];
 
@@ -61,10 +58,9 @@ struct Listed {
 
 fn listed(peer: IpAddr, host: &Host<'_>) -> Result<Listed, CommandFailure> {
     with_storage(host, |storage| {
-        let notes = storage
-            .notes(peer)
-            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
-        let found = histories(storage, Query::Peer(peer))?
+        let notes = storage.notes(peer)?;
+        let found = storage
+            .history(Query::Peer(peer))?
             .pop()
             .ok_or_else(|| CommandFailure::Usage(wording::not_a_listed_peer(peer)))?;
         Ok(Listed { found, notes })
@@ -99,7 +95,7 @@ fn ping(
         return ping_peer(&arguments, output, format, host);
     };
     let target = echo_address(given)?;
-    let options = options(rest, &[COUNT_FLAG, TIMEOUT_FLAG])?;
+    let options = options(rest, wording::PING_ADDRESS_OPTIONS)?;
     send(request(target, &options)?, None, output, format, host)
 }
 
@@ -109,7 +105,7 @@ fn ping_peer(
     format: Format,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &flags(wording::PING_OPTIONS))?;
+    let options = options(arguments, wording::PING_COMMAND.options)?;
     if options.get(PEER_FLAG).is_none() {
         return Err(CommandFailure::Usage(wording::PING_ARGUMENTS.to_owned()));
     }

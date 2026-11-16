@@ -2,7 +2,7 @@ use std::io::Write;
 
 use super::follow::{Frames, follow};
 use crate::command::{
-    CommandFailure, Host, NUMBERS_FLAG, SAVE_FLAG, adapter_choice, chosen_format, flags, options,
+    CommandFailure, Host, NUMBERS_FLAG, SAVE_FLAG, adapter_choice, chosen_format, options,
     process_choice, seconds, with_session,
 };
 use crate::export::Save;
@@ -15,7 +15,7 @@ pub(super) fn watch(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::WATCH_OPTIONS))?;
+    let options = options(&arguments, wording::WATCH_COMMAND.options)?;
     let duration = seconds(&options)?;
     let process = process_choice(&options)?;
     let choice = adapter_choice(&options);

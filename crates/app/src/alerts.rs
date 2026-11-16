@@ -6,7 +6,7 @@ use sniffer_engine::storage::{Edit, SettingValue};
 
 use crate::command::{
     CommandFailure, Host, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
-    Subcommand, chosen_format, flags, options, print, with_storage,
+    Subcommand, chosen_format, options, print, with_storage,
 };
 use crate::json::Json;
 use crate::table;
@@ -14,10 +14,7 @@ use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "alerts",
-    usage: wording::ALERTS_USAGE,
-    summary: wording::ALERTS_SUMMARY,
-    options: wording::ALERTS_OPTIONS,
-    examples: wording::ALERTS_EXAMPLES,
+    text: wording::ALERTS_COMMAND,
     run: alerts,
 }];
 
@@ -36,7 +33,7 @@ fn alerts(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let options = options(&arguments, &flags(wording::ALERTS_OPTIONS))?;
+    let options = options(&arguments, wording::ALERTS_COMMAND.options)?;
     let mut switches = Vec::new();
     for &kind in AlertKind::VARIANTS {
         let flag = flag(kind);
@@ -52,9 +49,7 @@ fn alerts(
                 .iter()
                 .map(|&(kind, is_enabled)| SettingValue::Alert { kind, is_enabled })
                 .collect();
-            storage
-                .edit(Edit::Set(values))
-                .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
+            storage.edit(Edit::Set(values))?;
         }
         let settings = storage.alert_settings();
         let is_listing = switches.is_empty();
@@ -96,10 +91,6 @@ fn alerts(
 }
 
 fn listing(settings: AlertSettings) -> String {
-    let headings = wording::ALERT_HEADINGS
-        .iter()
-        .map(|heading| (*heading).to_owned())
-        .collect();
     let rows = AlertKind::VARIANTS.iter().map(|&kind| {
         vec![
             kind.word().to_owned(),
@@ -109,7 +100,7 @@ fn listing(settings: AlertSettings) -> String {
     });
     format!(
         "{}\n",
-        table::lines(std::iter::once(headings).chain(rows)).join("\n")
+        table::headed(&wording::ALERT_HEADINGS, rows).join("\n")
     )
 }
 
@@ -118,6 +109,8 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::sync::{Arc, Mutex};
 
+    use sniffer_engine::VariantArray;
+    use sniffer_engine::alerts::AlertKind;
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::Datagram;
     use sniffer_engine::devices::{NeighbourRow, NeighbourState};
@@ -154,6 +147,13 @@ mod tests {
         listed-peer  off    a peer on one of your lists joins\n\
         new-device   off    a new device appears on the console's network\n\
         line-loss    off    your line starts losing packets\n";
+
+    #[test]
+    fn names_each_alert_flag_after_the_word_its_kind_saves_under() {
+        for &kind in AlertKind::VARIANTS {
+            assert_eq!(super::flag(kind), format!("--{}", kind.word()));
+        }
+    }
 
     #[test]
     fn lists_every_alert_off_until_you_turn_one_on() {

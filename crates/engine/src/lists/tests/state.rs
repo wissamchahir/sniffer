@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::fixtures::{Computer, Refresher, entry, shelf_files, unsubscribed};
+use super::fixtures::{Computer, Refresher, shelf_files, unsubscribed};
 use crate::cache::{FileName, LISTS_SHELF};
 use crate::connectivity::Reach;
 use crate::folders::FolderError;
@@ -14,6 +14,7 @@ use crate::lists::state::{age, problem, record, retiring};
 use crate::lists::upkeep::Stamp;
 use crate::lists::{Age, Failure, LedgerProblem, Lists, ListsProblem, Shelved, credits};
 use crate::special::Registry;
+use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{CLOUDFLARE, NETWORKS};
 use crate::test_support::settle;
 
@@ -21,11 +22,11 @@ use crate::test_support::settle;
 fn names_each_row_by_the_catalogue_entry_it_holds() {
     let lists = Lists::holding(vec![
         Shelved::holding(
-            entry("cloudflare"),
+            catalogue_entry("cloudflare"),
             Some(Index::Blocks(Blocks::default())),
             false,
         ),
-        Shelved::holding(entry("iana"), None, false),
+        Shelved::holding(catalogue_entry("iana"), None, false),
     ]);
     let keys: Vec<&str> = lists.statuses().iter().map(|status| status.key).collect();
     assert_eq!(keys, ["cloudflare", "iana"]);
@@ -35,8 +36,8 @@ fn names_each_row_by_the_catalogue_entry_it_holds() {
 fn updates_the_row_a_finished_job_names_by_key() {
     let now = UNIX_EPOCH + Duration::from_secs(1_000);
     let mut lists = Lists::holding(vec![
-        Shelved::holding(entry("iana"), None, false),
-        Shelved::holding(entry("cloudflare"), None, false),
+        Shelved::holding(catalogue_entry("iana"), None, false),
+        Shelved::holding(catalogue_entry("cloudflare"), None, false),
     ]);
     let result = Ok(Refreshed::Changed {
         index: Index::Blocks(Blocks::default()),

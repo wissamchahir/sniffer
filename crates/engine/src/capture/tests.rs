@@ -10,8 +10,8 @@ use super::{
 };
 use crate::block::AddressBlock;
 use crate::datagram::tests::{
-    CONSOLE_V6, PLAYER_V6, datagram_specification, first_piece, fixed, frame_of, ipv6_udp,
-    middle_piece, udp,
+    CONSOLE_V6, PLAYER_V6, datagram_specification, first_piece, frame_of, ipv6_udp, middle_piece,
+    udp,
 };
 use crate::datagram::{Datagram, Direction, Fragmentation, Header, Ports, Syn, Unread};
 use crate::libpcap;
@@ -20,7 +20,7 @@ use crate::peers::{PEER_LIMIT, Peers, Traffic};
 use crate::recording::Entry;
 use crate::sizes::Sizes;
 use crate::special::Registry;
-use crate::test_support::{INTERNET_PEER, Scratch};
+use crate::test_support::{INTERNET_PEER, Scratch, fixed};
 
 const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.txt");
 

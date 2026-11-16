@@ -5,48 +5,50 @@ use sniffer_engine::watching::DeviceChoice;
 
 use super::general::{JSON_OPTION, ON_OR_OFF, shown};
 use crate::command::{
-    CommandOption, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
+    CommandOption, CommandText, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
 };
 use crate::toast::{Blocker, Notice, Refusal, Step};
 
-pub(crate) const ALERTS_USAGE: &str = "sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]";
-pub(crate) const ALERTS_SUMMARY: &str = "Lists your alerts, and turns each one on or off";
-pub(crate) const ALERTS_OPTIONS: &[CommandOption] = &[
-    CommandOption::new(
-        NEW_PEER_FLAG,
-        Some("on or off"),
-        Some("off"),
-        "Tells you when a new peer appears",
-    )
-    .with_values(ON_OR_OFF),
-    CommandOption::new(
-        LISTED_PEER_FLAG,
-        Some("on or off"),
-        Some("off"),
-        "Tells you when a peer on one of your lists joins",
-    )
-    .with_values(ON_OR_OFF),
-    CommandOption::new(
-        NEW_DEVICE_FLAG,
-        Some("on or off"),
-        Some("off"),
-        "Tells you when a new device appears on the console's network",
-    )
-    .with_values(ON_OR_OFF),
-    CommandOption::new(
-        LINE_LOSS_FLAG,
-        Some("on or off"),
-        Some("off"),
-        "Tells you when your line starts losing packets",
-    )
-    .with_values(ON_OR_OFF),
-    JSON_OPTION,
-];
-pub(crate) const ALERTS_EXAMPLES: &[&str] = &[
-    "sniffer alerts",
-    "sniffer alerts --listed-peer on --line-loss on",
-    "sniffer alerts --json",
-];
+pub(crate) const ALERTS_COMMAND: CommandText = CommandText {
+    usage: "sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]",
+    summary: "Lists your alerts, and turns each one on or off",
+    options: &[
+        CommandOption::new(
+            NEW_PEER_FLAG,
+            Some("on or off"),
+            Some("off"),
+            "Tells you when a new peer appears",
+        )
+        .with_values(ON_OR_OFF),
+        CommandOption::new(
+            LISTED_PEER_FLAG,
+            Some("on or off"),
+            Some("off"),
+            "Tells you when a peer on one of your lists joins",
+        )
+        .with_values(ON_OR_OFF),
+        CommandOption::new(
+            NEW_DEVICE_FLAG,
+            Some("on or off"),
+            Some("off"),
+            "Tells you when a new device appears on the console's network",
+        )
+        .with_values(ON_OR_OFF),
+        CommandOption::new(
+            LINE_LOSS_FLAG,
+            Some("on or off"),
+            Some("off"),
+            "Tells you when your line starts losing packets",
+        )
+        .with_values(ON_OR_OFF),
+        JSON_OPTION,
+    ],
+    examples: &[
+        "sniffer alerts",
+        "sniffer alerts --listed-peer on --line-loss on",
+        "sniffer alerts --json",
+    ],
+};
 pub(crate) const ALERT_HEADINGS: [&str; 3] = ["Alert", "State", "Tells you when"];
 
 pub(crate) const fn alert_state(is_enabled: bool) -> &'static str {

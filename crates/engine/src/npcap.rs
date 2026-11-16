@@ -95,21 +95,12 @@ impl NpcapInstall {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::fixed;
     use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
 
     use super::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
 
     const NPCAP_1_88: &str = "Npcap version 1.88, based on libpcap version 1.10.6 (64-bit time_t)";
-
-    fn fixed(cases: u32) -> ProptestConfig {
-        ProptestConfig {
-            cases,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        }
-    }
 
     fn service(library_version: Option<&str>) -> NpcapInstall {
         NpcapInstall {

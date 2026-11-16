@@ -10,7 +10,7 @@ use sniffer_engine::datagram::Direction;
 use sniffer_engine::export::owner_key;
 use sniffer_engine::location::Locations;
 
-use crate::command::{CommandFailure, Host, SAVE_FLAG, chosen_format, flags, options, print};
+use crate::command::{CommandFailure, Host, SAVE_FLAG, chosen_format, options, print};
 use crate::json::Json;
 use crate::wording;
 use sniffer_engine::storage::{Policy, SaveFailure, SavedFile};
@@ -22,7 +22,7 @@ pub(super) fn analyse(
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
     let (path, rest) = super::first_path(&arguments, wording::NO_RECORDING_TO_ANALYSE)?;
-    let options = options(rest, &flags(wording::ANALYSE_OPTIONS))?;
+    let options = options(rest, wording::ANALYSE_COMMAND.options)?;
     let unable = |reason: &dyn std::fmt::Display| {
         CommandFailure::Unable(wording::unanalysable(path, reason))
     };
@@ -138,7 +138,7 @@ mod tests {
 
     use sniffer_engine::recording::first_line;
 
-    use super::super::Recording;
+    use crate::test_support::Recording;
     use crate::test_support::run_without_engine;
 
     fn evening() -> String {

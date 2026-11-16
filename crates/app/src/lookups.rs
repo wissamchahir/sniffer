@@ -21,10 +21,7 @@ const LABEL_WIDTH: usize = 18;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "details",
-    usage: wording::DETAILS_USAGE,
-    summary: wording::DETAILS_SUMMARY,
-    options: wording::JSON_ONLY,
-    examples: wording::DETAILS_EXAMPLES,
+    text: wording::DETAILS_COMMAND,
     run: details,
 }];
 

@@ -7,7 +7,7 @@ use super::save;
 use super::target::resolve;
 use crate::command::{
     ADD_FLAG, CHECK_FLAG, CommandFailure, FROM_FLAG, Format, Host, PEER_FLAG, REMOVE_FLAG,
-    chosen_format, flags, options, print, with_storage,
+    chosen_format, options, print, with_storage,
 };
 use crate::json::Json;
 use crate::wording;
@@ -18,19 +18,8 @@ pub(super) fn list(
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
     let (format, arguments) = chosen_format(arguments)?;
-    let mut rest = Vec::with_capacity(arguments.len());
-    let mut is_check = false;
-    for argument in &arguments {
-        if argument == CHECK_FLAG {
-            if is_check {
-                return Err(CommandFailure::Usage(wording::check_twice()));
-            }
-            is_check = true;
-        } else {
-            rest.push(argument.clone());
-        }
-    }
-    let options = options(&rest, &flags(wording::LIST_OPTIONS))?;
+    let options = options(&arguments, wording::LIST_COMMAND.options)?;
+    let is_check = options.is_given(CHECK_FLAG);
     if options.get(ADD_FLAG).is_some() && options.get(REMOVE_FLAG).is_some() {
         return Err(CommandFailure::Usage(wording::add_and_remove()));
     }

@@ -9,9 +9,7 @@ mod target;
 use std::io::Write;
 use std::net::IpAddr;
 
-use sniffer_engine::hiding::Rule;
-use sniffer_engine::sniffer::{Sniffer, StorageOnly};
-use sniffer_engine::storage::{Edit, PeerHistory, Problem, Query};
+use sniffer_engine::storage::{Edit, Problem};
 
 use self::choose::choose;
 use self::history::{history, peer};
@@ -33,73 +31,45 @@ impl From<Problem> for CommandFailure {
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "label",
-        usage: wording::LABEL_USAGE,
-        summary: wording::LABEL_SUMMARY,
-        options: wording::LABEL_OPTIONS,
-        examples: wording::LABEL_EXAMPLES,
+        text: wording::LABEL_COMMAND,
         run: label,
     },
     Subcommand {
         name: "note",
-        usage: wording::NOTE_USAGE,
-        summary: wording::NOTE_SUMMARY,
-        options: wording::NOTE_OPTIONS,
-        examples: wording::NOTE_EXAMPLES,
+        text: wording::NOTE_COMMAND,
         run: note,
     },
     Subcommand {
         name: "list",
-        usage: wording::LIST_USAGE,
-        summary: wording::LIST_SUMMARY,
-        options: wording::LIST_OPTIONS,
-        examples: wording::LIST_EXAMPLES,
+        text: wording::LIST_COMMAND,
         run: list,
     },
     Subcommand {
         name: "choose",
-        usage: wording::CHOOSE_USAGE,
-        summary: wording::CHOOSE_SUMMARY,
-        options: wording::CHOOSE_OPTIONS,
-        examples: wording::CHOOSE_EXAMPLES,
+        text: wording::CHOOSE_COMMAND,
         run: choose,
     },
     Subcommand {
         name: "peer",
-        usage: wording::PEER_USAGE,
-        summary: wording::PEER_SUMMARY,
-        options: wording::PEER_OPTIONS,
-        examples: wording::PEER_EXAMPLES,
+        text: wording::PEER_COMMAND,
         run: peer,
     },
     Subcommand {
         name: "history",
-        usage: wording::HISTORY_USAGE,
-        summary: wording::HISTORY_SUMMARY,
-        options: wording::JSON_ONLY,
-        examples: wording::HISTORY_EXAMPLES,
+        text: wording::HISTORY_COMMAND,
         run: history,
     },
     Subcommand {
         name: "export",
-        usage: wording::EXPORT_USAGE,
-        summary: wording::EXPORT_SUMMARY,
-        options: wording::JSON_ONLY,
-        examples: wording::EXPORT_EXAMPLES,
+        text: wording::EXPORT_COMMAND,
         run: export,
     },
     Subcommand {
         name: "import",
-        usage: wording::IMPORT_USAGE,
-        summary: wording::IMPORT_SUMMARY,
-        options: wording::IMPORT_OPTIONS,
-        examples: wording::IMPORT_EXAMPLES,
+        text: wording::IMPORT_COMMAND,
         run: import,
     },
 ];
-
-pub(crate) fn rules(sniffer: &Sniffer) -> Result<Vec<Rule>, CommandFailure> {
-    sniffer.rules().map_err(CommandFailure::from)
-}
 
 pub(crate) fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
     let given = options
@@ -122,13 +92,6 @@ pub(super) fn save(
         storage.edit(edit)?;
         print(output, format, || format!("{done}\n"), || json)
     })
-}
-
-pub(crate) fn histories(
-    storage: &StorageOnly,
-    query: Query,
-) -> Result<Vec<PeerHistory>, CommandFailure> {
-    storage.history(query).map_err(CommandFailure::from)
 }
 
 #[cfg(test)]

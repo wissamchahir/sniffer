@@ -13,7 +13,7 @@ use crate::capturing::{
 };
 use crate::connectivity::Reach;
 use crate::datagram::Datagram;
-use crate::devices::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
+use crate::devices::{NeighbourRow, NeighbourState};
 use crate::hiding::{Outcome, RuleId, Target};
 use crate::line::{Pinger, Reply};
 use crate::lists::Lists;
@@ -37,7 +37,7 @@ use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, Set
 use crate::test_support::fixtures::CITIES_ZONES;
 use crate::test_support::{Computer, GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
 use crate::test_support::{PATIENCE, has_started, refuse_joins, settle, until};
-use crate::test_support::{Page, Scratch, ServedPages};
+use crate::test_support::{Page, Scratch, ScriptedNeighbours, ServedPages};
 use crate::watching::DeviceChoice;
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -93,14 +93,6 @@ fn panicking_pc() -> TestCapture {
     TestCapture {
         opening: Opening::Panics,
         ..TestCapture::opened()
-    }
-}
-
-struct Naming(Reading);
-
-impl Neighbours for Naming {
-    fn read(&self, _adapter: &CaptureAdapter) -> Reading {
-        self.0.clone()
     }
 }
 
@@ -577,15 +569,11 @@ fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
             vec![crate::test_support::wi_fi()],
             Opening::Delivers(vec![CaptureEvent::Datagram(datagram)]),
         ))
-        .naming(Naming(Reading {
-            neighbour_table: Ok(vec![NeighbourRow {
-                hardware: console,
-                addresses: vec![table_address.into()],
-                state: NeighbourState::Usable,
-            }]),
-            hotspot: Hotspot::NotRunning,
-            own_hardware: Vec::new(),
-        }))
+        .naming(ScriptedNeighbours::showing(vec![NeighbourRow {
+            hardware: console,
+            addresses: vec![table_address.into()],
+            state: NeighbourState::Usable,
+        }]))
         .build()
         .expect("the services start");
     assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {

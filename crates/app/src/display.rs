@@ -1,5 +1,3 @@
-use std::iter;
-
 use sniffer_engine::adapter::{Adapter, CaptureAdapter, Origin};
 use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
 use sniffer_engine::line::LineState;
@@ -199,7 +197,7 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
     let mut lines = if listed.is_empty() {
         vec![wording::NO_ADAPTER_LISTED.to_owned()]
     } else {
-        table::lines(iter::once(wording::ADAPTER_HEADINGS.map(str::to_owned).to_vec()).chain(rows))
+        table::headed(&wording::ADAPTER_HEADINGS, rows)
     };
     if automatic.is_none() {
         lines.push(wording::no_automatic_adapter());
