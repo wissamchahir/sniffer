@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
+use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupInputs, LookupService};
 use crate::connectivity::{Link, Reach};
 use crate::folders::{FolderError, Folders};
 use crate::http::FetchError;
@@ -189,13 +189,15 @@ pub(crate) fn run_enabled(
         *kept.lock().recovered() = Some(mailbox.sink(Event::Peer));
         LookupService::new(
             publisher,
-            system,
-            network,
-            folders,
             mailbox,
-            Arc::new(Registry::built_in()),
+            LookupInputs {
+                system,
+                network,
+                folders,
+                special: Arc::new(Registry::built_in()),
+                is_enabled,
+            },
         )
-        .enabled(is_enabled)
     })
     .expect("the lookups service starts");
     let built_peers = peers
@@ -475,11 +477,14 @@ fn prints_the_service_without_what_it_holds() {
     let handle = start(Lookups::default(), &changes, |publisher, mailbox| {
         let service = LookupService::new(
             publisher,
-            Box::new(ScriptedSystem::default()),
-            Arc::new(Unplugged),
-            Err(FolderError::Windows(Message::new("no folders"))),
             mailbox,
-            Arc::new(Registry::built_in()),
+            LookupInputs {
+                system: Box::new(ScriptedSystem::default()),
+                network: Arc::new(Unplugged),
+                folders: Err(FolderError::Windows(Message::new("no folders"))),
+                special: Arc::new(Registry::built_in()),
+                is_enabled: true,
+            },
         );
         printed = format!("{service:?}");
         service

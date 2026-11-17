@@ -13,7 +13,7 @@ use crate::devices::Devices;
 pub use crate::gaps::{Gaps, Ring};
 use crate::ports::PortTrail;
 use crate::processes::ProcessName;
-use crate::rates::Rates;
+use crate::rates::{Peaks, Rates};
 pub use crate::sizes::Average;
 use crate::sizes::Sizes;
 
@@ -111,6 +111,23 @@ impl Flow {
 
     pub(crate) fn finish_rates(&mut self, now: SystemTime) -> bool {
         self.sent_rates.finish(now) | self.received_rates.finish(now)
+    }
+
+    pub(crate) fn sent_peaks(&self, now: SystemTime) -> Peaks {
+        self.sent_rates.peaks(now)
+    }
+
+    pub(crate) fn received_peaks(&self, now: SystemTime) -> Peaks {
+        self.received_rates.peaks(now)
+    }
+
+    #[must_use]
+    pub fn packets(&self) -> u64 {
+        self.sent.packets.saturating_add(self.received.packets)
+    }
+
+    pub(crate) fn remote_port_list(&self) -> Vec<u16> {
+        self.remote_ports.all().collect()
     }
 }
 

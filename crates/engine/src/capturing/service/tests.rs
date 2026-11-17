@@ -32,6 +32,7 @@ use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PATIENCE, PLAYER, SHARED, WIFI, computer_adapters,
     datagram, from, ipv6_datagram, named, npcap,
 };
+use crate::capturing::subscribers::HISTORY_BATCH;
 use crate::capturing::{
     CaptureState, Capturing, Closing, Feed, PauseReason, Run, RunNumber, Source,
 };
@@ -118,11 +119,11 @@ impl Service for Held {
     }
 }
 
-fn working(adapters: Vec<Adapter>) -> TestCapture {
+fn working() -> TestCapture {
     TestCapture {
         npcap: Some(Ok(npcap())),
         internet_address: Some(IpAddr::V4(Ipv4Addr::from(HOME))),
-        ..TestCapture::with(adapters, Opening::Holds)
+        ..TestCapture::with(computer_adapters(HOME, SHARED, IDLE), Opening::Holds)
     }
 }
 
@@ -132,7 +133,7 @@ fn without_npcap() -> TestCapture {
 
 #[test]
 fn checks_npcap_follows_the_adapters_and_lists_them_at_once() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
     assert!(bench.handle.read(Capturing::is_following_adapters));
     assert_eq!(bench.handle.read(Capturing::npcap), Some(Ok(npcap())));
@@ -146,7 +147,7 @@ fn checks_npcap_follows_the_adapters_and_lists_them_at_once() {
 
 #[test]
 fn shows_a_failed_address_watch_with_its_cause_and_keeps_capturing() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
     assert!(
         bench
@@ -211,7 +212,7 @@ fn says_whether_the_adapters_were_listed_and_one_was_found() {
     assert!(absent.is_listed());
     assert!(!absent.is_found());
 
-    let listed = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let listed = Bench::start(working());
     assert!(listed.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
     let found = listed.handle.read(Capturing::source);
     assert!(found.is_listed());
@@ -222,7 +223,7 @@ fn says_whether_the_adapters_were_listed_and_one_was_found() {
 fn says_when_windows_refuses_to_report_address_changes() {
     let bench = Bench::start(TestCapture {
         is_watching: false,
-        ..working(computer_adapters(HOME, SHARED, IDLE))
+        ..working()
     });
     assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
     assert!(!bench.handle.read(Capturing::is_following_adapters));
@@ -230,7 +231,7 @@ fn says_when_windows_refuses_to_report_address_changes() {
 
 #[test]
 fn opens_a_capture_once_however_much_it_delivers() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
@@ -253,7 +254,7 @@ fn opens_a_capture_once_however_much_it_delivers() {
 
 #[test]
 fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let heard = subscribed(&bench);
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
@@ -284,7 +285,7 @@ fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
 
 #[test]
 fn opens_the_adapter_promiscuously_only_when_mirroring_is_on() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     assert!(
@@ -311,7 +312,7 @@ fn opens_the_adapter_promiscuously_only_when_mirroring_is_on() {
 
 #[test]
 fn feeds_no_datagram_from_an_address_the_console_never_answered() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let heard = subscribed(&bench);
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
@@ -346,7 +347,7 @@ fn from_device(remote: Ipv4Addr, local_hardware: [u8; 6], direction: Direction) 
 
 #[test]
 fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let heard = subscribed(&bench);
     let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
@@ -402,7 +403,7 @@ fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
 
 #[test]
 fn delivers_a_syn_to_its_subscribers_only_from_a_peer_the_console_sent_to() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let (sender, heard) = mpsc::channel();
     assert!(
         bench
@@ -429,7 +430,7 @@ fn delivers_a_syn_to_its_subscribers_only_from_a_peer_the_console_sent_to() {
 
 #[test]
 fn announces_each_new_peer_once_however_many_packets_it_sends() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let (peers, announced) = mpsc::channel();
     assert!(
         bench
@@ -461,7 +462,7 @@ fn announces_each_new_peer_once_however_many_packets_it_sends() {
 
 #[test]
 fn a_pause_by_you_cancels_the_capture_and_only_your_resume_opens_another() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let heard = subscribed(&bench);
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
@@ -527,7 +528,7 @@ fn a_pause_by_you_cancels_the_capture_and_only_your_resume_opens_another() {
 
 #[test]
 fn a_pause_cancels_the_old_capture_and_a_resume_opens_a_new_one() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let heard = subscribed(&bench);
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
@@ -558,7 +559,7 @@ fn a_pause_cancels_the_old_capture_and_a_resume_opens_a_new_one() {
 #[test]
 fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
     let bench = Bench::start({
-        let capture = working(computer_adapters(HOME, SHARED, IDLE));
+        let capture = working();
         capture.refuse_opens(Some(Unopened::Thread(Message::new("no thread"))));
         capture
     });
@@ -608,7 +609,7 @@ fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
 
 #[test]
 fn a_failed_capture_lists_again_and_pauses_if_its_adapter_is_gone() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     bench
@@ -629,7 +630,7 @@ fn a_failed_capture_lists_again_and_pauses_if_its_adapter_is_gone() {
 
 #[test]
 fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     let reader = bench.handle.view();
@@ -674,7 +675,7 @@ fn subscribed(bench: &Bench) -> Receiver<Feed> {
 fn the_same_hotspot_loss_announces_the_same_in_either_order() {
     let mut feeds = Vec::new();
     for is_failure_first in [false, true] {
-        let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+        let bench = Bench::start(working());
         let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
@@ -728,7 +729,7 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
     };
     let mut feeds = Vec::new();
     for is_failure_first in [false, true] {
-        let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+        let bench = Bench::start(working());
         let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
@@ -800,7 +801,7 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
 
 #[test]
 fn a_broken_npcap_hides_the_adapters_found_before() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
     bench.capture.change_detection(Err(Defect::Broken));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
@@ -815,7 +816,7 @@ fn a_broken_npcap_hides_the_adapters_found_before() {
 
 #[test]
 fn a_subscriber_that_joins_mid_run_hears_which_run_it_joined() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     let heard = subscribed(&bench);
@@ -830,7 +831,7 @@ fn a_subscriber_that_joins_mid_run_hears_which_run_it_joined() {
 
 #[test]
 fn stops_listing_adapters_once_npcap_breaks() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     bench.capture.change_detection(Err(Defect::Broken));
@@ -852,7 +853,7 @@ fn stops_listing_adapters_once_npcap_breaks() {
 
 #[test]
 fn opens_the_adapter_you_choose() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     assert!(bench.handle.has_sent(Command::Choose(named(WIFI))));
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
@@ -868,7 +869,7 @@ fn opens_the_adapter_you_choose() {
 
 #[test]
 fn a_later_history_sink_takes_the_feed_from_the_one_before() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let (first_feed, first) = mpsc::channel();
     assert!(bench.handle.has_subscribed(Subscription::History(Sink::new(
         move |items: Vec<Feed>| { items.into_iter().all(|item| first_feed.send(item).is_ok()) }
@@ -903,7 +904,7 @@ fn a_later_history_sink_takes_the_feed_from_the_one_before() {
 
 #[test]
 fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let (letters, heard) = mpsc::channel();
     assert!(bench.handle.has_subscribed(Subscription::History(Sink::new(
         move |feeds: Vec<Feed>| { letters.send(feeds).is_ok() }
@@ -935,7 +936,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
     ));
     assert!(bench.has_captured(0, datagram(Direction::Sent)));
     assert_eq!(entering.recv_timeout(PATIENCE), Ok(()));
-    for _ in 0..super::HISTORY_BATCH {
+    for _ in 0..HISTORY_BATCH {
         assert!(bench.has_captured(0, datagram(Direction::Received)));
     }
     assert_eq!(release.send(()), Ok(()));
@@ -944,7 +945,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
         .collect();
     assert_eq!(
         delivered_letters.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![super::HISTORY_BATCH, 1]
+        vec![HISTORY_BATCH, 1]
     );
     assert!(
         delivered_letters
@@ -957,7 +958,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
 
 #[test]
 fn a_run_sink_hears_each_run_but_no_datagram() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let (feed, heard) = mpsc::channel();
     assert!(
         bench
@@ -991,7 +992,7 @@ fn feed_datagram() -> Feed {
 
 #[test]
 fn a_full_feed_queue_still_hears_a_pause() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let (sink_sender, sink_receiver) = mpsc::channel();
     let (feeds, heard) = mpsc::channel();
     let (release, gate) = mpsc::channel();
@@ -1056,7 +1057,7 @@ fn a_full_feed_queue_still_hears_a_pause() {
 
 #[test]
 fn a_dead_feed_sink_stops_hearing_the_feed() {
-    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let bench = Bench::start(working());
     let live = subscribed(&bench);
     let visits = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&visits);

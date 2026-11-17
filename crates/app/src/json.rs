@@ -53,28 +53,32 @@ impl fmt::Display for Json {
             Self::Time(time) => formatter.write_str(&json_text(&text::rfc3339(*time))),
             Self::Written(written) => formatter.write_str(written),
             Self::Text(content) => formatter.write_str(&json_text(content)),
-            Self::List(items) => {
-                formatter.write_str("[")?;
-                for (position, item) in items.iter().enumerate() {
-                    if position > 0 {
-                        formatter.write_str(",")?;
-                    }
-                    write!(formatter, "{item}")?;
-                }
-                formatter.write_str("]")
-            }
+            Self::List(items) => write_separated(formatter, ("[", "]"), items, |output, item| {
+                write!(output, "{item}")
+            }),
             Self::Object(members) => {
-                formatter.write_str("{")?;
-                for (position, (key, member)) in members.iter().enumerate() {
-                    if position > 0 {
-                        formatter.write_str(",")?;
-                    }
-                    write!(formatter, "{}:{member}", json_text(key))?;
-                }
-                formatter.write_str("}")
+                write_separated(formatter, ("{", "}"), members, |output, (key, member)| {
+                    write!(output, "{}:{member}", json_text(key))
+                })
             }
         }
     }
+}
+
+fn write_separated<Item>(
+    formatter: &mut fmt::Formatter<'_>,
+    (open, close): (&str, &str),
+    items: &[Item],
+    write_item: impl Fn(&mut fmt::Formatter<'_>, &Item) -> fmt::Result,
+) -> fmt::Result {
+    formatter.write_str(open)?;
+    for (position, item) in items.iter().enumerate() {
+        if position > 0 {
+            formatter.write_str(",")?;
+        }
+        write_item(formatter, item)?;
+    }
+    formatter.write_str(close)
 }
 
 #[cfg(test)]

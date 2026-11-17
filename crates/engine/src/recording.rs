@@ -243,12 +243,13 @@ impl Entry {
 
     fn write(&self, formatter: &mut fmt::Formatter<'_>, layout: Layout) -> fmt::Result {
         let keyword = self.keyword().word();
+        let time = Time(self.time());
         match self {
-            Self::Started { time, opening } | Self::Resumed { time, opening } => {
-                write!(formatter, "{} {keyword} {opening}", Time(*time))
+            Self::Started { opening, .. } | Self::Resumed { opening, .. } => {
+                write!(formatter, "{time} {keyword} {opening}")
             }
-            Self::Paused { time, run } | Self::Closed { time, run } => {
-                write!(formatter, "{} {keyword} {run}", Time(*time))
+            Self::Paused { run, .. } | Self::Closed { run, .. } => {
+                write!(formatter, "{time} {keyword} {run}")
             }
             Self::Datagram(datagram) => {
                 let (local, remote) = (
@@ -258,21 +259,18 @@ impl Entry {
                 match layout {
                     Layout::One => write!(
                         formatter,
-                        "{} {keyword} {local} {remote} {}",
-                        Time(datagram.time),
+                        "{time} {keyword} {local} {remote} {}",
                         datagram.bytes
                     ),
                     Layout::Two | Layout::Three => write!(
                         formatter,
-                        "{} {keyword} {local} {remote} {} {}",
-                        Time(datagram.time),
+                        "{time} {keyword} {local} {remote} {} {}",
                         datagram.bytes,
                         Hardware(datagram.sender_hardware)
                     ),
                     Layout::Four => write!(
                         formatter,
-                        "{} {keyword} {local} {remote} {} {} {}",
-                        Time(datagram.time),
+                        "{time} {keyword} {local} {remote} {} {} {}",
                         datagram.bytes,
                         Hardware(datagram.sender_hardware),
                         HeaderFields(datagram.header)
@@ -281,22 +279,18 @@ impl Entry {
             }
             Self::Syn(syn) => write!(
                 formatter,
-                "{} {keyword} {} {} {}",
-                Time(syn.time),
+                "{time} {keyword} {} {} {}",
                 SocketAddr::new(syn.local, syn.ports.local),
                 SocketAddr::new(syn.remote, syn.ports.remote),
                 Hardware(syn.sender_hardware)
             ),
-            Self::Note { time, note } => write!(formatter, "{} {keyword} {note}", Time(*time)),
-            Self::Statistics { time, statistics } => write!(
+            Self::Note { note, .. } => write!(formatter, "{time} {keyword} {note}"),
+            Self::Statistics { statistics, .. } => write!(
                 formatter,
-                "{} {keyword} {} {} {}",
-                Time(*time),
-                statistics.run,
-                statistics.statistics.received,
-                statistics.statistics.dropped
+                "{time} {keyword} {} {} {}",
+                statistics.run, statistics.statistics.received, statistics.statistics.dropped
             ),
-            Self::Ended { time } => write!(formatter, "{} {keyword}", Time(*time)),
+            Self::Ended { .. } => write!(formatter, "{time} {keyword}"),
         }
     }
 
@@ -340,6 +334,14 @@ enum Open {
     Paused(RunNumber),
 }
 
+impl Open {
+    fn number(self) -> RunNumber {
+        match self {
+            Self::Live(number) | Self::Paused(number) => number,
+        }
+    }
+}
+
 impl Runs {
     #[must_use]
     pub fn new() -> Self {
@@ -377,10 +379,10 @@ impl Runs {
         match self.open {
             None => {}
             Some(Open::Paused(_)) if lifecycle == RunLifecycle::Resumed => {}
-            Some(Open::Live(open) | Open::Paused(open)) => {
+            Some(held) => {
                 return Err(ReadError::Run {
                     named: run,
-                    open: Some(open),
+                    open: Some(held.number()),
                 });
             }
         }
@@ -390,10 +392,10 @@ impl Runs {
 
     fn check(&self, run: RunNumber) -> Result<(), ReadError> {
         match self.open {
-            Some(Open::Live(open) | Open::Paused(open)) if open == run => Ok(()),
-            Some(Open::Live(open) | Open::Paused(open)) => Err(ReadError::Run {
+            Some(held) if held.number() == run => Ok(()),
+            Some(held) => Err(ReadError::Run {
                 named: run,
-                open: Some(open),
+                open: Some(held.number()),
             }),
             None => Err(ReadError::Run {
                 named: run,
@@ -566,6 +568,14 @@ impl<R: BufRead> Iterator for Entries<R> {
     }
 }
 
+type SplitFields<'text> = (
+    &'text str,
+    &'text str,
+    &'text str,
+    &'text str,
+    Option<[&'text str; 4]>,
+);
+
 #[must_use]
 pub fn first_line() -> String {
     format!("{TITLE} {}", Layout::NUMBER)
@@ -683,13 +693,8 @@ fn opening(fields: &str) -> Option<Opening> {
     })
 }
 
-fn datagram(
-    time: SystemTime,
-    direction: Direction,
-    fields: &str,
-    layout: Layout,
-) -> Option<Datagram> {
-    let (local, remote, bytes, address, header_fields) = match layout {
+fn split_fields(fields: &str, layout: Layout) -> Option<SplitFields<'_>> {
+    Some(match layout {
         Layout::One => {
             let [local, remote, bytes] = exactly(fields, ' ')?;
             (local, remote, bytes, ABSENT, None)
@@ -717,11 +722,24 @@ fn datagram(
                 Some([hop_limit, differentiated, congestion, flags]),
             )
         }
-    };
-    let hardware = match address {
-        ABSENT => None,
-        text => Some(hardware(text)?),
-    };
+    })
+}
+
+fn optional_hardware(address: &str) -> Option<Hardware> {
+    match address {
+        ABSENT => Some(Hardware(None)),
+        text => hardware(text).map(|parsed| Hardware(Some(parsed))),
+    }
+}
+
+fn datagram(
+    time: SystemTime,
+    direction: Direction,
+    fields: &str,
+    layout: Layout,
+) -> Option<Datagram> {
+    let (local, remote, bytes, address, header_fields) = split_fields(fields, layout)?;
+    let Hardware(hardware) = optional_hardware(address)?;
     let (local_endpoint, remote_endpoint) = endpoints(local, remote)?;
     if !layout.has_ipv6() && (local_endpoint.is_ipv6() || remote_endpoint.is_ipv6()) {
         return None;
@@ -760,10 +778,7 @@ fn datagram(
 fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
     let [local, remote, address] = exactly(fields, ' ')?;
     let (local_endpoint, remote_endpoint) = endpoints(local, remote)?;
-    let hardware = match address {
-        ABSENT => None,
-        text => Some(hardware(text)?),
-    };
+    let Hardware(hardware) = optional_hardware(address)?;
     Some(Syn {
         remote: remote_endpoint.ip(),
         local: local_endpoint.ip(),

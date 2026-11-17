@@ -95,8 +95,8 @@ fn computer(adapters: Vec<Adapter>) -> TestCapture {
     TestCapture::with(adapters, Opening::Panics)
 }
 
-fn delivering(adapters: Vec<Adapter>, events: Vec<Observation>) -> TestCapture {
-    TestCapture::with(adapters, Opening::Delivers(events))
+fn delivering(events: Vec<Observation>) -> TestCapture {
+    TestCapture::with(vec![wi_fi(), hotspot()], Opening::Delivers(events))
 }
 
 fn sharing() -> Adapter {
@@ -121,7 +121,7 @@ fn peer(remote: Ipv4Addr, local_hardware: Option<[u8; 6]>) -> Observation {
 
 #[test]
 fn says_when_npcap_is_missing_broken_or_too_old() {
-    let too_old = outdated_npcap(1, 85).expect_err("1.85 is below the least Sniffer accepts");
+    let too_old = outdated_npcap().expect_err("1.85 is below the least Sniffer accepts");
     for problem in [Defect::Missing, Defect::Broken, too_old] {
         let check = checked(computer(vec![wi_fi()]).refusing(problem), None);
         assert_eq!(check.findings, [Finding::Npcap(problem)]);
@@ -273,7 +273,7 @@ fn keeps_what_windows_could_not_read_beside_a_console_it_did_not_see() {
 fn says_no_console_sent_a_packet_it_keeps_while_it_captured() {
     let scratch = Scratch::new();
     let (sniffer, check) = captured(
-        delivering(vec![wi_fi(), hotspot()], Vec::new()),
+        delivering(Vec::new()),
         ScriptedNeighbours::default(),
         &scratch,
         |_| true,
@@ -289,12 +289,7 @@ fn says_no_console_sent_a_packet_it_keeps_while_it_captured() {
 #[test]
 fn lists_the_devices_windows_names_when_none_of_them_sent() {
     let scratch = Scratch::new();
-    let (sniffer, check) = captured(
-        delivering(vec![wi_fi(), hotspot()], Vec::new()),
-        connected(),
-        &scratch,
-        |_| true,
-    );
+    let (sniffer, check) = captured(delivering(Vec::new()), connected(), &scratch, |_| true);
     let [Finding::NoConsoleSeen(none)] = check.findings.as_slice() else {
         panic!("one finding about the console: {:?}", check.findings);
     };
@@ -314,7 +309,7 @@ fn counts_the_packets_that_came_for_a_device_before_it_sent() {
         ..Datagram::sample(GOOGLE.into())
     });
     let (sniffer, check) = captured(
-        delivering(vec![wi_fi(), hotspot()], vec![received]),
+        delivering(vec![received]),
         ScriptedNeighbours::default(),
         &scratch,
         |capture| capture.packets_before_console_sent == 1,
@@ -330,13 +325,10 @@ fn counts_the_packets_that_came_for_a_device_before_it_sent() {
 fn sees_the_console_once_it_sends_and_finds_nothing_wrong() {
     let scratch = Scratch::new();
     let (sniffer, check) = captured(
-        delivering(
-            vec![wi_fi(), hotspot()],
-            vec![
-                peer(GOOGLE, Some(CONSOLE)),
-                peer(Ipv4Addr::new(1, 1, 1, 1), Some(CONSOLE)),
-            ],
-        ),
+        delivering(vec![
+            peer(GOOGLE, Some(CONSOLE)),
+            peer(Ipv4Addr::new(1, 1, 1, 1), Some(CONSOLE)),
+        ]),
         connected(),
         &scratch,
         |capture| capture.peer_count == 2,
@@ -350,14 +342,11 @@ fn sees_the_console_once_it_sends_and_finds_nothing_wrong() {
 fn says_how_many_teredo_and_ipv6_packets_it_cannot_turn_into_a_peer() {
     let scratch = Scratch::new();
     let (sniffer, check) = captured(
-        delivering(
-            vec![wi_fi(), hotspot()],
-            vec![
-                Observation::Unread(Unread::Teredo),
-                Observation::Unread(Unread::Ipv6),
-                Observation::Unread(Unread::Ipv6),
-            ],
-        ),
+        delivering(vec![
+            Observation::Unread(Unread::Teredo),
+            Observation::Unread(Unread::Ipv6),
+            Observation::Unread(Unread::Ipv6),
+        ]),
         ScriptedNeighbours::default(),
         &scratch,
         |capture| capture.unread_teredo == 1 && capture.unread_ipv6 == 2,
@@ -373,10 +362,7 @@ fn says_how_many_teredo_and_ipv6_packets_it_cannot_turn_into_a_peer() {
 #[test]
 fn says_when_a_chosen_device_leaves_out_the_packets_of_every_other_device() {
     let scratch = Scratch::new();
-    let capture = delivering(
-        vec![wi_fi(), hotspot()],
-        vec![peer(GOOGLE, Some(OTHER_DEVICE))],
-    );
+    let capture = delivering(vec![peer(GOOGLE, Some(OTHER_DEVICE))]);
     let sniffer = engine(capture, ScriptedNeighbours::default(), &scratch);
     assert!(sniffer.choose_device(DeviceChoice::Device(CONSOLE)));
     assert_eq!(
@@ -403,7 +389,7 @@ fn says_when_a_chosen_device_leaves_out_the_packets_of_every_other_device() {
 #[test]
 fn says_when_a_chosen_device_matches_nothing_because_packets_carry_no_hardware_address() {
     let scratch = Scratch::new();
-    let capture = delivering(vec![wi_fi(), hotspot()], vec![peer(GOOGLE, None)]);
+    let capture = delivering(vec![peer(GOOGLE, None)]);
     let sniffer = engine(capture, ScriptedNeighbours::default(), &scratch);
     assert!(sniffer.choose_device(DeviceChoice::Device(CONSOLE)));
     assert_eq!(
@@ -432,14 +418,11 @@ fn says_which_rules_hide_every_peer() {
     let scratch = Scratch::new();
     let other = Ipv4Addr::new(1, 1, 1, 1);
     let sniffer = engine(
-        delivering(
-            vec![wi_fi(), hotspot()],
-            vec![
-                peer(GOOGLE, Some(CONSOLE)),
-                peer(other, Some(CONSOLE)),
-                peer(Ipv4Addr::new(9, 9, 9, 9), Some(CONSOLE)),
-            ],
-        ),
+        delivering(vec![
+            peer(GOOGLE, Some(CONSOLE)),
+            peer(other, Some(CONSOLE)),
+            peer(Ipv4Addr::new(9, 9, 9, 9), Some(CONSOLE)),
+        ]),
         connected(),
         &scratch,
     );
@@ -489,13 +472,10 @@ fn says_which_rules_hide_every_peer() {
 fn counts_the_peers_one_rule_hides() {
     let scratch = Scratch::new();
     let sniffer = engine(
-        delivering(
-            vec![wi_fi(), hotspot()],
-            vec![
-                peer(GOOGLE, Some(CONSOLE)),
-                peer(Ipv4Addr::new(8, 8, 4, 4), Some(CONSOLE)),
-            ],
-        ),
+        delivering(vec![
+            peer(GOOGLE, Some(CONSOLE)),
+            peer(Ipv4Addr::new(8, 8, 4, 4), Some(CONSOLE)),
+        ]),
         connected(),
         &scratch,
     );
@@ -523,13 +503,10 @@ fn counts_the_peers_one_rule_hides() {
 fn finds_nothing_wrong_while_a_peer_a_rule_leaves_shown_is_not_a_server() {
     let scratch = Scratch::new();
     let sniffer = engine(
-        delivering(
-            vec![wi_fi(), hotspot()],
-            vec![
-                peer(GOOGLE, Some(CONSOLE)),
-                peer(Ipv4Addr::new(1, 1, 1, 1), Some(CONSOLE)),
-            ],
-        ),
+        delivering(vec![
+            peer(GOOGLE, Some(CONSOLE)),
+            peer(Ipv4Addr::new(1, 1, 1, 1), Some(CONSOLE)),
+        ]),
         connected(),
         &scratch,
     );
@@ -556,7 +533,7 @@ fn finds_nothing_wrong_while_a_peer_a_rule_leaves_shown_is_not_a_server() {
 #[test]
 fn says_when_the_adapter_went_away_while_it_captured() {
     let scratch = Scratch::new();
-    let capture = delivering(vec![wi_fi(), hotspot()], Vec::new());
+    let capture = delivering(Vec::new());
     let sniffer = engine(capture.clone(), connected(), &scratch);
     assert_eq!(
         sniffer.ready(

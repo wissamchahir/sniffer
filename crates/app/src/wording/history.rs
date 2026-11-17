@@ -1,5 +1,3 @@
-use std::time::{Duration, SystemTime};
-
 use sniffer_engine::analysis::Spread;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::ports::PortTrail;
@@ -40,20 +38,8 @@ pub(crate) fn seen(seen: SeenCounts) -> String {
 pub(crate) fn peer_notes(notes: &PeerNotes) -> [String; 3] {
     let lists: Vec<String> = notes.lists.iter().map(|list| shown(list)).collect();
     [
-        format!(
-            "Label: {}",
-            notes
-                .label
-                .as_ref()
-                .map_or_else(|| NONE.to_owned(), |label| shown(label))
-        ),
-        format!(
-            "Note: {}",
-            notes
-                .note
-                .as_ref()
-                .map_or_else(|| NONE.to_owned(), |note| shown(note))
-        ),
+        format!("Label: {}", or_text(notes.label.as_deref(), NONE, shown)),
+        format!("Note: {}", or_text(notes.note.as_deref(), NONE, shown)),
         format!(
             "Lists: {}",
             if lists.is_empty() {
@@ -74,69 +60,88 @@ pub(crate) fn times_rows(times: Overview) -> [Vec<String>; 6] {
         ],
         vec![
             "Rejoins".to_owned(),
-            count_text(
+            or_text(
                 times
                     .last_session
                     .map(|present_times| present_times.rejoins),
+                UNKNOWN,
+                |count| count.to_string(),
             ),
-            count_text(times.all_time.map(|present_times| present_times.rejoins)),
+            or_text(
+                times.all_time.map(|present_times| present_times.rejoins),
+                UNKNOWN,
+                |count| count.to_string(),
+            ),
         ],
         vec![
             "First seen".to_owned(),
-            time_text(
+            or_text(
                 times
                     .last_session
                     .map(|present_times| present_times.first_seen),
+                UNKNOWN,
+                utc,
             ),
-            time_text(times.all_time.map(|present_times| present_times.first_seen)),
+            or_text(
+                times.all_time.map(|present_times| present_times.first_seen),
+                UNKNOWN,
+                utc,
+            ),
         ],
         vec![
             "Last seen".to_owned(),
-            time_text(
+            or_text(
                 times
                     .last_session
                     .map(|present_times| present_times.last_seen),
+                UNKNOWN,
+                utc,
             ),
-            time_text(times.all_time.map(|present_times| present_times.last_seen)),
+            or_text(
+                times.all_time.map(|present_times| present_times.last_seen),
+                UNKNOWN,
+                utc,
+            ),
         ],
         vec![
             "Last rejoin".to_owned(),
-            rejoin_text(
+            or_text(
                 times
                     .last_session
                     .and_then(|present_times| present_times.last_rejoin),
+                NEVER,
+                utc,
             ),
-            rejoin_text(
+            or_text(
                 times
                     .all_time
                     .and_then(|present_times| present_times.last_rejoin),
+                NEVER,
+                utc,
             ),
         ],
         vec![
             "Time stayed".to_owned(),
-            stay_text(times.last_session.map(|present_times| present_times.stayed)),
-            stay_text(times.all_time.map(|present_times| present_times.stayed)),
+            or_text(
+                times.last_session.map(|present_times| present_times.stayed),
+                UNKNOWN,
+                duration,
+            ),
+            or_text(
+                times.all_time.map(|present_times| present_times.stayed),
+                UNKNOWN,
+                duration,
+            ),
         ],
     ]
 }
 
-fn count_text(count: Option<u64>) -> String {
-    count.map_or_else(
-        || UNKNOWN.to_owned(),
-        |present_count| present_count.to_string(),
-    )
-}
-
-fn time_text(time: Option<SystemTime>) -> String {
-    time.map_or_else(|| UNKNOWN.to_owned(), utc)
-}
-
-fn rejoin_text(time: Option<SystemTime>) -> String {
-    time.map_or_else(|| NEVER.to_owned(), utc)
-}
-
-fn stay_text(stayed: Option<Duration>) -> String {
-    stayed.map_or_else(|| UNKNOWN.to_owned(), duration)
+fn or_text<Value>(
+    value: Option<Value>,
+    absent: &str,
+    show: impl FnOnce(Value) -> String,
+) -> String {
+    value.map_or_else(|| absent.to_owned(), show)
 }
 
 pub(crate) fn join_lines(join: &StoredJoin) -> [String; 8] {
@@ -182,13 +187,13 @@ pub(crate) fn port_trail(trail: &PortTrail) -> String {
 fn ports(side: &str, trail: Option<PortTrail>) -> String {
     match trail {
         Some(present_trail) => format!("  {side} ports: {}", port_trail(&present_trail)),
-        None => format!("  {side} ports: none"),
+        None => format!("  {side} ports: {NONE}"),
     }
 }
 
 fn peaks(direction: &str, peaks: Peaks) -> String {
     if peaks.packets.is_none() && peaks.bytes.is_none() {
-        return format!("  Highest {direction}: none");
+        return format!("  Highest {direction}: {NONE}");
     }
     format!(
         "  Highest {direction}: {}, {}",
@@ -217,14 +222,14 @@ fn size_line(direction: &str, traffic: Traffic) -> String {
             text::average_size(average),
             text::size(u64::from(sizes.largest))
         ),
-        _ if traffic.packets == 0 => format!("    {direction} packet sizes: none"),
+        _ if traffic.packets == 0 => format!("    {direction} packet sizes: {NONE}"),
         _ => format!("    {direction} packet sizes: not recorded"),
     }
 }
 
 fn gaps_line(gaps: Option<Spread>) -> String {
     let Some(spread) = gaps else {
-        return "  Time between packets: none".to_owned();
+        return format!("  Time between packets: {NONE}");
     };
     format!(
         "  Time between packets: {} ms median, {} to {} ms middle half, {} ms smallest, {} ms largest, over the last {}",

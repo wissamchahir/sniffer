@@ -16,6 +16,14 @@ pub(super) struct Waiting {
 }
 
 impl Waiting {
+    fn new(address: IpAddr, not_before: Instant, host: Option<HostName>) -> Self {
+        Self {
+            address,
+            not_before,
+            host,
+        }
+    }
+
     pub(super) fn due(&self, bootstrap: &Bootstrap, hosts: &Hosts) -> Instant {
         let stored = self.host.as_ref().and_then(|host| hosts.until(host));
         let started = bootstrap
@@ -36,11 +44,8 @@ pub(super) struct Queue {
 
 impl Queue {
     pub(super) fn add(&mut self, address: IpAddr, not_before: Instant, host: Option<HostName>) {
-        self.waiting.push_back(Waiting {
-            address,
-            not_before,
-            host,
-        });
+        self.waiting
+            .push_back(Waiting::new(address, not_before, host));
     }
 
     pub(super) fn add_first(
@@ -49,11 +54,8 @@ impl Queue {
         not_before: Instant,
         host: Option<HostName>,
     ) {
-        self.waiting.push_front(Waiting {
-            address,
-            not_before,
-            host,
-        });
+        self.waiting
+            .push_front(Waiting::new(address, not_before, host));
     }
 
     pub(super) fn due(&mut self, now: Moment) -> Option<Waiting> {
@@ -68,10 +70,13 @@ impl Queue {
         self.waiting.remove(position)
     }
 
-    pub(super) fn failed(&mut self, address: IpAddr) -> Duration {
+    pub(super) fn fail(&mut self, address: IpAddr) {
         let failures = self.failures.entry(address).or_insert(0);
         *failures = failures.saturating_add(1);
-        retry::delay(*failures)
+    }
+
+    pub(super) fn retry_delay(&self, address: IpAddr) -> Duration {
+        retry::delay(self.failures.get(&address).copied().unwrap_or_default())
     }
 
     pub(super) fn succeed(&mut self, address: IpAddr) {
@@ -93,14 +98,11 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
     use std::time::Duration;
 
     use super::Queue;
+    use crate::lookups::service::tests::{CONSOLE, GOOGLE};
     use crate::test_support;
-
-    const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
-    const CONSOLE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 137, 2));
 
     #[test]
     fn keeps_waiting_addresses_in_the_order_they_become_due() {
@@ -126,10 +128,14 @@ mod tests {
     #[test]
     fn keeps_a_failure_streak_for_each_address_until_it_succeeds() {
         let mut queue = Queue::default();
-        assert_eq!(queue.failed(GOOGLE), Duration::from_mins(1));
-        assert_eq!(queue.failed(GOOGLE), Duration::from_mins(2));
-        assert_eq!(queue.failed(CONSOLE), Duration::from_mins(1));
+        queue.fail(GOOGLE);
+        assert_eq!(queue.retry_delay(GOOGLE), Duration::from_mins(1));
+        queue.fail(GOOGLE);
+        assert_eq!(queue.retry_delay(GOOGLE), Duration::from_mins(2));
+        queue.fail(CONSOLE);
+        assert_eq!(queue.retry_delay(CONSOLE), Duration::from_mins(1));
         queue.succeed(GOOGLE);
-        assert_eq!(queue.failed(GOOGLE), Duration::from_mins(1));
+        queue.fail(GOOGLE);
+        assert_eq!(queue.retry_delay(GOOGLE), Duration::from_mins(1));
     }
 }

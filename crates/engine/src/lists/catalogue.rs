@@ -10,7 +10,7 @@ use Freshness::{IfChanged, Unconditional};
 use Role::{GameServer, Hosting, Relay, Satellite, Vpn};
 
 const CAPTURE_LIMIT: u64 = 5_000_000;
-pub(crate) const GROWTH: u64 = 4;
+const GROWTH: u64 = 4;
 const BRIANHAMA_LICENSE: &str = include_str!("brianhama-license.txt");
 const GLUETUN: Credit = Credit {
     owner: "gluetun",
@@ -778,8 +778,13 @@ impl Bytes {
         Self(bytes)
     }
 
+    #[cfg(any(test, feature = "fuzzing"))]
     pub(crate) const fn value(self) -> u64 {
         self.0
+    }
+
+    pub(crate) const fn ceiling(self) -> u64 {
+        self.0.saturating_mul(GROWTH)
     }
 }
 
@@ -845,7 +850,7 @@ impl Expected {
     }
 
     pub(crate) fn ceiling(&self) -> u64 {
-        self.measured.value().saturating_mul(GROWTH)
+        self.measured.ceiling()
     }
 }
 
@@ -860,7 +865,7 @@ impl CatalogueEntry {
     }
 
     pub(crate) fn is_large(&self) -> bool {
-        self.largest_measured().value().saturating_mul(GROWTH) > CAPTURE_LIMIT
+        self.largest_measured().ceiling() > CAPTURE_LIMIT
     }
 
     pub(crate) fn ceiling(&self) -> u64 {
@@ -868,7 +873,7 @@ impl CatalogueEntry {
             Provider::Feed(download) => download.expected.ceiling(),
             Provider::Page { file, .. } => file.ceiling(),
             Provider::Checksummed { file, .. } => file.expected.ceiling(),
-            Provider::Monthly { unpacked, .. } => unpacked.value().saturating_mul(GROWTH),
+            Provider::Monthly { unpacked, .. } => unpacked.ceiling(),
         }
     }
 }

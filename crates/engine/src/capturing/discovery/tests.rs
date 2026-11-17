@@ -8,7 +8,7 @@ use crate::capturing::fixture::{
     BLUETOOTH, HOME, HOTSPOT, IDLE, SHARED, WIFI, computer_adapters, listing, named, npcap, ready,
     running,
 };
-use crate::capturing::state::{RunList, Transition};
+use crate::capturing::run::{RunList, Transition};
 use crate::capturing::{CaptureState, Capturing, Run, RunNumber, StartAnswer};
 
 #[test]

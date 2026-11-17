@@ -528,7 +528,10 @@ fn ready(sniffer: &Sniffer) {
     assert!(test_support::has_started(sniffer));
 }
 
-fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
+fn capture_only(shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
+    let load = Load::Memory {
+        total: CEILING_DATAGRAMS,
+    };
     let delivered = Arc::new(AtomicU64::new(0));
     let sniffer = TestEngine::default()
         .capturing(flood_system(load, shape, &delivered))
@@ -538,14 +541,11 @@ fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
     (sniffer, delivered)
 }
 
-fn full_engine(
-    load: Load,
-    shape: Shape,
-) -> (Sniffer, Arc<AtomicU64>, recorder::Recording, Scratch) {
+fn full_engine(shape: Shape) -> (Sniffer, Arc<AtomicU64>, recorder::Recording, Scratch) {
     let delivered = Arc::new(AtomicU64::new(0));
     let scratch = Scratch::new();
     let sniffer = TestEngine::default()
-        .capturing(flood_system(load, shape, &delivered))
+        .capturing(flood_system(Load::Loopback, shape, &delivered))
         .keeping(&scratch)
         .with_session(
             Numbers::read(REPORT).expect("the report reads"),
@@ -604,7 +604,7 @@ fn start_blasters(target: SocketAddr) -> (Arc<AtomicU64>, Arc<AtomicBool>, Vec<J
 fn flood(shape: Shape) {
     let receiver = UdpSocket::bind((Ipv4Addr::from(LOOPBACK_PEER), 0)).expect("a receiving socket");
     let target = receiver.local_addr().expect("its address");
-    let (sniffer, delivered, recorder, scratch) = full_engine(Load::Loopback, shape);
+    let (sniffer, delivered, recorder, scratch) = full_engine(shape);
     assert!(test_support::until(&sniffer, || {
         matches!(
             sniffer.capture().state,
@@ -696,12 +696,7 @@ fn flood(shape: Shape) {
 
 #[expect(clippy::print_stdout, reason = "the test reports by printing")]
 fn ceiling(shape: Shape) {
-    let (sniffer, delivered) = capture_only(
-        Load::Memory {
-            total: CEILING_DATAGRAMS,
-        },
-        shape,
-    );
+    let (sniffer, delivered) = capture_only(shape);
     let start = Instant::now();
     let total = u64::from(CEILING_DATAGRAMS);
     let mut read_in = None;

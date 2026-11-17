@@ -25,7 +25,7 @@ use crate::watching::DeviceChoice;
 const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
 const BAD_ROWS: &[u8] = include_bytes!("../../../tests/fixtures/notebook-bad-rows.sqlite");
 
-fn edit(database: &Database, change: &Edit, _seconds: u64) -> Result<(), EditError> {
+fn edit(database: &Database, change: &Edit) -> Result<(), EditError> {
     apply(database, change).map(|_| ())
 }
 
@@ -111,8 +111,8 @@ fn keeps_every_kind_of_change_across_a_reopen() {
             is_enabled: false,
         }),
     ];
-    for (seconds, change) in (1..).zip(changes) {
-        assert_eq!(edit(&database, &change, seconds), Ok(()));
+    for change in changes {
+        assert_eq!(edit(&database, &change), Ok(()));
     }
     add_rule(&database, &key(RuleKind::Network, "AS13335")).expect("a network rule");
     let hosting = add_rule(&database, &key(RuleKind::Type, "Hosting")).expect("a hosting rule");
@@ -184,7 +184,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
             text: NonEmptyText::parse(" \t\n"),
         },
     ] {
-        assert_eq!(edit(&database, &change, 1), Ok(()));
+        assert_eq!(edit(&database, &change), Ok(()));
     }
     let loaded = opened(&database);
     let friend = notes(&loaded, FRIEND.into());
@@ -198,8 +198,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
             &Edit::RemoveFromList {
                 list: "Friends".to_owned(),
                 peer: FRIEND.into()
-            },
-            2
+            }
         ),
         Ok(())
     );
@@ -209,8 +208,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
             &Edit::Note {
                 peer: FRIEND.into(),
                 text: None
-            },
-            2
+            }
         ),
         Ok(())
     );
@@ -228,8 +226,7 @@ fn keeps_the_chosen_adapter_and_the_line_target_across_changes() {
             &database,
             &Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
                 "{D2C4A6E8-1B3D}",
-            )))),
-            1
+            ))))
         ),
         Ok(())
     );
@@ -242,23 +239,21 @@ fn keeps_the_chosen_adapter_and_the_line_target_across_changes() {
     assert_eq!(
         edit(
             &database,
-            &Edit::from(SettingValue::Adapter(Choice::Automatic)),
-            2
+            &Edit::from(SettingValue::Adapter(Choice::Automatic))
         ),
         Ok(())
     );
     assert_eq!(opened(&database).settings.choice(), &Choice::Automatic);
     let target = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
     assert_eq!(
-        edit(&database, &Edit::from(SettingValue::LineTarget(target)), 2),
+        edit(&database, &Edit::from(SettingValue::LineTarget(target))),
         Ok(())
     );
     assert_eq!(opened(&database).settings.line_target(), target);
     assert_eq!(
         edit(
             &database,
-            &Edit::from(SettingValue::LineTarget(FRIEND.into())),
-            3
+            &Edit::from(SettingValue::LineTarget(FRIEND.into()))
         ),
         Ok(())
     );
@@ -321,8 +316,7 @@ fn refuses_a_blank_list_name_and_a_peer_that_is_not_on_the_list() {
             &Edit::AddToList {
                 list: " ".to_owned(),
                 peer: FRIEND.into()
-            },
-            7
+            }
         ),
         Err(EditError::EmptyListName)
     );
@@ -332,8 +326,7 @@ fn refuses_a_blank_list_name_and_a_peer_that_is_not_on_the_list() {
             &Edit::RemoveFromList {
                 list: " ".to_owned(),
                 peer: FRIEND.into()
-            },
-            7
+            }
         ),
         Err(EditError::EmptyListName)
     );
@@ -343,8 +336,7 @@ fn refuses_a_blank_list_name_and_a_peer_that_is_not_on_the_list() {
             &Edit::RemoveFromList {
                 list: "Never".to_owned(),
                 peer: FRIEND.into()
-            },
-            7
+            }
         ),
         Err(EditError::NotOnList)
     );
@@ -593,7 +585,7 @@ fn reads_whether_lookups_are_enabled_or_the_default_of_on() {
     let database = File::Notebook.open(scratch.path()).expect("it opens");
     assert!(opened(&database).settings.is_lookups_enabled());
     assert_eq!(
-        edit(&database, &Edit::from(SettingValue::Lookups(false)), 1),
+        edit(&database, &Edit::from(SettingValue::Lookups(false))),
         Ok(())
     );
     assert!(!opened(&database).settings.is_lookups_enabled());
@@ -604,7 +596,7 @@ fn reads_whether_lookups_are_enabled_or_the_default_of_on() {
         .expect("SQLite stores the row");
     assert!(opened(&database).settings.is_lookups_enabled());
     assert_eq!(
-        edit(&database, &Edit::from(SettingValue::Lookups(true)), 2),
+        edit(&database, &Edit::from(SettingValue::Lookups(true))),
         Ok(())
     );
     assert!(opened(&database).settings.is_lookups_enabled());
@@ -623,7 +615,7 @@ fn reads_the_line_target_or_the_default() {
     assert_eq!(opened(&database).settings.line_target(), DEFAULT_TARGET);
     let ipv6 = "2606:4700:4700::1111".parse().expect("an address");
     assert_eq!(
-        edit(&database, &Edit::from(SettingValue::LineTarget(ipv6)), 1),
+        edit(&database, &Edit::from(SettingValue::LineTarget(ipv6))),
         Ok(())
     );
     assert_eq!(opened(&database).settings.line_target(), ipv6);

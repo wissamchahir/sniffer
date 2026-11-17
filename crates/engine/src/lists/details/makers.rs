@@ -1,11 +1,10 @@
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, UNIX_EPOCH};
 
     use crate::lists::details::holding_at;
     use crate::source::{Source, Sourced};
     use crate::test_support::fixtures::CLOUDFLARE_ONE_NETWORK;
-    use crate::test_support::{self, NOW};
+    use crate::test_support::{self, clock};
 
     const IEEE_BLOCK: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,C85CE2,IEEE Registration Authority,445 Hoes Lane Piscataway NJ US 08554 \r\n";
     const MEDIUM: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-M,C85CE27,SYNERGY SYSTEMS AND SOLUTIONS,\"A1526, GREEN FIELDS COLONY Faridabad HARYANA IN 121001 \"\r\n";
@@ -19,7 +18,7 @@ mod tests {
                 ("cloudflare", CLOUDFLARE_ONE_NETWORK),
                 ("ieee-oui", REGISTRY),
             ],
-            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
+            Some(clock()),
         );
         assert_eq!(
             lists.maker([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]).as_deref(),
@@ -29,10 +28,7 @@ mod tests {
             lists.sourced_maker([0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03]),
             Some(Sourced {
                 value: "Nokia Shanghai Bell Co., Ltd.".to_owned(),
-                source: Source::list(
-                    test_support::catalogue_entry("ieee-oui"),
-                    UNIX_EPOCH + Duration::from_secs(NOW),
-                ),
+                source: Source::list(test_support::catalogue_entry("ieee-oui"), clock()),
             })
         );
         assert_eq!(lists.maker([0xAC, 0xDE, 0x48, 0, 0, 0]), None);
@@ -51,14 +47,11 @@ mod tests {
     #[test]
     fn names_the_maker_of_a_medium_assignment_inside_an_ieee_block() {
         let hardware = [0xC8, 0x5C, 0xE2, 0x7A, 0xBC, 0xDE];
-        let lists = holding_at(
-            &[("ieee-oui", IEEE_BLOCK)],
-            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
-        );
+        let lists = holding_at(&[("ieee-oui", IEEE_BLOCK)], Some(clock()));
         assert_eq!(lists.maker(hardware), None);
         let lists_with_medium = holding_at(
             &[("ieee-oui", IEEE_BLOCK), ("ieee-mam", MEDIUM)],
-            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
+            Some(clock()),
         );
         assert_eq!(
             lists_with_medium.maker(hardware).as_deref(),
@@ -74,7 +67,7 @@ mod tests {
                 .map(|maker| maker.source),
             Some(Source::list(
                 test_support::catalogue_entry("ieee-mam"),
-                UNIX_EPOCH + Duration::from_secs(NOW),
+                clock(),
             ))
         );
     }
@@ -85,7 +78,7 @@ mod tests {
         let hardware = [0x8C, 0x1F, 0x64, 0xAF, 0xA1, 0x23];
         let lists = holding_at(
             &[("ieee-oui", ieee_block), ("ieee-mas", SMALL)],
-            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
+            Some(clock()),
         );
         assert_eq!(
             lists.maker(hardware).as_deref(),
@@ -100,7 +93,7 @@ mod tests {
         let individual = b"Registry,Assignment,Organization Name,Organization Address\r\nIAB,40D8550D7,Avant Technologies,Road 156 Caguas West Ind. Park Caguas  PR 00726 \r\n";
         let lists = holding_at(
             &[("ieee-oui", ieee_block), ("ieee-iab", individual)],
-            Some(UNIX_EPOCH + Duration::from_secs(NOW)),
+            Some(clock()),
         );
         assert_eq!(
             lists.maker([0x40, 0xD8, 0x55, 0x0D, 0x71, 0x23]).as_deref(),

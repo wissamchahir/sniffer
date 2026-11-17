@@ -7,12 +7,7 @@ pub(crate) fn approve(
     confirmations: &[Target],
     locations: &Locations,
 ) -> Result<Vec<Approved>, Refusal> {
-    if let Some(stray) = confirmations
-        .iter()
-        .find(|confirmation| !targets.contains(confirmation))
-    {
-        return Err(Refusal::Stray(stray.clone()));
-    }
+    refuse_stray(confirmations, &targets)?;
     let mut confirmed = Vec::with_capacity(confirmations.len());
     let mut approved = Vec::with_capacity(targets.len());
     for target in targets {
@@ -25,12 +20,17 @@ pub(crate) fn approve(
         }
         approved.push(Approved { target });
     }
+    refuse_stray(confirmations, &confirmed)?;
+    Ok(approved)
+}
+
+fn refuse_stray(confirmations: &[Target], known: &[Target]) -> Result<(), Refusal> {
     match confirmations
         .iter()
-        .find(|confirmation| !confirmed.contains(confirmation))
+        .find(|confirmation| !known.contains(confirmation))
     {
         Some(stray) => Err(Refusal::Stray(stray.clone())),
-        None => Ok(approved),
+        None => Ok(()),
     }
 }
 

@@ -27,10 +27,6 @@ fn a_tree() -> impl Strategy<Value = Json> {
     })
 }
 
-fn printed(json: &Json) -> String {
-    print(json)
-}
-
 fn a_list_of_values(values: usize) -> Vec<u8> {
     let mut text = String::with_capacity(values.saturating_mul(2).saturating_add(2));
     text.push('[');
@@ -150,7 +146,7 @@ fn prints_text_with_only_the_escapes_json_needs() {
         ("unicode", text("caf\u{e9}")),
     ]);
     assert_eq!(
-        printed(&tree),
+        print(&tree),
         concat!(
             r#"{"quote":"\"quoted\"","backslash":"a\\b","controls":"tab\u0009newline\u000areturn\u000d","unicode":"caf"#,
             "\u{e9}",
@@ -189,7 +185,7 @@ proptest! {
 
     #[test]
     fn reads_back_every_tree_it_prints(tree in a_tree()) {
-        let text = printed(&tree);
+        let text = print(&tree);
         prop_assert_eq!(parse(text.as_bytes()), Some(tree), "{}", text);
     }
 

@@ -142,17 +142,15 @@ impl LookupSystem for ScriptedSystem {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::mpsc;
     use std::time::Duration;
 
     use super::ScriptedSystem;
     use crate::lookups::hostname::{Data, DnsRecord, Section, Status, reply};
+    use crate::lookups::service::tests::{GOOGLE, GOOGLE_V6};
     use crate::lookups::{DnsReply, Family, HostnameFailure, LookupSystem as _, Question};
     use crate::service::Sink;
-
-    const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
-    const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
 
     fn answer(lookups: &ScriptedSystem, question: &Question) -> Vec<DnsReply> {
         let (sender, receiver) = mpsc::channel();

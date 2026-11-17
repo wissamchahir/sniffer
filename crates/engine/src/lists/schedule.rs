@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fmt::{Debug, Formatter};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,9 +9,10 @@ use super::failure::Failure;
 use super::ledger::LedgerProblem;
 use super::refresh::{self, Order, Refresh, Refreshed};
 use super::state::{
-    ListCache, Lists, ListsProblem, Shelved, install_special, load_ledger, problem, record,
-    retiring, shelve, sweep,
+    ListCache, Lists, ListsProblem, Shelved, install_special, load_ledger, problem, retiring,
+    shelve, sweep,
 };
+use super::trials::Trials;
 use super::upkeep::{DownloadState, Memory, next_to_start, next_wake};
 use super::worker::{ListRun, Task};
 use crate::StaticText;
@@ -21,7 +21,6 @@ use crate::capturing::Feed;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
 use crate::http::{FetchError, Http, HttpsAddress};
-use crate::message::Message;
 use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink, Worker};
 use crate::special::Registry;
@@ -93,9 +92,7 @@ pub struct ListsService {
     pub(super) next_check: Instant,
     pub(super) check_every: Duration,
     pub(super) stack: Option<usize>,
-    pub(super) trial_replies: HashMap<u64, Reply<TrialAnswer>>,
-    pub(super) trials: HashMap<u64, Worker>,
-    pub(super) next_trial: u64,
+    pub(super) trials: Trials,
 }
 
 #[derive(Debug)]
@@ -175,9 +172,7 @@ impl ListsService {
             next_check: Instant::now(),
             check_every: settings.check_every,
             stack: settings.stack,
-            trial_replies: HashMap::new(),
-            trials: HashMap::new(),
-            next_trial: 0,
+            trials: Trials::default(),
         }
     }
 
@@ -228,16 +223,9 @@ impl ListsService {
             return;
         };
         let state = self.download_state();
-        let due = self.lists.read(|lists| {
-            next_to_start(
-                lists
-                    .shelved
-                    .iter()
-                    .map(|shelved| (shelved.entry(), shelved.memory())),
-                state,
-                now.wall,
-            )
-        });
+        let due = self
+            .lists
+            .read(|lists| next_to_start(lists.memories(), state, now.wall));
         match due {
             Some(entry) => self.start(entry, cache, now),
             None => self.rest(),
@@ -253,9 +241,7 @@ impl ListsService {
     fn restale(&mut self, now: Moment) {
         self.lists.update(|lists| {
             for shelved in &mut lists.shelved {
-                let every = shelved.entry().every;
-                let is_stale = every.is_stale(shelved.memory(), now.wall);
-                shelved.upkeep_mut().is_stale = is_stale;
+                shelved.restale(now.wall);
             }
         });
     }
@@ -274,10 +260,7 @@ impl ListsService {
         cache: Shelf,
         now: Moment,
     ) -> Result<Task, Failure> {
-        let exchange = self
-            .network
-            .exchange()
-            .map_err(|reason| Failure::Fetch(FetchError::Stack(Message::new(reason))))?;
+        let exchange = self.network.exchange().map_err(Failure::stack)?;
         Ok(Task {
             entry,
             cache,
@@ -307,11 +290,7 @@ impl ListsService {
         };
         match self.spawn(task) {
             Ok(worker) => self.mark_running(entry.key, worker),
-            Err(error) => self.accept(
-                entry.key,
-                Err(Failure::Unstarted(Message::new(error.to_string()))),
-                now,
-            ),
+            Err(error) => self.accept(entry.key, Err(Failure::unstarted(&error)), now),
         }
     }
 
@@ -351,9 +330,7 @@ impl ListsService {
 
     pub(super) fn accept(&mut self, key: &str, result: Result<Refreshed, Failure>, now: Moment) {
         self.running = self.running.take().filter(|running| running.key != key);
-        let held = self
-            .lists
-            .read(|lists| lists.row(key)?.memory().stamp().cloned());
+        let held = self.lists.read(|lists| lists.row(key)?.stamp().cloned());
         let entry = self.lists.read(|lists| lists.row(key).map(Shelved::entry));
         let retiring =
             entry.and_then(|present_entry| retiring(present_entry, held.as_ref(), &result));
@@ -361,7 +338,7 @@ impl ListsService {
         self.lists.update(|lists| {
             lists.is_idle = false;
             if let Some(shelved) = lists.row_mut(key) {
-                record(shelved, result, special, now.wall);
+                shelved.record(result, special, now.wall);
             }
         });
         if self.has_remembered()
@@ -398,9 +375,7 @@ impl ListsService {
                 .map(|shelved| (shelved.entry(), shelved.clone()))
         });
         let exchange = self.network.exchange();
-        self.next_trial = self.next_trial.saturating_add(1);
-        let number = self.next_trial;
-        self.trial_replies.insert(number, reply);
+        let number = self.trials.begin(reply);
         let lost = Trial {
             key: key.clone(),
             from: from.clone(),
@@ -414,9 +389,7 @@ impl ListsService {
             move |stop| {
                 let outcome = match (held, exchange) {
                     (None, _) => Err(Failure::UnknownList(key.clone())),
-                    (Some(_), Err(reason)) => {
-                        Err(Failure::Fetch(FetchError::Stack(Message::new(reason))))
-                    }
+                    (Some(_), Err(reason)) => Err(Failure::stack(reason)),
                     (Some((entry, shelved)), Ok(received_exchange)) => {
                         let existing = shelved.existing();
                         refresh::trial(
@@ -433,11 +406,11 @@ impl ListsService {
         );
         match spawned {
             Ok(worker) => {
-                self.trials.insert(number, worker);
+                self.trials.attach(number, worker);
             }
             Err(error) => {
                 let trial = Trial {
-                    outcome: Err(Failure::Unstarted(Message::new(error.to_string()))),
+                    outcome: Err(Failure::unstarted(&error)),
                     ..lost
                 };
                 self.tried(number, trial);
@@ -446,9 +419,9 @@ impl ListsService {
     }
 
     pub(super) fn tried(&mut self, number: u64, trial: Trial) {
-        self.trials.remove(&number);
+        let waiting = self.trials.finish(number);
         self.lists.update(|lists| lists.trial = Some(trial.clone()));
-        if let Some(reply) = self.trial_replies.remove(&number) {
+        if let Some(reply) = waiting {
             reply.send(TrialAnswer::Tried(trial));
         }
     }
@@ -590,16 +563,9 @@ impl Service for ListsService {
 
     fn due(&self, now: Moment) -> Option<Instant> {
         let state = self.download_state();
-        let wake = self.lists.read(|lists| {
-            next_wake(
-                lists
-                    .shelved
-                    .iter()
-                    .map(|shelved| (shelved.entry(), shelved.memory())),
-                state,
-                now.wall,
-            )
-        });
+        let wake = self
+            .lists
+            .read(|lists| next_wake(lists.memories(), state, now.wall));
         Some(wake.map_or(self.next_check, |next_wake| {
             let wait = next_wake.duration_since(now.wall).unwrap_or_default();
             now.instant
@@ -620,11 +586,10 @@ impl Service for ListsService {
     }
 
     fn end(&mut self, _now: Moment) {
-        self.trials.values().for_each(Worker::stop);
+        self.trials.stop_all();
         if let Some(running) = &self.running {
             running.worker.stop();
         }
-        self.trials.clear();
         self.running = None;
     }
 }

@@ -67,10 +67,7 @@ pub struct Source {
 
 impl Source {
     pub(crate) fn list(entry: &'static CatalogueEntry, as_of: SystemTime) -> Self {
-        Self {
-            origin: Origin::List(Provider::of(entry)),
-            as_of,
-        }
+        Self::built_in(Provider::of(entry), as_of)
     }
 
     pub(crate) fn built_in(list: Provider, as_of: SystemTime) -> Self {

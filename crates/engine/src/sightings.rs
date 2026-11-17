@@ -12,7 +12,7 @@ use crate::lists::details::Located;
 use crate::lists::ip_types::{Classification, Matched};
 use crate::location::{Country, Locations, NetworkName, Place};
 use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname};
-use crate::peers::Traffic;
+use crate::peers::{Peer, Peers, Traffic};
 use crate::ports::PortTrail;
 use crate::processes::ProcessName;
 use crate::rates::{Factors, Rate, Rates, factors};
@@ -46,6 +46,21 @@ pub struct TrafficSighting {
     pub last_packet: SystemTime,
 }
 
+impl TrafficSighting {
+    pub(crate) fn of(peer: &Peer) -> Self {
+        Self {
+            sent: peer.flow.sent,
+            received: peer.flow.received,
+            sent_rates: peer.flow.sent_rates,
+            received_rates: peer.flow.received_rates,
+            remote_ports: peer.flow.remote_ports,
+            local_ports: peer.flow.local_ports,
+            received_gaps: peer.flow.received_gaps.spread(),
+            last_packet: peer.last_packet,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sighting {
     pub address: IpAddr,
@@ -71,6 +86,18 @@ pub struct Sighting {
     pub session: Option<SessionSighting>,
     pub process: Option<ProcessName>,
     pub rate_factors: Option<Factors>,
+}
+
+impl Sighting {
+    #[must_use]
+    pub fn is_hidden(&self) -> bool {
+        self.hidden_by.is_some()
+    }
+
+    #[must_use]
+    pub fn is_shown(&self) -> bool {
+        self.hidden_by.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,10 +138,20 @@ impl Placings {
     }
 }
 
+pub(crate) struct RowContext<'peers> {
+    pub(crate) located: Placings,
+    pub(crate) hostnames: SourcedHostnames,
+    pub(crate) registrations: SourcedRegistrations,
+    pub(crate) labels: HashMap<IpAddr, String>,
+    pub(crate) notes: HashMap<IpAddr, String>,
+    pub(crate) session: Option<HashMap<IpAddr, SessionSighting>>,
+    pub(crate) peers: &'peers Peers,
+}
+
 pub(crate) fn give_rate_factors(rows: &mut [Sighting], now: SystemTime) {
     let mut counted: Vec<&mut Sighting> = rows
         .iter_mut()
-        .filter(|sighting| sighting.hidden_by.is_none() && sighting.traffic.is_some())
+        .filter(|sighting| sighting.is_shown() && sighting.traffic.is_some())
         .collect();
     let rates: Vec<Rate> = counted
         .iter()
@@ -163,6 +200,16 @@ pub(crate) fn organization_of(
     )
 }
 
+pub(crate) fn owned_texts<'text>(
+    addresses: &[IpAddr],
+    read: impl Fn(IpAddr) -> Option<&'text str>,
+) -> HashMap<IpAddr, String> {
+    addresses
+        .iter()
+        .filter_map(|&address| Some((address, read(address)?.to_owned())))
+        .collect()
+}
+
 pub(crate) fn listings(
     lists: &Lists,
     addresses: &[IpAddr],
@@ -203,7 +250,7 @@ pub(crate) fn classification_source(
 ) -> Option<Source> {
     observed
         .classification_source
-        .or_else(|| match observed.classification.typing().matched {
+        .or_else(|| match observed.classification.matched() {
             Matched::Hostname => hostnames
                 .get(&observed.address)
                 .map(|hostname| hostname.source),
@@ -239,16 +286,19 @@ mod tests {
     use crate::test_support::clock;
     use crate::test_support::fixtures::{CITIES, COUNTRIES};
 
-    #[test]
-    fn observes_and_places_two_peers_from_one_location_snapshot() {
-        let lists = holding_at(
+    const HELSINKI_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
+
+    fn located_lists() -> Lists {
+        holding_at(
             &[("user-country", COUNTRIES), ("dbip-city-lite", CITIES)],
             Some(clock()),
-        );
-        let addresses = [
-            IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)),
-            IpAddr::V4(Ipv4Addr::new(1, 2, 3, 5)),
-        ];
+        )
+    }
+
+    #[test]
+    fn observes_and_places_two_peers_from_one_location_snapshot() {
+        let lists = located_lists();
+        let addresses = [HELSINKI_ADDRESS, IpAddr::V4(Ipv4Addr::new(1, 2, 3, 5))];
         let snapshot_count = lists.snapshot_count();
         let (observed, mut located, _) = listings(
             &lists,
@@ -284,11 +334,8 @@ mod tests {
 
     #[test]
     fn names_the_country_code_the_sourced_location_gives_a_peer() {
-        let lists = holding_at(
-            &[("user-country", COUNTRIES), ("dbip-city-lite", CITIES)],
-            Some(clock()),
-        );
-        let located_address = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
+        let lists = located_lists();
+        let located_address = HELSINKI_ADDRESS;
         let unlocated = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
         let located = located(&lists, &lists.locations(), &[located_address, unlocated]);
         assert_eq!(located.country_code(located_address).as_deref(), Some("FI"));
@@ -301,11 +348,8 @@ mod tests {
 
     #[test]
     fn places_every_row_of_an_address_named_twice() {
-        let lists = holding_at(
-            &[("user-country", COUNTRIES), ("dbip-city-lite", CITIES)],
-            Some(clock()),
-        );
-        let address = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
+        let lists = located_lists();
+        let address = HELSINKI_ADDRESS;
         let mut located = located(&lists, &lists.locations(), &[address, address]);
         let first = located.take(address);
         assert_eq!(

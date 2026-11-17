@@ -192,8 +192,7 @@ impl<S: Service> Handle<S> {
     #[cfg(test)]
     #[must_use]
     pub fn has_flushed(&self) -> bool {
-        let (answered, reply) = mpsc::channel();
-        self.commands.has_posted(Letter::Barrier(answered)) && reply.recv_timeout(PATIENCE).is_ok()
+        self.has_answered(Letter::Barrier)
     }
 
     #[cfg(test)]
@@ -204,8 +203,13 @@ impl<S: Service> Handle<S> {
     #[cfg(test)]
     #[must_use]
     pub fn has_gone_idle(&self) -> bool {
+        self.has_answered(Letter::Idle)
+    }
+
+    #[cfg(test)]
+    fn has_answered(&self, letter: impl FnOnce(mpsc::Sender<()>) -> Letter<S>) -> bool {
         let (answered, reply) = mpsc::channel();
-        self.commands.has_posted(Letter::Idle(answered)) && reply.recv_timeout(PATIENCE).is_ok()
+        self.commands.has_posted(letter(answered)) && reply.recv_timeout(PATIENCE).is_ok()
     }
 
     #[must_use]
@@ -234,7 +238,7 @@ impl<S: Service> Handle<S> {
     }
 
     pub(crate) fn death(&self) -> Option<(u64, Stopped)> {
-        self.view.death().map(|death| {
+        self.view.lifecycle().death().map(|death| {
             (
                 death.order,
                 Stopped {

@@ -14,10 +14,10 @@ use std::time::{Duration, Instant};
 
 use super::hostname::{DnsReply, Family, LookupProgress, Question, Resolution};
 use super::kept::Kept;
-use super::registry::{Courier, Fetch, Job, spacing, start_courier};
+use super::registry::{Courier, Fetch, Job, JobKind, spacing, start_courier};
 use super::{
-    Bootstrap, Host, KeptAnswers, LookupFailure, LookupProblem, LookupSystem, Lookups, Pending,
-    Registration, Settled,
+    Bootstrap, Host, HostnameFailure, KeptAnswers, LookupFailure, LookupProblem, LookupSystem,
+    Lookups, Pending, Registration, ResolvedHostname, Settled,
 };
 use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
@@ -71,6 +71,15 @@ pub enum Event {
 enum Fetching {
     Idle,
     Sent { has_link_changed: bool },
+}
+
+#[derive(Debug)]
+pub struct LookupInputs {
+    pub system: Box<dyn LookupSystem>,
+    pub network: Arc<dyn Network>,
+    pub folders: Result<Folders, FolderError>,
+    pub special: Arc<Registry>,
+    pub is_enabled: bool,
 }
 
 #[derive(Debug)]
@@ -152,14 +161,14 @@ impl Debug for LookupService {
 
 impl LookupService {
     #[must_use]
-    pub fn new(
-        lookups: Publisher<Lookups>,
-        system: Box<dyn LookupSystem>,
-        network: Arc<dyn Network>,
-        folders: Result<Folders, FolderError>,
-        mailbox: Mailbox<Self>,
-        special: Arc<Registry>,
-    ) -> Self {
+    pub fn new(lookups: Publisher<Lookups>, mailbox: Mailbox<Self>, inputs: LookupInputs) -> Self {
+        let LookupInputs {
+            system,
+            network,
+            folders,
+            special,
+            is_enabled,
+        } = inputs;
         Self {
             lookups,
             system,
@@ -179,14 +188,8 @@ impl LookupService {
             fetching: Fetching::Idle,
             hosts: Hosts::default(),
             shelving: Shelving::NotOpened,
-            is_enabled: true,
+            is_enabled,
         }
-    }
-
-    #[must_use]
-    pub fn enabled(mut self, is_enabled: bool) -> Self {
-        self.is_enabled = is_enabled;
-        self
     }
 
     fn want(&mut self, address: IpAddr, now: Moment) -> LookUpAnswer {
@@ -204,15 +207,7 @@ impl LookupService {
     }
 
     fn peer(&mut self, address: IpAddr, now: Moment) {
-        let Some(public_address) = PublicAddress::parse(&self.special, address) else {
-            return;
-        };
-        if !self
-            .lookups
-            .read(|lookups| lookups.is_known(public_address.address()))
-        {
-            self.admit(public_address, now);
-        }
+        let _ignored = self.want(address, now);
     }
 
     fn admit(&mut self, address: PublicAddress, now: Moment) {
@@ -234,8 +229,7 @@ impl LookupService {
             .and_then(|kept| kept.registration(address.address(), now.wall));
         let is_hostname_kept = hostname.is_some();
         let has_registration = registration.is_some();
-        let problem = self.kept_problem();
-        self.lookups.update(|lookups| {
+        self.publish(|lookups| {
             lookups.admit(
                 address,
                 KeptAnswers {
@@ -243,7 +237,6 @@ impl LookupService {
                     hostname,
                 },
             );
-            lookups.set_problem(problem);
         });
         if !is_hostname_kept {
             self.hostnames.add(address.address(), now.instant, None);
@@ -267,6 +260,14 @@ impl LookupService {
         }
         self.resolve_next(now);
         self.fetch_next(now);
+    }
+
+    fn publish(&mut self, change: impl FnOnce(&mut Lookups)) {
+        let problem = self.kept_problem();
+        self.lookups.update(|lookups| {
+            change(lookups);
+            lookups.set_problem(problem);
+        });
     }
 
     fn kept_problem(&self) -> Option<LookupProblem> {
@@ -334,45 +335,56 @@ impl LookupService {
                 peer,
                 hostname,
                 lifetime,
-            } => {
-                self.hostnames.succeed(peer);
-                let settled_hostname = hostname.map_or(Settled::Nothing, Settled::Found);
-                if let Some(kept) = self.shelving.kept() {
-                    kept.keep_hostname(peer, &settled_hostname, lifetime, now.wall);
-                }
-                let problem = self.kept_problem();
-                self.lookups.update(|lookups| {
-                    lookups.settle_hostname(peer, settled_hostname, now.wall);
-                    lookups.set_problem(problem);
-                });
-                self.resolve_next(now);
-            }
+            } => self.hostname_settled(peer, hostname, lifetime, now),
             LookupProgress::Failed { peer, .. } if !self.link.can_download() => {
-                self.hostnames.add_first(peer, now.instant, None);
-                self.lookups.update(|lookups| {
-                    lookups.work_hostname(peer, Pending::Queued { host: Host::Open });
-                });
-                self.resolve_next(now);
+                self.hostname_waiting_again(peer, now);
             }
-            LookupProgress::Failed { peer, reason } => {
-                let delay = self.hostnames.failed(peer);
-                self.hostnames.add(
-                    peer,
-                    now.instant.checked_add(delay).unwrap_or(now.instant),
-                    None,
-                );
-                self.lookups.update(|lookups| {
-                    lookups.work_hostname(
-                        peer,
-                        Pending::Retrying {
-                            reason: LookupFailure::Hostname(reason),
-                            host: Host::Open,
-                        },
-                    );
-                });
-                self.resolve_next(now);
-            }
+            LookupProgress::Failed { peer, reason } => self.hostname_failed(peer, reason, now),
         }
+    }
+
+    fn hostname_settled(
+        &mut self,
+        peer: IpAddr,
+        hostname: Option<ResolvedHostname>,
+        lifetime: Duration,
+        now: Moment,
+    ) {
+        self.hostnames.succeed(peer);
+        let settled_hostname = hostname.map_or(Settled::Nothing, Settled::Found);
+        if let Some(kept) = self.shelving.kept() {
+            kept.keep_hostname(peer, &settled_hostname, lifetime, now.wall);
+        }
+        self.publish(|lookups| lookups.settle_hostname(peer, settled_hostname, now.wall));
+        self.resolve_next(now);
+    }
+
+    fn hostname_waiting_again(&mut self, peer: IpAddr, now: Moment) {
+        self.hostnames.add_first(peer, now.instant, None);
+        self.lookups.update(|lookups| {
+            lookups.work_hostname(peer, Pending::Queued { host: Host::Open });
+        });
+        self.resolve_next(now);
+    }
+
+    fn hostname_failed(&mut self, peer: IpAddr, reason: HostnameFailure, now: Moment) {
+        self.hostnames.fail(peer);
+        let delay = self.hostnames.retry_delay(peer);
+        self.hostnames.add(
+            peer,
+            now.instant.checked_add(delay).unwrap_or(now.instant),
+            None,
+        );
+        self.lookups.update(|lookups| {
+            lookups.work_hostname(
+                peer,
+                Pending::Retrying {
+                    reason: LookupFailure::Hostname(reason),
+                    host: Host::Open,
+                },
+            );
+        });
+        self.resolve_next(now);
     }
 
     pub(super) fn resolved(&mut self, reply: DnsReply, now: Moment) {
@@ -444,11 +456,11 @@ impl LookupService {
                     has_link_changed: true,
                 };
         self.fetching = Fetching::Idle;
-        match &fetch.job {
-            Job::Bootstrap { family, .. } => {
+        match &fetch.job.kind {
+            JobKind::Bootstrap { family } => {
                 self.bootstrap_fetched(*family, fetch.outcome, now, is_interrupted);
             }
-            Job::Registration { peer, .. } => {
+            JobKind::Registration { peer } => {
                 let address = *peer;
                 let first_host = fetch.job.host();
                 if first_host != &fetch.final_host {
@@ -486,10 +498,7 @@ impl LookupService {
         if is_interrupted {
             return;
         }
-        let wait = match &outcome {
-            Err(FetchError::Status { wait, .. }) => *wait,
-            _ => None,
-        };
+        let wait = outcome.as_ref().err().and_then(FetchError::told_wait);
         self.missing_bootstraps.missed(family, now, wait);
         let reason = match outcome {
             Ok(_) => LookupFailure::BootstrapUnreadable,
@@ -586,11 +595,7 @@ impl LookupService {
         if let Some(kept) = self.shelving.kept() {
             kept.keep_registration(address, &registration, now.wall);
         }
-        let problem = self.kept_problem();
-        self.lookups.update(|lookups| {
-            lookups.settle_registration(address, registration, now.wall);
-            lookups.set_problem(problem);
-        });
+        self.publish(|lookups| lookups.settle_registration(address, registration, now.wall));
     }
 
     fn waiting_again(&mut self, address: IpAddr, now: Moment) {
@@ -608,7 +613,8 @@ impl LookupService {
         reason: LookupFailure,
         now: Moment,
     ) {
-        let delay = self.registrations.failed(address);
+        self.registrations.fail(address);
+        let delay = self.registrations.retry_delay(address);
         self.registrations.add(
             address,
             now.instant.checked_add(delay).unwrap_or(now.instant),

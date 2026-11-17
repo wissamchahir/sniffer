@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::Cell;
+use std::fmt;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -45,6 +46,12 @@ pub enum GeoIpError {
     WrongDatabase { found: Message, expected: Message },
 }
 
+impl GeoIpError {
+    fn unreadable(error: impl fmt::Display) -> Self {
+        Self::Unreadable(Message::new(error.to_string()))
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct MaxMindDatabase {
     reader: Reader<Cow<'static, [u8]>>,
@@ -73,8 +80,7 @@ impl MaxMindDatabase {
         layout: MaxMindLayout,
     ) -> Result<Self, GeoIpError> {
         let expected = kind.ok_or(GeoIpError::BuiltInUnreadable)?;
-        let reader = Reader::from_source(Cow::Owned(download))
-            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
+        let reader = Reader::from_source(Cow::Owned(download)).map_err(GeoIpError::unreadable)?;
         let found = reader.metadata().database_type.clone();
         if found != expected {
             return Err(GeoIpError::WrongDatabase {
@@ -94,7 +100,7 @@ impl MaxMindDatabase {
     }
 
     pub(crate) fn built(&self) -> Option<SystemTime> {
-        UNIX_EPOCH.checked_add(Duration::from_secs(self.reader.metadata().build_epoch))
+        built_at(self.reader.metadata())
     }
 
     #[cfg(test)]
@@ -208,14 +214,12 @@ pub(crate) struct Cities {
 
 impl Cities {
     pub(crate) fn open(download: Vec<u8>) -> Result<Self, GeoIpError> {
-        let reader = Reader::from_source(download)
-            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
+        let reader = Reader::from_source(download).map_err(GeoIpError::unreadable)?;
         Self::checked(CityReader::Loaded(reader))
     }
 
     pub(crate) fn mapped(path: &Path) -> Result<Self, GeoIpError> {
-        let reader = unsafe { Reader::open_mmap(path) }
-            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
+        let reader = unsafe { Reader::open_mmap(path) }.map_err(GeoIpError::unreadable)?;
         Self::checked(CityReader::Mapped(reader))
     }
 
@@ -249,7 +253,7 @@ impl Cities {
     }
 
     pub(crate) fn built(&self) -> Option<SystemTime> {
-        UNIX_EPOCH.checked_add(Duration::from_secs(self.reader.metadata().build_epoch))
+        built_at(self.reader.metadata())
     }
 
     #[cfg(test)]
@@ -299,6 +303,10 @@ impl Cities {
     }
 }
 
+fn built_at(metadata: &Metadata) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::from_secs(metadata.build_epoch))
+}
+
 fn built_in_reader(layout: MaxMindLayout) -> Option<Reader<Cow<'static, [u8]>>> {
     let bytes = match layout {
         MaxMindLayout::Countries => BUILT_IN_COUNTRIES,
@@ -313,7 +321,7 @@ where
 {
     usize::try_from(reader.metadata().node_count)
         .map(|nodes| nodes.saturating_add(1))
-        .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
+        .map_err(GeoIpError::unreadable)
 }
 
 fn has_a_record<S>(reader: &Reader<S>) -> bool
@@ -336,7 +344,7 @@ where
     let limit = most_items(reader)?;
     let networks = reader
         .networks(WithinOptions::default())
-        .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
+        .map_err(GeoIpError::unreadable)?;
     let mut items = 0_usize;
     let mut records = 0_usize;
     for network in networks {

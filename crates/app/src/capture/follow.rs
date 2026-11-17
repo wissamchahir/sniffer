@@ -81,10 +81,11 @@ pub(super) fn show(
     if shown == Some(view.revision) {
         return Ok(view.revision);
     }
+    let refusals = notified(host, &view.alerts);
     let frame = rendered(
         frames.format,
-        || text_frame(host, &view, recorded, shown.is_some()),
-        || json_frame(host, &view),
+        || text_frame(&view, &refusals, recorded, shown.is_some()),
+        || json_frame(&view),
     );
     if let Some(save) = frames.save.as_deref() {
         save.save(&view.sightings, view.now)?;
@@ -94,8 +95,8 @@ pub(super) fn show(
 }
 
 fn text_frame(
-    host: &Host<'_>,
     view: &View,
+    refusals: &str,
     recorded: Option<&Recorded<'_>>,
     is_next: bool,
 ) -> String {
@@ -108,9 +109,10 @@ fn text_frame(
         &view.capture,
         &view.sightings,
         view.now,
-        SightingsLayout::Watch,
-        view.line.as_ref(),
-        watching(view).as_deref(),
+        SightingsLayout::Watch {
+            line: view.line.as_ref(),
+            watching: watching(view).as_deref(),
+        },
     );
     let arp_warnings: String = view
         .arp_warnings
@@ -122,14 +124,12 @@ fn text_frame(
         .iter()
         .flat_map(|alert| [wording::alert(alert), "\n".to_owned()])
         .collect();
-    let notice = notified(host, &view.alerts);
-    let text = format!("{rendered}{recording}{arp_warnings}{alerts}{notice}");
+    let text = format!("{rendered}{recording}{arp_warnings}{alerts}{refusals}");
     let separator = if is_next { "\n" } else { "" };
     format!("{separator}{text}")
 }
 
-fn json_frame(host: &Host<'_>, view: &View) -> Json {
-    drop(notified(host, &view.alerts));
+fn json_frame(view: &View) -> Json {
     Json::Object(vec![
         ("revision", Json::Number(view.revision.number())),
         ("time", Json::Time(view.now)),

@@ -55,23 +55,44 @@ pub enum Reply {
 }
 
 impl Reply {
-    #[must_use]
-    pub fn responder(&self) -> Option<IpAddr> {
+    fn echoed(&self) -> Option<(IpAddr, Duration)> {
         match self {
-            Self::Answered { from, .. }
-            | Self::HopLimitExceeded { from, .. }
-            | Self::Unreachable { from, .. } => Some(*from),
+            Self::Answered { from, delay }
+            | Self::HopLimitExceeded { from, delay }
+            | Self::Unreachable { from, delay, .. } => Some((*from, *delay)),
             Self::TimedOut | Self::Failed { .. } => None,
         }
     }
 
     #[must_use]
+    pub fn responder(&self) -> Option<IpAddr> {
+        self.echoed().map(|(from, _)| from)
+    }
+
+    #[must_use]
     pub fn delay(&self) -> Option<Duration> {
+        self.echoed().map(|(_, delay)| delay)
+    }
+
+    #[must_use]
+    pub fn failure_code(&self) -> Option<u32> {
         match self {
-            Self::Answered { delay, .. }
-            | Self::HopLimitExceeded { delay, .. }
-            | Self::Unreachable { delay, .. } => Some(*delay),
-            Self::TimedOut | Self::Failed { .. } => None,
+            Self::Failed { code } => Some(*code),
+            Self::Answered { .. }
+            | Self::HopLimitExceeded { .. }
+            | Self::Unreachable { .. }
+            | Self::TimedOut => None,
+        }
+    }
+
+    #[must_use]
+    pub fn refusal(&self) -> Option<(IpAddr, Unreachable)> {
+        match self {
+            Self::Unreachable { from, kind, .. } => Some((*from, *kind)),
+            Self::Answered { .. }
+            | Self::HopLimitExceeded { .. }
+            | Self::TimedOut
+            | Self::Failed { .. } => None,
         }
     }
 }

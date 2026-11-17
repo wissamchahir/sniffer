@@ -59,6 +59,7 @@ fn words_the_recording_its_notes_and_each_peer() {
         assert!(written.contains(expected), "{expected}\n{written}");
     }
     assert!(!written.contains("500 packets received"), "{written}");
+    assert!(!written.contains("hop limits"), "{written}");
 }
 
 #[test]

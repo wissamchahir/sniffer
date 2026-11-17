@@ -227,14 +227,7 @@ impl<'frame> Parsed<'frame> {
     }
 
     fn sides(&self, network: Subnet) -> Option<(Ipv4Addr, Direction)> {
-        match (
-            network.has_address(self.source),
-            network.has_address(self.destination),
-        ) {
-            (true, false) => Some((self.source, Direction::Sent)),
-            (false, true) => Some((self.destination, Direction::Received)),
-            (true, true) | (false, false) => None,
-        }
+        sides_of(network, self.source, self.destination)
     }
 
     fn tunnel(&self, direction: Direction) -> TunnelReading {
@@ -250,23 +243,21 @@ impl Datagram {
     #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn sample(remote: IpAddr) -> Self {
+        let syn = Syn::sample(remote);
         Self {
             remote,
             reading: match remote {
                 IpAddr::V4(_) => AddressReading::Ipv4Header,
                 IpAddr::V6(_) => AddressReading::Ipv6Header,
             },
-            local: THIS_COMPUTER.into(),
-            sender_hardware: None,
-            local_hardware: None,
-            ports: Ports {
-                local: 3074,
-                remote: 3074,
-            },
+            local: syn.local,
+            sender_hardware: syn.sender_hardware,
+            local_hardware: syn.local_hardware,
+            ports: syn.ports,
             direction: Direction::Sent,
             bytes: 100,
             header: None,
-            time: SystemTime::UNIX_EPOCH,
+            time: syn.time,
         }
     }
 }
@@ -306,6 +297,17 @@ struct Read<'special> {
 }
 
 impl Read<'_> {
+    fn keeps(&self, source_port: u16, destination_port: u16, remote: impl Into<IpAddr>) -> bool {
+        is_kept_port(source_port, destination_port) && self.special.is_public(remote)
+    }
+
+    fn hardware_pair(&self, direction: Direction) -> (Option<[u8; 6]>, Option<[u8; 6]>) {
+        (
+            self.hardware.map(|addresses| addresses.source),
+            self.hardware.map(|addresses| addresses.local(direction)),
+        )
+    }
+
     fn syn(&self, net: &NetSlice<'_>, tcp: &TcpSlice<'_>, network: Subnet) -> Option<Syn> {
         if !tcp.syn() || tcp.ack() {
             return None;
@@ -314,9 +316,10 @@ impl Read<'_> {
             NetSlice::Ipv4(ipv4) => {
                 let header = ipv4.header();
                 let (source, destination) = (header.source_addr(), header.destination_addr());
-                (network.has_address(destination)
-                    && !network.has_address(source)
-                    && self.special.is_public(source))
+                (matches!(
+                    sides_of(network, source, destination),
+                    Some((_, Direction::Received))
+                ) && self.special.is_public(source))
                 .then_some((IpAddr::V4(source), IpAddr::V4(destination)))?
             }
             NetSlice::Ipv6(ipv6) => {
@@ -330,13 +333,12 @@ impl Read<'_> {
             }
             NetSlice::Arp(_) => return None,
         };
+        let (sender_hardware, local_hardware) = self.hardware_pair(Direction::Received);
         Some(Syn {
             remote,
             local,
-            sender_hardware: self.hardware.map(|addresses| addresses.source),
-            local_hardware: self
-                .hardware
-                .map(|addresses| addresses.local(Direction::Received)),
+            sender_hardware,
+            local_hardware,
             ports: Ports {
                 local: tcp.destination_port(),
                 remote: tcp.source_port(),
@@ -370,15 +372,16 @@ impl Read<'_> {
                 (remote, remote_port, AddressReading::Ipv4Header)
             }
         };
-        if !is_kept_port(source_port, destination_port) || !self.special.is_public(remote) {
+        if !self.keeps(source_port, destination_port, remote) {
             return None;
         }
+        let (sender_hardware, local_hardware) = self.hardware_pair(direction);
         Some(FrameReading::Datagram(Datagram {
             remote: IpAddr::V4(remote),
             reading,
             local: IpAddr::V4(local),
-            sender_hardware: self.hardware.map(|addresses| addresses.source),
-            local_hardware: self.hardware.map(|addresses| addresses.local(direction)),
+            sender_hardware,
+            local_hardware,
             ports: Ports {
                 local: direction.pick(source_port, destination_port),
                 remote: remote_port,
@@ -411,15 +414,16 @@ impl Read<'_> {
             return None;
         }
         let (source_port, destination_port) = (udp.source_port(), udp.destination_port());
-        if !is_kept_port(source_port, destination_port) || !self.special.is_public(remote) {
+        if !self.keeps(source_port, destination_port, remote) {
             return None;
         }
+        let (sender_hardware, local_hardware) = self.hardware_pair(direction);
         Some(FrameReading::Datagram(Datagram {
             remote: IpAddr::V6(remote),
             reading: AddressReading::Ipv6Header,
             local: IpAddr::V6(local),
-            sender_hardware: self.hardware.map(|addresses| addresses.source),
-            local_hardware: self.hardware.map(|addresses| addresses.local(direction)),
+            sender_hardware,
+            local_hardware,
             ports: direction.pick(
                 Ports {
                     local: source_port,
@@ -437,6 +441,21 @@ impl Read<'_> {
             header: Some(Header::of_ipv6(&header)),
             time: self.time,
         }))
+    }
+}
+
+fn sides_of(
+    network: Subnet,
+    source: Ipv4Addr,
+    destination: Ipv4Addr,
+) -> Option<(Ipv4Addr, Direction)> {
+    match (
+        network.has_address(source),
+        network.has_address(destination),
+    ) {
+        (true, false) => Some((source, Direction::Sent)),
+        (false, true) => Some((destination, Direction::Received)),
+        (true, true) | (false, false) => None,
     }
 }
 

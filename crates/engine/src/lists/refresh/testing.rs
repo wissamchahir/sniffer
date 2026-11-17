@@ -1,5 +1,4 @@
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 
 use super::Index;
 use super::pipeline::{Existing, Order, Refresh, Refreshed};
@@ -10,9 +9,8 @@ use crate::lists::failure::Failure;
 use crate::lists::month::Month;
 use crate::lists::upkeep::Stamp;
 use crate::lists::{Hasher as _, KnownDigests};
-use crate::test_support::after_epoch;
 use crate::test_support::catalogue_entry;
-use crate::test_support::{NOW, Page, Scratch, ServedPages};
+use crate::test_support::{Page, Scratch, ServedPages, clock};
 
 pub(super) fn ready() -> (Scratch, Shelf, AtomicBool, Validators) {
     let scratch = Scratch::new();
@@ -73,7 +71,7 @@ pub(super) fn order<'order>(
             stamp: None,
         },
         stop,
-        now: after_epoch(Duration::from_secs(NOW)),
+        now: clock(),
         digest: &|bytes| KnownDigests::default().sha256(bytes),
     }
 }

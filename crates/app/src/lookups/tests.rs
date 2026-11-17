@@ -18,7 +18,7 @@ use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 use sniffer_engine::source::{Origin, Source, Sourced};
 use sniffer_engine::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages, clock};
 
-use super::{look_up, render};
+use super::{Found, look_up, render};
 use crate::command::tests::reference;
 use crate::command::{CommandFailure, Format};
 use crate::test_support::{
@@ -28,10 +28,18 @@ use crate::test_support::{
 use crate::{recording, waiting};
 
 const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
-
 const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
 
 const GIVES_UP: &str = "the lookups service gives up";
+
+fn bare(answers: &Answers) -> Found<'_> {
+    Found {
+        answers,
+        place: None,
+        peer_time: None,
+        owner: Owner::Unlisted,
+    }
+}
 
 fn names() -> ScriptedSystem {
     ScriptedSystem::default()
@@ -81,7 +89,13 @@ fn shows_every_detail_of_a_peer_once_both_lookups_answer() {
         city: Some("Paris".to_owned()),
     };
     assert_eq!(
-        render(GOOGLE, &answers, Some(&place), None, Owner::Unlisted),
+        render(
+            GOOGLE,
+            &Found {
+                place: Some(&place),
+                ..bare(&answers)
+            }
+        ),
         "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, \u{ce}le-de-France\n  Time zone           Unknown\n  Local time          Unknown\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n  Owner               Unlisted\n"
     );
 }
@@ -113,10 +127,11 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
     };
     let shown_with_a_clock = render(
         GOOGLE,
-        &answers,
-        Some(&place),
-        Some(&peer_time),
-        Owner::Unlisted,
+        &Found {
+            place: Some(&place),
+            peer_time: Some(&peer_time),
+            ..bare(&answers)
+        },
     );
     assert!(
             shown_with_a_clock.contains(
@@ -130,10 +145,11 @@ fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
     };
     let shown_without_clock = render(
         GOOGLE,
-        &answers,
-        Some(&place),
-        Some(&without_a_clock),
-        Owner::Unlisted,
+        &Found {
+            place: Some(&place),
+            peer_time: Some(&without_a_clock),
+            ..bare(&answers)
+        },
     );
     assert!(
             shown_without_clock.contains(
@@ -164,7 +180,7 @@ fn shows_every_detail_of_an_ipv6_peer_once_both_lookups_answer() {
         hostname: Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
     };
     assert_eq!(
-        render(peer, &answers, None, None, Owner::Unlisted),
+        render(peer, &bare(&answers)),
         "2001:4860:4860::8888
   Organization        Google LLC
   Address block       2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff (GOGL)
@@ -248,7 +264,7 @@ fn keeps_a_registry_text_on_one_line() {
             "dns.google\nHostname".to_owned(),
         )),
     };
-    let text = render(GOOGLE, &answers, None, None, Owner::Unlisted);
+    let text = render(GOOGLE, &bare(&answers));
     for expected in [
         "GOGL\\nHostname",
         "BLOCK\\nHostname",
@@ -271,28 +287,15 @@ fn says_why_a_detail_is_missing() {
         registration: Lookup::Found(unnamed),
         hostname: Lookup::Found(ResolvedHostname::Unverified("spoofed.example".to_owned())),
     };
-    assert!(
-        render(GOOGLE, &answers, None, None, Owner::Unlisted).contains("8.8.8.0 - 8.8.8.255\n")
-    );
-    assert!(
-        render(GOOGLE, &answers, None, None, Owner::Unlisted)
-            .contains("spoofed.example, not verified")
-    );
+    assert!(render(GOOGLE, &bare(&answers)).contains("8.8.8.0 - 8.8.8.255\n"));
+    assert!(render(GOOGLE, &bare(&answers)).contains("spoofed.example, not verified"));
     let missing = Answers {
         registration: Lookup::Nothing,
         hostname: Lookup::Nothing,
     };
-    assert!(
-        render(GOOGLE, &missing, None, None, Owner::Unlisted)
-            .contains("Organization        Not registered")
-    );
-    assert!(
-        render(GOOGLE, &missing, None, None, Owner::Unlisted).contains("Hostname            None")
-    );
-    assert!(
-        render(GOOGLE, &missing, None, None, Owner::Unlisted)
-            .contains("Region and city     Unknown")
-    );
+    assert!(render(GOOGLE, &bare(&missing)).contains("Organization        Not registered"));
+    assert!(render(GOOGLE, &bare(&missing)).contains("Hostname            None"));
+    assert!(render(GOOGLE, &bare(&missing)).contains("Region and city     Unknown"));
     let waiting = Answers {
         registration: Lookup::Pending(Pending::Retrying {
             reason: LookupFailure::Fetch(FetchError::Status {
@@ -306,13 +309,9 @@ fn says_why_a_detail_is_missing() {
         }),
     };
     assert!(
-        render(GOOGLE, &waiting, None, None, Owner::Unlisted)
-            .contains("Couldn't look up: The registry answered 503")
+        render(GOOGLE, &bare(&waiting)).contains("Couldn't look up: The registry answered 503")
     );
-    assert!(
-        render(GOOGLE, &waiting, None, None, Owner::Unlisted)
-            .contains("Hostname            Looking up")
-    );
+    assert!(render(GOOGLE, &bare(&waiting)).contains("Hostname            Looking up"));
 }
 
 #[test]
@@ -325,9 +324,7 @@ fn names_the_block_when_the_registration_lists_no_organization() {
         registration: Lookup::Found(registration),
         hostname: Lookup::Nothing,
     };
-    assert!(
-        render(GOOGLE, &answers, None, None, Owner::Unlisted).contains("Organization        GOGL")
-    );
+    assert!(render(GOOGLE, &bare(&answers)).contains("Organization        GOGL"));
 }
 
 #[test]
@@ -344,7 +341,7 @@ fn says_when_a_lookup_will_try_again_and_when_it_will_not() {
             host: LookupHost::Open,
         }),
     };
-    let rendered_retrying = render(GOOGLE, &retrying, None, None, Owner::Unlisted);
+    let rendered_retrying = render(GOOGLE, &bare(&retrying));
     assert!(
         rendered_retrying.contains(
             "Organization        Couldn't look up: The registry answered 429, trying again"
@@ -358,7 +355,7 @@ fn says_when_a_lookup_will_try_again_and_when_it_will_not() {
             host: LookupHost::Open,
         }),
     };
-    let rendered_failed = render(GOOGLE, &failed, None, None, Owner::Unlisted);
+    let rendered_failed = render(GOOGLE, &bare(&failed));
     assert!(
         rendered_failed
             .contains("Organization        Couldn't look up: No registry lists this address\n")

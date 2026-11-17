@@ -20,7 +20,7 @@ use crate::peers::Flow;
 use crate::service::Moment;
 
 use self::query::JoinNumber;
-use self::table::write_run;
+use self::table::{WrittenRun, write_run};
 pub use query::{PeerHistory, PeerSummary, SniffNumber, StoredJoin};
 pub(crate) use query::{everyone, peer, sessions_before};
 pub use seen::SeenCounts;
@@ -93,10 +93,7 @@ impl JoinState {
     }
 
     fn changed(self) -> Self {
-        match self {
-            Self::Unsaved => Self::Unsaved,
-            Self::Saved(number) | Self::Changed(number) => Self::Changed(number),
-        }
+        self.number().map_or(Self::Unsaved, Self::Changed)
     }
 }
 
@@ -125,6 +122,13 @@ impl OpenJoin {
             kind: JoinKind::Rejoin,
             ..Self::starting(datagram)
         }
+    }
+
+    fn hear(&mut self, datagram: &Datagram) {
+        self.flow.add(datagram);
+        self.first = self.first.min(datagram.time);
+        self.last = self.last.max(datagram.time);
+        self.state = self.state.changed();
     }
 
     fn finish_rates(&mut self, now: SystemTime) {
@@ -186,6 +190,19 @@ impl StoredRun {
     fn is_dirty(&self) -> bool {
         self.joins.values().any(Joins::is_dirty)
     }
+
+    fn mark_saved(&mut self, written: &WrittenRun) {
+        self.number = Some(written.number);
+        for saved in &written.joins {
+            if let Some(open) = self
+                .joins
+                .get_mut(&saved.peer)
+                .and_then(|joins| joins.at_mut(saved.index))
+            {
+                open.state = JoinState::Saved(saved.number);
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -195,10 +212,20 @@ enum Pending {
 }
 
 impl Pending {
-    fn is_dirty(&self) -> bool {
+    fn run(&self) -> &StoredRun {
         match self {
-            Self::Open(run) | Self::Closed(run) => run.is_dirty(),
+            Self::Open(run) | Self::Closed(run) => run,
         }
+    }
+
+    fn run_mut(&mut self) -> &mut StoredRun {
+        match self {
+            Self::Open(run) | Self::Closed(run) => run,
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.run().is_dirty()
     }
 }
 
@@ -214,10 +241,8 @@ impl HistoryRecorder {
     }
 
     pub(crate) fn current_number(&self) -> Option<SniffNumber> {
-        match self.pending.last() {
-            Some(Pending::Open(run)) => run.number,
-            Some(Pending::Closed(_)) | None => None,
-        }
+        let run = self.open()?;
+        run.number
     }
 
     pub(crate) fn due(&self) -> Option<Instant> {
@@ -232,7 +257,7 @@ impl HistoryRecorder {
                 drop(self.save(history, now));
             }
             Feed::Resumed(_) => {
-                if !matches!(self.pending.last(), Some(Pending::Open(_))) {
+                if self.open().is_none() {
                     self.pending.push(Pending::Open(StoredRun::new()));
                 }
             }
@@ -244,6 +269,13 @@ impl HistoryRecorder {
                 self.end_run(now);
                 drop(self.save(history, now));
             }
+        }
+    }
+
+    fn open(&self) -> Option<&StoredRun> {
+        match self.pending.last() {
+            Some(Pending::Open(run)) => Some(run),
+            Some(Pending::Closed(_)) | None => None,
         }
     }
 
@@ -267,10 +299,7 @@ impl HistoryRecorder {
 
     fn finish_rates(&mut self, now: SystemTime) {
         for pending in &mut self.pending {
-            let run = match pending {
-                Pending::Open(run) | Pending::Closed(run) => run,
-            };
-            for joins in run.joins.values_mut() {
+            for joins in pending.run_mut().joins.values_mut() {
                 for open in joins.each_mut() {
                     open.finish_rates(now);
                 }
@@ -294,11 +323,7 @@ impl HistoryRecorder {
             let started = OpenJoin::rejoining(&datagram);
             joins.earlier.push(mem::replace(&mut joins.latest, started));
         }
-        let open = &mut joins.latest;
-        open.flow.add(&datagram);
-        open.first = open.first.min(datagram.time);
-        open.last = open.last.max(datagram.time);
-        open.state = open.state.changed();
+        joins.latest.hear(&datagram);
         self.health.mark_unsaved(now);
     }
 
@@ -316,23 +341,12 @@ impl HistoryRecorder {
                 continue;
             }
             let is_open = matches!(pending, Pending::Open(_));
-            let run = match &mut pending {
-                Pending::Open(run) | Pending::Closed(run) => run,
-            };
+            let run = pending.run_mut();
             match history
                 .transaction(|transaction_history| write_run(transaction_history, run, now.wall))
             {
                 Ok(written) => {
-                    run.number = Some(written.number);
-                    for saved in &written.joins {
-                        if let Some(open) = run
-                            .joins
-                            .get_mut(&saved.peer)
-                            .and_then(|joins| joins.at_mut(saved.index))
-                        {
-                            open.state = JoinState::Saved(saved.number);
-                        }
-                    }
+                    run.mark_saved(&written);
                     if is_open {
                         kept.push(pending);
                     }

@@ -2,8 +2,11 @@
 mod windows;
 
 mod discovery;
+mod run;
 mod service;
+mod snapshot;
 mod state;
+mod subscribers;
 
 #[cfg(test)]
 pub(crate) mod fixture;
@@ -12,8 +15,10 @@ pub(crate) mod fixture;
 pub use windows::WindowsCapture;
 
 pub use discovery::{Source, StartRefusal};
-pub use service::{CaptureService, CaptureSystem, Command, Event, Subscription};
-pub use state::{
-    Adapters, CaptureState, Capturing, Closing, Feed, Handled, PauseAnswer, PauseReason,
-    ResumeAnswer, Run, RunNumber, Snapshot, StartAnswer,
+pub use run::{
+    CaptureState, Closing, Feed, PauseAnswer, PauseReason, ResumeAnswer, Run, RunNumber,
+    StartAnswer,
 };
+pub use service::{CaptureService, CaptureSystem, Command, Event, Subscription};
+pub use snapshot::{Adapters, Handled, Snapshot};
+pub use state::Capturing;

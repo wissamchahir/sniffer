@@ -2,11 +2,11 @@ use std::io::Write;
 use std::net::IpAddr;
 use std::num::NonZeroU8;
 
-use sniffer_engine::ping::{DEFAULT_MAXIMUM_HOPS, Ending, Step, TraceRequest};
+use sniffer_engine::ping::{DEFAULT_MAXIMUM_HOPS, Ending, Hop, Step, TraceRequest};
 
 use crate::command::{
-    CommandFailure, HOPS_FLAG, Host, Options, Subcommand, chosen_format, options, positional,
-    print, with_pinging,
+    CommandFailure, Format, HOPS_FLAG, Host, Options, Subcommand, chosen_format, options,
+    positional, print, with_pinging,
 };
 use crate::json::{Json, KIND_KEY};
 use crate::ping::{echo_address, not_one_host, reply_members, timeout, unreachable_json};
@@ -24,11 +24,7 @@ fn hops(options: &Options<'_>) -> Result<u8, CommandFailure> {
         .map_or(DEFAULT_MAXIMUM_HOPS, NonZeroU8::get))
 }
 
-fn traceroute(
-    arguments: &[String],
-    output: &mut dyn Write,
-    host: &Host<'_>,
-) -> Result<(), CommandFailure> {
+fn trace_request(arguments: &[String]) -> Result<(TraceRequest, Format), CommandFailure> {
     let (format, remaining_arguments) = chosen_format(arguments)?;
     let Some((given, rest)) = positional(&remaining_arguments) else {
         return Err(CommandFailure::Usage(
@@ -42,26 +38,32 @@ fn traceroute(
         maximum_hops: hops(&options)?,
         timeout: timeout(&options)?,
     };
+    Ok((request, format))
+}
+
+fn traceroute(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    let (request, format) = trace_request(arguments)?;
+    let TraceRequest {
+        target,
+        maximum_hops,
+        timeout,
+    } = request;
     with_pinging(host, |pinging| {
         let mut trace = pinging.trace(request).map_err(not_one_host)?;
-        let maximum_hops = request.maximum_hops;
         print(
             output,
             format,
             || {
                 format!(
                     "{}\n",
-                    wording::trace_heading(target, maximum_hops, request.timeout)
+                    wording::trace_heading(target, maximum_hops, timeout)
                 )
             },
-            || {
-                Json::Object(vec![
-                    (KIND_KEY, Json::text("start")),
-                    ("target", Json::address(target)),
-                    ("hops", Json::count(maximum_hops)),
-                    ("timeout_seconds", Json::Seconds(request.timeout)),
-                ])
-            },
+            || start_json(request),
         )?;
         let mut last_hop = None;
         let ending = loop {
@@ -71,18 +73,7 @@ fn traceroute(
                         output,
                         format,
                         || format!("{}\n", wording::trace_hop(&hop)),
-                        || {
-                            Json::Object(vec![
-                                (KIND_KEY, Json::text("hop")),
-                                ("hop", Json::count(hop.number)),
-                                (
-                                    "replies",
-                                    Json::list(&hop.replies, |reply| {
-                                        Json::Object(reply_members(reply))
-                                    }),
-                                ),
-                            ])
-                        },
+                        || hop_json(&hop),
                     )?;
                     last_hop = Some(hop.number);
                 }
@@ -106,6 +97,26 @@ fn traceroute(
             Err(CommandFailure::Reported)
         }
     })
+}
+
+fn start_json(request: TraceRequest) -> Json {
+    Json::Object(vec![
+        (KIND_KEY, Json::text("start")),
+        ("target", Json::address(request.target)),
+        ("hops", Json::count(request.maximum_hops)),
+        ("timeout_seconds", Json::Seconds(request.timeout)),
+    ])
+}
+
+fn hop_json(hop: &Hop) -> Json {
+    Json::Object(vec![
+        (KIND_KEY, Json::text("hop")),
+        ("hop", Json::count(hop.number)),
+        (
+            "replies",
+            Json::list(&hop.replies, |reply| Json::Object(reply_members(reply))),
+        ),
+    ])
 }
 
 fn ending_json(ending: Ending, last_hop: Option<u8>) -> Json {
@@ -138,6 +149,7 @@ mod tests {
     use crate::command::CommandFailure;
     use crate::command::tests::reference;
     use crate::recording;
+    use crate::table;
     use crate::test_support::{self, ClosesAt, Outcome, run_creating_with, run_without_engine};
 
     const TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
@@ -148,21 +160,17 @@ mod tests {
         "\nUsage: sniffer traceroute ADDRESS [--hops N] [--timeout MILLISECONDS] [--json]";
     const FOUR_SECONDS: Duration = Duration::from_secs(4);
 
-    fn milliseconds(milliseconds: u64) -> Duration {
-        Duration::from_millis(milliseconds)
-    }
-
     fn expired(from: IpAddr, delay: u64) -> Reply {
         Reply::HopLimitExceeded {
             from,
-            delay: milliseconds(delay),
+            delay: Duration::from_millis(delay),
         }
     }
 
     fn answered(delay: u64) -> Reply {
         Reply::Answered {
             from: TARGET,
-            delay: milliseconds(delay),
+            delay: Duration::from_millis(delay),
         }
     }
 
@@ -179,19 +187,11 @@ mod tests {
         let full_arguments: Vec<&str> = ["traceroute"].iter().chain(arguments).copied().collect();
         run_creating_with(
             &full_arguments,
-            move || {
-                test_support::stepped()
-                    .pinging(cloned_pinger.clone())
-                    .parts()
-            },
+            move || test_support::pinging_parts(&cloned_pinger),
             "",
             recording::create,
             is_interrupted,
         )
-    }
-
-    fn lines(lines: &[&str]) -> String {
-        format!("{}\n", lines.join("\n"))
     }
 
     fn usage(problem: &str) -> String {
@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert_eq!(
             outcome.output,
-            lines(&[
+            table::text(&[
                 "Tracing the route to 203.0.113.7 over at most 30 hops, waiting up to 4000 ms for each probe.",
                 " 1   <1 ms    1 ms   <1 ms  192.0.2.1",
                 " 2       *       *       *  No answer.",
@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(outcome.code, 1);
         assert_eq!(
             outcome.output,
-            lines(&[
+            table::text(&[
                 "Tracing the route to 203.0.113.7 over at most 2 hops, waiting up to 250 ms for each probe.",
                 " 1       *       *       *  No answer.",
                 " 2       *       *       *  No answer.",
@@ -280,7 +280,7 @@ mod tests {
             pinger.asked(),
             [1, 1, 1, 2, 2, 2].map(|hop| Asked {
                 target: TARGET,
-                timeout: milliseconds(250),
+                timeout: Duration::from_millis(250),
                 hop_limit: Some(hop),
             })
         );
@@ -290,7 +290,7 @@ mod tests {
     fn says_which_router_refuses_to_carry_the_echo_on() {
         let refusal = Reply::Unreachable {
             from: MIDDLE,
-            delay: milliseconds(6),
+            delay: Duration::from_millis(6),
             kind: Unreachable::Network,
         };
         let pinger = ScriptedPinger::replying([
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(outcome.code, 1);
         assert_eq!(
             outcome.output,
-            lines(&[
+            table::text(&[
                 "Tracing the route to 203.0.113.7 over at most 30 hops, waiting up to 4000 ms for each probe.",
                 " 1    1 ms    1 ms    1 ms  192.0.2.1",
                 " 2    6 ms    6 ms       *  198.51.100.9, which says the network is unreachable",
@@ -319,7 +319,7 @@ mod tests {
     fn prints_one_json_object_per_hop_as_it_goes() {
         let refusal = Reply::Unreachable {
             from: MIDDLE,
-            delay: milliseconds(6),
+            delay: Duration::from_millis(6),
             kind: Unreachable::Network,
         };
         let refusing_pinger = ScriptedPinger::replying([
@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(outcome.code, 1);
         assert_eq!(
             outcome.output,
-            lines(&[
+            table::text(&[
                 "Tracing the route to 2001:db8::1 over at most 30 hops, waiting up to 4000 ms for each probe.",
                 " 1       *       *       *  Windows couldn't send the echo: its code is 50.",
                 "",
@@ -378,7 +378,7 @@ mod tests {
         assert_eq!(outcome.code, 1);
         assert_eq!(
             outcome.output,
-            lines(&[
+            table::text(&[
                 "Tracing the route to 203.0.113.7 over at most 30 hops, waiting up to 4000 ms for each probe.",
                 " 1    1 ms    1 ms    1 ms  192.0.2.1",
                 " 2    5 ms  198.51.100.9",
@@ -481,7 +481,7 @@ mod tests {
                 answered(5),
                 answered(5),
             ]);
-            let parts = || test_support::stepped().pinging(pinger.clone()).parts();
+            let parts = || test_support::pinging_parts(&pinger);
             let host = test_support::host().assembling(&parts);
             let mut output = ClosesAt::new(at);
             let arguments = vec!["203.0.113.7".to_owned()];

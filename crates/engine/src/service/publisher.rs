@@ -3,8 +3,8 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use super::clock::Clock;
-use super::lifecycle::{Cause, Death, Lifecycle};
+use super::clock::{Clock, Moment};
+use super::lifecycle::{Cause, Lifecycle};
 use crate::folders::{FolderError, Folders};
 use crate::lock::Recovered as _;
 use crate::log::Log;
@@ -43,6 +43,10 @@ impl Changes {
 
     pub(crate) fn clock(&self) -> Clock {
         self.clock.clone()
+    }
+
+    pub(crate) fn now(&self) -> Moment {
+        self.clock.now()
     }
 
     pub(crate) fn log(&self) -> Log {
@@ -173,10 +177,6 @@ impl<T> View<T> {
 
     pub(super) fn lifecycle(&self) -> &Lifecycle {
         &self.lifecycle
-    }
-
-    pub(super) fn death(&self) -> Option<Death> {
-        self.lifecycle.death()
     }
 }
 

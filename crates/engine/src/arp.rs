@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::net::{IpAddr, Ipv4Addr};
 
 use etherparse::{ArpHardwareId, ArpOperation, ArpPacketSlice, EtherType};
@@ -8,8 +9,8 @@ use crate::peers::PEER_LIMIT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Claim {
-    pub address: Ipv4Addr,
-    pub hardware: [u8; 6],
+    address: Ipv4Addr,
+    hardware: [u8; 6],
 }
 
 impl Claim {
@@ -75,12 +76,8 @@ impl Watch {
             .get(&claim.hardware)
             .copied()
             .filter(|was| *was != claim.address);
-        if self.hardware_of.len() < PEER_LIMIT || self.hardware_of.contains_key(&claim.address) {
-            self.hardware_of.insert(claim.address, claim.hardware);
-        }
-        if self.address_of.len() < PEER_LIMIT || self.address_of.contains_key(&claim.hardware) {
-            self.address_of.insert(claim.hardware, claim.address);
-        }
+        insert_within_limit(&mut self.hardware_of, claim.address, claim.hardware);
+        insert_within_limit(&mut self.address_of, claim.hardware, claim.address);
         if let Some(was) = moved {
             self.warn(Warning::AddressMoved {
                 address: claim.address,
@@ -106,6 +103,15 @@ impl Watch {
         if self.warnings.len() < PEER_LIMIT && self.warned.insert(warning) {
             self.warnings.push(warning);
         }
+    }
+}
+
+fn insert_within_limit<Key, Value>(map: &mut HashMap<Key, Value>, key: Key, value: Value)
+where
+    Key: Hash + Eq,
+{
+    if map.len() < PEER_LIMIT || map.contains_key(&key) {
+        map.insert(key, value);
     }
 }
 

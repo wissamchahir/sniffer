@@ -14,7 +14,9 @@ use sniffer_engine::watching::DeviceChoice;
 use super::capture::{
     DOWNLOAD, NO_HARDWARE_ADDRESS, capture_failure, neighbour_problem, origin, summary, unlisted,
 };
-use super::general::{ADAPTER_OPTION, JSON_OPTION, counted, duration, shown};
+use super::general::{
+    ADAPTER_OPTION, JSON_OPTION, counted, duration, ipv6_packets, shown, teredo_packets,
+};
 use super::lists::{ip_type, rule_target};
 use crate::command::{CommandOption, CommandText, FOR_FLAG};
 
@@ -42,10 +44,7 @@ const NOTHING_WRONG: &str = "Nothing wrong found.";
 const ADD_FOR: &str = "Add --for N to capture N seconds and check the console and the peers too.";
 const NO_PLAYERS: &str = "No players show.";
 const NOT_CAPTURED: &str = "No capture ran, so the peers weren't checked.";
-const START_A_GAME: &str =
-    "Start an online game on the console, then run sniffer check --for N again.";
-const START_A_GAME_AGAIN: &str =
-    "start an online game on the console, then run sniffer check --for N again.";
+const GAME_TAIL: &str = "an online game on the console, then run sniffer check --for N again.";
 const HOTSPOT_SETTING: &str =
     "Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot)";
 const SHARING_SETTING: &str = "Network Connections, the adapter with internet, Properties, Sharing";
@@ -84,7 +83,7 @@ pub(crate) fn check(check: &Check, captured: Option<&Captured<'_>>) -> String {
             if check.players == Players::NoneShown && check.findings.is_empty() =>
         {
             format!(
-                "What the capture kept: {}.\n{START_A_GAME}\n",
+                "What the capture kept: {}.\nStart {GAME_TAIL}\n",
                 summary(
                     present_captured.snapshot,
                     present_captured.snapshot.peer_count
@@ -304,30 +303,7 @@ fn missing_console(no_console: &NoConsole) -> Problem {
         .map(|problem| format!(" {}.", neighbour_problem(problem)))
         .collect::<Vec<_>>()
         .concat();
-    let (join, join_for_capture) = match no_console.adapter.origin {
-        Origin::Console(Sharing::MobileHotspot) => (
-            format!(
-                "connect the console to the hotspot's Wi-Fi network, \
-                 whose name is under {HOTSPOT_SETTING}"
-            ),
-            format!(
-                "connect the console to the hotspot's Wi-Fi network, \
-                 whose name is under {HOTSPOT_SETTING}, and start an online game on it"
-            ),
-        ),
-        Origin::Console(Sharing::InternetConnectionSharing) => (
-            "plug the console's cable into the adapter that shares".to_owned(),
-            "plug the console's cable into the adapter that shares, \
-             and start an online game on the console"
-                .to_owned(),
-        ),
-        Origin::ThisComputer | Origin::Chosen => (
-            "make sure the console's traffic passes this adapter".to_owned(),
-            "make sure the console's traffic passes this adapter, \
-             and start an online game on the console"
-                .to_owned(),
-        ),
-    };
+    let (join, place) = join_phrases(no_console.adapter.origin);
     if !no_console.has_captured {
         return Problem {
             title: "Windows lists no device on the console's adapter".to_owned(),
@@ -338,28 +314,8 @@ fn missing_console(no_console: &NoConsole) -> Problem {
             remedy: format!("{join}, then run sniffer check again."),
         };
     }
-    let connected = if no_console.connected.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " Windows names {}: {}.",
-            counted(no_console.connected.len(), "device", "devices"),
-            no_console
-                .connected
-                .iter()
-                .map(device_text)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    let before = if no_console.packets_before_console_sent == 0 {
-        String::new()
-    } else {
-        format!(
-            " {} reached the network before any device sent.",
-            counted(no_console.packets_before_console_sent, "packet", "packets")
-        )
-    };
+    let connected = connected_clause(no_console);
+    let before = before_clause(no_console);
     Problem {
         title: "No console sent a packet Sniffer keeps".to_owned(),
         why: format!(
@@ -367,21 +323,68 @@ fn missing_console(no_console: &NoConsole) -> Problem {
              {connected}{before}{problems}"
         ),
         remedy: if no_console.connected.is_empty() {
-            format!("{join_for_capture}, then run sniffer check --for N again.")
+            format!(
+                "{join}, and start an online game on {place}, then run sniffer check --for N again."
+            )
         } else {
-            START_A_GAME_AGAIN.to_owned()
+            format!("start {GAME_TAIL}")
         },
     }
 }
 
+fn join_phrases(origin: Origin) -> (String, &'static str) {
+    match origin {
+        Origin::Console(Sharing::MobileHotspot) => (
+            format!(
+                "connect the console to the hotspot's Wi-Fi network, \
+                 whose name is under {HOTSPOT_SETTING}"
+            ),
+            "it",
+        ),
+        Origin::Console(Sharing::InternetConnectionSharing) => (
+            "plug the console's cable into the adapter that shares".to_owned(),
+            "the console",
+        ),
+        Origin::ThisComputer | Origin::Chosen => (
+            "make sure the console's traffic passes this adapter".to_owned(),
+            "the console",
+        ),
+    }
+}
+
+fn connected_clause(no_console: &NoConsole) -> String {
+    if no_console.connected.is_empty() {
+        return String::new();
+    }
+    format!(
+        " Windows names {}: {}.",
+        counted(no_console.connected.len(), "device", "devices"),
+        no_console
+            .connected
+            .iter()
+            .map(device_text)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn before_clause(no_console: &NoConsole) -> String {
+    if no_console.packets_before_console_sent == 0 {
+        return String::new();
+    }
+    format!(
+        " {} reached the network before any device sent.",
+        counted(no_console.packets_before_console_sent, "packet", "packets")
+    )
+}
+
 fn unread_traffic(unread: UnreadTraffic) -> Problem {
     let counts: Vec<String> = [
-        (unread.teredo, "Teredo packet", "Teredo packets"),
-        (unread.ipv6, "IPv6 packet", "IPv6 packets"),
+        (unread.teredo > 0).then(|| teredo_packets(unread.teredo)),
+        (unread.ipv6 > 0).then(|| ipv6_packets(unread.ipv6)),
     ]
     .into_iter()
-    .filter(|(count, _, _)| *count > 0)
-    .map(|(count, singular, plural)| counted(count, singular, plural))
+    .flatten()
     .collect();
     let remedy = if unread.teredo > 0 {
         "check the console's NAT type in its network settings: Mobile Hotspot and Internet \

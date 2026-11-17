@@ -4,16 +4,16 @@ use std::time::SystemTime;
 use super::join_columns::{
     ADDRESS, FIRST, GAPS, GapColumns, INSERT, LAST, LOCAL_PORTS, NUMBER, PeakColumns, PeaksColumns,
     PortColumns, RECEIVED, RECEIVED_PEAKS, REMOTE_PORTS, SENT, SENT_PEAKS, SNIFF, TrafficColumns,
-    UPDATE,
+    UPDATE, between_text,
 };
 use super::query::{JoinNumber, SniffNumber};
-use super::{JoinKind, StoredRun};
+use super::{JoinKind, OpenJoin, StoredRun};
 use crate::analysis::Spread;
 use crate::database::{Database, DatabaseError, Statement, Value};
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
 use crate::rates::{Peak, Peaks};
-use crate::storage::columns::milliseconds;
+use crate::storage::columns::{milliseconds, saturating};
 use crate::storage::files::read_integer;
 
 macro_rules! gap_columns {
@@ -179,28 +179,26 @@ struct JoinRow {
     local_between: String,
 }
 
-struct Statements<'database> {
-    insert: Statement<'database>,
-    update: Statement<'database>,
-    count: Statement<'database>,
-}
-
-impl<'database> Statements<'database> {
-    fn prepare(history: &'database Database) -> Result<Self, DatabaseError> {
-        Ok(Self {
-            insert: history.prepare(&INSERT)?,
-            update: history.prepare(&UPDATE)?,
-            count: history.prepare(COUNT_PEER)?,
-        })
-    }
-}
-
-enum SavedJoin {
-    New { number: JoinNumber, kind: JoinKind },
-    Existing { number: JoinNumber },
-}
-
 impl JoinRow {
+    fn of(sniff: SniffNumber, address: String, open: &OpenJoin, now: SystemTime) -> Self {
+        Self {
+            sniff,
+            address,
+            kind: open.kind,
+            first: open.first,
+            last: open.last,
+            sent: open.flow.sent,
+            received: open.flow.received,
+            sent_peaks: open.flow.sent_peaks(now),
+            received_peaks: open.flow.received_peaks(now),
+            gaps: open.flow.received_gaps.spread(),
+            remote_ports: open.flow.remote_ports,
+            local_ports: open.flow.local_ports,
+            remote_between: between_text(open.flow.remote_ports),
+            local_between: between_text(open.flow.local_ports),
+        }
+    }
+
     fn measures(&self) -> Vec<(&'static str, Value<'_>)> {
         let mut values = vec![
             (FIRST, Value::Integer(milliseconds(self.first))),
@@ -240,6 +238,27 @@ impl JoinRow {
     }
 }
 
+struct Statements<'database> {
+    insert: Statement<'database>,
+    update: Statement<'database>,
+    count: Statement<'database>,
+}
+
+impl<'database> Statements<'database> {
+    fn prepare(history: &'database Database) -> Result<Self, DatabaseError> {
+        Ok(Self {
+            insert: history.prepare(&INSERT)?,
+            update: history.prepare(&UPDATE)?,
+            count: history.prepare(COUNT_PEER)?,
+        })
+    }
+}
+
+enum SavedJoin {
+    New { number: JoinNumber, kind: JoinKind },
+    Existing { number: JoinNumber },
+}
+
 pub(crate) fn add_missing_gap_columns(history: &Database) -> Result<(), DatabaseError> {
     if read_integer(history, HAS_GAP_COLUMNS)? == 0 {
         history.transaction(|transaction_history| transaction_history.execute(GAP_COLUMNS))?;
@@ -252,8 +271,8 @@ fn traffic_values(
     traffic: Traffic,
 ) -> [(&'static str, Value<'static>); 4] {
     [
-        (columns.packets, Value::Integer(stored(traffic.packets))),
-        (columns.bytes, Value::Integer(stored(traffic.bytes))),
+        (columns.packets, Value::Integer(saturating(traffic.packets))),
+        (columns.bytes, Value::Integer(saturating(traffic.bytes))),
         (
             columns.smallest,
             stored_size(traffic.sizes.map(|sizes| sizes.smallest)),
@@ -282,15 +301,6 @@ fn port_values<'between>(
     ]
 }
 
-fn between_text(trail: PortTrail) -> String {
-    trail
-        .between
-        .ports()
-        .map(|port| port.to_string())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 fn peaks_values(columns: &PeaksColumns, peaks: Peaks) -> [(&'static str, Value<'static>); 6] {
     let [packets_packets, packets_bytes, packets_start] =
         peak_values(&columns.packets, peaks.packets);
@@ -314,7 +324,7 @@ fn peak_values(columns: &PeakColumns, peak: Option<Peak>) -> [(&'static str, Val
             ),
             (
                 columns.bytes,
-                Value::Integer(stored(present_peak.rate.bytes)),
+                Value::Integer(saturating(present_peak.rate.bytes)),
             ),
             (
                 columns.start,
@@ -344,12 +354,12 @@ fn gap_values(columns: &GapColumns, gaps: Option<Spread>) -> [(&'static str, Val
     ];
     let values = match gaps {
         Some(spread) => [
-            Value::Integer(i64::try_from(spread.count).unwrap_or(i64::MAX)),
-            Value::Integer(stored(spread.minimum)),
-            Value::Integer(stored(spread.lower_quartile)),
-            Value::Integer(stored(spread.median)),
-            Value::Integer(stored(spread.upper_quartile)),
-            Value::Integer(stored(spread.maximum)),
+            Value::Integer(saturating(spread.count)),
+            Value::Integer(saturating(spread.minimum)),
+            Value::Integer(saturating(spread.lower_quartile)),
+            Value::Integer(saturating(spread.median)),
+            Value::Integer(saturating(spread.upper_quartile)),
+            Value::Integer(saturating(spread.maximum)),
         ],
         None => [Value::Null; 6],
     };
@@ -459,22 +469,7 @@ pub(super) fn write_run(
             .enumerate()
             .filter(|(_, open)| open.state.is_dirty())
         {
-            let row = JoinRow {
-                sniff: run_number,
-                address: address.clone(),
-                kind: open.kind,
-                first: open.first,
-                last: open.last,
-                sent: open.flow.sent,
-                received: open.flow.received,
-                sent_peaks: open.flow.sent_rates.peaks(now),
-                received_peaks: open.flow.received_rates.peaks(now),
-                gaps: open.flow.received_gaps.spread(),
-                remote_ports: open.flow.remote_ports,
-                local_ports: open.flow.local_ports,
-                remote_between: between_text(open.flow.remote_ports),
-                local_between: between_text(open.flow.local_ports),
-            };
+            let row = JoinRow::of(run_number, address.clone(), open, now);
             let saved = save_run(&mut statements, &row, open.state.number())?;
             count_peers(&mut statements, &row, &saved)?;
             written.push(WrittenJoin {
@@ -490,8 +485,4 @@ pub(super) fn write_run(
         number: run_number,
         joins: written,
     })
-}
-
-fn stored(count: u64) -> i64 {
-    i64::try_from(count).unwrap_or(i64::MAX)
 }

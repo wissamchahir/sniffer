@@ -15,7 +15,7 @@ mod worker;
 pub(crate) mod tests;
 
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -108,6 +108,111 @@ pub enum Waited<T> {
     Interrupted,
 }
 
+struct Driver<'run, S>
+where
+    S: Service,
+{
+    service: S,
+    inbox: &'run Inbox<S>,
+    lifecycle: &'run Lifecycle,
+    clock: &'run Clock,
+    askers: Askers,
+}
+
+impl<'run, S> Driver<'run, S>
+where
+    S: Service,
+{
+    fn new(
+        service: S,
+        inbox: &'run Inbox<S>,
+        lifecycle: &'run Lifecycle,
+        clock: &'run Clock,
+    ) -> Self {
+        Self {
+            service,
+            inbox,
+            lifecycle,
+            clock,
+            askers: Askers::new(),
+        }
+    }
+
+    fn run(&mut self) {
+        self.service.begin(self.clock.now());
+        while !self.lifecycle.is_ended() {
+            if self.lifecycle.is_stopping() {
+                if self.lifecycle.is_draining() {
+                    drain(&mut self.service, self.inbox, self.clock);
+                }
+                break;
+            }
+            if let Some(command) = next_command(self.inbox, self.lifecycle) {
+                self.service.command(command, self.clock.now());
+                continue;
+            }
+            let (letter, due, now) = self.next_letter();
+            self.handle_batch(letter, due, now);
+        }
+    }
+
+    fn next_letter(&mut self) -> (Option<Letter<S>>, Option<Instant>, Moment) {
+        let now = self.clock.now();
+        let due = self.service.due(now);
+        let wait = due.map_or(Some(Duration::MAX), |present_due| {
+            present_due
+                .checked_duration_since(now.instant)
+                .filter(|wait| !wait.is_zero())
+        });
+        let letter = wait.and_then(|present_wait| {
+            let is_quiet = self.inbox.probe.has_no_errands();
+            self.inbox.try_receive().or_else(|| {
+                if is_quiet {
+                    self.askers.answer_idle();
+                }
+                self.inbox.receive(present_wait)
+            })
+        });
+        if letter.is_none() {
+            let woken_at = self.clock.now();
+            if due.is_some_and(|present_due| woken_at.instant >= present_due) {
+                self.service.wake(woken_at);
+            }
+        }
+        (letter.or_else(|| self.inbox.try_receive()), due, now)
+    }
+
+    fn handle_batch(&mut self, mut letter: Option<Letter<S>>, due: Option<Instant>, now: Moment) {
+        let batch_started = Instant::now();
+        while let Some(next) = letter {
+            if let Letter::Event(event, _) = next {
+                self.service.event(event, self.clock.now());
+            } else if self.askers.has_answered_flush(next) {
+                break;
+            }
+            while let Some(command) = next_command(self.inbox, self.lifecycle) {
+                self.service.command(command, self.clock.now());
+            }
+            if self.should_end_batch(due, now, batch_started) {
+                break;
+            }
+            letter = self.inbox.try_receive();
+        }
+    }
+
+    fn should_end_batch(&self, due: Option<Instant>, now: Moment, batch_started: Instant) -> bool {
+        let at = Instant::now();
+        let has_due_passed =
+            due.is_some_and(|present_due| present_due > now.instant && at >= present_due);
+        let has_batch_ticked = due.is_none_or(|present_due| present_due <= now.instant)
+            && at.saturating_duration_since(batch_started) >= STATISTICS_INTERVAL;
+        self.lifecycle.is_stopping()
+            || self.lifecycle.is_ended()
+            || has_due_passed
+            || has_batch_ticked
+    }
+}
+
 pub fn start<S>(
     initial: S::State,
     changes: &Changes,
@@ -180,7 +285,10 @@ where
     thread
         .spawn(move || {
             log.write(LogEntry::Started(S::THREAD));
-            drive(service, &inbox, &running.lifecycle, &clock, &log);
+            drive(
+                Driver::new(service, &inbox, &running.lifecycle, &clock),
+                &log,
+            );
         })
         .map(|spawned_thread| Handle {
             commands: command_handle,
@@ -198,76 +306,23 @@ where
         })
 }
 
-fn drive<S>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, clock: &Clock, log: &Log)
+fn drive<S>(mut driver: Driver<'_, S>, log: &Log)
 where
     S: Service,
 {
-    let visit = inbox.probe.enter();
-    let ran = panic::catch_unwind(AssertUnwindSafe(|| {
-        service.begin(clock.now());
-        let mut askers = Askers::new();
-        while !lifecycle.is_ended() {
-            if lifecycle.is_stopping() {
-                if lifecycle.is_draining() {
-                    drain(&mut service, inbox, clock);
-                }
-                break;
-            }
-            if let Some(command) = next_command(inbox, lifecycle) {
-                service.command(command, clock.now());
-                continue;
-            }
-            let now = clock.now();
-            let due = service.due(now);
-            let wait = due.map_or(Some(Duration::MAX), |present_due| {
-                present_due
-                    .checked_duration_since(now.instant)
-                    .filter(|wait| !wait.is_zero())
-            });
-            let letter = wait.and_then(|present_wait| {
-                let is_quiet = inbox.probe.has_no_errands();
-                inbox.try_receive().or_else(|| {
-                    if is_quiet {
-                        askers.answer_idle();
-                    }
-                    inbox.receive(present_wait)
-                })
-            });
-            if letter.is_none() {
-                let woken_at = clock.now();
-                if due.is_some_and(|present_due| woken_at.instant >= present_due) {
-                    service.wake(woken_at);
-                }
-            }
-            let mut awaited_letter = letter.or_else(|| inbox.try_receive());
-            let batch_started = Instant::now();
-            while let Some(next) = awaited_letter {
-                if let Letter::Event(event, _) = next {
-                    service.event(event, clock.now());
-                } else if askers.has_answered_flush(next) {
-                    break;
-                }
-                while let Some(command) = next_command(inbox, lifecycle) {
-                    service.command(command, clock.now());
-                }
-                let at = Instant::now();
-                let has_due_passed =
-                    due.is_some_and(|present_due| present_due > now.instant && at >= present_due);
-                let has_batch_ticked = due.is_none_or(|present_due| present_due <= now.instant)
-                    && at.saturating_duration_since(batch_started) >= STATISTICS_INTERVAL;
-                if lifecycle.is_stopping()
-                    || lifecycle.is_ended()
-                    || has_due_passed
-                    || has_batch_ticked
-                {
-                    break;
-                }
-                awaited_letter = inbox.try_receive();
-            }
-        }
+    let visit = driver.inbox.probe.enter();
+    let ran = panic::catch_unwind(AssertUnwindSafe(|| driver.run()));
+    let ended = panic::catch_unwind(AssertUnwindSafe(|| {
+        driver.service.end(driver.clock.now());
     }));
-    let ended = panic::catch_unwind(AssertUnwindSafe(|| service.end(clock.now())));
     visit.leave();
+    finish::<S>(ran, ended, driver.lifecycle, log);
+}
+
+fn finish<S>(ran: thread::Result<()>, ended: thread::Result<()>, lifecycle: &Lifecycle, log: &Log)
+where
+    S: Service,
+{
     let cause = ran
         .err()
         .map(|payload| cause_of(payload.as_ref()))
@@ -309,9 +364,7 @@ where
             Some(_) => continue,
             None => {}
         }
-        let is_quiet =
-            inbox.pending.load(Ordering::SeqCst) == 0 && inbox.backlog.load(Ordering::SeqCst) == 0;
-        if is_quiet {
+        if inbox.is_quiet() {
             return;
         }
         inbox.probe.waited_to_drain();

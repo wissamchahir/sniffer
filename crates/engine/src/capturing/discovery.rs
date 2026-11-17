@@ -22,6 +22,14 @@ impl Source {
     }
 
     #[must_use]
+    pub fn found(&self) -> Option<&CaptureAdapter> {
+        match self {
+            Self::Found(adapter) => Some(adapter),
+            Self::Unchecked | Self::Absent(_) | Self::Unlisted(_) => None,
+        }
+    }
+
+    #[must_use]
     pub fn is_found(&self) -> bool {
         matches!(self, Self::Found(_))
     }
@@ -233,23 +241,17 @@ impl Discovery {
         };
     }
 
-    pub(super) fn listed(&mut self, listing: Result<Listing, ListFailure>) -> Option<Listing> {
+    pub(super) fn listed(&mut self, listing: Result<Listing, ListFailure>) {
         let Some(Ok(npcap)) = self.environment.npcap() else {
-            return None;
+            return;
         };
-        match listing {
-            Ok(adapter_listing) => {
-                self.environment = Environment::Listed {
-                    npcap,
-                    listing: adapter_listing.clone(),
-                };
-                Some(adapter_listing)
-            }
-            Err(reason) => {
-                self.environment = Environment::Unlisted { npcap, reason };
-                None
-            }
-        }
+        self.environment = match listing {
+            Ok(adapter_listing) => Environment::Listed {
+                npcap,
+                listing: adapter_listing,
+            },
+            Err(reason) => Environment::Unlisted { npcap, reason },
+        };
     }
 }
 

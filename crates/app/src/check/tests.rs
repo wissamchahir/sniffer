@@ -147,7 +147,7 @@ fn says_sharing_is_off_and_there_is_no_internet_to_share() {
 
 #[test]
 fn says_what_to_do_about_each_npcap_problem() {
-    let too_old = outdated_npcap(1, 85).expect_err("1.85 is below the least Sniffer accepts");
+    let too_old = outdated_npcap().expect_err("1.85 is below the least Sniffer accepts");
     for (npcap, title, why, remedy) in [
         (
             Defect::Missing,

@@ -55,11 +55,7 @@ fn pinged_until(
     let full_arguments: Vec<&str> = ["ping"].iter().chain(arguments).copied().collect();
     run_creating_with(
         &full_arguments,
-        move || {
-            test_support::stepped()
-                .pinging(cloned_pinger.clone())
-                .parts()
-        },
+        move || test_support::pinging_parts(&cloned_pinger),
         "",
         recording::create,
         is_interrupted,
@@ -513,7 +509,7 @@ fn refuses_a_peer_option_it_can_not_read_before_any_engine_starts() {
 fn stops_with_a_failure_when_its_output_closes_at_any_line() {
     for at in ["Pinging", "Reply from", "Sent"] {
         let pinger = ScriptedPinger::replying([answered(5)]);
-        let parts = || test_support::stepped().pinging(pinger.clone()).parts();
+        let parts = || test_support::pinging_parts(&pinger);
         let host = test_support::host().assembling(&parts);
         let mut output = ClosesAt::new(at);
         let arguments = vec![

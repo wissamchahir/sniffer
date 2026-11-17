@@ -30,24 +30,24 @@ fn datagram(remote: [u8; 4], direction: Direction, bytes: u16, seconds: u64) -> 
     }
 }
 
-fn from_device(remote: [u8; 4], hardware: [u8; 6], direction: Direction, seconds: u64) -> Datagram {
+fn from_device(hardware: [u8; 6], seconds: u64) -> Datagram {
     Datagram {
         sender_hardware: Some(hardware),
-        ..datagram(remote, direction, 48, seconds)
+        ..datagram([74, 125, 250, 129], Direction::Sent, 48, seconds)
     }
 }
 
-fn with_ports(remote: [u8; 4], direction: Direction, ports: Ports, seconds: u64) -> Datagram {
+fn with_ports(direction: Direction, ports: Ports) -> Datagram {
     Datagram {
         ports,
-        ..datagram(remote, direction, 48, seconds)
+        ..datagram([74, 125, 250, 129], direction, 48, 1)
     }
 }
 
-fn ipv6_datagram(address: &str, direction: Direction, seconds: u64) -> Datagram {
+fn ipv6_datagram(address: &str) -> Datagram {
     Datagram {
         remote: address.parse::<Ipv6Addr>().expect("an address").into(),
-        ..datagram([0, 0, 0, 0], direction, 48, seconds)
+        ..datagram([0, 0, 0, 0], Direction::Sent, 48, 1)
     }
 }
 
@@ -56,7 +56,7 @@ fn keys_a_peer_by_an_address_of_either_family() {
     let mut roster = Roster::default();
     let player = "2606:4700:4700::1111";
     assert_eq!(
-        roster.record(ipv6_datagram(player, Direction::Sent, 1)),
+        roster.record(ipv6_datagram(player)),
         Admission::Kept { is_new: true }
     );
     assert_eq!(
@@ -168,7 +168,7 @@ fn keeps_each_sides_ports_apart_in_either_direction() {
             },
         ),
     ] {
-        roster.record(with_ports([74, 125, 250, 129], direction, ports, 1));
+        roster.record(with_ports(direction, ports));
     }
     let peer = roster.peers().iter().next().cloned().expect("a peer");
     assert_eq!(
@@ -389,11 +389,11 @@ fn keeps_a_peers_new_hardware_address() {
     let sony = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
     assert_eq!(
-        roster.record(from_device([74, 125, 250, 129], sony, Direction::Sent, 1)),
+        roster.record(from_device(sony, 1)),
         Admission::Kept { is_new: true }
     );
     assert_eq!(
-        roster.record(from_device([74, 125, 250, 129], random, Direction::Sent, 2)),
+        roster.record(from_device(random, 2)),
         Admission::Kept { is_new: false }
     );
     assert_eq!(roster.devices().count(), 2);

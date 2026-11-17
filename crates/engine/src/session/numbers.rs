@@ -207,11 +207,7 @@ impl<'report> Lines<'report> {
 
     fn recording(&self) -> Result<RecordingFacts, Refusal> {
         let line = self.recording.ok_or(Refusal::NoRecording)?;
-        let unreadable = || {
-            Refusal::Unreadable(Message::new(format!(
-                "{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{line}"
-            )))
-        };
+        let unreadable = || unreadable_item(RECORDING, line);
         let mut parts = line.rsplitn(3, EVIDENCE_SEPARATOR);
         let (Some(packets), Some(length), Some(name)) = (parts.next(), parts.next(), parts.next())
         else {
@@ -235,11 +231,7 @@ impl<'report> Lines<'report> {
         read: impl Fn(&str) -> Option<T>,
     ) -> Result<Measured<T>, Refusal> {
         let line = *self.numbers.get(&number).ok_or(Refusal::Missing(number))?;
-        let unreadable = || {
-            Refusal::Unreadable(Message::new(format!(
-                "{ITEM_PREFIX}{number}{VALUE_SEPARATOR}{line}"
-            )))
-        };
+        let unreadable = || unreadable_item(number, line);
         if let Some(why) = line.strip_prefix(NOT_MEASURED) {
             if why.trim().is_empty() {
                 return Err(unreadable());
@@ -421,6 +413,12 @@ impl Numbers {
     pub fn relaying_above(&self) -> Option<&Measured<Ratio>> {
         self.relaying_above.as_ref()
     }
+}
+
+fn unreadable_item(label: impl fmt::Display, line: &str) -> Refusal {
+    Refusal::Unreadable(Message::new(format!(
+        "{ITEM_PREFIX}{label}{VALUE_SEPARATOR}{line}"
+    )))
 }
 
 fn seconds(text: &str) -> Option<Duration> {

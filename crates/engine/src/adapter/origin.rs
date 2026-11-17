@@ -12,6 +12,13 @@ pub enum Origin {
 }
 
 impl Origin {
+    const ALL: [Self; 4] = [
+        Self::ThisComputer,
+        Self::Console(Sharing::MobileHotspot),
+        Self::Console(Sharing::InternetConnectionSharing),
+        Self::Chosen,
+    ];
+
     #[must_use]
     pub fn word<'word>(self) -> &'word str {
         match self {
@@ -24,14 +31,9 @@ impl Origin {
 
     #[must_use]
     pub fn named(word: &str) -> Option<Self> {
-        match word {
-            "this-pc" => Some(Self::ThisComputer),
-            "mobile-hotspot" => Some(Self::Console(Sharing::MobileHotspot)),
-            "internet-connection-sharing" => {
-                Some(Self::Console(Sharing::InternetConnectionSharing))
-            }
-            "chosen" => Some(Self::Chosen),
-            _ => None,
-        }
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|origin| origin.word() == word)
     }
 }

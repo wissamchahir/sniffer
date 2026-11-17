@@ -2,11 +2,10 @@
 mod tests;
 
 use std::collections::HashSet;
-use std::fmt::{Debug, Formatter};
+use std::fmt::{self, Debug, Formatter};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
-use std::{fmt, mem};
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{Conclusion, Fault, Observation, STATISTICS_INTERVAL, Unopened};
@@ -23,14 +22,12 @@ use crate::special::Registry;
 use crate::watching::DeviceChoice;
 
 use super::discovery::Listing;
-use super::state::{
-    Capturing, Feed, PauseAnswer, ResumeAnswer, Run, RunNumber, StartAnswer, Transition,
-};
+use super::run::{Feed, PauseAnswer, ResumeAnswer, Run, RunNumber, StartAnswer, Transition};
+use super::state::Capturing;
+use super::subscribers::Subscribers;
 
 #[cfg(test)]
 use super::discovery::StartRefusal;
-
-pub(crate) const HISTORY_BATCH: usize = 64;
 
 #[derive(Debug)]
 pub enum Subscription {
@@ -108,12 +105,7 @@ pub struct CaptureService {
     special: Arc<Registry>,
     watch: Option<Box<dyn Send>>,
     open_run: Option<OpenRun>,
-    subscribers: Vec<Sink<Feed>>,
-    run_subscribers: Vec<Sink<Feed>>,
-    peer_subscribers: Vec<Sink<IpAddr>>,
-    syn_subscribers: Vec<Sink<Syn>>,
-    history: Option<Sink<Vec<Feed>>>,
-    heard: Vec<Feed>,
+    subscribers: Subscribers,
     owners: PortOwners,
     missed: HashSet<u16>,
     next_reading: Option<Instant>,
@@ -155,12 +147,7 @@ impl CaptureService {
             special,
             watch: None,
             open_run: None,
-            subscribers: Vec::new(),
-            run_subscribers: Vec::new(),
-            peer_subscribers: Vec::new(),
-            syn_subscribers: Vec::new(),
-            history: None,
-            heard: Vec::new(),
+            subscribers: Subscribers::default(),
             owners: PortOwners::default(),
             missed: HashSet::new(),
             next_reading: None,
@@ -207,6 +194,24 @@ impl CaptureService {
         }
     }
 
+    fn choose(&mut self, change: impl FnOnce(&mut Capturing)) {
+        self.apply(|capturing| {
+            change(capturing);
+            Vec::new()
+        });
+    }
+
+    fn answer<Answer>(
+        &mut self,
+        reply: Reply<Answer>,
+        change: impl FnOnce(&mut Capturing) -> (Answer, Vec<Transition>),
+    ) where
+        Answer: Send + 'static,
+    {
+        let answer = self.apply_with(change);
+        reply.send(answer);
+    }
+
     fn apply(&mut self, change: impl FnOnce(&mut Capturing) -> Vec<Transition>) {
         self.apply_with(|capturing| ((), change(capturing)));
     }
@@ -231,7 +236,7 @@ impl CaptureService {
         self.is_on_this_computer = self.capturing.read(Capturing::is_on_this_computer);
         for transition in &transitions {
             self.log.write(transition.entry());
-            self.feed(&transition.feed());
+            self.subscribers.feed(&transition.feed());
         }
         result
     }
@@ -286,8 +291,7 @@ impl CaptureService {
                 .capturing
                 .read(|capturing| capturing.admits_syn(run, &syn))
             {
-                self.syn_subscribers
-                    .retain(|subscriber| subscriber.has_delivered(syn));
+                self.subscribers.retain_syns(syn);
             }
             return;
         }
@@ -306,15 +310,10 @@ impl CaptureService {
         });
         if let (Some(kept_datagram), Some(Admission::Kept { is_new })) = (datagram, admission) {
             if is_new {
-                self.announce(kept_datagram.remote);
+                self.subscribers.announce(kept_datagram.remote);
             }
-            self.feed(&Feed::Datagram(kept_datagram));
+            self.subscribers.feed(&Feed::Datagram(kept_datagram));
         }
-    }
-
-    fn announce(&mut self, address: IpAddr) {
-        self.peer_subscribers
-            .retain(|subscriber| subscriber.has_delivered(address));
     }
 
     fn settle_once(&mut self) -> Option<OpeningRun> {
@@ -359,63 +358,11 @@ impl CaptureService {
         }))
     }
 
-    fn feed(&mut self, item: &Feed) {
-        if self.history.is_some() {
-            self.heard.push(item.clone());
-            if item.is_run_letter() || self.heard.len() >= HISTORY_BATCH {
-                self.send_heard();
-            }
-        }
-        self.subscribers
-            .retain(|subscriber| subscriber.has_delivered(item.clone()));
-        if !matches!(item, Feed::Datagram(_)) {
-            self.run_subscribers
-                .retain(|subscriber| subscriber.has_delivered(item.clone()));
-        }
-    }
-
-    fn send_heard(&mut self) {
-        if self.heard.is_empty() {
-            return;
-        }
-        let capacity = self.heard.len();
-        let heard = mem::replace(&mut self.heard, Vec::with_capacity(capacity));
-        if self
-            .history
-            .as_ref()
-            .is_some_and(|history| !history.has_delivered(heard))
-        {
-            self.history = None;
-        }
-    }
-
     fn join(&mut self, subscription: Subscription) {
-        match subscription {
-            Subscription::Feed(subscriber) => {
-                if self.has_caught_up(|run| subscriber.has_delivered(Feed::Resumed(run))) {
-                    self.subscribers.push(subscriber);
-                }
-            }
-            Subscription::Runs(subscriber) => {
-                if self.has_caught_up(|run| subscriber.has_delivered(Feed::Resumed(run))) {
-                    self.run_subscribers.push(subscriber);
-                }
-            }
-            Subscription::History(history) => {
-                self.send_heard();
-                if self.has_caught_up(|run| history.has_delivered(vec![Feed::Resumed(run)])) {
-                    self.history = Some(history);
-                }
-            }
-            Subscription::Peers(subscriber) => self.peer_subscribers.push(subscriber),
-            Subscription::Syns(subscriber) => self.syn_subscribers.push(subscriber),
-        }
-    }
-
-    fn has_caught_up(&self, deliver: impl FnOnce(Run) -> bool) -> bool {
-        self.capturing
-            .read(|capturing| capturing.state().live_run().cloned())
-            .is_none_or(deliver)
+        let live_run = self
+            .capturing
+            .read(|capturing| capturing.state().live_run().cloned());
+        self.subscribers.join(subscription, live_run);
     }
 }
 
@@ -446,34 +393,21 @@ impl Service for CaptureService {
 
     fn command(&mut self, command: Command, _now: Moment) {
         match command {
-            Command::Choose(choice) => self.apply(|capturing| {
-                capturing.choose(choice);
-                Vec::new()
-            }),
-            Command::ChooseDevice(choice) => self.apply(|capturing| {
-                capturing.choose_device(choice);
-                Vec::new()
-            }),
-            Command::ChooseMirroring(mirroring) => self.apply(|capturing| {
-                capturing.choose_mirroring(mirroring);
-                Vec::new()
-            }),
-            Command::ChooseProcess(choice) => self.apply(|capturing| {
-                capturing.choose_process(choice);
-                Vec::new()
-            }),
-            Command::Start(reply) => {
-                let answer = self.apply_with(Capturing::start_run);
-                reply.send(answer);
+            Command::Choose(choice) => self.choose(|capturing| capturing.choose(choice)),
+            Command::ChooseDevice(choice) => {
+                self.choose(|capturing| capturing.choose_device(choice));
             }
-            Command::Pause(reply) => {
-                let answer = self.apply_with(Capturing::pause);
-                reply.send(answer);
+            Command::ChooseMirroring(mirroring) => {
+                self.choose(|capturing| capturing.choose_mirroring(mirroring));
             }
+            Command::ChooseProcess(choice) => {
+                self.choose(|capturing| capturing.choose_process(choice));
+            }
+            Command::Start(reply) => self.answer(reply, Capturing::start_run),
+            Command::Pause(reply) => self.answer(reply, Capturing::pause),
             Command::Resume(reply) => {
                 let listing = self.listing();
-                let answer = self.apply_with(|capturing| capturing.resume(listing));
-                reply.send(answer);
+                self.answer(reply, |capturing| capturing.resume(listing));
             }
             Command::Stop => self.apply(Capturing::stop),
             Command::Settle(settled) => {
@@ -509,12 +443,12 @@ impl Service for CaptureService {
         let reading = self
             .is_reading_processes()
             .then(|| self.next_reading.unwrap_or(now.instant));
-        let heard = (!self.heard.is_empty()).then_some(now.instant);
+        let heard = self.subscribers.has_heard().then_some(now.instant);
         reading.into_iter().chain(heard).min()
     }
 
     fn wake(&mut self, now: Moment) {
-        self.send_heard();
+        self.subscribers.send_heard();
         if self.is_reading_processes()
             && self
                 .next_reading
@@ -526,6 +460,6 @@ impl Service for CaptureService {
 
     fn end(&mut self, _now: Moment) {
         self.apply(Capturing::stop);
-        self.send_heard();
+        self.subscribers.send_heard();
     }
 }

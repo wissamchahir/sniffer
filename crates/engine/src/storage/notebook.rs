@@ -14,7 +14,10 @@ use crate::database::{Database, DatabaseError, DatabaseFailure, Row, Value};
 use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
 use crate::recording::LONGEST_LINE;
 use crate::storage::Stored;
-use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
+use crate::storage::address_list::AddressList;
+use crate::storage::notebook_file::{Counts, ImportReport, NotebookFile};
+
+use self::merge::Noted;
 
 pub(crate) use notes::Notes;
 pub(crate) use peer_lists::PeerLists;
@@ -270,20 +273,33 @@ pub(crate) fn load(database: &Database) -> Result<Loaded, DatabaseError> {
     })
 }
 
+pub(crate) fn write_noted(
+    database: &Database,
+    noted: Noted,
+    peer: IpAddr,
+    text: Option<&str>,
+) -> Result<Change, EditError> {
+    match noted {
+        Noted::Label => notes::write_label(database, peer, text),
+        Noted::Note => notes::write_note(database, peer, text),
+    }
+    .map(Change::Note)
+}
+
 pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditError> {
     database.transaction(|transaction_database| match edit {
-        Edit::Label { peer, text } => notes::write_label(
+        Edit::Label { peer, text } => write_noted(
             transaction_database,
+            Noted::Label,
             *peer,
             text.as_ref().map(NonEmptyText::text),
-        )
-        .map(Change::Note),
-        Edit::Note { peer, text } => notes::write_note(
+        ),
+        Edit::Note { peer, text } => write_noted(
             transaction_database,
+            Noted::Note,
             *peer,
             text.as_ref().map(NonEmptyText::text),
-        )
-        .map(Change::Note),
+        ),
         Edit::AddToList { list, peer } => {
             peer_lists::add(transaction_database, list, *peer).map(Change::List)
         }

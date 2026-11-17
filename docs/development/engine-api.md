@@ -725,8 +725,8 @@ let is_on = storage.alert_settings().is_enabled(AlertKind::LineLoss);
 `StorageOnly::export()` gives every label, note and list as one `storage::Export`, the file's text and its `storage::Contents`, and `StorageOnly::import(file, is_replace)` merges one back and answers an `storage::ImportReport`.
 An export is valid by construction: the engine reads its own text back as an import would, and answers `storage::ExportFailure::Refused` with the `ImportFailure` that import would give, such as a notebook larger than an import takes, or `ExportFailure::Notebook` with the notebook's problem.
 A file is JSON with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text, as [storage.md](../reference/storage.md) says.
-An import's file is untrusted: `NotebookFile::read_limited(reader)` bounds its size, and `NotebookFile::read(reader)` reads one back.
-Both name the entry they refuse, and `NotebookFile::write()` prints it.
+An import's file is untrusted: `NotebookFile::read_limited(reader)` bounds its size and names the entry it refuses.
+`NotebookFile::write()` prints one back.
 An import is one transaction, it never removes an entry, and `is_replace` makes the file win where both hold one and they differ, while an identical value, and a list entry already present, counts as kept.
 `storage::AddressList::read(reader)` reads one IPv4 or IPv6 address per line, skips blank lines and names the line it refuses, while `AddressList::check(reader)` keeps reading and collects every refused line number in `refused_lines()`.
 `storage::ListName::parse(list)` answers the same `EditError` the notebook would, so a front end refuses a bad list name before it reads a file.
@@ -763,7 +763,7 @@ let counts = storage.add_to_list(friends, addresses).map_err(|problem| problem.t
 `PeerSummary::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
 `PeerSummary::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
 `last_rejoin()` gives the first packet of the latest stay after a leave, `stayed()` adds each stay's last packet minus its first, and `latest_session()` gives the peer's newest sniff's `Times`.
-`Overview::of_history(&PeerHistory)` puts the peer's newest sniff's times in `last_session` and every join's times in `all_time`, so a front end reads both sides from one value.
+`PeerHistory::times()` returns an `Overview` that puts the peer's newest sniff's times in `last_session` and every join's times in `all_time`, so a front end reads both sides from one value.
 A `StoredJoin`'s `sent` and `received` carry the packet sizes saved for that join, and `sizes` is `None` for a join saved before Sniffer kept them.
 A saved join keeps the spread of its latest 64 received gaps in `gaps`, and that is `None` for a join with fewer than two received packets or one saved before this layout.
 A `History.sqlite` that a development build left at layout 6 or 7 without the gap columns gets them when it opens, and its earlier joins read `gaps` as `None`.

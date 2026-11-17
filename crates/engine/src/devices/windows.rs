@@ -222,7 +222,7 @@ fn hotspot() -> Hotspot {
     let is_initialized = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.ok() {
         Ok(()) => true,
         Err(error) if error.code() == RPC_E_CHANGED_MODE => false,
-        Err(error) => return Hotspot::Unreadable(Message::new(error.to_string())),
+        Err(error) => return unreadable(&error),
     };
     let found = clients();
     if is_initialized {
@@ -231,11 +231,15 @@ fn hotspot() -> Hotspot {
     found
 }
 
+fn unreadable(error: &Error) -> Hotspot {
+    Hotspot::Unreadable(Message::new(error.to_string()))
+}
+
 fn hotspot_of_profile_error(error: &Error) -> Hotspot {
     if *error == Error::empty() {
         Hotspot::NotRunning
     } else {
-        Hotspot::Unreadable(Message::new(error.to_string()))
+        unreadable(error)
     }
 }
 
@@ -246,12 +250,12 @@ fn clients() -> Hotspot {
     };
     let manager = match NetworkOperatorTetheringManager::CreateFromConnectionProfile(&profile) {
         Ok(manager) => manager,
-        Err(error) => return Hotspot::Unreadable(Message::new(error.to_string())),
+        Err(error) => return unreadable(&error),
     };
     match manager.TetheringOperationalState() {
         Ok(state) if state == TetheringOperationalState::On => {}
         Ok(_) => return Hotspot::NotRunning,
-        Err(error) => return Hotspot::Unreadable(Message::new(error.to_string())),
+        Err(error) => return unreadable(&error),
     }
     match manager.GetTetheringClients() {
         Ok(list) => Hotspot::Clients(
@@ -259,31 +263,33 @@ fn clients() -> Hotspot {
                 .filter_map(|client| named_client(&client))
                 .collect(),
         ),
-        Err(error) => Hotspot::Unreadable(Message::new(error.to_string())),
+        Err(error) => unreadable(&error),
     }
+}
+
+fn host_addresses(client: &NetworkOperatorTetheringClient) -> Vec<IpAddr> {
+    let found = client
+        .HostNames()
+        .into_iter()
+        .flatten()
+        .flat_map(|name| [name.DisplayName().ok(), name.CanonicalName().ok()])
+        .flatten()
+        .filter_map(|text| text.to_string_lossy().parse::<IpAddr>().ok());
+    let mut addresses = Vec::new();
+    for address in found {
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    addresses
 }
 
 fn named_client(client: &NetworkOperatorTetheringClient) -> Option<NeighbourRow> {
     let mac_address = client.MacAddress().ok()?;
     let hardware = HardwareAddress::parse(&mac_address.to_string_lossy())?.0;
-    let mut addresses = Vec::new();
-    if let Ok(names) = client.HostNames() {
-        for name in names {
-            for text in [name.DisplayName().ok(), name.CanonicalName().ok()] {
-                let Some(found) =
-                    text.and_then(|name_text| name_text.to_string_lossy().parse::<IpAddr>().ok())
-                else {
-                    continue;
-                };
-                if !addresses.contains(&found) {
-                    addresses.push(found);
-                }
-            }
-        }
-    }
     Some(NeighbourRow {
         hardware,
-        addresses,
+        addresses: host_addresses(client),
         state: NeighbourState::Usable,
     })
 }

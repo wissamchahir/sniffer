@@ -1,14 +1,17 @@
+use std::fs;
 use std::io;
 
-use super::super::testing::{day, ready};
+use super::super::testing::{day, month, ready};
 use super::load;
 use crate::cache::FileName;
 use crate::lists::catalogue::ListKind;
 use crate::lists::failure::{Failure, SavedFailure};
 use crate::lists::formats::ParseError;
 use crate::lists::index::AssignmentSize;
+use crate::lists::upkeep::file_name;
 use crate::location::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
+use crate::message::Message;
 use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{
     CITIES, CLOUDFLARE_NONE, COUNTRIES, NETWORKS, NETWORKS_V6, looping,
@@ -62,6 +65,41 @@ fn says_when_a_saved_list_cannot_be_read() {
             reason: SavedFailure::Empty,
         })
     );
+}
+
+#[test]
+fn says_when_a_saved_file_is_longer_than_its_ceiling() {
+    let (_scratch, shelf, ..) = ready();
+    for (key, stamp) in [
+        ("cloudflare", None),
+        ("dbip-city-lite", Some(month("2020-01"))),
+    ] {
+        let entry = catalogue_entry(key);
+        let name = file_name(entry, stamp.as_ref()).expect("a file name");
+        let mut staged = shelf.stage(&name).expect("the shelf stages");
+        io::Write::write_all(&mut staged, b"x").expect("the file writes");
+        staged
+            .written()
+            .expect("the file syncs")
+            .commit()
+            .expect("the file commits");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(shelf.path(&name))
+            .expect("the file opens")
+            .set_len(entry.ceiling() + 1)
+            .expect("the file grows");
+        assert_eq!(
+            load(entry, &shelf, stamp.as_ref()).err(),
+            Some(Failure::Saved {
+                list: key.to_owned(),
+                reason: SavedFailure::File(Message::new(
+                    io::Error::from(io::ErrorKind::FileTooLarge).to_string()
+                )),
+            }),
+            "{key}"
+        );
+    }
 }
 
 #[test]

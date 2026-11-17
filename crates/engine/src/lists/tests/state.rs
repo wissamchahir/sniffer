@@ -11,7 +11,7 @@ use crate::lists::catalogue::CATALOGUE;
 use crate::lists::index::Blocks;
 use crate::lists::ledger;
 use crate::lists::refresh::{Index, Refreshed};
-use crate::lists::state::{age, problem, record, retiring};
+use crate::lists::state::{age, problem, retiring};
 use crate::lists::upkeep::Stamp;
 use crate::lists::{Age, Failure, LedgerProblem, Lists, ListsProblem, Shelved, credits};
 use crate::special::Registry;
@@ -46,7 +46,7 @@ fn updates_the_row_a_finished_job_names_by_key() {
         stamp: None,
     });
     let shelved = lists.row_mut("cloudflare").expect("the named list");
-    record(shelved, result, &Registry::built_in(), now);
+    shelved.record(result, &Registry::built_in(), now);
     assert_eq!(lists.row("cloudflare").and_then(Shelved::records), Some(0));
     assert_eq!(lists.row("iana").and_then(Shelved::records), None);
 }

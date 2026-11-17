@@ -36,11 +36,7 @@ pub(super) fn classify(
         return Err(CommandFailure::Usage(wording::NO_ADDRESS_GIVEN.to_owned()));
     }
     let text = with_engine(host, |sniffer| {
-        waiting::ready(
-            sniffer,
-            host,
-            &[Need::Lists, Need::Addresses(addresses.clone())],
-        )?;
+        waiting::ready_for_addresses(sniffer, host, addresses.clone())?;
         let sightings = sniffer.sightings_of(&addresses);
         let now = sniffer.now().wall;
         Ok(rendered(
@@ -83,7 +79,7 @@ fn report(
     print(
         output,
         format,
-        || sightings::render(capture, &sightings, now, SightingsLayout::Types, None, None),
+        || sightings::render(capture, &sightings, now, SightingsLayout::Types),
         || {
             Json::Object(vec![
                 (

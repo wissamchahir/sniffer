@@ -1,6 +1,7 @@
 use std::sync::LazyLock;
 
 use crate::database::{DatabaseError, DatabaseRefusal, Row};
+use crate::ports::PortTrail;
 
 pub(super) const SNIFF: &str = "sniff";
 pub(super) const ADDRESS: &str = "address";
@@ -132,8 +133,8 @@ pub(super) static UPDATE: LazyLock<String> = LazyLock::new(|| {
 
 pub(super) static SELECT: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "SELECT {SNIFF}, {} FROM joins WHERE {ADDRESS} = ? ORDER BY {FIRST}, {NUMBER}",
-        listed(&MEASURES, str::to_owned),
+        "SELECT {} FROM joins WHERE {ADDRESS} = ? ORDER BY {FIRST}, {NUMBER}",
+        listed(&selected(), str::to_owned),
     )
 });
 
@@ -182,10 +183,9 @@ impl<'row, 'statement> Selected<'row, 'statement> {
     }
 
     fn position(column: &str) -> Result<usize, DatabaseError> {
-        [SNIFF]
-            .into_iter()
-            .chain(MEASURES)
-            .position(|selected| selected == column)
+        selected()
+            .iter()
+            .position(|selected| *selected == column)
             .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::UnknownValueName))
     }
 
@@ -208,4 +208,27 @@ fn listed(columns: &[&str], each: impl Fn(&str) -> String) -> String {
         .map(|column| each(column))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn selected() -> Vec<&'static str> {
+    [SNIFF].into_iter().chain(MEASURES).collect()
+}
+
+pub(super) fn between_text(trail: PortTrail) -> String {
+    trail
+        .between
+        .ports()
+        .map(|port| port.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(super) fn parse_between(text: &str) -> Result<Vec<u16>, DatabaseError> {
+    text.split_whitespace()
+        .map(|port| {
+            port.parse::<u16>()
+                .ok()
+                .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NotAPort))
+        })
+        .collect()
 }

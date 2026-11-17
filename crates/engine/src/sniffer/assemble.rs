@@ -20,14 +20,14 @@ use crate::lists::{Hasher, Lists, ListsService, SHA_256_BYTES, Sources};
 use crate::local_time::WindowsZoneClock;
 use crate::local_time::{NoZoneClock, ZoneClock};
 use crate::lookups::{
-    self, DnsReply, HostnameFailure, LookupService, LookupSystem, Lookups, Question,
+    self, DnsReply, HostnameFailure, LookupInputs, LookupService, LookupSystem, Lookups, Question,
 };
 #[cfg(windows)]
 use crate::network::WindowsConnection;
 use crate::network::{Network, Unplugged};
 use crate::service::Sink;
 use crate::service::{
-    Changes, Clock, Commands, Handle, Mailbox, Service, StartError, StartFailure, Step, start,
+    Changes, Clock, Handle, Mailbox, Publisher, Service, StartError, StartFailure, Step, start,
 };
 use crate::session::{Numbers, Owners, Session, SessionService};
 use crate::special::Registry;
@@ -138,12 +138,152 @@ impl Pinger for NoPinger {
     }
 }
 
-pub(super) struct LookupInputs {
-    pub(super) system: Box<dyn LookupSystem>,
-    pub(super) network: Arc<dyn Network>,
-    pub(super) folders: Result<Folders, FolderError>,
-    pub(super) special: Arc<Registry>,
-    pub(super) is_enabled: bool,
+pub(super) struct Starter<'run> {
+    pub(super) changes: &'run Changes,
+    pub(super) capture: &'run Handle<CaptureService>,
+    pub(super) wiring: &'run Arc<Wiring>,
+}
+
+impl Starter<'_> {
+    pub(super) fn start_session(
+        &self,
+        numbers: Numbers,
+        owners: Arc<dyn Owners>,
+        events: Option<Mailbox<StorageService>>,
+    ) -> Result<Handle<SessionService>, StartError> {
+        let capture = self.capture.commands();
+        start_wired(
+            Session::new(numbers),
+            self.changes,
+            self.wiring,
+            move |publisher, mailbox, wire| {
+                let fallback = Sink::new(|_: Event| false);
+                let history = events.map_or(fallback, |present_events| {
+                    present_events.sink(|event: Event| event)
+                });
+                wire.join(
+                    capture
+                        .has_subscribed(Subscription::History(history_sink(&mailbox, |feeds| {
+                            feeds
+                        }))),
+                    Step::SessionFeed,
+                );
+                SessionService::new(publisher, owners, history)
+            },
+        )
+    }
+
+    pub(super) fn start_lookups(
+        &self,
+        inputs: LookupInputs,
+    ) -> Result<Handle<LookupService>, StartError> {
+        let feeds = self.capture.commands();
+        start_wired(
+            Lookups::default(),
+            self.changes,
+            self.wiring,
+            move |publisher, mailbox, wire| {
+                wire.join(
+                    feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
+                    Step::LookupPeers,
+                );
+                LookupService::new(publisher, mailbox, inputs)
+            },
+        )
+    }
+
+    pub(super) fn start_storage(
+        &self,
+        folders: Result<Folders, FolderError>,
+    ) -> Result<(Handle<StorageService>, Option<Mailbox<StorageService>>), StartError> {
+        let feed = self.capture.commands();
+        let wire = Arc::clone(self.wiring);
+        let mut events = None;
+        let slot = &mut events;
+        let storage = start(
+            Stored::default(),
+            self.changes,
+            move |publisher, mailbox| {
+                let service = StorageService::new(publisher, folders);
+                wire.join(
+                    feed.has_subscribed(Subscription::History(history_sink(
+                        &mailbox,
+                        Event::Feeds,
+                    ))),
+                    Step::HistoryFeed,
+                );
+                *slot = Some(mailbox);
+                service
+            },
+        )?;
+        self.wiring.join(
+            self.capture.has_sent(Command::Choose(
+                storage.read(|stored| stored.choice().clone()),
+            )),
+            Step::SavedAdapterChoice,
+        );
+        self.wiring.join(
+            self.capture
+                .has_sent(Command::ChooseDevice(storage.read(Stored::device_choice))),
+            Step::SavedDeviceChoice,
+        );
+        self.wiring.join(
+            self.capture
+                .has_sent(Command::ChooseMirroring(storage.read(Stored::mirroring))),
+            Step::SavedMirroring,
+        );
+        self.wiring.check()?;
+        Ok((storage, events))
+    }
+
+    pub(super) fn start_lists(
+        &self,
+        sources: Sources,
+        special: Arc<Registry>,
+    ) -> Result<Handle<ListsService>, StartError> {
+        let commands = self.capture.commands();
+        start_wired(
+            Lists::default(),
+            self.changes,
+            self.wiring,
+            move |publisher, mailbox, wire| {
+                ListsService::new(
+                    publisher,
+                    sources,
+                    mailbox,
+                    Box::new(move |feed| {
+                        wire.join(
+                            commands.has_subscribed(Subscription::Feed(feed)),
+                            Step::ListFeed,
+                        );
+                    }),
+                    special,
+                )
+            },
+        )
+    }
+
+    pub(super) fn start_line(
+        &self,
+        target: IpAddr,
+        pinger: Box<dyn Pinger>,
+    ) -> Result<Handle<Monitor>, StartError> {
+        let feed = self.capture.commands();
+        start_wired(
+            Quality::new(target),
+            self.changes,
+            self.wiring,
+            move |publisher, mailbox, wire| {
+                wire.join(
+                    feed.has_subscribed(Subscription::Runs(
+                        mailbox.sink_reserving_room(|incoming| incoming, Feed::is_run_letter),
+                    )),
+                    Step::LineFeed,
+                );
+                Monitor::new(publisher, pinger)
+            },
+        )
+    }
 }
 
 pub(super) fn history_sink<S>(
@@ -160,51 +300,18 @@ where
     )
 }
 
-pub(super) fn start_session(
-    numbers: Numbers,
-    owners: Arc<dyn Owners>,
-    events: Option<Mailbox<StorageService>>,
-    capture: Commands<CaptureService>,
+fn start_wired<S>(
+    state: S::State,
     changes: &Changes,
     wiring: &Arc<Wiring>,
-) -> Result<Handle<SessionService>, StartError> {
+    build: impl FnOnce(Publisher<S::State>, Mailbox<S>, Arc<Wiring>) -> S,
+) -> Result<Handle<S>, StartError>
+where
+    S: Service,
+{
     let wire = Arc::clone(wiring);
-    let started = start(Session::new(numbers), changes, move |publisher, mailbox| {
-        let fallback = Sink::new(|_: Event| false);
-        let history = events.map_or(fallback, |present_events| {
-            present_events.sink(|event: Event| event)
-        });
-        wire.join(
-            capture.has_subscribed(Subscription::History(history_sink(&mailbox, |feeds| feeds))),
-            Step::SessionFeed,
-        );
-        SessionService::new(publisher, owners, history)
-    });
-    wiring.checked(started)
-}
-
-pub(super) fn start_lookups(
-    changes: &Changes,
-    capture: &Handle<CaptureService>,
-    inputs: LookupInputs,
-    wiring: &Arc<Wiring>,
-) -> Result<Handle<LookupService>, StartError> {
-    let feeds = capture.commands();
-    let wire = Arc::clone(wiring);
-    let started = start(Lookups::default(), changes, move |publisher, mailbox| {
-        wire.join(
-            feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
-            Step::LookupPeers,
-        );
-        let LookupInputs {
-            system,
-            network,
-            folders,
-            special,
-            is_enabled,
-        } = inputs;
-        LookupService::new(publisher, system, network, folders, mailbox, special)
-            .enabled(is_enabled)
+    let started = start(state, changes, move |publisher, mailbox| {
+        build(publisher, mailbox, wire)
     });
     wiring.checked(started)
 }
@@ -218,99 +325,4 @@ pub(super) fn start_capturing(
     start(Capturing::default(), changes, move |publisher, mailbox| {
         CaptureService::new(publisher, system, mailbox, special).logging(log)
     })
-}
-
-pub(super) fn start_storage(
-    changes: &Changes,
-    capture: &Handle<CaptureService>,
-    folders: Result<Folders, FolderError>,
-    wiring: &Arc<Wiring>,
-) -> Result<(Handle<StorageService>, Option<Mailbox<StorageService>>), StartError> {
-    let feed = capture.commands();
-    let wire = Arc::clone(wiring);
-    let mut events = None;
-    let slot = &mut events;
-    let storage = start(Stored::default(), changes, move |publisher, mailbox| {
-        let service = StorageService::new(publisher, folders);
-        wire.join(
-            feed.has_subscribed(Subscription::History(history_sink(&mailbox, Event::Feeds))),
-            Step::HistoryFeed,
-        );
-        *slot = Some(mailbox);
-        service
-    });
-    let started_storage = storage?;
-    wiring.join(
-        capture.has_sent(Command::Choose(
-            started_storage.read(|stored| stored.choice().clone()),
-        )),
-        Step::SavedAdapterChoice,
-    );
-    wiring.join(
-        capture.has_sent(Command::ChooseDevice(
-            started_storage.read(Stored::device_choice),
-        )),
-        Step::SavedDeviceChoice,
-    );
-    wiring.join(
-        capture.has_sent(Command::ChooseMirroring(
-            started_storage.read(Stored::mirroring),
-        )),
-        Step::SavedMirroring,
-    );
-    wiring.check()?;
-    Ok((started_storage, events))
-}
-
-pub(super) fn start_lists(
-    changes: &Changes,
-    capture: &Handle<CaptureService>,
-    system: Arc<dyn Hasher>,
-    network: Arc<dyn Network>,
-    folders: Result<Folders, FolderError>,
-    special: Arc<Registry>,
-    wiring: &Arc<Wiring>,
-) -> Result<Handle<ListsService>, StartError> {
-    let commands = capture.commands();
-    let wire = Arc::clone(wiring);
-    let lists = start(Lists::default(), changes, move |publisher, mailbox| {
-        ListsService::new(
-            publisher,
-            Sources {
-                system,
-                network,
-                folders,
-            },
-            mailbox,
-            Box::new(move |feed| {
-                wire.join(
-                    commands.has_subscribed(Subscription::Feed(feed)),
-                    Step::ListFeed,
-                );
-            }),
-            special,
-        )
-    });
-    wiring.checked(lists)
-}
-
-pub(super) fn start_line(
-    changes: &Changes,
-    capture: &Handle<CaptureService>,
-    target: IpAddr,
-    pinger: Box<dyn Pinger>,
-    wiring: &Arc<Wiring>,
-) -> Result<Handle<Monitor>, StartError> {
-    let feed = capture.commands();
-    let wire = Arc::clone(wiring);
-    let started = start(Quality::new(target), changes, move |publisher, mailbox| {
-        wire.join(
-            feed.has_subscribed(Subscription::Runs(
-                mailbox.sink_reserving_room(|incoming| incoming, Feed::is_run_letter),
-            )),
-            Step::LineFeed,
-        );
-        Monitor::new(publisher, pinger)
-    });
-    wiring.checked(started)
 }

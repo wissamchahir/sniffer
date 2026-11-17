@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use sniffer_engine::VariantArray as _;
-use sniffer_engine::analysis::{self, Ending, Facts};
+use sniffer_engine::analysis::{self, Ending, Facts, Series};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::export::owner_key;
 use sniffer_engine::location::Locations;
@@ -50,48 +50,52 @@ pub(super) fn analyse(
     Ok(())
 }
 
-fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
-    let start = facts.first.unwrap_or_default();
-    let since = |time: u64| Json::Seconds(Duration::from_micros(time.saturating_sub(start)));
-    let ending = match facts.ending {
+fn ending_word(ending: Ending) -> &'static str {
+    match ending {
         Ending::Ended => "ended",
         Ending::Cut => "cut",
         Ending::Unended => "unended",
-    };
-    let peers = facts.series.iter().map(|series| {
-        let mut members = vec![
-            ("address", Json::address(series.address)),
-            (
-                "country",
-                Json::optional(series.location.country.as_ref(), |country| {
-                    Json::text(&country.code)
-                }),
-            ),
-            (
-                "network_number",
-                Json::optional(series.location.network.as_ref(), |network| {
-                    Json::Number(u64::from(network.number.number()))
-                }),
-            ),
-            (
-                "network_name",
-                Json::optional(series.location.network.as_ref(), |network| {
-                    Json::text(&network.name)
-                }),
-            ),
-            ("owner", Json::text(owner_key(series.owner))),
-        ];
-        for &direction in Direction::VARIANTS {
-            let one_way = series.one_way(direction);
-            let (packets, bytes) = match direction {
-                Direction::Sent => ("sent_packets", "sent_bytes"),
-                Direction::Received => ("received_packets", "received_bytes"),
-            };
-            members.push((packets, Json::count(one_way.packets)));
-            members.push((bytes, Json::Number(one_way.bytes)));
-        }
-        Json::Object(members)
-    });
+    }
+}
+
+fn peer_json(series: &Series) -> Json {
+    let mut members = vec![
+        ("address", Json::address(series.address)),
+        (
+            "country",
+            Json::optional(series.location.country.as_ref(), |country| {
+                Json::text(&country.code)
+            }),
+        ),
+        (
+            "network_number",
+            Json::optional(series.location.network.as_ref(), |network| {
+                Json::Number(u64::from(network.number.number()))
+            }),
+        ),
+        (
+            "network_name",
+            Json::optional(series.location.network.as_ref(), |network| {
+                Json::text(&network.name)
+            }),
+        ),
+        ("owner", Json::text(owner_key(series.owner))),
+    ];
+    for &direction in Direction::VARIANTS {
+        let one_way = series.one_way(direction);
+        let (packets, bytes) = match direction {
+            Direction::Sent => ("sent_packets", "sent_bytes"),
+            Direction::Received => ("received_packets", "received_bytes"),
+        };
+        members.push((packets, Json::count(one_way.packets)));
+        members.push((bytes, Json::Number(one_way.bytes)));
+    }
+    Json::Object(members)
+}
+
+fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
+    let start = facts.first.unwrap_or_default();
+    let since = |time: u64| Json::Seconds(Duration::from_micros(time.saturating_sub(start)));
     Json::Object(vec![
         ("recording", Json::optional(facts.name.text(), Json::text)),
         (
@@ -100,7 +104,7 @@ fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
         ),
         ("runs", Json::count(facts.runs.len())),
         ("packets", Json::Number(facts.packets)),
-        ("ending", Json::text(ending)),
+        ("ending", Json::text(ending_word(facts.ending))),
         (
             "kernel",
             Json::list(facts.kernel_statistics(), |statistics| {
@@ -120,7 +124,7 @@ fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
                 ])
             }),
         ),
-        ("peers", Json::List(peers.collect())),
+        ("peers", Json::list(&facts.series, peer_json)),
         ("report", Json::text(report)),
         ("numbers", Json::text(numbers)),
     ])
@@ -198,6 +202,23 @@ mod tests {
             assert!(json.output.contains(&part), "{part}\n{}", json.output);
         }
         reference::assert_documented("analyse", &json.output);
+    }
+
+    #[test]
+    fn names_how_a_recording_ended_in_its_json() {
+        let recording = Recording::new();
+        let unended = evening().replace("1793999002.000000 ended\n", "");
+        let cut = format!("{unended}1793999003.000000 sent 192.168.137.23:6672 81.2.0.1:6672 6");
+        for (text, ending) in [(evening(), "ended"), (unended, "unended"), (cut, "cut")] {
+            fs::write(&recording.file, text).expect("the recording is written");
+            let json = run_without_engine(&["analyse", recording.path(), "--json"]);
+            assert_eq!((json.code, json.errors.as_str()), (0, ""));
+            assert!(
+                json.output.contains(&format!("\"ending\":\"{ending}\",")),
+                "{ending}\n{}",
+                json.output
+            );
+        }
     }
 
     #[test]

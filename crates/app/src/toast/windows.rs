@@ -133,13 +133,43 @@ fn failed(step: Step, error: &Error) -> Refusal {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use sniffer_bindings::{
-        HKEY_CURRENT_USER, HSTRING, NotificationMirroring, NotificationSetting,
-        RO_INIT_MULTITHREADED, RRF_RT_REG_SZ, RegGetValueW, RoInitialize, ToastNotificationManager,
+        ACCESS_MASK, HKEY, HKEY_CURRENT_USER, HSTRING, KEY_SET_VALUE, NotificationMirroring,
+        NotificationSetting, PCWSTR, REG_OPTION_NON_VOLATILE, REG_SZ, RO_INIT_MULTITHREADED,
+        RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW, RoInitialize,
+        ToastNotificationManager,
     };
 
     use super::{APP_ID, APP_KEY, APP_NAME, DISPLAY_NAME, blocker_of, deliver, register, toast_of};
     use crate::toast::{Blocker, Notice, Refusal};
+
+    fn store_display_name(name: &str) {
+        let mut key = HKEY::default();
+        let created = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                APP_KEY,
+                None,
+                PCWSTR::null(),
+                REG_OPTION_NON_VOLATILE.cast_unsigned(),
+                ACCESS_MASK(KEY_SET_VALUE.cast_unsigned()),
+                None,
+                &raw mut key,
+                None,
+            )
+        };
+        assert_eq!(created.0, 0_i32);
+        let units: Vec<u8> = name
+            .encode_utf16()
+            .chain(iter::once(0))
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let stored = unsafe { RegSetValueExW(key, DISPLAY_NAME, None, REG_SZ, Some(&units)) };
+        let _ignored = unsafe { RegCloseKey(key) };
+        assert_eq!(stored.0, 0_i32);
+    }
 
     #[test]
     fn names_what_blocks_each_setting_except_the_enabled_one() {
@@ -163,6 +193,7 @@ mod tests {
 
     #[test]
     fn registers_the_name_windows_shows_above_a_notification_with_windows() {
+        store_display_name("An older name");
         register().expect("Windows keeps the key");
         let mut buffer = [0_u16; 64];
         let mut size = u32::try_from(size_of_val(&buffer)).expect("a small buffer");

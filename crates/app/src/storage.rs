@@ -9,6 +9,7 @@ mod target;
 #[cfg(test)]
 mod tests;
 
+use std::fs::File;
 use std::io::Write;
 use std::net::IpAddr;
 
@@ -78,6 +79,10 @@ pub(crate) fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
     options
         .parsed(PEER_FLAG, wording::not_an_address)?
         .ok_or_else(|| CommandFailure::Usage(wording::no_peer()))
+}
+
+fn open_to_read(path: &str) -> Result<File, CommandFailure> {
+    File::open(path).map_err(|error| CommandFailure::Unable(wording::read_failure(path, error)))
 }
 
 pub(super) fn save(

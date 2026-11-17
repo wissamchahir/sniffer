@@ -28,50 +28,53 @@ fn read_rule(row: &Row<'_>) -> Result<Rule, DatabaseError> {
     })
 }
 
+fn returned_rule(
+    database: &Database,
+    sql: &str,
+    values: &[Value<'_>],
+) -> Result<Option<Rule>, DatabaseError> {
+    let mut returned = None;
+    database.prepare(sql)?.rows(values, |row| {
+        returned = Some(read_rule(row)?);
+        Ok(())
+    })?;
+    Ok(returned)
+}
+
 pub(crate) fn add(database: &Database, target: &Target) -> Result<Rule, EditError> {
-    let mut added = None;
-    let outcome = database
-        .prepare("INSERT INTO rules(kind, value, is_on) VALUES (?, ?, 1) RETURNING id, kind, value, is_on")?
-        .rows(
-            &[
-                Value::Text(target.kind().name()),
-                Value::Text(&target.pattern()),
-            ],
-            |row| {
-                added = Some(read_rule(row)?);
-                Ok(())
-            },
-        );
-    match outcome {
+    let added = returned_rule(
+        database,
+        "INSERT INTO rules(kind, value, is_on) VALUES (?, ?, 1) RETURNING id, kind, value, is_on",
+        &[
+            Value::Text(target.kind().name()),
+            Value::Text(&target.pattern()),
+        ],
+    );
+    match added {
         Err(error) if error.is_constraint() => Err(EditError::DuplicateRule),
-        written => {
-            written?;
-            added.ok_or(EditError::RuleNotReturned)
-        }
+        written => written?.ok_or(EditError::RuleNotReturned),
     }
 }
 
+fn number(id: RuleId) -> Result<i64, EditError> {
+    i64::try_from(id.0).ok().ok_or(EditError::NoSuchRule)
+}
+
 pub(crate) fn change(database: &Database, id: RuleId, is_on: bool) -> Result<Rule, EditError> {
-    let rule_id = i64::try_from(id.0).ok().ok_or(EditError::NoSuchRule)?;
-    let mut found = None;
-    let changed = database
-        .prepare("UPDATE rules SET is_on = ? WHERE id = ? RETURNING id, kind, value, is_on")?
-        .rows(
-            &[Value::Integer(i64::from(is_on)), Value::Integer(rule_id)],
-            |row| {
-                found = Some(read_rule(row)?);
-                Ok(())
-            },
-        );
-    changed?;
-    found.ok_or(EditError::NoSuchRule)
+    let rule_id = number(id)?;
+    returned_rule(
+        database,
+        "UPDATE rules SET is_on = ? WHERE id = ? RETURNING id, kind, value, is_on",
+        &[Value::Integer(i64::from(is_on)), Value::Integer(rule_id)],
+    )?
+    .ok_or(EditError::NoSuchRule)
 }
 
 pub(crate) fn remove(database: &Database, id: RuleId) -> Result<RuleId, EditError> {
-    let number = i64::try_from(id.0).ok().ok_or(EditError::NoSuchRule)?;
+    let rule_number = number(id)?;
     let removed = database
         .prepare("DELETE FROM rules WHERE id = ?")?
-        .run(&[Value::Integer(number)])?;
+        .run(&[Value::Integer(rule_number)])?;
     if removed == 0 {
         Err(EditError::NoSuchRule)
     } else {

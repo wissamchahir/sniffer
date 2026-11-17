@@ -7,7 +7,6 @@ use crate::hiding::Rule;
 use crate::lists::ip_types::{Classification, IpType};
 use crate::npcap::Defect;
 use crate::sightings::{Sighting, Sightings};
-use crate::watching::DeviceChoice;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WrongAdapter {
@@ -90,11 +89,11 @@ pub(crate) struct Evidence {
 }
 
 pub(crate) fn in_use(capture: &Snapshot) -> Option<&CaptureAdapter> {
-    match (capture.state.run(), &capture.source) {
-        (Some(run), _) => Some(&run.adapter),
-        (None, Source::Found(adapter)) => Some(adapter),
-        (None, _) => None,
-    }
+    capture
+        .state
+        .run()
+        .map(|run| &run.adapter)
+        .or_else(|| capture.source.found())
 }
 
 pub(crate) fn assess(evidence: &Evidence) -> Check {
@@ -172,13 +171,6 @@ fn found(capture: &CaptureAdapter, adapters: &Adapters) -> Option<Finding> {
     }
 }
 
-fn has_other_traffic(capture: &Snapshot) -> bool {
-    capture.unread_ipv6 > 0
-        || capture.unread_teredo > 0
-        || capture.other_devices > 0
-        || !capture.can_tell_devices_apart
-}
-
 fn no_console(evidence: &Evidence) -> Option<Finding> {
     let adapter = in_use(&evidence.capture)?;
     let neighbourhood = evidence.neighbourhood.as_ref()?;
@@ -186,7 +178,7 @@ fn no_console(evidence: &Evidence) -> Option<Finding> {
     let has_captured = evidence.sightings.is_some();
     let is_missing = if has_captured {
         capture.peer_count == 0
-            && !has_other_traffic(capture)
+            && !capture.has_other_traffic()
             && !neighbourhood
                 .neighbours
                 .iter()
@@ -215,9 +207,7 @@ fn unread(capture: &Snapshot) -> Option<Finding> {
 }
 
 fn device_filter(capture: &Snapshot) -> Option<Finding> {
-    let DeviceChoice::Device(hardware) = capture.device_choice else {
-        return None;
-    };
+    let hardware = capture.device_choice.hardware()?;
     (capture.other_devices > 0 || !capture.can_tell_devices_apart).then_some(Finding::DeviceFilter(
         DeviceFilter {
             hardware,
@@ -241,7 +231,7 @@ fn players_in(sightings: &Sightings) -> Players {
     let count = sightings
         .rows
         .iter()
-        .filter(|row| row.hidden_by.is_none() && !is_known_server(row))
+        .filter(|row| row.is_shown() && !is_known_server(row))
         .count();
     if count > 0 {
         Players::Shown(count)
@@ -251,9 +241,8 @@ fn players_in(sightings: &Sightings) -> Players {
 }
 
 fn every_peer_hidden(sightings: &Sightings) -> Option<Finding> {
-    let is_hidden = |row: &&Sighting| row.hidden_by.is_some();
     if sightings.rows.is_empty()
-        || sightings.rows.iter().filter(is_hidden).count() < sightings.rows.len()
+        || sightings.rows.iter().filter(|row| row.is_hidden()).count() < sightings.rows.len()
     {
         return None;
     }
@@ -275,11 +264,7 @@ fn every_peer_hidden(sightings: &Sightings) -> Option<Finding> {
 }
 
 fn only_servers(sightings: &Sightings) -> Option<Finding> {
-    let shown: Vec<&Sighting> = sightings
-        .rows
-        .iter()
-        .filter(|row| row.hidden_by.is_none())
-        .collect();
+    let shown: Vec<&Sighting> = sightings.rows.iter().filter(|row| row.is_shown()).collect();
     if shown.is_empty() || !shown.iter().all(|row| is_known_server(row)) {
         return None;
     }
@@ -289,7 +274,7 @@ fn only_servers(sightings: &Sightings) -> Option<Finding> {
         .filter_map(|ip_type| {
             let count = shown
                 .iter()
-                .filter(|row| row.classification.typing().ip_type == ip_type)
+                .filter(|row| row.classification.ip_type() == ip_type)
                 .count();
             (count > 0).then_some((ip_type, count))
         })

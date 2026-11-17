@@ -1,8 +1,8 @@
-use std::fs::File;
 use std::io::Write;
 
 use sniffer_engine::storage::{Counts, NotebookFile};
 
+use super::open_to_read;
 use crate::command::{
     CHECK_FLAG, CommandFailure, Host, REPLACE_FLAG, chosen_format, options, options_and_one_word,
     positional, print, with_storage,
@@ -27,8 +27,7 @@ pub(super) fn export(
     let mut file = (host.create)(path)
         .map_err(|error| CommandFailure::Unable(wording::create_failure(path, error)))?;
     file.write_all(export.text().as_bytes())
-        .map_err(|error| CommandFailure::Unable(wording::write_failure(path, error)))?;
-    file.flush()
+        .and_then(|()| file.flush())
         .map_err(|error| CommandFailure::Unable(wording::write_failure(path, error)))?;
     let contents = export.contents();
     print(
@@ -61,8 +60,7 @@ pub(super) fn import(
     let is_check = given.is_given(CHECK_FLAG);
     let import_path =
         path.ok_or_else(|| CommandFailure::Usage(wording::NO_IMPORT_FILE.to_owned()))?;
-    let file = File::open(import_path)
-        .map_err(|error| CommandFailure::Unable(wording::read_failure(import_path, error)))?;
+    let file = open_to_read(import_path)?;
     let notebook = NotebookFile::read_limited(file).map_err(|refusal| {
         CommandFailure::Unable(wording::notebook_refused(import_path, &refusal))
     })?;

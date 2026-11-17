@@ -1,3 +1,4 @@
+mod address_list;
 mod columns;
 mod files;
 mod history;
@@ -19,6 +20,7 @@ use crate::watching::DeviceChoice;
 pub use crate::database::{DatabaseFailure, DatabaseRefusal};
 use crate::folders::Folders;
 use crate::hiding::{Rule, RuleBook};
+pub use address_list::{AddressList, AddressListFailure};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use files::File;
 pub use files::FileFailure;
@@ -31,8 +33,8 @@ pub use notebook::{
     PeerNotes, SettingValue, TextKind, has_words,
 };
 pub use notebook_file::{
-    AddressList, AddressListFailure, Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT,
-    ImportFailure, ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, Section, VERSION,
+    Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT, ImportFailure, ImportReport,
+    LONGEST_FILE, MOST_ADDRESSES, NotebookFile, Section, VERSION,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use saved_file::{Policy, SaveFailure, SavedFile};
@@ -145,21 +147,20 @@ impl Stored {
 
     pub fn labels(&self) -> Result<Vec<(IpAddr, String)>, Problem> {
         self.readable()?;
-        Ok(self
-            .notes
+        Ok(self.label_pairs())
+    }
+
+    fn label_pairs(&self) -> Vec<(IpAddr, String)> {
+        self.notes
             .labels()
             .map(|(peer, label)| (peer, label.to_owned()))
-            .collect())
+            .collect()
     }
 
     pub fn file(&self) -> Result<NotebookFile, Problem> {
         self.readable()?;
         Ok(NotebookFile {
-            labels: self
-                .notes
-                .labels()
-                .map(|(peer, label)| (peer, label.to_owned()))
-                .collect(),
+            labels: self.label_pairs().into_iter().collect(),
             notes: self
                 .notes
                 .notes()

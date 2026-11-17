@@ -9,9 +9,10 @@ use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{Approved, Outcome, RuleId, Step};
 use crate::service::{Moment, Publisher, Service};
+use crate::storage::address_list::AddressList;
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory, PeerSummary};
 use crate::storage::notebook::{Change, Changed, Edit, EditError, ListName, Loaded};
-use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
+use crate::storage::notebook_file::{Counts, ImportReport, NotebookFile};
 
 use super::{history, notebook};
 
@@ -108,16 +109,12 @@ impl Storage {
         Ok(notebook::load(opened(&self.notebook)?)?)
     }
 
-    fn everyone(&mut self, now: Moment) -> Result<Vec<PeerSummary>, Problem> {
-        let database = opened(&self.history)?;
-        self.recorder.save(database, now)?;
-        Ok(history::everyone(database, now.wall)?)
+    fn everyone(&self, now: Moment) -> Result<Vec<PeerSummary>, Problem> {
+        Ok(history::everyone(opened(&self.history)?, now.wall)?)
     }
 
-    fn history(&mut self, address: IpAddr, now: Moment) -> Result<Option<PeerHistory>, Problem> {
-        let database = opened(&self.history)?;
-        self.recorder.save(database, now)?;
-        Ok(history::peer(database, address, now.wall)?)
+    fn history(&self, address: IpAddr, now: Moment) -> Result<Option<PeerHistory>, Problem> {
+        Ok(history::peer(opened(&self.history)?, address, now.wall)?)
     }
 
     fn sessions_before(&self, peer: IpAddr) -> Result<u64, Problem> {
@@ -128,11 +125,10 @@ impl Storage {
         )?)
     }
 
-    pub(super) fn hear(&mut self, feed: &Feed, now: Moment) -> Option<Health> {
+    pub(super) fn hear(&mut self, feed: &Feed, now: Moment) {
         if let Ok(database) = &self.history {
             self.recorder.feed(feed, database, now);
         }
-        (!matches!(feed, Feed::Datagram(_))).then(|| self.health())
     }
 
     fn heard(&mut self, datagram: Datagram, is_join_start: bool, now: Moment) {
@@ -209,18 +205,24 @@ impl StorageService {
     }
 
     fn hear(&mut self, feed: &Feed, now: Moment) {
-        if let Some(health) = self.storage.hear(feed, now) {
-            self.report(&health);
+        self.storage.hear(feed, now);
+        if !matches!(feed, Feed::Datagram(_)) {
+            self.report_health();
         }
     }
 
-    fn report(&mut self, health: &Health) {
+    fn report_health(&mut self) {
         let problem = self
             .storage
             .history_problem()
-            .or_else(|| health.error().cloned().map(Problem::from));
+            .or_else(|| self.storage.health().error().cloned().map(Problem::from));
         self.stored
             .update(|stored| stored.history_problem = problem);
+    }
+
+    fn reported<T>(&mut self, found: Result<T, Problem>) -> Result<T, Problem> {
+        self.report_health();
+        found
     }
 
     pub(super) fn save(&mut self, now: Moment) -> Result<(), Problem> {
@@ -228,7 +230,7 @@ impl StorageService {
         self.stored.update(|stored| {
             stored.saved = stored.saved.after(saved.is_ok(), now.wall);
         });
-        self.report(&self.storage.health());
+        self.report_health();
         saved
     }
 
@@ -241,7 +243,7 @@ impl StorageService {
             stored.saved = stored.saved.after(saved.is_ok(), now.wall);
             stored.final_save_problem = saved.err();
         });
-        self.report(&self.storage.health());
+        self.report_health();
     }
 }
 
@@ -277,14 +279,18 @@ impl Service for StorageService {
                     .map(|removed_id| Changed::one(Change::RemovedRule(removed_id)))
             })),
             Command::Everyone(reply) => {
-                let found = self.storage.everyone(now);
-                self.report(&self.storage.health());
-                reply.send(found);
+                let found = self
+                    .storage
+                    .save(now)
+                    .and_then(|()| self.storage.everyone(now));
+                reply.send(self.reported(found));
             }
             Command::History(address, reply) => {
-                let found = self.storage.history(address, now);
-                self.report(&self.storage.health());
-                reply.send(found);
+                let found = self
+                    .storage
+                    .save(now)
+                    .and_then(|()| self.storage.history(address, now));
+                reply.send(self.reported(found));
             }
             Command::SessionsBefore(peer, reply) => reply.send(self.storage.sessions_before(peer)),
         }

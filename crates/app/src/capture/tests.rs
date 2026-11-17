@@ -636,10 +636,7 @@ fn says_how_many_ipv6_and_teredo_packets_it_cannot_read() {
 }
 
 fn arp_claim(address: [u8; 4], hardware: [u8; 6]) -> Observation {
-    Observation::Arp(Claim {
-        address: Ipv4Addr::from(address),
-        hardware,
-    })
+    Observation::Arp(Claim::new(Ipv4Addr::from(address), hardware).expect("a usable claim"))
 }
 
 #[test]

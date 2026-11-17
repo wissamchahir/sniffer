@@ -1,5 +1,6 @@
 mod located;
 mod makers;
+#[cfg(test)]
 mod places;
 mod zones;
 

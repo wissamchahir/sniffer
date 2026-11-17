@@ -158,13 +158,14 @@ fn ping_peer(
 }
 
 pub(crate) fn reply_members(reply: &Reply) -> Vec<(&'static str, Json)> {
-    let (word, unreachable, code) = match *reply {
-        Reply::Answered { .. } => (ANSWERED, None, None),
-        Reply::HopLimitExceeded { .. } => ("hop_limit_exceeded", None, None),
-        Reply::Unreachable { kind, .. } => ("unreachable", Some(kind), None),
-        Reply::TimedOut => ("timed_out", None, None),
-        Reply::Failed { code } => ("failed", None, Some(code)),
+    let word = match reply {
+        Reply::Answered { .. } => ANSWERED,
+        Reply::HopLimitExceeded { .. } => "hop_limit_exceeded",
+        Reply::Unreachable { .. } => "unreachable",
+        Reply::TimedOut => "timed_out",
+        Reply::Failed { .. } => "failed",
     };
+    let unreachable = reply.refusal().map(|(_, kind)| kind);
     vec![
         (REPLY, Json::text(word)),
         ("from", Json::optional(reply.responder(), Json::address)),
@@ -173,7 +174,7 @@ pub(crate) fn reply_members(reply: &Reply) -> Vec<(&'static str, Json)> {
             Json::optional(reply.delay(), Json::Seconds),
         ),
         ("unreachable", Json::optional(unreachable, unreachable_json)),
-        ("code", Json::optional(code, Json::count)),
+        ("code", Json::optional(reply.failure_code(), Json::count)),
     ]
 }
 
@@ -208,6 +209,38 @@ fn tally_json(tally: &Tally) -> Json {
     ])
 }
 
+fn start_text(request: &Request, pinged: &Pinged<'_>) -> String {
+    let mut lines = vec![pinged.heading(request)];
+    lines.extend(pinged.lines());
+    table::text(&lines)
+}
+
+fn start_json(request: &Request, pinged: &Pinged<'_>) -> Json {
+    Json::Object(vec![
+        (KIND_KEY, Json::text("start")),
+        ("target", Json::address(request.target)),
+        ("count", Json::count(request.count)),
+        ("timeout_seconds", Json::Seconds(request.timeout)),
+        ("is_peer", Json::Flag(pinged.is_peer())),
+        ("label", Json::optional(pinged.label(), Json::text)),
+    ])
+}
+
+fn reply_json(reply: &Reply) -> Json {
+    let mut members = vec![(KIND_KEY, Json::text(REPLY))];
+    members.extend(reply_members(reply));
+    Json::Object(members)
+}
+
+fn tally_text(target: IpAddr, count: u32, tally: &Tally, pinged: &Pinged<'_>) -> String {
+    let mut text = format!("\n{}", wording::ping_tally(target, count, tally));
+    if pinged.is_peer() && tally.sent > 0 {
+        text.push_str(&wording::peer_verdict(target, tally.answered > 0));
+        text.push('\n');
+    }
+    text
+}
+
 fn send(
     request: Request,
     pinged: &Pinged<'_>,
@@ -225,46 +258,22 @@ fn send(
         print(
             output,
             format,
-            || {
-                let mut lines = vec![pinged.heading(&request)];
-                lines.extend(pinged.lines());
-                table::text(&lines)
-            },
-            || {
-                Json::Object(vec![
-                    (KIND_KEY, Json::text("start")),
-                    ("target", Json::address(target)),
-                    ("count", Json::count(count)),
-                    ("timeout_seconds", Json::Seconds(timeout)),
-                    ("is_peer", Json::Flag(pinged.is_peer())),
-                    ("label", Json::optional(pinged.label(), Json::text)),
-                ])
-            },
+            || start_text(&request, pinged),
+            || start_json(&request, pinged),
         )?;
         while let Some(reply) = run.next(host.is_interrupted) {
             print(
                 output,
                 format,
                 || format!("{}\n", wording::echo_reply(&reply, target, timeout)),
-                || {
-                    let mut members = vec![(KIND_KEY, Json::text(REPLY))];
-                    members.extend(reply_members(&reply));
-                    Json::Object(members)
-                },
+                || reply_json(&reply),
             )?;
         }
         let tally = run.tally();
         print(
             output,
             format,
-            || {
-                let mut text = format!("\n{}", wording::ping_tally(target, count, &tally));
-                if pinged.is_peer() && tally.sent > 0 {
-                    text.push_str(&wording::peer_verdict(target, tally.answered > 0));
-                    text.push('\n');
-                }
-                text
-            },
+            || tally_text(target, count, &tally, pinged),
             || tally_json(&tally),
         )?;
         if tally.answered == 0 {

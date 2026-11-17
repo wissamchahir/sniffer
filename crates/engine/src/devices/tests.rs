@@ -1,5 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use super::{
     Device, Devices, Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState,
@@ -20,10 +20,6 @@ const PHONE_HARDWARE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 const RANDOM: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
 const ROUTER: [u8; 6] = [0xAC, 0xDE, 0x48, 0x00, 0x00, 0x01];
 
-fn at(seconds: u64) -> SystemTime {
-    after_epoch(Duration::from_secs(seconds))
-}
-
 fn datagram(
     remote: [u8; 4],
     local: [u8; 4],
@@ -39,7 +35,7 @@ fn datagram(
         },
         direction,
         bytes: 48,
-        time: at(1),
+        time: after_epoch(Duration::from_secs(1)),
         ..Datagram::sample(Ipv4Addr::from(remote).into())
     }
 }

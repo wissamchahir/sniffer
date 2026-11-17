@@ -59,8 +59,7 @@ impl Clock {
                         .unwrap_or(started),
                     None => at,
                 };
-                let reading =
-                    elapsed.saturating_add(heard.duration_since(started).unwrap_or_default());
+                let reading = counted(elapsed, started, heard);
                 (
                     Self::Running {
                         started,
@@ -89,15 +88,14 @@ impl Clock {
             Self::Stopped { elapsed, .. } => elapsed,
             Self::Running {
                 started, elapsed, ..
-            } => elapsed.saturating_add(at.duration_since(started).unwrap_or_default()),
+            } => counted(elapsed, started, at),
         }
     }
 
-    pub(super) fn freeze(&mut self, reading: Duration) -> Duration {
+    pub(super) fn freeze(&mut self, reading: Duration) {
         let elapsed = self.elapsed_at_last().max(reading);
         let reference = self.reference();
         *self = Self::Stopped { elapsed, reference };
-        elapsed
     }
 
     fn elapsed_at_last(&self) -> Duration {
@@ -108,7 +106,7 @@ impl Clock {
                 last,
                 elapsed,
                 ..
-            } => elapsed.saturating_add(last.duration_since(started).unwrap_or_default()),
+            } => counted(elapsed, started, last),
         }
     }
 
@@ -151,6 +149,10 @@ impl Clock {
     }
 }
 
+fn counted(elapsed: Duration, started: SystemTime, at: SystemTime) -> Duration {
+    elapsed.saturating_add(at.duration_since(started).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant, SystemTime};
@@ -172,10 +174,8 @@ mod tests {
         clock.heard(at(110), start + Duration::from_secs(1));
         clock.heard(at(105), start + Duration::from_secs(2));
         assert_eq!(clock.reading(at(112)), Duration::from_secs(12));
-        assert_eq!(
-            clock.freeze(Duration::from_secs(10)),
-            Duration::from_secs(10)
-        );
+        clock.freeze(Duration::from_secs(10));
+        assert_eq!(clock.reading(at(0)), Duration::from_secs(10));
         assert_eq!(clock.reading(at(500)), Duration::from_secs(10));
         assert_eq!(clock.moment(Duration::from_secs(12)), None);
         clock.heard(at(9_000), start + Duration::from_secs(3));
@@ -207,10 +207,8 @@ mod tests {
         ));
         clock.heard(at(110), start + Duration::from_secs(1));
         clock.heard(at(105), start + Duration::from_secs(2));
-        assert_eq!(
-            clock.freeze(Duration::from_secs(10)),
-            Duration::from_secs(10)
-        );
+        clock.freeze(Duration::from_secs(10));
+        assert_eq!(clock.reading(at(0)), Duration::from_secs(10));
         assert_eq!(
             clock,
             Clock::Stopped {
@@ -234,10 +232,8 @@ mod tests {
         ));
         clock.heard(at(9_005), start + Duration::from_secs(4));
         clock.heard(at(8_999), start + Duration::from_secs(5));
-        assert_eq!(
-            clock.freeze(Duration::from_secs(15)),
-            Duration::from_secs(15)
-        );
+        clock.freeze(Duration::from_secs(15));
+        assert_eq!(clock.reading(at(0)), Duration::from_secs(15));
     }
 
     #[test]

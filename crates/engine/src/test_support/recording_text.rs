@@ -86,10 +86,12 @@ pub fn packet_with_header(
 }
 
 #[must_use]
-pub fn ipv6_packet(milliseconds: u64, direction: &str, remote: &str, bytes: u16) -> String {
+pub fn ipv6_packet(milliseconds: u64, direction: &str) -> String {
     line(
         milliseconds,
-        &format!("{direction} {CONSOLE}:{GAME_PORT} [{remote}]:{GAME_PORT} {bytes} - - - - -"),
+        &format!(
+            "{direction} {CONSOLE}:{GAME_PORT} [2606:4700:4700::1111]:{GAME_PORT} 100 - - - - -"
+        ),
     )
 }
 

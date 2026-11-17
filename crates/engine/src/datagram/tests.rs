@@ -169,7 +169,6 @@ fn with_trailing_bytes(mut frame: Vec<u8>, trailing: usize) -> Vec<u8> {
 
 pub(crate) fn expected(
     datagram_specification: &DatagramSpecification,
-    network: Subnet,
 ) -> Option<(IpAddr, Direction, u16)> {
     let bytes = match (datagram_specification.piece, datagram_specification.has_tag) {
         (_, true) | (Piece::Later, false) => return None,
@@ -189,8 +188,8 @@ pub(crate) fn expected(
         return None;
     }
     let (remote, direction) = match (
-        network.has_address(datagram_specification.source),
-        network.has_address(datagram_specification.destination),
+        network().has_address(datagram_specification.source),
+        network().has_address(datagram_specification.destination),
     ) {
         (true, false) => (datagram_specification.destination, Direction::Sent),
         (false, true) => (datagram_specification.source, Direction::Received),
@@ -232,10 +231,9 @@ proptest! {
 
     #[test]
     fn reads_every_generated_frame_as_the_model_says(datagram_specification in datagram_specification(Ipv4Addr::from(CONSOLE))) {
-        let special = Registry::built_in();
-        let read = read_datagram(&frame_of(&datagram_specification), LinkLayer::Ethernet, network(), time(), &special)
+        let read = read_datagram(&frame_of(&datagram_specification), LinkLayer::Ethernet, network())
             .map(|datagram| (datagram.remote, datagram.direction, datagram.bytes));
-        prop_assert_eq!(read, expected(&datagram_specification, network()));
+        prop_assert_eq!(read, expected(&datagram_specification));
     }
 
     #[test]
@@ -257,10 +255,9 @@ proptest! {
         }
         let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
         let network = Subnet::new(Ipv4Addr::from(first), prefix_length).expect("a block");
-        let special = Registry::built_in();
-        let read = read_datagram(&frame, link, network, time(), &special);
+        let read = read_datagram(&frame, link, network);
         prop_assert!(read.is_none_or(|datagram| datagram.bytes >= 28 && special::is_public(datagram.remote)));
-        let raw = read_datagram(frame.get(14..).unwrap_or_default(), LinkLayer::Ip, network, time(), &special);
+        let raw = read_datagram(frame.get(14..).unwrap_or_default(), LinkLayer::Ip, network);
         prop_assert!(raw.is_none_or(|datagram| network.has_address(datagram.local)));
     }
 }
@@ -275,13 +272,13 @@ fn hostile_frame_seeds() -> Vec<Vec<u8>> {
             CONSOLE,
             SERVER,
             (50_000, 3544),
-            &ipv6_packet(console, player, (6672, 6672), 16),
+            &ipv6_packet(console, player, 16),
         ),
         teredo(
             PLAYER,
             CONSOLE,
             (3544, 50_000),
-            &ipv6_packet(player, console, (6672, 6672), 16),
+            &ipv6_packet(player, console, 16),
         ),
     ]
 }
@@ -346,21 +343,15 @@ pub(crate) fn udp(
     frame
 }
 
-pub(crate) fn read_datagram(
-    frame: &[u8],
-    link: LinkLayer,
-    network: Subnet,
-    time: SystemTime,
-    special: &Registry,
-) -> Option<Datagram> {
-    match FrameReading::of(frame, link, network, time, special)? {
+pub(crate) fn read_datagram(frame: &[u8], link: LinkLayer, network: Subnet) -> Option<Datagram> {
+    match FrameReading::of(frame, link, network, time(), &Registry::built_in())? {
         FrameReading::Datagram(datagram) => Some(datagram),
         FrameReading::Unread(_) | FrameReading::Arp(_) | FrameReading::Syn(_) => None,
     }
 }
 
-fn read_unread(frame: &[u8], link: LinkLayer, network: Subnet) -> Option<Unread> {
-    match FrameReading::of(frame, link, network, time(), &Registry::built_in())? {
+fn read_unread(frame: &[u8], link: LinkLayer) -> Option<Unread> {
+    match FrameReading::of(frame, link, network(), time(), &Registry::built_in())? {
         FrameReading::Unread(unread) => Some(unread),
         FrameReading::Datagram(_) | FrameReading::Arp(_) | FrameReading::Syn(_) => None,
     }
@@ -375,8 +366,7 @@ fn names_only_a_public_remote(reading: Option<FrameReading>) -> bool {
 }
 
 fn read(frame: &[u8]) -> Option<Datagram> {
-    let special = Registry::built_in();
-    read_datagram(frame, LinkLayer::Ethernet, network(), time(), &special)
+    read_datagram(frame, LinkLayer::Ethernet, network())
 }
 
 pub(crate) fn ipv6_udp(
@@ -439,14 +429,7 @@ fn reads_a_public_ipv6_peer_in_either_direction() {
         .write(&mut packet, &[0; 20])
         .expect("the packet is built");
     assert_eq!(
-        read_datagram(
-            &packet,
-            LinkLayer::Ip,
-            network(),
-            time(),
-            &Registry::built_in()
-        )
-        .map(|datagram| datagram.direction),
+        read_datagram(&packet, LinkLayer::Ip, network()).map(|datagram| datagram.direction),
         Some(Direction::Sent)
     );
     let mut tcp = Vec::new();
@@ -488,7 +471,7 @@ fn leaves_a_peer_of_a_link_local_or_unique_local_address_out() {
         };
         assert_eq!(read(&frame), None, "{peer:?} {direction}");
         assert_eq!(
-            read_unread(&frame, LinkLayer::Ethernet, network()),
+            read_unread(&frame, LinkLayer::Ethernet),
             None,
             "{peer:?} {direction}"
         );
@@ -498,14 +481,14 @@ fn leaves_a_peer_of_a_link_local_or_unique_local_address_out() {
         .udp(6672, 6672)
         .write(&mut packet, &[0; 10])
         .expect("the packet is built");
-    assert_eq!(read_unread(&packet, LinkLayer::Ip, network()), None);
+    assert_eq!(read_unread(&packet, LinkLayer::Ip), None);
     let public: [u8; 16] = [
         0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
     ];
     let both_public = ipv6_udp(public, PLAYER_V6, (6672, 6672), 10);
     assert_eq!(read(&both_public), None);
     assert_eq!(
-        read_unread(&both_public, LinkLayer::Ethernet, network()),
+        read_unread(&both_public, LinkLayer::Ethernet),
         Some(Unread::Ipv6)
     );
 }
@@ -513,14 +496,14 @@ fn leaves_a_peer_of_a_link_local_or_unique_local_address_out() {
 #[test]
 fn counts_no_unread_ipv6_peer_for_a_dhcpv6_reply_from_this_computer() {
     let reply = ipv6_udp(THIS_COMPUTER_V6, CONSOLE_V6, (547, 546), 40);
-    assert_eq!(read_unread(&reply, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&reply, LinkLayer::Ethernet), None);
 }
 
 #[test]
 fn does_not_count_a_readable_ipv6_peer() {
     let frame = ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10);
     read(&frame).expect("a readable IPv6 peer is counted");
-    assert_eq!(read_unread(&frame, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&frame, LinkLayer::Ethernet), None);
 }
 
 #[test]
@@ -536,14 +519,13 @@ fn drops_the_ipv6_domain_name_time_and_multicast_traffic_it_should_not_count() {
         } else {
             ipv6_udp(PLAYER_V6, CONSOLE_V6, ports, 10)
         };
-        assert_eq!(read_unread(&frame, LinkLayer::Ethernet, network()), None);
+        assert_eq!(read_unread(&frame, LinkLayer::Ethernet), None);
     }
     let multicast = [0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFB];
     assert_eq!(
         read_unread(
             &ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10),
-            LinkLayer::Ethernet,
-            network()
+            LinkLayer::Ethernet
         ),
         None
     );
@@ -553,7 +535,7 @@ fn drops_the_ipv6_domain_name_time_and_multicast_traffic_it_should_not_count() {
         .tcp(50_000, 443, 1, 64_240)
         .write(&mut tcp, &[0; 10])
         .expect("the frame is built");
-    assert_eq!(read_unread(&tcp, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&tcp, LinkLayer::Ethernet), None);
     let mut tagged = Vec::new();
     PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
         .single_vlan(VlanId::try_new(5).expect("a VLAN identifier"))
@@ -561,18 +543,18 @@ fn drops_the_ipv6_domain_name_time_and_multicast_traffic_it_should_not_count() {
         .udp(6672, 6672)
         .write(&mut tagged, &[0; 10])
         .expect("the frame is built");
-    assert_eq!(read_unread(&tagged, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&tagged, LinkLayer::Ethernet), None);
     let mut unknown = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 0x12, 0x34];
     unknown.extend_from_slice(&[0; 20]);
-    assert_eq!(read_unread(&unknown, LinkLayer::Ethernet, network()), None);
-    assert_eq!(read_unread(&[], LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&unknown, LinkLayer::Ethernet), None);
+    assert_eq!(read_unread(&[], LinkLayer::Ethernet), None);
     let mut tcp4 = Vec::new();
     PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
         .ipv4(CONSOLE, PLAYER, 64)
         .tcp(50_000, 443, 1, 64_240)
         .write(&mut tcp4, &[0; 10])
         .expect("the frame is built");
-    assert_eq!(read_unread(&tcp4, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&tcp4, LinkLayer::Ethernet), None);
 }
 
 fn teredo_address(server: [u8; 4], client: [u8; 4], port: u16) -> [u8; 16] {
@@ -585,15 +567,10 @@ fn teredo_address(server: [u8; 4], client: [u8; 4], port: u16) -> [u8; 16] {
     address
 }
 
-fn ipv6_packet(
-    source: [u8; 16],
-    destination: [u8; 16],
-    ports: (u16, u16),
-    payload: usize,
-) -> Vec<u8> {
+fn ipv6_packet(source: [u8; 16], destination: [u8; 16], payload: usize) -> Vec<u8> {
     let mut packet = Vec::new();
     PacketBuilder::ipv6(source, destination, 64)
-        .udp(ports.0, ports.1)
+        .udp(6672, 6672)
         .write(&mut packet, &vec![0; payload])
         .expect("the packet is built");
     packet
@@ -613,7 +590,7 @@ fn teredo(source: [u8; 4], destination: [u8; 4], ports: (u16, u16), payload: &[u
 fn reads_the_peer_a_teredo_packet_carries() {
     let console = teredo_address(SERVER, CONSOLE, 50_000);
     let player = teredo_address(SERVER, PLAYER, 40_000);
-    let packet = ipv6_packet(console, player, (6672, 6672), 16);
+    let packet = ipv6_packet(console, player, 16);
     let sent = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
     assert_eq!(
         read(&sent).map(|datagram| (
@@ -634,7 +611,7 @@ fn reads_the_peer_a_teredo_packet_carries() {
             Direction::Sent
         ))
     );
-    let reply_packet = ipv6_packet(player, console, (6672, 6672), 16);
+    let reply_packet = ipv6_packet(player, console, 16);
     let received = teredo(PLAYER, CONSOLE, (3544, 50_001), &reply_packet);
     assert_eq!(
         read(&received).map(|datagram| (
@@ -661,7 +638,7 @@ fn reads_the_peer_a_teredo_packet_carries() {
 fn names_no_peer_a_stranger_writes_into_a_teredo_packet() {
     let console = teredo_address(SERVER, CONSOLE, 50_000);
     let forged = teredo_address(SERVER, [9, 9, 9, 9], 40_000);
-    let inner = ipv6_packet(forged, console, (6672, 6672), 16);
+    let inner = ipv6_packet(forged, console, 16);
     let from_the_server = teredo(SERVER, CONSOLE, (3544, 50_000), &inner);
     assert_eq!(
         read(&from_the_server).map(|datagram| datagram.remote),
@@ -669,7 +646,7 @@ fn names_no_peer_a_stranger_writes_into_a_teredo_packet() {
         "a packet the server relays names no endpoint, since Sniffer can't know the server"
     );
     assert_eq!(
-        read_unread(&from_the_server, LinkLayer::Ethernet, network()),
+        read_unread(&from_the_server, LinkLayer::Ethernet),
         Some(Unread::Teredo),
         "the server's packet counts as one Sniffer can't read"
     );
@@ -685,7 +662,7 @@ fn names_no_peer_a_stranger_writes_into_a_teredo_packet() {
 fn names_no_peer_when_a_stranger_writes_its_own_address_as_the_teredo_server() {
     let stranger = teredo_address(PLAYER, CONSOLE, 50_000);
     let victim = teredo_address(SERVER, [9, 9, 9, 9], 40_000);
-    let inner = ipv6_packet(victim, stranger, (6672, 6672), 16);
+    let inner = ipv6_packet(victim, stranger, 16);
     let frame = teredo(PLAYER, CONSOLE, (3544, 50_000), &inner);
     assert_eq!(
         read(&frame).map(|datagram| datagram.remote),
@@ -693,7 +670,7 @@ fn names_no_peer_when_a_stranger_writes_its_own_address_as_the_teredo_server() {
         "the inner destination's server bytes are the sender's own address"
     );
     assert_eq!(
-        read_unread(&frame, LinkLayer::Ethernet, network()),
+        read_unread(&frame, LinkLayer::Ethernet),
         Some(Unread::Teredo),
         "the packet counts as one Sniffer can't read"
     );
@@ -713,7 +690,7 @@ fn counts_no_peer_in_the_router_solicitation_that_keeps_the_tunnel_open() {
     let frame = teredo(CONSOLE, SERVER, (50_000, 3544), &solicitation);
     assert_eq!(read(&frame).map(|datagram| datagram.remote), None);
     assert_eq!(
-        read_unread(&frame, LinkLayer::Ethernet, network()),
+        read_unread(&frame, LinkLayer::Ethernet),
         None,
         "RFC 4380 5.2.5: a router solicitation to the server carries no peer"
     );
@@ -723,11 +700,11 @@ fn counts_no_peer_in_the_router_solicitation_that_keeps_the_tunnel_open() {
 fn counts_a_received_native_teredo_packet_with_an_origin_as_unread() {
     let console = teredo_address(SERVER, CONSOLE, 50_000);
     let mut payload = vec![0x00, 0x00, 0xFE, 0xAE, 0xFE, 0xFD, 0xFC, 0xFB];
-    payload.extend(ipv6_packet(PLAYER_V6, console, (6672, 6672), 16));
+    payload.extend(ipv6_packet(PLAYER_V6, console, 16));
     let received = teredo(SERVER, CONSOLE, (3544, 50_001), &payload);
     assert_eq!(read(&received), None);
     assert_eq!(
-        read_unread(&received, LinkLayer::Ethernet, network()),
+        read_unread(&received, LinkLayer::Ethernet),
         Some(Unread::Teredo)
     );
 }
@@ -736,31 +713,31 @@ fn counts_a_received_native_teredo_packet_with_an_origin_as_unread() {
 fn counts_only_the_teredo_packets_it_cannot_read() {
     let console = teredo_address(SERVER, CONSOLE, 50_000);
     let player = teredo_address(SERVER, PLAYER, 40_000);
-    let packet = ipv6_packet(console, player, (6672, 6672), 3000);
+    let packet = ipv6_packet(console, player, 3000);
     let envelope = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
     assert_eq!(
         read(&first_piece(&envelope, 1480)).map(|datagram| datagram.remote),
         Some(IpAddr::V4(Ipv4Addr::from(PLAYER)))
     );
-    assert_eq!(read_unread(&envelope, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&envelope, LinkLayer::Ethernet), None);
     let private = teredo_address(SERVER, [192, 168, 1, 5], 40_000);
-    let private_packet = ipv6_packet(console, private, (6672, 6672), 16);
+    let private_packet = ipv6_packet(console, private, 16);
     let dropped = teredo(CONSOLE, SERVER, (50_000, 3544), &private_packet);
     assert_eq!(read(&dropped), None);
-    assert_eq!(read_unread(&dropped, LinkLayer::Ethernet, network()), None);
-    let native_packet = ipv6_packet(PLAYER_V6, console, (6672, 6672), 16);
+    assert_eq!(read_unread(&dropped, LinkLayer::Ethernet), None);
+    let native_packet = ipv6_packet(PLAYER_V6, console, 16);
     let native = teredo(SERVER, CONSOLE, (3544, 50_001), &native_packet);
     assert_eq!(read(&native), None);
     assert_eq!(
-        read_unread(&native, LinkLayer::Ethernet, network()),
+        read_unread(&native, LinkLayer::Ethernet),
         Some(Unread::Teredo)
     );
     let victim = teredo_address(SERVER, [9, 9, 9, 9], 40_000);
-    let forged_packet = ipv6_packet(victim, console, (6672, 6672), 16);
+    let forged_packet = ipv6_packet(victim, console, 16);
     let forged = teredo(PLAYER, CONSOLE, (3544, 50_001), &forged_packet);
     assert_eq!(read(&forged), None);
     assert_eq!(
-        read_unread(&forged, LinkLayer::Ethernet, network()),
+        read_unread(&forged, LinkLayer::Ethernet),
         Some(Unread::Teredo)
     );
     let opaque = udp(CONSOLE, PLAYER, (50_000, 3544), 100);
@@ -768,30 +745,26 @@ fn counts_only_the_teredo_packets_it_cannot_read() {
         read(&opaque).map(|datagram| datagram.remote),
         Some(IpAddr::V4(Ipv4Addr::from(PLAYER)))
     );
-    assert_eq!(read_unread(&opaque, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&opaque, LinkLayer::Ethernet), None);
     let answer = udp(PLAYER, CONSOLE, (3544, 50_001), 100);
     assert_eq!(
         read(&answer).map(|datagram| datagram.remote),
         Some(IpAddr::V4(Ipv4Addr::from(PLAYER)))
     );
-    assert_eq!(read_unread(&answer, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&answer, LinkLayer::Ethernet), None);
     let inside = udp(CONSOLE, [192, 168, 137, 1], (3544, 3544), 10);
-    assert_eq!(read_unread(&inside, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&inside, LinkLayer::Ethernet), None);
     let whole = udp(CONSOLE, PLAYER, (50_000, 3544), 3000);
     assert_eq!(
         read(&first_piece(&whole, 1480)).map(|datagram| datagram.remote),
         Some(IpAddr::V4(Ipv4Addr::from(PLAYER)))
     );
     assert_eq!(
-        read_unread(&first_piece(&whole, 1480), LinkLayer::Ethernet, network()),
+        read_unread(&first_piece(&whole, 1480), LinkLayer::Ethernet),
         None
     );
     assert_eq!(
-        read_unread(
-            &middle_piece(&whole, 185, 1480),
-            LinkLayer::Ethernet,
-            network()
-        ),
+        read_unread(&middle_piece(&whole, 185, 1480), LinkLayer::Ethernet),
         None
     );
 }
@@ -804,7 +777,7 @@ fn reads_a_game_datagram_from_a_peer_whose_port_is_3544() {
         Some(IpAddr::V4(Ipv4Addr::from(PLAYER))),
         "a payload that holds no IPv6 packet is no Teredo tunnel"
     );
-    assert_eq!(read_unread(&frame, LinkLayer::Ethernet, network()), None);
+    assert_eq!(read_unread(&frame, LinkLayer::Ethernet), None);
 }
 
 #[test]
@@ -904,7 +877,7 @@ fn reads_the_header_of_the_ipv4_packet_that_carries_a_teredo_packet() {
         CONSOLE,
         SERVER,
         (50_000, 3544),
-        &ipv6_packet(console, player, (6672, 6672), 16),
+        &ipv6_packet(console, player, 16),
     );
     assert_eq!(
         read(&sent).and_then(|datagram| datagram.header),
@@ -1074,10 +1047,8 @@ fn keeps_the_source_hardware_of_an_ethernet_frame_only() {
         .udp(6672, 6672)
         .write(&mut packet, &[0; 20])
         .expect("the packet is built");
-    let special = Registry::built_in();
     assert_eq!(
-        read_datagram(&packet, LinkLayer::Ip, network(), time(), &special)
-            .map(|datagram| datagram.sender_hardware),
+        read_datagram(&packet, LinkLayer::Ip, network()).map(|datagram| datagram.sender_hardware),
         Some(None)
     );
 }
@@ -1093,10 +1064,8 @@ fn keeps_the_hardware_of_the_device_on_this_side_in_either_direction() {
         .udp(6672, 6672)
         .write(&mut packet, &[0; 20])
         .expect("the packet is built");
-    let special = Registry::built_in();
     assert_eq!(
-        read_datagram(&packet, LinkLayer::Ip, network(), time(), &special)
-            .map(|datagram| datagram.local_hardware),
+        read_datagram(&packet, LinkLayer::Ip, network()).map(|datagram| datagram.local_hardware),
         Some(None)
     );
 }
@@ -1280,16 +1249,11 @@ fn reads_raw_ip_from_an_adapter_without_ethernet() {
         .udp(6672, 6672)
         .write(&mut packet, &[0; 20])
         .expect("the packet is built");
-    let special = Registry::built_in();
     assert_eq!(
-        read_datagram(&packet, LinkLayer::Ip, network(), time(), &special)
-            .map(|datagram| datagram.bytes),
+        read_datagram(&packet, LinkLayer::Ip, network()).map(|datagram| datagram.bytes),
         Some(48)
     );
-    assert_eq!(
-        read_datagram(&packet, LinkLayer::Ethernet, network(), time(), &special),
-        None
-    );
+    assert_eq!(read_datagram(&packet, LinkLayer::Ethernet, network()), None);
 }
 
 #[test]

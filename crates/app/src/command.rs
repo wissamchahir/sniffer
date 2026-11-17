@@ -1,17 +1,15 @@
+mod failure;
+mod options;
 #[cfg(test)]
 pub(crate) mod tests;
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Write};
-use std::str::FromStr;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
-use sniffer_engine::adapter::Choice;
 use sniffer_engine::lists::credits;
 use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::ping::Prober;
-use sniffer_engine::processes::ProcessName;
 use sniffer_engine::service::{Doorbell, StartError};
 use sniffer_engine::session::Numbers;
 use sniffer_engine::sniffer::{Parts, Sniffer, StopError, StorageOnly};
@@ -21,6 +19,14 @@ use crate::toast::{Notice, Refusal};
 use crate::{
     alerts, capture, check, completion, devices, lists, logs, lookups, ping, recording, settings,
     storage, traceroute, wording,
+};
+
+pub(crate) use failure::{
+    CommandFailure, Format, chosen_format, print, rendered, unwritable, write_text,
+};
+pub(crate) use options::{
+    Options, adapter_choice, chosen_adapter, deadline_at, options, options_and_one_word,
+    positional, process_choice, seconds,
 };
 
 pub(crate) const FLAG_PREFIX: &str = "--";
@@ -154,172 +160,6 @@ pub(crate) struct Subcommand {
     pub(crate) name: StaticText<'static>,
     pub(crate) text: CommandText,
     pub(crate) run: SubcommandRun,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum CommandFailure {
-    Usage(String),
-    Unable(String),
-    ServiceStopped(String),
-    NotebookProblem(String),
-    Late(String),
-    Ambiguous(String),
-    Interrupted,
-    Reported,
-}
-
-impl CommandFailure {
-    fn exit_code(&self) -> u8 {
-        match self {
-            Self::Usage(_) => 2,
-            Self::Ambiguous(_) => 3,
-            Self::Unable(_)
-            | Self::ServiceStopped(_)
-            | Self::NotebookProblem(_)
-            | Self::Late(_)
-            | Self::Interrupted
-            | Self::Reported => 1,
-        }
-    }
-
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Usage(_) => "usage",
-            Self::Unable(_) => "unable",
-            Self::ServiceStopped(_) => "service_stopped",
-            Self::NotebookProblem(_) => "notebook_problem",
-            Self::Late(_) => "late",
-            Self::Ambiguous(_) => "ambiguous_peer",
-            Self::Interrupted => "interrupted",
-            Self::Reported => "reported",
-        }
-    }
-
-    fn message(&self) -> Option<&str> {
-        match self {
-            Self::Usage(message)
-            | Self::Unable(message)
-            | Self::ServiceStopped(message)
-            | Self::NotebookProblem(message)
-            | Self::Late(message)
-            | Self::Ambiguous(message) => Some(message),
-            Self::Interrupted | Self::Reported => None,
-        }
-    }
-
-    fn json(&self) -> Json {
-        let message = match self {
-            Self::Usage(message)
-            | Self::Unable(message)
-            | Self::ServiceStopped(message)
-            | Self::NotebookProblem(message)
-            | Self::Late(message)
-            | Self::Ambiguous(message) => message,
-            Self::Interrupted => wording::INTERRUPTED,
-            Self::Reported => wording::REPORTED,
-        };
-        Json::Object(vec![(
-            "error",
-            Json::Object(vec![
-                ("code", Json::text(self.name())),
-                ("message", Json::text(message)),
-            ]),
-        )])
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Format {
-    #[default]
-    Text,
-    Json,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Options<'given> {
-    values: Vec<(&'given str, &'given str)>,
-    switches: Vec<&'given str>,
-}
-
-impl<'given> Options<'given> {
-    pub(crate) fn get(&self, name: &str) -> Option<&'given str> {
-        self.values
-            .iter()
-            .find(|(given, _)| *given == name)
-            .map(|(_, argument)| *argument)
-    }
-
-    pub(crate) fn parsed<T>(
-        &self,
-        name: &str,
-        refused: fn(&str) -> String,
-    ) -> Result<Option<T>, CommandFailure>
-    where
-        T: FromStr,
-    {
-        self.get(name)
-            .map(|given| {
-                given
-                    .parse()
-                    .ok()
-                    .ok_or_else(|| CommandFailure::Usage(refused(given)))
-            })
-            .transpose()
-    }
-
-    pub(crate) fn is_given(&self, switch: &str) -> bool {
-        self.switches.contains(&switch)
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'given str, &'given str)> + '_ {
-        self.values.iter().copied()
-    }
-}
-
-pub(crate) fn chosen_format(arguments: &[String]) -> Result<(Format, Vec<String>), CommandFailure> {
-    let mut rest = Vec::with_capacity(arguments.len());
-    let mut format = Format::Text;
-    for argument in arguments {
-        if argument == JSON_FLAG {
-            if format == Format::Json {
-                return Err(CommandFailure::Usage(wording::given_twice(JSON_FLAG)));
-            }
-            format = Format::Json;
-        } else {
-            rest.push(argument.clone());
-        }
-    }
-    Ok((format, rest))
-}
-
-pub(crate) fn print(
-    output: &mut dyn Write,
-    format: Format,
-    text: impl FnOnce() -> String,
-    json: impl FnOnce() -> Json,
-) -> Result<(), CommandFailure> {
-    write_text(output, &rendered(format, text, json))
-}
-
-pub(crate) fn rendered(
-    format: Format,
-    text: impl FnOnce() -> String,
-    json: impl FnOnce() -> Json,
-) -> String {
-    match format {
-        Format::Text => text(),
-        Format::Json => format!("{}\n", json()),
-    }
-}
-
-pub(crate) fn write_text(output: &mut dyn Write, text: &str) -> Result<(), CommandFailure> {
-    output
-        .write_all(text.as_bytes())
-        .map_err(|error| unwritable(&error))
-}
-
-pub(crate) fn unwritable(error: &io::Error) -> CommandFailure {
-    CommandFailure::Unable(wording::unwritable(error))
 }
 
 pub(crate) fn unable_to_start(error: &StartError) -> CommandFailure {
@@ -497,120 +337,6 @@ fn listing() -> String {
         .map(|command| format!("  {:width$}  {}", command.text.usage, command.text.summary))
         .collect();
     format!("{}\n{}", wording::COMMANDS_HEADING, lines.join("\n"))
-}
-
-pub(crate) fn positional(arguments: &[String]) -> Option<(&str, &[String])> {
-    let (first, rest) = arguments.split_first()?;
-    (!first.starts_with(FLAG_PREFIX)).then_some((first.as_str(), rest))
-}
-
-pub(crate) fn options<'given>(
-    arguments: &'given [String],
-    table: &[CommandOption],
-) -> Result<Options<'given>, CommandFailure> {
-    read(arguments, table, &mut |word| {
-        Err(CommandFailure::Usage(wording::unknown_option(word)))
-    })
-}
-
-pub(crate) fn options_and_one_word<'given>(
-    arguments: &'given [String],
-    table: &[CommandOption],
-    more_than_one: &str,
-) -> Result<(Options<'given>, Option<&'given str>), CommandFailure> {
-    let mut found = None;
-    let given = read(arguments, table, &mut |word| {
-        if found.replace(word).is_some() {
-            return Err(CommandFailure::Usage(more_than_one.to_owned()));
-        }
-        Ok(())
-    })?;
-    Ok((given, found))
-}
-
-fn read<'given>(
-    arguments: &'given [String],
-    table: &[CommandOption],
-    word: &mut dyn FnMut(&'given str) -> Result<(), CommandFailure>,
-) -> Result<Options<'given>, CommandFailure> {
-    let mut given = Options {
-        values: Vec::new(),
-        switches: Vec::new(),
-    };
-    let mut rest = arguments.iter().map(String::as_str);
-    while let Some(name) = rest.next() {
-        let Some(option) = table.iter().find(|option| option.flag == name) else {
-            if name.starts_with(FLAG_PREFIX) {
-                return Err(CommandFailure::Usage(wording::unknown_option(name)));
-            }
-            word(name)?;
-            continue;
-        };
-        if option.takes.is_none() {
-            if given.is_given(name) {
-                return Err(CommandFailure::Usage(wording::given_twice(name)));
-            }
-            given.switches.push(name);
-            continue;
-        }
-        let argument = rest
-            .next()
-            .filter(|argument| !argument.starts_with(FLAG_PREFIX))
-            .ok_or_else(|| CommandFailure::Usage(wording::no_value(name)))?;
-        if given.get(name).is_some() {
-            return Err(CommandFailure::Usage(wording::given_twice(name)));
-        }
-        given.values.push((name, argument));
-    }
-    Ok(given)
-}
-
-pub(crate) fn process_choice(options: &Options<'_>) -> Result<Option<ProcessName>, CommandFailure> {
-    options
-        .get(PROCESS_FLAG)
-        .map(|given| {
-            ProcessName::new(given)
-                .ok_or_else(|| CommandFailure::Usage(wording::NO_PROCESS_NAME.to_owned()))
-        })
-        .transpose()
-}
-
-pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, CommandFailure> {
-    options
-        .get(FOR_FLAG)
-        .map(|seconds| {
-            let duration = seconds
-                .parse()
-                .map(Duration::from_secs)
-                .ok()
-                .ok_or_else(|| CommandFailure::Usage(wording::not_whole_seconds(seconds)))?;
-            if Instant::now().checked_add(duration).is_none() {
-                return Err(CommandFailure::Usage(wording::not_waitable_seconds(
-                    seconds,
-                )));
-            }
-            Ok(duration)
-        })
-        .transpose()
-}
-
-pub(crate) fn deadline_at(now: Instant, duration: Duration) -> Result<Instant, CommandFailure> {
-    now.checked_add(duration)
-        .ok_or_else(|| CommandFailure::Usage(wording::too_long()))
-}
-
-pub(crate) fn adapter_choice(options: &Options<'_>) -> Option<Choice> {
-    options.get(ADAPTER_FLAG).map(Choice::parse)
-}
-
-pub(crate) fn chosen_adapter(sniffer: &Sniffer, asked: Option<Choice>) -> Choice {
-    match asked {
-        Some(choice) => {
-            let _ignored = sniffer.choose(choice.clone());
-            choice
-        }
-        None => sniffer.choice(),
-    }
 }
 
 fn help(

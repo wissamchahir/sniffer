@@ -11,9 +11,7 @@ pub struct Located {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::after_epoch;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::Duration;
 
     use crate::lists::Lists;
     use crate::lists::details::holding_at;
@@ -21,7 +19,7 @@ mod tests {
     use crate::source::{Source, Sourced, built_at};
     use crate::test_support::catalogue_entry;
     use crate::test_support::fixtures::{CITIES, CITIES_ATLAS, COUNTRIES, NETWORKS};
-    use crate::test_support::{INTERNET_PEER, NOW};
+    use crate::test_support::{INTERNET_PEER, clock};
 
     const CLOUDFLARE_LOCAL_IP_RANGES: &[u8] =
         b"104.28.67.232/32,,,,\n104.28.88.130/32,ES,ES-MD,Madrid,\n104.28.88.131/32,ES,ES-MD,Madrid,\n";
@@ -35,13 +33,13 @@ mod tests {
                 ("origin-asn", NETWORKS),
                 ("dbip-city-lite", CITIES),
             ],
-            Some(after_epoch(Duration::from_secs(NOW))),
+            Some(clock()),
         )
     }
 
     #[test]
     fn names_the_country_list_and_when_the_refreshed_copy_arrived() {
-        let at = after_epoch(Duration::from_secs(NOW));
+        let at = clock();
         let located = refreshed().located(Ipv4Addr::new(1, 2, 3, 4));
         assert_eq!(
             located.country,
@@ -73,7 +71,7 @@ mod tests {
 
     #[test]
     fn takes_the_country_from_a_geofeed_then_db_ip_then_user_country() {
-        let at = after_epoch(Duration::from_secs(NOW));
+        let at = clock();
         let lists = holding_at(
             &[
                 ("cloudflare-egress", CLOUDFLARE_LOCAL_IP_RANGES),
@@ -120,7 +118,7 @@ mod tests {
 
     #[test]
     fn names_the_network_list_and_when_the_refreshed_copy_arrived() {
-        let at = after_epoch(Duration::from_secs(NOW));
+        let at = clock();
         let located = refreshed().located(Ipv4Addr::new(1, 2, 3, 4));
         assert_eq!(
             located.network,
@@ -136,7 +134,7 @@ mod tests {
 
     #[test]
     fn names_the_city_list_and_when_the_refreshed_copy_arrived() {
-        let at = after_epoch(Duration::from_secs(NOW));
+        let at = clock();
         let located = refreshed().located(Ipv4Addr::new(1, 2, 3, 4));
         assert_eq!(
             located.place,
@@ -161,7 +159,7 @@ mod tests {
             built_in.network.as_ref().map(|network| network.source),
             Some(Source::list(catalogue_entry("origin-asn"), built_at()))
         );
-        let at = after_epoch(Duration::from_secs(NOW));
+        let at = clock();
         let refreshed = holding_at(
             &[("user-country", COUNTRIES), ("origin-asn", NETWORKS)],
             Some(at),

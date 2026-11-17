@@ -9,7 +9,6 @@ pub(crate) mod service;
 #[cfg(windows)]
 mod windows;
 
-use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::net::IpAddr;
@@ -36,7 +35,7 @@ pub use registration::Registration;
 pub use registry::{Fetch, Job};
 #[cfg(any(test, feature = "testing"))]
 pub use scripted::ScriptedSystem;
-pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
+pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupInputs, LookupService};
 #[cfg(windows)]
 pub use windows::WindowsSystem;
 
@@ -149,17 +148,27 @@ struct StoredAnswers {
     hostname: StoredAnswer<ResolvedHostname>,
 }
 
+impl<T> StoredAnswer<T> {
+    fn kept(kept: Option<SettledAnswer<T>>) -> Self {
+        kept.map_or(
+            Self::Pending(Pending::Queued { host: Host::Open }),
+            Self::Settled,
+        )
+    }
+
+    fn nothing() -> Self {
+        Self::Settled(SettledAnswer {
+            answer: Settled::Nothing,
+            at: SystemTime::UNIX_EPOCH,
+        })
+    }
+}
+
 impl StoredAnswers {
     fn nothing() -> Self {
         Self {
-            registration: StoredAnswer::Settled(SettledAnswer {
-                answer: Settled::Nothing,
-                at: SystemTime::UNIX_EPOCH,
-            }),
-            hostname: StoredAnswer::Settled(SettledAnswer {
-                answer: Settled::Nothing,
-                at: SystemTime::UNIX_EPOCH,
-            }),
+            registration: StoredAnswer::nothing(),
+            hostname: StoredAnswer::nothing(),
         }
     }
 }
@@ -245,19 +254,11 @@ impl Lookups {
             return;
         }
         let ip_address = address.address();
-        let registration = kept.registration.map_or(
-            StoredAnswer::Pending(Pending::Queued { host: Host::Open }),
-            StoredAnswer::Settled,
-        );
-        let hostname = kept.hostname.map_or(
-            StoredAnswer::Pending(Pending::Queued { host: Host::Open }),
-            StoredAnswer::Settled,
-        );
         self.found.insert(
             ip_address,
             StoredAnswers {
-                registration,
-                hostname,
+                registration: StoredAnswer::kept(kept.registration),
+                hostname: StoredAnswer::kept(kept.hostname),
             },
         );
     }
@@ -344,15 +345,12 @@ impl Lookups {
                 .filter_map(|address| {
                     let converted_address = address.into();
                     let answers = self.answers(converted_address)?;
-                    let hostname = answer(answers.hostname, |hostname| match hostname {
-                        ResolvedHostname::Verified(name) => Named {
-                            name,
-                            is_verified: true,
-                        },
-                        ResolvedHostname::Unverified(name) => Named {
-                            name,
-                            is_verified: false,
-                        },
+                    let hostname = answer(answers.hostname, |hostname| {
+                        let is_verified = hostname.is_verified();
+                        Named {
+                            name: hostname.into_name(),
+                            is_verified,
+                        }
                     });
                     let registered = answer(answers.registration, |registration| {
                         Registered::from(&registration)
@@ -384,15 +382,13 @@ pub struct AnswerSet(HashMap<IpAddr, (Answer<Named>, Answer<Registered>)>);
 
 impl ip_types::LookupAnswers for AnswerSet {
     fn hostname(&self, address: IpAddr) -> Answer<ip_types::Hostname<'_>> {
-        match self.0.get(&address).map(|(hostname, _)| hostname) {
-            Some(Answer::Found(named)) => Answer::Found(ip_types::Hostname {
+        lent_with(
+            self.0.get(&address).map(|(hostname, _)| hostname),
+            |named| ip_types::Hostname {
                 name: &named.name,
                 is_verified: named.is_verified,
-            }),
-            Some(Answer::Offline) => Answer::Offline,
-            Some(Answer::Nothing) => Answer::Nothing,
-            Some(Answer::Waiting) | None => Answer::Waiting,
-        }
+            },
+        )
     }
 
     fn registered(&self, address: IpAddr) -> Answer<&Registered> {
@@ -409,13 +405,16 @@ fn answer<T, U>(lookup: Lookup<T>, read: impl FnOnce(T) -> U) -> Answer<U> {
     }
 }
 
-fn lent<Held, Lent>(answer: Option<&Answer<Held>>) -> Answer<&Lent>
-where
-    Held: Borrow<Lent>,
-    Lent: ?Sized,
-{
+fn lent(answer: Option<&Answer<Registered>>) -> Answer<&Registered> {
+    lent_with(answer, |found| found)
+}
+
+fn lent_with<'held, Held, Lent>(
+    answer: Option<&'held Answer<Held>>,
+    lend: impl FnOnce(&'held Held) -> Lent,
+) -> Answer<Lent> {
     match answer {
-        Some(Answer::Found(found)) => Answer::Found(found.borrow()),
+        Some(Answer::Found(found)) => Answer::Found(lend(found)),
         Some(Answer::Offline) => Answer::Offline,
         Some(Answer::Nothing) => Answer::Nothing,
         Some(Answer::Waiting) | None => Answer::Waiting,

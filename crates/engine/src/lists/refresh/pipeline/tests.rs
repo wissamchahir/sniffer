@@ -13,7 +13,8 @@ use super::super::testing::{
     stored,
 };
 use super::super::{Existing, Index, Refreshed, load};
-use super::{Capped, Refresh, Unpacking, admit, request};
+use super::unpacking::{Capped, Unpacking};
+use super::{Refresh, admit, request};
 use crate::block::IpRange;
 use crate::cache::FileName;
 use crate::http::{Conditional, EntityTag, FetchError, Header, Http, HttpsAddress, Validators};
@@ -28,7 +29,7 @@ use crate::test_support::fixtures::{
     CITIES, CITIES_V6, CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS,
     looping,
 };
-use crate::test_support::{NOW, Page, ServedPages};
+use crate::test_support::{Page, ServedPages, clock};
 
 #[test]
 fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
@@ -304,7 +305,7 @@ fn refuses_a_database_older_than_the_one_in_use() {
     let index = ListKind::Networks
         .parse(NETWORKS.to_vec())
         .expect("the fixture opens");
-    let expected = UNIX_EPOCH + Duration::from_secs(NOW);
+    let expected = clock();
     assert_eq!(index.built(), Some(expected));
     let cities = ListKind::Cities
         .parse(CITIES.to_vec())

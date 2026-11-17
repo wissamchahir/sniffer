@@ -11,14 +11,17 @@ use crate::ports::PortTrail;
 use crate::rates::{Peak, Peaks, Rate};
 use crate::sizes::Sizes;
 use crate::storage::columns::{address, time};
-use crate::times::Times;
+use crate::times::{Overview, Times};
 
 use super::counted;
 use super::join_columns::{
     FIRST, GAPS, GapColumns, LAST, LOCAL_PORTS, PeakColumns, PeaksColumns, PortColumns, RECEIVED,
     RECEIVED_PEAKS, REMOTE_PORTS, SELECT, SENT, SENT_PEAKS, SNIFF, Selected, TrafficColumns,
+    parse_between,
 };
 use super::seen::{self, SeenCounts};
+
+const SUMMARY_SELECT: &str = "SELECT address, first_seen, last_seen, sniffs, joins FROM peers";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SniffNumber(i64);
@@ -111,6 +114,20 @@ impl PeerHistory {
     }
 
     #[must_use]
+    pub fn times(&self) -> Overview {
+        Overview {
+            last_session: self.latest_session(),
+            all_time: Some(Times {
+                rejoins: self.summary.rejoins(),
+                first_seen: self.summary.first_seen,
+                last_seen: self.summary.last_seen,
+                last_rejoin: self.last_rejoin(),
+                stayed: self.stayed(),
+            }),
+        }
+    }
+
+    #[must_use]
     pub fn latest_session(&self) -> Option<Times> {
         let newest = self.joins.iter().map(|join| join.sniff).max()?;
         Times::of_joins(
@@ -134,12 +151,7 @@ pub(crate) fn everyone(
     history: &Database,
     now: SystemTime,
 ) -> Result<Vec<PeerSummary>, DatabaseError> {
-    summaries(
-        history,
-        "SELECT address, first_seen, last_seen, sniffs, joins FROM peers ORDER BY last_seen DESC, address",
-        &[],
-        now,
-    )
+    summaries(history, "ORDER BY last_seen DESC, address", &[], now)
 }
 
 pub(crate) fn sessions_before(
@@ -163,12 +175,13 @@ pub(crate) fn sessions_before(
 
 fn summaries(
     history: &Database,
-    sql: &str,
+    tail: &str,
     values: &[Value<'_>],
     now: SystemTime,
 ) -> Result<Vec<PeerSummary>, DatabaseError> {
     let mut rows = Vec::new();
-    history.prepare(sql)?.rows(values, |row| {
+    let sql = format!("{SUMMARY_SELECT} {tail}");
+    history.prepare(&sql)?.rows(values, |row| {
         rows.push(Row {
             address: address(&row.required_text(0)?)?,
             first_seen: time(row.required_integer(1)?)?,
@@ -198,13 +211,8 @@ pub(crate) fn peer(
     now: SystemTime,
 ) -> Result<Option<PeerHistory>, DatabaseError> {
     let text = peer.to_string();
-    let Some(summary) = summaries(
-        history,
-        "SELECT address, first_seen, last_seen, sniffs, joins FROM peers WHERE address = ?",
-        &[Value::Text(&text)],
-        now,
-    )?
-    .pop() else {
+    let Some(summary) = summaries(history, "WHERE address = ?", &[Value::Text(&text)], now)?.pop()
+    else {
         return Ok(None);
     };
     let mut joins = Vec::new();
@@ -321,14 +329,7 @@ fn ports(
             Some(present_more),
             Some(present_changes),
         ) => {
-            let ports = present_between
-                .split_whitespace()
-                .map(|port| {
-                    port.parse::<u16>()
-                        .ok()
-                        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::NotAPort))
-                })
-                .collect::<Result<Vec<u16>, DatabaseError>>()?;
+            let ports = parse_between(&present_between)?;
             let trail = PortTrail::restored(
                 port(present_first)?,
                 port(present_last)?,
@@ -347,14 +348,7 @@ fn stored_gaps(
     row: &Selected<'_, '_>,
     columns: &GapColumns,
 ) -> Result<Option<Spread>, DatabaseError> {
-    let [
-        count,
-        smallest,
-        lower_quartile,
-        median,
-        upper_quartile,
-        largest,
-    ] = [
+    let values = [
         row.integer(columns.count)?,
         row.integer(columns.smallest)?,
         row.integer(columns.lower_quartile)?,
@@ -362,60 +356,49 @@ fn stored_gaps(
         row.integer(columns.upper_quartile)?,
         row.integer(columns.largest)?,
     ];
-    match (
+    if values.iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let collected = values.iter().flatten().copied().collect::<Vec<i64>>();
+    let Ok(present) = <[i64; 6]>::try_from(collected) else {
+        return Err(DatabaseError::refused(DatabaseRefusal::HalfGapSpread));
+    };
+    restored_spread(present).map(Some)
+}
+
+fn restored_spread(values: [i64; 6]) -> Result<Spread, DatabaseError> {
+    let [
+        saved_count,
+        saved_smallest,
+        saved_lower_quartile,
+        saved_median,
+        saved_upper_quartile,
+        saved_largest,
+    ] = values;
+    let count = usize::try_from(counted(saved_count)?)
+        .ok()
+        .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::TooManyGaps))?;
+    if count == 0 || count > CAPACITY {
+        return Err(DatabaseError::refused(DatabaseRefusal::GapCountOutsideRing));
+    }
+    let [minimum, lower_quartile, median, upper_quartile, maximum] = [
+        gap_microseconds(saved_smallest)?,
+        gap_microseconds(saved_lower_quartile)?,
+        gap_microseconds(saved_median)?,
+        gap_microseconds(saved_upper_quartile)?,
+        gap_microseconds(saved_largest)?,
+    ];
+    if ![minimum, lower_quartile, median, upper_quartile, maximum].is_sorted() {
+        return Err(DatabaseError::refused(DatabaseRefusal::GapsOutOfOrder));
+    }
+    Ok(Spread {
         count,
-        smallest,
+        minimum,
         lower_quartile,
         median,
         upper_quartile,
-        largest,
-    ) {
-        (None, None, None, None, None, None) => Ok(None),
-        (
-            Some(present_count),
-            Some(present_smallest),
-            Some(present_lower_quartile),
-            Some(present_median),
-            Some(present_upper_quartile),
-            Some(present_largest),
-        ) => {
-            let counted_total = usize::try_from(counted(present_count)?)
-                .ok()
-                .ok_or_else(|| DatabaseError::refused(DatabaseRefusal::TooManyGaps))?;
-            if counted_total == 0 || counted_total > CAPACITY {
-                return Err(DatabaseError::refused(DatabaseRefusal::GapCountOutsideRing));
-            }
-            let [
-                minimum,
-                lower_quartile_gap,
-                median_gap,
-                upper_quartile_gap,
-                maximum,
-            ] = [
-                gap_microseconds(present_smallest)?,
-                gap_microseconds(present_lower_quartile)?,
-                gap_microseconds(present_median)?,
-                gap_microseconds(present_upper_quartile)?,
-                gap_microseconds(present_largest)?,
-            ];
-            if !(minimum <= lower_quartile_gap
-                && lower_quartile_gap <= median_gap
-                && median_gap <= upper_quartile_gap
-                && upper_quartile_gap <= maximum)
-            {
-                return Err(DatabaseError::refused(DatabaseRefusal::GapsOutOfOrder));
-            }
-            Ok(Some(Spread {
-                count: counted_total,
-                minimum,
-                lower_quartile: lower_quartile_gap,
-                median: median_gap,
-                upper_quartile: upper_quartile_gap,
-                maximum,
-            }))
-        }
-        _ => Err(DatabaseError::refused(DatabaseRefusal::HalfGapSpread)),
-    }
+        maximum,
+    })
 }
 
 fn packet_size(size: i64) -> Result<u16, DatabaseError> {
@@ -468,9 +451,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_peer_that_never_rejoined_has_no_last_rejoin_time() {
-        let found = PeerHistory {
+    fn peer_history(joins: Vec<StoredJoin>) -> PeerHistory {
+        PeerHistory {
             summary: PeerSummary {
                 address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
                 first_seen: after_epoch(Duration::from_secs(10)),
@@ -479,25 +461,20 @@ mod tests {
                 join_count: 1,
                 seen: SeenCounts::default(),
             },
-            joins: vec![stored_join(1, 10, 20)],
-        };
+            joins,
+        }
+    }
+
+    #[test]
+    fn a_peer_that_never_rejoined_has_no_last_rejoin_time() {
+        let found = peer_history(vec![stored_join(1, 10, 20)]);
         assert_eq!(found.last_rejoin(), None);
         assert_eq!(found.stayed(), Duration::from_secs(10));
     }
 
     #[test]
     fn a_stay_whose_last_packet_is_earlier_adds_no_time() {
-        let found = PeerHistory {
-            summary: PeerSummary {
-                address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
-                first_seen: after_epoch(Duration::from_secs(10)),
-                last_seen: after_epoch(Duration::from_secs(20)),
-                sniffs: 1,
-                join_count: 1,
-                seen: SeenCounts::default(),
-            },
-            joins: vec![stored_join(1, 20, 10)],
-        };
+        let found = peer_history(vec![stored_join(1, 20, 10)]);
         assert_eq!(found.stayed(), Duration::ZERO);
     }
 }

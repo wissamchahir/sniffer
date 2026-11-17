@@ -1,10 +1,9 @@
-use std::fs::File;
 use std::io::Write;
 
 use sniffer_engine::storage::{AddressList, AddressListFailure, Edit, ListName};
 
-use super::save;
 use super::target::resolve;
+use super::{open_to_read, save};
 use crate::command::{
     ADD_FLAG, CHECK_FLAG, CommandFailure, FROM_FLAG, Format, Host, PEER_FLAG, REMOVE_FLAG,
     chosen_format, options, print, with_storage,
@@ -78,8 +77,7 @@ fn add_from(
 ) -> Result<(), CommandFailure> {
     let list_name = ListName::parse(list)
         .map_err(|error| CommandFailure::Unable(wording::edit_error(&error)))?;
-    let file = File::open(path)
-        .map_err(|error| CommandFailure::Unable(wording::read_failure(path, error)))?;
+    let file = open_to_read(path)?;
     let addresses = if is_check {
         AddressList::check(file)
     } else {

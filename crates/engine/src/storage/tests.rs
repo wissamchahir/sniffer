@@ -665,7 +665,7 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
     );
     let exported = read_back(&storage);
     assert_eq!(
-        NotebookFile::read(export.text().as_bytes()),
+        NotebookFile::read_limited(export.text().as_bytes()),
         Ok(exported.clone())
     );
     assert_eq!(storage.stop(), Ok(()));
@@ -701,19 +701,19 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
 
 fn read_back(storage: &StorageOnly) -> NotebookFile {
     let export = storage.export().expect("the notebook exports");
-    NotebookFile::read(export.text().as_bytes()).expect("the export reads back")
+    NotebookFile::read_limited(export.text().as_bytes()).expect("the export reads back")
 }
 
-fn import_file(text: &str) -> NotebookFile {
+fn import_file() -> NotebookFile {
     NotebookFile {
         labels: BTreeMap::from([
-            (IpAddr::from(FRIEND), text.to_owned()),
+            (IpAddr::from(FRIEND), "File".to_owned()),
             (
                 IpAddr::from(Ipv4Addr::new(198, 51, 100, 20)),
                 "New".to_owned(),
             ),
         ]),
-        notes: BTreeMap::from([(IpAddr::from(FRIEND), format!("{text} note"))]),
+        notes: BTreeMap::from([(IpAddr::from(FRIEND), "File note".to_owned())]),
         lists: BTreeMap::from([(
             IpAddr::from(FRIEND),
             BTreeSet::from(["Friends".to_owned(), "Watch".to_owned()]),
@@ -739,7 +739,7 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
         storage.edit(edit).expect("the edit is saved");
     }
     let merged = storage
-        .import(import_file("File"), false)
+        .import(import_file(), false)
         .expect("the import merges");
     assert_eq!(
         merged,
@@ -781,7 +781,7 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
     );
 
     let replaced = storage
-        .import(import_file("File"), true)
+        .import(import_file(), true)
         .expect("the import replaces");
     assert_eq!(
         replaced,
@@ -824,11 +824,11 @@ fn importing_one_file_twice_with_replace_reports_nothing_replaced() {
     let scratch = Scratch::new();
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
     storage
-        .import(import_file("File"), true)
+        .import(import_file(), true)
         .expect("the first import adds");
     let before = read_back(&storage);
     let again = storage
-        .import(import_file("File"), true)
+        .import(import_file(), true)
         .expect("the second import keeps");
     assert_eq!(
         again,
@@ -862,7 +862,7 @@ fn a_bad_entry_changes_nothing() {
     let before = read_back(&storage);
     let text = r#"{"format":"sniffer-notebook","version":1,"labels":{"198.51.100.20":"Good","203.0.113.7.8":"Bad"},"notes":{},"lists":{}}"#;
     assert_eq!(
-        NotebookFile::read(Cursor::new(text)),
+        NotebookFile::read_limited(Cursor::new(text)),
         Err(ImportFailure::Entry {
             address: Message::new("203.0.113.7.8"),
             problem: super::EntryProblem::NotAnAddress
@@ -890,7 +890,7 @@ fn a_check_reports_the_counts_its_import_then_makes() {
         ] {
             storage.edit(edit).expect("the edit is saved");
         }
-        let file = import_file("File");
+        let file = import_file();
         let checked = storage
             .check_import(&file, is_replace)
             .expect("the import checks");
@@ -919,7 +919,7 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
         .expect("the peer is on the list");
     let before = read_back(&storage);
     assert_eq!(
-        storage.check_import(&import_file("File"), false),
+        storage.check_import(&import_file(), false),
         Ok(super::ImportReport {
             labels: Counts {
                 added: 1,
@@ -939,7 +939,7 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
         })
     );
     assert_eq!(
-        storage.check_import(&import_file("File"), true),
+        storage.check_import(&import_file(), true),
         Ok(super::ImportReport {
             labels: Counts {
                 added: 1,

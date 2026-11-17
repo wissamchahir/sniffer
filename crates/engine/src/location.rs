@@ -10,6 +10,8 @@ mod tests;
 
 use std::fmt;
 
+use crate::lists::AS_PREFIX;
+
 pub use atlas::Locations;
 pub(crate) use atlas::Origin;
 pub(crate) use geofeed::{Geofeed, Stated};
@@ -38,7 +40,7 @@ impl AsNumber {
 
 impl fmt::Display for AsNumber {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "AS{}", self.0)
+        write!(formatter, "{}{}", AS_PREFIX, self.0)
     }
 }
 
