@@ -7,7 +7,7 @@ use super::publisher::Doorbell;
 
 pub(crate) struct OnThisThread;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct Probe;
 
 #[expect(

@@ -55,6 +55,34 @@ It says when each part of Sniffer started, stopped or failed, and holds no addre
 | `Your hide rules hide every peer`                              | Every peer the capture kept is hidden by a rule the line under the title names               | Remove the rule with `sniffer unhide KIND RULE`, as [hiding-peers.md](../guides/hiding-peers.md) says |
 | `Every peer is a server`                                       | Every shown peer's settled type is Game server, Relay or Hosting                             | If the game is peer to peer, check the console's NAT type, since a relay carries players a direct link can't |
 
+## Console sharing in Windows
+
+These come from Windows or the console, not from Sniffer, before Sniffer has anything to capture.
+
+| What you see                                                                             | Means                                                                                               | Fix                                                        |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| The console doesn't list the hotspot's network                                           | The hotspot may be on a 5 GHz channel the console doesn't pick up                                   | In Mobile hotspot's Properties, set Network band to 2.4 GHz |
+| The console joins the hotspot, then says `Can't obtain an IP address within the time limit.` | Windows runs no address server on the hotspot, so the console's requests go unanswered              | Clear Windows' old sharing flags, as below                 |
+| `An event was unable to invoke any of the subscribers (0x80040201)` when turning on sharing | Windows still marks an old adapter as shared, and it shares one connection at a time                 | Clear Windows' old sharing flags, as below                 |
+
+Windows keeps which adapter shares and which one receives in its `root\Microsoft\HomeNet` WMI namespace.
+An adapter used for sharing once, such as a USB Ethernet adapter, can keep its flag after it's gone, and then the hotspot can't take that role.
+To clear the flags, run these in PowerShell as administrator:
+
+```powershell
+Get-WmiObject -Namespace root\Microsoft\HomeNet -Class HNet_ConnectionProperties |
+    Where-Object { $_.IsIcsPublic -or $_.IsIcsPrivate } |
+    ForEach-Object { $_.IsIcsPublic = $false; $_.IsIcsPrivate = $false; $_.Put() }
+Restart-Service SharedAccess -Force
+```
+
+Then turn Mobile hotspot off and on again, and connect the console again.
+If `Restart-Service` says the stop failed, restart the PC instead.
+
+Until it's fixed, the console can still connect with a manual address in the console's network settings.
+Use an IP address from `192.168.137.2` to `192.168.137.254`, subnet mask `255.255.255.0`, default gateway `192.168.137.1`, and a public DNS server such as `1.1.1.1`.
+Set it back to automatic once the flags are cleared, since a manual address stops working when Windows picks another network for sharing.
+
 ## The capture
 
 | Message                                                               | Means                                                                                                                           |

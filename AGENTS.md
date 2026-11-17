@@ -36,6 +36,7 @@ Run the tests with `cargo test`, as [docs/development/testing.md](docs/developme
 
 - Markdown has one sentence per line.
 - A doc arrives in the same commit as the thing it describes, never before.
+- A change users can see also needs its docs updated in the website repository, [wissamchahir/sniffer.rs](https://github.com/wissamchahir/sniffer.rs).
 
 ## Commits
 

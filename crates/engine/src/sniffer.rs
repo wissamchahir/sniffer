@@ -55,6 +55,7 @@ use crate::storage::{
     ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Problem, StorageService, Stored,
     ask,
 };
+#[cfg(any(test, feature = "testing"))]
 use crate::test_support::Rings;
 use crate::watching::DeviceChoice;
 
