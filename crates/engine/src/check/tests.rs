@@ -23,6 +23,8 @@ use crate::test_support::{
 };
 use crate::watching::DeviceChoice;
 
+const QUAD9: Ipv4Addr = Ipv4Addr::new(9, 9, 9, 9);
+const LEVEL3: Ipv4Addr = Ipv4Addr::new(4, 2, 2, 2);
 const NOWHERE: &str = "{00000000-0000-0000-0000-000000000000}";
 const CONSOLE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 const OTHER_DEVICE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
@@ -326,8 +328,8 @@ fn sees_the_console_once_it_sends_and_finds_nothing_wrong() {
     let scratch = Scratch::new();
     let (sniffer, check) = captured(
         delivering(vec![
-            peer(GOOGLE, Some(CONSOLE)),
-            peer(Ipv4Addr::new(1, 1, 1, 1), Some(CONSOLE)),
+            peer(QUAD9, Some(CONSOLE)),
+            peer(LEVEL3, Some(CONSOLE)),
         ]),
         connected(),
         &scratch,
@@ -504,8 +506,8 @@ fn finds_nothing_wrong_while_a_peer_a_rule_leaves_shown_is_not_a_server() {
     let scratch = Scratch::new();
     let sniffer = engine(
         delivering(vec![
-            peer(GOOGLE, Some(CONSOLE)),
-            peer(Ipv4Addr::new(1, 1, 1, 1), Some(CONSOLE)),
+            peer(QUAD9, Some(CONSOLE)),
+            peer(LEVEL3, Some(CONSOLE)),
         ]),
         connected(),
         &scratch,
@@ -516,7 +518,7 @@ fn finds_nothing_wrong_while_a_peer_a_rule_leaves_shown_is_not_a_server() {
     );
     assert!(
         sniffer
-            .hide(vec![Target::Address(GOOGLE.into())], &[])
+            .hide(vec![Target::Address(QUAD9.into())], &[])
             .is_ok()
     );
     assert_eq!(

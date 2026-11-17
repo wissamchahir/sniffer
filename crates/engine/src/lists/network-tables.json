@@ -52,6 +52,8 @@
     {"table": "hosting", "company": "Fly.io", "network": 40509, "holder": "Fly.io, Inc.", "source": "https://rdap.arin.net/registry/autnum/40509", "checked": "2026-11-16"},
     {"table": "hosting", "company": "DigitalOcean", "network": 393406, "holder": "DigitalOcean, LLC", "source": "https://rdap.arin.net/registry/autnum/393406", "checked": "2026-11-16"},
     {"table": "hosting", "company": "DigitalOcean", "network": 46652, "holder": "DigitalOcean, LLC", "source": "https://rdap.arin.net/registry/autnum/46652", "checked": "2026-11-16"},
+    {"table": "hosting", "company": "Google", "network": 15169, "holder": "Google LLC", "source": "https://rdap.arin.net/registry/autnum/15169", "checked": "2026-11-18"},
+    {"table": "hosting", "company": "Cloudflare", "network": 13335, "holder": "Cloudflare, Inc.", "source": "https://rdap.arin.net/registry/autnum/13335", "checked": "2026-11-18"},
     {"table": "mobile", "company": "Three UK", "network": 206067, "holder": "Hutchison 3G UK Limited", "source": "https://rdap.db.ripe.net/autnum/206067", "checked": "2026-11-16"},
     {"table": "mobile", "company": "WindTre", "network": 24608, "holder": "WIND TRE S.P.A.", "source": "https://rdap.db.ripe.net/autnum/24608", "checked": "2026-11-16"},
     {"table": "mobile", "company": "Vodafone Turkey", "network": 15897, "holder": "Vodafone Telekomunikasyon A.S.", "source": "https://rdap.db.ripe.net/autnum/15897", "checked": "2026-11-16"},

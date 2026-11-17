@@ -1,6 +1,8 @@
 pub mod adapter;
 pub mod alerts;
 pub mod analysis;
+#[cfg(windows)]
+pub mod apartment;
 pub mod arp;
 pub mod block;
 mod cache;

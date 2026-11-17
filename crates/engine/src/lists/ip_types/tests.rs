@@ -542,12 +542,24 @@ fn reads_a_starlink_row_as_satellite_only_on_a_network_starlink_announces() {
         (
             "69.195.160.49",
             Some(AsNumber(13_335)),
-            known(IpType::Unknown, Matched::Nothing),
+            known(
+                IpType::Hosting,
+                Matched::Company {
+                    name: "Cloudflare".into(),
+                    network: AsNumber(13_335),
+                },
+            ),
         ),
         (
             "2605:59c7:a000::1",
             Some(AsNumber(13_335)),
-            known(IpType::Unknown, Matched::Nothing),
+            known(
+                IpType::Hosting,
+                Matched::Company {
+                    name: "Cloudflare".into(),
+                    network: AsNumber(13_335),
+                },
+            ),
         ),
         (
             "69.195.160.49",
@@ -837,6 +849,50 @@ fn reads_comcast_networks_ipverse_files_as_hosting_as_isp() {
                 }
             ),
             "{network}"
+        );
+    }
+}
+
+#[test]
+fn reads_google_and_cloudflare_public_resolvers_as_hosting_though_apnic_counts_users_there() {
+    const IPVERSE_ROWS: &str = r#"[{"asn":15169,"metadata":{"handle":"GOOGLE","description":"Google LLC","category":"hosting"}},{"asn":13335,"metadata":{"handle":"CLOUDFLARENET","description":"Cloudflare Inc.","category":"hosting"}}]"#;
+    const APNIC_ROWS: &str = r#"#Rank,AS,"AS Name",CC,"Users (est.)","% of Country","% of Internet","Samples"
+47,"AS13335","CLOUDFLARENET - Cloudflare, Inc.","IR",14450421,23.21,0.3463,31644
+502,"AS15169","GOOGLE - Google LLC","US",1125284,0.45,0.0270,739421
+24593,"AS15169","GOOGLE - Google LLC","MC",1525,3.87,0.0000,45
+"#;
+    const ANNOUNCED_ON_RIPESTAT: [(AsNumber, &str, &str); 3] = [
+        (AsNumber(15_169), "8.8.8.8", "Google"),
+        (AsNumber(13_335), "1.1.1.1", "Cloudflare"),
+        (AsNumber(15_169), "2001:4860:4860::8888", "Google"),
+    ];
+    let lists = shelves(
+        vec![
+            (
+                "ipverse",
+                Index::Categories(
+                    categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real rows"),
+                ),
+            ),
+            (
+                "apnic",
+                Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real rows")),
+            ),
+        ],
+        &[],
+    );
+    for (network, address, company) in ANNOUNCED_ON_RIPESTAT {
+        let parsed_address: IpAddr = address.parse().expect("an address");
+        assert_eq!(
+            lists.classify_on(parsed_address, Some(network), &SILENT),
+            known(
+                IpType::Hosting,
+                Matched::Company {
+                    name: company.into(),
+                    network
+                }
+            ),
+            "{address}"
         );
     }
 }
@@ -1214,18 +1270,37 @@ fn shows_the_country_city_network_and_type_of_an_ipv6_address() {
     );
     assert_eq!(
         lists.classify_on(address, lists.network(address), &SILENT),
-        known(IpType::Hosting, by("ipverse", AsNumber(15_169)))
+        known(
+            IpType::Hosting,
+            Matched::Company {
+                name: "Google".into(),
+                network: AsNumber(15_169),
+            }
+        )
+    );
+    let observed = lists.observe(address, &SILENT);
+    assert_eq!(
+        observed.classification_source.map(|source| source.origin),
+        Some(source::Origin::List(source::Provider::of(catalogue_entry(
+            "origin-asn"
+        ))))
     );
     assert_eq!(
-        lists.observe(address, &SILENT),
+        observed,
         Observed {
             address: IpAddr::V6(address),
             network: Some(AsNumber(15_169)),
             organization: None,
             country: None,
             ports: Vec::new(),
-            classification: known(IpType::Hosting, by("ipverse", AsNumber(15_169))),
-            classification_source: None,
+            classification: known(
+                IpType::Hosting,
+                Matched::Company {
+                    name: "Google".into(),
+                    network: AsNumber(15_169),
+                }
+            ),
+            classification_source: observed.classification_source,
         }
     );
     let cloudflare = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);

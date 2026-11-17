@@ -75,7 +75,8 @@ Otherwise, it is in a row of Cloudflare's egress geofeed, and shows as Relay, Cl
 Apple's list comes first, because Cloudflare's geofeed also lists Private Relay exits: by Sniffer's own count on 2026-11-15, each of Apple's 19,803 rows inside `104.28.0.0/14` sat inside a Cloudflare row.
 Each geofeed row holds only a prefix, country, region, city and postal code, and names none of Cloudflare's products, like WARP, Gateway or a relay it runs for another company, as read on 2026-11-15, so Sniffer names only Cloudflare.
 A row also counts inside Cloudflare's own server ranges, since the geofeed lists those addresses as egress too.
-Only part of `104.28.0.0/14` has geofeed rows: on 2026-11-15 they covered 89,584 of its 262,144 addresses, so an address outside them, like `104.28.0.5`, reads whatever the other lists say, Unknown included.
+Only part of `104.28.0.0/14` has geofeed rows: on 2026-11-15 they covered 89,584 of its 262,144 addresses, so an address outside them, like `104.28.0.5`, reads whatever the other rules say.
+[RIPEstat](https://stat.ripe.net/data/network-info/data.json?resource=104.28.0.5) puts `104.28.0.5` on Cloudflare's AS13335, read on 2026-11-18, so it reads Hosting, Cloudflare.
 An address on the Tor Project's list of exits shows as Relay, Tor.
 
 ### VPN
@@ -145,10 +146,16 @@ The address is on a cloud or hosting company's own list, like AWS or Azure, or i
 | Alibaba Cloud | AS37963                    |
 | Fly.io        | AS40509                    |
 | DigitalOcean  | AS393406, AS46652          |
+| Google        | AS15169                    |
+| Cloudflare    | AS13335                    |
 
 Each network's registry holder is the company named, except Alibaba Cloud's AS37963, whose holder in [APNIC's record](https://rdap.apnic.net/autnum/37963) is "Hangzhou Alibaba Advertising Co.,Ltd.".
 Calling that network Alibaba Cloud is a third-party reading, since no Alibaba page found on 2026-11-15 names it.
 ipverse files most of these networks as `isp` or `business`, and DigitalOcean's own list leaves out its two.
+Google's AS15169 and Cloudflare's AS13335 carry their public resolvers, `8.8.8.8` and `2001:4860:4860::8888` on Google's and `1.1.1.1` on Cloudflare's, as [RIPEstat](https://stat.ripe.net/data/network-info/data.json?resource=8.8.8.8) showed on 2026-11-18.
+Neither resolver is on Google Cloud's or Cloudflare's published list, and ipverse files both networks as `hosting`.
+Without this table they read ISP, since [APNIC's report](https://stats.labs.apnic.net/aspop/?f=c) of 2026-11-15 counts users on both above the 1% and 3% caps of the registered hosting rule: 23.21% of Iran's users on AS13335, and 3.87% of Monaco's on AS15169.
+Cloudflare's WARP and relay exits on AS13335 still read Relay, and VPN by Google and Google Fi exits still read VPN, since their lists come first.
 Telegram's networks aren't here, since their registry holder is Telegram Messenger Inc, and no source found on 2026-11-15 says Telegram sells hosting.
 
 ### Mobile

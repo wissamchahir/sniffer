@@ -513,6 +513,8 @@ When nothing is wrong and no player shows, it prints what the capture kept, as `
 The capture time is yours, since no number in the source says how long a game takes to show its peers.
 What each problem means and what fixes it is in [troubleshooting.md](../help/troubleshooting.md#the-setup-check).
 With `--json`, it prints `capture_seconds`, `null` without `--for`, `peers_shown`, the peers that aren't known servers, `null` when no capture ran, and `problems`, each with its `title`, `why`, `what_to_do`, and its `kind`, one of `npcap`, `adapters_unlisted`, `sharing_off`, `wrong_adapter`, `adapter_went_away`, `capture_failed`, `no_console_seen`, `unread_traffic`, `device_filter`, `every_peer_hidden` and `only_servers`.
+Each `why` is the same text the text output prints under its title, built once for both.
+When packets arrived from internet addresses before any device sent to them, `No console sent a packet Sniffer keeps` adds to its `why` how many came, such as `26 packets came from internet addresses no device had sent to yet.`, and Sniffer leaves those packets out of the peers.
 With a problem, it exits with 1 and writes the error `reported`.
 
 #### Options
@@ -570,9 +572,9 @@ Capturing, run 1, kernel drops 0
 Watching A4:FC:77:01:02:03, Sony Interactive Entertainment Inc.
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
-Country  City                       Address         Network                     Sent               Sent rate              Received            Received rate           Rate factor               Last packet   Type                      Owner     Organization      Label  Seen before  Note  Session     Stayed
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, ipverse AS15169  Unlisted  Google LLC               Never              Unmeasured  Unknown
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Cloudflare       Unlisted  Cloudflare, Inc.         Never              Unmeasured  Unknown
+Country  City                       Address         Network                     Sent               Sent rate              Received            Received rate           Rate factor               Last packet   Type                     Owner     Organization      Label  Seen before  Note  Session     Stayed
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Google AS15169  Unlisted  Google LLC               Never              Unmeasured  Unknown
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Cloudflare      Unlisted  Cloudflare, Inc.         Never              Unmeasured  Unknown
 ```
 
 | Line        | Shows                                                                                                                                                                                                               |
@@ -1292,6 +1294,7 @@ An import file also holds at most 2,097,152 values, so the tree it parses into t
 `sniffer import FILE [--replace] --check` and `sniffer list --add LIST --from FILE --check` read the file through the same reader, print what they would add, keep and replace, and for `list` every refused line with its number, and change nothing.
 They exit with 1 when the real command would refuse the file, and with 0 when it would take it.
 Unlike `sniffer check`, which checks the PC's setup, `--check` tries one file and changes nothing.
+With `--check`, each line says what would happen, such as `Labels: would add 1, keep 1 and replace 0.`, and for `list` `For Friends: would add 1, keep 1 and replace 0.`, where the real command says `Labels: 1 added, 1 kept, 0 replaced.` and `Added to Friends: 2 added, 0 kept, 0 replaced.`.
 With `--json`, it prints `is_check`, `is_replace`, and the `added`, `kept` and `replaced` counts for `labels`, `notes` and `list_entries`.
 
 #### Options
@@ -1475,10 +1478,10 @@ From a test run of `sniffer details 2001:4860:4860::8888 --json`:
 Usage: `sniffer type ADDRESS... [--json]`
 
 ```text
-155.133.248.36   Game server, Valve
-104.255.104.10   Game server, Rockstar AS46555
-89.35.28.131     VPN, NordVPN
-9.161.65.1       Satellite, Starlink
+155.133.248.36  Game server, Valve
+104.255.104.10  Game server, Rockstar AS46555
+89.35.28.131    VPN, NordVPN
+9.161.65.1      Satellite, Starlink
 ```
 
 `(stale)` marks a match from a list that is stale, and `(provisional)` a type that RDAP or reverse DNS could still change.
@@ -1533,9 +1536,9 @@ A type is one of `local`, `game-server`, `relay`, `vpn`, `satellite`, `hosting`,
 Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite` with the number it was given, so a removed rule leaves the other numbers as they are and later runs of `types` and `watch` hide by it too, until `sniffer unhide KIND RULE` removes it.
 
 ```text
-162.159.207.0    Hosting, Cloudflare
+162.159.207.0   Hosting, Cloudflare
 1 hidden
-74.125.250.129   Hosting, ipverse AS15169 (provisional), hidden by rule 1: network AS15169
+74.125.250.129  Hosting, Google AS15169, hidden by rule 1: network AS15169
 ```
 
 A rule that would hide a Game server network, or the Game server type, stops the command with 2 before it captures, and runs only with `--confirm`, such as `--confirm network:AS46555`, with several rules separated by commas.
@@ -1783,6 +1786,7 @@ Time: smallest 7 ms, average 8 ms, largest 8 ms.
 ```
 
 Windows measures a reply in whole milliseconds, so `time under 1 ms` is a measured 0.
+Microsoft's `IcmpSendEcho2` and `Icmp6SendEcho2` name no shortest timeout, and Windows can hand back an answer that took longer than a very short one, so Sniffer counts an answer whose time is more than `--timeout` as lost, and `--timeout 1` counts only answers of 1 ms or less.
 Only the target's own answer counts as answered: a router that can't deliver the echo answers with its own address, as `Reply from 192.168.1.1: the host is unreachable.`, and the echo counts as lost.
 A line that says `No answer` doesn't prove the address is down, since a router or a console may ignore echoes.
 It exits with 0 when at least one echo was answered, and with 1 when none was, as Linux's `ping` does, so a script can ask whether an address answers.
@@ -1866,6 +1870,7 @@ Tracing the route to 1.1.1.1 over at most 30 hops, waiting up to 4000 ms for eac
 Reached 1.1.1.1 at hop 7.
 ```
 
+A probe answered later than `--timeout` counts as unanswered, as `sniffer ping` says.
 An asterisk is a probe nobody answered, and `No answer.` a hop where none was, since many routers never answer an echo whose hop limit ran out, as Microsoft's page says of `tracert`.
 A router that says the destination is unreachable ends the trace there, and so does a hop where Windows can send nothing, such as an IPv6 address the PC has no route to.
 It exits with 0 once the target answered, and with 1 when it ended any other way: out of hops, stopped by a router, or by Ctrl+C.

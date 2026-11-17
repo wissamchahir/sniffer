@@ -81,6 +81,11 @@ Blank lines are skipped, and anything else is refused with its line number.
 The same import limits apply, and one bad line adds nothing.
 Add `--check` to `sniffer import FILE` or `sniffer list --add LIST --from FILE` to see what the file would add, keep and replace, and every refused line in a plain text list, without changing your notebook.
 
+```text
+> sniffer list --add Friends --from addresses.txt --check
+For Friends: would add 2, keep 0 and replace 0.
+```
+
 ## One Sniffer at a time
 
 Only one Sniffer can use your storage at a time.

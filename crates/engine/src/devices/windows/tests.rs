@@ -7,7 +7,7 @@ use sniffer_bindings::{
 };
 
 use super::{
-    adapter_list, hotspot_of_profile_error, ip_address, listed, neighbour_status, state_of,
+    adapter_list, hotspot, hotspot_of_profile_error, ip_address, listed, neighbour_status, state_of,
 };
 use crate::adapter::{choose, internet_address, list};
 use crate::devices::Hotspot;
@@ -70,6 +70,17 @@ fn reads_an_ipv4_and_an_ipv6_neighbour_address() {
         ip_address(SOCKADDR_INET::from(SocketAddrV6::new(six, 0, 0, 0))),
         Some(IpAddr::V6(six))
     );
+}
+
+#[test]
+fn reads_the_hotspot_on_every_tick_after_the_first_with_windows() {
+    for tick in 1_u32..=3 {
+        let reading = hotspot();
+        assert!(
+            !matches!(reading, Hotspot::Unreadable(_)),
+            "tick {tick}: {reading:?}"
+        );
+    }
 }
 
 #[test]

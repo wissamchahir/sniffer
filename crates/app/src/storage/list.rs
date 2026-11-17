@@ -95,7 +95,12 @@ fn add_from(
     print(
         output,
         format,
-        || format!("{}\n", wording::added_from(list_name.text(), &counts)),
+        || {
+            format!(
+                "{}\n",
+                wording::added_from(list_name.text(), &counts, is_check)
+            )
+        },
         || {
             Json::Object(vec![
                 ("list", Json::text(list_name.text())),

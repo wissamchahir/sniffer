@@ -514,16 +514,6 @@ where
     }
 }
 #[inline]
-pub unsafe fn RoInitialize(inittype: RO_INIT_TYPE) -> windows_core::HRESULT {
-    windows_core::link!("api-ms-win-core-winrt-l1-1-0.dll" "system" fn RoInitialize(inittype : RO_INIT_TYPE) -> windows_core::HRESULT);
-    unsafe { RoInitialize(inittype) }
-}
-#[inline]
-pub unsafe fn RoUninitialize() {
-    windows_core::link!("api-ms-win-core-winrt-l1-1-0.dll" "system" fn RoUninitialize());
-    unsafe { RoUninitialize() }
-}
-#[inline]
 pub unsafe fn SHGetKnownFolderPath(
     rfid: *const KNOWNFOLDERID,
     dwflags: u32,
@@ -3724,9 +3714,6 @@ pub type PWCHAR = *mut u16;
 pub type REGSAM = ACCESS_MASK;
 pub const REG_OPTION_NON_VOLATILE: i32 = 0;
 pub const REG_SZ: u32 = 1;
-pub const RO_INIT_MULTITHREADED: RO_INIT_TYPE = 1;
-pub type RO_INIT_TYPE = i32;
-pub const RPC_E_CHANGED_MODE: windows_core::HRESULT = windows_core::HRESULT(0x80010106_u32 as _);
 pub const RRF_RT_REG_DWORD: i32 = 16;
 pub const RRF_RT_REG_SZ: i32 = 2;
 pub const RT_MANIFEST: windows_core::PCWSTR = windows_core::PCWSTR(24 as _);
