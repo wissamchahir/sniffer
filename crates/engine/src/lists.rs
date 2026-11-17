@@ -63,10 +63,10 @@ pub(crate) fn reads_list(download: &[u8]) -> usize {
     let _ = formats::checksum(body);
     if let Ok(text) = formats::text(body)
         && catalogue::CATALOGUE.iter().any(|entry| match entry.source {
-            catalogue::ListSource::Page { link, .. } => formats::link(text, link).is_ok(),
-            catalogue::ListSource::Feed(_)
-            | catalogue::ListSource::Checksummed { .. }
-            | catalogue::ListSource::Monthly { .. } => false,
+            catalogue::Provider::Page { link, .. } => formats::link(text, link).is_ok(),
+            catalogue::Provider::Feed(_)
+            | catalogue::Provider::Checksummed { .. }
+            | catalogue::Provider::Monthly { .. } => false,
         })
     {
         records = records.saturating_add(1);

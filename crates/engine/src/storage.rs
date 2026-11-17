@@ -18,6 +18,7 @@ use crate::setting::Setting;
 use crate::watching::DeviceChoice;
 
 pub use crate::database::{DatabaseFailure, DatabaseRefusal};
+#[cfg(any(test, feature = "testing"))]
 use crate::folders::Folders;
 use crate::hiding::{Rule, RuleBook};
 pub use address_list::{AddressList, AddressListFailure};
