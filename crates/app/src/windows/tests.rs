@@ -5,9 +5,10 @@ use sniffer_engine::test_support::PATIENCE;
 
 use sniffer_bindings::{
     CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
+    SetConsoleCtrlHandler,
 };
 
-use super::{FINISH, handler, should_stop_on};
+use super::{FINISH, handler, install, should_stop_on};
 use crate::interrupt;
 
 #[test]
@@ -54,4 +55,18 @@ fn the_close_handler_waits_until_the_command_finishes() {
     );
     handler_thread.join().expect("the handler thread finishes");
     interrupt::reset();
+}
+
+#[test]
+fn install_registers_the_handler_with_windows() {
+    let _keep_apart = interrupt::serialize_interrupt_tests();
+    assert!(
+        !unsafe { SetConsoleCtrlHandler(Some(handler), false) }.as_bool(),
+        "Windows removed a handler that nothing registered"
+    );
+    install();
+    assert!(
+        unsafe { SetConsoleCtrlHandler(Some(handler), false) }.as_bool(),
+        "Windows had no handler to remove after install"
+    );
 }
