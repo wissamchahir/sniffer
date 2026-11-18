@@ -73,14 +73,27 @@ pub(crate) fn measure(recording: &str) -> Result<Vec<Measurement>, BenchmarkFail
 }
 
 fn measure_one(mode: Mode, recording: &str) -> Result<Measurement, BenchmarkFailure> {
-    let peak = memory::Peak::begin();
+    match mode {
+        Mode::Floor => measured(mode, || Ok(()), |(), began| Ok(floor(recording, began))),
+        Mode::Parse => measured(mode, || Ok(()), |(), began| parse(recording, began)),
+        Mode::ParseAndTable => measured(
+            mode,
+            || Ok(()),
+            |(), began| parse_and_table(recording, began),
+        ),
+        Mode::WholeEngine => measured(mode, || replay_of(recording), whole_engine),
+    }
+}
+
+fn measured<Prepared>(
+    mode: Mode,
+    prepare: impl FnOnce() -> Result<Prepared, BenchmarkFailure>,
+    run: impl FnOnce(Prepared, Instant) -> Result<(u64, Duration), BenchmarkFailure>,
+) -> Result<Measurement, BenchmarkFailure> {
+    let (peak, preparing) = memory::Peak::begin_after(prepare);
+    let prepared = preparing?;
     let began = Instant::now();
-    let (count, start) = match mode {
-        Mode::Floor => floor(recording, began),
-        Mode::Parse => parse(recording, began)?,
-        Mode::ParseAndTable => parse_and_table(recording, began)?,
-        Mode::WholeEngine => whole_engine(recording, began)?,
-    };
+    let (count, start) = run(prepared, began)?;
     Ok(Measurement {
         mode,
         count,
@@ -133,12 +146,14 @@ fn parse_and_table(recording: &str, began: Instant) -> Result<(u64, Duration), B
     Ok((count, start))
 }
 
-fn whole_engine(recording: &str, began: Instant) -> Result<(u64, Duration), BenchmarkFailure> {
-    let datagrams = datagrams(recording)?;
-    let total = u64::try_from(datagrams.len())
+fn replay_of(recording: &str) -> Result<Replay, BenchmarkFailure> {
+    datagrams(recording).map(Replay::new)
+}
+
+fn whole_engine(replay: Replay, began: Instant) -> Result<(u64, Duration), BenchmarkFailure> {
+    let total = u64::try_from(replay.len())
         .ok()
         .ok_or(BenchmarkFailure::TooManyDatagrams)?;
-    let replay = Replay::new(datagrams);
     let stopping = replay.stopping();
     let settled = replay.settled();
     let sniffer = Sniffer::assemble(Parts::offline(Box::new(replay)), None)
@@ -251,8 +266,12 @@ fn settle(
 mod tests {
     use std::time::Duration;
 
+    use std::hint::black_box;
+
     use super::super::failure::BenchmarkFailure;
-    use super::{Measurement, Mode, settle};
+    use super::{Measurement, Mode, measured, settle};
+
+    const BLOCK: usize = 4 * 1024 * 1024;
 
     fn measurement(count: u64, seconds: u64, start_seconds: u64) -> Measurement {
         Measurement {
@@ -291,5 +310,47 @@ mod tests {
             settle(9, 0, 9, Duration::from_secs(1)),
             Ok((9, start)) if start == Duration::from_secs(1)
         ));
+    }
+
+    #[test]
+    fn leaves_what_is_prepared_out_of_the_most_held() {
+        let outcome = measured(
+            Mode::WholeEngine,
+            || Ok(black_box(vec![1_u8; BLOCK])),
+            |prepared, _began| {
+                black_box(prepared.len());
+                Ok((1, Duration::ZERO))
+            },
+        );
+        assert!(
+            outcome.is_ok_and(|measurement| measurement.most_held < BLOCK / 2),
+            "the prepared block of {BLOCK} bytes was counted as held"
+        );
+    }
+
+    #[test]
+    fn counts_what_the_run_holds_in_the_most_held() {
+        let outcome = measured(
+            Mode::WholeEngine,
+            || Ok(()),
+            |(), _began| {
+                black_box(vec![1_u8; BLOCK]);
+                Ok((1, Duration::ZERO))
+            },
+        );
+        assert!(
+            outcome.is_ok_and(|measurement| measurement.most_held >= BLOCK / 2),
+            "the block the run held went uncounted"
+        );
+    }
+
+    #[test]
+    fn fails_with_what_preparing_failed_with() {
+        let outcome = measured(
+            Mode::WholeEngine,
+            || Err::<(), _>(BenchmarkFailure::TooManyDatagrams),
+            |(), _began| Ok((1, Duration::ZERO)),
+        );
+        assert!(matches!(outcome, Err(BenchmarkFailure::TooManyDatagrams)));
     }
 }

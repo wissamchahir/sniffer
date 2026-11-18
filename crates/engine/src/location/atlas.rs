@@ -4,6 +4,8 @@ use std::sync::Arc;
 use ipnetwork::{IpNetwork, Ipv4Network, Ipv6Network};
 
 use super::geofeed::{Geofeed, Stated};
+#[cfg(test)]
+use super::reader::BuiltIn;
 use super::reader::{Cities, MaxMindDatabase, MaxMindLayout};
 use crate::block::Subnet;
 use crate::location::{AsNumber, Country, Location, Place, Zone};
@@ -29,11 +31,28 @@ impl Locations {
     #[must_use]
     pub fn built_in() -> Self {
         Self {
-            countries: MaxMindDatabase::built_in(MaxMindLayout::Countries).map(Arc::new),
-            networks: MaxMindDatabase::built_in(MaxMindLayout::Networks).map(Arc::new),
+            countries: Some(Arc::new(MaxMindDatabase::built_in(
+                MaxMindLayout::Countries,
+            ))),
+            networks: Some(Arc::new(MaxMindDatabase::built_in(MaxMindLayout::Networks))),
             cities: None,
             geofeeds: Vec::new(),
             special: Some(SpecialBlocks::built_in()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn built_from(countries: &'static BuiltIn, networks: &'static BuiltIn) -> Self {
+        Self {
+            countries: Some(Arc::new(MaxMindDatabase::of(
+                countries,
+                MaxMindLayout::Countries,
+            ))),
+            networks: Some(Arc::new(MaxMindDatabase::of(
+                networks,
+                MaxMindLayout::Networks,
+            ))),
+            ..Self::built_in()
         }
     }
 

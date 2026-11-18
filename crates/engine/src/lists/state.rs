@@ -1,10 +1,8 @@
 use std::mem;
 use std::net::IpAddr;
-use std::sync::Arc;
-#[cfg(test)]
-use std::sync::atomic::AtomicUsize;
-#[cfg(test)]
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::thread;
 use std::time::SystemTime;
 
 use super::catalogue::{CATALOGUE, CatalogueEntry, GEONAMES, ListKind, Role};
@@ -19,7 +17,7 @@ use super::ledger::{Ledger, LedgerProblem};
 use super::observed::Observed;
 use super::refresh;
 use super::refresh::{Existing, Index, Refreshed};
-use super::schedule::Trial;
+use super::schedule::{ListsService, Trial};
 use super::tables::{NetworkTable, NetworkTables};
 use super::upkeep::{Memory, Stamp, file_name};
 use crate::StaticText;
@@ -27,6 +25,7 @@ use crate::cache::{FileName, LISTS_SHELF, Shelf};
 use crate::folders::{FolderError, Folders};
 use crate::location::{AsNumber, Locations, Origin, Zone, ZoneCities};
 use crate::lookups::Family;
+use crate::service::Service;
 use crate::source::{Source, Sourced, built_at};
 use crate::special::{PublicAddress, Registry};
 
@@ -922,15 +921,22 @@ pub(super) fn shelve(
     memories: &mut Vec<(String, Memory)>,
     problems: &mut Vec<ListsProblem>,
 ) -> Vec<Shelved> {
-    let cache = &place.shelf;
-    CATALOGUE
+    let remembered: Vec<(&'static CatalogueEntry, Memory)> = CATALOGUE
         .iter()
         .map(|entry| {
             let memory = memories
                 .iter()
                 .position(|(key, _)| key == entry.key)
                 .map_or_default(|position| memories.swap_remove(position).1);
-            let (index, loaded_memory) = match refresh::load(entry, cache, memory.stamp()) {
+            (entry, memory)
+        })
+        .collect();
+    let loads = loaded_together(&place.shelf, &remembered);
+    remembered
+        .into_iter()
+        .zip(loads)
+        .map(|((entry, memory), load)| {
+            let (index, loaded_memory) = match load {
                 Ok(Some(index)) => (Some(index), memory),
                 Ok(None) => (None, memory.without_index()),
                 Err(problem) => {
@@ -945,6 +951,42 @@ pub(super) fn shelve(
             }
             shelved
         })
+        .collect()
+}
+
+fn loaded_together(
+    cache: &Shelf,
+    remembered: &[(&'static CatalogueEntry, Memory)],
+) -> Vec<Result<Option<Index>, Failure>> {
+    let loads: Vec<OnceLock<Result<Option<Index>, Failure>>> =
+        remembered.iter().map(|_| OnceLock::new()).collect();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        loop {
+            let position = next.fetch_add(1, Ordering::Relaxed);
+            let Some(((entry, memory), load)) = remembered.get(position).zip(loads.get(position))
+            else {
+                break;
+            };
+            drop(load.set(refresh::load(entry, cache, memory.stamp())));
+        }
+    };
+    let helpers = thread::available_parallelism()
+        .map_or(0, |count| count.get().saturating_sub(1))
+        .min(remembered.len());
+    thread::scope(|scope| {
+        for _ in 0..helpers {
+            drop(
+                thread::Builder::new()
+                    .name(<ListsService as Service>::THREAD.to_owned())
+                    .spawn_scoped(scope, work),
+            );
+        }
+        work();
+    });
+    loads
+        .into_iter()
+        .map(|load| load.into_inner().unwrap_or(Ok(None)))
         .collect()
 }
 

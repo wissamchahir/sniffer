@@ -2,14 +2,11 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::packed::inflate;
 use crate::source::{Provider, Source};
 use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 
-#[expect(
-    clippy::large_include_file,
-    reason = "the city list is shipped inside the .exe so time zone lookups need no download"
-)]
-const BUILT_IN: &str = include_str!("geonames-cities5000.tsv");
+const PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/geonames-cities5000.tsv.gz"));
 const MAXIMUM_LATITUDE: f64 = 90.0;
 const MAXIMUM_LONGITUDE: f64 = 180.0;
 const FIRST_MONTH: u8 = 1;
@@ -113,7 +110,9 @@ impl ZoneCities {
 
     pub(crate) fn built_in() -> Option<&'static Self> {
         static CITIES: OnceLock<Option<ZoneCities>> = OnceLock::new();
-        CITIES.get_or_init(|| Self::parse(BUILT_IN)).as_ref()
+        CITIES
+            .get_or_init(|| Self::parse(built_in_text()?))
+            .as_ref()
     }
 
     pub(crate) fn source(&self) -> Source {
@@ -149,6 +148,12 @@ impl ZoneCities {
     }
 }
 
+fn built_in_text() -> Option<&'static str> {
+    static TEXT: OnceLock<Option<String>> = OnceLock::new();
+    TEXT.get_or_init(|| String::from_utf8(inflate(PACKED)?).ok())
+        .as_deref()
+}
+
 fn closeness(left: &Direction, right: &Direction) -> f64 {
     left.iter()
         .zip(right)
@@ -177,9 +182,15 @@ fn day_of(text: &str) -> Option<SystemTime> {
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use super::{BUILT_IN, Coordinates, Zone, ZoneCities, day_of};
+    use super::{Coordinates, Zone, ZoneCities, built_in_text, day_of};
     use crate::source::{Origin, Provider};
     use crate::text;
+
+    #[expect(
+        clippy::large_include_file,
+        reason = "the test compares the packed city list with the file it was packed from"
+    )]
+    const SOURCE: &str = include_str!("geonames-cities5000.tsv");
 
     fn built_in() -> &'static ZoneCities {
         ZoneCities::built_in().expect("the built-in cities read")
@@ -193,8 +204,13 @@ mod tests {
 
     #[test]
     fn keeps_every_row_of_the_built_in_file() {
-        assert_eq!(built_in().records(), BUILT_IN.lines().count() - 1);
+        assert_eq!(built_in().records(), SOURCE.lines().count() - 1);
         assert!(built_in().records() > 70_000);
+    }
+
+    #[test]
+    fn inflates_the_built_in_file_to_the_bytes_the_build_packed() {
+        assert_eq!(built_in_text(), Some(SOURCE));
     }
 
     #[test]

@@ -11,6 +11,7 @@ use ipnetwork::IpNetwork;
 use maxminddb::{Metadata, Mmap, Reader, WithinOptions, geoip2};
 
 use super::geofeed::NO_COUNTRY;
+use super::packed::inflate;
 use crate::location::{AsNumber, Coordinates, Country, NetworkName, Place, Zone, ZoneCities};
 use crate::message::Message;
 
@@ -18,14 +19,18 @@ use crate::message::Message;
     clippy::large_include_file,
     reason = "the country data is shipped inside the .exe so lookups need no download"
 )]
-const BUILT_IN_COUNTRIES: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/dbip-country-lite.mmdb"));
+pub(super) const PACKED_COUNTRIES: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/dbip-country-lite.mmdb.gz"));
 #[expect(
     clippy::large_include_file,
     reason = "the network data is shipped inside the .exe so lookups need no download"
 )]
-pub(super) const BUILT_IN_NETWORKS: &[u8] =
+pub(super) const PLAIN_NETWORKS: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/origin-asn-ipv4.mmdb"));
+static BUILT_IN_COUNTRIES: BuiltIn = BuiltIn::packed(PACKED_COUNTRIES);
+static BUILT_IN_NETWORKS: BuiltIn = BuiltIn::plain(PLAIN_NETWORKS);
+const COUNTRIES_KIND: &str = "DBIP-Country-Lite";
+const NETWORKS_KIND: &str = "ASN (compat=GeoLite2-ASN)";
 const CITIES: &str = "DBIP-City-Lite";
 
 #[cfg(test)]
@@ -37,6 +42,22 @@ thread_local! {
 pub(crate) enum MaxMindLayout {
     Countries,
     Networks,
+}
+
+impl MaxMindLayout {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Countries => COUNTRIES_KIND,
+            Self::Networks => NETWORKS_KIND,
+        }
+    }
+
+    fn built_in(self) -> &'static BuiltIn {
+        match self {
+            Self::Countries => &BUILT_IN_COUNTRIES,
+            Self::Networks => &BUILT_IN_NETWORKS,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,33 +74,101 @@ impl GeoIpError {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Form {
+    Packed,
+    Plain,
+}
+
+#[derive(Debug)]
+pub(super) struct BuiltIn {
+    bytes: &'static [u8],
+    form: Form,
+    opened: OnceLock<Option<Opened>>,
+}
+
+impl BuiltIn {
+    pub(super) const fn packed(bytes: &'static [u8]) -> Self {
+        Self {
+            bytes,
+            form: Form::Packed,
+            opened: OnceLock::new(),
+        }
+    }
+
+    pub(super) const fn plain(bytes: &'static [u8]) -> Self {
+        Self {
+            bytes,
+            form: Form::Plain,
+            opened: OnceLock::new(),
+        }
+    }
+
+    fn opened(&self) -> Option<&Opened> {
+        self.opened
+            .get_or_init(|| {
+                let bytes = match self.form {
+                    Form::Packed => Cow::Owned(inflate(self.bytes)?),
+                    Form::Plain => Cow::Borrowed(self.bytes),
+                };
+                let reader = Reader::from_source(bytes).ok()?;
+                Some(Opened::Loaded(reader))
+            })
+            .as_ref()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_opened(&self) -> bool {
+        self.opened.get().is_some()
+    }
+}
+
+#[derive(Debug)]
+enum Held {
+    BuiltIn(&'static BuiltIn),
+    Downloaded(Box<Opened>),
+}
+
+impl Held {
+    fn opened(&self) -> Option<&Opened> {
+        match self {
+            Self::BuiltIn(built_in) => built_in.opened(),
+            Self::Downloaded(opened) => Some(opened.as_ref()),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct MaxMindDatabase {
-    reader: Opened,
+    reader: Held,
     records: Records,
     layout: MaxMindLayout,
 }
 
 impl MaxMindDatabase {
-    pub(super) fn built_in(layout: MaxMindLayout) -> Option<Self> {
-        Some(Self {
-            reader: Opened::Loaded(built_in_reader(layout)?),
+    pub(super) fn built_in(layout: MaxMindLayout) -> Self {
+        Self::of(layout.built_in(), layout)
+    }
+
+    pub(super) fn of(built_in: &'static BuiltIn, layout: MaxMindLayout) -> Self {
+        Self {
+            reader: Held::BuiltIn(built_in),
             records: OnceLock::from(Ok(0)),
             layout,
-        })
+        }
     }
 
     pub(crate) fn open(download: Vec<u8>, layout: MaxMindLayout) -> Result<Self, GeoIpError> {
-        let expected =
-            built_in_reader(layout).map(|reader| reader.metadata().database_type.clone());
-        Self::opened(download, expected, layout)
+        Self::opened(download, Some(layout.kind().to_owned()), layout)
     }
 
     pub(crate) fn mapped(path: &Path, layout: MaxMindLayout) -> Result<Self, GeoIpError> {
-        let expected =
-            built_in_reader(layout).map(|reader| reader.metadata().database_type.clone());
         let reader = unsafe { Reader::open_mmap(path) }.map_err(GeoIpError::unreadable)?;
-        Self::checked(Opened::Mapped(reader), expected, layout)
+        Self::checked(
+            Opened::Mapped(reader),
+            Some(layout.kind().to_owned()),
+            layout,
+        )
     }
 
     pub(super) fn opened(
@@ -105,7 +194,7 @@ impl MaxMindDatabase {
             });
         }
         Ok(Self {
-            reader,
+            reader: Held::Downloaded(Box::new(reader)),
             records: OnceLock::new(),
             layout,
         })
@@ -113,8 +202,8 @@ impl MaxMindDatabase {
 
     pub(crate) fn remapped(&self, path: &Path) -> Option<Self> {
         let mapped = unsafe { Reader::open_mmap(path) }.ok()?;
-        (mapped.metadata() == self.reader.metadata()).then(|| Self {
-            reader: Opened::Mapped(mapped),
+        (mapped.metadata() == self.reader.opened()?.metadata()).then(|| Self {
+            reader: Held::Downloaded(Box::new(Opened::Mapped(mapped))),
             records: self.records.clone(),
             layout: self.layout,
         })
@@ -122,7 +211,7 @@ impl MaxMindDatabase {
 
     #[cfg(test)]
     pub(crate) fn is_mapped(&self) -> bool {
-        matches!(self.reader, Opened::Mapped(_))
+        matches!(&self.reader, Held::Downloaded(opened) if matches!(**opened, Opened::Mapped(_)))
     }
 
     pub(crate) fn layout(&self) -> MaxMindLayout {
@@ -130,16 +219,20 @@ impl MaxMindDatabase {
     }
 
     pub(crate) fn built(&self) -> Option<SystemTime> {
-        built_at(self.reader.metadata())
+        built_at(self.reader.opened()?.metadata())
     }
 
     #[cfg(test)]
     pub(crate) fn nodes(&self) -> u32 {
-        self.reader.metadata().node_count
+        self.reader
+            .opened()
+            .map_or(0, |opened| opened.metadata().node_count)
     }
 
     pub(crate) fn walked(&self) -> Result<usize, GeoIpError> {
-        self.records.get_or_init(|| self.reader.count()).clone()
+        self.records
+            .get_or_init(|| self.reader.opened().map_or(Ok(0), Opened::count))
+            .clone()
     }
 
     pub(crate) fn records(&self) -> usize {
@@ -147,11 +240,11 @@ impl MaxMindDatabase {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        !self.reader.has_a_record()
+        !self.reader.opened().is_some_and(Opened::has_a_record)
     }
 
     pub(super) fn country(&self, address: IpAddr) -> Option<Country> {
-        let record = self.reader.country(address)?;
+        let record = self.reader.opened()?.country(address)?;
         let code = record.country.iso_code.filter(|code| *code != NO_COUNTRY)?;
         Some(Country {
             code: code.to_owned(),
@@ -159,7 +252,7 @@ impl MaxMindDatabase {
     }
 
     pub(super) fn network(&self, address: IpAddr) -> Option<NetworkName> {
-        let record = self.reader.autonomous_system(address)?;
+        let record = self.reader.opened()?.autonomous_system(address)?;
         Some(NetworkName {
             number: AsNumber(record.autonomous_system_number?),
             name: record
@@ -172,13 +265,16 @@ impl MaxMindDatabase {
     pub(super) fn network_number(&self, address: IpAddr) -> Option<AsNumber> {
         Some(AsNumber(
             self.reader
+                .opened()?
                 .autonomous_system(address)?
                 .autonomous_system_number?,
         ))
     }
 
     pub(super) fn within(&self, cidr: IpNetwork) -> Vec<AsNumber> {
-        self.reader.within(cidr)
+        self.reader
+            .opened()
+            .map_or_default(|opened| opened.within(cidr))
     }
 }
 
@@ -340,14 +436,6 @@ impl Cities {
 
 fn built_at(metadata: &Metadata) -> Option<SystemTime> {
     UNIX_EPOCH.checked_add(Duration::from_secs(metadata.build_epoch))
-}
-
-fn built_in_reader(layout: MaxMindLayout) -> Option<Reader<Cow<'static, [u8]>>> {
-    let bytes = match layout {
-        MaxMindLayout::Countries => BUILT_IN_COUNTRIES,
-        MaxMindLayout::Networks => BUILT_IN_NETWORKS,
-    };
-    Reader::from_source(Cow::Borrowed(bytes)).ok()
 }
 
 fn most_items<S>(reader: &Reader<S>) -> Result<usize, GeoIpError>
@@ -690,7 +778,10 @@ mod tests {
     fn opens_the_built_in_databases_without_walking_their_networks() {
         WALKS.with(|walks| walks.set(0));
         for layout in [MaxMindLayout::Countries, MaxMindLayout::Networks] {
-            MaxMindDatabase::built_in(layout).expect("the built-in database reads");
+            assert!(
+                MaxMindDatabase::built_in(layout).nodes() > 0,
+                "the built-in database reads"
+            );
         }
         assert_eq!(
             WALKS.with(Cell::get),

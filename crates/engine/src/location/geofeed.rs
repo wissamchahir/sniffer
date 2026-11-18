@@ -48,23 +48,44 @@ pub(crate) struct Geofeed {
     places: Vec<Stated>,
 }
 
-impl Geofeed {
-    pub(crate) fn new(rows: Vec<(Subnet, Stated)>) -> Self {
-        let mut places: Vec<Stated> = Vec::new();
-        let mut known: HashMap<Stated, usize> = HashMap::new();
-        let mut keyed: Vec<Keyed> = Vec::with_capacity(rows.len());
-        for (block, stated) in rows {
-            let place = *known.entry(stated.clone()).or_insert_with(|| {
-                places.push(stated);
-                places.len().saturating_sub(1)
-            });
-            keyed.push(Keyed {
-                is_ipv4: block.is_ipv4(),
-                length: block.prefix_length(),
-                network: block.first_address(),
-                place,
-            });
+#[derive(Default)]
+pub(crate) struct GeofeedBuilder {
+    places: Vec<Stated>,
+    known: HashMap<Stated, usize>,
+    keyed: Vec<Keyed>,
+}
+
+impl GeofeedBuilder {
+    pub(crate) fn with_capacity(rows: usize) -> Self {
+        Self {
+            keyed: Vec::with_capacity(rows),
+            ..Self::default()
         }
+    }
+
+    pub(crate) fn add(&mut self, block: Subnet, stated: Stated) {
+        let place = if let Some(known_place) = self.known.get(&stated) {
+            *known_place
+        } else {
+            let new_place = self.places.len();
+            self.places.push(stated.clone());
+            self.known.insert(stated, new_place);
+            new_place
+        };
+        self.keyed.push(Keyed {
+            is_ipv4: block.is_ipv4(),
+            length: block.prefix_length(),
+            network: block.first_address(),
+            place,
+        });
+    }
+
+    pub(crate) fn built(self) -> Geofeed {
+        let Self {
+            mut places,
+            mut keyed,
+            ..
+        } = self;
         keyed.sort_by(|left, right| {
             right
                 .length
@@ -77,28 +98,31 @@ impl Geofeed {
                 && left.length == right.length
                 && left.network == right.network
         });
-        let mut levels: Vec<Level> = Vec::new();
-        for Keyed {
-            is_ipv4,
-            length,
-            network,
-            place,
-        } in keyed
-        {
-            match levels.last_mut() {
-                Some(level) if level.is_ipv4 == is_ipv4 && level.length == length => {
-                    level.networks.push(network);
-                    level.places.push(place);
-                }
-                _ => levels.push(Level {
-                    is_ipv4,
-                    length,
-                    networks: vec![network],
-                    places: vec![place],
-                }),
-            }
+        let levels = keyed
+            .chunk_by(|left, right| left.is_ipv4 == right.is_ipv4 && left.length == right.length)
+            .filter_map(|run| {
+                let first = run.first()?;
+                Some(Level {
+                    is_ipv4: first.is_ipv4,
+                    length: first.length,
+                    networks: run.iter().map(|keyed_row| keyed_row.network).collect(),
+                    places: run.iter().map(|keyed_row| keyed_row.place).collect(),
+                })
+            })
+            .collect();
+        places.shrink_to_fit();
+        Geofeed { levels, places }
+    }
+}
+
+impl Geofeed {
+    #[cfg(test)]
+    pub(crate) fn new(rows: Vec<(Subnet, Stated)>) -> Self {
+        let mut builder = GeofeedBuilder::with_capacity(rows.len());
+        for (block, stated) in rows {
+            builder.add(block, stated);
         }
-        Self { levels, places }
+        builder.built()
     }
 
     #[cfg(test)]
@@ -172,6 +196,17 @@ mod tests {
         for refused in ["", "ZZ", "USA", "U1"] {
             assert_eq!(Stated::read(refused, "Madrid"), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn keeps_no_room_past_the_rows_of_each_level() {
+        let cloudflare = feed(CLOUDFLARE_LOCAL_IP_RANGES);
+        assert_eq!(cloudflare.levels.len(), 3);
+        for level in &cloudflare.levels {
+            assert_eq!(level.networks.capacity(), level.networks.len());
+            assert_eq!(level.places.capacity(), level.places.len());
+        }
+        assert_eq!(cloudflare.places.capacity(), cloudflare.places.len());
     }
 
     #[test]

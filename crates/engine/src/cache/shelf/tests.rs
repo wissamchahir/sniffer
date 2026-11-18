@@ -195,6 +195,21 @@ fn reads_a_cache_file_exactly_as_long_as_its_longest() {
 }
 
 #[test]
+fn reads_a_cache_file_into_a_buffer_as_long_as_the_file() {
+    let scratch = Scratch::new();
+    let shelf = scratch.shelf("lists").expect("a plain test shelf name");
+    let geofeed = name("geofeed.csv");
+    let contents = vec![b'1'; 5_000];
+    save(&shelf, &geofeed, &contents);
+    let read = shelf
+        .read(&geofeed, 10_000)
+        .expect("a read")
+        .expect("a saved file");
+    assert_eq!(read, contents);
+    assert_eq!(read.capacity(), contents.len());
+}
+
+#[test]
 fn refuses_a_cache_file_longer_than_its_longest_without_reading_further() {
     let scratch = Scratch::new();
     let shelf = scratch.shelf("lists").expect("a plain test shelf name");
@@ -211,7 +226,7 @@ fn refuses_a_cache_file_longer_than_its_longest_without_reading_further() {
         bytes_read: 0,
     };
     assert_eq!(
-        bounded(&mut counted, longest).map_err(|error| error.kind()),
+        bounded(&mut counted, longest, 0).map_err(|error| error.kind()),
         Err(ErrorKind::FileTooLarge)
     );
     assert_eq!(

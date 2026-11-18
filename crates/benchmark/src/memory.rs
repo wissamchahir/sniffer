@@ -35,14 +35,23 @@ pub(crate) struct Peak {
 }
 
 impl Peak {
+    #[cfg(test)]
     pub(crate) fn begin() -> Self {
+        Self::begin_after(|| ()).0
+    }
+
+    pub(crate) fn begin_after<Prepared>(prepare: impl FnOnce() -> Prepared) -> (Self, Prepared) {
         let measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+        let prepared = prepare();
         let held_before = HELD.load(Ordering::Relaxed);
         MOST_HELD.store(held_before, Ordering::Relaxed);
-        Self {
-            held_before,
-            _measuring: measuring,
-        }
+        (
+            Self {
+                held_before,
+                _measuring: measuring,
+            },
+            prepared,
+        )
     }
 
     pub(crate) fn most_held(&self) -> usize {

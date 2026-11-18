@@ -16,7 +16,7 @@ use crate::capture::Statistics;
 use crate::capturing::RunNumber;
 use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
 use crate::message::Message;
-use crate::microseconds::Microseconds;
+use crate::microseconds::{DECIMALS, Microseconds};
 use crate::text::HardwareAddress;
 use crate::time::microseconds_since_epoch;
 
@@ -556,7 +556,7 @@ impl<R: BufRead> Iterator for Entries<R> {
         let line = self.line.saturating_add(1);
         let item = match self.next_line()? {
             Ok(Line::Whole(Some(text))) => parse(text, layout)
-                .filter(|entry| written(entry, layout) == text)
+                .filter(|entry| is_checked_by_field(entry) || written(entry, layout) == text)
                 .ok_or(ReadError::Unreadable { line }),
             Ok(Line::Whole(None)) => Err(ReadError::Unreadable { line }),
             Ok(Line::Cut) => Err(ReadError::Cut { line }),
@@ -665,7 +665,29 @@ fn parse(line: &str, layout: Layout) -> Option<Entry> {
     }
 }
 
+fn is_canonical_number(text: &str) -> bool {
+    matches!(text.as_bytes(), [b'0'] | [b'1'..=b'9', ..])
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn is_canonical_port(endpoint: &str) -> bool {
+    endpoint
+        .rsplit_once(':')
+        .is_some_and(|(_, port)| is_canonical_number(port))
+}
+
+fn is_checked_by_field(entry: &Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Datagram(datagram) if datagram.reading == AddressReading::Ipv4Header
+    )
+}
+
 fn moment(text: &str) -> Option<SystemTime> {
+    let (seconds, fraction) = text.split_once('.')?;
+    if !is_canonical_number(seconds) || fraction.len() != usize::try_from(DECIMALS).ok()? {
+        return None;
+    }
     let microseconds: Microseconds = text.parse().ok()?;
     SystemTime::UNIX_EPOCH.checked_add(microseconds.as_duration())
 }
@@ -770,7 +792,7 @@ fn datagram(
             remote: remote_endpoint.port(),
         },
         direction,
-        bytes: bytes.parse().ok()?,
+        bytes: canonical(bytes)?,
         header,
         time,
     })
@@ -815,17 +837,28 @@ fn header_of(
         return None;
     };
     Some(Header {
-        hop_limit: hop_limit.parse().ok()?,
-        differentiated_services: IpDscp::try_new(differentiated_services.parse().ok()?)
+        hop_limit: canonical(hop_limit)?,
+        differentiated_services: IpDscp::try_new(canonical(differentiated_services)?)
             .ok()?
             .value(),
-        congestion: IpEcn::try_new(congestion.parse().ok()?).ok()?.value(),
+        congestion: IpEcn::try_new(canonical(congestion)?).ok()?.value(),
         fragmentation,
     })
 }
 
+fn canonical<Number>(text: &str) -> Option<Number>
+where
+    Number: str::FromStr,
+{
+    is_canonical_number(text)
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
 fn endpoints(local: &str, remote: &str) -> Option<(SocketAddr, SocketAddr)> {
-    Some((local.parse().ok()?, remote.parse().ok()?))
+    (is_canonical_port(local) && is_canonical_port(remote))
+        .then(|| Some((local.parse().ok()?, remote.parse().ok()?)))
+        .flatten()
 }
 
 fn hardware(text: &str) -> Option<[u8; 6]> {
@@ -879,6 +912,32 @@ pub(crate) fn reads_bytes(bytes: &[u8]) -> usize {
         count = count.saturating_add(1);
     }
     count
+}
+
+#[cfg(feature = "fuzzing")]
+#[must_use]
+pub(crate) fn agrees_with_round_trip(bytes: &[u8]) -> bool {
+    const LAYOUTS: [Layout; 4] = [Layout::One, Layout::Two, Layout::Three, Layout::Four];
+    let Some((first, rest)) = bytes.split_first() else {
+        return true;
+    };
+    let Ok(line) = str::from_utf8(rest) else {
+        return true;
+    };
+    let index = usize::from(*first) & (LAYOUTS.len() - 1);
+    let Some(layout) = LAYOUTS.get(index).copied() else {
+        return true;
+    };
+    if line.contains(['\r', '\n']) {
+        return true;
+    }
+    let text = format!("{TITLE} {}\n{line}\n", index + 1);
+    let by_round_trip = parse(line, layout).filter(|entry| written(entry, layout) == line);
+    let by_reader = match entries(text.as_bytes()).next() {
+        Some(Ok(entry)) => Some(entry),
+        Some(Err(_)) | None => None,
+    };
+    by_round_trip == by_reader
 }
 
 fn version(line: &str) -> Result<Layout, ReadError> {

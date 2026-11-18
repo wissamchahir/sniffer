@@ -189,20 +189,20 @@ The program, not the engine, raises each notification: `crates/app/src/toast.rs`
 
 ### Threads
 
-| Thread           | Started by                         | Does                                                                                                        |
-| ---------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `capturing`      | `Sniffer::assemble`                | Checks Npcap, finds the adapter, runs captures, keeps the peer table, and names each port's process          |
-| `capture`        | `capturing`, once per run          | Reads packets from Npcap, waking at least once a second                                                     |
-| `storage`        | `Sniffer::assemble`, `StorageOnly` | Saves labels, lists, notes, hide rules, the adapter choice and history                                      |
-| `lookups`        | `Sniffer::assemble`                | Asks RDAP and reverse DNS about each public peer, and keeps the answers                                     |
-| `lookups-fetch`  | `lookups`                          | Makes the RDAP requests, one at a time                                                                      |
-| `dns-timeout`    | `lookups`, while a query waits     | Cancels each DNS query Windows hasn't answered in 10 seconds, one thread for all waiting queries            |
-| `lists`          | `Sniffer::assemble`                | Loads the lists, refreshes the ones that are due, and answers IP types                                      |
-| `lists-download` | `lists`, once per refresh          | Downloads and checks one list                                                                               |
-| `lists-trial`    | `lists`, once per trial            | Fetches one list once from another address, and keeps nothing                                               |
-| `line`           | `Sniffer::assemble`                | Pings your line's target once a second while a capture runs, and keeps the session's delay, jitter and loss |
-| `session`        | `Sniffer::assemble`                | Turns the feed into each peer's kind and state, from an analyser's numbers                                  |
-| `recorder`       | `Sniffer::record`                  | Owns its file and the recording, writes each item of the feed, and finishes after the capture's last close  |
+| Thread           | Started by                                                                | Does                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `capturing`      | `Sniffer::assemble`                                                       | Checks Npcap, finds the adapter, runs captures, keeps the peer table, and names each port's process         |
+| `capture`        | `capturing`, once per run                                                 | Reads packets from Npcap, waking at least once a second                                                     |
+| `storage`        | `Sniffer::assemble`, `StorageOnly`                                        | Saves labels, lists, notes, hide rules, the adapter choice and history                                      |
+| `lookups`        | `Sniffer::assemble`                                                       | Asks RDAP and reverse DNS about each public peer, and keeps the answers                                     |
+| `lookups-fetch`  | `lookups`                                                                 | Makes the RDAP requests, one at a time                                                                      |
+| `dns-timeout`    | `lookups`, while a query waits                                            | Cancels each DNS query Windows hasn't answered in 10 seconds, one thread for all waiting queries            |
+| `lists`          | `Sniffer::assemble`, and at start one per other logical processor        | Loads the lists, together at start, refreshes the ones that are due, and answers IP types                   |
+| `lists-download` | `lists`, once per refresh                                                 | Downloads and checks one list                                                                               |
+| `lists-trial`    | `lists`, once per trial                                                   | Fetches one list once from another address, and keeps nothing                                               |
+| `line`           | `Sniffer::assemble`                                                       | Pings your line's target once a second while a capture runs, and keeps the session's delay, jitter and loss |
+| `session`        | `Sniffer::assemble`                                                       | Turns the feed into each peer's kind and state, from an analyser's numbers                                  |
+| `recorder`       | `Sniffer::record`                                                         | Owns its file and the recording, writes each item of the feed, and finishes after the capture's last close  |
 
 Windows also calls Sniffer back on its own threads: when an adapter's address changes, when the internet connection comes or goes, and when a DNS answer arrives.
 Each callback only sends an event to its service, and a panic inside one can't end the process.

@@ -191,6 +191,7 @@ The `multiple_crate_versions` lint lists `syn` as an allowed duplicate in `clipp
 Six readers have a fuzz target on macOS or Linux, built with cargo-fuzz 0.13.2 and libFuzzer, which needs nightly and does not run on Windows.
 The targets are `datagram` for `crates/engine/src/datagram.rs`, `json` for the JSON reader, `lists` for the format of every list in the catalogue, the page link, the checksum and the gzip step, `dns` for the decoded names and resolution of a DNS answer, `recording` for a recording file and `block` for an address block written as text.
 The DNS target stops at the decoded answer because the Windows record-chain walk only builds on Windows.
+The `recording` target also fails when the reader and the round trip, which formats a parsed line back and compares it with the line, disagree on a line, so the reader's field-by-field check accepts exactly the lines Sniffer writes.
 The targets live in their own workspace at `fuzz/`, so neither `cargo test --workspace` nor a release build compiles them.
 Their seeds are built by `fuzz/src/bin/seeds.rs` from the same shapes the existing tests use, with the test addresses only.
 
@@ -235,6 +236,7 @@ The rates below come from seven release runs of each recording on a Windows 11 l
 It handled all 377,192 datagrams of a second recording at 3,178,352 to 3,386,091 a second, median 3,337,093, with none left behind.
 That rate covers the capture service, its subscribers and the offline services the table names, from the first datagram the engine handled, and leaves out Npcap, the reader of Ethernet frames and the session model.
 The file is read once before the table, so every row starts from the same text and the memory column is that mode's own growth.
+`whole engine` also parses the recording and builds the replay's buffer of datagrams before it starts measuring, so its most held and its start count only the engine, never the replay's own buffers.
 The rate is the units after the first over the time after the start, so the start column carries the setup and the rate carries the throughput.
 A recording holds real peers' addresses, so it stays on the PC and never enters the repository; the benchmark's tests build a recording in memory instead.
 
