@@ -123,6 +123,7 @@ fn capture() -> Snapshot {
         process_choice: None,
         other_processes: 0,
         process_failure: None,
+        paused_at: None,
     }
 }
 

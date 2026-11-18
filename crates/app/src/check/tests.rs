@@ -1,7 +1,8 @@
 use std::net::Ipv4Addr;
+use std::time::Instant;
 
 use sniffer_engine::adapter::{Adapter, ListFailure, NetmaskProblem};
-use sniffer_engine::capture::{Fault, NpcapError, Observation};
+use sniffer_engine::capture::{Fault, NpcapError, Observation, STATISTICS_INTERVAL};
 use sniffer_engine::datagram::{Datagram, Direction, Unread};
 use sniffer_engine::devices::{NeighbourRow, NeighbourState};
 use sniffer_engine::message::Message;
@@ -575,6 +576,51 @@ fn says_when_a_chosen_device_leaves_out_every_other_devices_packets() {
             )
         )
     );
+}
+
+#[test]
+fn ends_with_the_capture_when_a_chosen_device_leaves_out_every_packet() {
+    let root = fresh();
+    let chosen = run_creating(
+        &["choose", "--device", "28:6F:B9:01:02:03"],
+        kept(root.clone(), Vec::new(), Vec::new()),
+        "",
+        recording::create,
+    );
+    assert_eq!(chosen.code, 0, "{}", chosen.errors);
+    let every_packet = vec![sent(INTERNET_PEER, OTHER_DEVICE); 20_000];
+    let check_started = Instant::now();
+    let outcome = check_kept(
+        &["--for", "20"],
+        kept(root.clone(), vec![wi_fi(), hotspot()], every_packet.clone()),
+    );
+    let checked = check_started.elapsed();
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome
+            .output
+            .contains("20000 packets came from other devices"),
+        "{}",
+        outcome.output
+    );
+    assert!(checked < STATISTICS_INTERVAL * 2, "{checked:?}");
+    let watch_started = Instant::now();
+    let watched = run_creating(
+        &["watch", "--for", "20"],
+        kept(root, vec![wi_fi(), hotspot()], every_packet),
+        "",
+        recording::create,
+    );
+    let watching = watch_started.elapsed();
+    assert_eq!(watched.code, 0, "{}", watched.errors);
+    assert!(
+        watched
+            .output
+            .contains("20,000 packets from other devices left out"),
+        "{}",
+        watched.output
+    );
+    assert!(watching < STATISTICS_INTERVAL * 2, "{watching:?}");
 }
 
 #[test]

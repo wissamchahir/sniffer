@@ -1,5 +1,5 @@
 use std::fmt::Arguments;
-use std::io::{BufReader, Cursor, Write};
+use std::io::{BufRead, BufReader, Cursor, Read, Write};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,7 +70,7 @@ const REPORT: &str = "## Session numbers\n\n\
 
 struct Unreadable;
 
-impl io::Read for Unreadable {
+impl Read for Unreadable {
     fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
         Err(io::Error::other("the console is gone"))
     }
@@ -181,6 +181,111 @@ impl Write for Timed<'_> {
                     "the packet is heard before the next frame",
                 ));
             }
+        }
+        Ok(())
+    }
+
+    fn write_fmt(&mut self, arguments: Arguments<'_>) -> io::Result<()> {
+        self.write_all(arguments.to_string().as_bytes())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct ChannelLines {
+    lines: Receiver<String>,
+    asking: Sender<()>,
+    pending: Cursor<Vec<u8>>,
+}
+
+impl BufRead for ChannelLines {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.pending.position()
+            >= u64::try_from(self.pending.get_ref().len()).unwrap_or(u64::MAX)
+        {
+            self.asking.send(()).unwrap_or_default();
+            self.pending = Cursor::new(self.lines.recv().unwrap_or_default().into_bytes());
+        }
+        self.pending.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.pending.consume(amount);
+    }
+}
+
+impl Read for ChannelLines {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let amount = self.fill_buf()?.read(bytes)?;
+        self.consume(amount);
+        Ok(amount)
+    }
+}
+
+struct Pausing<'sniffer> {
+    text: String,
+    sniffer: &'sniffer Sniffer,
+    clock: ManualClock,
+    computer: TestCapture,
+    lines: Sender<String>,
+    asking: Receiver<()>,
+    frames: Vec<(Instant, bool)>,
+    is_done: &'sniffer AtomicBool,
+    is_listening: bool,
+}
+
+impl Pausing<'_> {
+    fn type_line(&mut self, line: &str) {
+        if !self.is_listening {
+            assert_eq!(self.asking.recv_timeout(PATIENCE), Ok(()));
+            self.is_listening = true;
+        }
+        self.lines
+            .send(line.to_owned())
+            .expect("the command reads what you type");
+        assert_eq!(self.asking.recv_timeout(PATIENCE), Ok(()));
+    }
+
+    fn hear_new_peer(&self, count: u8) {
+        let heard = datagram(Ipv4Addr::new(81, 2, 69, count), Direction::Sent, 100);
+        assert!(self.computer.has_delivered_to_latest(heard));
+        assert!(test_support::until(self.sniffer, |capture| {
+            capture.peer_count == usize::from(count)
+        }));
+    }
+}
+
+impl Write for Pausing<'_> {
+    fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+        Err(io::Error::other("frames arrive whole"))
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let frame = String::from_utf8(bytes.to_vec()).map_err(io::Error::other)?;
+        let is_paused = frame.contains("Paused by you");
+        self.frames.push((self.clock.now().instant, is_paused));
+        self.text.push_str(&frame);
+        let count = self.frames.len();
+        if is_paused {
+            let _lost = self.computer.has_delivered(
+                0,
+                datagram(Ipv4Addr::new(198, 51, 100, 77), Direction::Sent, 100),
+            );
+            self.clock.advance(Duration::from_secs(20));
+            self.type_line("resume\n");
+        } else if count < 5 {
+            self.hear_new_peer(u8::try_from(count).map_err(io::Error::other)?);
+            if count == 4 {
+                self.type_line("pause\n");
+            }
+        } else {
+            self.hear_new_peer(u8::try_from(count.saturating_sub(1)).map_err(io::Error::other)?);
+        }
+        self.clock.advance(Duration::from_millis(30));
+        if count == 11 {
+            self.is_done.store(true, Ordering::Release);
         }
         Ok(())
     }
@@ -459,18 +564,33 @@ fn watch_typed(
 
 #[test]
 fn reads_pause_resume_and_notes_from_the_lines_you_type() {
-    let lines = typed_lines(Box::new(Cursor::new("pause\n resume \nfriend left\n")));
+    let lines = typed_lines(
+        Box::new(Cursor::new("pause\n resume \nfriend left\n")),
+        || {},
+    );
     assert!(matches!(lines.recv_timeout(PATIENCE), Ok(Typed::Pause)));
     assert!(matches!(lines.recv_timeout(PATIENCE), Ok(Typed::Resume)));
     assert!(matches!(
         lines.recv_timeout(PATIENCE),
         Ok(Typed::Note(text)) if text == "friend left"
     ));
-    let unreadable_lines = typed_lines(Box::new(BufReader::new(Unreadable)));
+    let unreadable_lines = typed_lines(Box::new(BufReader::new(Unreadable)), || {});
     assert!(matches!(
         unreadable_lines.recv_timeout(PATIENCE),
         Err(RecvTimeoutError::Disconnected)
     ));
+}
+
+#[test]
+fn wakes_the_command_once_each_typed_line_is_waiting() {
+    let (bell, heard) = mpsc::channel();
+    let lines = typed_lines(Box::new(Cursor::new("pause\nresume\n")), move || {
+        bell.send(()).unwrap_or_default();
+    });
+    assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
+    assert!(matches!(lines.try_recv(), Ok(Typed::Pause)));
+    assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
+    assert!(matches!(lines.try_recv(), Ok(Typed::Resume)));
 }
 
 #[test]
@@ -1495,6 +1615,69 @@ fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
     assert_eq!(sniffer.stop(), Ok(()));
     assert_eq!(frames.len(), 2);
     assert_eq!(frames[1].duration_since(frames[0]), STATISTICS_INTERVAL);
+}
+
+#[test]
+fn stands_still_while_paused_and_prints_every_second_after_the_resume() {
+    let clock = ManualClock::stepped_by_waits();
+    let computer = TestCapture::with(vec![wi_fi()], Opening::Holds);
+    let sniffer = Sniffer::assemble(
+        test_support::engine_on(&clock, computer.clone()).parts(),
+        None,
+    )
+    .expect("the Sniffer starts");
+    let (lines, typed_lines_received) = mpsc::channel();
+    let (asking, asked) = mpsc::channel();
+    let typed: Mutex<Option<Box<dyn BufRead + Send>>> = Mutex::new(Some(Box::new(ChannelLines {
+        lines: typed_lines_received,
+        asking,
+        pending: Cursor::new(Vec::new()),
+    })));
+    let is_done = AtomicBool::new(false);
+    let is_interrupted = || is_done.load(Ordering::Acquire);
+    let host = test_support::host()
+        .typing(&typed)
+        .interrupted_by(&is_interrupted);
+    let mut output = Pausing {
+        text: String::new(),
+        sniffer: &sniffer,
+        clock,
+        computer,
+        lines,
+        asking: asked,
+        frames: Vec::new(),
+        is_done: &is_done,
+        is_listening: false,
+    };
+    let followed = follow(
+        &sniffer,
+        Some(&Choice::Automatic),
+        Some(Duration::from_secs(600)),
+        &mut output,
+        &host,
+        &Frames::default(),
+        None,
+    );
+    assert_eq!(followed, Ok(()), "{followed:?}");
+    let frames = mem::take(&mut output.frames);
+    let text = mem::take(&mut output.text);
+    drop(output);
+    let peer_count = sniffer.capture().peer_count;
+    assert_eq!(sniffer.stop(), Ok(()));
+    assert_eq!(
+        frames.iter().filter(|(_, is_paused)| *is_paused).count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(frames.len(), 11, "{text}");
+    for pair in frames.windows(2).take(4) {
+        assert_eq!(pair[1].0.duration_since(pair[0].0), STATISTICS_INTERVAL);
+    }
+    for pair in frames.windows(2).skip(5) {
+        assert_eq!(pair[1].0.duration_since(pair[0].0), STATISTICS_INTERVAL);
+    }
+    assert_eq!(peer_count, 10, "{text}");
+    assert!(!text.contains("198.51.100.77"), "{text}");
 }
 
 #[test]
