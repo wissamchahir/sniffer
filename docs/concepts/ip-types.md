@@ -29,7 +29,7 @@ The lists behind each type are in [ip-data.md](../reference/ip-data.md).
 Game server and Satellite come before Hosting, because several game and satellite networks are also listed as hosting.
 Relay comes before Hosting, because relay exits sit on cloud networks whose published lists cover them too.
 Mobile comes before registered hosting networks, because those lists wrongly count some mobile carriers as hosting.
-The Education and ISP tables come before registered hosting networks too, because ipverse files some research and home networks, like JANET and four of Comcast's, as hosting.
+The Education and ISP tables come before registered hosting networks too, because ipverse files some research and home networks, like JANET, four of Comcast's and Grain's, as hosting.
 Education comes before ISP, because APNIC counts users on university networks too, like 2,726 on MIT's AS3 in its report of 2026-11-13.
 
 ## Rules
@@ -192,6 +192,8 @@ The words `AUTOMOBIL`, `IMMOBIL`, `INMOBIL`, `EXXONMOBIL`, `REISEMOBIL`, `BYTEMO
 Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
 An unverified name says nothing about the type, so the RDAP answers decide it.
 Until a peer's reverse DNS answer settles it, or both lookups finish, its type is provisional, and it shows what the answers so far point to.
+A DNS server that answers a reverse DNS question with a failure, such as server failure (DNS status 9002), has answered with no name, so that lookup counts as finished and the type settles, while Sniffer still asks again later.
+A lookup that got no answer at all, because Windows gave none or the query timed out, still counts as waiting.
 
 #### Carriers that mix home and mobile lines
 
@@ -279,11 +281,16 @@ The network is one of these, or APNIC counts users on it in any country, or APNI
 | Company | Networks                           |
 | ------- | ---------------------------------- |
 | Comcast | AS33654, AS33655, AS33656, AS33665 |
+| Grain   | AS199468                           |
 
 ipverse filed all four as `hosting` on 2026-11-15, while it files Comcast's other networks as `isp`, among them AS7922 and 15 of the 19 networks named `CMCS`, so without this table they read Hosting.
 Each one's [ARIN record](https://rdap.arin.net/registry/autnum/33654) names Comcast Cable Communications, LLC, and each announces only IPv6 blocks inside `2001:558::/29`, which [ARIN](https://rdap.arin.net/registry/ip/2001:559:24d::) lists as COMCAST6NET.
 [Comcast](https://corporate.comcast.com/company/connectivity-platforms) says "Xfinity is the largest Internet provider in the U.S." and sells broadband to businesses through Comcast Business.
 All were read on 2026-11-15.
+ipverse also files Grain Communications' AS199468 as `hosting`, and APNIC's report of 2026-11-15 counts 112,951 users on it, 0.17% of Great Britain's, under the 1% cap of the registered hosting rule, so without this row it reads Hosting.
+Its [RIPE record](https://rdap.db.ripe.net/autnum/199468) names GRAIN COMMUNICATIONS LIMITED, and [Grain](https://www.grainconnect.com/) sells "Full Fibre" home plans.
+[RIPE Atlas](https://atlas.ripe.net/probes/10006/) probe 10006 on the network is tagged `home` and `dsl`.
+All were read on 2026-11-18.
 
 ### Unknown
 

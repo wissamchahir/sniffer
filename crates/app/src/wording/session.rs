@@ -18,6 +18,7 @@ pub(crate) fn peer_state(state: State) -> String {
         State::Joined => "joined".to_owned(),
         State::Left => "left".to_owned(),
         State::Paused => "paused".to_owned(),
+        State::NoDirectLink => "no direct link".to_owned(),
     }
 }
 

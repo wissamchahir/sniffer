@@ -619,7 +619,7 @@ Before the first answer it says `no answer yet`; while no echo has been lost it 
 A frame waits until the line has sent the echo a run's start or resume asks for, which gives up after one second, and the line appears only once an echo has run.
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
-The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, joined`, `Player, left, 1 rejoin`, `Unconfirmed, joined`, `Service, joined` or `Relay, joined`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
+The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, joined`, `Player, left, 1 rejoin`, `Unconfirmed, joined`, `Unconfirmed, no direct link`, `Service, joined` or `Relay, joined`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
 With `--numbers REPORT`, the Lobby line, such as `Lobby since 2026-11-17 22:25:58 UTC, 24 players`, counts the players that are joined, and its time is when the lobby's first player sent its first packet, as [peers.md](../concepts/peers.md#players-in-the-lobby) says.
 With `--numbers REPORT`, the `Stayed` column adds the time the peer stayed this session, summed over its stays, so time away is left out; without a report it says `Unknown`.
 The `Seen before` column counts the sessions in `History.sqlite` before the one being captured, read once when the peer first appears, so it does not change when the current session saves.
@@ -1533,7 +1533,8 @@ Usage: `sniffer type ADDRESS... [--json]`
 
 `(stale)` marks a match from a list that is stale, and `(provisional)` a type that RDAP or reverse DNS could still change.
 `(tunnel)` marks a 6to4 or Teredo address, and `(location unreliable)` a Mobile or Relay type, both beside the type, as [ip-types.md](../concepts/ip-types.md) says.
-`type` asks RDAP and reverse DNS about each public address and waits for both lookups to finish before it decides a type, so `(provisional)` stays only while a lookup still waits or will retry, such as offline.
+`type` asks RDAP and reverse DNS about each public address and waits for both lookups to finish before it decides a type, so `(provisional)` stays only while a lookup still waits or will retry after no answer at all, such as offline.
+A reverse DNS question a server answered with a failure counts as finished with no name, so it doesn't keep a type provisional.
 `types` decides a type from the lists and from the RDAP and reverse DNS answers that have arrived during its capture.
 With `--json`, it prints `peers`, each address's row as `watch --save FILE.json` writes it, with every column under [Saving the table](#saving-the-table), where `type`, `matched_kind`, `matched_name` and `is_provisional` hold its IP type.
 

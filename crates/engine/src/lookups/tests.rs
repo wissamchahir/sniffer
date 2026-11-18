@@ -26,6 +26,7 @@ const FAILED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 162);
 const UNASKED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 163);
 const NO_NAME: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 164);
 const REJECTED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 166);
+const SERVER_FAILED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 168);
 
 fn at() -> SystemTime {
     test_support::clock()
@@ -121,7 +122,7 @@ fn heard() -> AnswerSet {
     lookups.work_hostname(
         FAILED,
         Pending::Retrying {
-            reason: LookupFailure::Hostname(HostnameFailure::Record(9002)),
+            reason: LookupFailure::Hostname(HostnameFailure::NoResult),
             host: Host::Open,
         },
     );
@@ -201,6 +202,57 @@ fn answers_the_ip_types_with_what_each_lookup_found() {
             answered_offline.registered(IpAddr::V4(FAILED)),
         ),
         (Answer::Offline, Answer::Offline)
+    );
+}
+
+fn mobile_registration(address: Ipv4Addr) -> Registration {
+    Registration {
+        first_address: IpAddr::V4(address),
+        last_address: IpAddr::V4(address),
+        name: Some("EXAMPLE-MOBILE".to_owned()),
+        organization: Some("Example Mobile".to_owned()),
+        country: None,
+        abuse: None,
+        remarks: Vec::new(),
+    }
+}
+
+#[test]
+fn settles_a_type_when_the_server_answered_reverse_dns_with_a_failure() {
+    let mut lookups = Lookups::default();
+    for address in [SERVER_FAILED, FAILED] {
+        lookups.admit(public(address), KeptAnswers::default());
+        lookups.set_link(Link::Up);
+        lookups.settle_registration(address, Settled::Found(mobile_registration(address)), at());
+    }
+    lookups.work_hostname(
+        SERVER_FAILED,
+        Pending::Retrying {
+            reason: LookupFailure::Hostname(HostnameFailure::Record(9002)),
+            host: Host::Open,
+        },
+    );
+    lookups.work_hostname(
+        FAILED,
+        Pending::Retrying {
+            reason: LookupFailure::Hostname(HostnameFailure::NoResult),
+            host: Host::Open,
+        },
+    );
+    let answered = lookups.answered([SERVER_FAILED, FAILED]);
+    assert_eq!(
+        answered.hostname(IpAddr::V4(SERVER_FAILED)),
+        Answer::Nothing
+    );
+    assert_eq!(answered.hostname(IpAddr::V4(FAILED)), Answer::Waiting);
+    let lists = Lists::default();
+    let settled = lists.observe(SERVER_FAILED, &answered).classification;
+    assert!(matches!(settled, Classification::Known(_)), "{settled:?}");
+    assert_eq!(settled.ip_type(), IpType::Mobile);
+    let waiting = lists.observe(FAILED, &answered).classification;
+    assert!(
+        matches!(waiting, Classification::Provisional(_)),
+        "{waiting:?}"
     );
 }
 

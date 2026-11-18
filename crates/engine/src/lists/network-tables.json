@@ -67,7 +67,8 @@
     {"table": "isp", "company": "Comcast", "network": 33654, "holder": "Comcast Cable Communications, LLC", "source": "https://rdap.arin.net/registry/autnum/33654", "checked": "2026-11-16"},
     {"table": "isp", "company": "Comcast", "network": 33655, "holder": "Comcast Cable Communications, LLC", "source": "https://rdap.arin.net/registry/autnum/33655", "checked": "2026-11-16"},
     {"table": "isp", "company": "Comcast", "network": 33656, "holder": "Comcast Cable Communications, LLC", "source": "https://rdap.arin.net/registry/autnum/33656", "checked": "2026-11-16"},
-    {"table": "isp", "company": "Comcast", "network": 33665, "holder": "Comcast Cable Communications, LLC", "source": "https://rdap.arin.net/registry/autnum/33665", "checked": "2026-11-16"}
+    {"table": "isp", "company": "Comcast", "network": 33665, "holder": "Comcast Cable Communications, LLC", "source": "https://rdap.arin.net/registry/autnum/33665", "checked": "2026-11-16"},
+    {"table": "isp", "company": "Grain", "network": 199468, "holder": "GRAIN COMMUNICATIONS LIMITED", "source": "https://rdap.db.ripe.net/autnum/199468", "checked": "2026-11-18"}
   ],
   "words": [
     {"table": "hostname-mobile-part", "word": "mobile", "source": "Sniffer's own choice, unmeasured", "checked": "2026-11-15"},

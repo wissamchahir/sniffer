@@ -56,11 +56,12 @@ While capturing live, Sniffer reads the company lists as `sniffer analyse` does,
 
 A peer is joined or left, and Sniffer never decides either from how long a peer was silent, because a silence can always end.
 
-| State        | Which packets make it                                                                                          |
-| ------------ | -------------------------------------------------------------------------------------------------------------- |
-| Joined       | The peer's first packet, or packets both ways after the peer left                                              |
-| Left         | A player's first packet of the Goodbye size, in either direction                                               |
-| Paused       | You paused the capture, the adapter went away, or a run failed and kept its peers                              |
+| State          | Which packets make it                                                                                          |
+| -------------- | -------------------------------------------------------------------------------------------------------------- |
+| Joined         | The peer's first packet, or packets both ways after the peer left                                              |
+| Left           | A player's first packet of the Goodbye size, in either direction                                               |
+| Paused         | You paused the capture, the adapter went away, or a run failed and kept its peers                              |
+| No direct link | Packets from your console to an address that never answered, once the console sent on to every joined player |
 
 The Goodbye size is the game's goodbye, which `sniffer analyse` measures as the size of the last packet the console sends most players.
 In GTA Online it's 67 bytes.
@@ -72,6 +73,18 @@ A goodbye counts only from a player, so a company server or an unconfirmed addre
 After a player left, a packet of the Goodbye size never starts a new stay, so the second goodbye of a clean departure counts no rejoin.
 Any other packet starts a new stay and counts a rejoin once packets have gone both ways since the peer left.
 A game that sends no goodbye, or a player whose console never stops sending to it, keeps the peer joined until the capture ends.
+
+## No direct link
+
+Some addresses get a burst of packets from your console and never answer.
+In the recordings of 2026-11-17 and 18, seven addresses in the day recording and one in the night recording got 16 to 22 packets from the console in 4.07 to 4.27 seconds, alternating between the address's own port and the game's port, and never sent a packet back.
+Nothing in those packets says the console gave up, and an address that answers late is a player like any other, so Sniffer never waits a length of time for it.
+It looks at the order of your console's packets instead: once your console has sent a packet to every player that is joined, after its last packet to the address, the console went on without it, and the Session column says `Unconfirmed, no direct link`.
+Only the players your console sent to after its first packet to the address count, so an old lobby's players that still wait for their goodbye hold nothing back.
+With no joined player to compare with, the address stays `Unconfirmed, joined`.
+The address never joined, so it never counts in the lobby, and a packet from it ends the state, since it then answered.
+In the day recording, three addresses that answered after three or more packets from the console showed it for under a second first, because nothing before their first answer tells them from an address that never will.
+The console must also have sent more packets since the address's last than the most it sent between two of the address's own, so a pace the address itself showed is never read as a stop.
 
 ## Players in the lobby
 

@@ -1,3 +1,4 @@
+mod direct_link;
 mod lobby;
 
 use std::iter;

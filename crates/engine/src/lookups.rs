@@ -75,6 +75,16 @@ impl Pending {
         };
         *host = new;
     }
+
+    fn has_server_reply(&self) -> bool {
+        matches!(
+            self,
+            Self::Retrying {
+                reason: LookupFailure::Hostname(HostnameFailure::Record(_)),
+                ..
+            }
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -398,6 +408,7 @@ impl ip_types::LookupAnswers for AnswerSet {
 
 fn answer<T, U>(lookup: Lookup<T>, read: impl FnOnce(T) -> U) -> Answer<U> {
     match lookup {
+        Lookup::Pending(pending) if pending.has_server_reply() => Answer::Nothing,
         Lookup::Pending(_) => Answer::Waiting,
         Lookup::Offline => Answer::Offline,
         Lookup::Failed(_) | Lookup::Nothing => Answer::Nothing,

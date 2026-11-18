@@ -400,7 +400,7 @@ session_last_rejoin, session_stayed_seconds
 A value the row does not hold is an empty field in CSV and `null` in JSON, and a measured zero stays 0.
 `last_packet`, the session times, each `*_peak_at` and every `*_source_date` are RFC 3339 UTC, with a fraction only when the time has one, and `session_stayed_seconds` is a raw number of seconds, with a fraction when the stay has one.
 `text::rfc3339(time)` writes that form, with a fraction only when the time has one.
-`session_kind` is `unconfirmed`, `player`, `relay` or `service`; `session_state` is `joined`, `left` or `paused`.
+`session_kind` is `unconfirmed`, `player`, `relay` or `service`; `session_state` is `joined`, `left`, `paused` or `no-direct-link`.
 `owner` is the class `sniffer analyse` gives the address from its network, `unlisted`, `company` or `party-host`.
 `matched_kind` is `list`, `company`, `network`, `hostname`, `registration` or `nothing`.
 `country_source`, `place_source`, `network_source`, `classification_source`, `organization_source` and `hostname_source` hold the origin that gave the value, as `OWNER KEY`, `RDAP` or `reverse DNS`, and the `*_source_date` column beside each holds that source's `as_of`.
@@ -850,7 +850,7 @@ for row in &sightings.rows {
 | Type                         | Values                                                                                                                                                                                                                                                                                          |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session::Kind`              | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                                                                                                                                                                     |
-| `session::State`             | `Joined`, `Left`, `Paused`                                                                                                                                                                                                                                                                      |
+| `session::State`             | `Joined`, `Left`, `Paused`, `NoDirectLink`                                                                                                                                                                                                                                                      |
 | `session::Member`       | `address`, `kind`, `state`, `times: Times` with its `rejoins`, `latest: Join`, `earlier: &[Join]`                                                                                                                                                                                               |
 | `session::Join`              | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                                                                                                                                                                             |
 | `sightings::SessionSighting` | `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                    |
@@ -945,7 +945,7 @@ A `Sighting`'s place is a city from an operator geofeed or a region and city fro
 `Datagram::sender_hardware` carries the frame's sender, the console for `Sent` and the router for `Received`, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, which `sniffer.sightings().devices` lists, keeps the devices that send.
 `Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.
 
-`lookups::AnswerSet` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
+`lookups::AnswerSet` implements `ip_types::LookupAnswers`; a lookup that will retry after no answer at all reads as still waiting, so that type stays provisional, while a final failure, or a reverse DNS lookup a server answered with a failure (`HostnameFailure::Record`), reads as nothing and lets the type settle.
 
 ## Hiding peers
 

@@ -675,8 +675,14 @@ fn names_every_match_kind_and_every_session_word() {
         ["unconfirmed", "player", "relay", "service"]
     );
     assert_eq!(
-        [State::Joined, State::Left, State::Paused].map(state_key),
-        ["joined", "left", "paused"]
+        [
+            State::Joined,
+            State::Left,
+            State::Paused,
+            State::NoDirectLink
+        ]
+        .map(state_key),
+        ["joined", "left", "paused", "no-direct-link"]
     );
 }
 

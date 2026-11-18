@@ -750,5 +750,6 @@ fn state_key(state: State) -> StaticText<'static> {
         State::Joined => "joined",
         State::Left => "left",
         State::Paused => "paused",
+        State::NoDirectLink => "no-direct-link",
     }
 }

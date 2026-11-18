@@ -104,7 +104,8 @@ While capturing live, Sniffer reads the company lists from the AS list built int
 
 ## IP types
 
-A peer's type stays provisional until its RDAP and reverse DNS lookups finish; a lookup that will retry keeps it provisional.
+A peer's type stays provisional until its RDAP and reverse DNS lookups finish; a lookup that will retry after no answer at all keeps it provisional.
+A reverse DNS lookup that a server answered with a failure counts as finished with no name, so its type settles.
 Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-types.md).
 
 ## Storage
