@@ -291,7 +291,7 @@ pub(crate) fn owner(owner: Owner) -> &'static str {
     match owner {
         Owner::Unlisted => "Unlisted",
         Owner::Company => "Company",
-        Owner::PartyHost => "PartyHost",
+        Owner::PartyHost => "Party host",
     }
 }
 

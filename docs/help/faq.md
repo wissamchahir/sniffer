@@ -25,7 +25,8 @@ No. Sniffer never looks up usernames, and shows each peer's address, country, ne
 
 ## Does anything I save leave the PC?
 
-No. Your labels, lists, notes and history stay on the PC, and only the list downloads, RDAP and reverse DNS leave it, as [privacy.md](../concepts/privacy.md) says.
+No. Your labels, lists, notes and history stay on the PC.
+What leaves it is the list downloads, RDAP and reverse DNS lookups, your line's echo to `1.1.1.1` unless you changed the target, and the echoes of `sniffer ping` and `sniffer traceroute`, as [privacy.md](../concepts/privacy.md) says.
 
 ## How does Sniffer know a peer's local time?
 

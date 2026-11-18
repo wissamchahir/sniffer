@@ -24,7 +24,7 @@ Each played both ways with hundreds of packets and left with its lobby, like the
 Sniffer counts such an address even when the capture starts after it joined.
 The Microsoft addresses in those recordings got packets from the game's port and never answered, so they stay services.
 Sony's party chat isn't in the recordings, so a Sony address that never answers on the game's port stays a party host.
-Such an address counts as a player, and `sniffer analyse` counts it as a player when it measures the session numbers, but its Owner column still says PartyHost, because the Owner column names the network and the Session column says what the peer did.
+Such an address counts as a player, and `sniffer analyse` counts it as a player when it measures the session numbers, but its Owner column still says Party host, because the Owner column names the network and the Session column says what the peer did.
 
 ## Players behind one address
 
@@ -41,14 +41,15 @@ No timer decides this, only the order in which the ports sent.
 
 Sniffer also says whose network a peer is on, the same class `sniffer analyse` gives it.
 
-| Owner     | Means                                                                              |
-| --------- | ---------------------------------------------------------------------------------- |
-| Unlisted  | A network on no company list                                                       |
-| Company   | A game company's network, Rockstar's AS46555 or AS202021                           |
-| PartyHost | A party host's network, Sony's AS33353 or AS25562, or Microsoft's AS8075           |
+| Owner      | Means                                                                    |
+| ---------- | ------------------------------------------------------------------------ |
+| Unlisted   | A network on no company list                                             |
+| Company    | A game company's network, such as Rockstar's AS46555 or Valve's AS32590  |
+| Party host | A party host's network, Sony's AS33353 or AS25562, or Microsoft's AS8075 |
 
-`sniffer watch --columns all` shows it in the Owner column, with or without a report, and `sniffer details ADDRESS` prints it too.
+`sniffer watch --columns all` shows it in the Owner column, with or without a report, and `sniffer details ADDRESS` and `sniffer peer` print it too.
 The class comes from the AS list built into `sniffer.exe`, so `sniffer analyse`, `sniffer watch` and `sniffer details` give one address the same owner.
+The Company networks are the `game-company` table of `network-tables.json`, Rockstar, Valve, Blizzard, Riot and Bungie, each with its RDAP record, so their servers never count as players.
 Only a Company or PartyHost network can make a peer a relay or a service, unless it answered on the game's port, and telling which takes a report, as below.
 
 An address becomes a player once one packet has gone each way, which is when it joined.

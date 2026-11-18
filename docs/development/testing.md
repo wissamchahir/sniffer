@@ -108,8 +108,8 @@ Each check is one command anyone can run from the repository's root.
 | ---------------- | --------------------------------------------------------------------------- | --------------------------------------------------- |
 | The secret scan  | `git ls-files -z \| xargs -0 betterleaks dir --redact`, with betterleaks 1.10.0 | Before every commit                                 |
 | Formatting       | `cargo fmt --all --check`                                                   | Before a commit that changes Rust or a Cargo file   |
-| TOML formatting  | `tombi format --check --offline`, with tombi 1.11.2                         | Before a commit that changes a TOML file            |
 | Clippy           | The command below, and the same with the machine's own `--target`           | Before a commit that changes Rust or a Cargo file   |
+| Release Clippy   | The loop below, and the same with the machine's own `--target`              | Before a commit that changes Rust or a Cargo file   |
 | The tests        | `cargo test --workspace --locked`                                           | Before a commit that changes Rust or a Cargo file   |
 | The Windows tests | `cargo test --workspace --locked` on Windows 11 with Npcap                 | Before a merge                                      |
 | Coverage         | `cargo llvm-cov --workspace --locked --show-missing-lines`, with cargo-llvm-cov 0.9.1, which lists the lines no test runs | By hand, once per milestone |
@@ -131,6 +131,14 @@ Anyone can run the same Clippy lints:
 ```text
 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
 ```
+
+The release lint builds each crate alone, as a release does, with none of the engine's `testing` feature that the app's tests switch on for the whole workspace:
+
+```text
+for package in sniffer sniffer-benchmark sniffer-bindings sniffer-engine; do cargo clippy -p "$package" --locked --target x86_64-pc-windows-msvc -- -D warnings; done
+```
+
+Without it, code that only tests use passes the workspace run, and the release build fails on it.
 
 The lints themselves are in the repository, so a plain `cargo clippy` and the editor show the same ones.
 The panic rules `unwrap_used`, `expect_used`, `panic`, `indexing_slicing` and `string_slice` are in the `[workspace.lints.clippy]` table of `Cargo.toml`, and `clippy.toml` lets tests use them.
@@ -244,5 +252,5 @@ Run it once per milestone on the same Windows 11 machine, on the same recording 
 To compare two commits, build each and run the same command on the same file, because the table always describes the build it runs in.
 A milestone has regressed when a number is worse than the last milestone's by more than the spread of its runs.
 The benchmark waits at most 60 seconds for one step, the load measurement's own deadline, so a stuck replay ends instead of hanging.
-The replay waits for room in the capture service's queue, keeping at most 16,380 datagrams ahead of what the engine has handled, half the queue's ceiling of 32,760.
+The replay waits for room in the capture service's queue, keeping at most 16,382 datagrams ahead of what the engine has handled, half the queue's ceiling of 32,765.
 The benchmark fails, with the count, when the engine left any datagram behind, so a replay that overflowed the queue never prints a rate.

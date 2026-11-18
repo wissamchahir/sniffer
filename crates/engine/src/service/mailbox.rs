@@ -11,7 +11,7 @@ use super::probe::{Errand, Probe};
 use super::worker::{Stop, Worker};
 
 pub(crate) const MAILBOX_CEILING: usize = 0x8000;
-const RUN_LETTER_RESERVE: usize = 8;
+pub(crate) const RUN_LETTER_RESERVE: usize = 3;
 #[expect(
     clippy::as_conversions,
     reason = "a const cannot call From, and this widening never truncates"

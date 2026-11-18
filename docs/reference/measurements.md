@@ -24,7 +24,7 @@ A number that comes from none is a defect, and every row below that still says i
 | How long the flood test drains                            | 10 seconds after the blast                               | Chosen, so the backlog measured at the end has time to clear                                                                                                                                          |
 | The load measurement's deadline                           | 60 seconds                                               | Chosen, above the 1.7 seconds the slowest measured shape took to handle what reached it, so a stuck run still ends                                                                                    |
 | A benchmark replay's deadline                             | 60 seconds                                               | Chosen, the load measurement's deadline, so a stuck replay ends instead of hanging                                                                                                                    |
-| Datagrams a benchmark replay keeps ahead of the engine | 16,380 | Chosen: half the capture queue's ceiling of 32,760 datagrams, so the service's other letters, which count toward that ceiling, always find room; windows of 64, 1,000 and 16,000 replayed `gta-2026-11-17.txt` in the same time on an Apple M1 Pro on 2026-11-18 |
+| Datagrams a benchmark replay keeps ahead of the engine | 16,382 | Chosen: half the capture queue's ceiling of 32,765 datagrams, so the service's other letters, which count toward that ceiling, always find room; windows of 64, 1,000 and 16,000 replayed `gta-2026-11-17.txt` in the same time on an Apple M1 Pro on 2026-11-18 |
 
 How fast the capture was measured to run is in [limits.md](limits.md).
 
@@ -47,7 +47,7 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 | Number                                           | Value          | From                                                                                                                                                                                                  |
 | ------------------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A service's queue ceiling                        | 32,768 letters | Chosen: the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449` in [limits.md](limits.md), and above the 20,000-peer limit, so one packet from every peer fits |
-| Letters a queue keeps for a run's start, pause, resume and close | 8 letters | Chosen, two of each of the four run letters, so a run that pauses and resumes once still opens and closes; not measured, see [limits.md](limits.md) |
+| Letters a queue keeps for a run's start, pause, resume and close | 3 letters | The most run letters one command sends, counted from the capture service: a start refused while a run is open sends the old run's close, the new run's start and its close, and `the_most_run_letters_one_command_sends_is_what_each_queue_reserves` pins it, so one command's letters always arrive whole; see [limits.md](limits.md) |
 | Packets in one history letter                    | At most 64     | Measured on a Windows 11 machine with 8 logical cores on 2026-11-15: one letter to history cost about 325 ns of a known-peer packet, so at 64 a letter it costs about 5 ns, under 1% of the packet; with it `measures_the_most_datagrams_the_capture_service_handles` took a known-peer packet from 973 to 765 ns at the median of ten interleaved runs at high priority (from 966,751 / 1,027,608 / 1,515,321 to 1,188,327 / 1,306,929 / 1,684,207 a second, lowest / median / highest), faster in all ten pairs |
 | Memory one queued letter takes                   | 48 bytes       | Measured in the hardening flood at `8dd76e7`, the growth per datagram a service falls behind                                                                                                          |
 | How long a stop waits for one service            | 30 seconds     | Chosen, the same patience as a capture start, so a handler that never returns fails with a message instead of hanging                                                                                 |
@@ -170,7 +170,7 @@ The network-tables size is that of the copy built into the .exe, since its addre
 | apnic                    | 3,907,689      |
 | origin-asn file          | 10,606,287     |
 | origin-asn checksum      | 82             |
-| network-tables           | 17,535         |
+| network-tables           | 18,262         |
 | dbip-city-lite           | 60,125,343     |
 | dbip-country-lite        | 4,205,904      |
 | dbip-city-lite unpacked  | 126,873,350    |

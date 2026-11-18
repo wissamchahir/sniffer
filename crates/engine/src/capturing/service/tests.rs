@@ -21,7 +21,8 @@ use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::Defect;
 use crate::service::{
-    Cause, Changes, Handle, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, start,
+    Cause, Changes, Handle, MAILBOX_CEILING, Mailbox, Moment, RUN_LETTER_RESERVE, Reply, Service,
+    Sink, start,
 };
 use crate::special::Registry;
 use crate::test_support::{Opening, TestCapture, settle, until};
@@ -605,6 +606,32 @@ fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
         ),
         "{delivered:?}"
     );
+}
+
+#[test]
+fn the_most_run_letters_one_command_sends_is_what_each_queue_reserves() {
+    let bench = Bench::start(working());
+    let heard = subscribed(&bench);
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+    bench
+        .capture
+        .refuse_opens(Some(Unopened::Thread(Message::new("no thread"))));
+    let before = bench.handle.read(Capturing::runs_sent);
+    assert!(bench.handle.has_sent(Command::start()));
+    let delivered: Vec<Feed> = (0_i32..3_i32)
+        .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
+        .collect();
+    assert!(
+        matches!(
+            delivered.as_slice(),
+            [Feed::Closed(_), Feed::Started(_), Feed::Closed(_)]
+        ),
+        "{delivered:?}"
+    );
+    let sent = bench.handle.read(Capturing::runs_sent) - before;
+    assert_eq!(usize::try_from(sent), Ok(RUN_LETTER_RESERVE));
 }
 
 #[test]

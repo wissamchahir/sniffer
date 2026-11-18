@@ -49,43 +49,6 @@ One evening's recording at the console can measure every number the peer rules n
 Ctrl+C ends the recording through Sniffer's shutdown, so it keeps every packet and note it holds and writes its end line.
 Name each recording without an address in its name, and `sniffer analyse FILE --save NEW` then saves its session numbers, which name no address, for `sniffer watch --numbers NEW`.
 
-## The ground-truth sheet
-
-A recording of a friend's session shows what the packets looked like, and only the friend can say what their connection was.
-Write one row for each friend session in a sheet kept beside its recording, so each number the recording shows can be judged against a known answer.
-The columns are Sniffer's own choice, from the passive capture plan of 2026-11-15, and neither the sheet nor the recording sets a threshold: the recordings of many sessions, read against their sheets, do.
-
-```text
-| Recording | Date and time | Lobby type | Others in the lobby | Public address | Carrier or ISP | Link type | Device in the middle | Console | Hotspot phone | Hotspot band | Carrier plan | VPN provider | VPN protocol | VPN server country | VPN exit address | NAT type | Alone on the connection |
-| --------- | ------------- | ---------- | ------------------- | -------------- | -------------- | --------- | -------------------- | ------- | ------------- | ------------ | ------------ | ------------ | ------------ | ------------------ | ---------------- | -------- | ----------------------- |
-|           |               |            |                     |                |                |           |                      |         |               |              |              |              |              |                    |                  |          |                         |
-```
-
-| Column                  | What to write                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------- |
-| Recording               | The recording's file name, with no address in it                                            |
-| Date and time           | With the time zone                                                                          |
-| Lobby type              | The kind of lobby, as the game names it                                                     |
-| Others in the lobby     | Who else was in the lobby                                                                   |
-| Public address          | The friend's public address, as the friend reads it                                         |
-| Carrier or ISP          | The name of the friend's carrier or internet provider                                       |
-| Link type               | Fibre, cable, DSL, phone hotspot, 5G home router, LTE router, VPN or Starlink               |
-| Device in the middle    | The phone's model and operating system, or the router's model                               |
-| Console                 | PS5 or PS4                                                                                  |
-| Hotspot phone           | For a hotspot, the phone's name                                                             |
-| Hotspot band            | For a hotspot, Wi-Fi 2.4 GHz, Wi-Fi 5 GHz, USB or Bluetooth                                 |
-| Carrier plan            | For a hotspot, the carrier's plan                                                           |
-| VPN provider            | For a VPN, the provider                                                                     |
-| VPN protocol            | For a VPN, WireGuard, OpenVPN over UDP or OpenVPN over TCP                                  |
-| VPN server country      | For a VPN, the server's country                                                             |
-| VPN exit address        | For a VPN, the address the friend sees for the VPN's exit, not only the friend's own        |
-| NAT type                | The NAT type the PS5's network test shows, and any other in-game setting the friend changed |
-| Alone on the connection | Whether the friend was the only one using the connection                                    |
-
-Sniffer runs only on your PC, and nothing is installed on a friend's PC or network: the friend only plays on their own console and connection, in your lobby.
-A friend gives their own consent, and reads their own public address aloud from any page that shows it, so the sheet holds the true answer.
-A friend's address stays on your PC like every label, so keep the sheet in the same folder as the recordings and out of the repository.
-
 ## The format
 
 Every line is in [recording-format.md](../reference/recording-format.md).

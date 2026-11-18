@@ -27,6 +27,7 @@ pub enum Weekday {
 }
 
 impl Weekday {
+    #[cfg(any(windows, test, feature = "testing"))]
     pub(crate) fn after_sunday(days: i64) -> Option<Self> {
         Self::VARIANTS.get(usize::try_from(days).ok()?).copied()
     }

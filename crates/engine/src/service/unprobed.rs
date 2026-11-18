@@ -17,7 +17,11 @@ impl Probe {
         Self
     }
 
-    pub(super) fn follow<S: Service>(&self, _clock: &Clock, _letters: &Letters<S>) {}
+    pub(super) fn follow<S>(&self, _clock: &Clock, _letters: &Letters<S>)
+    where
+        S: Service,
+    {
+    }
 
     pub(super) fn enter(&self) -> Visit {
         Visit
@@ -29,7 +33,10 @@ impl Probe {
 
     pub(super) fn waited_to_drain(&self) {}
 
-    pub(super) fn errand<S: Service>(&self, _letters: &Letters<S>) -> Errand {
+    pub(super) fn errand<S>(&self, _letters: &Letters<S>) -> Errand
+    where
+        S: Service,
+    {
         Errand
     }
 }
@@ -55,9 +62,12 @@ impl Askers {
         Self
     }
 
-    pub(super) fn answer_idle(&mut self) {}
+    pub(super) fn answer_idle(&self) {}
 
-    pub(super) fn has_answered_flush<S: Service>(&mut self, _letter: Letter<S>) -> bool {
+    pub(super) fn has_answered_flush<S>(&self, _letter: Letter<S>) -> bool
+    where
+        S: Service,
+    {
         false
     }
 }

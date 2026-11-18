@@ -584,6 +584,22 @@ fn reads_pause_resume_and_notes_from_the_lines_you_type() {
 }
 
 #[test]
+fn keeps_reading_notes_after_a_line_that_is_not_text() {
+    let lines = typed_lines(
+        Box::new(Cursor::new(b"count 2\xff9\r\nfriend left\r\n".to_vec())),
+        || {},
+    );
+    assert!(matches!(
+        lines.recv_timeout(PATIENCE),
+        Ok(Typed::Note(text)) if text == "count 2\u{fffd}9"
+    ));
+    assert!(matches!(
+        lines.recv_timeout(PATIENCE),
+        Ok(Typed::Note(text)) if text == "friend left"
+    ));
+}
+
+#[test]
 fn wakes_the_command_once_each_typed_line_is_waiting() {
     let (bell, heard) = mpsc::channel();
     let lines = typed_lines(Box::new(Cursor::new("pause\nresume\n")), move || {

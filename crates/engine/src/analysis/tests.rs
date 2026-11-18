@@ -207,6 +207,7 @@ fn names_the_owner_of_a_built_in_address_as_the_analyser_does() {
     for (address, expected) in [
         (Ipv4Addr::new(104, 255, 104, 10), Owner::Company),
         (Ipv4Addr::new(185, 56, 64, 1), Owner::Company),
+        (Ipv4Addr::new(155, 133, 226, 1), Owner::Company),
         (Ipv4Addr::new(51, 137, 137, 111), Owner::PartyHost),
         (INTERNET_PEER, Owner::Unlisted),
     ] {

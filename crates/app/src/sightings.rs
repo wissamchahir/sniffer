@@ -214,6 +214,13 @@ pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) ->
             )),
             sighting.classification_source,
         ),
+        sighting.classification_source.map(|_| {
+            sourced(
+                wording::OWNER_LABEL,
+                wording::owner(sighting.owner),
+                wording::OWNER_SOURCE,
+            )
+        }),
         detail(
             organization,
             sighting.organization.as_deref().map(wording::shown),

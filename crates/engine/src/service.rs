@@ -32,10 +32,10 @@ pub use lifecycle::{Cause, FinishError, Handle, Stopped};
 pub(crate) use lifecycle::{FINISH_PATIENCE, cause_of};
 use lifecycle::{Lifecycle, Running};
 pub use mailbox::DATAGRAM_CEILING;
-#[cfg(test)]
-pub(crate) use mailbox::MAILBOX_CEILING;
 pub use mailbox::{Cancel, Commands, Mailbox};
 use mailbox::{Inbox, Letter, Letters};
+#[cfg(test)]
+pub(crate) use mailbox::{MAILBOX_CEILING, RUN_LETTER_RESERVE};
 pub use mailbox::{Reply, Sink};
 use publisher::Unannounced;
 #[cfg(test)]
@@ -336,6 +336,9 @@ where
 {
     let visit = driver.inbox.probe.enter();
     let ran = panic::catch_unwind(AssertUnwindSafe(|| driver.run()));
+    if let Err(payload) = &ran {
+        driver.lifecycle.die(cause_of(payload.as_ref()));
+    }
     let ended = panic::catch_unwind(AssertUnwindSafe(|| {
         driver.service.end(driver.clock.now());
     }));

@@ -240,7 +240,7 @@ fn words_how_the_recording_ended_and_each_peers_network() {
             "### Peer 1: 185.56.65.1, unknown country, Rockstar Games (AS46555), Company\n"
         )
     );
-    assert!(written.contains("### Peer 2: 100.42.96.9, unknown country, Sony Interactive Entertainment (AS33353), PartyHost\n"));
+    assert!(written.contains("### Peer 2: 100.42.96.9, unknown country, Sony Interactive Entertainment (AS33353), Party host\n"));
     let mut cut = peers.to_vec();
     cut.push("1793999002.000000 sent".to_owned());
     assert!(report(&facts(&cut)).contains(", 2 packets, cut short, its last line left out\n"));
