@@ -616,7 +616,7 @@ The count lives in the session only, so `History.sqlite` doesn't keep it.
 The Your line line shows the last round-trip time and the RFC 3550 jitter over consecutive answers, with the session's lost echoes out of the echoes sent, and the target from `Sniffer.sqlite`, `1.1.1.1` by default.
 No command changes the target yet.
 Before the first answer it says `no answer yet`; while no echo has been lost it says `no echoes lost`, and after one is lost it keeps both counts, as `3 of 600 lost`.
-A frame waits until the line has sent the echo a run's start or resume asks for, which gives up after one second, and the line appears only once an echo has run.
+A frame waits until the line has sent the echo a run's start or resume asks for, which waits up to 4 seconds for its answer, and the line appears only once an echo has run.
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, joined`, `Player, left, 1 rejoin`, `Unconfirmed, joined`, `Unconfirmed, no direct link`, `Service, joined` or `Relay, joined`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.

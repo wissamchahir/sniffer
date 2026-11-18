@@ -12,6 +12,7 @@ use crate::capturing::{Closing, Feed, Run, RunNumber};
 use crate::datagram::Datagram;
 use crate::service;
 use crate::service::{Changes, Handle, Service as _, Sink, start};
+use crate::test_support;
 use crate::test_support::{
     Asked, FRIEND, GOOGLE, ManualClock, ScriptedPinger, THIS_COMPUTER, reply_after, until,
 };
@@ -223,7 +224,7 @@ fn no_echo_runs_while_paused_or_after_the_capture_closes() {
 }
 
 #[test]
-fn sends_one_echo_each_second_with_a_one_second_timeout() {
+fn sends_one_echo_each_second_with_the_four_second_timeout_of_microsofts_ping() {
     let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     assert_eq!(
@@ -249,6 +250,18 @@ fn sends_one_echo_each_second_with_a_one_second_timeout() {
             .all(|asked| asked.timeout == ECHO_TIMEOUT)
     );
     assert_eq!(started.handle.stop(), Ok(()));
+}
+
+#[test]
+fn the_echo_timeout_is_the_one_measurements_names() {
+    assert_eq!(
+        test_support::measurement("How long one echo waits for its answer"),
+        u64::try_from(ECHO_TIMEOUT.as_millis()).ok()
+    );
+    assert_eq!(
+        test_support::measurement("Time between `sniffer ping` echoes"),
+        Some(ECHO_INTERVAL.as_secs())
+    );
 }
 
 #[test]

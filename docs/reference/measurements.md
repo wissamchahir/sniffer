@@ -55,11 +55,11 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 | Number                                 | Value              | From                                                                                                  |
 | -------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------- |
 | The target of your line's echoes       | 1.1.1.1            | Chosen, Cloudflare's public resolver, so the address is public and answers ICMP without a name lookup |
-| How often `watch` and the line refresh | 1 second           | Chosen, the interval `watch` already refreshes at                                                     |
-| How long one echo waits for its answer | 1 second           | Chosen, the refresh interval, so echoes never overlap                                                 |
+| How often `watch` and the line refresh | 1 second           | Chosen, the interval `watch` already refreshes at; the line sends an echo at most once in it, and an echo that waits longer holds the next one back until it ends, so two never run at once |
+| How long one echo waits for its answer | 4000 milliseconds  | Microsoft's `ping` page, whose `/w` time-out defaults to 4000 milliseconds; a call without an event or routine returns after its time-out, so no echo overlaps the next, [`IcmpSendEcho2`](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmpsendecho2) and [`Icmp6SendEcho2`](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmp6sendecho2) |
 | Results the line keeps                 | 3,600, one hour    | Chosen, one result for each second of an hour                                                         |
 | The echo's payload                     | 32 bytes of zeroes | Microsoft's `ping` page, whose default data size is 32 bytes                                          |
-| The echo reply's spare room            | 32 bytes           | Chosen, above the 8 bytes Microsoft's `IcmpSendEcho` page asks for beyond the payload                 |
+| The echo reply's spare room            | 8 bytes and an `IO_STATUS_BLOCK` | Microsoft's [`IcmpSendEcho2`](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmpsendecho2) and [`Icmp6SendEcho2`](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmp6sendecho2) pages: the reply buffer holds the reply, the request's bytes, 8 bytes for an ICMP error message, and, on the IPv6 page, an `IO_STATUS_BLOCK`; Sniffer leaves all of it for both |
 
 ## Pinging
 

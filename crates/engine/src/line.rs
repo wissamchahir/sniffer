@@ -17,7 +17,7 @@ pub use windows::WindowsPinger;
 
 pub const DEFAULT_TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
 pub const ECHO_INTERVAL: Duration = STATISTICS_INTERVAL;
-pub const ECHO_TIMEOUT: Duration = ECHO_INTERVAL;
+pub const ECHO_TIMEOUT: Duration = Duration::from_millis(4_000);
 pub const LOG_LIMIT: usize = 3_600;
 const NANOSECONDS_PER_TENTH_OF_A_MILLISECOND: u128 = 100_000;
 const HALF_A_TENTH_OF_A_MILLISECOND_IN_NANOSECONDS: u128 =
