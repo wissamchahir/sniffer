@@ -252,5 +252,5 @@ Run it once per milestone on the same Windows 11 machine, on the same recording 
 To compare two commits, build each and run the same command on the same file, because the table always describes the build it runs in.
 A milestone has regressed when a number is worse than the last milestone's by more than the spread of its runs.
 The benchmark waits at most 60 seconds for one step, the load measurement's own deadline, so a stuck replay ends instead of hanging.
-The replay waits for room in the capture service's queue, keeping at most 16,380 datagrams ahead of what the engine has handled, half the queue's ceiling of 32,760.
+The replay waits for room in the capture service's queue, keeping at most 16,382 datagrams ahead of what the engine has handled, half the queue's ceiling of 32,765.
 The benchmark fails, with the count, when the engine left any datagram behind, so a replay that overflowed the queue never prints a rate.

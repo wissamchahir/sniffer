@@ -25,7 +25,7 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 19] = [
     "Last packet",
     HOPS_LABEL,
     "Type",
-    "Owner",
+    OWNER_LABEL,
     "Organization",
     "Label",
     "Seen before",
@@ -33,6 +33,8 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 19] = [
     "Session",
     "Stayed",
 ];
+pub(crate) const OWNER_LABEL: &str = "Owner";
+pub(crate) const OWNER_SOURCE: &str = "from the AS list built into sniffer.exe";
 pub(crate) const HOPS_LABEL: &str = "Hops";
 pub(crate) const HOPS_SOURCE: &str = "from the hop limit of the peer's received packets, against the nearest start value of 64 (IANA's default TTL), 128 (Microsoft's DefaultTTL) or 255, the largest the field holds; a change means the route changed";
 pub(crate) const RATE_FACTOR_LABEL: &str = "Rate factor";

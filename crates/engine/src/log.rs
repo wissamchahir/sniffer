@@ -2,6 +2,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
+use std::process;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,8 +17,6 @@ use crate::text::rfc3339;
 pub const LOG_FILE: &str = "Sniffer.log";
 pub const LOG_CEILING: u64 = 0x0010_0000;
 pub const FOLLOW_INTERVAL: Duration = Duration::from_secs(1);
-
-const PARTIAL: &str = "Sniffer.log.partial";
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Log(Option<Arc<Mutex<Written>>>);
@@ -144,7 +143,7 @@ fn append(path: &Path, line: &[u8]) -> io::Result<()> {
     let length = u64::try_from(line.len()).unwrap_or(u64::MAX);
     if held.saturating_add(length) > LOG_CEILING {
         let kept = newest(path, LOG_CEILING / 2)?;
-        let partial = path.with_file_name(PARTIAL);
+        let partial = path.with_file_name(format!("{LOG_FILE}.{}.partial", process::id()));
         fs::write(&partial, kept)?;
         fs::rename(&partial, path)?;
     }
@@ -303,6 +302,32 @@ mod tests {
         let first = kept.lines().next().expect("a line is kept");
         assert_eq!(first.len() + 1, line.len() + 9, "{first}");
         assert!(!kept.contains(&format!("{:08} ", 0_i32)));
+    }
+
+    #[test]
+    fn trims_through_a_part_file_of_its_own_and_leaves_another_sniffers_alone() {
+        let scratch = Scratch::new();
+        let path = path_in(&scratch.folders());
+        fs::create_dir_all(scratch.folders().local()).expect("the folder is made");
+        let other = path.with_file_name("Sniffer.log.partial");
+        fs::write(&other, "another Sniffer's half-written trim\n").expect("the other is written");
+        let line = "2026-11-16T10:00:00Z service filler started\n";
+        let lines = usize::try_from(LOG_CEILING).expect("the ceiling fits") / line.len() + 1;
+        fs::write(&path, line.repeat(lines)).expect("the log is filled");
+        append(&path, b"newest\n").expect("the line is written");
+        assert!(
+            fs::read_to_string(&path)
+                .expect("the log is read")
+                .ends_with("newest\n")
+        );
+        assert_eq!(
+            fs::read_to_string(&other).expect("the other is kept"),
+            "another Sniffer's half-written trim\n"
+        );
+        let leftovers = fs::read_dir(scratch.folders().local())
+            .expect("the folder is read")
+            .count();
+        assert_eq!(leftovers, 2);
     }
 
     #[test]

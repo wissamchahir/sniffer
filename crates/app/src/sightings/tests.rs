@@ -217,6 +217,28 @@ fn says_unknown_for_a_peer_without_a_rate_factor_and_skips_an_empty_one() {
 }
 
 #[test]
+fn names_a_peers_owner_beside_its_ip_type_with_the_watch_columns_wording() {
+    for (owner, shown) in [
+        (Owner::Unlisted, "Unlisted"),
+        (Owner::Company, "Company"),
+        (Owner::PartyHost, "Party host"),
+    ] {
+        let mut row = sighting([74, 125, 250, 129], None);
+        row.owner = owner;
+        let details = super::peer_details(&row, None);
+        let position = details
+            .iter()
+            .position(|line| line.starts_with("IP type: "))
+            .expect("the IP type is shown");
+        assert_eq!(
+            details.get(position + 1).map(String::as_str),
+            Some(format!("Owner: {shown}, from the AS list built into sniffer.exe").as_str()),
+            "{details:?}"
+        );
+    }
+}
+
+#[test]
 fn names_the_rate_factor_in_a_peers_details_with_what_it_is_measured_against() {
     let mut fast_peer = sighting([74, 125, 250, 129], None);
     fast_peer.rate_factors = Some(fast());
@@ -347,7 +369,7 @@ fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
         column_rows("Address"),
         ["104.255.104.10", "51.137.137.111", "74.125.250.129"]
     );
-    assert_eq!(column_rows("Owner"), ["Company", "PartyHost", "Unlisted"]);
+    assert_eq!(column_rows("Owner"), ["Company", "Party host", "Unlisted"]);
     assert!(!shown(SightingsLayout::Types).contains("Owner"));
 }
 

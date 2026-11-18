@@ -121,7 +121,7 @@ What an address is, such as Local, Hosting, VPN or Game server, decided from the
 _Avoid_: Category, class
 
 **Owner**:
-Whose network a peer is on: Unlisted, Company or PartyHost.
+Whose network a peer is on: Unlisted, Company or Party host.
 _Avoid_: ISP
 
 ## How the engine runs

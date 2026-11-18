@@ -32,10 +32,10 @@ pub use lifecycle::{Cause, FinishError, Handle, Stopped};
 pub(crate) use lifecycle::{FINISH_PATIENCE, cause_of};
 use lifecycle::{Lifecycle, Running};
 pub use mailbox::DATAGRAM_CEILING;
-#[cfg(test)]
-pub(crate) use mailbox::MAILBOX_CEILING;
 pub use mailbox::{Cancel, Commands, Mailbox};
 use mailbox::{Inbox, Letter, Letters};
+#[cfg(test)]
+pub(crate) use mailbox::{MAILBOX_CEILING, RUN_LETTER_RESERVE};
 pub use mailbox::{Reply, Sink};
 use publisher::Unannounced;
 #[cfg(test)]

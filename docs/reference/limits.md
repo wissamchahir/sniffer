@@ -80,8 +80,9 @@ On a real adapter, and at a console under a real game, the ceiling and the kerne
 
 Each service's queue holds at most 32,768 letters.
 The ceiling is the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449`, and above the 20,000-peer limit, so one packet from every peer fits in a burst; at the measured 48 bytes a letter, it caps a queue at 1,572,864 bytes.
-Only the capture service's queue reserves its 32,768 slots at start; every other service's queue grows as letters come, and what holds it to the ceiling is the count of packets waiting, which leaves a packet behind past 32,760.
-A letter left behind is one Sniffer did not handle, so a session that falls this far behind can miss a peer's packet in that run's history, while each queue keeps its last 8 letters for a run's start, pause, resume and close, which packets cannot fill.
+Only the capture service's queue reserves its 32,768 slots at start; every other service's queue grows as letters come, and what holds it to the ceiling is the count of packets waiting, which leaves a packet behind past 32,765.
+A letter left behind is one Sniffer did not handle, so a session that falls this far behind can miss a peer's packet in that run's history, while each queue keeps its last 3 letters for a run's start, pause, resume and close, which packets cannot fill.
+The 3 is the most run letters one command sends, which the capture service's code fixes: a start refused while a run is open sends that run's close, the new run's start and its close, and every other command sends fewer, so no command's letters arrive in part.
 
 Measured on a Windows 11 machine with 8 logical cores on 2026-11-08 at commit `4c5be52`, whose rebased form is `fa818e7`, with the same test, across its three shapes:
 
@@ -97,7 +98,7 @@ Measured on a Windows 11 machine with 8 logical cores on 2026-11-08 at commit `4
 The session's queue held the ceiling and left 766,347 letters behind in the known-peer shape before the deadline index landed, while every other queue drained; that shape sent 83,496 packets a second and the kernel dropped none.
 
 Sniffer hands each packet to every service through a queue of at most 32,768 letters, so an overload shows as that service's backlog and as a count of the letters it left behind, like the kernel's drop count; a service that keeps up leaves none behind.
-The history route, to storage or to the session, gets packets that waited behind each other in letters of up to 64, and its backlog and its count left behind count the packets in them, so its queue still holds at most 32,760 packets, at 88 bytes each in a batch, about 2.9 MB.
+The history route, to storage or to the session, gets packets that waited behind each other in letters of up to 64, and its backlog and its count left behind count the packets in them, so its queue still holds at most 32,765 packets, at 88 bytes each in a batch, about 2.9 MB.
 Npcap's drop count covers only its own buffer and resource limits, so `kernel drops 0` does not mean no packet was lost before it.
 
 ## Sessions

@@ -1120,10 +1120,12 @@ Label: Friend from GTA
 Note: Met in a heist
 Lists: Friends
 IP type: Local, IANA, from IANA iana, 2026-11-11
+Owner: Unlisted, from the AS list built into sniffer.exe
 Never seen.
 ```
 
 `sniffer peer` prints each value it knows with the list or lookup that gave it and the date of that data, such as `Country: US, from DB-IP dbip-country-lite, 2026-11-09`; a value no list or lookup matched prints no line.
+Beside the IP type it prints the peer's owner as `Owner: Company, from the AS list built into sniffer.exe`, in the words of the `Owner` column of `watch`, `Unlisted`, `Company` or `Party host`, and prints no owner line where it prints no IP type.
 It prints the peer's zone as `Time zone: America/Chicago, from GeoNames cities5000, 2026-11-15` and its clock as `Local time: Saturday 6:00 AM, UTC-6, from Windows' time zone rules`, the way `details` does, and prints neither line for a peer City Lite names no city for, nor the second for a zone Windows doesn't know.
 `sniffer peer` prints each saved join's ports as `Peer ports: first 3074, last 61234, between 50000 50001, 3 changes` and `Console ports: first 3074, last 3074, between none, 0 changes`, with `none` for a join saved before Sniffer kept ports and `and more` after the kept eight when a side used more.
 `sniffer peer` prints each saved join's highest whole second for packets and for bytes, with that second's start, such as `Highest sent: 19 packets/s at 2026-11-07 14:58:01 UTC, 912 B/s at 2026-11-07 14:58:01 UTC`, and `none` for a join that never held a whole second.
@@ -1527,7 +1529,7 @@ Usage: `sniffer details ADDRESS [--json]`
 ```
 
 It exits with 0 once RDAP and reverse DNS both answered, and with 1 when one couldn't, such as `Not looked up, offline`.
-The Owner line is `Unlisted`, `Company` or `PartyHost`, the class `sniffer analyse` gives the address from the AS list built into `sniffer.exe`, so it needs no lookup.
+The Owner line is `Unlisted`, `Company` or `Party host`, the class `sniffer analyse` gives the address from the AS list built into `sniffer.exe`, so it needs no lookup.
 Before it names a place, `details` reads the lists Sniffer cached.
 `Time zone` is the zone of the GeoNames place nearest to the point DB-IP City Lite gives the address, and `Local time` is what Windows' own time zone rules read for that zone at that moment, each with its source; both read `Unknown` where City Lite names no city for the address, and `Local time` alone reads `Unknown` for a zone Windows doesn't know.
 When RDAP lists no organization, the Organization line names the address block, and `--hide-organization` matches that name.
