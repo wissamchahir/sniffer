@@ -9,12 +9,17 @@ Sniffer's session model sorts every address the console talks to into one of fou
 
 | Kind        | Means                                                                          |
 | ----------- | ------------------------------------------------------------------------------ |
-| Unconfirmed | A public address outside every company list, with too few packets each way yet |
-| Player      | A public address outside every company list, talking both ways                 |
+| Unconfirmed | A public address that is no company server, with too few packets each way yet |
+| Player      | A public address that is no company server, talking both ways                  |
 | Relay       | A company server carrying a steady stream                                      |
 | Service     | Any other company server                                                       |
 
 A Sony or Microsoft party host with a steady stream counts as a relay too, because party chat is steady.
+
+A Sony or Microsoft address is no company server when your console sent to it on the game's port, the port your console sends from, which was 6672 for GTA Online on a PS5.
+Players join the lobby by that port, and in the recordings of 2026-11-17 and 18 that was true of two Sony addresses in AS33353, `104.142.181.192` and `104.142.189.192`, which joined in a lobby burst, played both ways on their own ports and left with the lobby, exactly like players.
+No Rockstar or Microsoft address ever got a packet on the game's port in those recordings, and Sony's party chat is not in them, so a Sony address that never got one stays a party host.
+Such an address counts as a player, and `sniffer analyse` counts it as a player when it measures the session numbers, but its Owner column still says PartyHost, because the Owner column names the network and the Session column says what the peer did.
 
 ## A peer's owner
 
@@ -28,7 +33,7 @@ Sniffer also says whose network a peer is on, the same class `sniffer analyse` g
 
 `sniffer watch` shows it in the Owner column, with or without a report, and `sniffer details ADDRESS` prints it too.
 The class comes from the AS list built into `sniffer.exe`, so `sniffer analyse`, `sniffer watch` and `sniffer details` give one address the same owner.
-Only a Company or PartyHost network can make a peer a relay or a service, and telling which takes a report, as below.
+Only a Company or PartyHost network can make a peer a relay or a service, unless your console sent to it on the game's port, and telling which takes a report, as below.
 
 An address becomes a player only after at least Packets to show packets go each way, so one stray probe never counts as a player.
 

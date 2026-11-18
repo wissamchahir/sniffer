@@ -22,4 +22,6 @@ mod missing;
 
 pub use bindings::*;
 pub use missing::*;
-pub use windows_core::{BOOL, Error, GUID, HSTRING, NTSTATUS, PCWSTR, PSTR, PWSTR, Result, s, w};
+pub use windows_core::{
+    BOOL, Error, GUID, HSTRING, NTSTATUS, PCWSTR, PSTR, PWSTR, Result, init_mta, s, w,
+};

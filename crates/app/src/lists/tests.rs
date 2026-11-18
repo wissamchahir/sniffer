@@ -372,7 +372,7 @@ fn types_each_address_from_the_lists_it_kept() {
     );
     assert_eq!(
         outcome.output,
-        "173.245.48.1     Hosting, Cloudflare\n192.168.1.1      Local, IANA\n8.8.8.8          Unknown (provisional)\n2001:db8::1      Local, IANA\n104.28.0.5       Unknown (provisional)\n"
+        "173.245.48.1  Hosting, Cloudflare\n192.168.1.1   Local, IANA\n8.8.8.8       Hosting, Google AS15169\n2001:db8::1   Local, IANA\n104.28.0.5    Hosting, Cloudflare AS13335\n"
     );
     let typed = run_creating(
         &["type", "173.245.48.1", "--json"],
@@ -411,6 +411,42 @@ fn types_each_address_from_the_lists_it_kept() {
 }
 
 #[test]
+fn starts_every_type_column_after_the_longest_address() {
+    let root = fresh();
+    assert_eq!(
+        run_creating(
+            &["lists"],
+            kept(root.clone(), Vec::new(), Vec::new()),
+            "",
+            recording::create
+        )
+        .code,
+        0
+    );
+    let addresses = ["173.245.48.1", "2001:4860:4860::8888", "8.8.8.8"];
+    let outcome = run_creating(
+        &["type", "173.245.48.1", "2001:4860:4860::8888", "8.8.8.8"],
+        kept(root, Vec::new(), Vec::new()),
+        "",
+        recording::create,
+    );
+    assert_eq!(outcome.code, 0, "{}", outcome.errors);
+    let longest = addresses
+        .iter()
+        .map(|address| address.len())
+        .max()
+        .expect("an address");
+    for (line, address) in outcome.output.lines().zip(addresses) {
+        let padded = format!("{address:<longest$}");
+        let rest = line
+            .strip_prefix(&padded)
+            .expect("the address padded to the longest");
+        assert!(rest.starts_with("  "), "{line}");
+        assert_ne!(rest.chars().nth(2), Some(' '), "{line}");
+    }
+}
+
+#[test]
 fn types_a_mobile_address_from_the_lookups_it_asks() {
     let root = fresh();
     assert_eq!(
@@ -439,7 +475,7 @@ fn types_a_mobile_address_from_the_lookups_it_asks() {
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     assert_eq!(
         outcome.output,
-        "81.2.69.160      Mobile, reverse DNS (location unreliable)\n"
+        "81.2.69.160  Mobile, reverse DNS (location unreliable)\n"
     );
 }
 
@@ -528,7 +564,7 @@ fn types_every_peer_of_a_capture() {
         outcome.output.contains("\n1 peer\n")
             && outcome
                 .output
-                .ends_with("\n173.245.48.1     Hosting, Cloudflare\n"),
+                .ends_with("\n173.245.48.1  Hosting, Cloudflare\n"),
         "{}",
         outcome.output
     );
@@ -637,7 +673,7 @@ fn hides_peers_by_rule_and_still_counts_them() {
             "--hide-type",
             "hosting",
             "--hide-block",
-            "8.8.8.0/24",
+            "4.2.2.0/24",
             "--hide-organization",
             "Example Hosting",
         ],
@@ -646,7 +682,7 @@ fn hides_peers_by_rule_and_still_counts_them() {
             vec![wi_fi()],
             vec![
                 datagram([173, 245, 48, 1]),
-                datagram([8, 8, 8, 8]),
+                datagram([4, 2, 2, 2]),
                 datagram([9, 9, 9, 9]),
             ],
         ),
@@ -655,7 +691,7 @@ fn hides_peers_by_rule_and_still_counts_them() {
     );
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     assert!(outcome.output.contains("\n3 peers\n"), "{}", outcome.output);
-    for hidden in ["173.245.48.1", "8.8.8.8"] {
+    for hidden in ["173.245.48.1", "4.2.2.2"] {
         assert_eq!(
             outcome.output.matches(hidden).count(),
             1,
@@ -665,10 +701,10 @@ fn hides_peers_by_rule_and_still_counts_them() {
     }
     assert!(
         outcome.output.ends_with(
-            "9.9.9.9          Unknown (provisional)\n\
+            "9.9.9.9       Unknown (provisional)\n\
              2 hidden\n\
-             173.245.48.1     Hosting, Cloudflare, hidden by rule 1: type Hosting\n\
-             8.8.8.8          Unknown (provisional), hidden by rule 2: block 8.8.8.0/24\n"
+             173.245.48.1  Hosting, Cloudflare, hidden by rule 1: type Hosting\n\
+             4.2.2.2       Unknown (provisional), hidden by rule 2: block 4.2.2.0/24\n"
         ),
         "{}",
         outcome.output
@@ -693,7 +729,7 @@ fn keeps_each_hide_rule_for_the_next_run() {
         assert!(
             outcome.output.ends_with(
                 "1 hidden\n\
-                 9.9.9.9          Unknown (provisional), hidden by rule 1: address 9.9.9.9\n"
+                 9.9.9.9  Unknown (provisional), hidden by rule 1: address 9.9.9.9\n"
             ),
             "{}",
             outcome.output

@@ -154,7 +154,7 @@ The network-tables size is that of the copy built into the .exe, since its addre
 | user-country checksum    | 84             |
 | origin-asn file          | 10,606,287     |
 | origin-asn checksum      | 82             |
-| network-tables           | 17,011         |
+| network-tables           | 17,363         |
 | dbip-city-lite           | 60,125,343     |
 | dbip-city-lite unpacked  | 126,873,350    |
 | ieee-mas                 | 676,450        |

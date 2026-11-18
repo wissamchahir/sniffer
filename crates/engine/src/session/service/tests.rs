@@ -167,7 +167,7 @@ fn computer() -> TestCapture {
                     local_hardware: None,
                     ports: Ports {
                         local: 6672,
-                        remote: 6672,
+                        remote: 61_456,
                     },
                     direction,
                     bytes: 60,

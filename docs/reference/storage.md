@@ -85,6 +85,7 @@ Each line is a time in RFC 3339 UTC, then `service` and the service's thread nam
 It never holds a peer's address, label or note, an adapter's name, or the words a failure left, since those words can hold anything.
 It holds at most 1,048,576 bytes, and when a line would pass that, Sniffer keeps only the newest half first, from a whole line.
 Every command that starts a service writes to it, and `sniffer logs` prints it.
+One running Sniffer writes each service's start once and its stop once, in time order, and two Sniffers running at once interleave their lines.
 A log Sniffer can't write is left as it is, and never stops a command.
 
 ## Moving a notebook

@@ -356,24 +356,35 @@ pub(crate) fn exported(path: &str, contents: Contents) -> String {
     format!("Exported {} to {path}.", and_list(parts))
 }
 
-pub(crate) fn imported(report: &ImportReport) -> String {
+pub(crate) fn imported(report: &ImportReport, is_check: bool) -> String {
     [
-        format!("Labels: {}.", counts_text(&report.labels)),
-        format!("Notes: {}.", counts_text(&report.notes)),
-        format!("List entries: {}.", counts_text(&report.lists)),
+        format!("Labels: {}.", counts_text(&report.labels, is_check)),
+        format!("Notes: {}.", counts_text(&report.notes, is_check)),
+        format!("List entries: {}.", counts_text(&report.lists, is_check)),
     ]
     .join("\n")
 }
 
-pub(crate) fn added_from(list: &str, counts: &Counts) -> String {
-    format!("Added to {}: {}.", shown(list), counts_text(counts))
+pub(crate) fn added_from(list: &str, counts: &Counts, is_check: bool) -> String {
+    if is_check {
+        format!("For {}: {}.", shown(list), counts_text(counts, true))
+    } else {
+        format!("Added to {}: {}.", shown(list), counts_text(counts, false))
+    }
 }
 
-fn counts_text(counts: &Counts) -> String {
-    format!(
-        "{} added, {} kept, {} replaced",
-        counts.added, counts.kept, counts.replaced
-    )
+fn counts_text(counts: &Counts, is_check: bool) -> String {
+    if is_check {
+        format!(
+            "would add {}, keep {} and replace {}",
+            counts.added, counts.kept, counts.replaced
+        )
+    } else {
+        format!(
+            "{} added, {} kept, {} replaced",
+            counts.added, counts.kept, counts.replaced
+        )
+    }
 }
 
 fn and_list([first, second, third]: [String; 3]) -> String {

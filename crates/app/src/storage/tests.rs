@@ -662,7 +662,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         said(&run(&scratch, &["import", notebook_text, "--check"])),
         (
             0,
-            "Labels: 1 added, 1 kept, 0 replaced.\nNotes: 0 added, 1 kept, 0 replaced.\nList entries: 1 added, 1 kept, 0 replaced.\n",
+            "Labels: would add 1, keep 1 and replace 0.\nNotes: would add 0, keep 1 and replace 0.\nList entries: would add 1, keep 1 and replace 0.\n",
             ""
         )
     );
@@ -673,7 +673,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         )),
         (
             0,
-            "Labels: 1 added, 0 kept, 1 replaced.\nNotes: 0 added, 0 kept, 1 replaced.\nList entries: 1 added, 1 kept, 0 replaced.\n",
+            "Labels: would add 1, keep 0 and replace 1.\nNotes: would add 0, keep 0 and replace 1.\nList entries: would add 1, keep 1 and replace 0.\n",
             ""
         )
     );
@@ -692,7 +692,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
                 "--check"
             ]
         )),
-        (0, "Added to Friends: 1 added, 1 kept, 0 replaced.\n", "")
+        (0, "For Friends: would add 1, keep 1 and replace 0.\n", "")
     );
     fs::write(
         addresses_text,
@@ -713,7 +713,7 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         )),
         (
             1,
-            "Added to Friends: 1 added, 1 kept, 0 replaced.\n",
+            "For Friends: would add 1, keep 1 and replace 0.\n",
             format!(
                 "Sniffer couldn't read {addresses_text}: line 2 isn't an IPv4 or IPv6 address\n\
                  Sniffer couldn't read {addresses_text}: line 4 isn't an IPv4 or IPv6 address\n"
@@ -2024,8 +2024,8 @@ fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
     assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
     assert!(watched.output.contains("\n2 peers\n"), "{}", watched.output);
     for line in [
-        "  Type                   Owner     Organization  Label   Seen before  Note  Session     Stayed\n",
-        "  Unknown (provisional)  Unlisted  Unknown       Google  Never              Unmeasured  Unknown\n",
+        "  Type                     Owner     Organization  Label   Seen before  Note  Session     Stayed\n",
+        "  Hosting, Google AS15169  Unlisted  Unknown       Google  Never              Unmeasured  Unknown\n",
         "1 hidden\n",
         "198.51.100.7     Local, IANA, hidden by rule 1: address 198.51.100.7\n",
     ] {

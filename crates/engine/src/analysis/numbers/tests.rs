@@ -7,7 +7,9 @@ use crate::analysis::RecordingName;
 use crate::analysis::tests::{facts, prose};
 use crate::session::Measurement;
 use crate::session::Numbers;
-use crate::test_support::recording_text::{PLAYER, RELAY, STARTED, VOICE, line, packet, recording};
+use crate::test_support::recording_text::{
+    PLAYER, RELAY, STARTED, VOICE, line, packet, packet_between, recording,
+};
 
 const STRAY: Ipv4Addr = Ipv4Addr::new(5, 5, 5, 5);
 const LONE: Ipv4Addr = Ipv4Addr::new(6, 6, 6, 6);
@@ -446,6 +448,30 @@ fn counts_only_players_who_talk_both_ways() {
             evidence: of(Sample::Gaps, Source::Players)
         }
     );
+}
+
+#[test]
+fn counts_a_sony_address_that_plays_on_the_game_port_and_not_one_that_does_not() {
+    let sony_gap = |probe: Option<String>| {
+        let mut lines = vec![line(0, STARTED), line(1000, "note playing")];
+        lines.extend(probe);
+        lines.extend([
+            packet_between(1100, "sent", (6672, 60_505), VOICE, 90),
+            packet_between(1200, "received", (6672, 60_505), VOICE, 90),
+            packet_between(1400, "received", (6672, 60_505), VOICE, 90),
+            line(3000, "closed 1"),
+        ]);
+        found(&recording(&lines), Measurement::QuietAfter)
+    };
+    assert_eq!(
+        sony_gap(Some(packet_between(1050, "sent", (6672, 6672), VOICE, 90))),
+        Outcome::Measured {
+            value: MeasuredValue::Microseconds(200_000),
+            count: 1,
+            evidence: of(Sample::Gaps, Source::Players)
+        }
+    );
+    assert!(matches!(sony_gap(None), Outcome::NotMeasured(_)));
 }
 
 #[test]

@@ -2,16 +2,15 @@ use std::io;
 use std::iter;
 use std::sync::OnceLock;
 
+use sniffer_bindings::LSTATUS;
 use sniffer_bindings::{ACCESS_MASK, Error, HKEY, HKEY_CURRENT_USER, HSTRING, PCWSTR, w};
 use sniffer_bindings::{ERROR_SUCCESS, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ};
-use sniffer_bindings::{LSTATUS, RO_INIT_MULTITHREADED, RPC_E_CHANGED_MODE};
 use sniffer_bindings::{
     NotificationMirroring, NotificationSetting, ToastNotification, ToastNotifier,
 };
-use sniffer_bindings::{
-    RegCloseKey, RegCreateKeyExW, RegSetValueExW, RoInitialize, RoUninitialize,
-};
+use sniffer_bindings::{RegCloseKey, RegCreateKeyExW, RegSetValueExW};
 use sniffer_bindings::{ToastNotificationManager, XmlDocument};
+use sniffer_engine::apartment;
 use sniffer_engine::message::Message;
 
 use super::{Blocker, Notice, Refusal, Step, toast_xml};
@@ -31,16 +30,11 @@ fn deliver(
     notice: &Notice,
     send: impl FnOnce(&ToastNotifier, &ToastNotification) -> Result<(), Error>,
 ) -> Result<(), Refusal> {
-    let is_initialized = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.ok() {
-        Ok(()) => true,
-        Err(error) if error.code() == RPC_E_CHANGED_MODE => false,
-        Err(error) => return Err(failed(Step::Notifier, &error)),
-    };
-    let outcome = notify(notice, send);
-    if is_initialized {
-        unsafe { RoUninitialize() };
-    }
-    outcome
+    apartment::keep().map_err(|why| Refusal::Failed {
+        step: Step::Notifier,
+        why,
+    })?;
+    notify(notice, send)
 }
 
 fn notify(
@@ -137,9 +131,8 @@ mod tests {
 
     use sniffer_bindings::{
         ACCESS_MASK, HKEY, HKEY_CURRENT_USER, HSTRING, KEY_SET_VALUE, NotificationMirroring,
-        NotificationSetting, PCWSTR, REG_OPTION_NON_VOLATILE, REG_SZ, RO_INIT_MULTITHREADED,
-        RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW, RoInitialize,
-        ToastNotificationManager,
+        NotificationSetting, PCWSTR, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ, RegCloseKey,
+        RegCreateKeyExW, RegGetValueW, RegSetValueExW, ToastNotificationManager,
     };
 
     use super::{APP_ID, APP_KEY, APP_NAME, DISPLAY_NAME, blocker_of, deliver, register, toast_of};
@@ -252,7 +245,6 @@ mod tests {
             );
             Ok(())
         });
-        let _ignored = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
         let setting = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
             .and_then(|notifier| notifier.Setting())
             .expect("Windows reports the setting");

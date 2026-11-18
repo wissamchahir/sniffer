@@ -2,7 +2,7 @@ use std::net::Ipv4Addr;
 
 use sniffer_engine::adapter::{Adapter, ListFailure, NetmaskProblem};
 use sniffer_engine::capture::{Fault, NpcapError, Observation};
-use sniffer_engine::datagram::{Datagram, Unread};
+use sniffer_engine::datagram::{Datagram, Direction, Unread};
 use sniffer_engine::devices::{NeighbourRow, NeighbourState};
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::Defect;
@@ -15,6 +15,7 @@ use crate::test_support::{
     self, Opening, Outcome, TestCapture, WI_FI_ID, fresh, hotspot, kept, now, run_creating, wi_fi,
 };
 
+const UNTYPED_PEER: Ipv4Addr = Ipv4Addr::new(9, 9, 9, 9);
 const HEADING: &str = "Checked Npcap, the adapters and console sharing.\n";
 const CAPTURED: &str =
     "Checked Npcap, the adapters and console sharing, and a capture of 1 second.\n";
@@ -390,7 +391,7 @@ fn refuses_a_capture_time_that_is_not_whole_seconds() {
 fn says_which_peers_show_when_nothing_is_wrong() {
     let outcome = check(
         &["--for", "1"],
-        on_the_hotspot(vec![sent(INTERNET_PEER, CONSOLE)]),
+        on_the_hotspot(vec![sent(UNTYPED_PEER, CONSOLE)]),
     );
     assert_eq!(outcome.code, 0, "{}", outcome.output);
     assert_eq!(
@@ -614,4 +615,41 @@ fn prints_each_problem_as_json_with_its_kind() {
         "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
     );
     reference::assert_documented("check", &outcome.output);
+}
+
+fn received_from(remote: Ipv4Addr) -> Observation {
+    Observation::Datagram(Datagram {
+        direction: Direction::Received,
+        ..Datagram::sample(remote.into())
+    })
+}
+
+fn why_in_text(output: &str) -> &str {
+    output
+        .lines()
+        .skip_while(|line| !line.starts_with("1. "))
+        .nth(1)
+        .map_or("", str::trim)
+}
+
+fn why_in_json(output: &str) -> &str {
+    output
+        .split_once("\"why\":\"")
+        .and_then(|(_, rest)| rest.split_once("\",\"what_to_do\""))
+        .map_or("", |(why, _)| why)
+}
+
+#[test]
+fn words_the_packets_before_any_device_sent_the_same_in_text_and_json() {
+    let events = vec![received_from(INTERNET_PEER), received_from(INTERNET_PEER)];
+    let text = check(&["--for", "1"], on_the_hotspot(events.clone()));
+    let json = check(&["--for", "1", "--json"], on_the_hotspot(events));
+    assert_eq!(text.code, 1);
+    assert_eq!(json.code, 1);
+    let why = why_in_text(&text.output);
+    assert!(
+        why.ends_with("2 packets came from internet addresses no device had sent to yet."),
+        "{why}"
+    );
+    assert_eq!(why_in_json(&json.output), why);
 }

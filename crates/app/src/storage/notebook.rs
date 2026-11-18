@@ -75,7 +75,7 @@ pub(super) fn import(
     print(
         output,
         format,
-        || format!("{}\n", wording::imported(&report)),
+        || format!("{}\n", wording::imported(&report, is_check)),
         || {
             Json::Object(vec![
                 ("is_check", Json::Flag(is_check)),

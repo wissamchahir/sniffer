@@ -373,7 +373,7 @@ fn before_clause(no_console: &NoConsole) -> String {
         return String::new();
     }
     format!(
-        " {} reached the network before any device sent.",
+        " {} came from internet addresses no device had sent to yet.",
         counted(no_console.packets_before_console_sent, "packet", "packets")
     )
 }
@@ -712,7 +712,7 @@ mod tests {
             "1. No console sent a packet Sniffer keeps\n   \
              No device on Realtek USB GbE (Your choice) sent a game packet while Sniffer captured. \
              Windows names 2 devices: 28:6F:B9:01:02:03 (Nokia Shanghai Bell Co., Ltd.), \
-             02:00:00:00:00:01. 5 packets reached the network before any device sent. \
+             02:00:00:00:00:01. 5 packets came from internet addresses no device had sent to yet. \
              Sniffer couldn't read Windows' neighbour table: the table is gone. \
              Sniffer couldn't read the Mobile Hotspot clients: no tethering.\n   \
              What to do: start an online game on the console, then run sniffer check --for N again.\n"

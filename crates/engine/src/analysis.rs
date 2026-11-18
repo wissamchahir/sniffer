@@ -185,7 +185,7 @@ impl Series {
     }
 
     fn is_player(&self, least_each_way: u64) -> bool {
-        self.owner == Owner::Unlisted
+        !self.is_company()
             && Direction::VARIANTS.iter().all(|direction| {
                 u64::try_from(
                     self.packets
@@ -199,7 +199,13 @@ impl Series {
     }
 
     fn is_company(&self) -> bool {
-        self.owner != Owner::Unlisted
+        self.owner != Owner::Unlisted && !self.is_on_game_port()
+    }
+
+    fn is_on_game_port(&self) -> bool {
+        self.packets
+            .iter()
+            .any(|packet| packet.ports.remote == packet.ports.local)
     }
 }
 

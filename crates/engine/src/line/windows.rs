@@ -100,6 +100,7 @@ struct Heard {
     status: u32,
     from: IpAddr,
     round_trip_milliseconds: u32,
+    timeout: Duration,
 }
 
 impl Heard {
@@ -113,6 +114,9 @@ impl Heard {
         }
         let from = self.from;
         let delay = Duration::from_millis(u64::from(self.round_trip_milliseconds));
+        if delay > self.timeout {
+            return Reply::TimedOut;
+        }
         let unreachable = |kind| Reply::Unreachable { from, delay, kind };
         match self.status.cast_signed() {
             IP_SUCCESS => Reply::Answered { from, delay },
@@ -176,6 +180,7 @@ fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         status: reply.reply.Status,
         from: IpAddr::V4(Ipv4Addr::from(reply.reply.Address.0.to_ne_bytes())),
         round_trip_milliseconds: reply.reply.RoundTripTime,
+        timeout,
     }
     .reply()
 }
@@ -221,6 +226,7 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         status: reply.reply.Status,
         from: IpAddr::V6(ipv6_from(words)),
         round_trip_milliseconds: reply.reply.RoundTripTime,
+        timeout,
     }
     .reply()
 }
@@ -252,7 +258,40 @@ mod tests {
             status,
             from: IpAddr::V4(ROUTER),
             round_trip_milliseconds: 7,
+            timeout: ECHO_TIMEOUT,
         }
+    }
+
+    #[test]
+    fn an_echo_that_took_longer_than_the_timeout_is_lost_for_every_status() {
+        let statuses = [
+            IP_SUCCESS,
+            IP_TTL_EXPIRED_TRANSIT,
+            IP_DEST_NET_UNREACHABLE,
+            IP_DEST_HOST_UNREACHABLE,
+        ];
+        for status in statuses {
+            let late = Heard {
+                timeout: Duration::from_millis(6),
+                ..heard(1, 0, status.cast_unsigned())
+            };
+            assert_eq!(late.reply(), Reply::TimedOut, "status {status}");
+        }
+    }
+
+    #[test]
+    fn an_echo_that_took_exactly_the_timeout_still_counts() {
+        let on_time = Heard {
+            timeout: Duration::from_millis(7),
+            ..heard(1, 0, IP_SUCCESS.cast_unsigned())
+        };
+        assert_eq!(
+            on_time.reply(),
+            Reply::Answered {
+                from: IpAddr::V4(ROUTER),
+                delay: Duration::from_millis(7)
+            }
+        );
     }
 
     #[test]
@@ -260,6 +299,19 @@ mod tests {
         (0_i32..3_i32)
             .find_map(|_| WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT))
             .expect("1.1.1.1 answers an echo within a second, three times");
+    }
+
+    #[test]
+    fn an_answer_later_than_a_one_millisecond_timeout_is_never_answered_over_the_internet() {
+        let shortest = Duration::from_millis(1);
+        let replies: Vec<Reply> = (0_i32..5_i32)
+            .map(|_| WindowsPinger.echo(DEFAULT_TARGET, shortest, None))
+            .collect();
+        for reply in &replies {
+            if let Some(delay) = reply.delay() {
+                assert!(delay <= shortest, "{reply:?}");
+            }
+        }
     }
 
     #[test]

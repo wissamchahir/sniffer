@@ -21,6 +21,7 @@ use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::local_time::{ScriptedZoneClock, ZoneClock as _};
 use crate::location::Zone;
 use crate::lock::Recovered as _;
+use crate::log::LOG_FILE;
 use crate::lookups::Command as LookupCommand;
 use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ResolvedHostname, ScriptedSystem};
 use crate::message::Message;
@@ -45,6 +46,7 @@ use crate::test_support::{Page, Scratch, ScriptedNeighbours, ServedPages};
 use crate::watching::DeviceChoice;
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use std::fs;
 use std::io::Write as _;
 use std::iter;
 
@@ -190,6 +192,48 @@ fn names_a_zone_the_clock_cannot_read_without_a_time() {
     assert_eq!(denver.zone.value, Zone::named("America/Denver"));
     assert_eq!(denver.time, None);
     assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn logs_each_service_once_as_started_and_once_as_stopped_with_the_start_first() {
+    let scratch = Scratch::new();
+    let sniffer = TestEngine::default()
+        .capturing(one_pc())
+        .keeping(&scratch)
+        .build()
+        .expect("the services start");
+    assert_eq!(sniffer.stop(), Ok(()));
+    let log =
+        fs::read_to_string(scratch.folders().local().join(LOG_FILE)).expect("the log is written");
+    let entries: Vec<&str> = log
+        .lines()
+        .filter_map(|line| line.split_once(' ').map(|(_, entry)| entry))
+        .filter(|entry| entry.starts_with("service "))
+        .collect();
+    let mut started: Vec<&str> = entries
+        .iter()
+        .filter_map(|entry| entry.strip_suffix(" started"))
+        .collect();
+    let mut stopped: Vec<&str> = entries
+        .iter()
+        .filter_map(|entry| entry.strip_suffix(" stopped"))
+        .collect();
+    started.sort_unstable();
+    stopped.sort_unstable();
+    assert_eq!(started, stopped, "{log}");
+    let mut distinct = started.clone();
+    distinct.dedup();
+    assert_eq!(started, distinct, "{log}");
+    assert!(started.len() >= 5, "{log}");
+    for service in &started {
+        let first_start = entries
+            .iter()
+            .position(|entry| *entry == format!("{service} started"));
+        let first_stop = entries
+            .iter()
+            .position(|entry| *entry == format!("{service} stopped"));
+        assert!(first_start < first_stop, "{log}");
+    }
 }
 
 #[test]

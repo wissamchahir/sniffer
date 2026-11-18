@@ -13,6 +13,9 @@ use crate::test_support::at;
 
 const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
 const RELAY: [u8; 4] = [185, 56, 65, 10];
+const COMPANY_PORT: u16 = 61_456;
+const SONY_PLAYERS: [[u8; 4]; 2] = [[104, 142, 181, 192], [104, 142, 189, 192]];
+const MAPPED_PORTS: [u16; 2] = [60_505, 17_309];
 
 fn session() -> Session {
     let report = report_with(
@@ -36,7 +39,11 @@ fn packet(
             local: Ipv4Addr::new(192, 168, 137, 23).into(),
             ports: Ports {
                 local: 6672,
-                remote: 6672,
+                remote: if owner == Owner::Unlisted && remote != RELAY {
+                    6672
+                } else {
+                    COMPANY_PORT
+                },
             },
             direction,
             bytes: 120,
@@ -79,6 +86,63 @@ fn keeps_a_peer_by_an_address_of_either_family() {
             IpAddr::V6(address.parse::<Ipv6Addr>().expect("an address")),
             1
         )
+    );
+}
+
+fn sony_packet(
+    session: &mut Session,
+    index: usize,
+    direction: Direction,
+    milliseconds: u64,
+    port: u16,
+) {
+    session.has_rejoined(
+        Datagram {
+            local: Ipv4Addr::new(192, 168, 137, 23).into(),
+            ports: Ports {
+                local: 6672,
+                remote: port,
+            },
+            direction,
+            bytes: 120,
+            time: at(milliseconds),
+            ..Datagram::sample(Ipv4Addr::from(SONY_PLAYERS[index]).into())
+        },
+        Owner::PartyHost,
+        Instant::now(),
+    );
+}
+
+#[test]
+fn a_sony_address_that_joined_on_the_game_port_counts_as_a_player() {
+    let mut session = session();
+    for (index, port) in MAPPED_PORTS.into_iter().enumerate() {
+        sony_packet(&mut session, index, Direction::Sent, 0, 6672);
+        sony_packet(&mut session, index, Direction::Sent, 50, 6672);
+        for moment in (100..10_000).step_by(100) {
+            sony_packet(&mut session, index, Direction::Sent, moment, port);
+            sony_packet(&mut session, index, Direction::Received, moment, port);
+        }
+    }
+    for address in SONY_PLAYERS {
+        assert_eq!(
+            state(&session, address).map(|peer| peer.0),
+            Some(Kind::Player),
+            "{address:?}"
+        );
+    }
+}
+
+#[test]
+fn a_sony_address_that_never_used_the_game_port_stays_a_party_host() {
+    let mut session = session();
+    for moment in (0..10_000).step_by(100) {
+        sony_packet(&mut session, 0, Direction::Sent, moment, COMPANY_PORT);
+        sony_packet(&mut session, 0, Direction::Received, moment, COMPANY_PORT);
+    }
+    assert_eq!(
+        state(&session, SONY_PLAYERS[0]).map(|peer| peer.0),
+        Some(Kind::Relay)
     );
 }
 
@@ -619,7 +683,7 @@ fn a_player_talks_both_ways_and_a_relay_streams() {
     );
     assert_eq!(
         state(&session, PLAYERS[0]).map(|peer| peer.0),
-        Some(Kind::Service)
+        Some(Kind::Player)
     );
     let order: Vec<IpAddr> = session.peers().map(|peer| peer.address).collect();
     assert_eq!(

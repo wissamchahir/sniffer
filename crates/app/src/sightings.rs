@@ -85,13 +85,18 @@ pub(crate) fn render(
     }
     match layout {
         SightingsLayout::Watch { .. } => {
-            lines.extend(hidden_lines(sightings));
+            lines.extend(hidden_lines(sightings, ADDRESS_WIDTH));
             lines.extend(problems(sightings));
             lines.extend(lookups(sightings));
         }
         SightingsLayout::Types => {
-            lines.extend(shown.iter().map(|sighting| classification_row(sighting)));
-            lines.extend(hidden_lines(sightings));
+            let width = widest_address(sightings.rows.iter());
+            lines.extend(
+                shown
+                    .iter()
+                    .map(|sighting| classification_row(sighting, width)),
+            );
+            lines.extend(hidden_lines(sightings, width));
         }
     }
     table::text(&lines)
@@ -141,7 +146,12 @@ pub(crate) fn classification_rows(sightings: &Sightings) -> String {
     if sightings.rows.is_empty() {
         return String::new();
     }
-    let rows: Vec<String> = sightings.rows.iter().map(classification_row).collect();
+    let width = widest_address(sightings.rows.iter());
+    let rows: Vec<String> = sightings
+        .rows
+        .iter()
+        .map(|sighting| classification_row(sighting, width))
+        .collect();
     table::text(&rows)
 }
 
@@ -396,7 +406,7 @@ fn all_columns() -> [Column; 18] {
     ]
 }
 
-fn hidden_lines(sightings: &Sightings) -> Vec<String> {
+fn hidden_lines(sightings: &Sightings, width: usize) -> Vec<String> {
     let hidden: Vec<(&Sighting, &Rule)> = sightings
         .rows
         .iter()
@@ -408,7 +418,7 @@ fn hidden_lines(sightings: &Sightings) -> Vec<String> {
     let mut lines = vec![wording::hidden_count(hidden.len())];
     lines.extend(hidden.into_iter().map(|(sighting, rule)| {
         wording::hidden_by(
-            &classification_row(sighting),
+            &classification_row(sighting, width),
             rule.id,
             &wording::shown(&wording::rule_target(&rule.target)),
         )
@@ -452,9 +462,15 @@ fn lookups(sightings: &Sightings) -> Vec<String> {
     lines
 }
 
-fn classification_row(sighting: &Sighting) -> String {
+fn widest_address<'row>(rows: impl Iterator<Item = &'row Sighting>) -> usize {
+    rows.map(|sighting| sighting.address.to_string().chars().count())
+        .max()
+        .unwrap_or(0)
+}
+
+fn classification_row(sighting: &Sighting, width: usize) -> String {
     format!(
-        "{:<ADDRESS_WIDTH$}  {}",
+        "{:<width$}  {}",
         sighting.address.to_string(),
         wording::classification(&sighting.classification, sighting.is_tunnel)
     )

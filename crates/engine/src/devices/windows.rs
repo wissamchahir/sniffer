@@ -9,9 +9,7 @@ use std::ptr;
 use sniffer_bindings::Error;
 use sniffer_bindings::NetworkInformation;
 use sniffer_bindings::as_u16;
-use sniffer_bindings::{
-    ADDRESS_FAMILY, ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, NO_ERROR, PSTR, RPC_E_CHANGED_MODE,
-};
+use sniffer_bindings::{ADDRESS_FAMILY, ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, NO_ERROR, PSTR};
 use sniffer_bindings::{
     AF_INET, AF_INET6, AF_UNSPEC, NL_NEIGHBOR_STATE, NlnsIncomplete, NlnsUnreachable, SOCKADDR_INET,
 };
@@ -23,9 +21,9 @@ use sniffer_bindings::{
 use sniffer_bindings::{
     NetworkOperatorTetheringClient, NetworkOperatorTetheringManager, TetheringOperationalState,
 };
-use sniffer_bindings::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
 
 use crate::adapter::CaptureAdapter;
+use crate::apartment;
 use crate::message::Message;
 use crate::text::HardwareAddress;
 
@@ -219,16 +217,10 @@ fn state_of(state: NL_NEIGHBOR_STATE) -> NeighbourState {
 }
 
 fn hotspot() -> Hotspot {
-    let is_initialized = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.ok() {
-        Ok(()) => true,
-        Err(error) if error.code() == RPC_E_CHANGED_MODE => false,
-        Err(error) => return unreadable(&error),
-    };
-    let found = clients();
-    if is_initialized {
-        unsafe { RoUninitialize() };
+    match apartment::keep() {
+        Ok(()) => clients(),
+        Err(problem) => Hotspot::Unreadable(problem),
     }
-    found
 }
 
 fn unreadable(error: &Error) -> Hotspot {
