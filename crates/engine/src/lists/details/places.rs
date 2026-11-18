@@ -9,7 +9,7 @@ use crate::test_support::fixtures::{CITIES, CLOUDFLARE_ONE_NETWORK, COUNTRIES};
 fn places_an_address_in_its_region_and_city() {
     let lists = holding(&[
         ("cloudflare", CLOUDFLARE_ONE_NETWORK),
-        ("user-country", COUNTRIES),
+        ("dbip-country-lite", COUNTRIES),
         ("dbip-city-lite", CITIES),
     ]);
     assert_eq!(

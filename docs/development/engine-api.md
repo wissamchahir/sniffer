@@ -467,7 +467,7 @@ A hardware address whose multicast bit is set, the broadcast address, the all-ze
 ## Where a peer is
 
 `location::Locations` owns the countries, networks and cities databases and the IANA special blocks.
-`Locations::built_in()` reads the ip-location-db and IANA data built into the .exe, no network involved.
+`Locations::built_in()` reads the DB-IP, ip-location-db and IANA data built into the .exe, no network involved.
 `Sniffer::locations()` answers the `Locations` built from the lists the lists service holds, so one snapshot gives one answer.
 A frame of the watch view builds that snapshot once, and `Lists::observe_in` and `Lists::located_in` read every peer's type, network and place from it.
 `location::Locations::locate(impl Into<IpAddr>) -> Location` reads that snapshot, `Locations::place` reads its city database and answers only when the city's country is the one its countries database gives, and `Locations::is_public` reads its special blocks, for either family.
@@ -519,7 +519,7 @@ use sniffer_engine::source::Source;
 let sightings = sniffer.sightings_of(&[address]);
 if let Some(row) = sightings.rows.first() {
     if let (Some(country), Some(source)) = (&row.country, row.country_source) {
-        let text = format!("{} {}", country.code, source);   // US from ip-location-db user-country, 2026-11-09
+        let text = format!("{} {}", country.code, source);   // US from DB-IP dbip-country-lite, 2026-11-09
     }
     let organization_source: Option<Source> = row.organization_source;
 }

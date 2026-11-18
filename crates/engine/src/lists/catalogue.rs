@@ -12,6 +12,10 @@ use Role::{GameServer, Hosting, Relay, Satellite, Vpn};
 const CAPTURE_LIMIT: u64 = 5_000_000;
 const GROWTH: u64 = 4;
 const BRIANHAMA_LICENSE: &str = include_str!("brianhama-license.txt");
+const DB_IP_CREDIT: Credit = Credit {
+    owner: "DB-IP",
+    text: "IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.",
+};
 const GLUETUN: Credit = Credit {
     owner: "gluetun",
     text: include_str!("gluetun-license.txt"),
@@ -625,23 +629,19 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         credit: None,
     },
     CatalogueEntry {
-        key: "user-country",
-        owner: "ip-location-db",
+        key: "dbip-country-lite",
+        owner: "DB-IP",
         kind: ListKind::Countries,
-        source: Provider::Checksummed {
-            file: Remote {
-                address: "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
-                expected: Expected::of(7_919_072, Unconditional),
-            },
-            checksum: Remote {
-                address: "https://github.com/sapics/ip-location-db/releases/download/checksum/user-country.mmdb.sha256",
-                expected: Expected::of(84, IfChanged),
-            },
+        source: Provider::Monthly {
+            prefix: "https://download.db-ip.com/free/dbip-country-lite-",
+            suffix: ".mmdb.gz",
+            packed: Expected::of(4_205_904, Unconditional),
+            unpacked: Bytes::of(8_515_063),
         },
         is_built_in: true,
         is_served: true,
-        every: DAILY,
-        credit: None,
+        every: Every::Month,
+        credit: Some(DB_IP_CREDIT),
     },
     CatalogueEntry {
         key: "origin-asn",
@@ -689,10 +689,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         is_built_in: false,
         is_served: true,
         every: Every::Month,
-        credit: Some(Credit {
-            owner: "DB-IP",
-            text: "IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.",
-        }),
+        credit: Some(DB_IP_CREDIT),
     },
     CatalogueEntry {
         key: "ieee-mas",

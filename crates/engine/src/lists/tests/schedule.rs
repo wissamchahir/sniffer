@@ -44,7 +44,7 @@ fn assert_the_first_launch_fetched_what_is_due(refresher: &Refresher) {
     );
     assert!(!refresher.special.is_public(Ipv4Addr::new(10, 0, 0, 1)));
     assert_eq!(refresher.status("origin-asn").records, Some(1));
-    assert_eq!(refresher.status("user-country").records, Some(1));
+    assert_eq!(refresher.status("dbip-country-lite").records, Some(1));
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn fetches_what_is_due_at_each_launch() {
             "client/v4/ips",
             "iana-ipv4-special",
             "iana-ipv6-special",
-            "user-country",
+            "dbip-country-lite",
             "origin-asn",
             "nordvpn"
         ]

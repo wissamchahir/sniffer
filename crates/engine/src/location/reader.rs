@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ipnetwork::IpNetwork;
 use maxminddb::{Metadata, Mmap, Reader, WithinOptions, geoip2};
 
+use super::geofeed::NO_COUNTRY;
 use crate::location::{AsNumber, Coordinates, Country, NetworkName, Place, Zone, ZoneCities};
 use crate::message::Message;
 
@@ -18,7 +19,7 @@ use crate::message::Message;
     reason = "the country data is shipped inside the .exe so lookups need no download"
 )]
 const BUILT_IN_COUNTRIES: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/user-country-ipv4.mmdb"));
+    include_bytes!(concat!(env!("OUT_DIR"), "/dbip-country-lite.mmdb"));
 #[expect(
     clippy::large_include_file,
     reason = "the network data is shipped inside the .exe so lookups need no download"
@@ -127,7 +128,7 @@ impl MaxMindDatabase {
             .ok()?
             .decode::<geoip2::Country<'_>>()
             .ok()??;
-        let code = record.country.iso_code?;
+        let code = record.country.iso_code.filter(|code| *code != NO_COUNTRY)?;
         Some(Country {
             code: code.to_owned(),
         })

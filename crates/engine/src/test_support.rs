@@ -1342,11 +1342,7 @@ impl Computer {
             "mullvad",
             Page::answering(200, MULLVAD).with_entity_tag(TAG),
         );
-        pages.serve_containing(
-            "checksum/user-country.mmdb.sha256",
-            Page::answering(200, KnownDigests::published(COUNTRIES)),
-        );
-        pages.serve_containing("latest/user-country", Page::answering(200, COUNTRIES));
+        pages.serve_containing("dbip-country-lite", Page::answering(200, COUNTRIES));
         pages.serve_containing(
             "checksum/origin-asn.mmdb.sha256",
             Page::answering(200, KnownDigests::published(NETWORKS)),

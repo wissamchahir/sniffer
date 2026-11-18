@@ -24,6 +24,7 @@ An IPv6 session between two public addresses shows none of its players, a Teredo
 ## Peers
 
 A capture keeps at most 20,000 peers, and counts the packets to new addresses it leaves out after that.
+The most peers one console met in a measured session was 192, in 900.4 seconds of GTA Online, so a game never nears the limit, which bounds memory against strangers.
 Past 20,000 peers, a left-out address's replies are counted with the packets from before your console sent.
 A capture also keeps at most 20,000 devices, and leaves out the devices past that.
 An address joins only once your console, or the one device you chose, sends to it, so strangers' packets never fill the table.
@@ -31,9 +32,11 @@ Sniffer counts the packets that arrive from an address before your console sends
 With a device chosen, Sniffer counts the packets from every other device as one number, and the frame shows that number when it isn't 0.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 A peer's time between packets covers its latest 64 received gaps, and a join with fewer than two received packets has none.
+In the two PS5 recordings of 2026-11-17 those 64 gaps covered 3.47 to 39.68 seconds of a peer, median 22.8 seconds, in the 900.4-second one, and 3.26 to 230.07 seconds, median 19.28 seconds, in the 1,114.4-second night one, so the spread describes a peer's last few seconds to minutes, not its whole session, and its quartiles use the nearest-rank method of [measurements.md](measurements.md#spreads).
 At 20,000 peers the table held 15,272,112 bytes, and 15,292,112 bytes with one snapshot, measured on a Windows 11 machine with 8 logical cores on 2026-11-18 with `cargo test --workspace --locked -p sniffer-engine --test memory -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
 `keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every test run on Windows and fails above 774 bytes a peer, above 16,035,717 bytes at 20,000 peers, and above 21,000 bytes for one snapshot of them, 5% over the measured values.
 Each peer keeps the first 8 ports it used between its first and last, shows `and more` for any beyond them, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
+The most any measured peer used between its first and last was 5.
 
 ## Snapshots
 

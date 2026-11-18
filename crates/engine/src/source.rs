@@ -126,10 +126,10 @@ mod tests {
 
     #[test]
     fn names_a_list_from_the_catalogue_entry_it_was_built_from() {
-        let list = Provider::of(catalogue_entry("user-country"));
-        assert_eq!(list.key(), "user-country");
-        assert_eq!(list.owner(), "ip-location-db");
-        assert_eq!(list.to_string(), "ip-location-db user-country");
+        let list = Provider::of(catalogue_entry("dbip-country-lite"));
+        assert_eq!(list.key(), "dbip-country-lite");
+        assert_eq!(list.owner(), "DB-IP");
+        assert_eq!(list.to_string(), "DB-IP dbip-country-lite");
         assert_eq!(
             [Origin::Rdap, Origin::ReverseDns].map(|origin| origin.to_string()),
             ["RDAP".to_owned(), "reverse DNS".to_owned()]

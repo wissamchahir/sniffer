@@ -493,7 +493,7 @@ fn asks_for_each_monthly_packed_file_without_a_validator() {
             Provider::Feed(_) | Provider::Page { .. } | Provider::Checksummed { .. } => None,
         })
         .collect();
-    assert_eq!(packed.len(), 1);
+    assert_eq!(packed.len(), 2);
     let address =
         HttpsAddress::parse_list("https://download.db-ip.com/free/dbip-city-lite-2026-11.mmdb.gz")
             .expect("an HTTPS address");

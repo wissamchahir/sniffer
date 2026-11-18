@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     println!("cargo::rustc-env=SNIFFER_BUILD_AT={build_at}");
     let output = PathBuf::from(env::var("OUT_DIR")?);
-    for name in ["user-country-ipv4", "origin-asn-ipv4"] {
+    for name in ["dbip-country-lite", "origin-asn-ipv4"] {
         let source = format!("src/location/{name}.mmdb.hex");
         println!("cargo::rerun-if-changed={source}");
         let text = fs::read_to_string(&source)?;
