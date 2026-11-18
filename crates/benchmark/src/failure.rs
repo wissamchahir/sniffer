@@ -24,6 +24,7 @@ pub(crate) enum BenchmarkFailure {
     NotReady { step: &'static str },
     ReplayRefused(Option<StartRefusal>),
     ReplayIncomplete { handled: u64, total: u64 },
+    LeftBehind { left_behind: u64, total: u64 },
     StoppedDuringReplay(Stopped),
 }
 
@@ -68,6 +69,10 @@ impl fmt::Display for BenchmarkFailure {
                 "the replay handled {handled} of {total} datagrams in {} seconds",
                 WAIT_LIMIT.as_secs()
             ),
+            Self::LeftBehind { left_behind, total } => write!(
+                formatter,
+                "the engine left {left_behind} of {total} datagrams behind, so the replay has no rate"
+            ),
             Self::StoppedDuringReplay(stopped) => {
                 write!(
                     formatter,
@@ -92,6 +97,7 @@ impl Error for BenchmarkFailure {
             | Self::NotReady { .. }
             | Self::ReplayRefused(_)
             | Self::ReplayIncomplete { .. }
+            | Self::LeftBehind { .. }
             | Self::StoppedDuringReplay(_) => None,
         }
     }
@@ -168,6 +174,13 @@ mod tests {
                     total: 9,
                 },
                 "the replay handled 5 of 9 datagrams in 60 seconds".to_owned(),
+            ),
+            (
+                BenchmarkFailure::LeftBehind {
+                    left_behind: 4,
+                    total: 9,
+                },
+                "the engine left 4 of 9 datagrams behind, so the replay has no rate".to_owned(),
             ),
         ];
         for (failure, said) in cases {

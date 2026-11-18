@@ -1,5 +1,5 @@
 use std::hint::black_box;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use sniffer_engine::VariantArray;
@@ -140,9 +140,10 @@ fn whole_engine(recording: &str, began: Instant) -> Result<(u64, Duration), Benc
         .ok_or(BenchmarkFailure::TooManyDatagrams)?;
     let replay = Replay::new(datagrams);
     let stopping = replay.stopping();
+    let settled = replay.settled();
     let sniffer = Sniffer::assemble(Parts::offline(Box::new(replay)), None)
         .map_err(BenchmarkFailure::EngineStart)?;
-    let outcome = run_replay(&sniffer, total, began);
+    let outcome = run_replay(&sniffer, total, began, &settled);
     stopping.store(true, Ordering::Release);
     let stopped = sniffer.stop().map_err(BenchmarkFailure::EngineStop);
     stopped.and(outcome)
@@ -167,6 +168,7 @@ fn run_replay(
     sniffer: &Sniffer,
     total: u64,
     began: Instant,
+    settled: &AtomicU64,
 ) -> Result<(u64, Duration), BenchmarkFailure> {
     let deadline = began
         .checked_add(WAIT_LIMIT)
@@ -176,7 +178,7 @@ fn run_replay(
     if capture.state.live_run().is_none() {
         return Err(BenchmarkFailure::ReplayRefused(capture.start_refusal));
     }
-    poll_replay(sniffer, total, began)
+    poll_replay(sniffer, total, began, settled)
 }
 
 fn await_ready(sniffer: &Sniffer, deadline: Instant) -> Result<(), BenchmarkFailure> {
@@ -201,36 +203,56 @@ fn poll_replay(
     sniffer: &Sniffer,
     total: u64,
     began: Instant,
+    settled: &AtomicU64,
 ) -> Result<(u64, Duration), BenchmarkFailure> {
-    let mut count = sniffer.handled().total();
+    let mut handled = sniffer.handled().total();
+    let mut left_behind = sniffer.left_behind();
     let mut start = None;
     loop {
-        if count > 0 && start.is_none() {
+        let reached = handled.saturating_add(left_behind);
+        settled.store(reached, Ordering::Release);
+        if handled > 0 && start.is_none() {
             start = Some(began.elapsed());
         }
-        if count >= total {
+        if reached >= total {
             break;
         }
         if began.elapsed() >= WAIT_LIMIT {
-            return Err(BenchmarkFailure::ReplayIncomplete {
-                handled: count,
-                total,
-            });
+            return Err(BenchmarkFailure::ReplayIncomplete { handled, total });
         }
         if let Some(stopped) = sniffer.died() {
             return Err(BenchmarkFailure::StoppedDuringReplay(stopped));
         }
-        sniffer.wait(if count == 0 { Duration::ZERO } else { POLL });
-        count = sniffer.handled().total();
+        sniffer.wait(if handled == 0 { Duration::ZERO } else { POLL });
+        handled = sniffer.handled().total();
+        left_behind = sniffer.left_behind();
     }
-    Ok((count, start.unwrap_or_else(|| began.elapsed())))
+    settle(
+        handled,
+        left_behind,
+        total,
+        start.unwrap_or_else(|| began.elapsed()),
+    )
+}
+
+fn settle(
+    handled: u64,
+    left_behind: u64,
+    total: u64,
+    start: Duration,
+) -> Result<(u64, Duration), BenchmarkFailure> {
+    if left_behind > 0 {
+        return Err(BenchmarkFailure::LeftBehind { left_behind, total });
+    }
+    Ok((handled, start))
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use super::{Measurement, Mode};
+    use super::super::failure::BenchmarkFailure;
+    use super::{Measurement, Mode, settle};
 
     fn measurement(count: u64, seconds: u64, start_seconds: u64) -> Measurement {
         Measurement {
@@ -253,5 +275,21 @@ mod tests {
         assert_eq!(measurement(1, 2, 1).rate(), 0);
         assert_eq!(measurement(101, 1, 1).rate(), 0);
         assert_eq!(measurement(0, 0, 0).rate(), 0);
+    }
+
+    #[test]
+    fn a_replay_that_left_any_datagram_behind_has_no_rate() {
+        match settle(8, 1, 9, Duration::from_secs(1)) {
+            Err(BenchmarkFailure::LeftBehind {
+                left_behind: 1,
+                total: 9,
+            }) => {}
+            Err(other) => panic!("the replay failed for another reason: {other}"),
+            Ok(_) => panic!("a replay that left a datagram behind must fail"),
+        }
+        assert!(matches!(
+            settle(9, 0, 9, Duration::from_secs(1)),
+            Ok((9, start)) if start == Duration::from_secs(1)
+        ));
     }
 }

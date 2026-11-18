@@ -1,12 +1,13 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::net::IpAddr;
 use std::slice;
 use std::sync::Arc;
 use std::time::SystemTime;
+
+use foldhash::{HashMap, HashSet};
 
 use crate::datagram::Datagram;
 use crate::devices::Devices;

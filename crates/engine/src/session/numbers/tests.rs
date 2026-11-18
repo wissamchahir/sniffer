@@ -14,8 +14,8 @@ Prose the model skips.
 ## Session numbers
 
 - Recording: synthetic, lobby.recording, 600.5 s, 41000 packets
-- Packets to show: 3 packets, from 48 addresses, one more than the most an address outside the session exchanged
 - Goodbye size: 67 bytes, from 141 players' last packets from the console, the size of the last packet the console sent to more than half of the players
+- Sends before an answer: 3 packets, from 48 peers outside the companies that answered the console, the most packets the console sent one of them before its first answer
 - Stream gap: 0.412 s, from 6 relay streams, the longest gap inside a relay stream
 - Stream lasts: 5 s, from 210 service bursts, longer than the longest steady burst of a service
 - Voice smallest: 61 bytes, from 30000 packets, the smallest packet with party chat on
@@ -78,7 +78,12 @@ fn reads_every_number_with_how_it_was_measured() {
             packets: 41_000,
         }
     );
-    assert_eq!(numbers.packets_to_show().amount(), 3);
+    assert_eq!(
+        numbers
+            .sends_before_answer()
+            .map(|sends| (sends.amount(), sends.samples())),
+        Some((3, 48))
+    );
     assert_eq!(numbers.goodbye_size().amount(), 67);
     assert_eq!(numbers.goodbye_size().samples(), 141);
     assert_eq!(
@@ -233,7 +238,7 @@ fn refuses_lines_it_cannot_read() {
         );
     }
     for (number, line) in [
-        ("Packets to show", "3 peers, from 4 addresses, how"),
+        ("Sends before an answer", "3 peers, from 4 peers, how"),
         ("Goodbye size", "67 packets, from 4 players, how"),
         ("Voice smallest", "70000 bytes, from 3 packets, how"),
         ("Relaying above", "3 time, from 2 peers, how"),
@@ -279,8 +284,8 @@ fn refuses_unknown_and_repeated_numbers() {
         Some(Refusal::Unknown(Message::new("Together within")))
     );
     let twice = REPORT.replace(
-        "- Packets to show:",
-        "- Goodbye size: 67 bytes, from 1 player, again\n- Packets to show:",
+        "- Sends before an answer:",
+        "- Goodbye size: 67 bytes, from 1 player, again\n- Sends before an answer:",
     );
     assert_eq!(
         refusal(&twice),
@@ -305,9 +310,9 @@ fn refuses_numbers_that_contradict_the_rules() {
             Contradiction::Zero(Measurement::StreamGap),
         ),
         (
-            "Packets to show",
-            "0 packets, from 6 addresses, how",
-            Contradiction::Zero(Measurement::PacketsToShow),
+            "Sends before an answer",
+            "0 packets, from 6 peers, how",
+            Contradiction::Zero(Measurement::SendsBeforeAnswer),
         ),
         (
             "Voice smallest",
@@ -358,8 +363,8 @@ fn refuses_numbers_that_contradict_the_rules() {
 #[test]
 fn says_which_numbers_the_model_cannot_skip() {
     for (number, is_required) in [
-        (Measurement::PacketsToShow, true),
         (Measurement::GoodbyeSize, true),
+        (Measurement::SendsBeforeAnswer, false),
         (Measurement::StreamGap, false),
         (Measurement::StreamLasts, false),
         (Measurement::VoiceSmallest, false),

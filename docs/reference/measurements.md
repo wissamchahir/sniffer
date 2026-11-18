@@ -15,6 +15,7 @@ A number that comes from none is a defect, and every row below that still says i
 | Ports left out                                            | 53 and 123                                               | DNS and NTP                                                                                                                                                                                           |
 | A first fragment                                          | Fragment offset 0                                        | RFC 791                                                                                                                                                                                               |
 | How often `watch` and the statistics refresh              | 1 second                                                 | Chosen                                                                                                                                                                                                |
+| How Npcap hands packets to Sniffer | In batches: immediate mode off, at most 1 second, the statistics interval, or 16,000 bytes, libpcap's own minimum copy | Npcap's internals guide calls a large minimum copy the low-CPU setting for sniffers. Measured on a Windows 11 machine with 8 logical cores and Npcap 1.88 on 2026-11-18, with a PS5 in a GTA Online lobby of 27 to 33 peers, `sniffer watch` used 3.03 to 5.02% of one core, median 3.97%, in 5 runs in immediate mode, and 0.66 to 1.80%, median 1.42%, in 6 interleaved runs in batches, with 0 Npcap drops in all; the capture thread woke 184 to 331 times a second against 36 to 75. Reading with `pcap_dispatch` instead of `pcap_next_ex` saved nothing more: 1.14 to 2.75%, median 1.66%, in 6 runs. A packet reached Sniffer a median of 163 ms after Npcap stamped it, at most 764 ms, against under a millisecond in immediate mode, and every gap and rate is counted from Npcap's stamp |
 | How often the processes are read again                    | 1 second                                                 | Chosen, the interval `watch` already refreshes at, so a program that starts or stops shows in the next frame |
 | A rate's whole second                                     | 1 second                                                 | Chosen: a rate is the count inside one whole second of the packets' own time, so no shorter window, average or smoothing is guessed                                                                   |
 | A high rate's cut-off                                     | None                                                     | No source gives one, so Sniffer shows each peer's factor over the mean of the peers that spoke in the last whole second and the user decides what is high |
@@ -23,6 +24,7 @@ A number that comes from none is a defect, and every row below that still says i
 | How long the flood test drains                            | 10 seconds after the blast                               | Chosen, so the backlog measured at the end has time to clear                                                                                                                                          |
 | The load measurement's deadline                           | 60 seconds                                               | Chosen, above the 1.7 seconds the slowest measured shape took to handle what reached it, so a stuck run still ends                                                                                    |
 | A benchmark replay's deadline                             | 60 seconds                                               | Chosen, the load measurement's deadline, so a stuck replay ends instead of hanging                                                                                                                    |
+| Datagrams a benchmark replay keeps ahead of the engine | 16,380 | Chosen: half the capture queue's ceiling of 32,760 datagrams, so the service's other letters, which count toward that ceiling, always find room; windows of 64, 1,000 and 16,000 replayed `gta-2026-11-17.txt` in the same time on an Apple M1 Pro on 2026-11-18 |
 
 How fast the capture was measured to run is in [limits.md](limits.md).
 
@@ -77,12 +79,14 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 
 Every time and count behind a peer's kind and state comes from an analyser's report of a real recording, never from the code, as [recording.md](../guides/recording.md) says.
 
-| Number          | Measured so far                                                                                                                 |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Packets to show | 16 packets, from 142 players who left in the GTA Online recording of 2026-11-17, and 75 packets, from 34 in the night recording |
-| Goodbye size    | 67 bytes, from 143 players in the day recording and 35 in the night recording                                                   |
-| Party hosts     | AS8075, Microsoft's network, and Sony's AS33353 and AS25562                                                                     |
-| Every other one | Not yet, since it needs a console recording with the notes recording.md lists                                                   |
+| Number                 | Measured so far                                                                                                                           |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Goodbye size           | 67 bytes, from 143 players in the GTA Online recording of 2026-11-17 and 35 in the night recording                                        |
+| Sends before an answer | 8 packets, from 171 addresses that answered in the day recording, and 4 packets, from 61 in the night recording                           |
+| Party hosts            | AS8075, Microsoft's network, and Sony's AS33353 and AS25562                                                                               |
+| Every other one        | Not yet, since it needs a console recording with the notes recording.md lists                                                             |
+
+A player joins on one packet each way, which is the meaning of joined and not a count, as [peers.md](../concepts/peers.md) says.
 
 The party hosts are the three networks of the `party-host` table in [`network-tables.json`](../../crates/engine/src/lists/network-tables.json): Microsoft's AS8075 and Sony's AS33353 and AS25562.
 Microsoft's party host network is AS8075, which Microsoft's peering page names as its global network for Microsoft online services and Azure, checked on 2026-11-08.
@@ -231,7 +235,7 @@ Its 1% and 3% hosting caps are Sniffer's own choice, unmeasured as of 2026-11-15
 ## Numbers still to source
 
 Each row names the number as the tables above give it, and the job that replaces its choice with a source, a capture or a measurement.
-The jobs are `sourcing-intervals` for times and how often, `sourcing-size-bounds` for byte and item limits, `sourcing-list-limits` for the list ceiling, shrink and capture limits, `sourcing-retry-backoff` for the doubling wait after a failure, `sourcing-line-target` for the line's target and history, `sourcing-hosting-caps` for the hosting caps and the `wireless` rules, `sourcing-test-deadlines` for the waits only tests use, `sourcing-refresh-and-retry` for the refresh, kept-answer and stale times, and `sourcing-packets-to-show` for the one session number that is still a guess.
+The jobs are `sourcing-intervals` for times and how often, `sourcing-size-bounds` for byte and item limits, `sourcing-list-limits` for the list ceiling, shrink and capture limits, `sourcing-retry-backoff` for the doubling wait after a failure, `sourcing-line-target` for the line's target and history, `sourcing-hosting-caps` for the hosting caps and the `wireless` rules, `sourcing-test-deadlines` for the waits only tests use, and `sourcing-refresh-and-retry` for the refresh, kept-answer and stale times.
 
 | Number | Job |
 | --- | --- |
@@ -243,6 +247,7 @@ The jobs are `sourcing-intervals` for times and how often, `sourcing-size-bounds
 | How long the flood test drains | sourcing-test-deadlines |
 | The load measurement's deadline | sourcing-test-deadlines |
 | A benchmark replay's deadline | sourcing-test-deadlines |
+| Datagrams a benchmark replay keeps ahead of the engine | sourcing-size-bounds |
 | Ports tracked to count the players of one address | sourcing-size-bounds |
 | A service's queue ceiling | sourcing-size-bounds |
 | Letters a queue keeps for a run's start, pause, resume and close | sourcing-size-bounds |
@@ -271,5 +276,4 @@ The jobs are `sourcing-intervals` for times and how often, `sourcing-size-bounds
 | A notebook export or import file | sourcing-size-bounds |
 | An address line in a plain text list | sourcing-size-bounds |
 | How often `sniffer logs --follow` reads the log again | sourcing-intervals |
-| Packets to show | sourcing-packets-to-show |
 | The `wireless` word rules of [ip-types.md](../concepts/ip-types.md) | sourcing-hosting-caps |

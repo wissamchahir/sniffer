@@ -274,7 +274,7 @@ impl Track {
             Direction::Received => self.received = self.received.saturating_add(1),
         }
         let is_goodbye =
-            datagram.bytes == numbers.goodbye_size().amount() && self.kind(numbers) == Kind::Player;
+            datagram.bytes == numbers.goodbye_size().amount() && self.kind() == Kind::Player;
         if is_goodbye {
             self.presence = Presence::Left;
             return Stay::Outside;
@@ -304,11 +304,10 @@ impl Track {
         Stay::Started
     }
 
-    fn kind(&self, numbers: &Numbers) -> Kind {
-        let enough = u64::from(numbers.packets_to_show().amount());
+    fn kind(&self) -> Kind {
         let is_listed = self.owner != Owner::Unlisted && !self.has_game_port;
         match (is_listed, self.stream.has_streamed()) {
-            (false, _) if self.sent >= enough && self.received >= enough => Kind::Player,
+            (false, _) if self.sent > 0 && self.received > 0 => Kind::Player,
             (false, _) => Kind::Unconfirmed,
             (true, true) => Kind::Relay,
             (true, false) => Kind::Service,
@@ -440,7 +439,7 @@ impl Session {
         let was_left = track.presence.is_left();
         let stay = track.hear(&datagram, now, order, &self.numbers);
         let is_left = track.presence.is_left();
-        let is_player = track.kind(&self.numbers) == Kind::Player;
+        let is_player = track.kind() == Kind::Player;
         let latest = track.latest;
         match (was_left, is_left) {
             (false, true) => self.left(&latest),
@@ -453,7 +452,7 @@ impl Session {
     fn players(&self) -> impl Iterator<Item = &Track> {
         self.tracks
             .values()
-            .filter(|track| track.kind(&self.numbers) == Kind::Player)
+            .filter(|track| track.kind() == Kind::Player)
     }
 
     fn left(&mut self, leaver: &Join) {
@@ -483,12 +482,15 @@ impl Session {
     }
 
     fn has_no_direct_link(&self, track: &Track) -> bool {
-        let enough = u64::from(self.numbers.packets_to_show().amount());
-        let has_never_answered = track.received == 0 && track.sent >= enough;
+        let has_never_answered = track.received == 0
+            && self
+                .numbers
+                .sends_before_answer()
+                .is_some_and(|most| track.sent > u64::from(most.amount()));
         let has_outwaited = self.heard.saturating_sub(track.last_sent_at) > track.longest_wait;
         has_never_answered
             && has_outwaited
-            && track.kind(&self.numbers) == Kind::Unconfirmed
+            && track.kind() == Kind::Unconfirmed
             && self
                 .players()
                 .filter(|player| !player.presence.is_left())
@@ -538,7 +540,7 @@ impl Session {
         )?;
         Some(Member {
             address,
-            kind: track.kind(&self.numbers),
+            kind: track.kind(),
             state,
             times,
             latest: track.latest,

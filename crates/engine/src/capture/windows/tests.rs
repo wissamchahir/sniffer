@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::{opened, start, start_on};
 use crate::adapter::{
-    Adapter, CaptureAdapter, InterfaceAddress, ListFailure, choose, internet_address, list,
+    Adapter, CaptureAdapter, InterfaceAddress, ListFailure, Origin, find, internet_address, list,
 };
 use crate::block::Subnet;
 use crate::capture::{
@@ -430,7 +430,14 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
  {
     let loaded = detect().expect("Npcap loads");
     let adapters = list(&loaded).expect("the system lists its adapters");
-    let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
+    let this_computer = CaptureAdapter {
+        name: String::new(),
+        description: String::new(),
+        network: Subnet::try_from("0.0.0.0/0").expect("a block"),
+        origin: Origin::ThisComputer,
+    };
+    let adapter =
+        find(&adapters, &this_computer, internet_address()).expect("an adapter to the internet");
     let (sender, receiver) = mpsc::channel();
     start(
         &loaded,

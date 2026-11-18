@@ -46,7 +46,7 @@ pub enum Evidence {
         sources: usize,
         source: Source,
     },
-    Goodbyes,
+    Answers,
     AfterSilence,
     PartyChat,
 }
@@ -54,8 +54,7 @@ pub enum Evidence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unmeasured {
     Nothing(Sample),
-    NoGoodbyeSize,
-    NoJoinBeforeGoodbye,
+    NoAnswer,
     NoGoodbye,
     NoStreamGap,
     NoPartyChat,

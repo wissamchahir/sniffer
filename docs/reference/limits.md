@@ -101,7 +101,7 @@ Npcap's drop count covers only its own buffer and resource limits, so `kernel dr
 
 ## Sessions
 
-The GTA Online recordings of 2026-11-17 measure Goodbye size and Packets to show, so `sniffer watch --numbers` runs their reports.
+The GTA Online recordings of 2026-11-17 measure Goodbye size and Sends before an answer, so `sniffer watch --numbers` runs their reports.
 They have no note, so they measure no Stream gap or Stream lasts, and their reports name no relay.
 The recording of this PC's own traffic measures no number, because no player left during it, so `sniffer analyse --save` saves no file for it.
 While capturing live, Sniffer reads the company lists from the AS list built into `sniffer.exe`, as `sniffer analyse` does, so a newer downloaded AS list changes a peer's Network column but not its kind until the next build of Sniffer.
@@ -131,6 +131,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 - Ctrl+C stops a command through the same shutdown as the end of a run, so it drains and saves what it holds, while a crash loses up to the last second of a recording and up to the last 5 seconds of history.
 - A hardware address never crosses a router, so Sniffer names the maker only of devices on the PC's side, never a peer's.
 - A link layer with no hardware address can't tell devices apart, so a chosen device counts none of its packets and `watch` says so.
+- Npcap hands packets over in batches of up to 1 second, so a new peer's row can wait for the next frame, and the packets of the last second before a pause or a stop can be left unread; the measured delays are in [measurements.md](measurements.md#capture).
 - The line's delay is an ICMP echo's round trip to its target, not a game packet's round trip, and a target that blocks ICMP reads as every echo lost.
 - The City column says `Unknown` until DB-IP City Lite is downloaded, and wherever City Lite's country differs from the country shown, and a device shows no maker until the IEEE OUI list is downloaded.
 - The Time zone and Local time lines read `Unknown` until DB-IP City Lite is downloaded, and for an address City Lite names no city for, since a point with no city is not a city's, and wherever a geofeed states the place.

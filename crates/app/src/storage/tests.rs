@@ -39,8 +39,8 @@ const NEWER_PEER: &str = "74.125.250.130";
 
 const REPORT: &str = "## Session numbers\n\n\
     - Recording: synthetic.recording, 60 s, 900 packets\n\
-    - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
     - Goodbye size: 67 bytes, from 9 players' last packets from the console, of a test, the game's goodbye\n\
+    - Sends before an answer: 8 packets, from 9 peers, of a test, before their first answer\n\
     - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
     - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
     - Voice smallest: not measured, no party chat\n\

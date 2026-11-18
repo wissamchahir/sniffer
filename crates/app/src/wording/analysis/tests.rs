@@ -342,7 +342,7 @@ fn words_why_a_recording_without_markers_measures_nothing() {
         line(1000, "closed 1"),
     ]));
     for expected in [
-        "- Packets to show: not measured, Goodbye size was not measured\n",
+        "- Sends before an answer: 1 packets, from 1 peers outside the companies that answered the console, the most packets the console sent one of them before its first answer\n",
         "- Stream lasts: not measured, Stream gap was not measured\n",
         "- Voice largest: not measured, the recording has no party chat at home\n",
         "- Relaying above: not measured, nothing at the console tells which player relays others\n",
@@ -364,28 +364,28 @@ fn words_the_evidence_and_how_of_each_number() {
         [
             of(Sample::Gaps, 2, Source::RelayStreams),
             of(Sample::BurstLengths, 3, Source::CompanyAddresses),
-            prose(Prose::Evidence(Evidence::Goodbyes)),
+            prose(Prose::Evidence(Evidence::Answers)),
             prose(Prose::Evidence(Evidence::AfterSilence)),
             prose(Prose::Evidence(Evidence::PartyChat)),
             prose(Prose::Unmeasured(Unmeasured::Nothing(Sample::BurstLengths))),
             prose(Prose::Unmeasured(Unmeasured::NoGoodbye)),
-            prose(Prose::Unmeasured(Unmeasured::NoJoinBeforeGoodbye)),
+            prose(Prose::Unmeasured(Unmeasured::NoAnswer)),
         ],
         [
             "gaps of 2 relay streams",
             "burst lengths of 3 company addresses",
-            "players who left with the goodbye",
+            "peers outside the companies that answered the console",
             "players who got one packet from the console after their longest silence",
             "packets of party chat",
             "the recording has no burst lengths to measure",
             "no one size is the packet the console sent most players after their longest silence",
-            "no player who left with the goodbye exchanged packets both ways before it",
+            "no peer outside the companies answered a packet from the console",
         ]
     );
     assert_eq!(
         [
-            Measurement::PacketsToShow,
             Measurement::GoodbyeSize,
+            Measurement::SendsBeforeAnswer,
             Measurement::StreamGap,
             Measurement::StreamLasts,
             Measurement::VoiceSmallest,
@@ -394,8 +394,8 @@ fn words_the_evidence_and_how_of_each_number() {
         ]
         .map(|measurement| prose(Prose::How(measurement))),
         [
-            "the fewest packets, in its scarcer direction, that a player who left exchanged with the console before its goodbye",
             "the size of that packet for more than half of them, the game's goodbye",
+            "the most packets the console sent one of them before its first answer",
             "the longest gap both ways in the stream of the company address with the most packets in each playing stretch",
             "the longest burst of a company address at home with party chat off, its packets never further apart than Stream gap",
             "the smallest packet of the Sony or Microsoft address with the most packets at home with party chat on",

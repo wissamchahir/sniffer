@@ -92,6 +92,7 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 | <https://crates.io/crates/crc32fast>            | 1.5.4   | MIT OR Apache-2.0         | MIT          | Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors  |
 | <https://crates.io/crates/etherparse>           | 0.21.0  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/flate2>               | 1.1.11  | MIT OR Apache-2.0         | MIT          | Copyright (c) 2014-2026 Alex Crichton                        |
+| <https://crates.io/crates/foldhash>             | 0.2.0   | Zlib                      | Zlib         | Copyright (c) 2024 Orson Peters                              |
 | <https://crates.io/crates/ipnetwork>            | 0.21.1  | MIT OR Apache-2.0         | MIT          | Copyright 2020 Developers of the ipnetwork project           |
 | <https://crates.io/crates/libc>                 | 0.2.191 | MIT OR Apache-2.0         | MIT          | Copyright (c) The Rust Project Developers                    |
 | <https://crates.io/crates/maxminddb>            | 0.33.0  | ISC                       | ISC          | Copyright (c) 2015, Gregory J. Oschwald <oschwald@gmail.com> |
@@ -140,6 +141,30 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+### The Zlib License of <https://crates.io/crates/foldhash>
+
+```text
+Copyright (c) 2024 Orson Peters
+
+This software is provided 'as-is', without any express or implied warranty. In
+no event will the authors be held liable for any damages arising from the use of
+this software.
+
+Permission is granted to anyone to use this software for any purpose, including
+commercial applications, and to alter it and redistribute it freely, subject to
+the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim
+    that you wrote the original software. If you use this software in a product,
+    an acknowledgment in the product documentation would be appreciated but is
+    not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+    misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
 ```
 
 ### The Zlib License of <https://crates.io/crates/zlib-rs>

@@ -332,6 +332,7 @@ fn a_reach_that_changes_nothing_does_not_wake_the_screen() {
     assert!(until(&running.changes, || {
         running.handle.read(|lookups| lookups.has_link(Link::Up))
     }));
+    assert!(running.handle.has_flushed());
     while has_rung_already(&running.changes) {}
     fake.set_reach(Reach::Internet);
     assert!(running.handle.has_flushed());
