@@ -70,6 +70,7 @@ use crate::special::Registry;
 use crate::storage::File;
 use crate::storage::{Command as StorageCommand, PeerSummary, Problem, StorageReply};
 use crate::time;
+use crate::uplink::{NoSurvey, Survey, Uplink};
 
 pub use crate::connectivity::Reach;
 pub use crate::service::waiting_outside;
@@ -304,6 +305,24 @@ impl Neighbours for ScriptedNeighbours {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ScriptedSurvey {
+    uplink: Uplink,
+}
+
+impl ScriptedSurvey {
+    #[must_use]
+    pub fn showing(uplink: Uplink) -> Self {
+        Self { uplink }
+    }
+}
+
+impl Survey for ScriptedSurvey {
+    fn read(&self) -> Uplink {
+        self.uplink.clone()
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct UnpluggedPinger;
 
@@ -369,10 +388,11 @@ pub struct TestEngine {
     lists: Arc<dyn Hasher>,
     line: Box<dyn Pinger>,
     neighbours: Box<dyn Neighbours>,
+    survey: Box<dyn Survey>,
     zones: Box<dyn ZoneClock>,
     owners: Arc<dyn Owners>,
     session: Option<Numbers>,
-    clock: ManualClock,
+    clock: Clock,
 }
 
 impl Default for TestEngine {
@@ -387,10 +407,11 @@ impl Default for TestEngine {
             lists: Arc::new(KnownDigests::default()),
             line: Box::new(SteadyPinger),
             neighbours: Box::new(NoNeighbours),
+            survey: Box::new(NoSurvey),
             zones: Box::new(NoZoneClock),
             owners: Arc::new(NetworkOwners::built_in()),
             session: None,
-            clock: ManualClock::default(),
+            clock: ManualClock::default().clock(),
         }
     }
 }
@@ -398,7 +419,13 @@ impl Default for TestEngine {
 impl TestEngine {
     #[must_use]
     pub fn on(mut self, clock: &ManualClock) -> Self {
-        self.clock = clock.clone();
+        self.clock = clock.clock();
+        self
+    }
+
+    #[must_use]
+    pub fn on_the_system_clock(mut self) -> Self {
+        self.clock = Clock::system();
         self
     }
 
@@ -451,6 +478,12 @@ impl TestEngine {
     }
 
     #[must_use]
+    pub fn surveying(mut self, survey: impl Survey) -> Self {
+        self.survey = Box::new(survey);
+        self
+    }
+
+    #[must_use]
     pub fn zoning(mut self, zones: impl ZoneClock) -> Self {
         self.zones = Box::new(zones);
         self
@@ -478,9 +511,10 @@ impl TestEngine {
             lists: self.lists,
             line: self.line,
             neighbours: self.neighbours,
+            survey: self.survey,
             zones: self.zones,
             owners: self.owners,
-            clock: self.clock.clock(),
+            clock: self.clock,
         }
     }
 

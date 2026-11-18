@@ -9,6 +9,7 @@ use sniffer_engine::check::{
 };
 use sniffer_engine::devices::Neighbour;
 use sniffer_engine::npcap::{Defect, Version};
+use sniffer_engine::uplink::{Capability, Signal, Tethering};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::capture::{
@@ -50,6 +51,11 @@ const HOTSPOT_SETTING: &str =
 const SHARING_SETTING: &str = "Network Connections, the adapter with internet, Properties, Sharing";
 const NO_CONSOLE_ADAPTER: &str =
     "Windows reports no Mobile Hotspot or Internet Connection Sharing adapter";
+
+const OWN_TRAFFIC: &str = "so Sniffer would capture this PC's own traffic, never a console's.";
+const LOCATION_SETTING: &str =
+    "Settings, Privacy & security, Location (ms-settings:privacy-location)";
+pub(crate) const SIGNAL_SOURCE: &str = "Windows' Native Wi-Fi API (WlanQueryInterface)";
 
 pub(crate) struct Problem {
     pub(crate) title: String,
@@ -98,7 +104,10 @@ pub(crate) fn check(check: &Check, captured: Option<&Captured<'_>>) -> String {
         .enumerate()
         .map(|(position, finding)| numbered(position.saturating_add(1), &check_problem(finding)))
         .collect();
-    format!("{scope}\n{verdict}\n{players}\n{idle}{problems}")
+    format!(
+        "{scope}\n{verdict}\n{}{players}\n{idle}{problems}",
+        signal_line(&check.signal)
+    )
 }
 
 fn players_line(players: Players) -> String {
@@ -121,7 +130,10 @@ pub(crate) fn check_problem(finding: &Finding) -> Problem {
     match finding {
         Finding::Npcap(problem) => npcap(*problem),
         Finding::AdaptersUnlisted(failure) => adapters_unlisted(failure),
-        Finding::SharingOff { has_internet } => sharing_off(*has_internet),
+        Finding::SharingOff {
+            has_internet,
+            hotspot,
+        } => sharing_off(*has_internet, hotspot),
         Finding::WrongAdapter(wrong) => wrong_adapter(wrong),
         Finding::AdapterWentAway(adapter) => adapter_went_away(adapter),
         Finding::CaptureFailed(failure) => capture_failed(failure),
@@ -174,30 +186,143 @@ fn adapters_unlisted(failure: &ListFailure) -> Problem {
     }
 }
 
-fn sharing_off(has_internet: bool) -> Problem {
-    let turn_on = format!(
-        "for a console on Wi-Fi, turn on Mobile Hotspot in Windows: {HOTSPOT_SETTING}; \
-         for a console on a cable, turn on Internet Connection Sharing in Windows: \
+fn sharing_off(has_internet: bool, hotspot: &Tethering) -> Problem {
+    let cable = format!(
+        "for a console on a cable, turn on Internet Connection Sharing in Windows: \
          {SHARING_SETTING}. Sniffer never changes either."
     );
-    if has_internet {
-        Problem {
-            title: "Console sharing is off".to_owned(),
-            why: format!(
-                "{NO_CONSOLE_ADAPTER}, so Sniffer would capture this PC's own traffic, \
-                 never a console's."
-            ),
-            remedy: turn_on,
-        }
-    } else {
-        Problem {
+    let turn_on = format!(
+        "for a console on Wi-Fi, turn on Mobile Hotspot in Windows: {HOTSPOT_SETTING}; {cable}"
+    );
+    if !has_internet {
+        return Problem {
             title: "Console sharing is off, and this PC has no internet connection".to_owned(),
             why: format!(
                 "{NO_CONSOLE_ADAPTER}, and no adapter reaches the internet, \
                  so Sniffer has nothing to capture on."
             ),
             remedy: format!("connect this PC to the internet, then {turn_on}"),
-        }
+        };
+    }
+    let why = format!("{NO_CONSOLE_ADAPTER}, {OWN_TRAFFIC}");
+    match hotspot {
+        Tethering::NoInternet => Problem {
+            title: "Console sharing is off".to_owned(),
+            why,
+            remedy: turn_on,
+        },
+        Tethering::Unreadable(problem) => Problem {
+            title: "Console sharing is off".to_owned(),
+            why: format!(
+                "{why} Sniffer couldn't read whether Mobile Hotspot can start: {}",
+                problem.text()
+            ),
+            remedy: turn_on,
+        },
+        Tethering::Read {
+            capability,
+            is_timeout_on,
+        } => match blocked(*capability) {
+            None => Problem {
+                title: "Console sharing is off".to_owned(),
+                why: format!(
+                    "{why} Windows says Mobile Hotspot can start on this PC.{}",
+                    timeout(*is_timeout_on)
+                ),
+                remedy: turn_on,
+            },
+            Some((reason, action)) => Problem {
+                title: "Console sharing is off".to_owned(),
+                why: format!("{why} Mobile Hotspot can't start: {reason}"),
+                remedy: format!("{action}; {cable}"),
+            },
+        },
+    }
+}
+
+fn timeout(is_timeout_on: bool) -> &'static str {
+    if is_timeout_on {
+        " Windows' no-connections timeout is on, so Windows turns Mobile Hotspot off by itself \
+         5 minutes after the last device leaves."
+    } else {
+        ""
+    }
+}
+
+fn blocked(capability: Capability) -> Option<(String, String)> {
+    let open_settings =
+        format!("open Mobile hotspot in Windows to see if it says more: {HOTSPOT_SETTING}");
+    let found = match capability {
+        Capability::Enabled => return None,
+        Capability::UnknownCause => (
+            "Windows says tethering is off and gives no reason.".to_owned(),
+            open_settings,
+        ),
+        Capability::GroupPolicy => (
+            "a group policy on this PC turns it off.".to_owned(),
+            "ask whoever manages this PC to allow Mobile Hotspot".to_owned(),
+        ),
+        Capability::Hardware => (
+            "this PC's hardware limits it.".to_owned(),
+            "use a Wi-Fi adapter that can host a hotspot".to_owned(),
+        ),
+        Capability::Operator => (
+            "the mobile network operator turns tethering off for this connection.".to_owned(),
+            "ask the operator, or connect this PC to the internet another way".to_owned(),
+        ),
+        Capability::Sku => (
+            "this connection's account services don't support tethering.".to_owned(),
+            "connect this PC to the internet another way".to_owned(),
+        ),
+        Capability::RequiredAppMissing => (
+            "an app that tethering needs isn't available on this PC.".to_owned(),
+            "install the app tethering needs".to_owned(),
+        ),
+        Capability::SystemCapability => (
+            "Windows blocks Sniffer from using tethering, because Sniffer lacks the device \
+             capability Windows asks for."
+                .to_owned(),
+            format!("turn Mobile Hotspot on yourself in Windows: {HOTSPOT_SETTING}"),
+        ),
+        Capability::Unlisted(value) => (
+            format!(
+                "Windows reports the tethering capability {value}, \
+                 which this version of Sniffer doesn't know."
+            ),
+            open_settings,
+        ),
+    };
+    Some(found)
+}
+
+pub(crate) fn signal_percent(signal: &Signal) -> Option<u8> {
+    match signal {
+        Signal::Percent(percent) => Some(*percent),
+        Signal::Absent | Signal::NeedsLocation | Signal::Unreadable(_) => None,
+    }
+}
+
+pub(crate) fn signal_problem(signal: &Signal) -> Option<String> {
+    match signal {
+        Signal::Absent | Signal::Percent(_) => None,
+        Signal::NeedsLocation => Some(format!(
+            "Windows won't give the signal while location access is off: {LOCATION_SETTING}"
+        )),
+        Signal::Unreadable(problem) => Some(format!(
+            "Sniffer couldn't read the signal: {}",
+            problem.text()
+        )),
+    }
+}
+
+fn signal_line(signal: &Signal) -> String {
+    match (signal_percent(signal), signal_problem(signal)) {
+        (Some(percent), _) => format!(
+            "Wi-Fi signal: {percent}%, the signal quality of the adapter that reaches the \
+             internet, from {SIGNAL_SOURCE}.\n"
+        ),
+        (None, Some(problem)) => format!("Wi-Fi signal: {problem}\n"),
+        (None, None) => String::new(),
     }
 }
 
@@ -508,8 +633,9 @@ mod tests {
     use sniffer_engine::message::Message;
     use sniffer_engine::source::{Origin as SourceOrigin, Source, Sourced};
     use sniffer_engine::test_support::clock;
+    use sniffer_engine::uplink::{Capability, Signal, Tethering};
 
-    use super::{Captured, check};
+    use super::{Captured, check, signal_percent, signal_problem};
 
     const HOTSPOT_SETTING: &str =
         "Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot)";
@@ -530,6 +656,7 @@ mod tests {
         Check {
             findings: vec![finding],
             players: Players::NoneShown,
+            signal: Signal::Absent,
         }
     }
 
@@ -539,6 +666,177 @@ mod tests {
             .split_once("\n\n")
             .expect("a blank line starts the problems");
         block.to_owned()
+    }
+
+    fn sharing_off(hotspot: Tethering) -> String {
+        problem_block(&only(Finding::SharingOff {
+            has_internet: true,
+            hotspot,
+        }))
+    }
+
+    fn off_why() -> String {
+        "Windows reports no Mobile Hotspot or Internet Connection Sharing adapter, \
+         so Sniffer would capture this PC's own traffic, never a console's."
+            .to_owned()
+    }
+
+    fn cable() -> String {
+        format!(
+            "for a console on a cable, turn on Internet Connection Sharing in Windows: \
+             {SHARING_SETTING}. Sniffer never changes either."
+        )
+    }
+
+    #[test]
+    fn says_why_mobile_hotspot_can_not_start_for_each_capability_windows_names() {
+        let open_settings =
+            format!("open Mobile hotspot in Windows to see if it says more: {HOTSPOT_SETTING}");
+        for (capability, reason, action) in [
+            (
+                Capability::GroupPolicy,
+                "a group policy on this PC turns it off.".to_owned(),
+                "ask whoever manages this PC to allow Mobile Hotspot".to_owned(),
+            ),
+            (
+                Capability::Hardware,
+                "this PC's hardware limits it.".to_owned(),
+                "use a Wi-Fi adapter that can host a hotspot".to_owned(),
+            ),
+            (
+                Capability::Operator,
+                "the mobile network operator turns tethering off for this connection.".to_owned(),
+                "ask the operator, or connect this PC to the internet another way".to_owned(),
+            ),
+            (
+                Capability::Sku,
+                "this connection's account services don't support tethering.".to_owned(),
+                "connect this PC to the internet another way".to_owned(),
+            ),
+            (
+                Capability::RequiredAppMissing,
+                "an app that tethering needs isn't available on this PC.".to_owned(),
+                "install the app tethering needs".to_owned(),
+            ),
+            (
+                Capability::UnknownCause,
+                "Windows says tethering is off and gives no reason.".to_owned(),
+                open_settings.clone(),
+            ),
+            (
+                Capability::SystemCapability,
+                "Windows blocks Sniffer from using tethering, because Sniffer lacks the device \
+                 capability Windows asks for."
+                    .to_owned(),
+                format!("turn Mobile Hotspot on yourself in Windows: {HOTSPOT_SETTING}"),
+            ),
+            (
+                Capability::Unlisted(9),
+                "Windows reports the tethering capability 9, \
+                 which this version of Sniffer doesn't know."
+                    .to_owned(),
+                open_settings,
+            ),
+        ] {
+            assert_eq!(
+                sharing_off(Tethering::Read {
+                    capability,
+                    is_timeout_on: true
+                }),
+                format!(
+                    "1. Console sharing is off\n   {} Mobile Hotspot can't start: {reason}\n   \
+                     What to do: {action}; {}\n",
+                    off_why(),
+                    cable()
+                ),
+                "{capability:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn says_when_mobile_hotspot_can_start_and_whether_windows_turns_it_off_by_itself() {
+        for (is_timeout_on, timeout) in [
+            (false, ""),
+            (
+                true,
+                " Windows' no-connections timeout is on, so Windows turns Mobile Hotspot off by \
+                 itself 5 minutes after the last device leaves.",
+            ),
+        ] {
+            assert_eq!(
+                sharing_off(Tethering::Read {
+                    capability: Capability::Enabled,
+                    is_timeout_on
+                }),
+                format!(
+                    "1. Console sharing is off\n   {} Windows says Mobile Hotspot can start on \
+                     this PC.{timeout}\n   What to do: for a console on Wi-Fi, turn on Mobile \
+                     Hotspot in Windows: {HOTSPOT_SETTING}; {}\n",
+                    off_why(),
+                    cable()
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn says_when_sniffer_could_not_read_whether_mobile_hotspot_can_start() {
+        assert_eq!(
+            sharing_off(Tethering::Unreadable(Message::new("no tethering"))),
+            format!(
+                "1. Console sharing is off\n   {} Sniffer couldn't read whether Mobile Hotspot \
+                 can start: no tethering\n   What to do: for a console on Wi-Fi, turn on Mobile \
+                 Hotspot in Windows: {HOTSPOT_SETTING}; {}\n",
+                off_why(),
+                cable()
+            )
+        );
+    }
+
+    #[test]
+    fn words_the_wi_fi_signal_as_a_percentage_with_its_source_or_says_why_there_is_none() {
+        let line = |signal: Signal| {
+            check(
+                &Check {
+                    findings: Vec::new(),
+                    players: Players::NotCaptured,
+                    signal,
+                },
+                None,
+            )
+        };
+        let head = "Checked Npcap, the adapters and console sharing.\nNothing wrong found.\n";
+        let tail = "Add --for N to capture N seconds and check the console and the peers too.\n";
+        for (signal, wording) in [
+            (Signal::Absent, String::new()),
+            (
+                Signal::Percent(72),
+                "Wi-Fi signal: 72%, the signal quality of the adapter that reaches the internet, \
+                 from Windows' Native Wi-Fi API (WlanQueryInterface).\n"
+                    .to_owned(),
+            ),
+            (
+                Signal::NeedsLocation,
+                "Wi-Fi signal: Windows won't give the signal while location access is off: \
+                 Settings, Privacy & security, Location (ms-settings:privacy-location)\n"
+                    .to_owned(),
+            ),
+            (
+                Signal::Unreadable(Message::new("not ready")),
+                "Wi-Fi signal: Sniffer couldn't read the signal: not ready\n".to_owned(),
+            ),
+        ] {
+            assert_eq!(line(signal), format!("{head}{wording}{tail}"));
+        }
+    }
+
+    #[test]
+    fn splits_the_signal_into_its_percentage_and_its_problem() {
+        assert_eq!(signal_percent(&Signal::Percent(5)), Some(5));
+        assert_eq!(signal_percent(&Signal::NeedsLocation), None);
+        assert_eq!(signal_problem(&Signal::Percent(5)), None);
+        assert_eq!(signal_problem(&Signal::Absent), None);
     }
 
     #[test]
@@ -552,6 +850,7 @@ mod tests {
             &Check {
                 findings: Vec::new(),
                 players: Players::Shown(3),
+                signal: Signal::Absent,
             },
             Some(&captured),
         );
@@ -575,6 +874,7 @@ mod tests {
             &Check {
                 findings: Vec::new(),
                 players: Players::NoneShown,
+                signal: Signal::Absent,
             },
             Some(&captured),
         );

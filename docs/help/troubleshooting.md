@@ -55,6 +55,33 @@ It says when each part of Sniffer started, stopped or failed, and holds no addre
 | `Your hide rules hide every peer`                              | Every peer the capture kept is hidden by a rule the line under the title names               | Remove the rule with `sniffer unhide KIND RULE`, as [hiding-peers.md](../guides/hiding-peers.md) says |
 | `Every peer is a server`                                       | Every shown peer's settled type is Game server, Relay or Hosting                             | If the game is peer to peer, check the console's NAT type, since a relay carries players a direct link can't |
 
+When `Console sharing is off` and the PC has internet, the line under the title also says what Windows reports about starting Mobile Hotspot.
+
+| Windows reports                              | Means                                                                | Fix                                                                                       |
+| -------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Tethering is enabled                         | Mobile Hotspot can start and is off                                  | Turn it on in Windows, as the problem says                                                |
+| Disabled by group policy                     | A group policy on this PC turns Mobile Hotspot off                   | Ask whoever manages this PC to allow it, or share a cable connection                      |
+| Disabled by a hardware limitation            | This PC's hardware limits it                                         | Use a Wi-Fi adapter that can host a hotspot, or share a cable connection                  |
+| Disabled by the operator                     | The mobile network operator turns tethering off for the connection   | Ask the operator, or connect this PC to the internet another way                          |
+| Disabled by the SKU                          | The connection's account services don't support tethering            | Connect this PC to the internet another way                                               |
+| Disabled because a required app isn't there  | An app that tethering needs isn't available on this PC               | Install the app tethering needs                                                           |
+| Disabled for an unknown cause                | Windows gives no reason                                              | Open Mobile hotspot in Windows to see if it says more                                     |
+| Disabled by a system capability              | Windows blocks Sniffer from tethering because Sniffer lacks the device capability Windows asks for | Turn Mobile Hotspot on yourself in Windows                    |
+
+With Windows' no-connections timeout on, Windows turns Mobile Hotspot off by itself 5 minutes after the last device leaves, so a hotspot that was on can be off again.
+A capability value this Sniffer doesn't know is quoted with its number.
+
+## The Wi-Fi signal
+
+`sniffer check` prints `Wi-Fi signal: N%` when the connection that reaches the internet is Wi-Fi.
+Windows gives the percentage through its Native Wi-Fi API, where 0 means -100 dBm and 100 means -50 dBm.
+A wired connection prints no line.
+
+| Line                                                                   | Means                                                            | Fix                                                                       |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `Windows won't give the signal while location access is off: …`        | Windows refuses the read until location access is on             | Turn on location access in Settings, Privacy & security, Location         |
+| `Sniffer couldn't read the signal: …`                                  | Windows named a failure, which the line quotes                   | Check that the Wi-Fi adapter is connected, then run the check again       |
+
 ## Console sharing in Windows
 
 These come from Windows or the console, not from Sniffer, before Sniffer has anything to capture.

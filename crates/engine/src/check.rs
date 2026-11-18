@@ -7,6 +7,7 @@ use crate::hiding::Rule;
 use crate::lists::ip_types::{Classification, IpType};
 use crate::npcap::Defect;
 use crate::sightings::{Sighting, Sightings};
+use crate::uplink::{Signal, Tethering, Uplink};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WrongAdapter {
@@ -56,7 +57,10 @@ pub struct Servers {
 pub enum Finding {
     Npcap(Defect),
     AdaptersUnlisted(ListFailure),
-    SharingOff { has_internet: bool },
+    SharingOff {
+        has_internet: bool,
+        hotspot: Tethering,
+    },
     WrongAdapter(WrongAdapter),
     AdapterWentAway(CaptureAdapter),
     CaptureFailed(Fault),
@@ -79,6 +83,7 @@ pub enum Players {
 pub struct Check {
     pub findings: Vec<Finding>,
     pub players: Players,
+    pub signal: Signal,
 }
 
 pub(crate) struct Evidence {
@@ -86,6 +91,7 @@ pub(crate) struct Evidence {
     pub(crate) adapters: Adapters,
     pub(crate) neighbourhood: Option<Neighbourhood>,
     pub(crate) sightings: Option<Sightings>,
+    pub(crate) uplink: Uplink,
 }
 
 pub(crate) fn in_use(capture: &Snapshot) -> Option<&CaptureAdapter> {
@@ -118,7 +124,11 @@ pub(crate) fn assess(evidence: &Evidence) -> Check {
             ..
         } => observed(evidence, players),
     };
-    Check { findings, players }
+    Check {
+        findings,
+        players,
+        signal: evidence.uplink.signal.clone(),
+    }
 }
 
 fn observed(evidence: &Evidence, players: Players) -> Vec<Finding> {
@@ -140,24 +150,30 @@ fn setup(evidence: &Evidence) -> Vec<Finding> {
     match &evidence.capture.source {
         Source::Unchecked => Vec::new(),
         Source::Unlisted(reason) => vec![Finding::AdaptersUnlisted(reason.clone())],
-        Source::Absent(absence) => vec![absent(absence)],
-        Source::Found(adapter) => found(adapter, &evidence.adapters).into_iter().collect(),
+        Source::Absent(absence) => vec![absent(absence, &evidence.uplink)],
+        Source::Found(adapter) => found(adapter, &evidence.adapters, &evidence.uplink)
+            .into_iter()
+            .collect(),
     }
 }
 
-fn absent(absence: &Absence) -> Finding {
+fn absent(absence: &Absence, uplink: &Uplink) -> Finding {
     match absence {
         Absence::NoAdapter => Finding::SharingOff {
             has_internet: false,
+            hotspot: uplink.hotspot.clone(),
         },
         Absence::UnknownAdapter(id) => Finding::WrongAdapter(WrongAdapter::Unknown(id.clone())),
         Absence::NoAddress(id) => Finding::WrongAdapter(WrongAdapter::NoAddress(id.clone())),
     }
 }
 
-fn found(capture: &CaptureAdapter, adapters: &Adapters) -> Option<Finding> {
+fn found(capture: &CaptureAdapter, adapters: &Adapters, uplink: &Uplink) -> Option<Finding> {
     match capture.origin {
-        Origin::ThisComputer => Some(Finding::SharingOff { has_internet: true }),
+        Origin::ThisComputer => Some(Finding::SharingOff {
+            has_internet: true,
+            hotspot: uplink.hotspot.clone(),
+        }),
         Origin::Console(_) => None,
         Origin::Chosen => {
             let console = adapter::console(&adapters.listed)?;

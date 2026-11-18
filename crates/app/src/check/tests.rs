@@ -8,7 +8,10 @@ use sniffer_engine::devices::{NeighbourRow, NeighbourState};
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::Defect;
 use sniffer_engine::sniffer::Parts;
-use sniffer_engine::test_support::{INTERNET_PEER, Scratch, ScriptedNeighbours, outdated_npcap};
+use sniffer_engine::test_support::{
+    INTERNET_PEER, Scratch, ScriptedNeighbours, ScriptedSurvey, outdated_npcap,
+};
+use sniffer_engine::uplink::{Capability, Signal, Tethering, Uplink};
 
 use crate::command::tests::reference;
 use crate::recording;
@@ -54,6 +57,25 @@ fn check_with(
         move || {
             test_support::engine(computer())
                 .naming(neighbours.clone())
+                .parts()
+        },
+        "",
+        recording::create,
+    )
+}
+
+fn check_reading(
+    arguments: &[&str],
+    uplink: Uplink,
+    computer: impl Fn() -> TestCapture + Send + 'static,
+) -> Outcome {
+    let full_arguments: Vec<&str> = ["check"].iter().chain(arguments).copied().collect();
+    run_creating(
+        &full_arguments,
+        move || {
+            test_support::engine(computer())
+                .naming(connected())
+                .surveying(ScriptedSurvey::showing(uplink.clone()))
                 .parts()
         },
         "",
@@ -661,13 +683,89 @@ fn prints_each_problem_as_json_with_its_kind() {
     assert_eq!(outcome.code, 1);
     assert_eq!(
         outcome.output,
-        "{\"capture_seconds\":null,\"peers_shown\":null,\"problems\":[{\"kind\":\"sharing_off\",\"title\":\"Console sharing is off\",\"why\":\"Windows reports no Mobile Hotspot or Internet Connection Sharing adapter, so Sniffer would capture this PC's own traffic, never a console's.\",\"what_to_do\":\"for a console on Wi-Fi, turn on Mobile Hotspot in Windows: Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot); for a console on a cable, turn on Internet Connection Sharing in Windows: Network Connections, the adapter with internet, Properties, Sharing. Sniffer never changes either.\"}]}\n"
+        "{\"capture_seconds\":null,\"peers_shown\":null,\"wifi_signal\":null,\"problems\":[{\"kind\":\"sharing_off\",\"title\":\"Console sharing is off\",\"why\":\"Windows reports no Mobile Hotspot or Internet Connection Sharing adapter, so Sniffer would capture this PC's own traffic, never a console's.\",\"what_to_do\":\"for a console on Wi-Fi, turn on Mobile Hotspot in Windows: Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot); for a console on a cable, turn on Internet Connection Sharing in Windows: Network Connections, the adapter with internet, Properties, Sharing. Sniffer never changes either.\"}]}\n"
     );
     assert_eq!(
         outcome.errors,
         "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
     );
     reference::assert_documented("check", &outcome.output);
+}
+
+#[test]
+fn says_why_mobile_hotspot_can_not_start_in_text_and_json() {
+    let uplink = Uplink {
+        hotspot: Tethering::Read {
+            capability: Capability::GroupPolicy,
+            is_timeout_on: false,
+        },
+        signal: Signal::Absent,
+    };
+    let why = format!(
+        "{NO_ADAPTER_REPORTED}, so Sniffer would capture this PC's own traffic, never a \
+         console's. Mobile Hotspot can't start: a group policy on this PC turns it off."
+    );
+    let remedy = "ask whoever manages this PC to allow Mobile Hotspot; for a console on a cable, \
+                  turn on Internet Connection Sharing in Windows: Network Connections, the \
+                  adapter with internet, Properties, Sharing. Sniffer never changes either.";
+    let text = check_reading(&[], uplink.clone(), || {
+        TestCapture::with(vec![wi_fi()], Opening::Panics)
+    });
+    assert_eq!(text.code, 1);
+    assert_eq!(
+        text.output,
+        format!(
+            "{HEADING}1 problem found.\n{ADD_FOR}{}",
+            problem(1, "Console sharing is off", &why, remedy)
+        )
+    );
+    let json = check_reading(&["--json"], uplink, || {
+        TestCapture::with(vec![wi_fi()], Opening::Panics)
+    });
+    assert_eq!(why_in_json(&json.output), why);
+}
+
+#[test]
+fn shows_the_wi_fi_signal_in_text_and_json_beside_a_working_setup() {
+    let uplink = Uplink {
+        hotspot: Tethering::NoInternet,
+        signal: Signal::Percent(72),
+    };
+    let text = check_reading(&[], uplink.clone(), || {
+        TestCapture::with(vec![wi_fi(), hotspot()], Opening::Panics)
+    });
+    assert_eq!(text.code, 0);
+    assert_eq!(
+        text.output,
+        format!(
+            "{HEADING}Nothing wrong found.\nWi-Fi signal: 72%, the signal quality of the \
+             adapter that reaches the internet, from Windows' Native Wi-Fi API \
+             (WlanQueryInterface).\n{ADD_FOR}"
+        )
+    );
+    let json = check_reading(&["--json"], uplink, || {
+        TestCapture::with(vec![wi_fi(), hotspot()], Opening::Panics)
+    });
+    assert_eq!(
+        json.output,
+        "{\"capture_seconds\":null,\"peers_shown\":null,\"wifi_signal\":{\"percent\":72,\"source\":\"Windows' Native Wi-Fi API (WlanQueryInterface)\",\"problem\":null},\"problems\":[]}\n"
+    );
+    reference::assert_documented("check", &json.output);
+}
+
+#[test]
+fn says_in_json_why_the_wi_fi_signal_is_missing() {
+    let uplink = Uplink {
+        hotspot: Tethering::NoInternet,
+        signal: Signal::NeedsLocation,
+    };
+    let json = check_reading(&["--json"], uplink, || {
+        TestCapture::with(vec![wi_fi(), hotspot()], Opening::Panics)
+    });
+    assert_eq!(
+        json.output,
+        "{\"capture_seconds\":null,\"peers_shown\":null,\"wifi_signal\":{\"percent\":null,\"source\":\"Windows' Native Wi-Fi API (WlanQueryInterface)\",\"problem\":\"Windows won't give the signal while location access is off: Settings, Privacy & security, Location (ms-settings:privacy-location)\"},\"problems\":[]}\n"
+    );
 }
 
 fn received_from(remote: Ipv4Addr) -> Observation {

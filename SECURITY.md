@@ -1,12 +1,12 @@
-# Security
+# Security policy
 
-## Reporting a vulnerability
+This policy covers the Sniffer app.
+Report vulnerabilities in the sniffer.rs website through [its own security policy](https://github.com/wissamchahir/sniffer.rs/security/policy).
 
-Report it privately through [GitHub's vulnerability reporting](https://github.com/wissamchahir/sniffer/security/advisories/new).
-Please don't open a public issue for it.
+## Report a vulnerability
 
-Say what you found, how to reproduce it, and which version of Sniffer you used.
-You'll get a reply as soon as the report has been read.
+Report a vulnerability through [private vulnerability reporting](https://github.com/wissamchahir/sniffer/security/advisories/new) on GitHub or by email to [security@sniffer.rs](mailto:security@sniffer.rs).
+Don't report it in a public issue.
 
 ## What counts
 

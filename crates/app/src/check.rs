@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use sniffer_engine::check::{Check, Finding, Players};
 use sniffer_engine::sniffer::Need;
+use sniffer_engine::uplink::Signal;
 
 use crate::command::{
     CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, options,
@@ -83,7 +84,27 @@ fn check_json(check: &Check, longest: Option<Duration>) -> Json {
             }),
         ),
         ("peers_shown", Json::optional(peers_shown, Json::count)),
+        ("wifi_signal", wifi_signal_json(&check.signal)),
         ("problems", Json::List(problems)),
+    ])
+}
+
+fn wifi_signal_json(signal: &Signal) -> Json {
+    if *signal == Signal::Absent {
+        return Json::Null;
+    }
+    Json::Object(vec![
+        (
+            "percent",
+            Json::optional(wording::signal_percent(signal), |percent| {
+                Json::Number(u64::from(percent))
+            }),
+        ),
+        ("source", Json::text(wording::SIGNAL_SOURCE)),
+        (
+            "problem",
+            Json::optional(wording::signal_problem(signal), Json::Text),
+        ),
     ])
 }
 

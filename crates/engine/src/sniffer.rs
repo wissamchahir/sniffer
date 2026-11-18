@@ -57,6 +57,7 @@ use crate::storage::{
 };
 #[cfg(any(test, feature = "testing"))]
 use crate::test_support::Rings;
+use crate::uplink::Survey;
 use crate::watching::DeviceChoice;
 
 pub use assemble::Parts;
@@ -86,6 +87,7 @@ pub struct Sniffer {
     line: Handle<Monitor>,
     session: Option<Handle<SessionService>>,
     neighbours: Box<dyn Neighbours>,
+    survey: Box<dyn Survey>,
     owners: Arc<dyn Owners>,
     zones: Box<dyn ZoneClock>,
     alerts: Mutex<Tracker>,
@@ -481,6 +483,7 @@ impl Sniffer {
             adapters,
             neighbourhood,
             sightings,
+            uplink: self.survey.read(),
         })
     }
 
@@ -700,6 +703,7 @@ impl Sniffer {
             lists: lists_system,
             line: line_system,
             neighbours,
+            survey,
             zones,
             owners,
             clock,
@@ -742,6 +746,7 @@ impl Sniffer {
             line,
             session,
             neighbours,
+            survey,
             owners,
             zones,
             alerts: Mutex::default(),
