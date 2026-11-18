@@ -102,7 +102,7 @@ Npcap's drop count covers only its own buffer and resource limits, so `kernel dr
 ## Sessions
 
 The beta can't name a peer's kind or state yet, since only a console recording can measure the numbers behind them.
-The one report from a real recording, of this PC's own traffic, measured only Packets to show, so `sniffer watch --numbers` refuses it.
+The report of the recording of this PC's own traffic measures no number, because no player left during it, so `sniffer watch --numbers` refuses it.
 While capturing live, Sniffer reads the company lists from the AS list built into `sniffer.exe`, as `sniffer analyse` does, so a newer downloaded AS list changes a peer's Network column but not its kind until the next build of Sniffer.
 
 ## IP types

@@ -1032,7 +1032,7 @@ fn reads_back_the_numbers_analyse_writes_for_a_recording_with_no_time() {
     assert_eq!(outcome.code, 1);
     assert!(
         outcome.errors.ends_with(
-            ": Packets to show was not measured: the recording has no unlisted address at home.\n"
+            ": Goodbye size was not measured: no one size is the packet the console sent most players after their longest silence.\n"
         ),
         "{}",
         outcome.errors

@@ -632,6 +632,30 @@ fn a_player_talks_both_ways_and_a_relay_streams() {
 }
 
 #[test]
+fn a_report_without_the_stream_numbers_runs_and_names_no_relay() {
+    let report = REPORT
+        .replace(
+            "- Stream gap: 0.412 s, from 6 relay streams, the longest gap inside a relay stream",
+            "- Stream gap: not measured, the recording has no gaps to measure",
+        )
+        .replace(
+            "- Stream lasts: 5 s, from 210 service bursts, longer than the longest steady burst of a service",
+            "- Stream lasts: not measured, Stream gap was not measured",
+        );
+    let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
+    session.start();
+    play(&mut session, RELAY, 0..60_000, Owner::Company);
+    play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
+    assert_eq!(
+        [RELAY, PLAYERS[0]].map(|remote| state(&session, remote)),
+        [
+            Some((Kind::Service, State::Joined, 0, 1)),
+            Some((Kind::Player, State::Joined, 0, 1))
+        ]
+    );
+}
+
+#[test]
 fn a_one_way_stream_never_makes_a_relay() {
     for &direction in Direction::VARIANTS {
         let mut session = session();

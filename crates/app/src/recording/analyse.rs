@@ -233,7 +233,7 @@ mod tests {
             "## Session numbers\n\n- Recording: {name}, 2.000000 s, 2 packets\n"
         )));
         assert!(
-            saved.contains("\n- Packets to show: 2 packets, from 1 unlisted addresses at home, ")
+            saved.contains("\n- Packets to show: not measured, Goodbye size was not measured\n")
         );
         assert!(outcome.output.ends_with(&saved));
         assert!(!saved.contains("81.2.0.1"));

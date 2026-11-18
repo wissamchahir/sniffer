@@ -76,11 +76,12 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 
 Every time and count behind a peer's kind and state comes from an analyser's report of a real recording, never from the code, as [recording.md](../guides/recording.md) says.
 
-| Number          | Measured so far                                                              |
-| --------------- | ---------------------------------------------------------------------------- |
-| Packets to show | 26 packets, from one recording of this PC's own traffic                      |
-| Party hosts     | AS8075, Microsoft's network                                                  |
-| Every other one | Not yet, since it needs a console recording of a real game session           |
+| Number          | Measured so far                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Packets to show | 16 packets, from 142 players who left in the GTA Online recording of 2026-11-17, and 75 packets, from 34 in the night recording |
+| Goodbye size    | 67 bytes, from 143 players in the day recording and 35 in the night recording                                                   |
+| Party hosts     | AS8075, Microsoft's network                                                                                                     |
+| Every other one | Not yet, since it needs a console recording with the notes recording.md lists                                                   |
 
 Microsoft's party host network is AS8075, which Microsoft's peering page names as its global network for Microsoft online services and Azure, checked on 2026-11-08.
 PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure, so the analyser counts AS8075 as a party host.

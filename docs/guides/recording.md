@@ -31,20 +31,20 @@ One evening's recording at the console can measure every number the peer rules n
 3. Try it once with `--for 10`, and check that it ends with `Saved` and the packet and note counts, such as `Saved 12 packets and 3 notes to FILE.`
 4. Start one recording for the whole evening, such as `sniffer record ps5-evening-1.recording`, and type each note the moment it happens.
 
-| Step | At the console                                                    | Type        | Measures                                         |
-| ---- | ----------------------------------------------------------------- | ----------- | ------------------------------------------------ |
-| 1    | The home screen, or a game's offline mode                         | `home`      | Packets to show                                  |
-| 2    | Stay at home a while, with party chat off                         | nothing     | Stream lasts                                     |
-| 3    | Start a party with a friend who talks                             | `party on`  | Voice smallest and Voice largest                 |
-| 4    | End the party                                                     | `party off` | The end of the voice stream                      |
-| 5    | Join a public session, as its loading screen starts               | `joining`   | The end of the home stretch                      |
-| 6    | The moment you can move                                           | `playing`   | Stream gap                                       |
-| 7    | Play for a long stretch, while other players come and go          | nothing     | Goodbye size, from each player who leaves        |
-| 8    | Count the other players in the lobby                              | `count 23`  | Your lobby count, beside Sniffer's               |
-| 9    | Open a menu, pause, or step away                                  | `idle`      | The end of the playing stretch                   |
-| 10   | Back in the game                                                  | `playing`   | The end of the idle stretch                      |
-| 11   | Leave to the home screen                                          | `home`      | The end of the session                           |
-| 12   | Repeat steps 5 to 11 in other sessions, as often as you can       | as above    | More samples of each number                      |
+| Step | At the console                                              | Type        | Measures                                                      |
+| ---- | ----------------------------------------------------------- | ----------- | ------------------------------------------------------------- |
+| 1    | The home screen, or a game's offline mode                   | `home`      | The start of the home stretch                                 |
+| 2    | Stay at home a while, with party chat off                   | nothing     | Stream lasts                                                  |
+| 3    | Start a party with a friend who talks                       | `party on`  | Voice smallest and Voice largest                              |
+| 4    | End the party                                               | `party off` | The end of the voice stream                                   |
+| 5    | Join a public session, as its loading screen starts         | `joining`   | The end of the home stretch                                   |
+| 6    | The moment you can move                                     | `playing`   | Stream gap                                                    |
+| 7    | Play for a long stretch, while other players come and go    | nothing     | Goodbye size and Packets to show, from each player who leaves |
+| 8    | Count the other players in the lobby                        | `count 23`  | Your lobby count, beside Sniffer's                            |
+| 9    | Open a menu, pause, or step away                            | `idle`      | The end of the playing stretch                                |
+| 10   | Back in the game                                            | `playing`   | The end of the idle stretch                                   |
+| 11   | Leave to the home screen                                    | `home`      | The end of the session                                        |
+| 12   | Repeat steps 5 to 11 in other sessions, as often as you can | as above    | More samples of each number                                   |
 
 Ctrl+C ends the recording through Sniffer's shutdown, so it keeps every packet and note it holds and writes its end line.
 Name each recording without an address in its name, and `sniffer analyse FILE --save NEW` then saves its session numbers, which name no address, for `sniffer watch --numbers NEW`.
@@ -129,21 +129,23 @@ These counts set no threshold: they are what the recordings of friends' sessions
 Its `## Lobbies` section runs the session model over the recording with the numbers below, and gives each lobby a line such as `- Lobby since 626.582000 s, 24 players`.
 The time is when the lobby's first player sent its first packet, and the count is the one the lobby held longest while the capture ran, from that time to the next lobby's, because the count holds both lobbies for about 15 seconds after a switch.
 Under its lobby, each `count` note gets a line such as `  - At 645.000000 s you counted 22, and Sniffer 24`, with Sniffer's count at the moment of the note.
-When the numbers below can't run the session model, the section says why, such as when the recording has no `home` stretch to measure Packets to show from.
+When the numbers below can't run the session model, the section says why, such as when no player left during the recording, so it holds no goodbye to measure.
 [peers.md](../concepts/peers.md) says how the session model counts the players in a lobby.
 
 Its last section, `## Session numbers`, holds every number the peer rules need, each with how many samples it came from and how it was measured, and names no address.
 `--save NEW` saves that section alone to a new file.
 The six notes cut the recording into stretches, and each number is the longest, the shortest or the most common of what happened inside the right ones, so no number rests on a threshold.
+Goodbye size and Packets to show need no note, so any recording of a session that players left measures them.
+`sniffer watch --numbers` needs only those two, and without Stream gap and Stream lasts it names no relay.
 
-| Number          | Measured as                                                                                                                               |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Packets to show | One more than the most packets, in its scarcer direction, that an address outside the company networks exchanged with the console at home |
-| Goodbye size    | The size of the last packet the console sent to more than half of the players                                                             |
-| Stream gap      | The longest gap in the stream of the busiest Rockstar, Sony or Microsoft address while playing                                            |
-| Stream lasts    | The longest burst of such an address at home with party chat off                                                                          |
-| Voice smallest  | The smallest packet of the busiest Sony or Microsoft address at home with party chat on                                                   |
-| Voice largest   | The largest packet of that address                                                                                                        |
-| Relaying above  | Not measured, since nothing at the console tells which player relays others                                                               |
+| Number          | Measured as                                                                                                                |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Packets to show | The fewest packets, in its scarcer direction, that a player who left with the goodbye exchanged with the console before it |
+| Goodbye size    | The size of the one packet the console sent a player after its longest silence, for more than half of such players         |
+| Stream gap      | The longest gap in the stream of the busiest Rockstar, Sony or Microsoft address while playing                             |
+| Stream lasts    | The longest burst of such an address at home with party chat off                                                           |
+| Voice smallest  | The smallest packet of the busiest Sony or Microsoft address at home with party chat on                                    |
+| Voice largest   | The largest packet of that address                                                                                         |
+| Relaying above  | Not measured, since nothing at the console tells which player relays others                                                |
 
 A recording holds no packet from an address before the console sends to it, so no number counts what strangers send first.

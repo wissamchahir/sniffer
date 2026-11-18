@@ -46,15 +46,16 @@ pub enum Evidence {
         sources: usize,
         source: Source,
     },
-    UnlistedAtHome,
-    LastPackets,
+    Goodbyes,
+    AfterSilence,
     PartyChat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unmeasured {
     Nothing(Sample),
-    NoUnlistedAtHome,
+    NoGoodbyeSize,
+    NoJoinBeforeGoodbye,
     NoGoodbye,
     NoStreamGap,
     NoPartyChat,

@@ -172,7 +172,10 @@ mod tests {
             &format!("- Stream gap: {}", measured("Stream gap")),
         );
         let numbers = Numbers::read(&report).expect("the report reads");
-        assert_eq!(numbers.stream_gap().amount(), Duration::from_millis(300));
+        assert_eq!(
+            numbers.relay_stream().map(|stream| stream.gap.amount()),
+            Some(Duration::from_millis(300))
+        );
         let at_home = recording::entries(Cursor::new(text))
             .collect::<Result<Vec<_>, _>>()
             .expect("the recording reads")

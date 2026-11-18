@@ -19,7 +19,9 @@ use crate::recording::{Entry, ReadError, Runs};
 use crate::times::Times;
 use clock::Clock;
 
-pub use numbers::{Contradiction, HEADING, Measured, Measurement, Numbers, Ratio, Refusal, Voice};
+pub use numbers::{
+    Contradiction, HEADING, Measured, Measurement, Numbers, Ratio, Refusal, RelayStream, Voice,
+};
 pub use service::{EveryAddressUnlisted, SessionService};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
@@ -248,11 +250,15 @@ impl Track {
     }
 
     fn hear(&mut self, datagram: &Datagram, now: Duration, order: u64, numbers: &Numbers) -> Stay {
-        let stream_gap = numbers.stream_gap().amount();
-        let stream_lasts = numbers.stream_lasts().amount();
         self.has_game_port |= datagram.ports.remote == datagram.ports.local;
-        self.stream
-            .hear_after(now, datagram.direction, stream_gap, stream_lasts);
+        if let Some(relay_stream) = numbers.relay_stream() {
+            self.stream.hear_after(
+                now,
+                datagram.direction,
+                relay_stream.gap.amount(),
+                relay_stream.lasts.amount(),
+            );
+        }
         match datagram.direction {
             Direction::Sent => {
                 self.sent = self.sent.saturating_add(1);
