@@ -194,6 +194,14 @@ impl<'host> Host<'host> {
         self
     }
 
+    pub(crate) fn drawing_on(
+        mut self,
+        terminal: &'host (dyn Fn() -> Option<usize> + Sync),
+    ) -> Self {
+        self.terminal = terminal;
+        self
+    }
+
     pub(crate) fn listening_to(mut self, listener: &'host Listens) -> Self {
         self.listener = listener;
         self
@@ -357,6 +365,10 @@ pub(crate) fn accepts_notice(_: &Notice) -> Result<(), Refusal> {
     Ok(())
 }
 
+pub(crate) fn is_never_a_terminal() -> Option<usize> {
+    None
+}
+
 pub(crate) fn host() -> Host<'static> {
     Host {
         parts: &no_engine,
@@ -364,6 +376,7 @@ pub(crate) fn host() -> Host<'static> {
         create: &recording::create,
         is_interrupted: &is_never_interrupted,
         notify: &accepts_notice,
+        terminal: &is_never_a_terminal,
         listener: &ListensToNothing,
         pending_stop: Mutex::new(None),
     }

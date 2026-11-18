@@ -42,7 +42,7 @@ Sniffer also says whose network a peer is on, the same class `sniffer analyse` g
 | Company   | A game company's network, Rockstar's AS46555 or AS202021                           |
 | PartyHost | A party host's network, Sony's AS33353 or AS25562, or Microsoft's AS8075           |
 
-`sniffer watch` shows it in the Owner column, with or without a report, and `sniffer details ADDRESS` prints it too.
+`sniffer watch --columns all` shows it in the Owner column, with or without a report, and `sniffer details ADDRESS` prints it too.
 The class comes from the AS list built into `sniffer.exe`, so `sniffer analyse`, `sniffer watch` and `sniffer details` give one address the same owner.
 Only a Company or PartyHost network can make a peer a relay or a service, unless your console sent to it on the game's port, and telling which takes a report, as below.
 
@@ -50,7 +50,7 @@ An address becomes a player once one packet has gone each way, which is when it 
 In the GTA Online recordings of 2026-11-17, every address outside the companies that answered your console went on to exchange at least 17 packets each way, so no address answered once and stopped.
 
 Every time and count behind the kinds and states, such as the Goodbye size, comes from an analyser's report of a real recording, as [recording.md](../guides/recording.md) says.
-`sniffer watch --numbers REPORT` shows each peer's kind and state in its Session column, and without a report the column says Unmeasured.
+`sniffer watch --numbers REPORT` groups its rows by state and sums up services and relays in one line under the table, and with `--columns all` it shows each peer's kind and state in its Session column, which says Unmeasured without a report.
 While capturing live, Sniffer reads the company lists as `sniffer analyse` does, from the AS list built into `sniffer.exe`, so with a report `sniffer watch` names a company server a service, and a relay once its stream turns steady.
 A report without Stream gap and Stream lasts names every company server a service, because only those two numbers tell a relay's steady stream.
 
@@ -112,7 +112,7 @@ A join is one stay, from a peer's first packet to its last.
 A peer's time stayed is the sum of its stays, so the time it was away is left out.
 A stay still open ends at its last packet, not at now.
 `sniffer peer` shows the peer's newest session in your history beside every session, and `sniffer watch --numbers` shows the time stayed for the session it measures.
-`sniffer watch` shows each peer's sessions before this one in its Seen before column, and your note for the peer beside it, so a returning player stands out.
+`sniffer watch` shows each peer's sessions before this one in its Seen before column, and with `--columns all` your note for the peer beside it, so a returning player stands out.
 
 ## Relays
 

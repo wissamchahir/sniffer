@@ -1,3 +1,5 @@
+mod players;
+
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
@@ -24,8 +26,19 @@ use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
 use sniffer_engine::test_support::{Sizes, before, clock as now};
 use sniffer_engine::watching::DeviceChoice;
 
-use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
+use super::{
+    ColumnSet, Shown, SightingsLayout, WatchTable, classification_rows, rate, render, session_text,
+    since, traffic,
+};
 use crate::test_support::column;
+
+fn every_column(shown: &Shown) -> WatchTable<'_> {
+    WatchTable {
+        columns: ColumnSet::All,
+        width: None,
+        shown,
+    }
+}
 
 fn place(region: Option<&str>, city: Option<&str>) -> Place {
     Place {
@@ -171,6 +184,7 @@ fn shows_a_peers_rate_factor_in_the_watch_table_and_not_in_the_types_table() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(watch.contains("Rate factor"), "{watch}");
@@ -281,6 +295,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     let header = text
@@ -315,10 +330,12 @@ fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
         rows: peer_rows,
         ..Sightings::default()
     };
+    let nothing_shown = Shown::default();
     let shown = |layout| render(&capture(), &sightings, now(), layout);
     let watch = shown(SightingsLayout::Watch {
         line: None,
         watching: None,
+        table: every_column(&nothing_shown),
     });
     let column_rows = |heading| {
         column(&watch, heading)
@@ -361,6 +378,7 @@ fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(
@@ -451,6 +469,7 @@ fn words_one_frame_from_the_typed_sightings() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     for expected in [
@@ -500,6 +519,7 @@ fn words_the_same_organization_in_the_column_and_the_block() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(
@@ -529,6 +549,7 @@ fn keeps_a_registry_text_on_one_line_in_the_row_and_the_block() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(text.contains("GOGL\\nStorage: fake"), "{text}");
@@ -559,6 +580,7 @@ fn marks_a_tunnel_address_in_the_details_and_the_watch() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(text.contains("Hosting, Cloudflare (tunnel)"), "{text}");
@@ -572,6 +594,7 @@ fn marks_a_tunnel_address_in_the_details_and_the_watch() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(!plain.contains("tunnel"), "{plain}");
@@ -604,6 +627,7 @@ fn marks_a_mobile_or_relay_peer_as_located_unreliably_in_the_details_and_the_wat
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(
@@ -629,6 +653,7 @@ fn shows_an_ipv6_peer_without_a_country_or_network() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(
@@ -669,6 +694,7 @@ fn keeps_a_lists_text_on_one_line() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     for expected in [
@@ -695,6 +721,7 @@ fn says_new_for_a_peer_a_measured_session_has_not_seen() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(
@@ -727,6 +754,7 @@ fn shows_the_country_and_network_its_sighting_carries() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     let row = |address: &str| {
@@ -787,6 +815,7 @@ fn shows_a_peers_hops_in_the_watch_table_and_its_details_with_the_source_and_cha
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(watch.contains("Hops"), "{watch}");
@@ -823,6 +852,7 @@ fn shows_two_players_on_the_row_beside_the_rate_factor() {
         SightingsLayout::Watch {
             line: None,
             watching: None,
+            table: every_column(&Shown::default()),
         },
     );
     assert!(

@@ -60,7 +60,7 @@ pub(crate) use lists::{
 pub(crate) use lookups::{
     DETAILS_ARGUMENTS, DETAILS_COMMAND, DETAILS_LABELS, NO_HOSTNAME, NOT_REGISTERED, ZONE_LABEL,
     address_block, hostname, listed, local_time_detail, local_time_text, lookup, lookup_problem,
-    network_name, not_public, place, place_text, zone, zone_text,
+    network_name, network_owner, not_public, place, place_text, zone, zone_text,
 };
 pub(crate) use ping::{
     PING_ADDRESS_OPTIONS, PING_ARGUMENTS, PING_COMMAND, echo_reply, not_a_count, not_a_listed_peer,
@@ -82,6 +82,10 @@ pub(crate) use settings::setting_takes;
 pub(crate) use settings::{
     SET_ARGUMENTS, SET_COMMAND, SETTING_HEADINGS, SETTINGS_COMMAND, not_a_setting, setting_does,
     setting_set, setting_source, wrong_setting_value,
+};
+pub(crate) use sightings::{
+    COLUMN_SETS, LEFT_MARK, NEW_MARK, PLAYER_HEADINGS, cut, group_heading, not_a_column_set,
+    packets_both_ways, seen_before_count, services, short_ago,
 };
 pub(crate) use sightings::{
     HOPS_LABEL, HOPS_SOURCE, LOOKUPS_HEADING, NEW_SESSION, PEER_DETAIL_LABELS, PLAYERS_LABEL,

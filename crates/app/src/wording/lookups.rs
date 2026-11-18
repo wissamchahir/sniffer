@@ -152,6 +152,14 @@ pub(crate) fn network_name(network: &NetworkName) -> String {
     }
 }
 
+pub(crate) fn network_owner(network: &NetworkName) -> String {
+    if network.name.is_empty() {
+        as_number(network.number)
+    } else {
+        shown(&network.name)
+    }
+}
+
 pub(crate) fn hostname(hostname: &ResolvedHostname) -> String {
     match hostname {
         ResolvedHostname::Verified(name) => format!("{}, verified", shown(name)),

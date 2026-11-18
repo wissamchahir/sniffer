@@ -2,11 +2,12 @@ use std::io::Write;
 
 use super::follow::{Frames, follow};
 use crate::command::{
-    CommandFailure, Host, NUMBERS_FLAG, SAVE_FLAG, adapter_choice, chosen_format, options,
-    process_choice, seconds, with_session,
+    COLUMNS_FLAG, CommandFailure, Host, NUMBERS_FLAG, SAVE_FLAG, adapter_choice, chosen_format,
+    options, process_choice, seconds, with_session,
 };
 use crate::export::Save;
 use crate::session;
+use crate::sightings::ColumnSet;
 use crate::wording;
 
 pub(super) fn watch(
@@ -23,6 +24,14 @@ pub(super) fn watch(
         .get(NUMBERS_FLAG)
         .map(session::measured)
         .transpose()?;
+    let columns = options
+        .get(COLUMNS_FLAG)
+        .map(|given| {
+            ColumnSet::named(given)
+                .ok_or_else(|| CommandFailure::Usage(wording::not_a_column_set(given)))
+        })
+        .transpose()?
+        .unwrap_or_default();
     let mut save = options.get(SAVE_FLAG).map(Save::new).transpose()?;
     with_session(host, session, |sniffer| {
         if process.is_some() {
@@ -36,6 +45,7 @@ pub(super) fn watch(
             host,
             &Frames {
                 format,
+                columns,
                 save: save.as_mut(),
             },
             None,

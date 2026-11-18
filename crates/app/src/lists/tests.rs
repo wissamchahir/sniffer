@@ -179,7 +179,7 @@ fn watch_reads_the_cached_lists_before_its_first_frame() {
     let (is_interrupted, seen) =
         released_when_waiting_for_the_lists(entered, release, &shared_opened);
     let outcome = run_creating_with(
-        &["watch", "--for", "1"],
+        &["watch", "--columns", "all", "--for", "1"],
         parts,
         "",
         recording::create,
@@ -505,7 +505,7 @@ fn shows_each_peers_city_and_each_local_devices_maker() {
         })
     };
     let outcome = run_creating(
-        &["watch", "--for", "1"],
+        &["watch", "--columns", "all", "--for", "1"],
         kept(
             root,
             vec![wi_fi()],

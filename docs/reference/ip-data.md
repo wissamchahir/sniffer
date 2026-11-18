@@ -193,7 +193,7 @@ DB-IP marks 18 ranges `ZZ`, such as the private, shared, documentation and loopb
 | ----- | --------------------------------------------------------------------------------- | --------- |
 | DB-IP | [City Lite](https://db-ip.com/db/download/ip-to-city-lite), a new file each month | Monthly   |
 
-`sniffer watch` shows a peer's city and region in its City column, and `sniffer details` shows them on its Region and city line.
+`sniffer watch --columns all` shows a peer's city and region in its City column, and `sniffer details` shows them on its Region and city line.
 The City Lite file answers for IPv4 and IPv6 addresses.
 Where a geofeed row gives the country, Sniffer shows that row's city, and no region, since a geofeed names a region only by its ISO 3166-2 code, like `ES-MD`.
 Otherwise Sniffer shows City Lite's region and city, from the same row as the country shown, so a city never contradicts the country next to it.

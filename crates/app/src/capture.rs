@@ -1,5 +1,6 @@
 mod adapters;
 pub(crate) mod follow;
+mod screen;
 mod status;
 mod watch;
 

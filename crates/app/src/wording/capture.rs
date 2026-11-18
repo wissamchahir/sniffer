@@ -20,7 +20,8 @@ use super::general::{
     ADAPTER_OPTION, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION,
     cause, counted, counted_grouped, ipv6_packets, shown, teredo_packets,
 };
-use crate::command::{CommandOption, CommandText, NUMBERS_FLAG, SAVE_FLAG};
+use super::sightings::COLUMN_SETS;
+use crate::command::{COLUMNS_FLAG, CommandOption, CommandText, NUMBERS_FLAG, SAVE_FLAG};
 
 pub(crate) const ADAPTERS_COMMAND: CommandText = CommandText {
     usage: "sniffer adapters [--json]",
@@ -39,7 +40,7 @@ pub(crate) const STATUS_COMMAND: CommandText = CommandText {
     ],
 };
 pub(crate) const WATCH_COMMAND: CommandText = CommandText {
-    usage: "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]",
+    usage: "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]",
     summary: "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state",
     options: &[
         ADAPTER_OPTION,
@@ -50,6 +51,13 @@ pub(crate) const WATCH_COMMAND: CommandText = CommandText {
             None,
             "Shows each peer's session kind, state and time stayed from this analyser report",
         ),
+        CommandOption::new(
+            COLUMNS_FLAG,
+            Some("players or all"),
+            Some("players"),
+            "Shows the players' columns, or every column the table holds",
+        )
+        .with_values(&COLUMN_SETS),
         CommandOption::new(
             SAVE_FLAG,
             Some("FILE"),
@@ -62,6 +70,7 @@ pub(crate) const WATCH_COMMAND: CommandText = CommandText {
     examples: &[
         "sniffer watch",
         "sniffer watch --for 60 --save peers.csv",
+        "sniffer watch --columns all",
         "sniffer watch --process cs2.exe",
         "sniffer watch --for 60 --json",
     ],
