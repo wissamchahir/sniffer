@@ -4,8 +4,8 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use super::{
-    AsNumber, BUILT_IN_NETWORKS, Cities, Country, GeoIpError, Geofeed, Location, Locations,
-    MaxMindDatabase, MaxMindLayout, NetworkName, Place, Stated, Zone,
+    AsNumber, BuiltIn, Cities, Country, GeoIpError, Geofeed, Location, Locations, MaxMindDatabase,
+    MaxMindLayout, NetworkName, PACKED_COUNTRIES, PLAIN_NETWORKS, Place, Stated, Zone, inflate,
 };
 use crate::block::Subnet;
 use crate::lookups::Family;
@@ -433,7 +433,7 @@ fn refuses_a_download_that_is_not_the_same_kind_of_database() {
 
 #[test]
 fn opens_the_built_in_networks_database_with_a_build_time_and_nodes() {
-    let built_in = MaxMindDatabase::open(BUILT_IN_NETWORKS.to_vec(), MaxMindLayout::Networks)
+    let built_in = MaxMindDatabase::open(PLAIN_NETWORKS.to_vec(), MaxMindLayout::Networks)
         .expect("the built-in copy is an ASN database");
     assert!(
         built_in
@@ -441,4 +441,81 @@ fn opens_the_built_in_networks_database_with_a_build_time_and_nodes() {
             .is_some_and(|built| built > SystemTime::UNIX_EPOCH)
     );
     assert!(built_in.nodes() > 0);
+}
+
+#[test]
+fn expects_of_a_download_the_kind_each_built_in_database_has() {
+    let countries = inflate(PACKED_COUNTRIES).expect("the built-in copy inflates");
+    assert!(countries.len() > PACKED_COUNTRIES.len());
+    for (built_in, layout) in [
+        (countries, MaxMindLayout::Countries),
+        (PLAIN_NETWORKS.to_vec(), MaxMindLayout::Networks),
+    ] {
+        MaxMindDatabase::open(built_in, layout)
+            .expect("a download is expected to be the kind the built-in copy is");
+    }
+}
+
+#[test]
+fn keeps_the_built_in_databases_closed_while_downloaded_ones_answer() {
+    static COUNTRIES_BUILT_IN: BuiltIn = BuiltIn::packed(PACKED_COUNTRIES);
+    static NETWORKS_BUILT_IN: BuiltIn = BuiltIn::plain(PLAIN_NETWORKS);
+    let mut locations = Locations::built_from(&COUNTRIES_BUILT_IN, &NETWORKS_BUILT_IN);
+    locations.set_networks(Arc::new(
+        MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
+            .expect("the fixture is an ASN database"),
+    ));
+    locations.set_countries(Arc::new(
+        MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
+            .expect("the fixture is a country database"),
+    ));
+    assert_eq!(
+        located(&locations, [1, 2, 3, 4]),
+        (Some("FI".to_owned()), Some(AsNumber(64_500)))
+    );
+    assert!(!COUNTRIES_BUILT_IN.is_opened());
+    assert!(!NETWORKS_BUILT_IN.is_opened());
+}
+
+#[test]
+fn opens_a_built_in_database_at_its_first_lookup_only() {
+    static COUNTRIES_BUILT_IN: BuiltIn = BuiltIn::packed(PACKED_COUNTRIES);
+    static NETWORKS_BUILT_IN: BuiltIn = BuiltIn::plain(PLAIN_NETWORKS);
+    let locations = Locations::built_from(&COUNTRIES_BUILT_IN, &NETWORKS_BUILT_IN);
+    assert!(!COUNTRIES_BUILT_IN.is_opened());
+    assert!(!NETWORKS_BUILT_IN.is_opened());
+    assert_eq!(
+        locations
+            .country(IpAddr::from(INTERNET_PEER))
+            .map(|(country, _)| country.code),
+        Some("US".to_owned())
+    );
+    assert!(COUNTRIES_BUILT_IN.is_opened());
+    assert!(!NETWORKS_BUILT_IN.is_opened());
+    assert_eq!(
+        locations.network_number(INTERNET_PEER),
+        Some(AsNumber(15_169))
+    );
+    assert!(NETWORKS_BUILT_IN.is_opened());
+}
+
+#[test]
+fn answers_nothing_from_a_built_in_database_that_does_not_open() {
+    static NOT_GZIP: BuiltIn = BuiltIn::packed(b"this is not a gzip file");
+    static TOO_SHORT: BuiltIn = BuiltIn::packed(b"abc");
+    static NOT_A_DATABASE: BuiltIn = BuiltIn::plain(b"not a database");
+    assert_eq!(inflate(b"abc"), None);
+    assert_eq!(inflate(b"this is not a gzip file"), None);
+    for built_in in [&NOT_GZIP, &TOO_SHORT, &NOT_A_DATABASE] {
+        let database = MaxMindDatabase::of(built_in, MaxMindLayout::Networks);
+        let address = IpAddr::from(INTERNET_PEER);
+        assert_eq!(database.country(address), None);
+        assert_eq!(database.network(address), None);
+        assert_eq!(database.network_number(address), None);
+        assert_eq!(database.built(), None);
+        assert_eq!(database.nodes(), 0);
+        assert_eq!(database.walked(), Ok(0));
+        assert!(database.is_empty());
+        assert_eq!(database.within("8.8.8.0/24".parse().expect("a block")), []);
+    }
 }

@@ -1,9 +1,10 @@
+use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Cell, column_names, csv, csv_field, json as json_text, kind_key, matched_kind, matched_name,
-    matched_network, state_key,
+    Cell, Rendered, column_names, csv, csv_field, json as json_text, kind_key, matched_kind,
+    matched_name, matched_network, row, shown, state_key,
 };
 use crate::VariantArray as _;
 use crate::analysis::Spread;
@@ -368,6 +369,104 @@ fn escapes_text_for_json() {
     assert!(saved.contains("\\u000a"), "{saved}");
     assert!(saved.contains("\\u0007"), "{saved}");
     assert!(saved.contains("a\\\"b\\\\c"), "{saved}");
+}
+
+fn reference_text(content: &str) -> String {
+    let mut text = String::from("\"");
+    for character in content.chars() {
+        match character {
+            '"' => text.push_str("\\\""),
+            '\\' => text.push_str("\\\\"),
+            control if control.is_control() => {
+                write!(text, "\\u{:04x}", u32::from(control)).unwrap_or_default();
+            }
+            printable => text.push(printable),
+        }
+    }
+    text.push('"');
+    text
+}
+
+fn reference_json(sightings: &Sightings, now: SystemTime) -> String {
+    let rows: Vec<String> = shown(sightings)
+        .map(|sighting| {
+            let members: Vec<String> = row(sighting, now)
+                .map(|(name, cell)| {
+                    let value = match cell.rendered() {
+                        Rendered::Null => "null".to_owned(),
+                        Rendered::Bare(bare) => bare,
+                        Rendered::Quoted(quoted) => reference_text(&quoted),
+                    };
+                    format!("{}:{value}", reference_text(name))
+                })
+                .collect();
+            format!("{{{}}}", members.join(","))
+        })
+        .collect();
+    format!("[{}]", rows.join(","))
+}
+
+#[test]
+fn writes_the_same_json_bytes_as_rendering_each_cell_first() {
+    const LABELS: [&str; 9] = [
+        "plain",
+        "a\"b\\c\n\u{7}",
+        "\u{0}\u{1f}\u{7f}\u{80}\u{85}\u{9f}\u{a0}",
+        "caf\u{e9} \u{65e5}\u{672c}\u{8a9e} \u{1f3ae}",
+        "",
+        "\"",
+        "\\",
+        "tab\there",
+        "=1+1,\"x\"",
+    ];
+    let rows = (0..300_u64)
+        .map(|index| {
+            let mut present = sighting(address(u8::try_from(index % 250).unwrap_or(0)));
+            present.label = LABELS
+                .get(usize::try_from(index % 9).unwrap_or(0))
+                .map(|label| (*label).to_owned());
+            present.note = (index % 4 == 0)
+                .then(|| LABELS[usize::try_from(index % 7).unwrap_or(0)].to_owned());
+            present.hostname = (index % 5 != 0)
+                .then(|| ResolvedHostname::Verified(format!("host-{index}.example")));
+            present.country = (index % 6 != 0).then(|| Country {
+                code: "US".to_owned(),
+            });
+            if index % 3 == 0 {
+                present.session = None;
+            } else if let Some(session) = present.session.as_mut() {
+                session.stayed = Duration::new(
+                    index.saturating_mul(37),
+                    u32::try_from(index.saturating_mul(1_234_567) % 1_000_000_000).unwrap_or(0),
+                );
+                session.last_seen = at(1_762_527_000)
+                    .checked_add(Duration::from_nanos(index.saturating_mul(98_765_431)))
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+            }
+            if let Some(traffic) = present.traffic.as_mut() {
+                traffic.last_packet = at(1_762_000_000)
+                    .checked_add(Duration::new(
+                        index,
+                        u32::try_from(index.saturating_mul(7_000_001) % 1_000_000_000).unwrap_or(0),
+                    ))
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+            }
+            present
+        })
+        .collect::<Vec<_>>();
+    let now = at(1_762_527_386);
+    let sightings = with(rows);
+    let written = json_text(&sightings, now);
+    assert_eq!(written, reference_json(&sightings, now));
+    assert_eq!(values(&written).len(), 300);
+    for index in [0_u8, 1, 2, 3, 4, 5, 6, 7, 8] {
+        let mut single = sighting(address(index));
+        single.label = LABELS
+            .get(usize::from(index))
+            .map(|label| (*label).to_owned());
+        let alone = with(vec![single]);
+        assert_eq!(json_text(&alone, now), reference_json(&alone, now));
+    }
 }
 
 #[test]

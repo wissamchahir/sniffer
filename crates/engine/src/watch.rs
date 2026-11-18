@@ -107,6 +107,7 @@ impl Watcher {
         sightings: &mut Sightings,
         sessions_before: impl Fn(IpAddr) -> Result<u64, Problem>,
     ) {
+        let mut has_failed = false;
         for sighting in sightings
             .rows
             .iter_mut()
@@ -115,9 +116,12 @@ impl Watcher {
             let address = sighting.address;
             sighting.seen_before = match self.seen.entry(address) {
                 Entry::Occupied(known) => Some(*known.get()),
-                Entry::Vacant(unknown) => sessions_before(address)
-                    .ok()
-                    .map(|count| *unknown.insert(count)),
+                Entry::Vacant(_) if has_failed => None,
+                Entry::Vacant(unknown) => {
+                    let answer = sessions_before(address).ok();
+                    has_failed = answer.is_none();
+                    answer.map(|count| *unknown.insert(count))
+                }
             };
         }
     }

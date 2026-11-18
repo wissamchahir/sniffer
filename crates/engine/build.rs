@@ -2,12 +2,16 @@
 mod hex;
 
 use std::error::Error;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
+use flate2::Compression;
+use flate2::write::GzEncoder;
+
 const SECONDS_PER_DAY: u64 = 86_400;
+const PACKED_DATABASE: &str = "dbip-country-lite";
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=build.rs");
@@ -35,7 +39,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         let database = hex::decode(&text).map_err(|problem| {
             io::Error::new(io::ErrorKind::InvalidData, format!("{source}: {problem}"))
         })?;
-        fs::write(output.join(format!("{name}.mmdb")), database)?;
+        if name == PACKED_DATABASE {
+            fs::write(output.join(format!("{name}.mmdb.gz")), packed(&database)?)?;
+        } else {
+            fs::write(output.join(format!("{name}.mmdb")), database)?;
+        }
     }
+    let cities = "src/location/geonames-cities5000.tsv";
+    println!("cargo::rerun-if-changed={cities}");
+    fs::write(
+        output.join("geonames-cities5000.tsv.gz"),
+        packed(&fs::read(cities)?)?,
+    )?;
     Ok(())
+}
+
+fn packed(bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(bytes)?;
+    encoder.finish()
 }

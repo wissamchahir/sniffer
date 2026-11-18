@@ -27,15 +27,16 @@ impl Blocks {
 
     pub(crate) fn new(mut ranges: Vec<IpRange>) -> Self {
         ranges.sort_unstable_by_key(|range| range.first());
-        let mut merged: Vec<IpRange> = Vec::with_capacity(ranges.len());
-        for range in ranges {
-            match merged.last_mut() {
-                Some(end) if end.is_next_to(range) => *end = end.covering(range),
-                _ => merged.push(range),
+        ranges.dedup_by(|range, end| {
+            let is_next_to = end.is_next_to(*range);
+            if is_next_to {
+                *end = end.covering(*range);
             }
-        }
+            is_next_to
+        });
+        ranges.shrink_to_fit();
         Self {
-            ranges: merged,
+            ranges,
             geofeed: None,
         }
     }
@@ -151,6 +152,7 @@ impl Makers {
 impl<K: PartialEq, V> Table<K, V> {
     fn deduplicated(mut rows: Vec<(K, V)>) -> Self {
         rows.dedup_by(|(first, _), (second, _)| first == second);
+        rows.shrink_to_fit();
         Self { rows }
     }
 }
@@ -318,6 +320,23 @@ mod tests {
         assert_eq!(makers.records(), 2);
         assert_eq!(makers.of([1, 2, 3, 0, 0, 0]), Some("First"));
         assert_eq!(makers.of([4, 5, 6, 0, 0, 0]), Some("Third"));
+    }
+
+    #[test]
+    fn keeps_no_room_past_the_rows_once_a_list_is_parsed() {
+        let mut ranges = Vec::with_capacity(16);
+        ranges.extend(
+            ["10.0.0.0/24", "8.8.8.0/24", "10.0.1.0/24"]
+                .map(|text| IpRange::try_from(text).expect("a test block")),
+        );
+        let blocks = Blocks::new(ranges);
+        assert_eq!(blocks.records(), 2);
+        assert_eq!(blocks.ranges.capacity(), 2);
+        let mut rows = Vec::with_capacity(16);
+        rows.extend([(AsNumber(7), ()), (AsNumber(8), ()), (AsNumber(7), ())]);
+        let networks = Networks::keeping_the_first(rows);
+        assert_eq!(networks.records(), 2);
+        assert_eq!(networks.rows.capacity(), 2);
     }
 
     #[test]

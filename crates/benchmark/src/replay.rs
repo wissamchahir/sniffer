@@ -40,6 +40,10 @@ impl Replay {
         }
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.datagrams.len()
+    }
+
     pub(crate) fn stopping(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.stopping)
     }

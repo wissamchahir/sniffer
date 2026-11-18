@@ -19,6 +19,11 @@ pub fn reads_recording(bytes: &[u8]) -> usize {
 }
 
 #[must_use]
+pub fn reads_a_line_as_the_round_trip_does(bytes: &[u8]) -> bool {
+    crate::recording::agrees_with_round_trip(bytes)
+}
+
+#[must_use]
 pub fn reads_address_block(bytes: &[u8]) -> bool {
     crate::block::reads_text(bytes)
 }

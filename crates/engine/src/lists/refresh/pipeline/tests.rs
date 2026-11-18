@@ -23,11 +23,11 @@ use crate::lists::failure::Failure;
 use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
 use crate::lists::{Hasher as _, KnownDigests};
-use crate::location::GeoIpError;
+use crate::location::{GeoIpError, Locations};
 use crate::test_support::catalogue_entry;
 use crate::test_support::fixtures::{
-    CITIES, CITIES_V6, CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS,
-    looping,
+    CITIES, CITIES_V6, CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES,
+    COUNTRIES_V6, NETWORKS, NETWORKS_V6, looping,
 };
 use crate::test_support::{Page, ServedPages, clock};
 
@@ -643,6 +643,105 @@ fn maps_the_city_file_and_keeps_answering_while_it_is_replaced_and_removed() {
         assert_eq!(placed(new, frankfurt).as_deref(), Some("Frankfurt am Main"));
         assert_eq!(placed(new, helsinki), None);
     }
+}
+
+fn is_database_mapped(index: &Index) -> bool {
+    matches!(index, Index::Database(database) if database.is_mapped())
+}
+
+fn answered(index: &Index, key: &'static str, address: impl Into<IpAddr>) -> Option<String> {
+    let mut locations = Locations::built_in();
+    index.install(key, &mut locations);
+    let found = locations.locate(address);
+    if key == "origin-asn" {
+        found.network.map(|network| network.number.0.to_string())
+    } else {
+        found.country.map(|country| country.code)
+    }
+}
+
+#[test]
+fn maps_each_geoip_file_and_keeps_answering_while_it_is_replaced_and_removed() {
+    let helsinki = Ipv4Addr::new(1, 2, 3, 4);
+    let frankfurt = Ipv6Addr::new(0x2A00, 0x1450, 0x4001, 0x082F, 0, 0, 0, 0x200E);
+    for (key, stamp, file, old, new) in [
+        (
+            "origin-asn",
+            day("20261101"),
+            "origin-asn-20261101.mmdb",
+            (NETWORKS, "64500"),
+            (NETWORKS_V6, "15169"),
+        ),
+        (
+            "dbip-country-lite",
+            month("2026-10"),
+            "dbip-country-lite-2026-10.mmdb",
+            (COUNTRIES, "FI"),
+            (COUNTRIES_V6, "IE"),
+        ),
+    ] {
+        let (_scratch, shelf, _stop, _validators) = ready();
+        let entry = catalogue_entry(key);
+        let name = FileName::new(file).expect("a file name");
+        let put = |bytes: &[u8]| {
+            let mut staged = shelf.stage(&name).expect("the shelf stages");
+            io::Write::write_all(&mut staged, bytes).expect("the file writes");
+            staged
+                .written()
+                .expect("the file syncs")
+                .commit()
+                .expect("a mapped file is replaced under its own name");
+        };
+        put(old.0);
+        let launched = load(entry, &shelf, Some(&stamp))
+            .expect("the cache reads")
+            .expect("the file is there");
+        assert!(
+            is_database_mapped(&launched),
+            "{key}: a saved file is mapped"
+        );
+        assert_eq!(answered(&launched, key, helsinki).as_deref(), Some(old.1));
+        put(new.0);
+        let replaced = load(entry, &shelf, Some(&stamp))
+            .expect("the cache reads")
+            .expect("the file is there");
+        assert!(is_database_mapped(&replaced), "{key}");
+        shelf
+            .remove(&name)
+            .expect("a mapped file is removed once the ledger names the new one");
+        assert_eq!(shelf.names().expect("the shelf lists"), []);
+        assert_eq!(answered(&launched, key, helsinki).as_deref(), Some(old.1));
+        assert_eq!(answered(&replaced, key, frankfurt).as_deref(), Some(new.1));
+        assert_eq!(answered(&replaced, key, helsinki), None);
+    }
+}
+
+#[test]
+fn maps_a_downloaded_geoip_file_once_it_is_kept() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let origin = catalogue_entry("origin-asn");
+    let (mut http, _) = serving(vec![
+        ("sha256", answer(200, &KnownDigests::published(NETWORKS))),
+        ("latest/origin-asn", answer(200, NETWORKS)),
+    ]);
+    let (origin_index, _) = changed(refresh(
+        &order(origin, 0, &stop, &validators),
+        &mut http,
+        &shelf,
+    ))
+    .expect("the network database is kept");
+    assert!(is_database_mapped(&origin_index));
+    assert_eq!(origin_index.records(), 1);
+    let countries = catalogue_entry("dbip-country-lite");
+    let (mut countries_http, _) = serving(vec![("2026-11", answer(200, COUNTRIES))]);
+    let (countries_index, _) = changed(refresh(
+        &order(countries, 0, &stop, &validators),
+        &mut countries_http,
+        &shelf,
+    ))
+    .expect("the country database is kept");
+    assert!(is_database_mapped(&countries_index));
+    assert_eq!(countries_index.records(), 1);
 }
 
 #[test]

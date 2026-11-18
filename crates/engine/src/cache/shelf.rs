@@ -93,7 +93,10 @@ impl Shelf {
 
     pub(crate) fn read(&self, name: &FileName, longest: u64) -> io::Result<Option<Vec<u8>>> {
         self.open_if_present(name)?
-            .map(|(_, file)| bounded(file, longest))
+            .map(|(_, file)| {
+                let length = file.metadata()?.len();
+                bounded(file, longest, length)
+            })
             .transpose()
     }
 
@@ -269,9 +272,9 @@ impl Written {
     }
 }
 
-fn bounded(reader: impl Read, longest: u64) -> io::Result<Vec<u8>> {
+fn bounded(reader: impl Read, longest: u64, length: u64) -> io::Result<Vec<u8>> {
     let limit = longest.saturating_add(1);
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(usize::try_from(length.min(limit)).unwrap_or_default());
     reader.take(limit).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > longest {
         return Err(too_long());

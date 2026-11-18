@@ -2,6 +2,7 @@ mod atlas;
 mod geofeed;
 #[cfg(test)]
 mod hex;
+mod packed;
 mod reader;
 mod zones;
 
@@ -14,14 +15,16 @@ use crate::lists::AS_PREFIX;
 
 pub use atlas::Locations;
 pub(crate) use atlas::Origin;
-pub(crate) use geofeed::{Geofeed, Stated};
+pub(crate) use geofeed::{Geofeed, GeofeedBuilder, Stated};
 pub use reader::GeoIpError;
 pub(crate) use reader::{Cities, MaxMindDatabase, MaxMindLayout};
 pub use zones::Zone;
 pub(crate) use zones::{Coordinates, ZoneCities};
 
 #[cfg(test)]
-use reader::BUILT_IN_NETWORKS;
+use packed::inflate;
+#[cfg(test)]
+use reader::{BuiltIn, PACKED_COUNTRIES, PLAIN_NETWORKS};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Country {

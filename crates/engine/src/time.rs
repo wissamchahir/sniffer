@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH: i64 = 719_468;
@@ -14,6 +15,8 @@ const LAST_DAY_OF_ERA: i64 = DAYS_PER_ERA - 1;
 const MONTHS_PER_MARCH_GROUP: i64 = 5;
 const MARCH_GROUP_OFFSET: i64 = 2;
 const DAYS_PER_MARCH_GROUP: i64 = 153;
+const NANOSECOND_DIGITS: usize = 9;
+const DECIMAL_RADIX: u32 = 10;
 
 pub(crate) const SECONDS_PER_MINUTE: i64 = 60;
 const MINUTES_PER_HOUR: i64 = 60;
@@ -51,12 +54,17 @@ pub(crate) fn utc_of(time: SystemTime) -> Utc {
     }
 }
 
-pub(crate) fn decimals(nanoseconds: u32) -> String {
+pub(crate) fn write_decimals(nanoseconds: u32, text: &mut String) {
     if nanoseconds == 0 {
-        return String::new();
+        return;
     }
-    let digits = format!("{nanoseconds:09}");
-    format!(".{}", digits.trim_end_matches('0'))
+    let mut value = nanoseconds;
+    let mut width = NANOSECOND_DIGITS;
+    while value.is_multiple_of(DECIMAL_RADIX) {
+        value /= DECIMAL_RADIX;
+        width = width.saturating_sub(1);
+    }
+    write!(text, ".{value:0width$}").unwrap_or_default();
 }
 
 #[must_use]

@@ -13,8 +13,8 @@ use proptest::option;
 use proptest::prelude::*;
 
 use super::{
-    Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Message, Note, Opening, ReadError, RunLifecycle,
-    RunStatistics, Runs, entries, exactly, first_line,
+    Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Layout, Message, Note, Opening, ReadError,
+    RunLifecycle, RunStatistics, Runs, entries, exactly, first_line, parse, written,
 };
 use crate::VariantArray as _;
 use crate::adapter::{AdapterId, Origin, Sharing};
@@ -22,6 +22,13 @@ use crate::block::Subnet;
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
 use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
+
+const LAYOUTS: [(u8, Layout); 4] = [
+    (1, Layout::One),
+    (2, Layout::Two),
+    (3, Layout::Three),
+    (4, Layout::Four),
+];
 
 const SONY: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 
@@ -877,6 +884,23 @@ fn refuses_a_line_it_does_not_write() {
         "1793999534.+13764 ended",
         "1793999534.137643 paused 04",
         "1793999534.137643 sent 192.168.1.17:057365 162.159.207.0:3478 48",
+        "1793999534.137643 sent 192.168.1.17:+57365 162.159.207.0:3478 48",
+        "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:03478 48",
+        "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 048",
+        "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 +48",
+        "1793999534.137643 sent 192.168.01.17:57365 162.159.207.0:3478 48",
+        "01793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48",
+        "1793999534.1376430 sent 192.168.1.17:57365 162.159.207.0:3478 48",
+        "1793999534.13764 sent 192.168.1.17:57365 162.159.207.0:3478 48",
+        "1793999534 sent 192.168.1.17:57365 162.159.207.0:3478 48",
+        "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478  48",
+        "1793999534.137643  sent 192.168.1.17:57365 162.159.207.0:3478 48",
+        "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 ",
+        "1793999534.137643 sent [::ffff:192.168.1.17]:5 162.159.207.0:3478 48",
+        "1793999534.137643 sent [FE80::1]:5 [fe80::1]:3478 48",
+        "1793999534.137643 sent [fe80:0:0:0:0:0:0:1]:5 [fe80::1]:3478 48",
+        "1793999534.137643 sent [fe80::1%2]:5 [fe80::1]:3478 48",
+        "1793999534.137643 sent [fe80::1]:05 [fe80::1]:3478 48",
         "1793999534.137643 note  friend",
         "1793999534.137643 note friend ",
         "1793999534.137643 note friend\tleft",
@@ -1213,8 +1237,55 @@ fn an_entry() -> impl Strategy<Value = Entry> {
     ]
 }
 
+fn by_round_trip(line: &str, layout: Layout) -> Option<Entry> {
+    parse(line, layout).filter(|entry| written(entry, layout) == line)
+}
+
+fn by_reader(line: &str, number: u8) -> Option<Entry> {
+    let text = format!("sniffer-recording {number}\n{line}\n");
+    match entries(text.as_bytes()).next() {
+        Some(Ok(entry)) => Some(entry),
+        Some(Err(_)) | None => None,
+    }
+}
+
+fn changes_of(line: &str) -> Vec<String> {
+    let mut changed = Vec::new();
+    for place in 0..line.len() {
+        if !line.is_char_boundary(place) || !line.is_char_boundary(place.saturating_add(1)) {
+            continue;
+        }
+        let (start, rest) = line.split_at(place);
+        let end = rest.get(1..).unwrap_or("");
+        for replacement in ["0", "+", " ", "-", "a", "F", ":", "", "00"] {
+            changed.push(format!("{start}{replacement}{end}"));
+        }
+        for insertion in ["0", "+", " "] {
+            changed.push(format!("{start}{insertion}{rest}"));
+        }
+    }
+    changed
+}
+
 proptest! {
     #![proptest_config(fixed(256))]
+
+    #[test]
+    fn accepts_the_lines_the_round_trip_accepts_and_no_others(entry in an_entry()) {
+        for (number, layout) in LAYOUTS {
+            let line = written(&entry, layout);
+            prop_assert_eq!(by_reader(&line, number), by_round_trip(&line, layout), "{}", line);
+            for changed in changes_of(&line) {
+                prop_assert_eq!(
+                    by_reader(&changed, number),
+                    by_round_trip(&changed, layout),
+                    "layout {}: {}",
+                    number,
+                    changed
+                );
+            }
+        }
+    }
 
     #[test]
     fn reads_back_every_entry_it_writes(entry in an_entry()) {
