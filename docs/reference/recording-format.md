@@ -118,14 +118,14 @@ Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `
 ## The session numbers file
 
 `sniffer analyse FILE --save NEW` saves the report's last section alone, for `sniffer watch --numbers NEW`.
-This one comes from the real recording above, on this PC, where one number could be measured.
+This one comes from the real recording above, of this PC's own traffic, where no player left, so no number could be measured.
 
 ```text
 ## Session numbers
 
-- Recording: sniffer-recorder-done-when.recording, 30.000408 s, 50 packets
-- Packets to show: 26 packets, from 1 unlisted addresses at home, one more than the most packets, in its scarcer direction, that an unlisted address exchanged with the console while at home
-- Goodbye size: not measured, no one size ends the console's packets to most players in the recording
+- Recording: this-pc.recording, 30.000408 s, 50 packets
+- Packets to show: not measured, Goodbye size was not measured
+- Goodbye size: not measured, no one size is the packet the console sent most players after their longest silence
 - Stream gap: not measured, the recording has no gaps to measure
 - Stream lasts: not measured, Stream gap was not measured
 - Voice smallest: not measured, the recording has no party chat at home
@@ -139,4 +139,5 @@ A value is in `s`, with up to six decimals, or in `packets`, `bytes` or `times`.
 A drive whose file system has no hard links, such as a FAT32 or exFAT stick, cannot hold the save, and Sniffer says `this drive cannot hold the save`.
 A save first removes the `NEW.part*` files a crashed run left, unless another Sniffer still holds one.
 `sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a Voice smallest larger than its Voice largest.
+It also refuses a file whose Goodbye size or Packets to show says `not measured`, and runs without the other numbers.
 The file names no address, and its recording's name becomes `the recording` when the name holds an address.

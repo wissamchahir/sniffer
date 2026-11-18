@@ -186,17 +186,12 @@ impl Series {
         }
     }
 
-    fn is_player(&self, least_each_way: u64) -> bool {
+    fn is_player(&self) -> bool {
         !self.is_company()
             && Direction::VARIANTS.iter().all(|direction| {
-                u64::try_from(
-                    self.packets
-                        .iter()
-                        .filter(|packet| packet.direction == *direction)
-                        .count(),
-                )
-                .unwrap_or(u64::MAX)
-                    >= least_each_way
+                self.packets
+                    .iter()
+                    .any(|packet| packet.direction == *direction)
             })
     }
 

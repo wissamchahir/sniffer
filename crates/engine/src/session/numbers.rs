@@ -35,10 +35,7 @@ pub enum Measurement {
 impl Measurement {
     #[must_use]
     pub(crate) fn is_required(self) -> bool {
-        !matches!(
-            self,
-            Self::VoiceSmallest | Self::VoiceLargest | Self::RelayingAbove
-        )
+        matches!(self, Self::PacketsToShow | Self::GoodbyeSize)
     }
 }
 
@@ -106,12 +103,17 @@ pub struct Voice {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayStream {
+    pub gap: Measured<Duration>,
+    pub lasts: Measured<Duration>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Numbers {
     recording: RecordingFacts,
     packets_to_show: Measured<u32>,
     goodbye_size: Measured<u16>,
-    stream_gap: Measured<Duration>,
-    stream_lasts: Measured<Duration>,
+    relay_stream: Option<RelayStream>,
     voice: Option<Voice>,
     relaying_above: Option<Measured<Ratio>>,
 }
@@ -266,13 +268,13 @@ impl Numbers {
     pub fn read(report: &str) -> Result<Self, Refusal> {
         let lines = Lines::of(report)?;
         let recording = lines.recording()?;
+        let goodbye_size =
+            lines.required(Measurement::GoodbyeSize, |text| amount(text, BYTES_SUFFIX))?;
         let packets_to_show = lines.required(Measurement::PacketsToShow, |text| {
             amount(text, PACKETS_SUFFIX)
         })?;
-        let goodbye_size =
-            lines.required(Measurement::GoodbyeSize, |text| amount(text, BYTES_SUFFIX))?;
-        let stream_gap = lines.required(Measurement::StreamGap, seconds)?;
-        let stream_lasts = lines.required(Measurement::StreamLasts, seconds)?;
+        let gap = lines.measured(Measurement::StreamGap, seconds)?;
+        let lasts = lines.measured(Measurement::StreamLasts, seconds)?;
         let smallest = lines.measured(Measurement::VoiceSmallest, |text| {
             amount(text, BYTES_SUFFIX)
         })?;
@@ -289,12 +291,18 @@ impl Numbers {
                 return Err(Refusal::Contradicts(Contradiction::HalfTheVoice));
             }
         };
+        let relay_stream = match (gap, lasts) {
+            (Some(present_gap), Some(present_lasts)) => Some(RelayStream {
+                gap: present_gap,
+                lasts: present_lasts,
+            }),
+            _ => None,
+        };
         let numbers = Self {
             recording,
             packets_to_show,
             goodbye_size,
-            stream_gap,
-            stream_lasts,
+            relay_stream,
             voice,
             relaying_above,
         };
@@ -306,14 +314,17 @@ impl Numbers {
     }
 
     fn contradiction(&self) -> Option<Contradiction> {
-        let durations = [
-            (Measurement::StreamGap, &self.stream_gap),
-            (Measurement::StreamLasts, &self.stream_lasts),
-        ];
-        let zero = durations
+        let zero = self
+            .relay_stream
             .iter()
+            .flat_map(|stream| {
+                [
+                    (Measurement::StreamGap, &stream.gap),
+                    (Measurement::StreamLasts, &stream.lasts),
+                ]
+            })
             .find(|(_, measured)| measured.amount.is_zero())
-            .map(|(number, _)| *number)
+            .map(|(number, _)| number)
             .or_else(|| (self.packets_to_show.amount == 0).then_some(Measurement::PacketsToShow));
         [
             zero.map(Contradiction::Zero),
@@ -348,13 +359,8 @@ impl Numbers {
     }
 
     #[must_use]
-    pub fn stream_gap(&self) -> &Measured<Duration> {
-        &self.stream_gap
-    }
-
-    #[must_use]
-    pub fn stream_lasts(&self) -> &Measured<Duration> {
-        &self.stream_lasts
+    pub fn relay_stream(&self) -> Option<&RelayStream> {
+        self.relay_stream.as_ref()
     }
 
     #[must_use]

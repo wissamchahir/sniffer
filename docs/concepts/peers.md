@@ -47,10 +47,12 @@ The class comes from the AS list built into `sniffer.exe`, so `sniffer analyse`,
 Only a Company or PartyHost network can make a peer a relay or a service, unless your console sent to it on the game's port, and telling which takes a report, as below.
 
 An address becomes a player only after at least Packets to show packets go each way, so one stray probe never counts as a player.
+Packets to show is the fewest packets each way that a player who later left with the goodbye exchanged with the console before it.
 
 Every time and count behind the kinds and states, such as Packets to show, comes from an analyser's report of a real recording, as [recording.md](../guides/recording.md) says.
 `sniffer watch --numbers REPORT` shows each peer's kind and state in its Session column, and without a report the column says Unmeasured.
 While capturing live, Sniffer reads the company lists as `sniffer analyse` does, from the AS list built into `sniffer.exe`, so with a report `sniffer watch` names a company server a service, and a relay once its stream turns steady.
+A report without Stream gap and Stream lasts names every company server a service, because only those two numbers tell a relay's steady stream.
 
 ## Peer states
 
@@ -63,7 +65,9 @@ A peer is joined or left, and Sniffer never decides either from how long a peer 
 | Paused         | You paused the capture, the adapter went away, or a run failed and kept its peers                              |
 | No direct link | Packets from your console to an address that never answered, once the console sent on to every joined player |
 
-The Goodbye size is the game's goodbye, which `sniffer analyse` measures as the size of the last packet the console sends most players.
+The Goodbye size is the game's goodbye, and `sniffer analyse` measures it from the players whose packets stopped both ways and who then got one packet from the console.
+It's the size that packet has for more than half of those players.
+A player still in the lobby when the recording ends is in the middle of its stream, so it never counts.
 In GTA Online it's 67 bytes.
 When a player leaves cleanly, both directions stop at once, and about 15 seconds later one goodbye goes each way.
 When a player drops out, the console keeps sending to it for about 15 seconds, and then the console alone sends the goodbye.

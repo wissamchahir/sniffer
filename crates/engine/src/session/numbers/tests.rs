@@ -85,8 +85,11 @@ fn reads_every_number_with_how_it_was_measured() {
         numbers.goodbye_size().how(),
         "from 141 players' last packets from the console, the size of the last packet the console sent to more than half of the players"
     );
-    assert_eq!(numbers.stream_gap().amount(), Duration::from_millis(412));
-    assert_eq!(numbers.stream_lasts().amount(), Duration::from_secs(5));
+    let relay_stream = numbers.relay_stream().expect("the relay stream numbers");
+    assert_eq!(
+        (relay_stream.gap.amount(), relay_stream.lasts.amount()),
+        (Duration::from_millis(412), Duration::from_secs(5))
+    );
     let voice = numbers.voice().expect("voice sizes");
     assert_eq!((voice.smallest.amount(), voice.largest.amount()), (61, 212));
     assert_eq!(numbers.relaying_above(), None);
@@ -170,15 +173,12 @@ fn names_each_missing_number() {
 
 #[test]
 fn refuses_a_required_number_nobody_measured_or_measured_from_nothing() {
-    let unmeasured = report_with(
-        "Stream gap",
-        Some("not measured, no relay in the recording"),
-    );
+    let unmeasured = report_with("Goodbye size", Some("not measured, nobody left"));
     assert_eq!(
         refusal(&unmeasured),
         Some(Refusal::NotMeasured {
-            number: Measurement::StreamGap,
-            why: Message::new("no relay in the recording"),
+            number: Measurement::GoodbyeSize,
+            why: Message::new("nobody left"),
         })
     );
     let sampleless = report_with("Stream gap", Some("4 s, from 0 gaps, nothing"));
@@ -198,6 +198,13 @@ fn runs_without_the_optional_numbers() {
     let numbers = Numbers::read(&report).expect("the report reads");
     assert_eq!(numbers.voice(), None);
     assert_eq!(numbers.relaying_above(), None);
+    for (number, line) in [
+        ("Stream gap", "not measured, no playing stretch"),
+        ("Stream lasts", "not measured, no home stretch"),
+    ] {
+        let without = Numbers::read(&report_with(number, Some(line))).expect("the report reads");
+        assert_eq!(without.relay_stream(), None, "{number}");
+    }
 }
 
 #[test]
@@ -250,7 +257,10 @@ fn reads_only_the_first_session_section_when_a_second_heading_appears() {
     let second =
         format!("{REPORT}\n## Session numbers\n\n- Stream gap: 30 s, from 9 gaps, of one, again\n");
     let numbers = Numbers::read(&second).expect("the first section reads");
-    assert_eq!(numbers.stream_gap().amount(), Duration::from_millis(412));
+    assert_eq!(
+        numbers.relay_stream().map(|stream| stream.gap.amount()),
+        Some(Duration::from_millis(412))
+    );
 }
 
 #[test]
@@ -350,8 +360,8 @@ fn says_which_numbers_the_model_cannot_skip() {
     for (number, is_required) in [
         (Measurement::PacketsToShow, true),
         (Measurement::GoodbyeSize, true),
-        (Measurement::StreamGap, true),
-        (Measurement::StreamLasts, true),
+        (Measurement::StreamGap, false),
+        (Measurement::StreamLasts, false),
         (Measurement::VoiceSmallest, false),
         (Measurement::VoiceLargest, false),
         (Measurement::RelayingAbove, false),

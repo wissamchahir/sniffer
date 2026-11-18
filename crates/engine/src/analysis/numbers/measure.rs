@@ -52,15 +52,14 @@ impl Facts {
         };
         let stream_gap = self.stream_gap(&timeline);
         let stream_lasts = self.stream_lasts(&timeline, stream_gap.value);
-        let packets_to_show = self.packets_to_show(&timeline);
-        let least_each_way = match &packets_to_show {
-            Outcome::Measured {
-                value: MeasuredValue::Packets(least),
-                ..
-            } => Some(*least),
-            Outcome::Measured { .. } | Outcome::NotMeasured(_) => None,
-        };
-        let goodbye_size = self.goodbye_size(least_each_way);
+        let leavers: Vec<(&Series, &Packet)> = self
+            .series
+            .iter()
+            .filter(|series| series.is_player())
+            .filter_map(|series| after_longest_silence(series).map(|last| (series, last)))
+            .collect();
+        let goodbye_size = goodbye_size(&leavers);
+        let packets_to_show = packets_to_show(&leavers, &goodbye_size);
         let voice = self.voice(&timeline);
         Measurement::VARIANTS
             .iter()
@@ -85,36 +84,6 @@ impl Facts {
             .collect()
     }
 
-    fn goodbye_size(&self, least_each_way: Option<u64>) -> Outcome {
-        let last_sizes: Vec<u16> = self
-            .series
-            .iter()
-            .filter(|series| series.is_player(least_each_way.unwrap_or(1)))
-            .filter_map(|series| {
-                series
-                    .packets
-                    .iter()
-                    .rfind(|packet| packet.direction == Direction::Sent)
-                    .map(|packet| packet.bytes)
-            })
-            .collect();
-        let mut sharing: BTreeMap<u16, usize> = BTreeMap::new();
-        for size in &last_sizes {
-            let count = sharing.entry(*size).or_insert(0);
-            *count = count.saturating_add(1);
-        }
-        sharing
-            .into_iter()
-            .find(|(_, count)| count.saturating_mul(2) > last_sizes.len())
-            .map_or(Outcome::NotMeasured(Unmeasured::NoGoodbye), |(size, _)| {
-                Outcome::Measured {
-                    value: MeasuredValue::Bytes(u64::from(size)),
-                    count: last_sizes.len(),
-                    evidence: Evidence::LastPackets,
-                }
-            })
-    }
-
     fn relay(&self, timeline: &Timeline, run: usize) -> Option<&Series> {
         self.series
             .iter()
@@ -130,37 +99,6 @@ impl Facts {
             .filter(|(count, _)| *count > 0)
             .max_by_key(|(count, _)| *count)
             .map(|(_, series)| series)
-    }
-
-    fn packets_to_show(&self, timeline: &Timeline) -> Outcome {
-        let scarcer: Vec<u64> = self
-            .series
-            .iter()
-            .filter(|series| !series.is_company())
-            .filter_map(|series| {
-                let at_home = |direction| {
-                    let packets = series
-                        .packets
-                        .iter()
-                        .filter(|packet| {
-                            packet.direction == direction
-                                && timeline.is_activity(packet.time, Activity::Home)
-                        })
-                        .count();
-                    u64::try_from(packets).unwrap_or(u64::MAX)
-                };
-                let (sent, received) = (at_home(Direction::Sent), at_home(Direction::Received));
-                (sent.saturating_add(received) > 0).then_some(sent.min(received))
-            })
-            .collect();
-        scarcer.iter().max().map_or_else(
-            || Outcome::NotMeasured(Unmeasured::NoUnlistedAtHome),
-            |most| Outcome::Measured {
-                value: MeasuredValue::Packets(most.saturating_add(1)),
-                count: scarcer.len(),
-                evidence: Evidence::UnlistedAtHome,
-            },
-        )
     }
 
     fn stream_gap(&self, timeline: &Timeline) -> Longest {
@@ -306,6 +244,88 @@ impl Facts {
             .unwrap_or_default();
         }
         text
+    }
+}
+
+fn goodbye_size(leavers: &[(&Series, &Packet)]) -> Outcome {
+    let mut sharing: BTreeMap<u16, usize> = BTreeMap::new();
+    for (_, last) in leavers {
+        let count = sharing.entry(last.bytes).or_insert(0);
+        *count = count.saturating_add(1);
+    }
+    sharing
+        .into_iter()
+        .find(|(_, count)| count.saturating_mul(2) > leavers.len())
+        .map_or(Outcome::NotMeasured(Unmeasured::NoGoodbye), |(size, _)| {
+            Outcome::Measured {
+                value: MeasuredValue::Bytes(u64::from(size)),
+                count: leavers.len(),
+                evidence: Evidence::AfterSilence,
+            }
+        })
+}
+
+fn packets_to_show(leavers: &[(&Series, &Packet)], goodbye_size: &Outcome) -> Outcome {
+    let Outcome::Measured {
+        value: MeasuredValue::Bytes(goodbye),
+        ..
+    } = *goodbye_size
+    else {
+        return Outcome::NotMeasured(Unmeasured::NoGoodbyeSize);
+    };
+    let scarcer: Vec<u64> = leavers
+        .iter()
+        .filter(|(_, last)| u64::from(last.bytes) == goodbye)
+        .filter_map(|(series, _)| {
+            let before = || {
+                series
+                    .packets
+                    .iter()
+                    .take_while(|packet| u64::from(packet.bytes) != goodbye)
+            };
+            let each_way = |direction| {
+                u64::try_from(
+                    before()
+                        .filter(|packet| packet.direction == direction)
+                        .count(),
+                )
+                .unwrap_or(u64::MAX)
+            };
+            let fewer = each_way(Direction::Sent).min(each_way(Direction::Received));
+            (fewer > 0).then_some(fewer)
+        })
+        .collect();
+    scarcer.iter().min().map_or(
+        Outcome::NotMeasured(Unmeasured::NoJoinBeforeGoodbye),
+        |fewest| Outcome::Measured {
+            value: MeasuredValue::Packets(*fewest),
+            count: scarcer.len(),
+            evidence: Evidence::Goodbyes,
+        },
+    )
+}
+
+fn after_longest_silence(series: &Series) -> Option<&Packet> {
+    let packets = &series.packets;
+    let (after, _) = packets
+        .iter()
+        .zip(packets.iter().skip(1))
+        .enumerate()
+        .filter(|(_, (first, second))| first.run == second.run)
+        .map(|(index, (first, second))| {
+            (
+                index.saturating_add(1),
+                second.time.saturating_sub(first.time),
+            )
+        })
+        .max_by_key(|(_, gap)| *gap)?;
+    let mut sent = packets
+        .get(after..)?
+        .iter()
+        .filter(|packet| packet.direction == Direction::Sent);
+    match (sent.next(), sent.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
     }
 }
 
