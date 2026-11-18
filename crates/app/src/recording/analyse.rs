@@ -132,6 +132,7 @@ fn facts_json(
                         ("at_seconds", since(typed.at)),
                         ("typed", Json::count(typed.typed)),
                         ("players", Json::optional(typed.players, Json::count)),
+                        ("no_direct_link", Json::count(typed.no_direct_link)),
                     ])
                 }),
             ),
@@ -412,7 +413,7 @@ mod tests {
         assert_eq!((json.code, json.errors.as_str()), (0, ""));
         assert!(
             json.output.contains(
-                "\"lobbies\":[{\"since_seconds\":5,\"players\":2,\"typed_counts\":[]},{\"since_seconds\":13,\"players\":2,\"typed_counts\":[{\"at_seconds\":30,\"typed\":2,\"players\":2}]}],"
+                "\"lobbies\":[{\"since_seconds\":5,\"players\":2,\"typed_counts\":[]},{\"since_seconds\":13,\"players\":2,\"typed_counts\":[{\"at_seconds\":30,\"typed\":2,\"players\":2,\"no_direct_link\":0}]}],"
             ),
             "{}",
             json.output

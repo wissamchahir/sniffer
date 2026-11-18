@@ -24,10 +24,18 @@ pub(crate) fn peer_state(state: State) -> String {
 
 pub(crate) fn lobby(lobby: Lobby) -> String {
     format!(
-        "Lobby since {}, {}",
+        "Lobby since {}, {}{}",
         utc(lobby.since),
-        players(lobby.players)
+        players(lobby.players),
+        with_no_direct_link(lobby.no_direct_link)
     )
+}
+
+pub(crate) fn with_no_direct_link(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        addresses => format!(" and {addresses} with no direct link"),
+    }
 }
 
 pub(crate) fn players(count: usize) -> String {
@@ -97,7 +105,28 @@ mod tests {
     use sniffer_engine::message::Message;
     use sniffer_engine::session::{Contradiction, Measurement, Refusal};
 
-    use super::refusal;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use sniffer_engine::session::Lobby;
+
+    use super::{lobby, refusal};
+
+    #[test]
+    fn names_the_addresses_with_no_direct_link_after_the_players() {
+        let since = UNIX_EPOCH + Duration::from_secs(1_794_999_473);
+        let line = |no_direct_link| {
+            lobby(Lobby {
+                since,
+                players: 27,
+                no_direct_link,
+            })
+        };
+        assert_eq!(line(0), "Lobby since 2026-11-18 10:57:53 UTC, 27 players");
+        assert_eq!(
+            line(2),
+            "Lobby since 2026-11-18 10:57:53 UTC, 27 players and 2 with no direct link"
+        );
+    }
 
     #[test]
     fn words_why_a_report_cannot_be_used() {

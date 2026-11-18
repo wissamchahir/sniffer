@@ -10,7 +10,7 @@ use sniffer_engine::microseconds::Microseconds;
 use sniffer_engine::session::{Measurement, Owner, Refusal};
 
 use super::general::NONE;
-use super::session::{players, uncounted_lobbies};
+use super::session::{players, uncounted_lobbies, with_no_direct_link};
 
 const UNNAMED_RECORDING: &str = "the recording";
 
@@ -98,7 +98,12 @@ pub(crate) fn lobbies(facts: &Facts, lobbies: &Result<Vec<LobbyStretch>, Refusal
         for typed in &stretch.typed {
             let sniffer = typed.players.map_or_else(
                 || "while Sniffer had no count".to_owned(),
-                |counted| format!("and Sniffer {counted}"),
+                |counted| {
+                    format!(
+                        "and Sniffer {counted}{}",
+                        with_no_direct_link(typed.no_direct_link)
+                    )
+                },
             );
             writeln!(
                 text,

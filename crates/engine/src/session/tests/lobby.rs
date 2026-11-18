@@ -343,11 +343,8 @@ fn the_lobby_follows_the_five_switches_of_the_day_recording_and_counts_its_playe
             .filter(|player| player.is_joined_at(moment))
             .count();
         assert_eq!(
-            lobby,
-            expected_since(moment).map(|since| Lobby {
-                since: at(since),
-                players: joined,
-            }),
+            lobby.map(|counted| (counted.since, counted.players)),
+            expected_since(moment).map(|since| (at(since), joined)),
             "at {moment} ms"
         );
     }
@@ -416,7 +413,8 @@ fn half_the_lobby_leaving_is_no_switch_and_more_than_half_is() {
         session.lobby(),
         Some(Lobby {
             since: at(0),
-            players: 1
+            players: 1,
+            no_direct_link: 0
         })
     );
     say_goodbye(&mut session, second, 44_000);
@@ -426,7 +424,8 @@ fn half_the_lobby_leaving_is_no_switch_and_more_than_half_is() {
         session.lobby(),
         Some(Lobby {
             since: at(50_000),
-            players: 1
+            players: 1,
+            no_direct_link: 0
         })
     );
 }

@@ -167,6 +167,7 @@ fn json_frame(view: &View) -> Json {
                 Json::Object(vec![
                     ("since", Json::Time(lobby.since)),
                     ("players", Json::count(lobby.players)),
+                    ("no_direct_link", Json::count(lobby.no_direct_link)),
                 ])
             }),
         ),

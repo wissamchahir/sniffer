@@ -8,7 +8,7 @@ pub(crate) mod tests;
 pub use lobbies::{LobbyStretch, TypedCount, lobbies};
 pub use owners::{NetworkOwners, owner};
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::BufRead;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -39,6 +39,7 @@ pub struct Series {
     pub owner: Owner,
     pub packets: Vec<Packet>,
     pub syns: Vec<u64>,
+    pub is_on_game_port: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,22 +188,28 @@ impl Series {
     }
 
     fn is_player(&self) -> bool {
-        !self.is_company()
-            && Direction::VARIANTS.iter().all(|direction| {
-                self.packets
-                    .iter()
-                    .any(|packet| packet.direction == *direction)
-            })
+        !self.is_company() && self.is_two_way()
     }
 
     fn is_company(&self) -> bool {
-        self.owner != Owner::Unlisted && !self.is_on_game_port()
+        self.owner != Owner::Unlisted && !self.is_on_game_port
     }
 
-    fn is_on_game_port(&self) -> bool {
-        self.packets
-            .iter()
-            .any(|packet| packet.ports.remote == packet.ports.local)
+    fn is_two_way(&self) -> bool {
+        Direction::VARIANTS.iter().all(|direction| {
+            self.packets
+                .iter()
+                .any(|packet| packet.direction == *direction)
+        })
+    }
+
+    fn uses_game_port(&self, game_ports: &HashSet<u16>) -> bool {
+        self.packets.iter().any(|packet| {
+            packet.ports.remote == packet.ports.local
+                || (self.owner == Owner::PartyHost
+                    && packet.direction == Direction::Received
+                    && game_ports.contains(&packet.ports.local))
+        })
     }
 }
 
@@ -362,6 +369,7 @@ impl Tally<'_> {
                 location,
                 packets: Vec::new(),
                 syns: Vec::new(),
+                is_on_game_port: false,
             });
             series.len().saturating_sub(1)
         });
@@ -450,7 +458,19 @@ pub fn gather(
             .sort_by_key(|packet| (packet.run, packet.time));
         series.syns.sort_unstable();
     }
+    let game_ports = game_ports(&tally.facts.series);
+    for series in &mut tally.facts.series {
+        series.is_on_game_port = series.uses_game_port(&game_ports);
+    }
     Ok(tally.facts)
+}
+
+fn game_ports(series: &[Series]) -> HashSet<u16> {
+    series
+        .iter()
+        .filter(|peer| peer.owner == Owner::Unlisted && peer.is_two_way())
+        .flat_map(|peer| peer.packets.iter().map(|packet| packet.ports.local))
+        .collect()
 }
 
 #[must_use]

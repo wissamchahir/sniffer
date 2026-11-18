@@ -16,9 +16,14 @@ Sniffer's session model sorts every address the console talks to into one of fou
 
 A Sony or Microsoft party host with a steady stream counts as a relay too, because party chat is steady.
 
-A Sony or Microsoft address is no company server when your console sent to it on the game's port, the port your console sends from, which was 6672 for GTA Online on a PS5.
-Players join the lobby by that port, and in the recordings of 2026-11-17 and 18 that was true of two Sony addresses in AS33353, `104.142.181.192` and `104.142.189.192`, which joined in a lobby burst, played both ways on their own ports and left with the lobby, exactly like players.
-No Rockstar or Microsoft address ever got a packet on the game's port in those recordings, and Sony's party chat is not in them, so a Sony address that never got one stays a party host.
+A Sony or Microsoft address is no company server when it answers on the game's port.
+The game's port is the port on your console that its other players use, which was 6672 for GTA Online on a PS5.
+A port on the console belongs to one program, so traffic on the game's port belongs to the game and not to party chat.
+In the PS5 recordings of 2026-11-17 and 18, five Sony addresses in AS33353 answered on port 6672 from their own ports.
+Each played both ways with hundreds of packets and left with its lobby, like the other players.
+Sniffer counts such an address even when the capture starts after it joined.
+The Microsoft addresses in those recordings got packets from the game's port and never answered, so they stay services.
+Sony's party chat isn't in the recordings, so a Sony address that never answers on the game's port stays a party host.
 Such an address counts as a player, and `sniffer analyse` counts it as a player when it measures the session numbers, but its Owner column still says PartyHost, because the Owner column names the network and the Session column says what the peer did.
 
 ## Players behind one address
@@ -44,7 +49,7 @@ Sniffer also says whose network a peer is on, the same class `sniffer analyse` g
 
 `sniffer watch --columns all` shows it in the Owner column, with or without a report, and `sniffer details ADDRESS` prints it too.
 The class comes from the AS list built into `sniffer.exe`, so `sniffer analyse`, `sniffer watch` and `sniffer details` give one address the same owner.
-Only a Company or PartyHost network can make a peer a relay or a service, unless your console sent to it on the game's port, and telling which takes a report, as below.
+Only a Company or PartyHost network can make a peer a relay or a service, unless it answered on the game's port, and telling which takes a report, as below.
 
 An address becomes a player once one packet has gone each way, which is when it joined.
 In the GTA Online recordings of 2026-11-17, every address outside the companies that answered your console went on to exchange at least 17 packets each way, so no address answered once and stopped.
@@ -87,6 +92,8 @@ It looks at the order of your console's packets instead: once your console has s
 Only the players your console sent to after its first packet to the address count, so an old lobby's players that still wait for their goodbye hold nothing back.
 With no joined player to compare with, the address stays `Unconfirmed, joined`.
 The address never joined, so it never counts in the lobby, and a packet from it ends the state, since it then answered.
+The Lobby line names how many addresses of the lobby have no direct link, after its players, because the game can still reach such a player another way.
+In the lobby switch recording of 2026-11-18, you counted 29 other players, and Sniffer counted 27 players and 2 addresses with no direct link.
 Your console must also have sent the address more packets than Sends before an answer, the most packets it sent any address before that address's first answer in the analysed recording.
 That number is 8 in the GTA Online recording of 2026-11-17, so with its report no address in that recording or the night one shows the state before it answers.
 A report without Sends before an answer shows no address with no direct link.

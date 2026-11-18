@@ -19,6 +19,7 @@ const COMPANY_PORT: u16 = 61_456;
 const SONY_PLAYERS: [[u8; 4]; 2] = [[104, 142, 181, 192], [104, 142, 189, 192]];
 const MAPPED_PORTS: [u16; 2] = [60_505, 17_309];
 const GOODBYE: u16 = 67;
+const PARTY_CHAT_PORT: u16 = 49_152;
 
 fn session() -> Session {
     let mut session = Session::new(Numbers::read(REPORT).expect("the report reads"));
@@ -48,7 +49,11 @@ fn sized(
         Datagram {
             local: Ipv4Addr::new(192, 168, 137, 23).into(),
             ports: Ports {
-                local: 6672,
+                local: if owner == Owner::PartyHost {
+                    PARTY_CHAT_PORT
+                } else {
+                    6672
+                },
                 remote: if owner == Owner::Unlisted && remote != RELAY {
                     6672
                 } else {
@@ -192,6 +197,109 @@ fn a_sony_address_that_never_used_the_game_port_stays_a_party_host() {
     assert_eq!(
         state(&session, SONY_PLAYERS[0]).map(|peer| peer.0),
         Some(Kind::Relay)
+    );
+}
+
+fn listed_packet(
+    session: &mut Session,
+    remote: [u8; 4],
+    direction: Direction,
+    milliseconds: u64,
+    ports: Ports,
+) {
+    session.hear(
+        Datagram {
+            local: Ipv4Addr::new(192, 168, 137, 23).into(),
+            ports,
+            direction,
+            bytes: 120,
+            time: at(milliseconds),
+            ..Datagram::sample(Ipv4Addr::from(remote).into())
+        },
+        Owner::PartyHost,
+        Instant::now(),
+    );
+}
+
+#[test]
+fn a_sony_address_first_heard_mid_lobby_on_the_console_game_port_counts_as_a_player() {
+    let mut session = session();
+    let sony_cloud_console = Ports {
+        local: 6672,
+        remote: 3454,
+    };
+    for moment in (0..10_000).step_by(100) {
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            moment,
+            Owner::Unlisted,
+        );
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Received,
+            moment,
+            Owner::Unlisted,
+        );
+        listed_packet(
+            &mut session,
+            SONY_PLAYERS[0],
+            Direction::Sent,
+            moment,
+            sony_cloud_console,
+        );
+        listed_packet(
+            &mut session,
+            SONY_PLAYERS[0],
+            Direction::Received,
+            moment,
+            sony_cloud_console,
+        );
+    }
+    assert_eq!(
+        state(&session, SONY_PLAYERS[0]).map(|peer| peer.0),
+        Some(Kind::Player)
+    );
+    assert_eq!(session.lobby().map(|lobby| lobby.players), Some(2));
+}
+
+#[test]
+fn a_listed_address_the_console_only_sends_to_on_its_game_port_stays_a_service() {
+    let mut session = session();
+    let rockstar_service_on_azure = Ports {
+        local: 6672,
+        remote: COMPANY_PORT,
+    };
+    for moment in (0..10_000).step_by(100) {
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            moment,
+            Owner::Unlisted,
+        );
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Received,
+            moment,
+            Owner::Unlisted,
+        );
+    }
+    for moment in (0..7_000).step_by(1_000) {
+        listed_packet(
+            &mut session,
+            SONY_PLAYERS[1],
+            Direction::Sent,
+            moment,
+            rockstar_service_on_azure,
+        );
+    }
+    assert_eq!(
+        state(&session, SONY_PLAYERS[1]).map(|peer| peer.0),
+        Some(Kind::Service)
     );
 }
 
