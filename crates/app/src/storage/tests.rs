@@ -43,8 +43,6 @@ const REPORT: &str = "## Session numbers\n\n\
     - Goodbye size: 67 bytes, from 9 players' last packets from the console, of a test, the game's goodbye\n\
     - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
     - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
-    - Together within: 2 s, from 3 players, of a test, relay\n\
-    - Together count: 3 peers, from 1 switch, of a test, relay\n\
     - Voice smallest: not measured, no party chat\n\
     - Voice largest: not measured, no party chat\n\
     - Relaying above: not measured, no peer relay\n";

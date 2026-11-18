@@ -35,6 +35,8 @@ pub(crate) const HOPS_SOURCE: &str = "from the hop limit of the peer's received 
 pub(crate) const RATE_FACTOR_LABEL: &str = "Rate factor";
 pub(crate) const RATE_FACTOR_SOURCE: &str =
     "against the mean of the peers that spoke in the last whole second";
+pub(crate) const PLAYERS_LABEL: &str = "Players";
+pub(crate) const PLAYERS_SOURCE: &str = "the peer kept sending from more than one port at once";
 pub(crate) const PROCESS_HEADING: &str = "Process";
 pub(crate) const PROCESS_SOURCE: &str = "from Windows' table of each UDP port's process";
 pub(crate) const PEER_DETAIL_LABELS: [&str; 6] = [
@@ -128,9 +130,21 @@ pub(crate) fn rate_factor(factors: Factors) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
+pub(crate) fn players(count: usize) -> Option<String> {
+    (count > 1).then(|| format!("{count} players"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::seen_before;
+    use super::{players, seen_before};
+
+    #[test]
+    fn words_two_or_more_players_behind_one_address_and_nothing_for_one() {
+        assert_eq!(players(0), None);
+        assert_eq!(players(1), None);
+        assert_eq!(players(2), Some("2 players".to_owned()));
+        assert_eq!(players(3), Some("3 players".to_owned()));
+    }
 
     #[test]
     fn words_a_peer_seen_before_this_session_and_one_never_seen() {

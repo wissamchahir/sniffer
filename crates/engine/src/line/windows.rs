@@ -235,7 +235,7 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ptr;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use sniffer_bindings::{
         HANDLE, INVALID_HANDLE_VALUE, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE,
@@ -245,6 +245,8 @@ mod tests {
 
     use super::{Heard, WindowsPinger, ipv6_from, opened};
     use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger as _, Reply, Unreachable};
+    use crate::ping::{INTERVAL, Prober, Request};
+    use crate::service::Clock;
     use crate::test_support;
 
     const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
@@ -329,6 +331,27 @@ mod tests {
             test_support::measurement("The echo reply's spare room"),
             Some(u64::try_from(super::TAIL_BYTES).expect("the spare room fits a u64"))
         );
+    }
+
+    #[test]
+    fn real_echoes_to_the_ipv6_loopback_leave_one_interval_between_each_and_add_no_wait() {
+        let count = 3_u32;
+        let engine = Prober::open(Box::new(WindowsPinger), Clock::system());
+        let mut run = engine
+            .ping(Request {
+                target: IpAddr::V6(Ipv6Addr::LOCALHOST),
+                count,
+                timeout: INTERVAL * 4,
+            })
+            .expect("one host");
+        let started = Instant::now();
+        while let Some(reply) = run.next(&|| false) {
+            assert!(matches!(reply, Reply::Answered { .. }), "{reply:?}");
+        }
+        let elapsed = started.elapsed();
+        let gaps = INTERVAL * (count - 1);
+        assert!(elapsed >= gaps, "{elapsed:?}");
+        assert!(elapsed < gaps + INTERVAL, "{elapsed:?}");
     }
 
     #[test]

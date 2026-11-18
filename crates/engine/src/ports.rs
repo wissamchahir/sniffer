@@ -1,5 +1,9 @@
 pub const BETWEEN_LIMIT: usize = 8;
 
+pub const PLAYER_PORTS: usize = 4;
+
+pub const SWITCH_RETURNS: u8 = 1;
+
 const NO_PORTS: [u16; BETWEEN_LIMIT] = [0; BETWEEN_LIMIT];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +68,77 @@ impl Between {
             between.push(*port);
         }
         Some(between)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Players {
+    ports: [u16; PLAYER_PORTS],
+    returns: [u8; PLAYER_PORTS],
+    length: u8,
+    last: u16,
+}
+
+impl Players {
+    pub fn heard(&mut self, port: u16) {
+        if self.length > 0 && self.last == port {
+            return;
+        }
+        let previous = self.last;
+        self.last = port;
+        if let Some(position) = self.position(port) {
+            if let Some(returns) = self.returns.get_mut(position) {
+                *returns = returns.saturating_add(1);
+            }
+        } else if let Some(position) = self.free_position(previous) {
+            self.place(position, port);
+        }
+    }
+
+    #[must_use]
+    pub fn count(&self) -> usize {
+        if self.length == 0 {
+            return 0;
+        }
+        self.tracked()
+            .filter(|(_, returns)| *returns > SWITCH_RETURNS)
+            .count()
+            .max(1)
+    }
+
+    fn tracked(&self) -> impl Iterator<Item = (u16, u8)> + '_ {
+        self.ports
+            .iter()
+            .copied()
+            .zip(self.returns.iter().copied())
+            .take(usize::from(self.length))
+    }
+
+    fn position(&self, port: u16) -> Option<usize> {
+        self.tracked().position(|(tracked, _)| tracked == port)
+    }
+
+    fn free_position(&self, previous: u16) -> Option<usize> {
+        if usize::from(self.length) < PLAYER_PORTS {
+            return Some(usize::from(self.length));
+        }
+        self.tracked()
+            .enumerate()
+            .filter(|(_, (tracked, returns))| *tracked != previous && *returns <= SWITCH_RETURNS)
+            .min_by_key(|(_, (_, returns))| *returns)
+            .map(|(position, _)| position)
+    }
+
+    fn place(&mut self, position: usize, port: u16) {
+        if let (Some(slot), Some(returns)) =
+            (self.ports.get_mut(position), self.returns.get_mut(position))
+        {
+            *slot = port;
+            *returns = 0;
+        }
+        if position >= usize::from(self.length) {
+            self.length = self.length.saturating_add(1);
+        }
     }
 }
 
@@ -139,7 +214,7 @@ pub(crate) mod tests {
     use crate::test_support::fixed;
     use proptest::prelude::*;
 
-    use super::{BETWEEN_LIMIT, PortTrail};
+    use super::{BETWEEN_LIMIT, Players, PortTrail};
 
     pub(crate) fn trail_parts(trail: &PortTrail) -> (u16, u16, Vec<u16>, bool, u32) {
         (
@@ -266,6 +341,95 @@ pub(crate) mod tests {
             trail_parts(&trail),
             (1, 10, vec![2, 3, 4, 5, 6, 7, 8, 9], true, 109)
         );
+    }
+
+    fn heard_in_order(ports: &[(u16, usize)]) -> Players {
+        let mut players = Players::default();
+        for (port, times) in ports {
+            for _ in 0..*times {
+                players.heard(*port);
+            }
+        }
+        players
+    }
+
+    fn alternating(first: u16, second: u16, rounds: usize) -> Players {
+        let mut players = Players::default();
+        for _ in 0..rounds {
+            players.heard(first);
+            players.heard(second);
+        }
+        players
+    }
+
+    #[test]
+    fn counts_two_players_behind_one_address_that_keep_alternating_ports() {
+        assert_eq!(alternating(1043, 6672, 7279).count(), 2);
+    }
+
+    #[test]
+    fn counts_three_players_that_each_keep_alternating() {
+        let mut players = Players::default();
+        for _ in 0_i32..50_i32 {
+            for port in [1043, 6672, 50_000] {
+                players.heard(port);
+            }
+        }
+        assert_eq!(players.count(), 3);
+    }
+
+    #[test]
+    fn counts_one_player_whose_port_only_switched_as_in_the_day_recording() {
+        assert_eq!(
+            heard_in_order(&[(17345, 2), (6672, 2), (17345, 1), (6672, 413)]).count(),
+            1
+        );
+        assert_eq!(
+            heard_in_order(&[(12700, 3), (12535, 2), (12700, 279)]).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn counts_one_player_that_switched_once_and_stayed() {
+        assert_eq!(heard_in_order(&[(3074, 40), (50_000, 40)]).count(), 1);
+    }
+
+    #[test]
+    fn counts_no_player_before_any_port_was_heard() {
+        assert_eq!(Players::default().count(), 0);
+    }
+
+    #[test]
+    fn counts_one_player_that_kept_one_port() {
+        assert_eq!(heard_in_order(&[(6672, 1000)]).count(), 1);
+    }
+
+    #[test]
+    fn keeps_counting_the_players_when_a_stranger_sends_from_every_port() {
+        let mut players = alternating(1043, 6672, 5);
+        for port in 10_000..=u16::MAX {
+            players.heard(port);
+        }
+        assert_eq!(players.count(), 2);
+        let mut flooded = Players::default();
+        for port in 1..=u16::MAX {
+            flooded.heard(port);
+        }
+        assert_eq!(flooded.count(), 1);
+    }
+
+    #[test]
+    fn counts_a_player_that_returns_after_the_ports_were_all_taken() {
+        let mut players = Players::default();
+        for port in 1..=100 {
+            players.heard(port);
+        }
+        for _ in 0_i32..5_i32 {
+            players.heard(7000);
+            players.heard(7001);
+        }
+        assert_eq!(players.count(), 2);
     }
 
     proptest! {

@@ -36,7 +36,7 @@ One evening's recording at the console can measure every number the peer rules n
 | 2    | Stay at home a while, with party chat off                         | nothing     | Stream lasts                                     |
 | 3    | Start a party with a friend who talks                             | `party on`  | Voice smallest and Voice largest                 |
 | 4    | End the party                                                     | `party off` | The end of the voice stream                      |
-| 5    | Join a public session, as its loading screen starts               | `joining`   | Together within and Together count               |
+| 5    | Join a public session, as its loading screen starts               | `joining`   | The end of the home stretch                      |
 | 6    | The moment you can move                                           | `playing`   | Stream gap                                       |
 | 7    | Play for a long stretch, while other players come and go          | nothing     | Goodbye size, from each player who leaves        |
 | 8    | Open a menu, pause, or step away                                  | `idle`      | The end of the playing stretch                   |
@@ -133,8 +133,6 @@ The six notes cut the recording into stretches, and each number is the longest, 
 | Goodbye size    | The size of the last packet the console sent to more than half of the players                                                             |
 | Stream gap      | The longest gap in the stream of the busiest Rockstar, Sony or Microsoft address while playing                                            |
 | Stream lasts    | The longest burst of such an address at home with party chat off                                                                          |
-| Together within | The furthest that a player who went silent after joining lies from the start of the relay's stream                                        |
-| Together count  | The fewest players who went silent together after one join                                                                                |
 | Voice smallest  | The smallest packet of the busiest Sony or Microsoft address at home with party chat on                                                   |
 | Voice largest   | The largest packet of that address                                                                                                        |
 | Relaying above  | Not measured, since nothing at the console tells which player relays others                                                               |

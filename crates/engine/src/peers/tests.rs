@@ -566,3 +566,47 @@ fn has_no_hops_for_a_peer_whose_received_packets_carry_no_header() {
         None
     );
 }
+
+fn players_after(packets: &[(Direction, u16)]) -> usize {
+    let mut roster = Roster::default();
+    for (direction, remote) in packets.iter().copied() {
+        roster.record(with_ports(
+            direction,
+            Ports {
+                local: 6672,
+                remote,
+            },
+        ));
+    }
+    roster
+        .peers()
+        .iter()
+        .next()
+        .map(|peer| peer.flow.remote_players.count())
+        .expect("a peer")
+}
+
+#[test]
+fn counts_two_players_from_the_ports_a_peer_received_from_in_turn() {
+    let mut packets = vec![(Direction::Sent, 6672)];
+    packets.extend((0_i32..40_i32).map(|index| {
+        (
+            Direction::Received,
+            if index % 2_i32 == 0_i32 { 1043 } else { 6672 },
+        )
+    }));
+    assert_eq!(players_after(&packets), 2);
+}
+
+#[test]
+fn ignores_the_ports_the_console_sent_to_when_counting_players() {
+    let mut packets = vec![(Direction::Sent, 6672), (Direction::Received, 6672)];
+    for _ in 0_i32..40_i32 {
+        packets.extend([
+            (Direction::Sent, 6672),
+            (Direction::Sent, 1043),
+            (Direction::Sent, 1044),
+        ]);
+    }
+    assert_eq!(players_after(&packets), 1);
+}

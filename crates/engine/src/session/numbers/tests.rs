@@ -18,8 +18,6 @@ Prose the model skips.
 - Goodbye size: 67 bytes, from 141 players' last packets from the console, the size of the last packet the console sent to more than half of the players
 - Stream gap: 0.412 s, from 6 relay streams, the longest gap inside a relay stream
 - Stream lasts: 5 s, from 210 service bursts, longer than the longest steady burst of a service
-- Together within: 1.85 s, from 19 players, the largest distance between a last packet and the relay stream's start
-- Together count: 19 peers, from 1 relay switch, the fewest players seen moving behind one relay
 - Voice smallest: 61 bytes, from 30000 packets, the smallest packet with party chat on
 - Voice largest: 212 bytes, from 30000 packets, the largest packet with party chat on
 - Relaying above: not measured, nothing at the console can prove a peer relay
@@ -89,11 +87,6 @@ fn reads_every_number_with_how_it_was_measured() {
     );
     assert_eq!(numbers.stream_gap().amount(), Duration::from_millis(412));
     assert_eq!(numbers.stream_lasts().amount(), Duration::from_secs(5));
-    assert_eq!(
-        numbers.together_within().amount(),
-        Duration::from_millis(1_850)
-    );
-    assert_eq!(numbers.together_count().amount(), 19);
     let voice = numbers.voice().expect("voice sizes");
     assert_eq!((voice.smallest.amount(), voice.largest.amount()), (61, 212));
     assert_eq!(numbers.relaying_above(), None);
@@ -235,7 +228,6 @@ fn refuses_lines_it_cannot_read() {
     for (number, line) in [
         ("Packets to show", "3 peers, from 4 addresses, how"),
         ("Goodbye size", "67 packets, from 4 players, how"),
-        ("Together count", "19peers, from 1 switch, how"),
         ("Voice smallest", "70000 bytes, from 3 packets, how"),
         ("Relaying above", "3 time, from 2 peers, how"),
         ("Voice largest", "not measured,  "),
@@ -268,6 +260,14 @@ fn refuses_unknown_and_repeated_numbers() {
         refusal(&unknown),
         Some(Refusal::Unknown(Message::new("Goodbye length")))
     );
+    let before_relays_needed_evidence = REPORT.replace(
+        "- Voice smallest:",
+        "- Together within: 1.85 s, from 19 players, how\n- Voice smallest:",
+    );
+    assert_eq!(
+        refusal(&before_relays_needed_evidence),
+        Some(Refusal::Unknown(Message::new("Together within")))
+    );
     let twice = REPORT.replace(
         "- Packets to show:",
         "- Goodbye size: 67 bytes, from 1 player, again\n- Packets to show:",
@@ -298,11 +298,6 @@ fn refuses_numbers_that_contradict_the_rules() {
             "Packets to show",
             "0 packets, from 6 addresses, how",
             Contradiction::Zero(Measurement::PacketsToShow),
-        ),
-        (
-            "Together count",
-            "1 peers, from 1 switch, how",
-            Contradiction::TogetherCountUnderTwo,
         ),
         (
             "Voice smallest",
@@ -357,8 +352,6 @@ fn says_which_numbers_the_model_cannot_skip() {
         (Measurement::GoodbyeSize, true),
         (Measurement::StreamGap, true),
         (Measurement::StreamLasts, true),
-        (Measurement::TogetherWithin, true),
-        (Measurement::TogetherCount, true),
         (Measurement::VoiceSmallest, false),
         (Measurement::VoiceLargest, false),
         (Measurement::RelayingAbove, false),

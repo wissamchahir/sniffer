@@ -16,6 +16,7 @@ A value no list or lookup matched has no source, and `sniffer peer` prints no li
 | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | The peer's and the console's first, last and in-between ports, and how often each side's port changed | The UDP header, or the inner IPv6 packet's UDP header a Teredo packet carries |
 | The 8 ports a side used in between its first and last, with `and more` when it used more              | The UDP header, bounded at 8 as [measurements.md](measurements.md) says       |
+| How many players share the address, shown as `2 players` only when there are two or more              | The UDP source ports of the packets the peer sent, as [peers.md](../concepts/peers.md) says |
 
 ## Location
 

@@ -36,19 +36,11 @@ impl Timeline {
     pub(super) fn runs(&self) -> Vec<Span> {
         let mut runs: Vec<Span> = Vec::new();
         for segment in &self.segments {
-            match runs.last_mut() {
-                Some(last) if last.number == segment.run => {}
-                _ => {
-                    if let Some(last) = runs.last_mut() {
-                        last.end = Some(segment.start);
-                    }
-                    runs.push(Span {
-                        number: segment.run,
-                        activity: segment.activity,
-                        start: segment.start,
-                        end: None,
-                    });
-                }
+            if runs.last().is_none_or(|last| last.number != segment.run) {
+                runs.push(Span {
+                    number: segment.run,
+                    activity: segment.activity,
+                });
             }
         }
         runs
@@ -64,8 +56,6 @@ impl Timeline {
 pub(super) struct Span {
     pub(super) number: usize,
     pub(super) activity: Option<Activity>,
-    pub(super) start: u64,
-    pub(super) end: Option<u64>,
 }
 
 pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {

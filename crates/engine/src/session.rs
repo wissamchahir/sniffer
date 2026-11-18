@@ -44,7 +44,6 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Joined,
-    BehindRelay(IpAddr),
     Left,
     Paused,
 }
@@ -52,7 +51,6 @@ pub enum State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Presence {
     Joined,
-    BehindRelay(IpAddr),
     Left,
 }
 
@@ -66,7 +64,6 @@ impl From<Presence> for State {
     fn from(presence: Presence) -> Self {
         match presence {
             Presence::Joined => Self::Joined,
-            Presence::BehindRelay(relay) => Self::BehindRelay(relay),
             Presence::Left => Self::Left,
         }
     }
@@ -138,9 +135,7 @@ enum Stream {
         has_streamed: bool,
     },
     Steady {
-        since: Duration,
         last: Duration,
-        is_recognised: bool,
     },
 }
 
@@ -176,11 +171,7 @@ impl Stream {
                 *last = (*last).max(now);
                 *heard = heard.and(direction);
                 if *heard == Heard::Both && last.saturating_sub(*start) > lasts {
-                    *self = Self::Steady {
-                        since: *start,
-                        last: *last,
-                        is_recognised: false,
-                    };
+                    *self = Self::Steady { last: *last };
                 }
             }
         }
@@ -192,20 +183,6 @@ impl Stream {
         }
         self.hear(now, direction, lasts);
     }
-
-    fn recognise(&mut self) -> Option<Duration> {
-        match self {
-            Self::Steady {
-                since,
-                is_recognised,
-                ..
-            } if !*is_recognised => {
-                *is_recognised = true;
-                Some(*since)
-            }
-            Self::Building { .. } | Self::Steady { .. } => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,7 +193,6 @@ struct Track {
     received: u64,
     stream: Stream,
     presence: Presence,
-    since: Duration,
     latest: Join,
     earlier: Vec<Join>,
     returning: Option<Heard>,
@@ -231,7 +207,6 @@ impl Track {
             received: 0,
             stream: Stream::starting(now, datagram.direction, false),
             presence: Presence::Joined,
-            since: now,
             latest: Join::starting(datagram),
             earlier: Vec::new(),
             returning: None,
@@ -255,17 +230,13 @@ impl Track {
             return Stay::Outside;
         }
         if self.presence.is_left() {
-            return self.returned(datagram, now);
+            return self.returned(datagram);
         }
         self.latest.hear(datagram);
-        if now > self.since {
-            self.presence = Presence::Joined;
-        }
-        self.since = self.since.max(now);
         Stay::Kept
     }
 
-    fn returned(&mut self, datagram: &Datagram, now: Duration) -> Stay {
+    fn returned(&mut self, datagram: &Datagram) -> Stay {
         let heard = self
             .returning
             .map_or(Heard::Only(datagram.direction), |returning| {
@@ -280,7 +251,6 @@ impl Track {
         self.earlier.push(ended);
         self.latest.hear(datagram);
         self.presence = Presence::Joined;
-        self.since = self.since.max(now);
         Stay::Started
     }
 
@@ -406,16 +376,7 @@ impl Session {
             Track::starting(owner, &datagram, now)
         });
         track.owner = owner;
-        let stay = track.hear(&datagram, now, &self.numbers);
-        let recognised = if track.kind(&self.numbers) == Kind::Relay {
-            track.stream.recognise()
-        } else {
-            None
-        };
-        if let Some(at) = recognised {
-            self.gather(remote, at);
-        }
-        stay
+        track.hear(&datagram, now, &self.numbers)
     }
 
     #[must_use]
@@ -455,30 +416,6 @@ impl Session {
         })
     }
 
-    fn gather(&mut self, relay: IpAddr, start: Duration) {
-        let within = self.numbers.together_within().amount();
-        let count = u64::from(self.numbers.together_count().amount());
-        let numbers = &self.numbers;
-        let wave: Vec<IpAddr> = self
-            .tracks
-            .iter()
-            .filter(|(_, track)| match track.presence {
-                Presence::Joined => distance(track.since, start) <= within,
-                Presence::BehindRelay(behind) => behind == relay,
-                Presence::Left => false,
-            })
-            .filter(|(_, track)| track.kind(numbers) == Kind::Player)
-            .map(|(address, _)| *address)
-            .collect();
-        if u64::try_from(wave.len()).unwrap_or(u64::MAX) >= count {
-            for address in wave {
-                if let Some(track) = self.tracks.get_mut(&address) {
-                    track.presence = Presence::BehindRelay(relay);
-                }
-            }
-        }
-    }
-
     #[cfg(test)]
     fn replay(
         numbers: Numbers,
@@ -497,10 +434,6 @@ impl Session {
         }
         Ok(session)
     }
-}
-
-fn distance(first: Duration, second: Duration) -> Duration {
-    first.abs_diff(second)
 }
 
 #[cfg(test)]

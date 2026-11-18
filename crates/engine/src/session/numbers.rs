@@ -19,7 +19,6 @@ pub(crate) const FROM_PREFIX: &str = "from ";
 pub(crate) const SECONDS_SUFFIX: &str = " s";
 pub(crate) const TIMES_SUFFIX: &str = " times";
 pub(crate) const PACKETS_SUFFIX: &str = " packets";
-pub(crate) const PEERS_SUFFIX: &str = " peers";
 pub(crate) const BYTES_SUFFIX: &str = " bytes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
@@ -28,8 +27,6 @@ pub enum Measurement {
     GoodbyeSize,
     StreamGap,
     StreamLasts,
-    TogetherWithin,
-    TogetherCount,
     VoiceSmallest,
     VoiceLargest,
     RelayingAbove,
@@ -52,8 +49,6 @@ impl fmt::Display for Measurement {
             Self::GoodbyeSize => "Goodbye size",
             Self::StreamGap => "Stream gap",
             Self::StreamLasts => "Stream lasts",
-            Self::TogetherWithin => "Together within",
-            Self::TogetherCount => "Together count",
             Self::VoiceSmallest => "Voice smallest",
             Self::VoiceLargest => "Voice largest",
             Self::RelayingAbove => "Relaying above",
@@ -117,8 +112,6 @@ pub struct Numbers {
     goodbye_size: Measured<u16>,
     stream_gap: Measured<Duration>,
     stream_lasts: Measured<Duration>,
-    together_within: Measured<Duration>,
-    together_count: Measured<u32>,
     voice: Option<Voice>,
     relaying_above: Option<Measured<Ratio>>,
 }
@@ -126,7 +119,6 @@ pub struct Numbers {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contradiction {
     Zero(Measurement),
-    TogetherCountUnderTwo,
     HalfTheVoice,
     VoiceReversed,
     RelayingNotAboveOne,
@@ -281,10 +273,6 @@ impl Numbers {
             lines.required(Measurement::GoodbyeSize, |text| amount(text, BYTES_SUFFIX))?;
         let stream_gap = lines.required(Measurement::StreamGap, seconds)?;
         let stream_lasts = lines.required(Measurement::StreamLasts, seconds)?;
-        let together_within = lines.required(Measurement::TogetherWithin, seconds)?;
-        let together_count = lines.required(Measurement::TogetherCount, |text| {
-            amount(text, PEERS_SUFFIX)
-        })?;
         let smallest = lines.measured(Measurement::VoiceSmallest, |text| {
             amount(text, BYTES_SUFFIX)
         })?;
@@ -307,8 +295,6 @@ impl Numbers {
             goodbye_size,
             stream_gap,
             stream_lasts,
-            together_within,
-            together_count,
             voice,
             relaying_above,
         };
@@ -323,7 +309,6 @@ impl Numbers {
         let durations = [
             (Measurement::StreamGap, &self.stream_gap),
             (Measurement::StreamLasts, &self.stream_lasts),
-            (Measurement::TogetherWithin, &self.together_within),
         ];
         let zero = durations
             .iter()
@@ -332,7 +317,6 @@ impl Numbers {
             .or_else(|| (self.packets_to_show.amount == 0).then_some(Measurement::PacketsToShow));
         [
             zero.map(Contradiction::Zero),
-            (self.together_count.amount < 2).then_some(Contradiction::TogetherCountUnderTwo),
             self.voice
                 .as_ref()
                 .filter(|voice| voice.smallest.amount > voice.largest.amount)
@@ -371,16 +355,6 @@ impl Numbers {
     #[must_use]
     pub fn stream_lasts(&self) -> &Measured<Duration> {
         &self.stream_lasts
-    }
-
-    #[must_use]
-    pub fn together_within(&self) -> &Measured<Duration> {
-        &self.together_within
-    }
-
-    #[must_use]
-    pub fn together_count(&self) -> &Measured<u32> {
-        &self.together_count
     }
 
     #[must_use]

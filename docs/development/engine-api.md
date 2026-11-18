@@ -369,7 +369,7 @@ network_source, network_source_date, type, matched_kind, matched_name, matched_n
 is_type_stale, is_provisional, classification_source, classification_source_date,
 organization, organization_source, organization_source_date, hostname,
 is_hostname_verified, hostname_source, hostname_source_date, label, owner, session_kind,
-session_state, session_relay, session_rejoins, session_first_seen, session_last_seen,
+session_state, session_rejoins, session_first_seen, session_last_seen,
 session_last_rejoin, session_stayed_seconds
 ```
 
@@ -395,12 +395,12 @@ session_last_rejoin, session_stayed_seconds
 | `hostname`, `is_hostname_verified`, `hostname_source`, `hostname_source_date`                                                                                                                   | the reverse DNS answer and its source                |
 | `label`                                                                                                                                                                                         | your label                                           |
 | `owner`                                                                                                                                                                                         | `Sighting.owner`, `unlisted`, `company` or `party-host` |
-| `session_kind`, `session_state`, `session_relay`, `session_rejoins`, `session_first_seen`, `session_last_seen`, `session_last_rejoin`, `session_stayed_seconds`                                 | `Sighting.session`                                   |
+| `session_kind`, `session_state`, `session_rejoins`, `session_first_seen`, `session_last_seen`, `session_last_rejoin`, `session_stayed_seconds`                                 | `Sighting.session`                                   |
 
 A value the row does not hold is an empty field in CSV and `null` in JSON, and a measured zero stays 0.
 `last_packet`, the session times, each `*_peak_at` and every `*_source_date` are RFC 3339 UTC, with a fraction only when the time has one, and `session_stayed_seconds` is a raw number of seconds, with a fraction when the stay has one.
 `text::rfc3339(time)` writes that form, with a fraction only when the time has one.
-`session_kind` is `unconfirmed`, `player`, `relay` or `service`; `session_state` is `joined`, `behind-relay`, `left` or `paused`.
+`session_kind` is `unconfirmed`, `player`, `relay` or `service`; `session_state` is `joined`, `left` or `paused`.
 `owner` is the class `sniffer analyse` gives the address from its network, `unlisted`, `company` or `party-host`.
 `matched_kind` is `list`, `company`, `network`, `hostname`, `registration` or `nothing`.
 `country_source`, `place_source`, `network_source`, `classification_source`, `organization_source` and `hostname_source` hold the origin that gave the value, as `OWNER KEY`, `RDAP` or `reverse DNS`, and the `*_source_date` column beside each holds that source's `as_of`.
@@ -848,7 +848,7 @@ for row in &sightings.rows {
 | Type                         | Values                                                                                                                                                                                                                                                                                          |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session::Kind`              | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                                                                                                                                                                     |
-| `session::State`             | `Joined`, `BehindRelay(IpAddr)`, `Left`, `Paused`                                                                                                                                                                                                                                               |
+| `session::State`             | `Joined`, `Left`, `Paused`                                                                                                                                                                                                                                                                      |
 | `session::Member`       | `address`, `kind`, `state`, `times: Times` with its `rejoins`, `latest: Join`, `earlier: &[Join]`                                                                                                                                                                                               |
 | `session::Join`              | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                                                                                                                                                                             |
 | `sightings::SessionSighting` | `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                    |

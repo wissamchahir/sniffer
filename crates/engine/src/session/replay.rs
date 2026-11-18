@@ -77,11 +77,7 @@ mod tests {
 
     #[test]
     fn replays_a_recording_as_the_live_model_runs_it() {
-        let numbers = Numbers::read(&report_with(
-            "Together count",
-            Some("2 peers, from 1 relay switch, the fewest seen"),
-        ))
-        .expect("the report reads");
+        let numbers = Numbers::read(REPORT).expect("the report reads");
         let mut entries = vec![Entry::Started {
             time: at(0),
             opening: opening(RunNumber::of(1)),

@@ -16,7 +16,6 @@ pub(crate) fn peer_kind(kind: Kind) -> &'static str {
 pub(crate) fn peer_state(state: State) -> String {
     match state {
         State::Joined => "joined".to_owned(),
-        State::BehindRelay(relay) => format!("behind relay {relay}"),
         State::Left => "left".to_owned(),
         State::Paused => "paused".to_owned(),
     }
@@ -58,9 +57,6 @@ fn refusal(refusal: &Refusal) -> String {
 fn contradiction(contradiction: Contradiction) -> String {
     match contradiction {
         Contradiction::Zero(number) => format!("{number} is zero, which no measurement gives"),
-        Contradiction::TogetherCountUnderTwo => {
-            "Together count must be at least 2, since going quiet together takes two".to_owned()
-        }
         Contradiction::HalfTheVoice => "Only one of the two voice sizes was measured".to_owned(),
         Contradiction::VoiceReversed => "Voice smallest is larger than Voice largest".to_owned(),
         Contradiction::RelayingNotAboveOne => {
@@ -117,10 +113,6 @@ mod tests {
             (
                 Refusal::Contradicts(Contradiction::Zero(Measurement::StreamGap)),
                 "Stream gap is zero, which no measurement gives",
-            ),
-            (
-                Refusal::Contradicts(Contradiction::TogetherCountUnderTwo),
-                "Together count must be at least 2, since going quiet together takes two",
             ),
             (
                 Refusal::Contradicts(Contradiction::HalfTheVoice),

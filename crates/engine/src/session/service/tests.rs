@@ -234,8 +234,6 @@ fn quick() -> Numbers {
         ),
         ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
         ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
-        ("Together within", "0.05 s, from 3 gaps, of a test, quick"),
-        ("Together count", "2 peers, from 3 gaps, of a test, quick"),
     ])
 }
 

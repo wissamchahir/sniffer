@@ -280,7 +280,6 @@ fn prose(prose: Prose) -> String {
 fn sample(sample: Sample) -> &'static str {
     match sample {
         Sample::Gaps => "gaps",
-        Sample::SilentPeers => "silent peers",
         Sample::BurstLengths => "burst lengths",
     }
 }
@@ -296,13 +295,11 @@ fn evidence(evidence: Evidence) -> String {
             sample(counted),
             match source {
                 Source::RelayStreams => "relay streams",
-                Source::Joins => "joins",
                 Source::CompanyAddresses => "company addresses",
             }
         ),
         Evidence::UnlistedAtHome => "unlisted addresses at home".to_owned(),
         Evidence::LastPackets => "players' last packets from the console".to_owned(),
-        Evidence::Joins => "joins".to_owned(),
         Evidence::PartyChat => "packets of party chat".to_owned(),
     }
 }
@@ -317,9 +314,6 @@ fn unmeasured(why: Unmeasured) -> String {
             "no one size ends the console's packets to most players in the recording".to_owned()
         }
         Unmeasured::NoStreamGap => "Stream gap was not measured".to_owned(),
-        Unmeasured::NoRelayedJoin => {
-            "the recording has no join whose playing stretch had a relay".to_owned()
-        }
         Unmeasured::NoPartyChat => "the recording has no party chat at home".to_owned(),
         Unmeasured::NoRelaySign => how(Measurement::RelayingAbove).to_owned(),
     }
@@ -338,12 +332,6 @@ fn how(measurement: Measurement) -> &'static str {
         }
         Measurement::StreamLasts => {
             "the longest burst of a company address at home with party chat off, its packets never further apart than Stream gap"
-        }
-        Measurement::TogetherWithin => {
-            "the largest distance between the last packet either way in a joining stretch from a player that then went silent and the first packet of the next playing stretch's relay"
-        }
-        Measurement::TogetherCount => {
-            "the fewest players that went silent after one joining stretch whose playing stretch had a relay"
         }
         Measurement::VoiceSmallest => {
             "the smallest packet of the Sony or Microsoft address with the most packets at home with party chat on"
