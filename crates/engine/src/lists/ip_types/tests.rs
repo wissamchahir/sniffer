@@ -854,6 +854,42 @@ fn reads_comcast_networks_ipverse_files_as_hosting_as_isp() {
 }
 
 #[test]
+fn reads_grain_home_broadband_ipverse_files_as_hosting_as_isp() {
+    const IPVERSE_ROWS: &str = r#"[{"asn":199468,"metadata":{"handle":"SOLWAY-COMMS-UK","description":"GRAIN COMMUNICATIONS LIMITED","category":"hosting"}}]"#;
+    const APNIC_ROWS: &str = r#"#Rank,AS,"AS Name",CC,"Users (est.)","% of Country","% of Internet","Samples"
+2194,"AS199468","SOLWAY-COMMS-UK - GRAIN COMMUNICATIONS LIMITED","GB",112951,0.17,0.0027,5871
+"#;
+    let lists = shelves(
+        vec![
+            (
+                "ipverse",
+                Index::Categories(categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real row")),
+            ),
+            (
+                "apnic",
+                Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real row")),
+            ),
+        ],
+        &[],
+    );
+    let network = AsNumber(199_468);
+    assert_eq!(
+        lists.classify_on(
+            "5.133.46.1".parse::<Ipv4Addr>().expect("an address"),
+            Some(network),
+            &SILENT
+        ),
+        known(
+            IpType::Isp,
+            Matched::Company {
+                name: "Grain".into(),
+                network
+            }
+        )
+    );
+}
+
+#[test]
 fn reads_google_and_cloudflare_public_resolvers_as_hosting_though_apnic_counts_users_there() {
     const IPVERSE_ROWS: &str = r#"[{"asn":15169,"metadata":{"handle":"GOOGLE","description":"Google LLC","category":"hosting"}},{"asn":13335,"metadata":{"handle":"CLOUDFLARENET","description":"Cloudflare Inc.","category":"hosting"}}]"#;
     const APNIC_ROWS: &str = r#"#Rank,AS,"AS Name",CC,"Users (est.)","% of Country","% of Internet","Samples"

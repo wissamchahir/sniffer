@@ -46,6 +46,7 @@ pub enum State {
     Joined,
     Left,
     Paused,
+    NoDirectLink,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +219,9 @@ struct Track {
     has_game_port: bool,
     sent: u64,
     received: u64,
+    first_sent_at: u64,
+    last_sent_at: u64,
+    longest_wait: u64,
     stream: Stream,
     presence: Presence,
     latest: Join,
@@ -232,6 +236,9 @@ impl Track {
             has_game_port: false,
             sent: 0,
             received: 0,
+            first_sent_at: 0,
+            last_sent_at: 0,
+            longest_wait: 0,
             stream: Stream::starting(now, datagram.direction, false),
             presence: Presence::Joined,
             latest: Join::starting(datagram),
@@ -240,14 +247,24 @@ impl Track {
         }
     }
 
-    fn hear(&mut self, datagram: &Datagram, now: Duration, numbers: &Numbers) -> Stay {
+    fn hear(&mut self, datagram: &Datagram, now: Duration, order: u64, numbers: &Numbers) -> Stay {
         let stream_gap = numbers.stream_gap().amount();
         let stream_lasts = numbers.stream_lasts().amount();
         self.has_game_port |= datagram.ports.remote == datagram.ports.local;
         self.stream
             .hear_after(now, datagram.direction, stream_gap, stream_lasts);
         match datagram.direction {
-            Direction::Sent => self.sent = self.sent.saturating_add(1),
+            Direction::Sent => {
+                self.sent = self.sent.saturating_add(1);
+                if self.first_sent_at == 0 {
+                    self.first_sent_at = order;
+                } else {
+                    self.longest_wait = self
+                        .longest_wait
+                        .max(order.saturating_sub(self.last_sent_at));
+                }
+                self.last_sent_at = order;
+            }
             Direction::Received => self.received = self.received.saturating_add(1),
         }
         let is_goodbye =
@@ -313,6 +330,7 @@ pub struct Session {
     seen: Duration,
     feeds_seen: u64,
     lobby: LobbyStart,
+    heard: u64,
 }
 
 impl Session {
@@ -327,6 +345,7 @@ impl Session {
             seen: Duration::ZERO,
             feeds_seen: 0,
             lobby: LobbyStart::default(),
+            heard: 0,
         }
     }
 
@@ -404,6 +423,8 @@ impl Session {
         }
         let now = self.clock.heard(datagram.time, instant);
         self.seen = self.seen.max(now);
+        self.heard = self.heard.saturating_add(1);
+        let order = self.heard;
         let remote = datagram.remote;
         let track = self.tracks.entry(remote).or_insert_with(|| {
             self.arrival_order.push(remote);
@@ -411,7 +432,7 @@ impl Session {
         });
         track.owner = owner;
         let was_left = track.presence.is_left();
-        let stay = track.hear(&datagram, now, &self.numbers);
+        let stay = track.hear(&datagram, now, order, &self.numbers);
         let is_left = track.presence.is_left();
         let is_player = track.kind(&self.numbers) == Kind::Player;
         let latest = track.latest;
@@ -455,6 +476,22 @@ impl Session {
         }
     }
 
+    fn has_no_direct_link(&self, track: &Track) -> bool {
+        let enough = u64::from(self.numbers.packets_to_show().amount());
+        let has_never_answered = track.received == 0 && track.sent >= enough;
+        let has_outwaited = self.heard.saturating_sub(track.last_sent_at) > track.longest_wait;
+        has_never_answered
+            && has_outwaited
+            && track.kind(&self.numbers) == Kind::Unconfirmed
+            && self
+                .players()
+                .filter(|player| !player.presence.is_left())
+                .map(|player| player.last_sent_at)
+                .filter(|sent_at| *sent_at > track.first_sent_at)
+                .min()
+                .is_some_and(|oldest| oldest > track.last_sent_at)
+    }
+
     #[must_use]
     pub fn lobby(&self) -> Option<Lobby> {
         let since = self.lobby.since?;
@@ -483,6 +520,7 @@ impl Session {
         let state = match (track.presence, self.phase) {
             (Presence::Left, _) => State::Left,
             (_, Phase::Paused) => State::Paused,
+            _ if self.has_no_direct_link(track) => State::NoDirectLink,
             (presence, _) => State::from(presence),
         };
         let times = Times::of_joins(

@@ -397,12 +397,14 @@ fn names_each_kind_state_and_rejoin_count() {
             session_text(Kind::Service, State::Left, 1),
             session_text(Kind::Player, State::Joined, 2),
             session_text(Kind::Unconfirmed, State::Paused, 0),
+            session_text(Kind::Unconfirmed, State::NoDirectLink, 0),
         ],
         [
             "Relay, joined",
             "Service, left, 1 rejoin",
             "Player, joined, 2 rejoins",
             "Unconfirmed, paused",
+            "Unconfirmed, no direct link",
         ]
     );
 }
