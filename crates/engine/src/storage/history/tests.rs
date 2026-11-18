@@ -1,6 +1,7 @@
 use crate::database::DatabaseFailure;
 use crate::database::DatabaseRefusal;
 use crate::ports::tests::trail_parts;
+use crate::session::Stay;
 use crate::test_support::after_epoch;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -159,7 +160,7 @@ fn saved_session(
             time: last,
             ..Datagram::sample(peer)
         },
-        false,
+        Stay::Kept,
         clock.at(0),
     );
     recorder.save(history, clock.at(0)).expect("it saves");
@@ -247,6 +248,42 @@ fn everyone_carries_each_peers_seen_counts() {
 }
 
 #[test]
+fn everyone_orders_peers_by_the_millisecond_last_seen_then_by_the_address_text() {
+    let Opened {
+        scratch: _scratch,
+        history,
+        clock,
+        run,
+        mut recorder,
+    } = opened();
+    let same_second = wall(5);
+    let later_in_it = same_second + Duration::from_millis(500);
+    let peers: [(IpAddr, SystemTime); 4] = [
+        (Ipv4Addr::new(198, 51, 100, 9).into(), same_second),
+        (Ipv4Addr::new(198, 51, 100, 10).into(), same_second),
+        (Ipv4Addr::new(198, 51, 100, 200).into(), same_second),
+        (Ipv4Addr::new(198, 51, 100, 99).into(), later_in_it),
+    ];
+    for (peer, last) in peers {
+        saved_session(&mut recorder, &history, &clock, &run, peer, last);
+    }
+    let addresses: Vec<IpAddr> = everyone(&history, at_now())
+        .expect("a query")
+        .iter()
+        .map(|listed| listed.address)
+        .collect();
+    assert_eq!(
+        addresses,
+        [
+            IpAddr::from(Ipv4Addr::new(198, 51, 100, 99)),
+            Ipv4Addr::new(198, 51, 100, 10).into(),
+            Ipv4Addr::new(198, 51, 100, 200).into(),
+            Ipv4Addr::new(198, 51, 100, 9).into(),
+        ]
+    );
+}
+
+#[test]
 fn counts_only_the_sessions_before_the_current_run() {
     let Opened {
         scratch: _scratch,
@@ -285,7 +322,7 @@ fn two_joins_in_one_session_count_once() {
             time: now - Duration::from_hours(1),
             ..Datagram::sample(friend)
         },
-        false,
+        Stay::Kept,
         clock.at(0),
     );
     recorder.heard_at(
@@ -294,7 +331,7 @@ fn two_joins_in_one_session_count_once() {
             time: now - Duration::from_mins(30),
             ..Datagram::sample(friend)
         },
-        true,
+        Stay::Started,
         clock.at(0),
     );
     recorder.save(&history, clock.at(0)).expect("it saves");
@@ -377,22 +414,22 @@ fn a_rejoining_datagram_starts_a_new_join_so_the_later_packet_is_not_in_the_old_
     feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
     recorder.heard(
         datagram_of(FRIEND, Direction::Sent, 10, 1),
-        false,
+        Stay::Kept,
         clock.at(1),
     );
     recorder.heard(
         datagram_of(FRIEND, Direction::Sent, 20, 2),
-        false,
+        Stay::Kept,
         clock.at(2),
     );
     recorder.heard(
         datagram_of(FRIEND, Direction::Received, 30, 3),
-        true,
+        Stay::Started,
         clock.at(3),
     );
     recorder.heard(
         datagram_of(FRIEND, Direction::Received, 40, 4),
-        false,
+        Stay::Kept,
         clock.at(4),
     );
     recorder.save(&history, clock.at(5)).expect("it saves");
@@ -423,6 +460,63 @@ fn a_rejoining_datagram_starts_a_new_join_so_the_later_packet_is_not_in_the_old_
 }
 
 #[test]
+fn a_packet_outside_every_stay_is_in_no_join() {
+    let Opened {
+        scratch: _scratch,
+        history,
+        clock,
+        run,
+        mut recorder,
+    } = opened();
+    let stranger = Ipv4Addr::new(81, 2, 0, 9);
+    feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
+    recorder.heard(
+        datagram_of(FRIEND, Direction::Sent, 10, 1),
+        Stay::Kept,
+        clock.at(1),
+    );
+    recorder.heard(
+        datagram_of(FRIEND, Direction::Received, 67, 16),
+        Stay::Outside,
+        clock.at(2),
+    );
+    recorder.heard(
+        datagram_of(stranger, Direction::Received, 67, 17),
+        Stay::Outside,
+        clock.at(3),
+    );
+    recorder.heard(
+        datagram_of(FRIEND, Direction::Received, 30, 40),
+        Stay::Started,
+        clock.at(4),
+    );
+    recorder.save(&history, clock.at(5)).expect("it saves");
+    let found = peer(&history, FRIEND.into(), at_now())
+        .expect("a query")
+        .expect("the friend");
+    let joins: Vec<(SystemTime, SystemTime, u64, u64)> = found
+        .joins
+        .iter()
+        .map(|join| {
+            (
+                join.first,
+                join.last,
+                join.sent.packets,
+                join.received.packets,
+            )
+        })
+        .collect();
+    assert_eq!(
+        joins,
+        [(wall(1), wall(1), 1, 0), (wall(40), wall(40), 0, 1)]
+    );
+    assert_eq!(
+        peer(&history, stranger.into(), at_now()).expect("a query"),
+        None
+    );
+}
+
+#[test]
 fn a_join_whose_first_moves_onto_another_join_is_still_saved() {
     let Opened {
         scratch: _scratch,
@@ -441,7 +535,7 @@ fn a_join_whose_first_moves_onto_another_join_is_still_saved() {
     recorder.save(&history, clock.at(6)).expect("it saves");
     recorder.heard(
         datagram_of(FRIEND, Direction::Received, 20, 9),
-        true,
+        Stay::Started,
         clock.at(7),
     );
     recorder
@@ -752,33 +846,33 @@ fn adds_up_each_stay_across_two_sessions_without_the_time_away() {
     );
     recorder.heard(
         datagram_of(FRIEND, Direction::Sent, 10, 10),
-        false,
+        Stay::Kept,
         clock.at(10),
     );
     recorder.heard(
         datagram_of(FRIEND, Direction::Received, 20, 20),
-        false,
+        Stay::Kept,
         clock.at(20),
     );
     recorder.heard(
         datagram_of(FRIEND, Direction::Sent, 10, 60),
-        true,
+        Stay::Started,
         clock.at(60),
     );
     recorder.heard(
         datagram_of(FRIEND, Direction::Received, 20, 70),
-        false,
+        Stay::Kept,
         clock.at(70),
     );
     feed(&mut recorder, &history, &Feed::Started(run), clock.at(40));
     recorder.heard(
         datagram_of(FRIEND, Direction::Sent, 10, 100),
-        false,
+        Stay::Kept,
         clock.at(100),
     );
     recorder.heard(
         datagram_of(FRIEND, Direction::Received, 20, 110),
-        false,
+        Stay::Kept,
         clock.at(110),
     );
     recorder.save(&history, clock.at(120)).expect("it saves");
@@ -1303,13 +1397,13 @@ fn an_ipv6_peers_history_survives_a_reopened_file() {
     recorder.heard_at(
         friend,
         datagram_of(FRIEND, Direction::Sent, 100, 1),
-        false,
+        Stay::Kept,
         clock.at(1),
     );
     recorder.heard_at(
         friend,
         datagram_of(FRIEND, Direction::Received, 60, 2),
-        false,
+        Stay::Kept,
         clock.at(2),
     );
     recorder.save(&history, clock.at(6)).expect("it saves");
@@ -1528,7 +1622,7 @@ fn saves_the_ports_each_side_used_and_how_often_they_changed() {
                 time: wall(seconds),
                 ..Datagram::sample(FRIEND.into())
             },
-            false,
+            Stay::Kept,
             clock.at(seconds),
         );
     }
@@ -1599,7 +1693,7 @@ fn saves_the_gaps_between_the_packets_the_peer_sent() {
         ..Datagram::sample(FRIEND.into())
     };
     for millis in [1_000, 1_010, 1_020, 1_015, 1_025] {
-        recorder.heard(received_at(millis), false, clock.at(1));
+        recorder.heard(received_at(millis), Stay::Kept, clock.at(1));
     }
     recorder.heard(
         Datagram {
@@ -1608,7 +1702,7 @@ fn saves_the_gaps_between_the_packets_the_peer_sent() {
             time: wall(1) + Duration::from_millis(1_030),
             ..Datagram::sample(FRIEND.into())
         },
-        false,
+        Stay::Kept,
         clock.at(1),
     );
     recorder.save(&history, clock.at(5)).expect("it saves");
@@ -1646,7 +1740,7 @@ fn saves_the_highest_packet_and_byte_seconds_with_their_times() {
                 time: wall(1) + Duration::from_millis(millis),
                 ..Datagram::sample(FRIEND.into())
             },
-            false,
+            Stay::Kept,
             clock.at(1),
         );
     }
@@ -1657,7 +1751,7 @@ fn saves_the_highest_packet_and_byte_seconds_with_their_times() {
             time: wall(2) + Duration::from_millis(100),
             ..Datagram::sample(FRIEND.into())
         },
-        false,
+        Stay::Kept,
         clock.at(2),
     );
     recorder.save(&history, clock.at(5)).expect("it saves");
@@ -1704,7 +1798,7 @@ fn saves_a_peak_only_once_its_whole_second_has_ended() {
             time: wall(1) + Duration::from_millis(100),
             ..Datagram::sample(FRIEND.into())
         },
-        false,
+        Stay::Kept,
         clock.at(1),
     );
     recorder.save(&history, clock.at(1)).expect("it saves");

@@ -260,7 +260,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
     row.hostname = None;
     row.session = Some(SessionSighting {
         kind: Kind::Player,
-        state: State::Active,
+        state: State::Joined,
         rejoins: 2,
         first_seen: now() - Duration::from_secs(300),
         last_seen: now() - Duration::from_secs(60),
@@ -288,7 +288,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
     assert!(header.contains("Session"), "{header}");
     assert!(
         text.lines()
-            .any(|line| line.contains("Player, active, 2 rejoins")
+            .any(|line| line.contains("Player, joined, 2 rejoins")
                 && line.ends_with("1 minute 30 seconds")),
         "{text}"
     );
@@ -389,18 +389,17 @@ fn writes_the_seconds_since_the_last_packet() {
 
 #[test]
 fn names_each_kind_state_and_rejoin_count() {
-    let relay = Ipv4Addr::new(185, 56, 65, 10);
     assert_eq!(
         [
-            session_text(Kind::Relay, State::Quiet, 0),
+            session_text(Kind::Relay, State::Joined, 0),
             session_text(Kind::Service, State::Left, 1),
-            session_text(Kind::Player, State::BehindRelay(IpAddr::V4(relay)), 2),
+            session_text(Kind::Player, State::Joined, 2),
             session_text(Kind::Unconfirmed, State::Paused, 0),
         ],
         [
-            "Relay, quiet",
+            "Relay, joined",
             "Service, left, 1 rejoin",
-            "Player, behind relay 185.56.65.10, 2 rejoins",
+            "Player, joined, 2 rejoins",
             "Unconfirmed, paused",
         ]
     );

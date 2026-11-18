@@ -2,13 +2,12 @@ use std::fmt;
 
 use crate::microseconds::Microseconds;
 use crate::session::Measurement;
-use crate::session::numbers::{BYTES_SUFFIX, PACKETS_SUFFIX, PEERS_SUFFIX, SECONDS_SUFFIX};
+use crate::session::numbers::{BYTES_SUFFIX, PACKETS_SUFFIX, SECONDS_SUFFIX};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MeasuredValue {
     Microseconds(u64),
     Packets(u64),
-    Peers(u64),
     Bytes(u64),
 }
 
@@ -23,7 +22,6 @@ impl fmt::Display for MeasuredValue {
                 )
             }
             Self::Packets(count) => write!(formatter, "{count}{PACKETS_SUFFIX}"),
-            Self::Peers(count) => write!(formatter, "{count}{PEERS_SUFFIX}"),
             Self::Bytes(count) => write!(formatter, "{count}{BYTES_SUFFIX}"),
         }
     }
@@ -32,15 +30,12 @@ impl fmt::Display for MeasuredValue {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sample {
     Gaps,
-    SilentPeers,
     BurstLengths,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    Players,
     RelayStreams,
-    Joins,
     CompanyAddresses,
 }
 
@@ -52,7 +47,7 @@ pub enum Evidence {
         source: Source,
     },
     UnlistedAtHome,
-    Joins,
+    LastPackets,
     PartyChat,
 }
 
@@ -60,8 +55,8 @@ pub enum Evidence {
 pub enum Unmeasured {
     Nothing(Sample),
     NoUnlistedAtHome,
+    NoGoodbye,
     NoStreamGap,
-    NoRelayedJoin,
     NoPartyChat,
     NoRelaySign,
 }

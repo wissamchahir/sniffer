@@ -1,7 +1,5 @@
 use std::time::{Duration, Instant, SystemTime};
 
-pub(super) const TICK: Duration = Duration::from_micros(1);
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Reference {
     time: SystemTime,
@@ -110,16 +108,6 @@ impl Clock {
         }
     }
 
-    pub(super) fn moment(&self, reading: Duration) -> Option<SystemTime> {
-        let Self::Running {
-            started, elapsed, ..
-        } = *self
-        else {
-            return None;
-        };
-        started.checked_add(reading.saturating_sub(elapsed))
-    }
-
     pub(super) fn time_at(&self, instant: Instant) -> Option<SystemTime> {
         let reference = self.reference()?;
         Some(
@@ -127,17 +115,6 @@ impl Clock {
                 .time
                 .checked_add(instant.saturating_duration_since(reference.instant))
                 .unwrap_or(reference.time),
-        )
-    }
-
-    pub(super) fn instant_at(&self, time: SystemTime) -> Option<Instant> {
-        let reference = self.reference()?;
-        let ahead = time.duration_since(reference.time).unwrap_or_default();
-        Some(
-            reference
-                .instant
-                .checked_add(ahead)
-                .unwrap_or(reference.instant),
         )
     }
 
@@ -169,7 +146,6 @@ mod tests {
         let start = Instant::now();
         let mut clock = Clock::default();
         assert_eq!(clock.reading(at(100)), Duration::ZERO);
-        assert_eq!(clock.moment(Duration::ZERO), None);
         clock.heard(at(100), start);
         clock.heard(at(110), start + Duration::from_secs(1));
         clock.heard(at(105), start + Duration::from_secs(2));
@@ -177,12 +153,9 @@ mod tests {
         clock.freeze(Duration::from_secs(10));
         assert_eq!(clock.reading(at(0)), Duration::from_secs(10));
         assert_eq!(clock.reading(at(500)), Duration::from_secs(10));
-        assert_eq!(clock.moment(Duration::from_secs(12)), None);
         clock.heard(at(9_000), start + Duration::from_secs(3));
         assert_eq!(clock.reading(at(9_005)), Duration::from_secs(15));
         assert_eq!(clock.reading(at(8_000)), Duration::from_secs(10));
-        assert_eq!(clock.moment(Duration::from_secs(20)), Some(at(9_010)));
-        assert_eq!(clock.moment(Duration::from_secs(3)), Some(at(9_000)));
         clock.freeze(Duration::from_secs(10));
         clock.freeze(Duration::from_secs(10));
         assert_eq!(clock.reading(at(9_999)), Duration::from_secs(10));
@@ -237,22 +210,16 @@ mod tests {
     }
 
     #[test]
-    fn maps_a_deadline_to_a_wake_only_while_it_has_a_reference() {
+    fn maps_an_instant_to_a_time_only_while_it_has_a_reference() {
         let start = Instant::now();
         let mut clock = Clock::default();
         assert_eq!(clock.time_at(start), None);
-        assert_eq!(clock.instant_at(at(100)), None);
         clock.heard(at(100), start);
         assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(105)));
         assert_eq!(
             clock.time_at(start.checked_sub(Duration::from_secs(1)).unwrap_or(start)),
             Some(at(100))
         );
-        assert_eq!(
-            clock.instant_at(at(110)),
-            Some(start + Duration::from_secs(10))
-        );
-        assert_eq!(clock.instant_at(at(99)), Some(start));
         clock.heard(at(90), start + Duration::from_secs(20));
         assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(105)));
         assert_eq!(
@@ -260,21 +227,9 @@ mod tests {
             Duration::from_secs(20)
         );
         assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(123)));
-        assert_eq!(
-            clock.instant_at(at(112)),
-            Some(start + Duration::from_secs(2))
-        );
         clock.freeze(Duration::from_secs(10));
         assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(123)));
-        assert_eq!(
-            clock.instant_at(at(112)),
-            Some(start + Duration::from_secs(2))
-        );
         clock.heard(at(200), start + Duration::from_secs(6));
         assert_eq!(clock.time_at(start + Duration::from_secs(7)), Some(at(201)));
-        assert_eq!(
-            clock.instant_at(at(202)),
-            Some(start + Duration::from_secs(8))
-        );
     }
 }

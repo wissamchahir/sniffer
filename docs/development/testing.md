@@ -74,7 +74,8 @@ Twelve ways a test once broke another test, or passed only by timing, and what t
 - A test capture from `crate::test_support::TestCapture` queues its scripted events inside `open`, so the capture service holds them before its start answer, and it sends no `Idle`; only `Opening::DeliversWhen`, behind a gate the test opens, delivers later.
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.
 - A test on Windows replaces a file the way `replace` in `crates/engine/src/replacing/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
-- A test on Windows assembles the engine over a `Scratch` folder, never over `Parts::windows()` alone, since its folders are the user's own: `Log::beside` fails a test that would write the real `%LOCALAPPDATA%\Sniffer\Sniffer.log`, where four such tests once wrote four interleaved sets of every service's start and stop on each run.
+- A test on Windows assembles the engine over a `Scratch` folder, never over `Parts::windows()` alone, since its folders are the user's own: `Folders::local` and `Folders::roaming` fail a Windows test that asks the real `%LOCALAPPDATA%\Sniffer` or `%APPDATA%\Sniffer` folders for a path, so no test can write the real log, history, notebook or cache.
+  Four tests once wrote four interleaved sets of every service's start and stop into the real log, and a real history once held `192.0.2.1`, a documentation address that tests send probes to.
 
 ## Test adapters
 

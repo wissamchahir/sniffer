@@ -14,20 +14,17 @@ Prose the model skips.
 ## Session numbers
 
 - Recording: synthetic, lobby.recording, 600.5 s, 41000 packets
-- Quiet after: 4.218 s, from 41327 gaps of 23 players, the longest gap between two packets from one player
-- Left after: 31.5 s, from 12 silences of 3 players, the longest silence of a player still in the session
 - Packets to show: 3 packets, from 48 addresses, one more than the most an address outside the session exchanged
+- Goodbye size: 67 bytes, from 141 players' last packets from the console, the size of the last packet the console sent to more than half of the players
 - Stream gap: 0.412 s, from 6 relay streams, the longest gap inside a relay stream
 - Stream lasts: 5 s, from 210 service bursts, longer than the longest steady burst of a service
-- Together within: 1.85 s, from 19 players, the largest distance between a last packet and the relay stream's start
-- Together count: 19 peers, from 1 relay switch, the fewest players seen moving behind one relay
 - Voice smallest: 61 bytes, from 30000 packets, the smallest packet with party chat on
 - Voice largest: 212 bytes, from 30000 packets, the largest packet with party chat on
 - Relaying above: not measured, nothing at the console can prove a peer relay
 
 ## Gaps per peer
 
-- Quiet after: 99 s, from 1 line outside the section
+- Stream gap: 99 s, from 1 line outside the section
 ";
 
 pub(crate) fn report_with(number: &str, line: Option<&str>) -> String {
@@ -62,10 +59,10 @@ fn unreadable(line: impl Into<String>) -> Option<Refusal> {
 
 #[test]
 fn rewrites_only_the_lines_inside_the_section() {
-    let report = report_with("Quiet after", Some("1 s, from 1 gap, why"));
-    assert!(report.contains("- Quiet after: 1 s, from 1 gap, why"));
+    let report = report_with("Stream gap", Some("1 s, from 1 gap, why"));
+    assert!(report.contains("- Stream gap: 1 s, from 1 gap, why"));
     assert!(
-        report.contains("- Quiet after: 99 s, from 1 line outside the section"),
+        report.contains("- Stream gap: 99 s, from 1 line outside the section"),
         "{report}"
     );
 }
@@ -81,21 +78,15 @@ fn reads_every_number_with_how_it_was_measured() {
             packets: 41_000,
         }
     );
-    assert_eq!(numbers.quiet_after().amount(), Duration::from_millis(4_218));
-    assert_eq!(numbers.quiet_after().samples(), 41_327);
-    assert_eq!(
-        numbers.quiet_after().how(),
-        "from 41327 gaps of 23 players, the longest gap between two packets from one player"
-    );
-    assert_eq!(numbers.left_after().amount(), Duration::from_millis(31_500));
     assert_eq!(numbers.packets_to_show().amount(), 3);
+    assert_eq!(numbers.goodbye_size().amount(), 67);
+    assert_eq!(numbers.goodbye_size().samples(), 141);
+    assert_eq!(
+        numbers.goodbye_size().how(),
+        "from 141 players' last packets from the console, the size of the last packet the console sent to more than half of the players"
+    );
     assert_eq!(numbers.stream_gap().amount(), Duration::from_millis(412));
     assert_eq!(numbers.stream_lasts().amount(), Duration::from_secs(5));
-    assert_eq!(
-        numbers.together_within().amount(),
-        Duration::from_millis(1_850)
-    );
-    assert_eq!(numbers.together_count().amount(), 19);
     let voice = numbers.voice().expect("voice sizes");
     assert_eq!((voice.smallest.amount(), voice.largest.amount()), (61, 212));
     assert_eq!(numbers.relaying_above(), None);
@@ -172,8 +163,8 @@ fn names_each_missing_number() {
         );
     }
     assert_eq!(
-        refusal(&report_with("Left after", None)),
-        Some(Refusal::Missing(Measurement::LeftAfter))
+        refusal(&report_with("Goodbye size", None)),
+        Some(Refusal::Missing(Measurement::GoodbyeSize))
     );
 }
 
@@ -190,10 +181,10 @@ fn refuses_a_required_number_nobody_measured_or_measured_from_nothing() {
             why: Message::new("no relay in the recording"),
         })
     );
-    let sampleless = report_with("Quiet after", Some("4 s, from 0 gaps, nothing"));
+    let sampleless = report_with("Stream gap", Some("4 s, from 0 gaps, nothing"));
     assert_eq!(
         refusal(&sampleless),
-        Some(Refusal::NoSamples(Measurement::QuietAfter))
+        Some(Refusal::NoSamples(Measurement::StreamGap))
     );
 }
 
@@ -229,14 +220,14 @@ fn refuses_lines_it_cannot_read() {
         "not measured, ",
     ] {
         assert_eq!(
-            refusal(&report_with("Quiet after", Some(line))),
-            unreadable(format!("- Quiet after: {line}")),
+            refusal(&report_with("Stream gap", Some(line))),
+            unreadable(format!("- Stream gap: {line}")),
             "{line}"
         );
     }
     for (number, line) in [
         ("Packets to show", "3 peers, from 4 addresses, how"),
-        ("Together count", "19peers, from 1 switch, how"),
+        ("Goodbye size", "67 packets, from 4 players, how"),
         ("Voice smallest", "70000 bytes, from 3 packets, how"),
         ("Relaying above", "3 time, from 2 peers, how"),
         ("Voice largest", "not measured,  "),
@@ -256,31 +247,38 @@ fn refuses_lines_it_cannot_read() {
 
 #[test]
 fn reads_only_the_first_session_section_when_a_second_heading_appears() {
-    let second = format!(
-        "{REPORT}\n## Session numbers\n\n- Quiet after: 30 s, from 9 gaps, of one, again\n"
-    );
+    let second =
+        format!("{REPORT}\n## Session numbers\n\n- Stream gap: 30 s, from 9 gaps, of one, again\n");
     let numbers = Numbers::read(&second).expect("the first section reads");
-    assert_eq!(numbers.quiet_after().amount(), Duration::from_millis(4_218));
+    assert_eq!(numbers.stream_gap().amount(), Duration::from_millis(412));
 }
 
 #[test]
 fn refuses_unknown_and_repeated_numbers() {
-    let unknown = REPORT.replace("- Left after:", "- Leaving after:");
+    let unknown = REPORT.replace("- Goodbye size:", "- Goodbye length:");
     assert_eq!(
         refusal(&unknown),
-        Some(Refusal::Unknown(Message::new("Leaving after")))
+        Some(Refusal::Unknown(Message::new("Goodbye length")))
+    );
+    let before_relays_needed_evidence = REPORT.replace(
+        "- Voice smallest:",
+        "- Together within: 1.85 s, from 19 players, how\n- Voice smallest:",
+    );
+    assert_eq!(
+        refusal(&before_relays_needed_evidence),
+        Some(Refusal::Unknown(Message::new("Together within")))
     );
     let twice = REPORT.replace(
         "- Packets to show:",
-        "- Left after: 31.5 s, from 1 silence, again\n- Packets to show:",
+        "- Goodbye size: 67 bytes, from 1 player, again\n- Packets to show:",
     );
     assert_eq!(
         refusal(&twice),
-        Some(Refusal::Repeated(Message::new("Left after")))
+        Some(Refusal::Repeated(Message::new("Goodbye size")))
     );
     let recordings = REPORT.replace(
-        "- Left after:",
-        "- Recording: other, 1 s, 2 packets\n- Left after:",
+        "- Goodbye size:",
+        "- Recording: other, 1 s, 2 packets\n- Goodbye size:",
     );
     assert_eq!(
         refusal(&recordings),
@@ -300,21 +298,6 @@ fn refuses_numbers_that_contradict_the_rules() {
             "Packets to show",
             "0 packets, from 6 addresses, how",
             Contradiction::Zero(Measurement::PacketsToShow),
-        ),
-        (
-            "Quiet after",
-            "31.5 s, from 3 gaps, how",
-            Contradiction::QuietNotBeforeLeft,
-        ),
-        (
-            "Together count",
-            "1 peers, from 1 switch, how",
-            Contradiction::TogetherCountUnderTwo,
-        ),
-        (
-            "Stream lasts",
-            "29.65 s, from 2 bursts, how",
-            Contradiction::SwitchAfterLeft,
         ),
         (
             "Voice smallest",
@@ -363,29 +346,12 @@ fn refuses_numbers_that_contradict_the_rules() {
 }
 
 #[test]
-fn refuses_a_relay_switch_that_would_be_seen_after_its_players_leave() {
-    let report = report_with(
-        "Together count",
-        Some("3 peers, from 1 relay switch, the fewest seen"),
-    )
-    .replace("- Stream lasts: 5 s, ", "- Stream lasts: 29.4 s, ");
-    assert!(report.contains("- Stream lasts: 29.4 s, "));
-    assert_eq!(
-        Numbers::read(&report),
-        Err(Refusal::Contradicts(Contradiction::SwitchAfterLeft))
-    );
-}
-
-#[test]
 fn says_which_numbers_the_model_cannot_skip() {
     for (number, is_required) in [
-        (Measurement::QuietAfter, true),
-        (Measurement::LeftAfter, true),
         (Measurement::PacketsToShow, true),
+        (Measurement::GoodbyeSize, true),
         (Measurement::StreamGap, true),
         (Measurement::StreamLasts, true),
-        (Measurement::TogetherWithin, true),
-        (Measurement::TogetherCount, true),
         (Measurement::VoiceSmallest, false),
         (Measurement::VoiceLargest, false),
         (Measurement::RelayingAbove, false),

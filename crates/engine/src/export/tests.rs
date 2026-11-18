@@ -118,7 +118,7 @@ fn sighting(address: IpAddr) -> Sighting {
         hidden_by: None,
         session: Some(SessionSighting {
             kind: Kind::Player,
-            state: State::Active,
+            state: State::Joined,
             rejoins: 2,
             first_seen: at(1_762_527_200),
             last_seen: at(1_762_527_385),
@@ -244,7 +244,7 @@ fn writes_every_cell_of_a_row_from_the_one_column_list() {
         ("hostname_source", "RDAP"),
         ("label", "Friend"),
         ("session_kind", "player"),
-        ("session_state", "active"),
+        ("session_state", "joined"),
         ("session_rejoins", "2"),
         ("session_stayed_seconds", "90"),
         ("session_first_seen", first_seen.as_str()),
@@ -453,7 +453,6 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
         "label",
         "session_kind",
         "session_state",
-        "session_relay",
         "session_rejoins",
         "session_first_seen",
         "session_last_seen",
@@ -518,7 +517,6 @@ fn writes_an_unknown_session_as_null_in_json() {
     for name in [
         "session_kind",
         "session_state",
-        "session_relay",
         "session_rejoins",
         "session_first_seen",
         "session_last_seen",
@@ -675,17 +673,9 @@ fn names_every_match_kind_and_every_session_word() {
             .collect::<Vec<_>>(),
         ["unconfirmed", "player", "relay", "service"]
     );
-    let relay = Ipv4Addr::new(1, 2, 3, 4);
     assert_eq!(
-        [
-            State::Active,
-            State::Quiet,
-            State::BehindRelay(relay.into()),
-            State::Left,
-            State::Paused
-        ]
-        .map(state_key),
-        ["active", "quiet", "behind-relay", "left", "paused"]
+        [State::Joined, State::Left, State::Paused].map(state_key),
+        ["joined", "left", "paused"]
     );
 }
 
@@ -705,12 +695,11 @@ fn keeps_the_fraction_of_a_stayed_time() {
 }
 
 #[test]
-fn names_a_session_behind_a_relay() {
+fn names_a_relay_session() {
     let mut row = sighting(address(7));
-    let relay = Ipv4Addr::new(185, 56, 65, 10);
     row.session = Some(SessionSighting {
         kind: Kind::Relay,
-        state: State::BehindRelay(relay.into()),
+        state: State::Joined,
         rejoins: 0,
         first_seen: at(1_762_527_200),
         last_seen: at(1_762_527_385),
@@ -719,7 +708,6 @@ fn names_a_session_behind_a_relay() {
     });
     let saved = csv(&with(vec![row]), at(1_762_527_386));
     assert_eq!(cell(&saved, 1, "session_kind"), "relay");
-    assert_eq!(cell(&saved, 1, "session_state"), "behind-relay");
-    assert_eq!(cell(&saved, 1, "session_relay"), "185.56.65.10");
+    assert_eq!(cell(&saved, 1, "session_state"), "joined");
     assert_eq!(cell(&saved, 1, "session_last_rejoin"), "");
 }

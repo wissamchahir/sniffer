@@ -1,7 +1,7 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use super::report::{MeasuredValue, Outcome};
+use super::report::{MeasuredValue, Outcome, Unmeasured};
 use super::{Evidence, Sample, Source};
 use crate::analysis::RecordingName;
 use crate::analysis::tests::{facts, prose};
@@ -40,10 +40,10 @@ fn evening() -> String {
         packet(4100, "sent", PLAYER, 90),
         packet(4150, "sent", SECOND, 90),
         packet(4200, "received", FIRST, 90),
-        packet(4240, "sent", SECOND, 90),
+        packet(4240, "sent", SECOND, 67),
         packet(4240, "received", SECOND, 90),
         packet(4250, "received", SECOND, 90),
-        packet(4290, "sent", FIRST, 90),
+        packet(4290, "sent", FIRST, 67),
         packet(4300, "received", FIRST, 90),
         packet(4400, "received", PLAYER, 90),
         packet(4900, "received", RELAY, 200),
@@ -92,22 +92,16 @@ fn value(name: Measurement) -> Option<(MeasuredValue, usize, Evidence)> {
 fn measures_each_number_inside_the_runes_the_notes_mark() {
     let expected = [
         (
-            Measurement::QuietAfter,
-            MeasuredValue::Microseconds(500_000),
-            2,
-            of(Sample::Gaps, Source::Players),
-        ),
-        (
-            Measurement::LeftAfter,
-            MeasuredValue::Microseconds(1_500_000),
-            4,
-            of(Sample::Gaps, Source::Players),
-        ),
-        (
             Measurement::PacketsToShow,
             MeasuredValue::Packets(2),
             2,
             Evidence::UnlistedAtHome,
+        ),
+        (
+            Measurement::GoodbyeSize,
+            MeasuredValue::Bytes(67),
+            2,
+            Evidence::LastPackets,
         ),
         (
             Measurement::StreamGap,
@@ -120,18 +114,6 @@ fn measures_each_number_inside_the_runes_the_notes_mark() {
             MeasuredValue::Microseconds(200_000),
             2,
             of(Sample::BurstLengths, Source::CompanyAddresses),
-        ),
-        (
-            Measurement::TogetherWithin,
-            MeasuredValue::Microseconds(850_000),
-            2,
-            of(Sample::SilentPeers, Source::Joins),
-        ),
-        (
-            Measurement::TogetherCount,
-            MeasuredValue::Peers(2),
-            1,
-            Evidence::Joins,
         ),
         (
             Measurement::VoiceSmallest,
@@ -156,20 +138,13 @@ fn measures_each_number_inside_the_runes_the_notes_mark() {
 fn writes_the_section_the_session_model_reads() {
     let section = facts(&evening()).section(prose);
     assert!(section.starts_with(
-        "## Session numbers\n\n- Recording: test.recording, 10.000000 s, 31 packets\n- Quiet after: 0.500000 s, from 2 Evidence(Of { sample: Gaps sources: 1 source: Players }), How(QuietAfter)\n"
+        "## Session numbers\n\n- Recording: test.recording, 10.000000 s, 31 packets\n- Packets to show: 2 packets, from 2 Evidence(UnlistedAtHome), How(PacketsToShow)\n- Goodbye size: 67 bytes, from 2 Evidence(LastPackets), How(GoodbyeSize)\n"
     ), "{section}");
-    assert!(
-        section
-            .contains("\n- Together count: 2 peers, from 1 Evidence(Joins), How(TogetherCount)\n")
-    );
     assert!(section.contains(
         "\n- Voice smallest: 120 bytes, from 3 Evidence(PartyChat), How(VoiceSmallest)\n"
     ));
-    assert!(section.contains(
-        "\n- Packets to show: 2 packets, from 2 Evidence(UnlistedAtHome), How(PacketsToShow)\n"
-    ));
     assert!(section.ends_with("\n- Relaying above: not measured, Unmeasured(NoRelaySign)\n"));
-    assert_eq!(section.lines().count(), 13);
+    assert_eq!(section.lines().count(), 10);
     for address in [PLAYER, RELAY, VOICE, STRAY, LONE, FIRST, SECOND] {
         assert!(!section.contains(&address.to_string()), "{address}");
     }
@@ -177,16 +152,8 @@ fn writes_the_section_the_session_model_reads() {
     assert_eq!(numbers.recording().length, Duration::from_secs(10));
     assert_eq!(numbers.recording().packets, 31);
     for (number, measured, microseconds, samples) in [
-        (Measurement::QuietAfter, numbers.quiet_after(), 500_000, 2),
-        (Measurement::LeftAfter, numbers.left_after(), 1_500_000, 4),
         (Measurement::StreamGap, numbers.stream_gap(), 300_000, 2),
         (Measurement::StreamLasts, numbers.stream_lasts(), 200_000, 2),
-        (
-            Measurement::TogetherWithin,
-            numbers.together_within(),
-            850_000,
-            2,
-        ),
     ] {
         assert_eq!(
             (measured.amount(), measured.samples()),
@@ -194,16 +161,20 @@ fn writes_the_section_the_session_model_reads() {
             "{number}"
         );
     }
-    for (number, measured, amount, samples) in [
-        (Measurement::PacketsToShow, numbers.packets_to_show(), 2, 2),
-        (Measurement::TogetherCount, numbers.together_count(), 2, 1),
-    ] {
-        assert_eq!(
-            (measured.amount(), measured.samples()),
-            (amount, samples),
-            "{number}"
-        );
-    }
+    assert_eq!(
+        (
+            numbers.packets_to_show().amount(),
+            numbers.packets_to_show().samples()
+        ),
+        (2, 2)
+    );
+    assert_eq!(
+        (
+            numbers.goodbye_size().amount(),
+            numbers.goodbye_size().samples()
+        ),
+        (67, 2)
+    );
     let voice = numbers.voice().expect("the recording measured party chat");
     assert_eq!(
         (
@@ -244,99 +215,12 @@ fn says_why_a_recording_without_markers_measures_nothing() {
     ]);
     let section = facts(&text).section(prose);
     for expected in [
-        "- Quiet after: not measured, Unmeasured(Nothing(Gaps))\n",
         "- Packets to show: not measured, Unmeasured(NoUnlistedAtHome)\n",
         "- Stream lasts: not measured, Unmeasured(NoStreamGap)\n",
-        "- Together count: not measured, Unmeasured(NoRelayedJoin)\n",
         "- Voice largest: not measured, Unmeasured(NoPartyChat)\n",
     ] {
         assert!(section.contains(expected), "{expected}\n{section}");
     }
-}
-
-#[test]
-fn keeps_a_join_whole_when_party_chat_starts_inside_it() {
-    let evening = evening().replace(
-        "1793999004.400000 received",
-        "1793999004.350000 note party on\n1793999004.400000 received",
-    );
-    assert!(evening.contains("note party on\n1793999004.4"));
-    let measured = facts(&evening).measure();
-    assert!(measured.contains(&(
-        Measurement::TogetherCount,
-        Outcome::Measured {
-            value: MeasuredValue::Peers(2),
-            count: 1,
-            evidence: Evidence::Joins
-        }
-    )));
-}
-
-#[test]
-fn takes_the_relay_packet_from_the_playing_run_and_counts_a_peer_that_sent_before_the_join() {
-    let evening = inserted(
-        4000,
-        "note joining",
-        &format!(
-            "{}{}{}{}",
-            packet(3890, "sent", SILENT, 90),
-            packet(3900, "sent", SILENT, 90),
-            packet(4390, "received", SILENT, 90),
-            packet(4400, "received", SILENT, 90)
-        ),
-    );
-    assert_eq!(
-        found(&evening, Measurement::TogetherWithin),
-        Outcome::Measured {
-            value: MeasuredValue::Microseconds(850_000),
-            count: 3,
-            evidence: of(Sample::SilentPeers, Source::Joins)
-        }
-    );
-    assert_eq!(
-        found(&evening, Measurement::TogetherCount),
-        Outcome::Measured {
-            value: MeasuredValue::Peers(3),
-            count: 1,
-            evidence: Evidence::Joins
-        }
-    );
-}
-
-#[test]
-fn takes_the_last_packet_either_way_and_leaves_out_an_address_the_console_still_sends_to() {
-    let text = recording(&[
-        line(0, STARTED),
-        line(1000, "note joining"),
-        packet(1100, "sent", FIRST, 90),
-        packet(1200, "received", FIRST, 90),
-        packet(1300, "sent", FIRST, 90),
-        packet(1400, "sent", SECOND, 90),
-        packet(1500, "received", SECOND, 90),
-        packet(1600, "sent", LONE, 90),
-        packet(1700, "received", LONE, 90),
-        line(2000, "note playing"),
-        packet(2100, "sent", RELAY, 200),
-        packet(2200, "received", RELAY, 200),
-        packet(2500, "sent", LONE, 90),
-        line(3000, "closed 1"),
-    ]);
-    assert_eq!(
-        found(&text, Measurement::TogetherWithin),
-        Outcome::Measured {
-            value: MeasuredValue::Microseconds(800_000),
-            count: 2,
-            evidence: of(Sample::SilentPeers, Source::Joins)
-        }
-    );
-    assert_eq!(
-        found(&text, Measurement::TogetherCount),
-        Outcome::Measured {
-            value: MeasuredValue::Peers(2),
-            count: 1,
-            evidence: Evidence::Joins
-        }
-    );
 }
 
 #[test]
@@ -347,7 +231,7 @@ fn names_the_recording_only_when_its_name_holds_no_address() {
         ("lobby-81.2.0.1", None),
         ("2001:db8::1.recording", None),
         ("lobby-2001:4860:4860::8888", None),
-        ("lobby\n- Quiet after: 1 s", None),
+        ("lobby\n- Goodbye size: 67 bytes", None),
         ("", None),
         ("   ", None),
         ("ps5-evening-1.recording", Some("ps5-evening-1.recording")),
@@ -362,38 +246,6 @@ fn names_the_recording_only_when_its_name_holds_no_address() {
             "{name}"
         );
     }
-}
-
-#[test]
-fn measures_no_join_without_a_playing_run_and_its_relay() {
-    let text = recording(&[
-        line(0, STARTED),
-        line(1000, "note joining"),
-        packet(1100, "sent", FIRST, 90),
-        packet(1200, "received", FIRST, 90),
-        line(2000, "note home"),
-        line(3000, "note joining"),
-        packet(3100, "sent", SECOND, 90),
-        packet(3200, "received", SECOND, 90),
-        line(4000, "note playing"),
-        packet(4100, "received", RELAY, 90),
-        packet(4200, "received", SECOND, 90),
-        line(5000, "note joining"),
-        packet(5100, "sent", FIRST, 90),
-        packet(5200, "received", FIRST, 90),
-        line(6000, "note playing"),
-        packet(6100, "received", PLAYER, 90),
-        line(6500, "note home"),
-        packet(6600, "received", RELAY, 90),
-        line(7000, "closed 1"),
-    ]);
-    let measured = facts(&text).measure();
-    assert!(
-        measured
-            .iter()
-            .any(|(name, outcome)| *name == Measurement::TogetherCount
-                && matches!(outcome, Outcome::NotMeasured(_)))
-    );
 }
 
 fn found(text: &str, name: Measurement) -> Outcome {
@@ -426,105 +278,85 @@ fn keeps_a_playing_run_whole_when_party_chat_starts_inside_it() {
 }
 
 #[test]
-fn counts_only_players_who_talk_both_ways() {
+fn measures_the_goodbye_as_the_size_most_players_last_got_from_the_console() {
     let text = recording(&[
         line(0, STARTED),
         line(1000, "note playing"),
-        packet(1100, "sent", PLAYER, 90),
-        packet(1100, "sent", RELAY, 90),
-        packet(1200, "received", PLAYER, 90),
-        packet(1200, "received", RELAY, 90),
-        packet(1200, "received", LONE, 90),
-        packet(1400, "received", PLAYER, 90),
-        packet(1900, "received", RELAY, 90),
-        packet(2000, "received", LONE, 90),
+        packet(1100, "sent", FIRST, 90),
+        packet(1110, "received", FIRST, 90),
+        packet(1120, "sent", FIRST, 67),
+        packet(1130, "received", FIRST, 67),
+        packet(1200, "sent", SECOND, 90),
+        packet(1210, "received", SECOND, 90),
+        packet(1220, "sent", SECOND, 67),
+        packet(1300, "sent", PLAYER, 90),
+        packet(1310, "received", PLAYER, 67),
+        packet(1400, "sent", RELAY, 67),
+        packet(1410, "received", RELAY, 67),
+        packet(1500, "sent", LONE, 67),
         line(3000, "closed 1"),
     ]);
     assert_eq!(
-        found(&text, Measurement::QuietAfter),
+        found(&text, Measurement::GoodbyeSize),
         Outcome::Measured {
-            value: MeasuredValue::Microseconds(200_000),
-            count: 1,
-            evidence: of(Sample::Gaps, Source::Players)
+            value: MeasuredValue::Bytes(67),
+            count: 3,
+            evidence: Evidence::LastPackets
         }
     );
 }
 
 #[test]
 fn counts_a_sony_address_that_plays_on_the_game_port_and_not_one_that_does_not() {
-    let sony_gap = |probe: Option<String>| {
+    let sony_goodbye = |probe: Option<String>| {
         let mut lines = vec![line(0, STARTED), line(1000, "note playing")];
         lines.extend(probe);
         lines.extend([
             packet_between(1100, "sent", (6672, 60_505), VOICE, 90),
             packet_between(1200, "received", (6672, 60_505), VOICE, 90),
-            packet_between(1400, "received", (6672, 60_505), VOICE, 90),
+            packet_between(1400, "sent", (6672, 60_505), VOICE, 67),
             line(3000, "closed 1"),
         ]);
-        found(&recording(&lines), Measurement::QuietAfter)
+        found(&recording(&lines), Measurement::GoodbyeSize)
     };
     assert_eq!(
-        sony_gap(Some(packet_between(1050, "sent", (6672, 6672), VOICE, 90))),
+        sony_goodbye(Some(packet_between(1050, "sent", (6672, 6672), VOICE, 90))),
         Outcome::Measured {
-            value: MeasuredValue::Microseconds(200_000),
+            value: MeasuredValue::Bytes(67),
             count: 1,
-            evidence: of(Sample::Gaps, Source::Players)
+            evidence: Evidence::LastPackets
         }
     );
-    assert!(matches!(sony_gap(None), Outcome::NotMeasured(_)));
+    assert_eq!(
+        sony_goodbye(None),
+        Outcome::NotMeasured(Unmeasured::NoGoodbye)
+    );
 }
 
 #[test]
-fn measures_no_silence_across_a_return_home() {
+fn measures_no_goodbye_when_no_size_ends_most_players() {
     let text = recording(&[
         line(0, STARTED),
         line(1000, "note playing"),
-        packet(1100, "sent", PLAYER, 90),
-        packet(1200, "received", PLAYER, 90),
-        packet(1300, "received", PLAYER, 90),
-        line(2000, "note home"),
-        line(3000, "note playing"),
-        packet(3500, "received", PLAYER, 90),
-        line(4000, "closed 1"),
+        packet(1100, "sent", FIRST, 67),
+        packet(1110, "received", FIRST, 90),
+        packet(1200, "sent", SECOND, 90),
+        packet(1210, "received", SECOND, 67),
+        line(3000, "closed 1"),
     ]);
     assert_eq!(
-        found(&text, Measurement::LeftAfter),
-        Outcome::Measured {
-            value: MeasuredValue::Microseconds(100_000),
-            count: 1,
-            evidence: of(Sample::Gaps, Source::Players)
-        }
+        found(&text, Measurement::GoodbyeSize),
+        Outcome::NotMeasured(Unmeasured::NoGoodbye)
+    );
+    assert!(
+        facts(&text)
+            .section(prose)
+            .contains("\n- Goodbye size: not measured, Unmeasured(NoGoodbye)\n")
     );
 }
 
 #[test]
-fn measures_going_silent_together_only_from_addresses_the_model_counts_as_players() {
-    let first = packet(4100, "sent", FIRST, 90);
-    let evening = evening().replace(
-        &first,
-        &format!("{}{first}", packet(4050, "received", SILENT, 60)),
-    );
-    assert!(evening.contains("7.7.7.7"));
-    assert_eq!(
-        found(&evening, Measurement::TogetherCount),
-        Outcome::Measured {
-            value: MeasuredValue::Peers(2),
-            count: 1,
-            evidence: Evidence::Joins
-        }
-    );
-    assert_eq!(
-        found(&evening, Measurement::TogetherWithin),
-        Outcome::Measured {
-            value: MeasuredValue::Microseconds(850_000),
-            count: 2,
-            evidence: of(Sample::SilentPeers, Source::Joins)
-        }
-    );
-}
-
-#[test]
-fn counts_together_only_from_addresses_with_the_packets_to_show_each_way() {
+fn measures_packets_to_show_only_from_the_home_stretch() {
     let text = recording(&[
         line(0, STARTED),
         line(1000, "note home"),
@@ -554,22 +386,6 @@ fn counts_together_only_from_addresses_with_the_packets_to_show_each_way() {
             evidence: Evidence::UnlistedAtHome
         }
     );
-    assert_eq!(
-        found(&text, Measurement::TogetherCount),
-        Outcome::Measured {
-            value: MeasuredValue::Peers(2),
-            count: 1,
-            evidence: Evidence::Joins
-        }
-    );
-    assert_eq!(
-        found(&text, Measurement::TogetherWithin),
-        Outcome::Measured {
-            value: MeasuredValue::Microseconds(700_000),
-            count: 2,
-            evidence: of(Sample::SilentPeers, Source::Joins)
-        }
-    );
 }
 
 #[test]
@@ -581,19 +397,6 @@ fn ends_party_chat_at_party_off() {
             value: MeasuredValue::Bytes(120),
             count: 3,
             evidence: Evidence::PartyChat
-        }
-    );
-}
-
-#[test]
-fn hears_nothing_at_the_moment_the_next_session_starts() {
-    let evening = inserted(9000, "note home", &packet(9000, "received", FIRST, 90));
-    assert_eq!(
-        found(&evening, Measurement::TogetherCount),
-        Outcome::Measured {
-            value: MeasuredValue::Peers(2),
-            count: 1,
-            evidence: Evidence::Joins
         }
     );
 }

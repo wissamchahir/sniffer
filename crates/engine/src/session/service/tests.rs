@@ -3,7 +3,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
-use super::super::clock::TICK;
 use super::{EveryAddressUnlisted, SessionService};
 use crate::VariantArray as _;
 use crate::adapter::{CaptureAdapter, Origin};
@@ -25,6 +24,7 @@ use crate::test_support::{has_started, until};
 
 const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
 const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
+const GOODBYE: u16 = 67;
 
 #[derive(Debug)]
 struct Companies;
@@ -91,10 +91,6 @@ impl Running {
         self.clock.clock().now().wall
     }
 
-    fn instant(&self) -> Instant {
-        self.clock.clock().now().instant
-    }
-
     fn phase(&self) -> Phase {
         self.handle.read(Session::phase)
     }
@@ -109,14 +105,6 @@ impl Running {
                 .peer(address.into())
                 .map_or(0, |peer| peer.latest.received.packets)
         })
-    }
-
-    fn next_change(&self) -> Option<SystemTime> {
-        self.handle.read(Session::next_change)
-    }
-
-    fn next_wake(&self) -> Option<Instant> {
-        self.handle.read(Session::next_wake)
     }
 }
 
@@ -240,41 +228,13 @@ fn report(changes: &[(&str, &str)]) -> Numbers {
 
 fn quick() -> Numbers {
     report(&[
-        ("Quiet after", "0.05 s, from 3 gaps, of a test, quick"),
-        ("Left after", "0.3 s, from 3 gaps, of a test, quick"),
         (
             "Packets to show",
             "1 packets, from 3 peers, of a test, quick",
         ),
         ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
         ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
-        ("Together within", "0.05 s, from 3 gaps, of a test, quick"),
-        ("Together count", "2 peers, from 3 gaps, of a test, quick"),
     ])
-}
-
-fn slow() -> Numbers {
-    let quick = quick();
-    let slow = report(&[
-        ("Quiet after", "0.05 s, from 3 gaps, of a test, quick"),
-        (
-            "Left after",
-            "3 s, from 3 gaps, of a test, slow enough to time a wake",
-        ),
-        (
-            "Packets to show",
-            "1 packets, from 3 peers, of a test, quick",
-        ),
-        ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
-        ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
-        ("Together within", "0.05 s, from 3 gaps, of a test, quick"),
-        ("Together count", "2 peers, from 3 gaps, of a test, quick"),
-        ("Voice smallest", "not measured, a test"),
-        ("Voice largest", "not measured, a test"),
-        ("Relaying above", "not measured, a test"),
-    ]);
-    assert_eq!(slow.quiet_after(), quick.quiet_after());
-    slow
 }
 
 fn has_seen(sniffer: &Sniffer, is_done: impl Fn(&Session) -> bool) -> bool {
@@ -297,54 +257,6 @@ fn assembled(computer: &TestCapture, numbers: Numbers, clock: &ManualClock) -> S
         .expect("the services start");
     assert!(has_started(&sniffer));
     sniffer
-}
-
-fn has_woken(handle: &Handle<SessionService>, clock: &ManualClock) -> bool {
-    let Some(wake) = handle.read(Session::next_wake) else {
-        return false;
-    };
-    clock.advance(wake.saturating_duration_since(clock.now().instant));
-    assert!(handle.has_flushed() && handle.has_flushed());
-    assert_ne!(
-        handle.read(Session::next_wake),
-        Some(wake),
-        "a wake changed nothing"
-    );
-    true
-}
-
-fn has_woken_until(
-    sniffer: &Sniffer,
-    clock: &ManualClock,
-    is_done: impl Fn(&Session) -> bool,
-) -> bool {
-    let session = sniffer.session_handle().expect("a session service");
-    assert!(session.has_flushed());
-    while !session.read(&is_done) {
-        if !has_woken(session, clock) {
-            return false;
-        }
-    }
-    true
-}
-
-fn states_woken_through(
-    handle: &Handle<SessionService>,
-    clock: &ManualClock,
-    address: Ipv4Addr,
-) -> Vec<State> {
-    let mut states = Vec::new();
-    assert!(handle.has_flushed());
-    loop {
-        if let Some(state) = handle.read(|session| state_of(session, address))
-            && states.last() != Some(&state)
-        {
-            states.push(state);
-        }
-        if !has_woken(handle, clock) {
-            return states;
-        }
-    }
 }
 
 #[test]
@@ -371,34 +283,26 @@ fn state_of(session: &Session, address: Ipv4Addr) -> Option<State> {
 }
 
 #[test]
-fn follows_the_capture_feed_and_wakes_for_each_timer() {
+fn follows_the_capture_feed_through_its_pauses() {
     let clock = ManualClock::default();
     let computer = computer();
     let sniffer = assembled(&computer, quick(), &clock);
     let session = sniffer.session_handle().expect("a session service");
     assert!(has_seen(&sniffer, |current| peer(current)
-        == Some((Kind::Player, State::Active))
-        && state_of(current, OTHER).is_some()));
-    assert_eq!(
-        states_woken_through(session, &clock, PLAYER),
-        [State::Active, State::Quiet, State::Left]
-    );
-    assert_eq!(
-        session.read(|read_session| state_of(read_session, OTHER)),
-        Some(State::Left)
-    );
+        == Some((Kind::Player, State::Joined))
+        && state_of(current, OTHER) == Some(State::Joined)));
     computer.unplug();
     assert!(has_seen(&sniffer, |current| current.phase() == Phase::Paused));
     assert_eq!(
         session.read(|read_session| state_of(read_session, OTHER)),
-        Some(State::Left)
+        Some(State::Paused)
     );
     computer.plug();
     assert!(has_seen(&sniffer, |current| current.phase() == Phase::Live
-        && state_of(current, PLAYER) == Some(State::Active)));
+        && state_of(current, PLAYER) == Some(State::Joined)));
     assert_eq!(
         session.read(|read_session| state_of(read_session, OTHER)),
-        Some(State::Left)
+        Some(State::Joined)
     );
     assert!(sniffer.stop_capture());
     assert!(has_seen(&sniffer, |current| current.phase() == Phase::Closed));
@@ -407,14 +311,12 @@ fn follows_the_capture_feed_and_wakes_for_each_timer() {
 #[test]
 fn never_mixes_the_packet_clock_with_the_wall_clock() {
     let numbers = Numbers::read(REPORT).expect("the report reads");
-    let quiet = numbers.quiet_after().amount();
     let running = Running::new(numbers);
     let ahead = running.wall() + Duration::from_secs(60);
     running.send(Feed::Started(run(1)));
     running.packet(PLAYER, ahead);
     running.packet(OTHER, ahead);
-    assert_eq!(running.state(OTHER), Some(State::Active));
-    assert_eq!(running.next_change(), Some(ahead + quiet + TICK));
+    assert_eq!(running.state(OTHER), Some(State::Joined));
     running.send(Feed::Paused(Closing {
         run: RunNumber::of(1),
         statistics: None,
@@ -424,28 +326,18 @@ fn never_mixes_the_packet_clock_with_the_wall_clock() {
     running.packet(PLAYER, ahead);
     assert_eq!(running.phase(), Phase::Live);
     assert_eq!(running.received(PLAYER), 2);
-    assert_eq!(running.state(OTHER), Some(State::Active));
-    let quick_numbers = quick();
-    let quick_quiet = quick_numbers.quiet_after().amount();
-    let behind = Running::new(quick_numbers);
-    let at = behind.wall() - Duration::from_secs(2);
-    behind.send(Feed::Started(run(1)));
-    behind.packet(PLAYER, at);
-    behind.packet(OTHER, at);
-    assert_eq!(behind.state(OTHER), Some(State::Active));
-    assert_eq!(behind.next_change(), Some(at + quick_quiet + TICK));
+    assert_eq!(running.state(OTHER), Some(State::Joined));
 }
 
 #[test]
 fn starts_each_run_on_its_own_packet_clock() {
     let numbers = Numbers::read(REPORT).expect("the report reads");
-    let quiet = numbers.quiet_after().amount();
     let running = Running::new(numbers);
     let first = running.wall() + Duration::from_secs(60);
     running.send(Feed::Started(run(1)));
     running.packet(PLAYER, first);
     running.packet(OTHER, first);
-    assert_eq!(running.state(OTHER), Some(State::Active));
+    assert_eq!(running.state(OTHER), Some(State::Joined));
     running.send(Feed::Paused(Closing {
         run: RunNumber::of(1),
         statistics: None,
@@ -455,8 +347,7 @@ fn starts_each_run_on_its_own_packet_clock() {
     running.packet(PLAYER, running.wall());
     assert_eq!(running.phase(), Phase::Live);
     assert_eq!(running.received(PLAYER), 2);
-    assert_eq!(running.state(OTHER), Some(State::Active));
-    assert_eq!(running.next_change(), Some(first + quiet + TICK));
+    assert_eq!(running.state(OTHER), Some(State::Joined));
 }
 
 fn run(number: u64) -> Run {
@@ -472,7 +363,7 @@ fn run(number: u64) -> Run {
 }
 
 #[test]
-fn a_resume_with_no_packet_ages_a_peer_to_left() {
+fn a_resume_with_no_packet_keeps_a_peer_joined() {
     let running = Running::new(quick());
     running.send(Feed::Started(run(1)));
     assert_eq!(running.phase(), Phase::Live);
@@ -480,70 +371,15 @@ fn a_resume_with_no_packet_ages_a_peer_to_left() {
         time: running.wall(),
         ..heard(PLAYER, Direction::Received, 60)
     }));
-    assert_eq!(running.state(PLAYER), Some(State::Active));
+    assert_eq!(running.state(PLAYER), Some(State::Joined));
     running.send(Feed::Paused(Closing {
         run: RunNumber::of(1),
         statistics: None,
     }));
-    assert_eq!(running.phase(), Phase::Paused);
+    assert_eq!(running.state(PLAYER), Some(State::Paused));
     running.send(Feed::Resumed(run(2)));
-    running
-        .next_change()
-        .expect("a live session has a next change");
-    assert_eq!(
-        states_woken_through(&running.handle, &running.clock, PLAYER).last(),
-        Some(&State::Left)
-    );
+    assert_eq!(running.state(PLAYER), Some(State::Joined));
     assert_eq!(running.handle.stop(), Ok(()));
-}
-
-#[test]
-fn keeps_time_by_the_newest_packet_of_the_run() {
-    let numbers = slow();
-    let quiet = numbers.quiet_after().amount();
-    let running = Running::new(numbers);
-    let first = running.wall();
-    running.send(Feed::Started(run(1)));
-    running.packet(PLAYER, first);
-    assert_eq!(running.next_change(), Some(first + quiet + TICK));
-    let newest = first + Duration::from_secs(2);
-    running.packet(OTHER, newest);
-    assert_eq!(running.state(PLAYER), Some(State::Quiet));
-    assert_eq!(running.next_change(), Some(newest + quiet + TICK));
-    assert_eq!(running.next_wake(), Some(running.instant() + quiet + TICK));
-}
-
-#[test]
-fn keeps_time_by_when_a_packet_time_first_arrived() {
-    let numbers = Numbers::read(REPORT).expect("the report reads");
-    let quiet = numbers.quiet_after().amount();
-    let running = Running::new(numbers);
-    let first = running.wall();
-    running.send(Feed::Started(run(1)));
-    running.packet(PLAYER, first);
-    let newest = first + Duration::from_secs(2);
-    running.packet(OTHER, newest);
-    running.packet(OTHER, first);
-    let deadline = first + quiet + TICK;
-    assert_eq!(running.next_change(), Some(deadline));
-    assert_eq!(
-        running.next_wake(),
-        Some(running.instant() + deadline.duration_since(newest).unwrap_or_default())
-    );
-}
-
-#[test]
-fn wakes_on_time_after_a_packet_stamped_out_of_order() {
-    let numbers = quick();
-    let quiet = numbers.quiet_after().amount();
-    let running = Running::new(numbers);
-    let first = running.wall();
-    running.send(Feed::Started(run(1)));
-    running.packet(PLAYER, first);
-    let earlier = running.next_wake().expect("a peer is ageing");
-    running.packet(OTHER, first - Duration::from_secs(2));
-    assert_eq!(running.next_change(), Some(first + quiet + TICK));
-    assert_eq!(running.next_wake(), Some(earlier));
 }
 
 #[test]
@@ -573,7 +409,7 @@ fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
     let sniffer = TestEngine::default()
         .capturing(computer.clone())
         .keeping(&scratch)
-        .with_session(slow(), EveryAddressUnlisted)
+        .with_session(quick(), EveryAddressUnlisted)
         .build()
         .expect("the services start");
     assert!(has_started(&sniffer));
@@ -582,7 +418,7 @@ fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
         assert!(computer.has_delivered_to_latest(packet(PLAYER, direction, 60)));
     }
     assert!(has_seen(&sniffer, |session| peer(session)
-        == Some((Kind::Player, State::Active))));
+        == Some((Kind::Player, State::Joined))));
     assert!(matches!(
         sniffer.pause(),
         Waited::Ready(PauseAnswer::Paused(_))
@@ -595,7 +431,7 @@ fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
         Waited::Ready(ResumeAnswer::Resumed(_))
     ));
     assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
-        && state_of(session, PLAYER) == Some(State::Active)));
+        && state_of(session, PLAYER) == Some(State::Joined)));
     assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
     assert!(has_seen(&sniffer, |session| session
         .peer(PLAYER.into())
@@ -630,10 +466,13 @@ fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
     assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Sent, 60)));
     assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
     assert!(has_seen(&sniffer, |session| peer(session)
-        == Some((Kind::Player, State::Active))));
-    assert!(has_woken_until(&sniffer, &clock, |session| peer(session)
+        == Some((Kind::Player, State::Joined))));
+    assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, GOODBYE)));
+    assert!(has_seen(&sniffer, |session| peer(session)
         == Some((Kind::Player, State::Left))));
-    assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
+    for &direction in Direction::VARIANTS {
+        assert!(computer.has_delivered_to_latest(packet(PLAYER, direction, 60)));
+    }
     assert!(has_seen(&sniffer, |session| session
         .peer(PLAYER.into())
         .is_some_and(|peer| peer.times.rejoins == 1)));
@@ -665,7 +504,7 @@ fn a_rejoin_reaches_history_before_the_packets_after_it() {
     let scratch = Scratch::new();
     let clock = ManualClock::default();
     let computer = on_demand();
-    let (owners, release) = Gate::new(3);
+    let (owners, release) = Gate::new(5);
     let sniffer = TestEngine::default()
         .capturing(computer.clone())
         .keeping(&scratch)
@@ -683,11 +522,15 @@ fn a_rejoin_reaches_history_before_the_packets_after_it() {
         assert!(computer.has_delivered_to_latest(Observation::Datagram(datagram)));
     }
     assert!(has_seen(&sniffer, |session| peer(session)
-        == Some((Kind::Player, State::Active))));
-    assert!(has_woken_until(&sniffer, &clock, |session| peer(session)
+        == Some((Kind::Player, State::Joined))));
+    let farewell = heard(PLAYER, Direction::Received, GOODBYE);
+    assert!(computer.has_delivered_to_latest(Observation::Datagram(farewell)));
+    assert!(has_seen(&sniffer, |session| peer(session)
         == Some((Kind::Player, State::Left))));
+    let stray = heard(PLAYER, Direction::Sent, 60);
     let returning = heard(PLAYER, Direction::Received, 60);
     let later = heard(PLAYER, Direction::Received, 60);
+    assert!(computer.has_delivered_to_latest(Observation::Datagram(stray)));
     assert!(computer.has_delivered_to_latest(Observation::Datagram(returning)));
     assert!(computer.has_delivered_to_latest(Observation::Datagram(later)));
     assert!(computer.has_delivered_to_latest(Observation::Unread(Unread::Ipv6)));
@@ -758,7 +601,7 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
     let mut initial = Session::new(Numbers::read(numbers).expect("the report reads"));
     initial.start();
     for host in 0..PEERS {
-        initial.has_rejoined(
+        initial.hear(
             Datagram {
                 ports: Ports {
                     local: 6672,

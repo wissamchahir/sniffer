@@ -13,7 +13,6 @@ pub(super) struct Segment {
     pub(super) start: u64,
     pub(super) activity: Option<Activity>,
     pub(super) is_party_on: bool,
-    pub(super) region: usize,
     pub(super) run: usize,
 }
 
@@ -37,19 +36,11 @@ impl Timeline {
     pub(super) fn runs(&self) -> Vec<Span> {
         let mut runs: Vec<Span> = Vec::new();
         for segment in &self.segments {
-            match runs.last_mut() {
-                Some(last) if last.number == segment.run => {}
-                _ => {
-                    if let Some(last) = runs.last_mut() {
-                        last.end = Some(segment.start);
-                    }
-                    runs.push(Span {
-                        number: segment.run,
-                        activity: segment.activity,
-                        start: segment.start,
-                        end: None,
-                    });
-                }
+            if runs.last().is_none_or(|last| last.number != segment.run) {
+                runs.push(Span {
+                    number: segment.run,
+                    activity: segment.activity,
+                });
             }
         }
         runs
@@ -65,8 +56,6 @@ impl Timeline {
 pub(super) struct Span {
     pub(super) number: usize,
     pub(super) activity: Option<Activity>,
-    pub(super) start: u64,
-    pub(super) end: Option<u64>,
 }
 
 pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
@@ -76,7 +65,6 @@ pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
         start: 0,
         activity: None,
         is_party_on: false,
-        region: 0,
         run: 0,
     };
     let mut segments = vec![current];
@@ -92,17 +80,10 @@ pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
             None => continue,
         }
         current.start = *time;
-        if !(is_in_play(previous.activity) && is_in_play(current.activity)) {
-            current.region = current.region.saturating_add(1);
-        }
         if previous.activity != current.activity {
             current.run = current.run.saturating_add(1);
         }
         segments.push(current);
     }
     segments
-}
-
-pub(super) fn is_in_play(activity: Option<Activity>) -> bool {
-    matches!(activity, Some(Activity::Playing | Activity::Idle))
 }

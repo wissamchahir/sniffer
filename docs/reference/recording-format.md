@@ -123,22 +123,19 @@ This one comes from the real recording above, on this PC, where one number could
 ## Session numbers
 
 - Recording: sniffer-recorder-done-when.recording, 30.000408 s, 50 packets
-- Quiet after: not measured, the recording has no gaps to measure
-- Left after: not measured, the recording has no gaps to measure
 - Packets to show: 26 packets, from 1 unlisted addresses at home, one more than the most packets, in its scarcer direction, that an unlisted address exchanged with the console while at home
+- Goodbye size: not measured, no one size ends the console's packets to most players in the recording
 - Stream gap: not measured, the recording has no gaps to measure
 - Stream lasts: not measured, Stream gap was not measured
-- Together within: not measured, the recording has no silent peers to measure
-- Together count: not measured, the recording has no join whose playing stretch had a relay
 - Voice smallest: not measured, the recording has no party chat at home
 - Voice largest: not measured, the recording has no party chat at home
 - Relaying above: not measured, nothing at the console tells which player relays others
 ```
 
 Each line is `- NAME: VALUE, from COUNT WHAT, HOW`, or `- NAME: not measured, WHY`.
-A value is in `s`, with up to six decimals, or in `packets`, `peers`, `bytes` or `times`.
+A value is in `s`, with up to six decimals, or in `packets`, `bytes` or `times`.
 `sniffer analyse FILE --save NEW` writes a uniquely named `NEW.part.*` file, then publishes it with a hard link, so an existing `NEW` is refused and keeps its bytes, and a failed save leaves no part and takes no name.
 A drive whose file system has no hard links, such as a FAT32 or exFAT stick, cannot hold the save, and Sniffer says `this drive cannot hold the save`.
 A save first removes the `NEW.part*` files a crashed run left, unless another Sniffer still holds one.
-`sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a quiet time longer than the left time.
+`sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a Voice smallest larger than its Voice largest.
 The file names no address, and its recording's name becomes `the recording` when the name holds an address.

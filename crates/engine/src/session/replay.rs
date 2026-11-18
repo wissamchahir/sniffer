@@ -77,17 +77,23 @@ mod tests {
 
     #[test]
     fn replays_a_recording_as_the_live_model_runs_it() {
-        let numbers = Numbers::read(&report_with(
-            "Together count",
-            Some("2 peers, from 1 relay switch, the fewest seen"),
-        ))
-        .expect("the report reads");
+        let numbers = Numbers::read(REPORT).expect("the report reads");
         let mut entries = vec![Entry::Started {
             time: at(0),
             opening: opening(RunNumber::of(1)),
         }];
         entries.extend(played(PLAYERS[0], 0..10_000));
         entries.extend(played(PLAYERS[1], 0..10_000));
+        entries.push(Entry::Datagram(Datagram {
+            ports: Ports {
+                local: 6672,
+                remote: 6672,
+            },
+            direction: Direction::Received,
+            bytes: 67,
+            time: at(10_000),
+            ..Datagram::sample(Ipv4Addr::from(PLAYERS[0]).into())
+        }));
         entries.push(Entry::Note {
             time: at(10_000),
             note: Note::new("playing").expect("a note"),
@@ -129,9 +135,9 @@ mod tests {
         assert_eq!(
             states(&replayed),
             [
-                (Kind::Player, State::Quiet),
-                (Kind::Player, State::Quiet),
-                (Kind::Player, State::Active)
+                (Kind::Player, State::Left),
+                (Kind::Player, State::Joined),
+                (Kind::Player, State::Joined)
             ]
         );
     }
@@ -213,13 +219,13 @@ mod tests {
         let section = facts.section(analysis::tests::prose);
         let why = section
             .lines()
-            .find_map(|line| line.strip_prefix("- Quiet after: not measured, "))
+            .find_map(|line| line.strip_prefix("- Goodbye size: not measured, "))
             .unwrap_or_default()
             .to_owned();
         assert_eq!(
             Numbers::read(&section),
             Err(Refusal::NotMeasured {
-                number: Measurement::QuietAfter,
+                number: Measurement::GoodbyeSize,
                 why: Message::new(why),
             })
         );
@@ -247,7 +253,7 @@ mod tests {
             [(
                 INTERNET_PEER.into(),
                 Kind::Player,
-                State::Active,
+                State::Joined,
                 0,
                 25,
                 1_500

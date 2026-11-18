@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
@@ -197,14 +196,6 @@ const TRAILING_COLUMNS: &[Column] = &[
         cell: |sighting, _| {
             session_cell(sighting, |session| {
                 Cell::Text(state_key(session.state).to_owned())
-            })
-        },
-    },
-    Column {
-        name: "session_relay",
-        cell: |sighting, _| {
-            session_cell(sighting, |session| {
-                relay(session.state).map_or(Cell::Unknown, |relay| Cell::Text(relay.to_string()))
             })
         },
     },
@@ -756,17 +747,8 @@ pub fn owner_key(owner: Owner) -> StaticText<'static> {
 
 fn state_key(state: State) -> StaticText<'static> {
     match state {
-        State::Active => "active",
-        State::Quiet => "quiet",
-        State::BehindRelay(_) => "behind-relay",
+        State::Joined => "joined",
         State::Left => "left",
         State::Paused => "paused",
-    }
-}
-
-fn relay(state: State) -> Option<IpAddr> {
-    match state {
-        State::BehindRelay(relay) => Some(relay),
-        State::Active | State::Quiet | State::Left | State::Paused => None,
     }
 }

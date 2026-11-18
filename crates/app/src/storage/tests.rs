@@ -39,13 +39,10 @@ const NEWER_PEER: &str = "74.125.250.130";
 
 const REPORT: &str = "## Session numbers\n\n\
     - Recording: synthetic.recording, 60 s, 900 packets\n\
-    - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
-    - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
     - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
+    - Goodbye size: 67 bytes, from 9 players' last packets from the console, of a test, the game's goodbye\n\
     - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
     - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
-    - Together within: 2 s, from 3 players, of a test, relay\n\
-    - Together count: 3 peers, from 1 switch, of a test, relay\n\
     - Voice smallest: not measured, no party chat\n\
     - Voice largest: not measured, no party chat\n\
     - Relaying above: not measured, no peer relay\n";
@@ -1719,14 +1716,15 @@ fn peer_prints_last_session_beside_all_time() {
     fs::write(&report, REPORT).expect("the report is written");
     let address = "74.125.250.129";
     let base = after_epoch(Duration::from_secs(1_762_524_985));
-    let event = |seconds: u64, direction| {
+    let sized = |seconds: u64, direction, bytes| {
         Observation::Datagram(Datagram {
             direction,
-            bytes: 48,
+            bytes,
             time: base + Duration::from_secs(seconds),
             ..Datagram::sample(address.parse().expect("an address"))
         })
     };
+    let event = |seconds: u64, direction| sized(seconds, direction, 48);
     let watched = run_on(
         &scratch,
         &[
@@ -1738,8 +1736,12 @@ fn peer_prints_last_session_beside_all_time() {
         ],
         vec![
             event(0, Direction::Sent),
+            event(5, Direction::Received),
+            event(6, Direction::Sent),
             event(10, Direction::Received),
+            sized(25, Direction::Received, 67),
             event(70, Direction::Sent),
+            event(70, Direction::Received),
             event(80, Direction::Received),
         ],
     );

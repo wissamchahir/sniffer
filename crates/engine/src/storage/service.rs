@@ -9,6 +9,7 @@ use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{Approved, Outcome, RuleId, Step};
 use crate::service::{Moment, Publisher, Service};
+use crate::session::Stay;
 use crate::storage::address_list::AddressList;
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory, PeerSummary};
 use crate::storage::notebook::{Change, Changed, Edit, EditError, ListName, Loaded};
@@ -45,10 +46,7 @@ pub enum Command {
 pub enum Event {
     Feed(Feed),
     Feeds(Vec<Feed>),
-    Datagram {
-        datagram: Datagram,
-        is_join_start: bool,
-    },
+    Datagram { datagram: Datagram, stay: Stay },
 }
 
 #[derive(Debug)]
@@ -131,8 +129,8 @@ impl Storage {
         }
     }
 
-    fn heard(&mut self, datagram: Datagram, is_join_start: bool, now: Moment) {
-        self.recorder.heard(datagram, is_join_start, now);
+    fn heard(&mut self, datagram: Datagram, stay: Stay, now: Moment) {
+        self.recorder.heard(datagram, stay, now);
     }
 
     pub(super) fn save(&mut self, now: Moment) -> Result<(), Problem> {
@@ -304,10 +302,7 @@ impl Service for StorageService {
                     self.hear(feed, now);
                 }
             }
-            Event::Datagram {
-                datagram,
-                is_join_start,
-            } => self.storage.heard(datagram, is_join_start, now),
+            Event::Datagram { datagram, stay } => self.storage.heard(datagram, stay, now),
         }
     }
 

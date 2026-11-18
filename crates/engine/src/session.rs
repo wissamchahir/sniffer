@@ -3,7 +3,7 @@ pub(crate) mod numbers;
 mod replay;
 mod service;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::iter;
 use std::mem;
@@ -17,7 +17,7 @@ use crate::recording::RunLifecycle;
 #[cfg(test)]
 use crate::recording::{Entry, ReadError, Runs};
 use crate::times::Times;
-use clock::{Clock, TICK};
+use clock::Clock;
 
 pub use numbers::{Contradiction, HEADING, Measured, Measurement, Numbers, Ratio, Refusal, Voice};
 pub use service::{EveryAddressUnlisted, SessionService};
@@ -43,18 +43,14 @@ pub enum Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
-    Active,
-    Quiet,
-    BehindRelay(IpAddr),
+    Joined,
     Left,
     Paused,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Presence {
-    Active,
-    Quiet,
-    BehindRelay(IpAddr),
+    Joined,
     Left,
 }
 
@@ -62,44 +58,22 @@ impl Presence {
     fn is_left(self) -> bool {
         matches!(self, Self::Left)
     }
-
-    fn deadline(self, since: Duration, numbers: &Numbers) -> Option<Duration> {
-        self.next(since, numbers).map(|(at, _)| at)
-    }
-
-    fn next(self, since: Duration, numbers: &Numbers) -> Option<(Duration, Self)> {
-        match self {
-            Self::Active => Some((
-                since.saturating_add(numbers.quiet_after().amount()),
-                Self::Quiet,
-            )),
-            Self::Quiet => Some((
-                since.saturating_add(numbers.left_after().amount()),
-                Self::Left,
-            )),
-            Self::BehindRelay(_) | Self::Left => None,
-        }
-    }
-
-    fn settle_to(&mut self, since: Duration, now: Duration, numbers: &Numbers) {
-        while let Some((at, next)) = self.next(since, numbers) {
-            if now <= at {
-                break;
-            }
-            *self = next;
-        }
-    }
 }
 
 impl From<Presence> for State {
     fn from(presence: Presence) -> Self {
         match presence {
-            Presence::Active => Self::Active,
-            Presence::Quiet => Self::Quiet,
-            Presence::BehindRelay(relay) => Self::BehindRelay(relay),
+            Presence::Joined => Self::Joined,
             Presence::Left => Self::Left,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stay {
+    Kept,
+    Started,
+    Outside,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +92,14 @@ impl Join {
             sent: Traffic::default(),
             received: Traffic::default(),
         }
+    }
+
+    fn hear(&mut self, datagram: &Datagram) {
+        match datagram.direction {
+            Direction::Sent => self.sent.add(datagram.bytes),
+            Direction::Received => self.received.add(datagram.bytes),
+        }
+        self.last_packet = self.last_packet.max(datagram.time);
     }
 }
 
@@ -153,9 +135,7 @@ enum Stream {
         has_streamed: bool,
     },
     Steady {
-        since: Duration,
         last: Duration,
-        is_recognised: bool,
     },
 }
 
@@ -191,11 +171,7 @@ impl Stream {
                 *last = (*last).max(now);
                 *heard = heard.and(direction);
                 if *heard == Heard::Both && last.saturating_sub(*start) > lasts {
-                    *self = Self::Steady {
-                        since: *start,
-                        last: *last,
-                        is_recognised: false,
-                    };
+                    *self = Self::Steady { last: *last };
                 }
             }
         }
@@ -207,20 +183,6 @@ impl Stream {
         }
         self.hear(now, direction, lasts);
     }
-
-    fn recognise(&mut self) -> Option<Duration> {
-        match self {
-            Self::Steady {
-                since,
-                is_recognised,
-                ..
-            } if !*is_recognised => {
-                *is_recognised = true;
-                Some(*since)
-            }
-            Self::Building { .. } | Self::Steady { .. } => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -231,9 +193,9 @@ struct Track {
     received: u64,
     stream: Stream,
     presence: Presence,
-    since: Duration,
     latest: Join,
     earlier: Vec<Join>,
+    returning: Option<Heard>,
 }
 
 impl Track {
@@ -244,14 +206,14 @@ impl Track {
             sent: 0,
             received: 0,
             stream: Stream::starting(now, datagram.direction, false),
-            presence: Presence::Active,
-            since: now,
+            presence: Presence::Joined,
             latest: Join::starting(datagram),
             earlier: Vec::new(),
+            returning: None,
         }
     }
 
-    fn hear(&mut self, datagram: &Datagram, now: Duration, numbers: &Numbers) {
+    fn hear(&mut self, datagram: &Datagram, now: Duration, numbers: &Numbers) -> Stay {
         let stream_gap = numbers.stream_gap().amount();
         let stream_lasts = numbers.stream_lasts().amount();
         self.has_game_port |= datagram.ports.remote == datagram.ports.local;
@@ -261,52 +223,35 @@ impl Track {
             Direction::Sent => self.sent = self.sent.saturating_add(1),
             Direction::Received => self.received = self.received.saturating_add(1),
         }
-        let is_after_last = now > self.since;
-        if self.is_join_start(now) {
-            let ended = mem::replace(&mut self.latest, Join::starting(datagram));
-            self.earlier.push(ended);
+        let is_goodbye =
+            datagram.bytes == numbers.goodbye_size().amount() && self.kind(numbers) == Kind::Player;
+        if is_goodbye {
+            self.presence = Presence::Left;
+            return Stay::Outside;
         }
-        self.since = self.since.max(now);
-        if is_after_last {
-            self.presence = Presence::Active;
+        if self.presence.is_left() {
+            return self.returned(datagram);
         }
-        if !self.presence.is_left() {
-            let join = &mut self.latest;
-            join.last_packet = join.last_packet.max(datagram.time);
-            match datagram.direction {
-                Direction::Sent => join.sent.add(datagram.bytes),
-                Direction::Received => join.received.add(datagram.bytes),
-            }
+        self.latest.hear(datagram);
+        Stay::Kept
+    }
+
+    fn returned(&mut self, datagram: &Datagram) -> Stay {
+        let heard = self
+            .returning
+            .map_or(Heard::Only(datagram.direction), |returning| {
+                returning.and(datagram.direction)
+            });
+        if heard != Heard::Both {
+            self.returning = Some(heard);
+            return Stay::Outside;
         }
-    }
-
-    fn is_join_start(&self, now: Duration) -> bool {
-        self.presence.is_left() && now > self.since
-    }
-
-    fn deadline(&self, numbers: &Numbers) -> Option<Duration> {
-        self.presence.deadline(self.since, numbers)
-    }
-
-    fn last_packet(&self) -> SystemTime {
-        self.latest.last_packet
-    }
-
-    fn leave_with(&mut self, relay_left: SystemTime) {
-        self.presence = Presence::Left;
-        self.latest.last_packet = self.latest.last_packet.max(relay_left);
-    }
-
-    fn settle(&mut self, now: Duration, numbers: &Numbers) -> bool {
-        let is_active_before = matches!(self.presence, Presence::Active);
-        self.presence.settle_to(self.since, now, numbers);
-        is_active_before && !matches!(self.presence, Presence::Active)
-    }
-
-    fn follow_relay(&mut self, relay: IpAddr, numbers: &Numbers) -> Option<Duration> {
-        let before = self.deadline(numbers);
-        self.presence = Presence::BehindRelay(relay);
-        before
+        self.returning = None;
+        let ended = mem::replace(&mut self.latest, Join::starting(datagram));
+        self.earlier.push(ended);
+        self.latest.hear(datagram);
+        self.presence = Presence::Joined;
+        Stay::Started
     }
 
     fn kind(&self, numbers: &Numbers) -> Kind {
@@ -319,12 +264,6 @@ impl Track {
             (true, false) => Kind::Service,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RelayStart {
-    relay: IpAddr,
-    at: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -344,9 +283,7 @@ pub struct Session {
     phase: Phase,
     tracks: HashMap<IpAddr, Track>,
     arrival_order: Vec<IpAddr>,
-    relay_starts: Vec<RelayStart>,
     seen: Duration,
-    deadlines: BTreeMap<Duration, usize>,
     feeds_seen: u64,
 }
 
@@ -359,9 +296,7 @@ impl Session {
             phase: Phase::Idle,
             tracks: HashMap::new(),
             arrival_order: Vec::new(),
-            relay_starts: Vec::new(),
             seen: Duration::ZERO,
-            deadlines: BTreeMap::new(),
             feeds_seen: 0,
         }
     }
@@ -370,12 +305,6 @@ impl Session {
     #[must_use]
     fn numbers(&self) -> &Numbers {
         &self.numbers
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    fn relay_starts_recognised(&self) -> usize {
-        self.relay_starts.len()
     }
 
     #[cfg(test)]
@@ -422,7 +351,6 @@ impl Session {
         if self.phase == Phase::Live {
             let reading = self.clock.reading(at).max(self.seen);
             self.clock.freeze(reading);
-            self.settle(self.clock.reading(at));
             self.phase = Phase::Paused;
         }
     }
@@ -433,78 +361,22 @@ impl Session {
         }
     }
 
-    fn advance(&mut self, at: SystemTime) {
-        if self.phase == Phase::Live {
-            self.settle(self.clock.reading(at));
-        }
-    }
-
-    fn has_rejoined(&mut self, datagram: Datagram, owner: Owner, instant: Instant) -> bool {
+    fn hear(&mut self, datagram: Datagram, owner: Owner, instant: Instant) -> Stay {
         if self.phase == Phase::Idle {
             self.start();
         }
         if self.phase != Phase::Live {
-            return false;
+            return Stay::Kept;
         }
         let now = self.clock.heard(datagram.time, instant);
-        self.settle(now);
+        self.seen = self.seen.max(now);
         let remote = datagram.remote;
-        let before = self
-            .tracks
-            .get(&remote)
-            .and_then(|track| track.deadline(&self.numbers));
         let track = self.tracks.entry(remote).or_insert_with(|| {
             self.arrival_order.push(remote);
             Track::starting(owner, &datagram, now)
         });
         track.owner = owner;
-        let is_join_start = track.is_join_start(now);
-        track.hear(&datagram, now, &self.numbers);
-        let after = track.deadline(&self.numbers);
-        let recognised = if track.kind(&self.numbers) == Kind::Relay {
-            track.stream.recognise()
-        } else {
-            None
-        };
-        self.move_deadline(before, after);
-        if let Some(at) = recognised {
-            let start = RelayStart { relay: remote, at };
-            self.relay_starts.push(start);
-            self.gather(start);
-        }
-        is_join_start
-    }
-
-    fn move_deadline(&mut self, before: Option<Duration>, after: Option<Duration>) {
-        if before == after {
-            return;
-        }
-        if let Some(present_before) = before
-            && let Some(count) = self.deadlines.get_mut(&present_before)
-        {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                self.deadlines.remove(&present_before);
-            }
-        }
-        if let Some(present_after) = after {
-            count_deadline(&mut self.deadlines, present_after);
-        }
-    }
-
-    #[must_use]
-    fn next_change(&self) -> Option<SystemTime> {
-        if self.phase != Phase::Live {
-            return None;
-        }
-        let next = self.deadlines.keys().next()?.saturating_add(TICK);
-        self.clock.moment(next.max(self.seen.saturating_add(TICK)))
-    }
-
-    #[must_use]
-    fn next_wake(&self) -> Option<Instant> {
-        let next = self.next_change()?;
-        self.clock.instant_at(next)
+        track.hear(&datagram, now, &self.numbers)
     }
 
     #[must_use]
@@ -544,102 +416,6 @@ impl Session {
         })
     }
 
-    fn settle(&mut self, now: Duration) {
-        self.seen = self.seen.max(now);
-        let is_due = self
-            .deadlines
-            .first_key_value()
-            .is_some_and(|(deadline, _)| now > *deadline);
-        let turned_quiet = if is_due { self.walk(now) } else { Vec::new() };
-        let within = self.numbers.together_within().amount();
-        let left_after = self.numbers.left_after().amount();
-        self.relay_starts
-            .retain(|start| start.at.saturating_add(within).saturating_add(left_after) >= now);
-        for address in turned_quiet {
-            let heard = self.tracks.get(&address).map(|track| track.since);
-            let starts: Vec<RelayStart> = self
-                .relay_starts
-                .iter()
-                .filter(|start| {
-                    heard.is_some_and(|present_heard| distance(present_heard, start.at) <= within)
-                })
-                .copied()
-                .collect();
-            for start in starts {
-                self.gather(start);
-            }
-        }
-    }
-
-    fn walk(&mut self, now: Duration) -> Vec<IpAddr> {
-        let numbers = &self.numbers;
-        let mut turned_quiet: Vec<IpAddr> = self
-            .tracks
-            .iter_mut()
-            .filter_map(|(address, track)| track.settle(now, numbers).then_some(*address))
-            .collect();
-        turned_quiet.sort_unstable();
-        let left: HashMap<IpAddr, SystemTime> = self
-            .tracks
-            .iter()
-            .filter(|(_, track)| track.presence.is_left())
-            .map(|(address, track)| (*address, track.last_packet()))
-            .collect();
-        let leaving = self
-            .tracks
-            .values_mut()
-            .filter_map(|track| match track.presence {
-                Presence::BehindRelay(relay) => left.get(&relay).map(|at| (track, *at)),
-                Presence::Active | Presence::Quiet | Presence::Left => None,
-            });
-        for (track, relay_left) in leaving {
-            track.leave_with(relay_left);
-        }
-        self.deadlines = self
-            .tracks
-            .values()
-            .filter_map(|track| track.deadline(numbers))
-            .fold(BTreeMap::new(), |mut deadlines, deadline| {
-                count_deadline(&mut deadlines, deadline);
-                deadlines
-            });
-        turned_quiet
-    }
-
-    fn gather(&mut self, start: RelayStart) {
-        let within = self.numbers.together_within().amount();
-        let count = u64::from(self.numbers.together_count().amount());
-        let numbers = &self.numbers;
-        let wave: Vec<IpAddr> = self
-            .tracks
-            .iter()
-            .filter(|(_, track)| match track.presence {
-                Presence::Quiet => true,
-                Presence::BehindRelay(relay) => relay == start.relay,
-                Presence::Active | Presence::Left => false,
-            })
-            .filter(|(_, track)| track.kind(numbers) == Kind::Player)
-            .filter(|(_, track)| distance(track.since, start.at) <= within)
-            .map(|(address, _)| *address)
-            .collect();
-        let is_relay_here = self
-            .tracks
-            .get(&start.relay)
-            .is_some_and(|relay| !relay.presence.is_left());
-        if is_relay_here && u64::try_from(wave.len()).unwrap_or(u64::MAX) >= count {
-            let moved: Vec<Option<Duration>> = wave
-                .iter()
-                .filter_map(|address| {
-                    let track = self.tracks.get_mut(address)?;
-                    Some(track.follow_relay(start.relay, numbers))
-                })
-                .collect();
-            for before in moved {
-                self.move_deadline(before, None);
-            }
-        }
-    }
-
     #[cfg(test)]
     fn replay(
         numbers: Numbers,
@@ -653,20 +429,11 @@ impl Session {
                 session.apply(lifecycle, entry.time(), Instant::now());
             }
             if let Entry::Datagram(datagram) = entry {
-                session.has_rejoined(datagram, owners.owner(datagram.remote), Instant::now());
+                session.hear(datagram, owners.owner(datagram.remote), Instant::now());
             }
         }
         Ok(session)
     }
-}
-
-fn count_deadline(deadlines: &mut BTreeMap<Duration, usize>, deadline: Duration) {
-    let count = deadlines.entry(deadline).or_insert(0);
-    *count = count.saturating_add(1);
-}
-
-fn distance(first: Duration, second: Duration) -> Duration {
-    first.abs_diff(second)
 }
 
 #[cfg(test)]

@@ -19,18 +19,14 @@ pub(crate) const FROM_PREFIX: &str = "from ";
 pub(crate) const SECONDS_SUFFIX: &str = " s";
 pub(crate) const TIMES_SUFFIX: &str = " times";
 pub(crate) const PACKETS_SUFFIX: &str = " packets";
-pub(crate) const PEERS_SUFFIX: &str = " peers";
 pub(crate) const BYTES_SUFFIX: &str = " bytes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
 pub enum Measurement {
-    QuietAfter,
-    LeftAfter,
     PacketsToShow,
+    GoodbyeSize,
     StreamGap,
     StreamLasts,
-    TogetherWithin,
-    TogetherCount,
     VoiceSmallest,
     VoiceLargest,
     RelayingAbove,
@@ -49,13 +45,10 @@ impl Measurement {
 impl fmt::Display for Measurement {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::QuietAfter => "Quiet after",
-            Self::LeftAfter => "Left after",
             Self::PacketsToShow => "Packets to show",
+            Self::GoodbyeSize => "Goodbye size",
             Self::StreamGap => "Stream gap",
             Self::StreamLasts => "Stream lasts",
-            Self::TogetherWithin => "Together within",
-            Self::TogetherCount => "Together count",
             Self::VoiceSmallest => "Voice smallest",
             Self::VoiceLargest => "Voice largest",
             Self::RelayingAbove => "Relaying above",
@@ -115,13 +108,10 @@ pub struct Voice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Numbers {
     recording: RecordingFacts,
-    quiet_after: Measured<Duration>,
-    left_after: Measured<Duration>,
     packets_to_show: Measured<u32>,
+    goodbye_size: Measured<u16>,
     stream_gap: Measured<Duration>,
     stream_lasts: Measured<Duration>,
-    together_within: Measured<Duration>,
-    together_count: Measured<u32>,
     voice: Option<Voice>,
     relaying_above: Option<Measured<Ratio>>,
 }
@@ -129,12 +119,9 @@ pub struct Numbers {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contradiction {
     Zero(Measurement),
-    QuietNotBeforeLeft,
-    TogetherCountUnderTwo,
     HalfTheVoice,
     VoiceReversed,
     RelayingNotAboveOne,
-    SwitchAfterLeft,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,17 +266,13 @@ impl Numbers {
     pub fn read(report: &str) -> Result<Self, Refusal> {
         let lines = Lines::of(report)?;
         let recording = lines.recording()?;
-        let quiet_after = lines.required(Measurement::QuietAfter, seconds)?;
-        let left_after = lines.required(Measurement::LeftAfter, seconds)?;
         let packets_to_show = lines.required(Measurement::PacketsToShow, |text| {
             amount(text, PACKETS_SUFFIX)
         })?;
+        let goodbye_size =
+            lines.required(Measurement::GoodbyeSize, |text| amount(text, BYTES_SUFFIX))?;
         let stream_gap = lines.required(Measurement::StreamGap, seconds)?;
         let stream_lasts = lines.required(Measurement::StreamLasts, seconds)?;
-        let together_within = lines.required(Measurement::TogetherWithin, seconds)?;
-        let together_count = lines.required(Measurement::TogetherCount, |text| {
-            amount(text, PEERS_SUFFIX)
-        })?;
         let smallest = lines.measured(Measurement::VoiceSmallest, |text| {
             amount(text, BYTES_SUFFIX)
         })?;
@@ -308,13 +291,10 @@ impl Numbers {
         };
         let numbers = Self {
             recording,
-            quiet_after,
-            left_after,
             packets_to_show,
+            goodbye_size,
             stream_gap,
             stream_lasts,
-            together_within,
-            together_count,
             voice,
             relaying_above,
         };
@@ -327,28 +307,16 @@ impl Numbers {
 
     fn contradiction(&self) -> Option<Contradiction> {
         let durations = [
-            (Measurement::QuietAfter, &self.quiet_after),
-            (Measurement::LeftAfter, &self.left_after),
             (Measurement::StreamGap, &self.stream_gap),
             (Measurement::StreamLasts, &self.stream_lasts),
-            (Measurement::TogetherWithin, &self.together_within),
         ];
         let zero = durations
             .iter()
             .find(|(_, measured)| measured.amount.is_zero())
             .map(|(number, _)| *number)
             .or_else(|| (self.packets_to_show.amount == 0).then_some(Measurement::PacketsToShow));
-        let left_after = self.left_after.amount;
-        let switch = self
-            .stream_lasts
-            .amount
-            .saturating_add(self.together_within.amount)
-            .saturating_add(self.stream_gap.amount);
         [
             zero.map(Contradiction::Zero),
-            (self.quiet_after.amount >= left_after).then_some(Contradiction::QuietNotBeforeLeft),
-            (self.together_count.amount < 2).then_some(Contradiction::TogetherCountUnderTwo),
-            (switch >= left_after).then_some(Contradiction::SwitchAfterLeft),
             self.voice
                 .as_ref()
                 .filter(|voice| voice.smallest.amount > voice.largest.amount)
@@ -370,18 +338,13 @@ impl Numbers {
     }
 
     #[must_use]
-    pub fn quiet_after(&self) -> &Measured<Duration> {
-        &self.quiet_after
-    }
-
-    #[must_use]
-    pub fn left_after(&self) -> &Measured<Duration> {
-        &self.left_after
-    }
-
-    #[must_use]
     pub fn packets_to_show(&self) -> &Measured<u32> {
         &self.packets_to_show
+    }
+
+    #[must_use]
+    pub fn goodbye_size(&self) -> &Measured<u16> {
+        &self.goodbye_size
     }
 
     #[must_use]
@@ -392,16 +355,6 @@ impl Numbers {
     #[must_use]
     pub fn stream_lasts(&self) -> &Measured<Duration> {
         &self.stream_lasts
-    }
-
-    #[must_use]
-    pub fn together_within(&self) -> &Measured<Duration> {
-        &self.together_within
-    }
-
-    #[must_use]
-    pub fn together_count(&self) -> &Measured<u32> {
-        &self.together_count
     }
 
     #[must_use]

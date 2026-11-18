@@ -1,7 +1,8 @@
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::report::{Evidence, MeasuredValue, Outcome, Prose, Sample, Source, Unmeasured};
-use super::timeline::{Activity, Span, Timeline, is_in_play, segments};
+use super::timeline::{Activity, Timeline, segments};
 use crate::VariantArray as _;
 use crate::analysis::{Facts, Owner, Packet, Series};
 use crate::datagram::Direction;
@@ -49,18 +50,6 @@ impl Facts {
         let timeline = Timeline {
             segments: segments(&self.notes),
         };
-        let quiet = self.silences(|first, second| {
-            timeline.run(first) == timeline.run(second)
-                && timeline.is_activity(first, Activity::Playing)
-        });
-        let left = self.silences(|first, second| {
-            let (from, to) = (timeline.segment(first), timeline.segment(second));
-            from.zip(to).is_some_and(|(from_segment, to_segment)| {
-                from_segment.region == to_segment.region
-                    && is_in_play(from_segment.activity)
-                    && is_in_play(to_segment.activity)
-            })
-        });
         let stream_gap = self.stream_gap(&timeline);
         let stream_lasts = self.stream_lasts(&timeline, stream_gap.value);
         let packets_to_show = self.packets_to_show(&timeline);
@@ -71,26 +60,15 @@ impl Facts {
             } => Some(*least),
             Outcome::Measured { .. } | Outcome::NotMeasured(_) => None,
         };
-        let (within, together) = self.together(&timeline, least_each_way);
+        let goodbye_size = self.goodbye_size(least_each_way);
         let voice = self.voice(&timeline);
         Measurement::VARIANTS
             .iter()
             .copied()
             .map(|name| {
                 let outcome = match name {
-                    Measurement::QuietAfter => measured(
-                        &quiet,
-                        MeasuredValue::Microseconds,
-                        Sample::Gaps,
-                        Source::Players,
-                    ),
-                    Measurement::LeftAfter => measured(
-                        &left,
-                        MeasuredValue::Microseconds,
-                        Sample::Gaps,
-                        Source::Players,
-                    ),
                     Measurement::PacketsToShow => packets_to_show,
+                    Measurement::GoodbyeSize => goodbye_size,
                     Measurement::StreamGap => measured(
                         &stream_gap,
                         MeasuredValue::Microseconds,
@@ -98,13 +76,6 @@ impl Facts {
                         Source::RelayStreams,
                     ),
                     Measurement::StreamLasts => stream_lasts,
-                    Measurement::TogetherWithin => measured(
-                        &within,
-                        MeasuredValue::Microseconds,
-                        Sample::SilentPeers,
-                        Source::Joins,
-                    ),
-                    Measurement::TogetherCount => together,
                     Measurement::VoiceSmallest => voice.0,
                     Measurement::VoiceLargest => voice.1,
                     Measurement::RelayingAbove => Outcome::NotMeasured(Unmeasured::NoRelaySign),
@@ -114,21 +85,34 @@ impl Facts {
             .collect()
     }
 
-    fn silences(&self, is_same: impl Fn(u64, u64) -> bool) -> Longest {
-        let mut longest = Longest::new();
-        for series in self.series.iter().filter(|series| series.is_player(1)) {
-            let received: Vec<&Packet> = series
-                .packets
-                .iter()
-                .filter(|packet| packet.direction == Direction::Received)
-                .collect();
-            longest.add_all(
-                pairs(&received)
-                    .filter(|(first, second)| is_same(*first, *second))
-                    .map(|(first, second)| second.saturating_sub(first)),
-            );
+    fn goodbye_size(&self, least_each_way: Option<u64>) -> Outcome {
+        let last_sizes: Vec<u16> = self
+            .series
+            .iter()
+            .filter(|series| series.is_player(least_each_way.unwrap_or(1)))
+            .filter_map(|series| {
+                series
+                    .packets
+                    .iter()
+                    .rfind(|packet| packet.direction == Direction::Sent)
+                    .map(|packet| packet.bytes)
+            })
+            .collect();
+        let mut sharing: BTreeMap<u16, usize> = BTreeMap::new();
+        for size in &last_sizes {
+            let count = sharing.entry(*size).or_insert(0);
+            *count = count.saturating_add(1);
         }
-        longest
+        sharing
+            .into_iter()
+            .find(|(_, count)| count.saturating_mul(2) > last_sizes.len())
+            .map_or(Outcome::NotMeasured(Unmeasured::NoGoodbye), |(size, _)| {
+                Outcome::Measured {
+                    value: MeasuredValue::Bytes(u64::from(size)),
+                    count: last_sizes.len(),
+                    evidence: Evidence::LastPackets,
+                }
+            })
     }
 
     fn relay(&self, timeline: &Timeline, run: usize) -> Option<&Series> {
@@ -236,68 +220,6 @@ impl Facts {
         )
     }
 
-    fn relay_start(&self, timeline: &Timeline, playing: Span) -> Option<u64> {
-        let relay = self.relay(timeline, playing.number)?;
-        relay
-            .packets
-            .iter()
-            .find(|packet| timeline.run(packet.time) == Some(playing.number))
-            .map(|packet| packet.time)
-    }
-
-    fn silent_players(
-        &self,
-        timeline: &Timeline,
-        window: &JoinWindow,
-        relay_start: u64,
-        least_each_way: Option<u64>,
-    ) -> Vec<u64> {
-        self.series
-            .iter()
-            .filter(|series| series.is_player(least_each_way.unwrap_or(1)))
-            .filter_map(|series| {
-                let last = series
-                    .packets
-                    .iter()
-                    .filter(|packet| timeline.run(packet.time) == Some(window.join.number))
-                    .map(|packet| packet.time)
-                    .max()?;
-                let is_silent = !series.packets.iter().any(|packet| {
-                    window.join.end.is_none_or(|end| packet.time >= end)
-                        && window.next_session.is_none_or(|next| packet.time < next)
-                });
-                is_silent.then(|| last.abs_diff(relay_start))
-            })
-            .collect()
-    }
-
-    fn together(&self, timeline: &Timeline, least_each_way: Option<u64>) -> (Longest, Outcome) {
-        let mut within = Longest::new();
-        let mut fewest: Option<u64> = None;
-        let mut joins = 0_usize;
-        for window in join_windows(timeline) {
-            let Some(at) = self.relay_start(timeline, window.playing) else {
-                continue;
-            };
-            let distances = self.silent_players(timeline, &window, at, least_each_way);
-            if !distances.is_empty() {
-                joins = joins.saturating_add(1);
-                let count = u64::try_from(distances.len()).unwrap_or(u64::MAX);
-                fewest = Some(fewest.map_or(count, |present_fewest| present_fewest.min(count)));
-                within.add_all(distances.into_iter());
-            }
-        }
-        let together = fewest.map_or_else(
-            || Outcome::NotMeasured(Unmeasured::NoRelayedJoin),
-            |present_fewest| Outcome::Measured {
-                value: MeasuredValue::Peers(present_fewest),
-                count: joins,
-                evidence: Evidence::Joins,
-            },
-        );
-        (within, together)
-    }
-
     fn voice(&self, timeline: &Timeline) -> (Outcome, Outcome) {
         let is_voice = |packet: &&Packet| {
             timeline.segment(packet.time).is_some_and(|segment| {
@@ -387,12 +309,6 @@ impl Facts {
     }
 }
 
-struct JoinWindow {
-    join: Span,
-    playing: Span,
-    next_session: Option<u64>,
-}
-
 fn pairs(packets: &[&Packet]) -> impl Iterator<Item = (u64, u64)> {
     packets
         .iter()
@@ -419,32 +335,4 @@ fn measured(
         },
         None => Outcome::NotMeasured(Unmeasured::Nothing(sample)),
     }
-}
-
-fn join_windows(timeline: &Timeline) -> Vec<JoinWindow> {
-    let runs = timeline.runs();
-    let mut windows = Vec::new();
-    for (position, join) in runs
-        .iter()
-        .enumerate()
-        .filter(|(_, run)| run.activity == Some(Activity::Joining))
-    {
-        let after = runs.iter().skip(position.saturating_add(1));
-        let next_session = after
-            .clone()
-            .find(|run| matches!(run.activity, Some(Activity::Home | Activity::Joining)))
-            .map(|run| run.start);
-        let Some(playing) = after
-            .take_while(|run| next_session.is_none_or(|next| run.start < next))
-            .find(|run| run.activity == Some(Activity::Playing))
-        else {
-            continue;
-        };
-        windows.push(JoinWindow {
-            join: *join,
-            playing: *playing,
-            next_session,
-        });
-    }
-    windows
 }

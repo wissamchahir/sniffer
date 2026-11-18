@@ -40,27 +40,31 @@ An address becomes a player only after at least Packets to show packets go each 
 Every time and count behind the kinds and states, such as Packets to show, comes from an analyser's report of a real recording, as [recording.md](../guides/recording.md) says.
 `sniffer watch --numbers REPORT` shows each peer's kind and state in its Session column, and without a report the column says Unmeasured.
 While capturing live, Sniffer reads the company lists as `sniffer analyse` does, from the AS list built into `sniffer.exe`, so with a report `sniffer watch` names a company server a service, and a relay once its stream turns steady.
-A peer that went quiet together with others shows `Behind relay` once its relay is named.
 
 ## Peer states
 
-| State        | When                                                                              |
-| ------------ | --------------------------------------------------------------------------------- |
-| Active       | Packets keep arriving either way                                                  |
-| Quiet        | No packet either way for longer than an active player's gaps                      |
-| Behind relay | Went quiet together with many others while a relay stream started                 |
-| Left         | No packet either way for longer than any player still in the session              |
-| Paused       | You paused the capture, the adapter went away, or a run failed and kept its peers |
+A peer is joined or left, and Sniffer never decides either from how long a peer was silent, because a silence can always end.
 
-A peer's state follows the packets in both directions, so a server your console keeps sending to stays active.
-A packet either way from a quiet or behind-relay peer makes it active again, without counting a rejoin.
-A packet either way after left starts a new join and counts a rejoin.
-A peer behind a relay also counts as left when its relay leaves.
+| State        | Which packets make it                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------- |
+| Joined       | The peer's first packet, or packets both ways after the peer left                                              |
+| Left         | A player's first packet of the Goodbye size, in either direction                                               |
+| Paused       | You paused the capture, the adapter went away, or a run failed and kept its peers                              |
+
+The Goodbye size is the game's goodbye, which `sniffer analyse` measures as the size of the last packet the console sends most players.
+In GTA Online it's 67 bytes.
+When a player leaves cleanly, both directions stop at once, and about 15 seconds later one goodbye goes each way.
+When a player drops out, the console keeps sending to it for about 15 seconds, and then the console alone sends the goodbye.
+Either way, the player leaves on the first goodbye, and its stay ends at its last packet before it.
+
+A goodbye counts only from a player, so a company server or an unconfirmed address that sends a packet of the same size stays joined.
+After a player left, a packet of the Goodbye size never starts a new stay, so the second goodbye of a clean departure counts no rejoin.
+Any other packet starts a new stay and counts a rejoin once packets have gone both ways since the peer left.
+A game that sends no goodbye, or a player whose console never stops sending to it, keeps the peer joined until the capture ends.
 
 ## A peer's times
 
 A join is one stay, from a peer's first packet to its last.
-A stay behind a relay ends at its relay's last packet, so the time it spent behind the relay counts as stayed.
 A peer's time stayed is the sum of its stays, so the time it was away is left out.
 A stay still open ends at its last packet, not at now.
 `sniffer peer` shows the peer's newest session in your history beside every session, and `sniffer watch --numbers` shows the time stayed for the session it measures.
@@ -76,3 +80,6 @@ The player's own address then goes silent, and their traffic arrives from the re
 | Game server | A company address, like Rockstar's, carrying several players |
 
 Sniffer can't split the players inside a relay, so a relay stays one row.
+Sniffer reads each packet's addresses, ports, size and time, and none of them says which player a relay's packet carries.
+So Sniffer never marks a player as behind a relay, and a player whose traffic moves onto a relay stays joined until its goodbye.
+In the GTA Online recordings of 2026-11-17 and 18, Rockstar's `185.56.65.169` burst 1.2 to 2.4 seconds after every lobby switch, and every player of the old lobby still left with its own goodbye about 15 seconds later.

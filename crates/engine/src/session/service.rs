@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use super::{Owner, Owners, Session};
 use crate::capturing::Feed;
@@ -55,15 +55,13 @@ impl SessionService {
             }
             Feed::Datagram(datagram) => {
                 let owner = self.owners.owner(datagram.remote);
-                let is_join_start = self.session.update(|session| {
-                    let is_join_start = session.has_rejoined(datagram, owner, now.instant);
+                let stay = self.session.update(|session| {
+                    let stay = session.hear(datagram, owner, now.instant);
                     session.saw_feed();
-                    is_join_start
+                    stay
                 });
-                self.history.has_delivered(StorageEvent::Datagram {
-                    datagram,
-                    is_join_start,
-                });
+                self.history
+                    .has_delivered(StorageEvent::Datagram { datagram, stay });
             }
         }
     }
@@ -84,16 +82,6 @@ impl Service for SessionService {
         for feed in feeds {
             self.hear(feed, now);
         }
-    }
-
-    fn due(&self, _now: Moment) -> Option<Instant> {
-        self.session.read(Session::next_wake)
-    }
-
-    fn wake(&mut self, now: Moment) {
-        let moment = self.moment(now);
-        self.session
-            .update(|session| moment.into_iter().for_each(|at| session.advance(at)));
     }
 }
 
