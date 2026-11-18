@@ -12,7 +12,7 @@ use crate::datagram::Datagram;
 use crate::devices::Devices;
 pub use crate::gaps::{Gaps, Ring};
 use crate::hops::HopTrail;
-use crate::ports::PortTrail;
+use crate::ports::{Players, PortTrail};
 use crate::processes::ProcessName;
 use crate::rates::{Peaks, Rates};
 pub use crate::sizes::Average;
@@ -80,6 +80,7 @@ pub struct Flow {
     pub remote_ports: PortTrail,
     pub local_ports: PortTrail,
     pub hops: Option<HopTrail>,
+    pub remote_players: Players,
 }
 
 impl Flow {
@@ -93,6 +94,7 @@ impl Flow {
             remote_ports: PortTrail::of(datagram.ports.remote),
             local_ports: PortTrail::of(datagram.ports.local),
             hops: None,
+            remote_players: Players::default(),
         }
     }
 
@@ -115,6 +117,9 @@ impl Flow {
                 Some(trail) => trail.add(header.hop_limit),
                 None => self.hops = Some(HopTrail::of(header.hop_limit)),
             }
+        }
+        if datagram.direction.is_received() {
+            self.remote_players.heard(datagram.ports.remote);
         }
     }
 

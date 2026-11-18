@@ -116,6 +116,18 @@ fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
             }),
         ),
         (
+            "pauses",
+            Json::list(&facts.pauses, |pause| {
+                Json::Object(vec![
+                    ("at_seconds", since(pause.start)),
+                    (
+                        "length_seconds",
+                        Json::Seconds(Duration::from_micros(pause.length)),
+                    ),
+                ])
+            }),
+        ),
+        (
             "notes",
             Json::list(&facts.notes, |(time, note)| {
                 Json::Object(vec![
@@ -194,7 +206,7 @@ mod tests {
         let trimmed_report = report.strip_suffix('\n').unwrap_or_default();
         for part in [
             format!("{{\"recording\":{},", export::json_text(&name)),
-            "\"observed_seconds\":2,\"runs\":1,\"packets\":2,\"ending\":\"ended\",\"kernel\":[],\"notes\":[{\"at_seconds\":1,\"text\":\"home\"}],".to_owned(),
+            "\"observed_seconds\":2,\"runs\":1,\"packets\":2,\"ending\":\"ended\",\"kernel\":[],\"pauses\":[],\"notes\":[{\"at_seconds\":1,\"text\":\"home\"}],".to_owned(),
             "\"peers\":[{\"address\":\"81.2.0.1\",\"country\":\"RU\",\"network_number\":12389,\"network_name\":\"PJSC Rostelecom\",\"owner\":\"unlisted\",\"sent_packets\":1,\"sent_bytes\":60,\"received_packets\":1,\"received_bytes\":60}],".to_owned(),
             format!("\"report\":{},", export::json_text(trimmed_report)),
             format!("\"numbers\":{}}}\n", export::json_text(&saved)),
@@ -202,6 +214,33 @@ mod tests {
             assert!(json.output.contains(&part), "{part}\n{}", json.output);
         }
         reference::assert_documented("analyse", &json.output);
+    }
+
+    #[test]
+    fn names_each_pause_in_its_json() {
+        let recording = Recording::new();
+        let paused = evening().replace(
+            "1793999002.000000 closed 1\n1793999002.000000 ended\n",
+            "1793999002.000000 paused 1\n\
+             1793999022.300000 resumed 2 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}\n\
+             1793999023.000000 closed 2\n1793999023.000000 ended\n",
+        );
+        fs::write(&recording.file, paused).expect("the recording is written");
+        let json = run_without_engine(&["analyse", recording.path(), "--json"]);
+        assert_eq!((json.code, json.errors.as_str()), (0, ""));
+        assert!(
+            json.output
+                .contains("\"pauses\":[{\"at_seconds\":2,\"length_seconds\":20.3}],"),
+            "{}",
+            json.output
+        );
+        let text = run_without_engine(&["analyse", recording.path()]);
+        assert!(
+            text.output
+                .contains("- Paused from 2.000000 s for 20.300000 s\n"),
+            "{}",
+            text.output
+        );
     }
 
     #[test]

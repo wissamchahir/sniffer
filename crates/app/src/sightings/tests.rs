@@ -64,6 +64,7 @@ fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
             received_rates: Rates::default(),
             remote_ports: PortTrail::of(6672),
             local_ports: PortTrail::of(6672),
+            remote_players: 1,
             received_gaps: None,
             hops: None,
             last_packet: before(now(), Duration::from_secs(120)),
@@ -782,4 +783,65 @@ fn shows_a_peers_hops_in_the_watch_table_and_its_details_with_the_source_and_cha
     );
     let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
     assert!(!types.contains("Hops"), "{types}");
+}
+
+fn shared(mut shown: Sighting, players: usize) -> Sighting {
+    if let Some(traffic) = shown.traffic.as_mut() {
+        traffic.remote_players = players;
+    }
+    shown
+}
+
+#[test]
+fn shows_two_players_on_the_row_beside_the_rate_factor() {
+    let mut two = shared(sighting([203, 0, 113, 34], None), 2);
+    two.rate_factors = Some(fast());
+    assert_eq!(super::factor(&two), "4.0x packets, 4.1x bytes, 2 players");
+    let sightings = Sightings {
+        rows: vec![two],
+        ..Sightings::default()
+    };
+    let watch = render(
+        &capture(),
+        &sightings,
+        now(),
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
+    );
+    assert!(
+        watch.lines().any(|line| line.contains("203.0.113.34")
+            && line.contains("4.0x packets, 4.1x bytes, 2 players")),
+        "{watch}"
+    );
+}
+
+#[test]
+fn shows_players_alone_when_the_rate_factor_is_unknown_and_nothing_for_one_player() {
+    assert_eq!(
+        super::factor(&shared(sighting([203, 0, 113, 34], None), 2)),
+        "2 players"
+    );
+    let mut one = shared(sighting([203, 0, 113, 34], None), 1);
+    one.rate_factors = Some(fast());
+    assert_eq!(super::factor(&one), "4.0x packets, 4.1x bytes");
+    assert_eq!(
+        super::factor(&shared(sighting([203, 0, 113, 34], None), 1)),
+        "Unknown"
+    );
+}
+
+#[test]
+fn names_the_players_in_a_peers_details_only_when_there_are_two_or_more() {
+    let line = |players| {
+        super::peer_details(&shared(sighting([203, 0, 113, 34], None), players), None)
+            .into_iter()
+            .find(|line| line.starts_with("Players"))
+    };
+    assert_eq!(
+        line(2).as_deref(),
+        Some("Players: 2 players, the peer kept sending from more than one port at once")
+    );
+    assert_eq!(line(1), None);
 }

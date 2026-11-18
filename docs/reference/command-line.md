@@ -601,6 +601,8 @@ The Sent rate and Received rate columns count the packets in the last whole seco
 The Rate factor column divides the peer's packets, and its bytes, in that same second, sent and received together, by the mean of the peers that spoke in it, and shows tenths as `4.0x packets, 4.1x bytes`, so `1.0x` is the session's own average.
 A peer a hide rule hides is left out of the mean, and the column says `Unknown` when no peer spoke in that second.
 Sniffer sets no cut-off for a high rate, since no source gives one, so the factor is always shown and you decide what is high.
+When two or more players share one address, the Rate factor cell ends with `2 players`, since one address then carries every player's packets, and `sniffer peer` prints a `Players` line with the same count.
+A cell with no factor shows `2 players` alone, and an address with one player shows nothing extra.
 The Hops column counts the routers between the peer and you, from the hop limit, the IPv4 time to live or the IPv6 hop limit, of the packets the peer sent.
 Each router lowers the limit by one, so Sniffer subtracts the limit from the nearest start value at or above it: 64, which IANA's IP Time to Live Parameter registry gives as the recommended default, 128, which Microsoft gives as the default of Windows' `DefaultTTL`, or 255, the largest the field holds.
 A peer that sent with a limit of 50 is 14 hops away, and one that sent with 114 is 14 hops away from a start of 128.
@@ -1373,7 +1375,7 @@ Usage: `sniffer analyse FILE [--save NEW] [--json]`
 
 `sniffer analyse FILE` prints the report, and `--save NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
 Both are in [recording.md](../guides/recording.md), and the file is in [recording-format.md](recording-format.md).
-With `--json`, it prints the `recording`'s name, `observed_seconds`, the `runs` and `packets` counts, the `ending`, one of `ended`, `cut` and `unended`, the `kernel` counts of each run, the `notes`, each `at_seconds` since the first entry, `peers`, each with the names `watch --save` uses for its address, place, network, owner and traffic, and the whole `report` and `numbers` as the text prints them, since `watch --numbers` reads the numbers as text.
+With `--json`, it prints the `recording`'s name, `observed_seconds`, the `runs` and `packets` counts, the `ending`, one of `ended`, `cut` and `unended`, the `kernel` counts of each run, each of the `pauses` with the `at_seconds` it began since the first entry and its `length_seconds`, the `notes`, each `at_seconds` since the first entry, `peers`, each with the names `watch --save` uses for its address, place, network, owner and traffic, and the whole `report` and `numbers` as the text prints them, since `watch --numbers` reads the numbers as text.
 
 #### Options
 
@@ -1390,16 +1392,17 @@ sniffer analyse evening.recording --save evening-numbers
 sniffer analyse evening.recording --json
 ```
 
-From a test run of `sniffer analyse test.recording --json`, with `report` and `numbers` cut to their first lines:
+From a test run of `sniffer analyse test.recording --json` on a recording paused once, with `report` and `numbers` cut to their first lines:
 
 ```json
 {
   "recording": "test.recording",
   "observed_seconds": 2,
-  "runs": 1,
+  "runs": 2,
   "packets": 2,
   "ending": "ended",
   "kernel": [],
+  "pauses": [{ "at_seconds": 2, "length_seconds": 20.3 }],
   "notes": [{ "at_seconds": 1, "text": "home" }],
   "peers": [
     {
@@ -1414,7 +1417,7 @@ From a test run of `sniffer analyse test.recording --json`, with `report` and `n
       "received_bytes": 60
     }
   ],
-  "report": "# Recording test.recording\n\n## Recording\n\n- Observed for 2.000000 s, in 1 runs, 2 packets, ended\n",
+  "report": "# Recording test.recording\n\n## Recording\n\n- Observed for 2.000000 s, in 2 runs, 2 packets, ended\n",
   "numbers": "## Session numbers\n\n- Recording: test.recording, 2.000000 s, 2 packets\n"
 }
 ```

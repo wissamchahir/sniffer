@@ -79,6 +79,7 @@ fn peer(packets: u64) -> Sighting {
             received_rates: Rates::default(),
             remote_ports: PortTrail::of(3074),
             local_ports: PortTrail::of(3074),
+            remote_players: 1,
             received_gaps: None,
             hops: None,
             last_packet: clock(),

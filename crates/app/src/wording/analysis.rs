@@ -40,6 +40,15 @@ pub(crate) fn report(facts: &Facts) -> String {
         "- Every time below is in seconds since the first entry"
     )
     .unwrap_or_default();
+    for pause in &facts.pauses {
+        writeln!(
+            text,
+            "- Paused from {} s for {} s",
+            since(start, pause.start),
+            Microseconds::of(pause.length)
+        )
+        .unwrap_or_default();
+    }
     for statistics in facts.kernel_statistics() {
         writeln!(
             text,

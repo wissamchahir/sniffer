@@ -228,6 +228,8 @@ pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) ->
                     wording::HOPS_SOURCE,
                 )
             }),
+        players(sighting)
+            .map(|shown| sourced(wording::PLAYERS_LABEL, &shown, wording::PLAYERS_SOURCE)),
         process(sighting).map(|process| {
             sourced(
                 wording::PROCESS_HEADING,
@@ -532,11 +534,18 @@ fn rate(rates: Option<Rates>, now: SystemTime) -> String {
     )
 }
 
+fn players(sighting: &Sighting) -> Option<String> {
+    wording::players(sighting.traffic?.remote_players)
+}
+
 fn factor(sighting: &Sighting) -> String {
-    sighting
-        .rate_factors
-        .and_then(wording::rate_factor)
-        .unwrap_or_else(|| UNKNOWN.to_owned())
+    let factors = sighting.rate_factors.and_then(wording::rate_factor);
+    match (factors, players(sighting)) {
+        (Some(shown_factors), Some(shown_players)) => format!("{shown_factors}, {shown_players}"),
+        (Some(shown_factors), None) => shown_factors,
+        (None, Some(shown_players)) => shown_players,
+        (None, None) => UNKNOWN.to_owned(),
+    }
 }
 
 fn hops_column(sighting: &Sighting) -> String {

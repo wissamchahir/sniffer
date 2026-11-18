@@ -111,8 +111,9 @@ A recording cut short by a crash is read up to its last whole line.
 
 ## The report
 
-`sniffer analyse FILE` reads a recording and prints its report: how long it observed and how it ended, the kernel's drops, every note, and each peer's network, traffic, packet sizes and gaps between packets each way.
-A gap is measured only between two packets of one live stretch, so a pause never reads as a silence.
+`sniffer analyse FILE` reads a recording and prints its report: how long it observed and how it ended, each pause with the time it began and how long it lasted, the kernel's drops, every note, and each peer's network, traffic, packet sizes and gaps between packets each way.
+A gap is measured only between two packets of one live stretch, so a pause never reads as a silence, and the report names each pause apart, as `Paused from 350.012793 s for 20.300000 s`, in seconds since the first entry.
+A pause the recording never resumed from has no length, so the report leaves it out.
 Sizes and gaps are summed up in five numbers, the minimum, the quartiles, the median and the maximum, each at the nearest rank.
 Each peer also gets, for each direction, how many packets had each IP length, each source port and each destination port, written `VALUE x COUNT` from the smallest value up, with the largest length named at the end of the lengths.
 A sent packet's source port is your device's, and a received packet's source port is the peer's.

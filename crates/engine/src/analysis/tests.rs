@@ -4,8 +4,8 @@ use std::slice;
 
 use super::numbers::Prose;
 use super::{
-    Counts, Ending, Facts, FragmentationCounts, NetworkOwners, OneWay, Owner, Packet, RunCounter,
-    Spread, gaps, gather, owner,
+    Counts, Ending, Facts, FragmentationCounts, NetworkOwners, OneWay, Owner, Packet, Pause,
+    RunCounter, Spread, gaps, gather, owner,
 };
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
@@ -214,6 +214,46 @@ fn names_the_owner_of_a_built_in_address_as_the_analyser_does() {
     }
     let unlocated = IpAddr::V6("2606:4700:4700::1111".parse().expect("an address"));
     assert_eq!(owners.owner(unlocated), Owner::Unlisted);
+}
+
+#[test]
+fn names_each_pause_with_its_start_and_length() {
+    let text = recording(&[
+        line(0, STARTED),
+        packet(1000, "sent", PLAYER, 100),
+        line(5000, "paused 1"),
+        line(
+            25_300,
+            "resumed 2 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}",
+        ),
+        packet(26_000, "received", PLAYER, 130),
+        line(30_000, "paused 2"),
+        line(
+            31_000,
+            "resumed 3 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}",
+        ),
+        line(40_000, "paused 3"),
+        line(41_000, "closed 3"),
+        line(41_000, "ended"),
+    ]);
+    let gathered = facts(&text);
+    assert_eq!(
+        gathered.pauses,
+        [
+            Pause {
+                start: 1_793_999_005_000_000,
+                length: 20_300_000
+            },
+            Pause {
+                start: 1_793_999_030_000_000,
+                length: 1_000_000
+            },
+        ]
+    );
+    assert_eq!(
+        facts(&recording(&[line(0, STARTED), line(5000, "closed 1")])).pauses,
+        []
+    );
 }
 
 #[test]

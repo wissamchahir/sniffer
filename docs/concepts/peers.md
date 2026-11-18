@@ -21,6 +21,17 @@ Players join the lobby by that port, and in the recordings of 2026-11-17 and 18 
 No Rockstar or Microsoft address ever got a packet on the game's port in those recordings, and Sony's party chat is not in them, so a Sony address that never got one stays a party host.
 Such an address counts as a player, and `sniffer analyse` counts it as a player when it measures the session numbers, but its Owner column still says PartyHost, because the Owner column names the network and the Session column says what the peer did.
 
+## Players behind one address
+
+Two players on one home connection reach you from one address, and Sniffer's table has one row for it.
+Each player's console uses its own UDP port, so `203.0.113.34` sent from port 1043 and from port 6672 at the same time for over 1,000 seconds in the recording of 2026-11-17, at about 13.8 packets a second against 7.6 for one player.
+Sniffer looks at the source port of every packet the peer sent, never at the ports your console sent to, since your console also probes extra ports when a player joins.
+A port counts as a player once packets came back to it more than once after another port had sent, so a player who only changed ports does not count twice.
+In the same recordings `203.0.113.32` and `203.0.113.33` switched ports and returned to the old port once, and `203.0.113.34` returned to each of its two ports thousands of times, as [measurements.md](../reference/measurements.md) says.
+The row's Rate factor cell then ends with `2 players`, and `sniffer peer` prints a `Players` line, because one address carries more than one player's packets and its Rate factor is no single player's.
+Sniffer tracks 4 source ports per address, so it never names more than 4 players for one address.
+No timer decides this, only the order in which the ports sent.
+
 ## A peer's owner
 
 Sniffer also says whose network a peer is on, the same class `sniffer analyse` gives it.

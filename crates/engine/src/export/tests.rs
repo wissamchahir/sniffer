@@ -79,6 +79,7 @@ fn sighting(address: IpAddr) -> Sighting {
             received_rates,
             remote_ports,
             local_ports,
+            remote_players: 1,
             received_gaps,
             hops: Some(HopTrail {
                 last: 50,

@@ -21,6 +21,29 @@ fn facts(lines: &[String]) -> Facts {
 }
 
 #[test]
+fn names_each_pause_in_the_report_after_the_time_note() {
+    let written = report(&facts(&[
+        line(0, STARTED),
+        packet(1000, "sent", PLAYER, 100),
+        line(350_000, "paused 1"),
+        line(
+            370_300,
+            "resumed 2 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}",
+        ),
+        line(380_000, "closed 2"),
+        line(380_000, "ended"),
+    ]));
+    assert!(
+        written.contains(
+            "- Observed for 359.700000 s, in 2 runs, 1 packets, ended\n- Every time below is in seconds since the first entry\n- Paused from 350.000000 s for 20.300000 s\n"
+        ),
+        "{written}"
+    );
+    let unpaused = report(&facts(&[line(0, STARTED), line(1000, "closed 1")]));
+    assert!(!unpaused.contains("Paused"), "{unpaused}");
+}
+
+#[test]
 fn words_the_recording_its_notes_and_each_peer() {
     let written = report(&facts(&[
         line(0, STARTED),

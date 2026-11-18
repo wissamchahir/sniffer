@@ -31,8 +31,8 @@ Sniffer counts the packets that arrive from an address before your console sends
 With a device chosen, Sniffer counts the packets from every other device as one number, and the frame shows that number when it isn't 0.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 A peer's time between packets covers its latest 64 received gaps, and a join with fewer than two received packets has none.
-At 20,000 peers the table held 14,952,112 bytes, and 14,972,112 bytes with one snapshot, measured on a Windows 11 machine with 8 logical cores on 2026-11-18 with `cargo test --workspace --locked -p sniffer-engine --test memory -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
-`keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every test run on Windows and fails above 758 bytes a peer, above 15,699,717 bytes at 20,000 peers, and above 21,000 bytes for one snapshot of them, 5% over the measured values.
+At 20,000 peers the table held 15,272,112 bytes, and 15,292,112 bytes with one snapshot, measured on a Windows 11 machine with 8 logical cores on 2026-11-18 with `cargo test --workspace --locked -p sniffer-engine --test memory -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
+`keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every test run on Windows and fails above 774 bytes a peer, above 16,035,717 bytes at 20,000 peers, and above 21,000 bytes for one snapshot of them, 5% over the measured values.
 Each peer keeps the first 8 ports it used between its first and last, shows `and more` for any beyond them, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
 
 ## Snapshots

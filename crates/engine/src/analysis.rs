@@ -234,6 +234,12 @@ impl RecordingName {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pause {
+    pub start: u64,
+    pub length: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
     pub name: RecordingName,
@@ -241,6 +247,7 @@ pub struct Facts {
     pub last: Option<u64>,
     pub observed: u64,
     pub runs: Vec<RunNumber>,
+    pub pauses: Vec<Pause>,
     pub statistics: Vec<RunStatistics>,
     pub notes: Vec<(u64, String)>,
     pub ending: Ending,
@@ -289,6 +296,7 @@ struct Tally<'locate> {
     facts: Facts,
     index: HashMap<IpAddr, usize>,
     run_counter: RunCounter,
+    paused_since: Option<u64>,
     runs: Runs,
     locate: &'locate dyn Fn(IpAddr) -> Location,
 }
@@ -300,11 +308,28 @@ impl Tally<'_> {
         self.facts.first = Some(self.facts.first.map_or(time, |first| first.min(time)));
         self.facts.last = Some(self.facts.last.map_or(time, |last| last.max(time)));
         match lifecycle {
-            Some(RunLifecycle::Started | RunLifecycle::Resumed) => {
+            Some(RunLifecycle::Started) => {
+                self.paused_since = None;
                 let closed = self.run_counter.open(time);
                 self.close(closed);
             }
-            Some(RunLifecycle::Paused | RunLifecycle::Closed) => {
+            Some(RunLifecycle::Resumed) => {
+                if let Some(start) = self.paused_since.take() {
+                    self.facts.pauses.push(Pause {
+                        start,
+                        length: time.saturating_sub(start),
+                    });
+                }
+                let closed = self.run_counter.open(time);
+                self.close(closed);
+            }
+            Some(RunLifecycle::Paused) => {
+                self.paused_since = Some(time);
+                let closed = self.run_counter.close(time);
+                self.close(closed);
+            }
+            Some(RunLifecycle::Closed) => {
+                self.paused_since = None;
                 let closed = self.run_counter.close(time);
                 self.close(closed);
             }
@@ -388,6 +413,7 @@ pub fn gather(
             last: None,
             observed: 0,
             runs: Vec::new(),
+            pauses: Vec::new(),
             statistics: Vec::new(),
             notes: Vec::new(),
             ending: Ending::Unended,
@@ -397,6 +423,7 @@ pub fn gather(
         },
         index: HashMap::new(),
         run_counter: RunCounter::Before,
+        paused_since: None,
         runs: Runs::new(),
         locate,
     };
