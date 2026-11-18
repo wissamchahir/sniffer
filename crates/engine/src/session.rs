@@ -104,6 +104,33 @@ impl Join {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lobby {
+    pub since: SystemTime,
+    pub players: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LobbyStart {
+    after: Option<SystemTime>,
+    since: Option<SystemTime>,
+}
+
+impl LobbyStart {
+    fn holds(self, stay: &Join) -> bool {
+        self.after.is_none_or(|after| stay.first_packet > after)
+    }
+
+    fn joined(&mut self, stay: &Join) {
+        if self.holds(stay) {
+            self.since = Some(
+                self.since
+                    .map_or(stay.first_packet, |since| since.min(stay.first_packet)),
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Idle,
     Live,
@@ -285,6 +312,7 @@ pub struct Session {
     arrival_order: Vec<IpAddr>,
     seen: Duration,
     feeds_seen: u64,
+    lobby: LobbyStart,
 }
 
 impl Session {
@@ -298,6 +326,7 @@ impl Session {
             arrival_order: Vec::new(),
             seen: Duration::ZERO,
             feeds_seen: 0,
+            lobby: LobbyStart::default(),
         }
     }
 
@@ -314,6 +343,11 @@ impl Session {
     }
 
     #[must_use]
+    pub(crate) fn is_live(&self) -> bool {
+        self.phase == Phase::Live
+    }
+
+    #[must_use]
     pub fn feeds_seen(&self) -> u64 {
         self.feeds_seen
     }
@@ -322,7 +356,7 @@ impl Session {
         self.feeds_seen = self.feeds_seen.saturating_add(1);
     }
 
-    fn apply(&mut self, lifecycle: RunLifecycle, at: SystemTime, instant: Instant) {
+    pub(crate) fn apply(&mut self, lifecycle: RunLifecycle, at: SystemTime, instant: Instant) {
         match lifecycle {
             RunLifecycle::Started => self.start(),
             RunLifecycle::Resumed => self.resume(at, instant),
@@ -361,7 +395,7 @@ impl Session {
         }
     }
 
-    fn hear(&mut self, datagram: Datagram, owner: Owner, instant: Instant) -> Stay {
+    pub(crate) fn hear(&mut self, datagram: Datagram, owner: Owner, instant: Instant) -> Stay {
         if self.phase == Phase::Idle {
             self.start();
         }
@@ -376,7 +410,59 @@ impl Session {
             Track::starting(owner, &datagram, now)
         });
         track.owner = owner;
-        track.hear(&datagram, now, &self.numbers)
+        let was_left = track.presence.is_left();
+        let stay = track.hear(&datagram, now, &self.numbers);
+        let is_left = track.presence.is_left();
+        let is_player = track.kind(&self.numbers) == Kind::Player;
+        let latest = track.latest;
+        match (was_left, is_left) {
+            (false, true) => self.left(&latest),
+            (_, false) if is_player => self.lobby.joined(&latest),
+            _ => {}
+        }
+        stay
+    }
+
+    fn players(&self) -> impl Iterator<Item = &Track> {
+        self.tracks
+            .values()
+            .filter(|track| track.kind(&self.numbers) == Kind::Player)
+    }
+
+    fn left(&mut self, leaver: &Join) {
+        let end = leaver.last_packet;
+        let (present, gone) = self
+            .players()
+            .filter(|track| {
+                track.latest.first_packet <= end
+                    && (!track.presence.is_left() || track.latest.last_packet >= end)
+            })
+            .fold((0_usize, 0_usize), |(present, gone), track| {
+                (
+                    present.saturating_add(1),
+                    gone.saturating_add(usize::from(track.presence.is_left())),
+                )
+            });
+        if gone.saturating_mul(2) > present {
+            self.lobby = LobbyStart {
+                after: Some(end),
+                since: self
+                    .players()
+                    .filter(|track| !track.presence.is_left() && track.latest.first_packet > end)
+                    .map(|track| track.latest.first_packet)
+                    .min(),
+            };
+        }
+    }
+
+    #[must_use]
+    pub fn lobby(&self) -> Option<Lobby> {
+        let since = self.lobby.since?;
+        let players = self
+            .players()
+            .filter(|track| !track.presence.is_left())
+            .count();
+        Some(Lobby { since, players })
     }
 
     #[must_use]

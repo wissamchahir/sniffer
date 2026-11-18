@@ -17,7 +17,7 @@ use crate::peers::{Peer, Peers, Traffic};
 use crate::ports::PortTrail;
 use crate::processes::ProcessName;
 use crate::rates::{Factors, Rate, Rates, factors};
-use crate::session::{Kind, Owner, State};
+use crate::session::{Kind, Lobby, Owner, State};
 use crate::source::{Source, Sourced};
 use crate::storage::Problem;
 
@@ -116,6 +116,7 @@ pub struct Sightings {
     pub rows: Vec<Sighting>,
     pub devices: Vec<DeviceSighting>,
     pub is_measured: bool,
+    pub lobby: Option<Lobby>,
     pub problems: Vec<Problem>,
 }
 

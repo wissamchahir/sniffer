@@ -275,6 +275,9 @@ pub(crate) enum DownloadState {
 
 impl DownloadState {
     pub(crate) fn can_start(self, entry: &CatalogueEntry) -> bool {
+        if !entry.is_served {
+            return false;
+        }
         match self {
             Self::Unavailable => false,
             Self::Ready => true,

@@ -341,6 +341,7 @@ fn names_one_file_for_a_list_and_the_stamp_its_source_uses() {
             },
         }),
         is_built_in: false,
+        is_served: true,
         every: Every::Days(1),
         credit: None,
     };
@@ -395,6 +396,8 @@ fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
     assert!(DownloadState::Capturing.can_start(catalogue_entry("cloudflare")));
     assert!(!DownloadState::Capturing.can_start(catalogue_entry("ipverse")));
     assert!(!DownloadState::Unavailable.can_start(catalogue_entry("cloudflare")));
+    assert!(!DownloadState::Ready.can_start(catalogue_entry("network-tables")));
+    assert!(!DownloadState::Capturing.can_start(catalogue_entry("network-tables")));
 }
 
 #[test]

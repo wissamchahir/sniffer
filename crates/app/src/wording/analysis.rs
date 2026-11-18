@@ -4,12 +4,13 @@ use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasu
 use std::fmt::Display;
 
 use sniffer_engine::VariantArray as _;
-use sniffer_engine::analysis::{Counted, Counts, Ending, Facts, Series, Spread};
+use sniffer_engine::analysis::{Counted, Counts, Ending, Facts, LobbyStretch, Series, Spread};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::microseconds::Microseconds;
-use sniffer_engine::session::{Measurement, Owner};
+use sniffer_engine::session::{Measurement, Owner, Refusal};
 
 use super::general::NONE;
+use super::session::{players, uncounted_lobbies};
 
 const UNNAMED_RECORDING: &str = "the recording";
 
@@ -40,6 +41,15 @@ pub(crate) fn report(facts: &Facts) -> String {
         "- Every time below is in seconds since the first entry"
     )
     .unwrap_or_default();
+    for pause in &facts.pauses {
+        writeln!(
+            text,
+            "- Paused from {} s for {} s",
+            since(start, pause.start),
+            Microseconds::of(pause.length)
+        )
+        .unwrap_or_default();
+    }
     for statistics in facts.kernel_statistics() {
         writeln!(
             text,
@@ -60,6 +70,44 @@ pub(crate) fn report(facts: &Facts) -> String {
             start,
             facts.can_hold_syns,
         ));
+    }
+    text
+}
+
+pub(crate) fn lobbies(facts: &Facts, lobbies: &Result<Vec<LobbyStretch>, Refusal>) -> String {
+    let start = facts.first.unwrap_or_default();
+    let mut text = "\n## Lobbies\n\n".to_owned();
+    let stretches = match lobbies {
+        Ok(stretches) => stretches,
+        Err(refused) => {
+            writeln!(text, "- {}", uncounted_lobbies(refused)).unwrap_or_default();
+            return text;
+        }
+    };
+    if stretches.is_empty() {
+        writeln!(text, "- No player joined").unwrap_or_default();
+    }
+    for stretch in stretches {
+        writeln!(
+            text,
+            "- Lobby since {} s, {}",
+            since(start, stretch.since),
+            players(stretch.players)
+        )
+        .unwrap_or_default();
+        for typed in &stretch.typed {
+            let sniffer = typed.players.map_or_else(
+                || "while Sniffer had no count".to_owned(),
+                |counted| format!("and Sniffer {counted}"),
+            );
+            writeln!(
+                text,
+                "  - At {} s you counted {}, {sniffer}",
+                since(start, typed.at),
+                typed.typed
+            )
+            .unwrap_or_default();
+        }
     }
     text
 }

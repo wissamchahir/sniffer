@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
+use std::ops::Range;
 use std::slice;
 
 use super::numbers::Prose;
 use super::{
-    Counts, Ending, Facts, FragmentationCounts, NetworkOwners, OneWay, Owner, Packet, RunCounter,
-    Spread, gaps, gather, owner,
+    Counts, Ending, Facts, FragmentationCounts, NetworkOwners, OneWay, Owner, Packet, Pause,
+    RunCounter, Spread, gaps, gather, owner,
 };
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
@@ -214,6 +215,46 @@ fn names_the_owner_of_a_built_in_address_as_the_analyser_does() {
     }
     let unlocated = IpAddr::V6("2606:4700:4700::1111".parse().expect("an address"));
     assert_eq!(owners.owner(unlocated), Owner::Unlisted);
+}
+
+#[test]
+fn names_each_pause_with_its_start_and_length() {
+    let text = recording(&[
+        line(0, STARTED),
+        packet(1000, "sent", PLAYER, 100),
+        line(5000, "paused 1"),
+        line(
+            25_300,
+            "resumed 2 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}",
+        ),
+        packet(26_000, "received", PLAYER, 130),
+        line(30_000, "paused 2"),
+        line(
+            31_000,
+            "resumed 3 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}",
+        ),
+        line(40_000, "paused 3"),
+        line(41_000, "closed 3"),
+        line(41_000, "ended"),
+    ]);
+    let gathered = facts(&text);
+    assert_eq!(
+        gathered.pauses,
+        [
+            Pause {
+                start: 1_793_999_005_000_000,
+                length: 20_300_000
+            },
+            Pause {
+                start: 1_793_999_030_000_000,
+                length: 1_000_000
+            },
+        ]
+    );
+    assert_eq!(
+        facts(&recording(&[line(0, STARTED), line(5000, "closed 1")])).pauses,
+        []
+    );
 }
 
 #[test]
@@ -555,4 +596,82 @@ fn sorts_each_peer_by_the_network_that_owns_it() {
     );
     let cut = format!("{unended}1793999002.000000 sent");
     assert_eq!(facts(&cut).ending, Ending::Cut);
+}
+
+fn played(remote: Ipv4Addr, milliseconds: Range<u64>) -> Vec<String> {
+    milliseconds
+        .step_by(500)
+        .flat_map(|moment| {
+            [
+                packet(moment, "sent", remote, 120),
+                packet(moment, "received", remote, 120),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn counts_each_lobby_by_the_players_it_held_longest_while_live_and_beside_each_typed_count() {
+    use crate::analysis::{LobbyStretch, TypedCount};
+    use crate::session::Numbers;
+    use crate::session::numbers::tests::REPORT;
+    let [first, second, third, fourth] = [1, 2, 3, 4].map(|last| Ipv4Addr::new(81, 2, 0, last));
+    let mut lines = vec![line(0, STARTED)];
+    let mut traffic: Vec<String> = [first, second]
+        .into_iter()
+        .flat_map(|player| played(player, 1_000..10_001))
+        .chain(
+            [third, fourth]
+                .into_iter()
+                .flat_map(|player| played(player, 13_000..40_001)),
+        )
+        .chain([first, second].into_iter().flat_map(|player| {
+            [
+                packet(25_000, "received", player, 67),
+                packet(25_010, "sent", player, 67),
+            ]
+        }))
+        .collect();
+    traffic.push(line(26_000, "paused 1"));
+    traffic.push(line(30_000, "note count 3"));
+    traffic.push(line(
+        37_000,
+        "resumed 2 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}",
+    ));
+    traffic.push(line(38_000, "note count 2"));
+    traffic.push(line(39_000, "note countdown 5"));
+    traffic.push(line(39_000, "note count five"));
+    traffic.sort();
+    lines.extend(traffic);
+    lines.push(line(40_000, "closed 2"));
+    lines.push(line(40_000, "ended"));
+    let text = recording(&lines);
+    let numbers = Numbers::read(REPORT).expect("the report reads");
+    let microseconds = |milliseconds: u64| (1_793_999_000_000 + milliseconds) * 1_000;
+    assert_eq!(
+        super::lobbies(&facts(&text), numbers, text.as_bytes()),
+        Ok(vec![
+            LobbyStretch {
+                since: microseconds(1_000),
+                players: 2,
+                typed: Vec::new(),
+            },
+            LobbyStretch {
+                since: microseconds(13_000),
+                players: 4,
+                typed: vec![
+                    TypedCount {
+                        at: microseconds(30_000),
+                        typed: 3,
+                        players: None,
+                    },
+                    TypedCount {
+                        at: microseconds(38_000),
+                        typed: 2,
+                        players: Some(2),
+                    },
+                ],
+            },
+        ])
+    );
 }

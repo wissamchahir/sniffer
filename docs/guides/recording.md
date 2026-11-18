@@ -18,6 +18,7 @@ It saves every packet the capture keeps, one line each, and never a byte of its 
 | The end                  | That the recording stopped cleanly                                                                                                                                                          |
 
 Six notes mark what you are doing at the console: `home`, `joining`, `playing`, `idle`, `party on` and `party off`.
+When you know how many other players are in the lobby, type `count` and the number, such as `count 23`, and the report puts your count beside Sniffer's.
 Typing `pause` or `resume` while recording saves a paused or resumed line instead of a note, so the file shows where the capture stopped and carried on.
 Sniffer never overwrites a file, and a recording holds your peers' public addresses and the hardware addresses of the devices on your side, so keep it on the PC.
 
@@ -39,10 +40,11 @@ One evening's recording at the console can measure every number the peer rules n
 | 5    | Join a public session, as its loading screen starts               | `joining`   | The end of the home stretch                      |
 | 6    | The moment you can move                                           | `playing`   | Stream gap                                       |
 | 7    | Play for a long stretch, while other players come and go          | nothing     | Goodbye size, from each player who leaves        |
-| 8    | Open a menu, pause, or step away                                  | `idle`      | The end of the playing stretch                   |
-| 9    | Back in the game                                                  | `playing`   | The end of the idle stretch                      |
-| 10   | Leave to the home screen                                          | `home`      | The end of the session                           |
-| 11   | Repeat steps 5 to 10 in other sessions, as often as you can       | as above    | More samples of each number                      |
+| 8    | Count the other players in the lobby                              | `count 23`  | Your lobby count, beside Sniffer's               |
+| 9    | Open a menu, pause, or step away                                  | `idle`      | The end of the playing stretch                   |
+| 10   | Back in the game                                                  | `playing`   | The end of the idle stretch                      |
+| 11   | Leave to the home screen                                          | `home`      | The end of the session                           |
+| 12   | Repeat steps 5 to 11 in other sessions, as often as you can       | as above    | More samples of each number                      |
 
 Ctrl+C ends the recording through Sniffer's shutdown, so it keeps every packet and note it holds and writes its end line.
 Name each recording without an address in its name, and `sniffer analyse FILE --save NEW` then saves its session numbers, which name no address, for `sniffer watch --numbers NEW`.
@@ -111,8 +113,9 @@ A recording cut short by a crash is read up to its last whole line.
 
 ## The report
 
-`sniffer analyse FILE` reads a recording and prints its report: how long it observed and how it ended, the kernel's drops, every note, and each peer's network, traffic, packet sizes and gaps between packets each way.
-A gap is measured only between two packets of one live stretch, so a pause never reads as a silence.
+`sniffer analyse FILE` reads a recording and prints its report: how long it observed and how it ended, each pause with the time it began and how long it lasted, the kernel's drops, every note, and each peer's network, traffic, packet sizes and gaps between packets each way.
+A gap is measured only between two packets of one live stretch, so a pause never reads as a silence, and the report names each pause apart, as `Paused from 350.012793 s for 20.300000 s`, in seconds since the first entry.
+A pause the recording never resumed from has no length, so the report leaves it out.
 Sizes and gaps are summed up in five numbers, the minimum, the quartiles, the median and the maximum, each at the nearest rank.
 Each peer also gets, for each direction, how many packets had each IP length, each source port and each destination port, written `VALUE x COUNT` from the smallest value up, with the largest length named at the end of the lengths.
 A sent packet's source port is your device's, and a received packet's source port is the peer's.
@@ -122,6 +125,12 @@ A packet with no IP header fields, which is every packet of a version 1, 2 or 3 
 Each peer's section ends with whether the peer sent a TCP SYN to your device: how many it sent and when the first came, or none.
 A recording before version 4 cannot hold a SYN, so its report says not recorded.
 These counts set no threshold: they are what the recordings of friends' sessions are read against.
+
+Its `## Lobbies` section runs the session model over the recording with the numbers below, and gives each lobby a line such as `- Lobby since 626.582000 s, 24 players`.
+The time is when the lobby's first player sent its first packet, and the count is the one the lobby held longest while the capture ran, from that time to the next lobby's, because the count holds both lobbies for about 15 seconds after a switch.
+Under its lobby, each `count` note gets a line such as `  - At 645.000000 s you counted 22, and Sniffer 24`, with Sniffer's count at the moment of the note.
+When the numbers below can't run the session model, the section says why, such as when the recording has no `home` stretch to measure Packets to show from.
+[peers.md](../concepts/peers.md) says how the session model counts the players in a lobby.
 
 Its last section, `## Session numbers`, holds every number the peer rules need, each with how many samples it came from and how it was measured, and names no address.
 `--save NEW` saves that section alone to a new file.

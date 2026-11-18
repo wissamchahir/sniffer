@@ -797,6 +797,7 @@ Its published state is `recorder::Progress { datagrams, notes, closed, failure }
 It publishes that state on the statistics tick, on a note, on a failure, when a run closes and when the recording ends.
 `Progress::failure` is a `recorder::RecordingFailure { reason: Message }`, why the file could not be written.
 `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words of `recording::Marker`'s variants, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
+`recording::typed_count(note)` reads a note of `count` and a whole number as the players you counted.
 `Recording::note(text)` takes one note a front end read itself, as `Note::new` folds it, and says whether the recorder took it: an empty line or a finished recording takes none.
 `Sniffer::left_behind()` counts the letters the capture service left behind when its queue was full, and a front end adds it to `Recording::left_behind()` to say how many packets a recording missed.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
@@ -816,6 +817,7 @@ let saved = recording.finish().map_err(|error| word_the_recording_error(error))?
 
 A recording is analysed into a Markdown report, the same `sniffer analyse` prints, through `analysis::gather(input, name, &locate)`, and the app writes it in `wording::report`; [recording.md](../guides/recording.md) describes the report, and [recording-format.md](../reference/recording-format.md) the file.
 `Series::syns` holds the time of each TCP SYN a peer sent, in microseconds, and `Facts::can_hold_syns` says whether the recording's version can hold one, which `recording::Entries::can_hold_syns` tells once the first line is read.
+`analysis::lobbies(&facts, numbers, input)` reads the recording again through the session model and gives one `analysis::LobbyStretch` for each lobby, with `since`, `players`, the count it held longest while live, and `typed: Vec<TypedCount>`, each `count` note's `at`, `typed` and Sniffer's `players` then.
 `Facts::section(prose)` writes the session numbers in the format `Numbers::read` reads back, and asks `prose` for each sentence in it, an `analysis::numbers::Prose`.
 
 ## The session model
@@ -854,6 +856,7 @@ for row in &sightings.rows {
 | `sightings::SessionSighting` | `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                    |
 | `times::Times`               | `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                                     |
 | `times::Overview`           | `last_session: Option<Times>`, `all_time: Option<Times>`                                                                                                                                                                                                                                        |
+| `session::Lobby`             | `since`, the first packet of the lobby's first player, and `players`, the players that are joined                                                                                                                                                                                             |
 | `session::Phase`             | `Idle`, `Live`, `Paused`, `Closed`                                                                                                                                                                                                                                                              |
 | `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, `analysis::NetworkOwners` reads the company networks from the AS list built into the .exe, as `analysis::owner` does for `sniffer analyse`, and `EveryAddressUnlisted` says `Unlisted` for all         |
 | `session::Numbers`           | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                                                                                                                                                                          |
@@ -988,10 +991,11 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 `Sniffer::sightings()` reads the capture, lookups, lists and session once each, reads storage for the rules and then for the labels and notes, and joins the snapshots into one `sightings::Sightings`.
 From the capture it keeps the peer table and the devices of that one read, shared and not copied, so every row's traffic comes from the same snapshot.
 The rules it sorts by come from the storage service's published notebook, so no caller builds a rule book.
-`Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
+`Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured`, `lobby: Option<session::Lobby>` and `problems`, and a `Sighting` carries everything a window shows about one peer.
 `Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates`, `remote_ports`, `local_ports`, `received_gaps`, `hops: Option<HopTrail>` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `is_tunnel`, true for a 6to4 or Teredo address by the IANA IPv6 special registry, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `note`, `seen_before: Option<u64>`, the sessions it appeared in before this run, `hidden_by: Option<Rule>`, `session: Option<SessionSighting>`, the live kind, state, rejoins and times, and `process: Option<ProcessName>`, the program behind the peer on this PC's own traffic.
 Each of `country`, `place`, `network`, `classification`, `organization` and `hostname` has a `*_source: Option<Source>` beside it, and `DeviceSighting.maker` is an `Option<Sourced<String>>`.
 `DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
+`Sightings::lobby` is `Session::lobby()`, the current lobby's `since` and `players`, and is `None` without a session model or before a player joined.
 `Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.
 `Sniffer::sightings_of(&[IpAddr])` joins the same facts for named addresses, with no capture and no hide rule, for `sniffer type`.
 

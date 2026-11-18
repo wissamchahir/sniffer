@@ -23,7 +23,7 @@ pub(crate) use alerts::{
     ALERT_HEADINGS, ALERTS_COMMAND, alert, alert_state, alert_switched, alert_when, notice,
     notice_refused,
 };
-pub(crate) use analysis::{numbers, owner, report};
+pub(crate) use analysis::{lobbies, numbers, owner, report};
 pub(crate) use capture::{
     ADAPTER_HEADINGS, ADAPTERS_COMMAND, CHECKING_NPCAP, DEVICE_HEADINGS, DEVICES_COMMAND,
     LISTING_ADAPTERS, MIRRORING_ON, NO_ADAPTER_LISTED, NO_HARDWARE_ADDRESS, NO_PROCESS_NAME,
@@ -74,7 +74,7 @@ pub(crate) use recording::{
     read_error, recording_error, recording_failure, recording_to, save_failure, saved,
     unanalysable,
 };
-pub(crate) use session::{peer_kind, peer_state, refused_report, unreadable_report};
+pub(crate) use session::{lobby, peer_kind, peer_state, refused_report, unreadable_report};
 #[cfg(test)]
 pub(crate) use settings::setting_takes;
 pub(crate) use settings::{

@@ -1,8 +1,8 @@
 use std::io;
 
-use sniffer_engine::session::{Contradiction, HEADING, Kind, Refusal, State};
+use sniffer_engine::session::{Contradiction, HEADING, Kind, Lobby, Refusal, State};
 
-use super::general::shown;
+use super::general::{counted, shown, utc};
 
 pub(crate) fn peer_kind(kind: Kind) -> &'static str {
     match kind {
@@ -19,6 +19,25 @@ pub(crate) fn peer_state(state: State) -> String {
         State::Left => "left".to_owned(),
         State::Paused => "paused".to_owned(),
     }
+}
+
+pub(crate) fn lobby(lobby: Lobby) -> String {
+    format!(
+        "Lobby since {}, {}",
+        utc(lobby.since),
+        players(lobby.players)
+    )
+}
+
+pub(crate) fn players(count: usize) -> String {
+    counted(count, "player", "players")
+}
+
+pub(crate) fn uncounted_lobbies(refused: &Refusal) -> String {
+    format!(
+        "Not counted, since the session numbers can't run: {}",
+        refusal(refused)
+    )
 }
 
 pub(crate) fn unreadable_report(report: &str, error: &io::Error) -> String {

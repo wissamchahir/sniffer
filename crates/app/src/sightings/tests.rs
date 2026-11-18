@@ -15,7 +15,7 @@ use sniffer_engine::peers::Traffic;
 use sniffer_engine::ports::PortTrail;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::rates::{Factors, Rates};
-use sniffer_engine::session::{Kind, Owner, State};
+use sniffer_engine::session::{Kind, Lobby, Owner, State};
 use sniffer_engine::sightings::{
     DeviceSighting, SessionSighting, Sighting, Sightings, TrafficSighting,
 };
@@ -430,6 +430,10 @@ fn words_one_frame_from_the_typed_sightings() {
             }),
         }],
         is_measured: false,
+        lobby: Some(Lobby {
+            since: before(now(), Duration::from_secs(95)),
+            players: 22,
+        }),
         problems: vec![
             Problem::Held,
             Problem::Failed(ProblemFailure::Refused(DatabaseFailure::Said(
@@ -463,6 +467,14 @@ fn words_one_frame_from_the_typed_sightings() {
         assert!(text.contains(expected), "{expected}\n{text}");
     }
     assert!(!text.contains("Label: 74.125.250.129"));
+    let lobby = "Lobby since 2026-11-07 11:58:25 UTC, 22 players\n";
+    assert!(text.contains(lobby), "{text}");
+    assert!(
+        text.find(lobby) < text.find("Device 192.168.1.17"),
+        "{text}"
+    );
+    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
+    assert!(!types.contains("Lobby since"), "{types}");
 }
 
 #[test]
