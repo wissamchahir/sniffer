@@ -1,3 +1,5 @@
+use std::time::SystemTime;
+
 use crate::adapter::{Adapter, CaptureAdapter, Choice};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
@@ -32,6 +34,7 @@ pub struct Snapshot {
     pub process_choice: Option<ProcessName>,
     pub other_processes: u64,
     pub process_failure: Option<Message>,
+    pub paused_at: Option<SystemTime>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

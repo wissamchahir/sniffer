@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::fmt::{self, Debug, Formatter};
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{Conclusion, Fault, Observation, STATISTICS_INTERVAL, Unopened};
@@ -110,6 +110,7 @@ pub struct CaptureService {
     missed: HashSet<u16>,
     next_reading: Option<Instant>,
     is_on_this_computer: bool,
+    now: SystemTime,
     log: Log,
 }
 
@@ -152,6 +153,7 @@ impl CaptureService {
             missed: HashSet::new(),
             next_reading: None,
             is_on_this_computer: false,
+            now: SystemTime::UNIX_EPOCH,
             log: Log::default(),
         }
     }
@@ -217,9 +219,11 @@ impl CaptureService {
     }
 
     fn apply_with<R>(&mut self, change: impl FnOnce(&mut Capturing) -> (R, Vec<Transition>)) -> R {
+        let now = self.now;
         let (result, mut transitions) = self.capturing.update(|capturing| {
             let (result, transitions) = change(capturing);
             capturing.sent_runs(transitions.len());
+            capturing.keep_time(now);
             (result, transitions)
         });
         while let Some(opening) = self.settle_once() {
@@ -387,11 +391,13 @@ impl Service for CaptureService {
 
     const THREAD: &str = "capturing";
 
-    fn begin(&mut self, _now: Moment) {
+    fn begin(&mut self, now: Moment) {
+        self.now = now.wall;
         self.check_npcap();
     }
 
-    fn command(&mut self, command: Command, _now: Moment) {
+    fn command(&mut self, command: Command, now: Moment) {
+        self.now = now.wall;
         match command {
             Command::Choose(choice) => self.choose(|capturing| capturing.choose(choice)),
             Command::ChooseDevice(choice) => {
@@ -419,6 +425,7 @@ impl Service for CaptureService {
     }
 
     fn event(&mut self, event: Event, now: Moment) {
+        self.now = now.wall;
         match event {
             Event::AddressesChanged => self.list_again(),
             Event::AddressWatchFailed(cause) => {
@@ -448,6 +455,7 @@ impl Service for CaptureService {
     }
 
     fn wake(&mut self, now: Moment) {
+        self.now = now.wall;
         self.subscribers.send_heard();
         if self.is_reading_processes()
             && self
@@ -458,7 +466,8 @@ impl Service for CaptureService {
         }
     }
 
-    fn end(&mut self, _now: Moment) {
+    fn end(&mut self, now: Moment) {
+        self.now = now.wall;
         self.apply(Capturing::stop);
         self.subscribers.send_heard();
     }

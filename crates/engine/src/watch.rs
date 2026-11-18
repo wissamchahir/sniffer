@@ -91,7 +91,7 @@ impl Watcher {
             .saturating_add(u64::try_from(alerts.len()).unwrap_or(u64::MAX));
         self.revise(View {
             revision: self.revision,
-            now: sniffer.now().wall,
+            now: capture.paused_at.unwrap_or_else(|| sniffer.now().wall),
             capture,
             sightings,
             line,

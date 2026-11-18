@@ -2,6 +2,7 @@
 mod tests;
 
 use std::mem;
+use std::time::SystemTime;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::arp::{self, Claim};
@@ -60,6 +61,7 @@ pub struct Capturing {
     runs_sent: u64,
     process_choice: Option<ProcessName>,
     process_failure: Option<Message>,
+    paused_at: Option<SystemTime>,
 }
 
 impl Default for Capturing {
@@ -75,6 +77,7 @@ impl Default for Capturing {
             runs_sent: 0,
             process_choice: None,
             process_failure: None,
+            paused_at: None,
         }
     }
 }
@@ -104,6 +107,7 @@ impl Capturing {
             process_choice: self.process_choice.clone(),
             other_processes: self.tally.other_processes,
             process_failure: self.process_failure.clone(),
+            paused_at: self.paused_at,
         }
     }
 
@@ -189,6 +193,19 @@ impl Capturing {
     #[must_use]
     pub fn feeds_sent(&self) -> u64 {
         self.feeds_sent
+    }
+
+    #[must_use]
+    pub fn paused_at(&self) -> Option<SystemTime> {
+        self.paused_at
+    }
+
+    pub(super) fn keep_time(&mut self, now: SystemTime) {
+        if matches!(self.state, CaptureState::Paused { .. }) {
+            self.paused_at.get_or_insert(now);
+        } else {
+            self.paused_at = None;
+        }
     }
 
     pub(super) fn sent_feed(&mut self) {

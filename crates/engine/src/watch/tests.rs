@@ -8,7 +8,9 @@ use super::{RecordingProgress, Revision, View, Watcher};
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::Subnet;
 use crate::capture::{Observation, Statistics};
-use crate::capturing::{CaptureState, Capturing, Run, RunNumber, Snapshot, Source};
+use crate::capturing::{
+    CaptureState, Capturing, PauseAnswer, ResumeAnswer, Run, RunNumber, Snapshot, Source,
+};
 use crate::datagram::Datagram;
 use crate::hiding::{Rule, RuleId, Target};
 use crate::hops::HopTrail;
@@ -19,6 +21,7 @@ use crate::peers::Traffic;
 use crate::ports::PortTrail;
 use crate::rates::Rates;
 use crate::recorder::{Progress, RecordingFailure};
+use crate::service::Waited;
 use crate::session::Owner;
 use crate::sightings::{Sighting, Sightings, TrafficSighting};
 use crate::sniffer::{Need, Readiness};
@@ -569,5 +572,72 @@ fn hands_over_each_arp_warning_once_and_moves_when_it_comes() {
     let again = watcher.look(&sniffer, None);
     assert_eq!(again.arp_warnings, []);
     assert_eq!(again.revision, warned.revision);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn stands_still_while_paused_and_counts_nothing_captured_then() {
+    let clock = ManualClock::default();
+    let capture = TestCapture::with(vec![wi_fi()], Opening::Holds);
+    let scratch = Scratch::new();
+    let sniffer = TestEngine::default()
+        .on(&clock)
+        .keeping(&scratch)
+        .capturing(capture.clone())
+        .build()
+        .expect("the Sniffer starts");
+    assert_eq!(
+        sniffer.ready(
+            &[Need::Started(None), Need::Notebook, Need::Lists],
+            None,
+            &|| false
+        ),
+        Readiness::Ready
+    );
+    let heard = |at: Duration| {
+        Observation::Datagram(Datagram {
+            time: clock.start() + at,
+            ..Datagram::sample(GOOGLE.into())
+        })
+    };
+    assert!(capture.has_delivered(0, heard(Duration::ZERO)));
+    assert!(until(&sniffer, || sniffer.capture().peer_count == 1));
+    let kept = || {
+        sniffer
+            .capture_handle()
+            .read(|capturing| capturing.handled().kept)
+    };
+    assert_eq!(kept(), 1);
+    let mut watcher = Watcher::default();
+    clock.advance(Duration::from_secs(5));
+    let live = watcher.look(&sniffer, None);
+    assert_eq!(live.now, clock.start() + Duration::from_secs(5));
+    assert!(matches!(
+        sniffer.pause(),
+        Waited::Ready(PauseAnswer::Paused(_))
+    ));
+    let paused_at = clock.start() + Duration::from_secs(5);
+    let paused = watcher.look(&sniffer, None);
+    assert_eq!(paused.now, paused_at);
+    clock.advance(Duration::from_secs(30));
+    let _late = capture.has_delivered(0, heard(Duration::from_secs(20)));
+    assert_eq!(
+        sniffer.ready(&[Need::Settled(None)], None, &|| false),
+        Readiness::Ready
+    );
+    let later = watcher.look(&sniffer, None);
+    assert_eq!(later.now, paused_at);
+    assert_eq!(later.revision, paused.revision);
+    assert_eq!(kept(), 1);
+    assert!(matches!(
+        sniffer.resume(),
+        Waited::Ready(ResumeAnswer::Resumed(_))
+    ));
+    assert!(until(&sniffer, || matches!(
+        sniffer.capture().state,
+        CaptureState::Capturing { .. }
+    )));
+    let resumed = watcher.look(&sniffer, None);
+    assert_eq!(resumed.now, clock.start() + Duration::from_secs(35));
     assert_eq!(sniffer.stop(), Ok(()));
 }

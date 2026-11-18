@@ -325,7 +325,12 @@ pub(crate) fn until_true(sniffer: &Sniffer, is_done: impl Fn() -> bool) -> bool 
 }
 
 pub(crate) fn engine(capture: TestCapture) -> TestEngine {
-    stepped()
+    engine_on(&ManualClock::stepped_by_waits(), capture)
+}
+
+pub(crate) fn engine_on(clock: &ManualClock, capture: TestCapture) -> TestEngine {
+    TestEngine::default()
+        .on(clock)
         .capturing(capture)
         .with_folders(Ok(Scratch::new().folders()))
         .watching(Unplugged)

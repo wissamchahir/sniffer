@@ -42,7 +42,10 @@ struct Shown {
     at: Instant,
 }
 
-pub(super) fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
+pub(super) fn typed_lines(
+    typed: Box<dyn BufRead + Send>,
+    wake: impl Fn() + Send + 'static,
+) -> Receiver<Typed> {
     let (sender, lines) = mpsc::channel();
     thread::spawn(move || {
         for line in typed.lines().map_while(Result::ok) {
@@ -52,6 +55,7 @@ pub(super) fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
                 _ => Typed::Note(line),
             };
             drop(sender.send(command));
+            wake();
         }
     });
     lines
@@ -203,7 +207,13 @@ pub(crate) fn follow(
         &[Need::Started(choice.cloned()), Need::Notebook, Need::Lists],
     )?;
     let mut has_ended = sniffer.capture().has_ended();
-    let typed = host.typed.lock().recovered().take().map(typed_lines);
+    let doorbell = sniffer.doorbell();
+    let typed = host
+        .typed
+        .lock()
+        .recovered()
+        .take()
+        .map(|lines| typed_lines(lines, move || doorbell.ring()));
     let deadline = duration
         .map(|present_duration| deadline_at(sniffer.now().instant, present_duration))
         .transpose()?;
@@ -221,11 +231,17 @@ pub(crate) fn follow(
     };
     let mut shown: Option<Shown> = None;
     loop {
-        let is_due = until_frame(shown.as_ref(), sniffer.now().instant).is_zero();
+        let now = sniffer.now().instant;
+        let is_due = until_frame(shown.as_ref(), now).is_zero();
         if is_due || has_ended || sniffer.died().is_some() {
+            let at = if is_due {
+                due_at(shown.as_ref(), now)
+            } else {
+                now
+            };
             shown = Some(Shown {
                 revision: frame(shown.as_ref())?,
-                at: sniffer.now().instant,
+                at,
             });
         }
         stopped(sniffer)?;
@@ -274,6 +290,13 @@ fn obey(sniffer: &Sniffer, typed: &Receiver<Typed>, recorded: Option<&Recorded<'
             }
         }
     }
+}
+
+fn due_at(shown: Option<&Shown>, now: Instant) -> Instant {
+    shown
+        .and_then(|present_shown| present_shown.at.checked_add(STATISTICS_INTERVAL))
+        .filter(|due| now.saturating_duration_since(*due) < STATISTICS_INTERVAL)
+        .unwrap_or(now)
 }
 
 fn until_frame(shown: Option<&Shown>, now: Instant) -> Duration {

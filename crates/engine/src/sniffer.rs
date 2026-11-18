@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::adapter::{CaptureAdapter, Choice, Origin};
 use crate::alerts::{Alert, AlertKind, AlertSettings, Tracker};
@@ -503,6 +503,13 @@ impl Sniffer {
         )
     }
 
+    #[must_use]
+    pub fn table_time(&self) -> SystemTime {
+        self.capture
+            .read(Capturing::paused_at)
+            .unwrap_or_else(|| self.now().wall)
+    }
+
     fn join(
         &self,
         book: &RuleBook,
@@ -545,7 +552,7 @@ impl Sniffer {
             )
             .map(|(observed, hidden_by)| self.sighting(observed, hidden_by, &mut context))
             .collect();
-        give_rate_factors(&mut rows, self.now().wall);
+        give_rate_factors(&mut rows, self.table_time());
         Sightings {
             rows,
             devices: listed_devices,

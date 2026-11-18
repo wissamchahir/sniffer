@@ -556,6 +556,7 @@ Usage: `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] 
 
 Prints the frame when something changed, with a blank line between frames.
 Sniffer checks the frame at most once a second, so a change shows in the next frame, at most a second later.
+It checks on a one-second beat that the time it takes to print a frame doesn't push later, and after a pause longer than a second the beat starts again at the resume.
 At a `--for` deadline above zero it takes one last snapshot, and prints that frame when the text changed.
 A peer's row growing older on its own doesn't count as a change.
 Before its first frame, `watch` reads the lists Sniffer cached, so a city, type or maker those lists know shows at once.
@@ -636,7 +637,9 @@ Lookups
 `watch` ends at its `--for` deadline with 0, and with 1 when the capture stops or fails, or when the last history save fails.
 Ctrl+C stops it through the same shutdown, so it saves what it holds.
 Type `pause` and press Enter to close the capture run and freeze the table and its timers, and type `resume` and press Enter to carry on in the same session with the same peers, counts and history.
+Each takes effect as soon as you press Enter, not at the next frame.
 While you paused it, the state line says `Paused by you, run N`, and an adapter that comes back does not resume it.
+While it is paused, the table reads at the moment you paused, so each Last packet age and each rate stands still, and the frame prints once and then not again until you resume.
 While the adapter is gone, it keeps waiting, and says `Paused, run N: the adapter went away, and Sniffer goes on when it comes back`.
 
 #### Watching one process

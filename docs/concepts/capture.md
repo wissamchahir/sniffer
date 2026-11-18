@@ -75,6 +75,7 @@ It reopens the adapter when it comes back, and each paused peer is joined again.
 Typing `pause` in `sniffer watch` or `sniffer record` closes the capture run the same way, and only typing `resume` opens it again.
 An adapter that comes back while you paused never resumes the capture.
 Packets that cross the adapter during your pause are not read or counted, so they never reach the table, the session or the recording.
+The table's times stand still at the moment of the pause, and the time of a frame, its ages and its rates move again only after you resume.
 On your resume, the same peers, counts and history carry on.
 
 ## A PC game by its process
