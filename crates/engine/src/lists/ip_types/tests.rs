@@ -1241,7 +1241,7 @@ fn finds_the_country_of_an_address_in_the_country_list_it_holds() {
     let database = MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
         .expect("the fixture opens");
     let lists = shelves(
-        vec![("user-country", Index::Database(Arc::new(database)))],
+        vec![("dbip-country-lite", Index::Database(Arc::new(database)))],
         &[],
     );
     assert_eq!(
@@ -1263,7 +1263,7 @@ fn shows_the_country_city_network_and_type_of_an_ipv6_address() {
     let cities = Cities::open(CITIES_V6.to_vec()).expect("the fixture is a city database");
     let lists = shelves(
         vec![
-            ("user-country", Index::Database(Arc::new(countries))),
+            ("dbip-country-lite", Index::Database(Arc::new(countries))),
             ("origin-asn", Index::Database(Arc::new(networks))),
             ("dbip-city-lite", Index::Cities(Arc::new(cities))),
             ("cloudflare", blocks(&["2606:4700::/32"])),

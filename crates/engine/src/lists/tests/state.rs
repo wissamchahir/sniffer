@@ -64,7 +64,7 @@ fn shows_a_built_in_age_only_for_the_lists_that_ship_inside_the_program() {
         [
             "iana",
             "iana-ipv6",
-            "user-country",
+            "dbip-country-lite",
             "origin-asn",
             "network-tables"
         ]

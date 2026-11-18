@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use super::{Hasher, SHA_256_BYTES};
 use crate::test_support;
-use crate::test_support::fixtures::{COUNTRIES, NETWORKS};
+use crate::test_support::fixtures::NETWORKS;
 
 const ABC_FROM_FIPS_180_2_APPENDIX_B_1: (&[u8], Digest) = (
     b"abc",
@@ -10,15 +10,6 @@ const ABC_FROM_FIPS_180_2_APPENDIX_B_1: (&[u8], Digest) = (
         0xBA, 0x78, 0x16, 0xBF, 0x8F, 0x01, 0xCF, 0xEA, 0x41, 0x41, 0x40, 0xDE, 0x5D, 0xAE, 0x22,
         0x23, 0xB0, 0x03, 0x61, 0xA3, 0x96, 0x17, 0x7A, 0x9C, 0xB4, 0x10, 0xFF, 0x61, 0xF2, 0x00,
         0x15, 0xAD,
-    ],
-);
-
-const COUNTRIES_FROM_SHASUM_A_256: (&[u8], Digest) = (
-    COUNTRIES,
-    [
-        0x96, 0xF6, 0x0D, 0xFB, 0xE4, 0x97, 0xB0, 0x46, 0x91, 0x50, 0x3E, 0x35, 0x44, 0x43, 0x1C,
-        0x36, 0x8E, 0xBD, 0xBC, 0xAC, 0x30, 0xF3, 0xD9, 0x0E, 0xE3, 0x82, 0xBD, 0xAB, 0x3B, 0xE3,
-        0xE8, 0x98,
     ],
 );
 
@@ -49,9 +40,8 @@ const NOT_A_DATABASE_FROM_SHASUM_A_256: (&[u8], Digest) = (
     ],
 );
 
-pub(crate) const KNOWN: [(&[u8], Digest); 5] = [
+pub(crate) const KNOWN: [(&[u8], Digest); 4] = [
     ABC_FROM_FIPS_180_2_APPENDIX_B_1,
-    COUNTRIES_FROM_SHASUM_A_256,
     NETWORKS_FROM_SHASUM_A_256,
     ANOTHER_FILE_FROM_SHASUM_A_256,
     NOT_A_DATABASE_FROM_SHASUM_A_256,

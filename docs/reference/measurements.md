@@ -8,8 +8,8 @@ A number comes from a real capture, a measurement or a published source, and the
 | Number                                                    | Value                                                    | From                                                                                                                                                                                                  |
 | --------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The oldest Npcap Sniffer runs on                          | 1.86                                                     | Npcap's changelog, since 1.84 and 1.85 can freeze in admin-only mode, which 1.86 fixed                                                                                                                |
-| Peers a capture keeps                                     | 20,000                                                   | Chosen, from the largest value Session-Sniffer's setting for disconnected players takes in its wiki                                                                                                                       |
-| Gaps a peer keeps                                         | 64                                                       | Chosen, so 20,000 peers stay within a few megabytes                                                                                                                                                   |
+| Peers a capture keeps | 20,000 | The largest value Session-Sniffer's setting for disconnected players takes in its wiki. A real session stays far under it: one console met 192 peers in the 900.4-second GTA Online recording `gta-2026-11-17.txt` and 75 in the 1,114.4-second `gta-night-2026-11-17.txt`, both recorded on 2026-11-17, counted with the measuring script `measure.py` as the distinct remote addresses. So the limit only bounds memory against strangers, which the memory row below measures |
+| Gaps a peer keeps | 64 | Each gap is 4 bytes, so 64 are 256 bytes a peer. The latest 64 received gaps of the 163 peers with that many in `gta-2026-11-17.txt` covered 3.47 to 39.68 seconds, median 22.8, and of the 62 in `gta-night-2026-11-17.txt` 3.26 to 230.07 seconds, median 19.28, measured with `measure.py` on 2026-11-18, so the spread covers a peer's latest 3 to 230 seconds, not its whole session; the limits page says it too |
 | Memory of 20,000 peers | 15,272,112 bytes, and 15,292,112 bytes with one snapshot | Measured on a Windows 11 machine with 8 logical cores on 2026-11-18 with `cargo test --workspace --locked -p sniffer-engine --test memory -- --ignored --nocapture measures_the_memory_each_peer_holds`; `keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every test run on Windows and fails above 774 bytes a peer, above 16,035,717 bytes and above 21,000 bytes for the snapshot |
 | Ports left out                                            | 53 and 123                                               | DNS and NTP                                                                                                                                                                                           |
 | A first fragment                                          | Fragment offset 0                                        | RFC 791                                                                                                                                                                                               |
@@ -29,9 +29,15 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 
 | Number                                     | Value | From                                                                                        |
 | ------------------------------------------ | ----- | ------------------------------------------------------------------------------------------- |
-| Ports kept between a side's first and last | 8     | Chosen, since a stranger can send from 65,536 ports; a real PS5 recording replaces it later |
+| Ports kept between a side's first and last | 8 | Measured in the PS5 recordings of 2026-11-17 with `measure.py`: the most remote ports any peer used between its first and last was 5, by `203.0.113.31` (7 ports in all), among 192 peers in `gta-2026-11-17.txt`, and 1 among 75 in `gta-night-2026-11-17.txt`; no peer's local port ever changed, so the 8 holds every measured peer, and a stranger that sends from 65,536 ports shows `and more` |
 | Times a port that only switched came back after another port | 1 | Measured in the PS5 recordings of 2026-11-17: the two addresses that switched ports returned to a port once, `203.0.113.32` (17345, 6672, 17345, 6672) and `203.0.113.33` (12700, 12535, 12700), while `203.0.113.34` returned to each of 1043 and 6672 thousands of times; a port that returned more than once counts as a player |
 | Ports tracked to count the players of one address | 4 | Chosen, one more than the two players measured at one address, with a port that has not proven itself replaced by a new one |
+
+## Spreads
+
+| Number | Value | From |
+| --- | --- | --- |
+| The lower quartile, median and upper quartile of every gap and size | The value at rank ceil(N × P / 100) of the N values sorted from least to greatest, with P 25, 50 and 75 | The nearest-rank method, as Wikipedia's [Percentile](https://en.wikipedia.org/wiki/Percentile#The_nearest-rank_method) article gives it: the smallest value that at least P percent of the values are at or below, so each is a value that was measured, never an average of two. `analysis.rs` computes it and `summarizes_by_the_nearest_rank_five_numbers` pins it |
 
 ## Services
 
@@ -91,9 +97,9 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 | Opening the city file                  | 0.4361 ms, memory-mapped                  | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14, the median of five runs of `measures_the_open_of_a_geoip_file` in a release test build, on the 126,873,350-byte file; reading it whole and counting its 14,288,137 networks took 648.2402 ms |
 | Memory after opening the city file     | 9,265,152 bytes of working set            | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14, the median of five runs of `measures_the_open_of_a_geoip_file` in a release test build, on the 126,873,350-byte file; read whole it was 135,512,064 bytes |
 | Memory after 100,000 city lookups      | 70,995,968 bytes of working set           | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14, the median of five runs of `measures_the_open_of_a_geoip_file` in a release test build, on the 126,873,350-byte file, for 100,000 IPv4 addresses spread 42,949 apart; read whole it was 135,577,600 bytes |
-| Counting a daily GeoIP file's networks | 24.0596 ms and 15.2141 ms                 | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14, the median of five runs of `measures_the_open_of_a_geoip_file` in a release test build, for origin-asn and user-country of 2026-11-11, paid by `sniffer lists` and a refresh, not by a launch |
+| Counting a daily GeoIP file's networks | 24.0596 ms and 15.2141 ms                 | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14, the median of five runs of `measures_the_open_of_a_geoip_file` in a release test build, for origin-asn and the old user-country of 2026-11-11, paid by `sniffer lists` and a refresh, not by a launch |
 | Unpacking the city file                | 0.6601 s with zlib-rs, 1.1115 s with miniz_oxide | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14, the median of five interleaved runs in a release test build, unpacking the 60,125,343-byte DB-IP City Lite download to 126,873,350 bytes in 8 KiB writes; the lowest and highest were 0.6478 and 0.7630 s for zlib-rs, 0.9145 and 1.2600 s for miniz_oxide, so zlib-rs is 40.6% faster |
-| The size of `sniffer.exe`              | 12,881,408 bytes                          | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14 from `cargo build --release --locked --target x86_64-pc-windows-msvc`, with flate2's zlib-rs backend |
+| The size of `sniffer.exe`              | 22,262,784 bytes                          | Measured on a Windows 11 machine with 8 logical cores on 2026-11-18 from `cargo build --release --locked --target x86_64-pc-windows-msvc`, with flate2's zlib-rs backend, after the built-in country file became DB-IP's 8,515,063-byte Country Lite for IPv4 and IPv6; it was 12,881,408 bytes on 2026-11-14 with the 2,600,366-byte IPv4 `user-country`, and the rest of the growth is other changes since, not measured apart |
 | The widest block a list may hold       | /8 for IPv4 and /12 for IPv6              | IANA's widest allocation to one registry, in its IPv4 address space and IPv6 unicast address assignments registries |
 | Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen, and the server's `Retry-After` on a refusal, from RFC 9110              |
 | A list counts as stale                 | After 3 missed refreshes                  | Chosen                                                                          |
@@ -152,12 +158,11 @@ The network-tables size is that of the copy built into the .exe, since its addre
 | ipverse                  | 70,172,159     |
 | brianhama                | 24,159         |
 | apnic                    | 3,907,689      |
-| user-country file        | 7,919,072      |
-| user-country checksum    | 84             |
 | origin-asn file          | 10,606,287     |
 | origin-asn checksum      | 82             |
 | network-tables           | 17,543         |
 | dbip-city-lite           | 60,125,343     |
+| dbip-country-lite        | 4,205,904      |
 | dbip-city-lite unpacked  | 126,873,350    |
 | ieee-mas                 | 676,450        |
 | ieee-iab                 | 381,117        |

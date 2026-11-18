@@ -5,7 +5,7 @@ use crate::block::Subnet;
 use crate::location::Country;
 
 const COUNTRY_LETTERS: usize = 2;
-const NO_COUNTRY: &str = "ZZ";
+pub(super) const NO_COUNTRY: &str = "ZZ";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Stated {

@@ -47,9 +47,6 @@ pub(crate) const ZONED_CITIES: &[u8] = include_bytes!("../tests/cities-zones.mmd
 
 const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
 
-const COUNTRIES_CHECKSUM: &[u8] =
-    b"96f60dfbe497b04691503e3544431c368ebdbcac30f3d90ee382bdab3be3e898  user-country.mmdb\n";
-
 const ORIGIN_ASN_CHECKSUM: &[u8] =
     b"9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc  origin-asn.mmdb\n";
 
@@ -456,14 +453,7 @@ pub(crate) fn pages_serving(cities: &'static [u8]) -> ServedPages {
     pages.serve_containing("dbip-city-lite", Page::answering(200, cities));
     pages.serve_containing("oui.csv", Page::answering(200, REGISTRY));
     pages.serve_containing("rdap/ipv4.json", Page::answering(200, BOOTSTRAP));
-    pages.serve(
-        "https://github.com/sapics/ip-location-db/releases/download/checksum/user-country.mmdb.sha256",
-        Page::answering(200, COUNTRIES_CHECKSUM),
-    );
-    pages.serve(
-        "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
-        Page::answering(200, COUNTRIES),
-    );
+    pages.serve_containing("dbip-country-lite", Page::answering(200, COUNTRIES));
     pages.serve(
         "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn.mmdb.sha256",
         Page::answering(200, ORIGIN_ASN_CHECKSUM),

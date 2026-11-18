@@ -118,6 +118,19 @@ fn said(outcome: &Outcome) -> (u8, &str, &str) {
     )
 }
 
+fn without_country(outcome: &Outcome) -> (u8, String, &str) {
+    let mut output = String::new();
+    for line in outcome
+        .output
+        .lines()
+        .filter(|line| !line.starts_with("Country: "))
+    {
+        output.push_str(line);
+        output.push('\n');
+    }
+    (outcome.code, output, outcome.errors.as_str())
+}
+
 fn assert_peer(outcome: &Outcome, address: &str, lines: &[&str]) {
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     assert_eq!(outcome.errors, "");
@@ -610,10 +623,11 @@ fn list_from_adds_every_address_and_names_a_bad_line() {
         &["Label: none", "Note: none", "Lists: Friends", "Never seen."],
     );
     assert_eq!(
-        said(&run(&scratch, &["peer", "--peer", "2001:4860:4860::8888"])),
+        without_country(&run(&scratch, &["peer", "--peer", "2001:4860:4860::8888"])),
         (
             0,
-            "2001:4860:4860::8888\nLabel: none\nNote: none\nLists: Friends\nNever seen.\n",
+            "2001:4860:4860::8888\nLabel: none\nNote: none\nLists: Friends\nNever seen.\n"
+                .to_owned(),
             ""
         )
     );
@@ -944,10 +958,11 @@ fn saves_an_ipv6_peers_label_and_lists() {
         (0, "Added 2001:4860:4860::8888 to Friends.\n", "")
     );
     assert_eq!(
-        said(&run(&scratch, &["peer", "--peer", peer])),
+        without_country(&run(&scratch, &["peer", "--peer", peer])),
         (
             0,
-            "2001:4860:4860::8888\nLabel: Friend\nNote: none\nLists: Friends\nNever seen.\n",
+            "2001:4860:4860::8888\nLabel: Friend\nNote: none\nLists: Friends\nNever seen.\n"
+                .to_owned(),
             ""
         )
     );
@@ -1979,9 +1994,32 @@ fn peer_prints_the_source_and_date_of_each_value_a_list_gave() {
     let printed = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
     assert_eq!(printed.code, 0, "{}", printed.errors);
     for line in [
-        "Country: US, from ip-location-db user-country, ",
+        "Country: US, from DB-IP dbip-country-lite, ",
         "Network: Google LLC (AS15169), from ip-location-db origin-asn, ",
     ] {
+        assert!(
+            printed.output.lines().any(|found| found.starts_with(line)),
+            "{line}\n{}",
+            printed.output
+        );
+    }
+}
+
+#[test]
+fn peer_names_the_built_in_country_of_two_players_with_no_city_file() {
+    let scratch = Scratch::new();
+    for (peer, line) in [
+        (
+            "165.120.0.1",
+            "Country: GB, from DB-IP dbip-country-lite, ",
+        ),
+        (
+            "90.94.0.1",
+            "Country: ES, from DB-IP dbip-country-lite, ",
+        ),
+    ] {
+        let printed = run(&scratch, &["peer", "--peer", peer]);
+        assert_eq!(printed.code, 0, "{}", printed.errors);
         assert!(
             printed.output.lines().any(|found| found.starts_with(line)),
             "{line}\n{}",

@@ -324,11 +324,11 @@ fn waits_for_the_capture_to_stop_for_every_list_that_can_pass_five_megabytes() {
             "azure",
             "cloudflare-egress",
             "dbip-city-lite",
+            "dbip-country-lite",
             "icloud-private-relay",
             "ieee-oui",
             "ipverse",
             "origin-asn",
-            "user-country",
         ])
     );
 }
@@ -345,6 +345,7 @@ fn credits_the_owners_whose_licenses_ask_for_it() {
         HashSet::from([
             "brianhama",
             "dbip-city-lite",
+            "dbip-country-lite",
             "expressvpn",
             "cyberghost",
             "protonvpn",

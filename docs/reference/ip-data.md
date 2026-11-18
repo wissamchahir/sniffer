@@ -139,11 +139,12 @@ Sniffer also matches the ISP networks listed in [ip-types.md](../concepts/ip-typ
 
 ### Country, ISP and AS number
 
-| Owner          | Source                                                                                                                                                                                                      | Refreshed                                      |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| ip-location-db | [`user-country`](https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb) and [`origin-asn`](https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb) | Built in for IPv4, and daily for IPv4 and IPv6 |
+| Owner          | Source                                                                                                  | Refreshed                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| DB-IP          | [Country Lite](https://db-ip.com/db/download/ip-to-country-lite), for the country                        | Built in for IPv4 and IPv6, and each month             |
+| ip-location-db | [`origin-asn`](https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb), for the AS number | Built in for IPv4, and daily for IPv4 and IPv6 |
 
-ip-location-db's [README](https://raw.githubusercontent.com/sapics/ip-location-db/main/README.md) marks both files as updated "Daily".
+ip-location-db's [README](https://raw.githubusercontent.com/sapics/ip-location-db/main/README.md) marks `origin-asn` as updated "Daily".
 
 ### Country
 
@@ -151,12 +152,12 @@ Sniffer takes a peer's country from the first of these that has one:
 
 1. A row of an operator's geofeed that covers the address, from Apple, Cloudflare, Google, DigitalOcean, Linode, Vultr or Starlink, the lists above, taken in that order.
 2. DB-IP City Lite's country for the address.
-3. ip-location-db `user-country`, which is also the built-in copy before City Lite's first download.
+3. DB-IP Country Lite, which is also the built-in copy before City Lite's first download.
 
 A geofeed is the operator's own statement of where its users are, in the format of [RFC 8805](https://www.rfc-editor.org/rfc/rfc8805).
 Sniffer reads a feed's most specific row for an address, as section 2.1.3 says, and skips a row with no country or `ZZ`, which section 2.1.2 uses for a prefix with no location.
 
-DB-IP comes before `user-country` because it was right more often against RIPE Atlas, by Sniffer's own count on 2026-11-15:
+City Lite comes before Country Lite because it is the newer and finer file, and both come before ip-location-db's `user-country` because DB-IP was right more often against RIPE Atlas, by Sniffer's own count on 2026-11-15:
 
 | Family | Probes | `user-country` right | DB-IP right     | DB-IP file                                                                                      |
 | ------ | ------ | -------------------- | --------------- | ----------------------------------------------------------------------------------------------- |
@@ -165,9 +166,20 @@ DB-IP comes before `user-country` because it was right more often against RIPE A
 | IPv6   | 7,288  | 6,611 (90.71%)       | 6,992 (95.94%)  | City Lite of 2026-11, the one Sniffer reads                                                     |
 
 The probes are every connected public probe with a declared country in RIPE Atlas's [probe archive](https://ftp.ripe.net/ripe/atlas/probes/archive/meta-latest), fetched on 2026-11-15, and for IPv6 only those whose IPv6 address has an AS number.
-`user-country` is the [file Sniffer downloads](https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb), fetched on 2026-11-15.
+`user-country` is the [file Sniffer used to download](https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb), fetched on 2026-11-15.
 On IPv6, DB-IP alone was right for 467 probes and `user-country` alone for 86.
 A probe's host declares its location, and most probes are in Europe, so these counts describe Atlas hosts, not game peers.
+
+Game peers give the same order.
+Of the 227 unique IPv4 player peers in three recordings of GTA Online, DB-IP's Country Lite and MaxMind's GeoLite2 agreed on all 227, and `user-country` differed on 2, both wrong as RDAP and reverse DNS show.
+165.120.0.1 is a BT home line in the UK, with RDAP netname `BTNET1` and reverse DNS `host165-120-0-1.range165-120.btcentralplus.com`, and `user-country` said US.
+90.94.0.1 is a Jazztel line in Spain, with RDAP country ES and reverse DNS `1.0.94.90.dynamic.jazztel.es`, and `user-country` said FR.
+So the file built into the .exe is DB-IP's Country Lite of 2026-11, and a first run, an offline PC and a Sniffer without City Lite show GB and ES for these two.
+
+The built-in Country Lite is 8,515,063 bytes and holds IPv4 and IPv6, where the `user-country` it replaces was 2,600,366 bytes and held IPv4 only.
+DB-IP publishes no IPv4-only file, and cutting one would need a tool of Sniffer's own, so the whole file is built in.
+Sniffer no longer downloads `user-country`, since the monthly Country Lite download, 4,205,904 bytes packed, replaces it and answers for both families.
+DB-IP marks 18 ranges `ZZ`, such as the private, shared, documentation and loopback blocks, and Sniffer reads `ZZ` as no country, as it does in a geofeed.
 
 ### Region and city
 
@@ -246,18 +258,19 @@ The maintainer gave Sniffer permission to use these registries on 2026-11-15.
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | IANA special ranges                                                                       | Built into the .exe for IPv4 and IPv6                                      |
 | Sniffer's network tables, the company networks, words and caps of IP types                | Built into the .exe, and daily from Sniffer's own server, Sniffer's choice |
-| ip-location-db's country and AS files                                                     | Built into the .exe for IPv4                                               |
+| DB-IP Country Lite                                                                        | Built into the .exe for IPv4 and IPv6, and each month, about 4 MB, 9 MB unpacked |
+| ip-location-db's AS file                                                                  | Built into the .exe for IPv4                                               |
 | DB-IP City Lite                                                                           | Downloaded on first run when no capture runs, about 60 MB, 127 MB unpacked |
 | Every other list                                                                          | Downloaded on first run, then refreshed                                    |
 
-So country and AS number work on a first run offline for IPv4, and Local works for either family.
+So country works on a first run offline for IPv4 and IPv6, AS number for IPv4, and Local works for either family.
 The network tables are the `network-tables` list, from [`network-tables.json`](https://sniffer.rs/data/network-tables.json), so a corrected or added row reaches Sniffer without a new .exe.
 Until that address serves the file, Sniffer doesn't download it, `sniffer lists` shows its age as "Built in" with the record count of the copy built into the .exe and no error, and Sniffer keeps using that copy.
 Once Sniffer marks the file as served, its downloads and errors show like any other list's.
 `scripts/check-network-tables.sh` fetches each row's source with GET, on macOS, Linux or Git Bash with `curl` and `jq`, checks that it still names the row's holder or word, checks each network's holder on [RIPEstat](https://stat.ripe.net/), and prints each row that no longer holds, so the file can be checked again before each publish.
 A row whose RIPEstat holder is spelled otherwise than its registry's names RIPEstat's spelling too, like AS45700's former holder, and a row that is Sniffer's own choice has nothing to fetch, so the script only counts it.
 The session owners in [peers.md](../concepts/peers.md) and the networks a hide rule asks to confirm come from the built-in copy only, so `sniffer analyse` and `sniffer watch` give one address the same owner.
-The daily country and AS downloads add IPv6 answers.
+The daily AS download adds IPv6 answers.
 
 ### Refreshing
 
@@ -266,7 +279,7 @@ The daily country and AS downloads add IPv6 answers.
 - A list asks the server whether it changed, with `If-None-Match` or `If-Modified-Since`, only where the server answers that correctly.
 - While a capture runs, Sniffer downloads only a list whose size ceiling stays under 5 MB, so a download never competes with the game.
 - A paused capture still counts as running.
-- The ten lists a capture holds back are aws, azure, apnic, icloud-private-relay, cloudflare-egress, ieee-oui, ipverse, user-country, origin-asn and dbip-city-lite.
+- The ten lists a capture holds back are aws, azure, apnic, icloud-private-relay, cloudflare-egress, ieee-oui, ipverse, origin-asn, dbip-city-lite and dbip-country-lite.
 - `sniffer lists` fetches them when no capture runs.
 - When the network comes back, Sniffer runs every refresh that came due while it was offline.
 - A wait the server named with `Retry-After` is kept across a launch and a network return.
@@ -312,3 +325,21 @@ The daily country and AS downloads add IPv6 answers.
 | gluetun        | MIT                                                     | Keep its license notice |
 | Tor            | CC0 for its metrics site, none stated for the exit list | Nothing                 |
 | Everyone else  | None stated                                             | Nothing                 |
+
+## Sources left out
+
+Sniffer checked these sources on 2026-11-18 and reads none of them.
+
+| Source                                                                                    | What it gives                  | Why Sniffer leaves it out                                                                                                                 |
+| ----------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| [IPinfo Lite](https://ipinfo.io/lite)                                                     | Country and AS number          | Every file needs an account token, and its data holds no network type.                                                                    |
+| [GeoLite2](https://www.maxmind.com/en/geolite2/eula)                                      | Country, city and AS number    | It needs an account key, and its license requires deleting the file within 30 days of a release.                                          |
+| [IP2Location LITE](https://lite.ip2location.com/)                                         | Country, city and proxy use    | Every file needs a free account.                                                                                                          |
+| [IPtoASN](https://iptoasn.com/)                                                           | AS number and country          | On 2026-11-18 its files were still last modified on 2026-11-01, and `origin-asn` gives the same number.                                   |
+| [CAIDA RouteViews prefixes](https://www.caida.org/catalog/datasets/routeviews-prefix2as/) | AS number per prefix           | `origin-asn` already reads the same RouteViews data.                                                                                      |
+| [CAIDA AS classification](https://www.caida.org/catalog/datasets/as-classification/)      | Network type per AS            | CAIDA stopped supporting it and removed the download.                                                                                     |
+| [CAIDA AS to organization](https://www.caida.org/catalog/datasets/as-organizations/)      | The holder of an AS            | It needs an access request, and RDAP and ipverse already give the holder.                                                                 |
+| [PeeringDB](https://www.peeringdb.com/aup)                                                | An operator's own network type | Its policy needs its approval to pass its data on in bulk, and its record for Grain's AS199468 had no type.                               |
+| [bgp.tools](https://bgp.tools/kb/api)                                                     | An AS's class and tags         | It states no license and asks crawlers not to crawl it, and 100 networks it tags as home users also carry its virtual private server tag. |
+| [Cloudflare Radar](https://radar.cloudflare.com/about)                                    | AS population and names        | Its API needs a token and a non-commercial license, and its AS population is APNIC's.                                                     |
+| [Spur](https://spur.us/pricing)                                                           | VPN and proxy use per address  | Its automated feeds need a paid plan, and Sniffer already reads the VPN companies' own lists.                                             |

@@ -50,7 +50,7 @@ fn carries_on_when_a_download_thread_stops() {
                 !cloudflare.is_fetching
                     && cloudflare.error == Some(Failure::Fetch(FetchError::Lost))
             })
-            && status("user-country").is_some_and(|country| country.records == Some(1))
+            && status("dbip-country-lite").is_some_and(|country| country.records == Some(1))
     }));
     assert_eq!(refresher.handle.stop(), Ok(()));
     drop(fs::remove_dir_all(computer.root.path()));
@@ -110,13 +110,10 @@ fn says_when_the_pc_cannot_hash_a_download() {
         &refresher.handle,
         Lists::is_idle
     ));
-    for key in ["user-country", "origin-asn"] {
-        assert_eq!(
-            refresher.status(key).error,
-            Some(Failure::Unhashed),
-            "{key}"
-        );
-    }
+    assert_eq!(
+        refresher.status("origin-asn").error,
+        Some(Failure::Unhashed)
+    );
     assert_eq!(refresher.handle.stop(), Ok(()));
     drop(fs::remove_dir_all(computer.root.path()));
 }

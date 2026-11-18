@@ -685,7 +685,7 @@ With `--numbers REPORT`, once players joined, the `lobby` reads like this:
 `.json` writes one array of objects with the same names as keys.
 A CSV cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a hostile hostname or label cannot run as a spreadsheet formula.
 A value the row does not hold is empty in CSV and `null` in JSON, and every value is raw: bytes and packets are numbers, and times, including each source's date, are RFC 3339 UTC, with a fraction only when the time has one.
-A source is the list or lookup that gave a value, such as `ip-location-db user-country`, `RDAP` or `reverse DNS`.
+A source is the list or lookup that gave a value, such as `DB-IP dbip-country-lite`, `RDAP` or `reverse DNS`.
 Hidden peers stay out, as they do in the frame.
 The file is replaced atomically, so it is whole when `watch` ends.
 A save that fails stops `watch` with the file and the system's reason.
@@ -695,7 +695,7 @@ From a test capture of two peers:
 
 ```text
 address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,sent_packets_peak,sent_packets_peak_bytes,sent_packets_peak_at,sent_bytes_peak_packets,sent_bytes_peak,sent_bytes_peak_at,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,received_packets_peak,received_packets_peak_bytes,received_packets_peak_at,received_bytes_peak_packets,received_bytes_peak,received_bytes_peak_at,remote_ports_first,remote_ports_last,remote_ports_between,remote_ports_has_more,remote_ports_changes,local_ports_first,local_ports_last,local_ports_between,local_ports_has_more,local_ports_changes,received_gap_count,received_gap_smallest,received_gap_lower_quartile,received_gap_median,received_gap_upper_quartile,received_gap_largest,hop_limit,hops,hops_changes,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,owner,session_kind,session_state,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
-81.2.69.160,GB,ip-location-db user-country,2026-11-11T00:00:00Z,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,unlisted,,,,,,,,
+81.2.69.160,GB,DB-IP dbip-country-lite,2026-11-11T00:00:00Z,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,unlisted,,,,,,,,
 198.51.100.7,,,,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,,,,,local,list,IANA,,false,false,IANA iana,2026-11-11T00:00:00Z,,,,,,,,,unlisted,,,,,,,,
 ```
 
@@ -1076,7 +1076,7 @@ IP type: Local, IANA, from IANA iana, 2026-11-11
 Never seen.
 ```
 
-`sniffer peer` prints each value it knows with the list or lookup that gave it and the date of that data, such as `Country: US, from ip-location-db user-country, 2026-11-09`; a value no list or lookup matched prints no line.
+`sniffer peer` prints each value it knows with the list or lookup that gave it and the date of that data, such as `Country: US, from DB-IP dbip-country-lite, 2026-11-09`; a value no list or lookup matched prints no line.
 It prints the peer's zone as `Time zone: America/Chicago, from GeoNames cities5000, 2026-11-15` and its clock as `Local time: Saturday 6:00 AM, UTC-6, from Windows' time zone rules`, the way `details` does, and prints neither line for a peer City Lite names no city for, nor the second for a zone Windows doesn't know.
 `sniffer peer` prints each saved join's ports as `Peer ports: first 3074, last 61234, between 50000 50001, 3 changes` and `Console ports: first 3074, last 3074, between none, 0 changes`, with `none` for a join saved before Sniffer kept ports and `and more` after the kept eight when a side used more.
 `sniffer peer` prints each saved join's highest whole second for packets and for bytes, with that second's start, such as `Highest sent: 19 packets/s at 2026-11-07 14:58:01 UTC, 912 B/s at 2026-11-07 14:58:01 UTC`, and `none` for a join that never held a whole second.
@@ -1155,7 +1155,7 @@ From a test run of `sniffer peer --peer 74.125.250.129 --json` after a capture, 
   "sighting": {
     "address": "74.125.250.129",
     "country": "US",
-    "country_source": "ip-location-db user-country",
+    "country_source": "DB-IP dbip-country-lite",
     "country_source_date": "2026-11-16T00:00:00Z",
     "network_number": 15169,
     "network_name": "Google LLC",

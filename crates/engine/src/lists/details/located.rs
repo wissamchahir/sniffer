@@ -29,7 +29,7 @@ mod tests {
     fn refreshed() -> Lists {
         holding_at(
             &[
-                ("user-country", COUNTRIES),
+                ("dbip-country-lite", COUNTRIES),
                 ("origin-asn", NETWORKS),
                 ("dbip-city-lite", CITIES),
             ],
@@ -70,7 +70,7 @@ mod tests {
     }
 
     #[test]
-    fn takes_the_country_from_a_geofeed_then_db_ip_then_user_country() {
+    fn takes_the_country_from_a_geofeed_then_db_ip_city_then_db_ip_country() {
         let at = clock();
         let lists = holding_at(
             &[
@@ -81,7 +81,7 @@ mod tests {
         );
         let geofeed = Source::list(catalogue_entry("cloudflare-egress"), at);
         let db_ip = Source::list(catalogue_entry("dbip-city-lite"), at);
-        let user_country = Source::list(catalogue_entry("user-country"), built_at());
+        let db_ip_country = Source::list(catalogue_entry("dbip-country-lite"), built_at());
         assert_eq!(
             told(&lists, "104.28.88.130"),
             (
@@ -108,12 +108,32 @@ mod tests {
         }
         assert_eq!(
             told(&Lists::default(), "213.184.86.101"),
-            (Some(("NL".to_owned(), user_country)), None)
+            (Some(("DK".to_owned(), db_ip_country)), None)
         );
         assert_eq!(
             told(&lists, "104.28.67.232"),
-            (Some(("US".to_owned(), user_country)), None)
+            (Some(("IN".to_owned(), db_ip_country)), None)
         );
+    }
+
+    #[test]
+    fn reads_the_built_in_country_right_for_two_players_the_old_file_got_wrong() {
+        let lists = Lists::default();
+        let built_in = Source::list(catalogue_entry("dbip-country-lite"), built_at());
+        for (address, code) in [("165.120.0.1", "GB"), ("90.94.0.1", "ES")] {
+            assert_eq!(
+                told(&lists, address),
+                (Some((code.to_owned(), built_in)), None),
+                "{address}"
+            );
+        }
+    }
+
+    #[test]
+    fn gives_no_country_to_a_private_address_the_built_in_file_marks_zz() {
+        for address in ["10.1.2.3", "100.64.0.1", "192.0.2.1", "2001:db8::1"] {
+            assert_eq!(told(&Lists::default(), address), (None, None), "{address}");
+        }
     }
 
     #[test]
@@ -153,7 +173,10 @@ mod tests {
         let built_in = Lists::default().located(INTERNET_PEER);
         assert_eq!(
             built_in.country.as_ref().map(|country| country.source),
-            Some(Source::list(catalogue_entry("user-country"), built_at()))
+            Some(Source::list(
+                catalogue_entry("dbip-country-lite"),
+                built_at()
+            ))
         );
         assert_eq!(
             built_in.network.as_ref().map(|network| network.source),
@@ -161,13 +184,13 @@ mod tests {
         );
         let at = clock();
         let refreshed = holding_at(
-            &[("user-country", COUNTRIES), ("origin-asn", NETWORKS)],
+            &[("dbip-country-lite", COUNTRIES), ("origin-asn", NETWORKS)],
             Some(at),
         )
         .located(Ipv4Addr::new(1, 2, 3, 4));
         assert_eq!(
             refreshed.country.as_ref().map(|country| country.source),
-            Some(Source::list(catalogue_entry("user-country"), at))
+            Some(Source::list(catalogue_entry("dbip-country-lite"), at))
         );
         assert_eq!(
             refreshed.network.as_ref().map(|network| network.source),
@@ -182,6 +205,16 @@ mod tests {
                 .parse::<IpAddr>()
                 .expect("an IPv6 address"),
         );
-        assert_eq!(located, super::Located::default());
+        assert_eq!(located.place, None);
+        assert_eq!(located.network, None);
+        assert_eq!(
+            located.country.map(|country| country.source),
+            Some(Source::list(
+                catalogue_entry("dbip-country-lite"),
+                built_at()
+            ))
+        );
+        let private = Lists::default().located(Ipv4Addr::new(10, 1, 2, 3));
+        assert_eq!(private, super::Located::default());
     }
 }

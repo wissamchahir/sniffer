@@ -296,7 +296,7 @@ mod tests {
 
     fn located_lists() -> Lists {
         holding_at(
-            &[("user-country", COUNTRIES), ("dbip-city-lite", CITIES)],
+            &[("dbip-country-lite", COUNTRIES), ("dbip-city-lite", CITIES)],
             Some(clock()),
         )
     }
@@ -450,7 +450,8 @@ mod tests {
             .parse::<IpAddr>()
             .expect("an IPv6 address");
         let lists = Lists::default();
-        assert_eq!(lists.located(address), Located::default());
+        let located = lists.located(address);
+        assert_eq!((located.place, located.network), (None, None));
         let observed = lists.observe(address, &AnswerSet::default());
         assert_eq!(observed.classification_source, None);
         assert_eq!(
