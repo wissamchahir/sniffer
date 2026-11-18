@@ -183,7 +183,9 @@ When the lists thread ends by surprise, every command that reads the lists stops
 | Message                                                               | Fix                                                                               |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `Sniffer couldn't create FILE: REASON`                                | Name a file that doesn't exist yet, in a folder you can write                     |
+| `Sniffer couldn't write the recording: REASON`                        | Windows refused a write to the file, and REASON is its own words, such as `the disk is full`: free space on the drive or record to another one |
 | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.` | Give `sniffer analyse` a file `sniffer record` made                               |
+| `Sniffer couldn't save the numbers to FILE: REASON`                   | `the file already exists`: name a new file; `this drive cannot hold the save`: save to a drive whose file system has hard links, which a FAT32 or exFAT stick doesn't; otherwise REASON is Windows' own words |
 | `cut short, its last line left out`, in the report                    | The recording stopped mid-line, and the report still reads every whole line       |
 | `Sniffer won't run the session model on REPORT: REFUSAL.`             | The report misses a number the model needs, until a console recording measures it |
 

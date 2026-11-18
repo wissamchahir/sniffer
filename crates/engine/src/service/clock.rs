@@ -65,6 +65,13 @@ impl Clock {
         (self.read)()
     }
 
+    #[cfg_attr(
+        not(any(test, feature = "testing")),
+        expect(
+            clippy::unused_self,
+            reason = "only a stepped clock reads its own state, and a release build has none"
+        )
+    )]
     pub(crate) fn receive<T>(
         &self,
         from: &Receiver<T>,

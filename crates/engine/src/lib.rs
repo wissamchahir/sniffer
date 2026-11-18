@@ -66,6 +66,8 @@ pub mod watching;
 #[cfg(test)]
 mod tests;
 
+pub use connectivity::Reach;
+pub use sizes::Sizes;
 pub use strum::VariantArray;
 
 pub(crate) type StaticText<'text> = &'text str;

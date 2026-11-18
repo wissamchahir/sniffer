@@ -588,6 +588,13 @@ fn ends_with_the_capture_when_a_chosen_device_leaves_out_every_packet() {
         recording::create,
     );
     assert_eq!(chosen.code, 0, "{}", chosen.errors);
+    let listed = run_creating(
+        &["lists"],
+        kept(root.clone(), Vec::new(), Vec::new()),
+        "",
+        recording::create,
+    );
+    assert_eq!(listed.code, 0, "{}", listed.errors);
     let every_packet = vec![sent(INTERNET_PEER, OTHER_DEVICE); 20_000];
     let check_started = Instant::now();
     let outcome = check_kept(

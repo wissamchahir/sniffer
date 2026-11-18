@@ -18,6 +18,7 @@ impl Version {
         minor: 86,
     };
 
+    #[cfg(any(windows, test, feature = "testing"))]
     fn from_library_version(library_version: &str) -> Option<Self> {
         let number = library_version
             .strip_prefix("Npcap version ")?
@@ -56,6 +57,7 @@ pub enum Defect {
     Outdated(Version),
 }
 
+#[cfg(any(windows, test, feature = "testing"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NpcapInstall {
     pub(crate) is_service_registered: bool,
@@ -63,6 +65,7 @@ pub(crate) struct NpcapInstall {
     pub(crate) library_version: Option<String>,
 }
 
+#[cfg(any(windows, test, feature = "testing"))]
 impl NpcapInstall {
     pub(crate) fn check(&self) -> Result<Npcap, Defect> {
         let Some(library_version) = &self.library_version else {

@@ -65,6 +65,9 @@ When more than one applies, `stop` reports `Save` first, then `StillRunning`, th
 `Parts::windows()` exists only on Windows, and its ten fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line`, `neighbours`, `zones`, `owners` and `clock`, are public, so tests and previews can build fake ones.
 `Parts::offline(capture)` runs the engine on the capture it is given and nothing else: no folder, no network, no lookups, no list downloads, no echoes, no neighbours and no zones, with the built-in owners, on the system clock, as the benchmark replays a recording.
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
+`Parts.lists` is the `lists::Hasher` the lists service checks each download with: `sha256(bytes)` gives the 32-byte digest, or `None` when Windows can't hash.
+`Parts.clock` is a `service::Clock`, which `Clock::system()` builds from the system's monotonic and wall clocks, and which every service reads, so a test can step it.
+`network::Unplugged` is a `Network` with no reach: it reports `Reach::Offline` and answers every request with `Unreached::NoNetwork`, which is what `Parts::offline` runs on.
 `Parts.owners` is the one `session::Owners` the whole Sniffer asks, so the session's peer kind, each sighting's owner and `Answered.owner` always agree; both `Parts::windows()` and `Parts::offline` give `analysis::NetworkOwners::built_in()`.
 `assemble` takes a second argument, `Some(numbers)` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
@@ -427,6 +430,7 @@ A device's line is not a peer row.
 `sniffer.neighbours(&adapter)` adds what Windows already knows without capturing: the neighbour table rows of that adapter's interface, and the Mobile Hotspot clients while a hotspot runs.
 It merges the three sources by hardware address, keeps every address a source named without duplicates, and says which sources named each device.
 `datagram::FrameReading::of(frame, link, network, time, special)` reads each frame once, and an ARP request or reply as `FrameReading::Arp`, a `Claim` of its sender, which the capture reports as `capture::Observation::Arp`; `Claim::sent_by(&datagram)` reads the sender of a datagram the PC's side sent.
+A capture ends with `capture::Observation::Ended(capture::Conclusion)`: `Finished`, `Stopped`, or `Failed(Fault)` with the kind of failure.
 `arp::Watch`, which `capturing::Capturing` resets with each run, remembers each address's hardware address and each hardware address's address, and `sniffer.arp_warnings()` lists its `arp::Warning`s in the order they came: `AddressMoved { address, was, now }`, an address that changed hardware address, and `HardwareHoldsTwo { hardware, was, now }`, a hardware address that changed address.
 It reads the neighbour table and the client list, and never sends an ARP request, ping or scan.
 It works while no capture runs, since the capture service lists the adapters and keeps an empty device list.
@@ -550,6 +554,7 @@ let target = sniffer.line_target();               // IpAddr, 1.1.1.1 by default
 | Type                                         | Fields                                                                                                                                               |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `line::Quality`                            | `target: IpAddr`; `sent` and `lost`, this session's echoes and unanswered ones; `delay: Option<Delay>`; `jitter: Option<Duration>`; `log: Vec<Echo>`; `bookkeeping: Bookkeeping`, the counters `record` keeps and the app never reads |
+| `line::Monitor`                              | `new(state, pinger)`, the line service's worker, which echoes the target through a `Pinger` and publishes each result to the `Quality` in `state`                |
 | `line::Delay`                                | `last`, `smallest` and `largest`, the session's round-trip times                                                                                     |
 | `line::Echo`                                 | `at: SystemTime`, `delay: Option<Duration>`; `None` is an unanswered echo                                                                            |
 | `line::Pinger`                               | `echo(target, timeout, hop_limit) -> Reply`, the trait a test replaces, and `ping(target, timeout) -> Option<Duration>` over it                      |
@@ -659,6 +664,7 @@ let choice = sniffer.choice();                     // the remembered adapter Cho
 
 | Type                      | Fields                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `storage::LastSave`       | `Never`, or `At(SystemTime)`, when the notebook was last saved; `is_saved()` says which                                                                                                                                                                                                                                                                      |
 | `storage::PeerNotes`      | `label: Option<String>`, `note: Option<String>`, `lists: BTreeSet<String>`                                                                                                                                                                                                                                                                                   |
 | `storage::Problem`        | `NoFolders(FolderError)`, Windows named no AppData folder or a cache file had no name; `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(ProblemFailure)`; `Stopped`; the app words it in `wording::storage_problem` |
 | `storage::ProblemFailure` | `Database(DatabaseFailure)`, a SQLite failure; `Unreadable`, a file SQLite can't read; `File(FileFailure)`, a file error's kind and its `reason()`; `Foreign(String)`, another program's file; or `Refused(DatabaseFailure)`, an edit the storage refused                                                                                                                    |
@@ -821,6 +827,9 @@ A recording is analysed into a Markdown report, the same `sniffer analyse` print
 `Series::syns` holds the time of each TCP SYN a peer sent, in microseconds, and `Facts::can_hold_syns` says whether the recording's version can hold one, which `recording::Entries::can_hold_syns` tells once the first line is read.
 `analysis::lobbies(&facts, numbers, input)` reads the recording again through the session model and gives one `analysis::LobbyStretch` for each lobby, with `since`, `players`, the count it held longest while live, and `typed: Vec<TypedCount>`, each `count` note's `at`, `typed`, and Sniffer's `players` and `no_direct_link` then.
 `Facts::section(prose)` writes the session numbers in the format `Numbers::read` reads back, and asks `prose` for each sentence in it, an `analysis::numbers::Prose`.
+`Prose` names each sentence of that format by value: an `Evidence`, `Of { sample, sources, source }`, `Answers`, `AfterSilence` or `PartyChat`, or an `Unmeasured`, `Nothing(Sample)`, `NoAnswer`, `NoGoodbye`, `NoStreamGap`, `NoPartyChat` or `NoRelaySign`.
+A `Sample` is `Gaps` or `BurstLengths`, and a `Source` is `RelayStreams` or `CompanyAddresses`, where the sample came from.
+`Facts::pauses` holds each `analysis::Pause { start, length }`, in microseconds, and `Series::one_way(direction)` gives an `analysis::OneWay { packets, bytes, sizes, gaps }`, one direction's totals with the `Spread` of its packet sizes and of its gaps.
 
 ## The session model
 
@@ -859,6 +868,8 @@ for row in &sightings.rows {
 | `times::Times`               | `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                                     |
 | `times::Overview`           | `last_session: Option<Times>`, `all_time: Option<Times>`                                                                                                                                                                                                                                        |
 | `session::Lobby`             | `since`, the first packet of the lobby's first player, `players`, the players that are joined, and `no_direct_link`, the addresses of the lobby with no direct link                                                                                                                                                                                             |
+| `session::Stay`              | what one datagram did to a peer's stay: `Started` a new stay after a leave, `Kept` the stay it was in, or `Outside` any stay, a goodbye or a first packet after a leave                                                                                                                              |
+| `session::RelayStream`       | `gap` and `lasts`, each a `Measured<Duration>`, the relay stream numbers the session model reads                                                                                                                                                                                              |
 | `session::Phase`             | `Idle`, `Live`, `Paused`, `Closed`                                                                                                                                                                                                                                                              |
 | `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, `analysis::NetworkOwners` reads the company networks from the AS list built into the .exe, as `analysis::owner` does for `sniffer analyse`, and `EveryAddressUnlisted` says `Unlisted` for all         |
 | `session::Numbers`           | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                                                                                                                                                                          |
@@ -902,6 +913,7 @@ if let Some(answered) = answered {
 | `lookups::Registration`     | `first_address`, `last_address`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`                 |
 | `lookups::ResolvedHostname` | `Verified(String)`, `Unverified(String)`                                                                                                                                 |
 
+`lookups::LookupInputs { system, network, folders, special, is_enabled }` is what `LookupService` starts from: the `LookupSystem` that answers reverse DNS, the `Network` for RDAP, the cache folders, the special-address registry, and whether lookups are on.
 `Need::Addresses(addresses)` asks for peers the capture hasn't fed, such as one picked from history, and waits until each public one is looked up; after it, `Sniffer::answers(address)` is `None` only for an address that isn't public.
 `Answers::is_settled()` says neither the registration nor the hostname is still queued or in flight.
 `Answered::problem` is a `LookupProblem`, the kind of why Sniffer can't keep its lookup answers, such as a cache folder it couldn't use; the app words it in `wording::lookup_problem`.
@@ -926,7 +938,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 
 | Type                       | Values                                                                                                                                      |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ip_types::IpType`         | `Local`, `GameServer`, `Vpn`, `Satellite`, `Hosting`, `Mobile`, `Isp`, `Unknown`                                                            |
+| `ip_types::IpType`         | `Local`, `GameServer`, `Relay`, `Vpn`, `Satellite`, `Hosting`, `Mobile`, `Education`, `Isp`, `Unknown`                                    |
 | `ip_types::Matched`        | `List(name)`, `Company { name, network }`, `Network { owner, network }`, `Hostname`, `Registration`, `Nothing`: whose data decided the type |
 | `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                 |
 | `ip_types::LookupAnswers`  | the trait `classify_on` reads RDAP and reverse DNS answers through: `hostname(address)` and `registered(address)`                           |
@@ -979,6 +991,7 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 
 | Type                | Values                                                                                                                 |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `block::NotASubnet` | the error of `Subnet::try_from(text)` for text that isn't an address, or an address and a prefix length                |
 | `hiding::Target`    | `Address(IpAddr)`, `Block(Subnet)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)` |
 | `hiding::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                  |
 | `hiding::Rule`      | `id: RuleId`, `target`, `is_on`                                                                                        |
@@ -1106,3 +1119,13 @@ Console sharing is off when no adapter holds Mobile Hotspot's or Internet Connec
 The console is missing without a capture when Windows names no device on a console adapter, and with a capture when no peer was kept, no device sent, and no unread, other-device or hardware-less packet crossed.
 A peer is a server when its IP type is `GameServer`, `Relay` or `Hosting` and the type is `Classification::Known`, so a provisional type never counts.
 The traffic, device, hidden and server problems are looked for only when `players` is `NoneShown`.
+
+## Small types
+
+| Type                           | What it is                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `libpcap::Linktype`            | `Linktype(i32)`, the link type Npcap reports for an adapter, with `ETHERNET`, `NULL` and `LINUX_SLL`, which `FrameReading::of` reads a frame by   |
+| `microseconds::Microseconds`   | `Microseconds::of(count)`, a time in whole microseconds, shown as seconds with six decimals and read back from that text, or `Unreadable`          |
+| `http::HostName`               | a lowercase domain name, which an `http::HttpsAddress` holds as its host                                                                          |
+| `gaps::Ring`                   | the ring of recent gaps inside `Gaps::Many`, so that a `Gaps` stays 64 values at most                                                             |
+| `lock::Recovered`              | `recovered()`, which takes a lock's guard even when the thread that held it panicked |
