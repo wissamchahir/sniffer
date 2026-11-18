@@ -74,7 +74,9 @@ pub(crate) use recording::{
     read_error, recording_error, recording_failure, recording_to, save_failure, saved,
     unanalysable,
 };
-pub(crate) use session::{lobby, peer_kind, peer_state, refused_report, unreadable_report};
+pub(crate) use session::{
+    lobby, peer_kind, peer_state, refused_report, unreadable_report, unusable_numbers,
+};
 #[cfg(test)]
 pub(crate) use settings::setting_takes;
 pub(crate) use settings::{

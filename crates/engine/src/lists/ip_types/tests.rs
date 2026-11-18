@@ -1416,7 +1416,6 @@ fn reads_mobile_names_from_the_measured_carriers() {
         "109.56.0.1.mobile.3.dk",
         "109.56.0.2.mobile.3.dk",
         "x.coucou-networks.fr.",
-        "a-mbb-b.example.net",
         "myvzw.com",
     ] {
         assert!(

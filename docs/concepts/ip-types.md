@@ -34,7 +34,7 @@ Education comes before ISP, because APNIC counts users on university networks to
 
 ## Rules
 
-Every network, word and cap below is a row of [`network-tables.json`](../../crates/engine/src/lists/network-tables.json), which names the registry record that proves it and the date it was checked, or "Sniffer's own choice, unmeasured" with the date it was chosen.
+Every network, word and cap below is a row of [`network-tables.json`](../../crates/engine/src/lists/network-tables.json), which names the registry record or DNS answer that proves it and the date it was checked, except the two hosting caps, which are "Sniffer's own choice, unmeasured" with the date it was chosen.
 A network's row names its registry holder, as its RDAP record gave it on 2026-11-16.
 Sniffer builds that file in and downloads it again each day, as [ip-data.md](../reference/ip-data.md#built-in-or-downloaded) says, so the tables below are the built-in copy.
 
@@ -183,13 +183,26 @@ Telcel's AS28403 is held by RadioMovil Dipsa, S.A. de C.V. in [LACNIC's record](
 Boost Mobile's AS398378 is held by Boost Mobile in [ARIN's record](https://rdap.arin.net/registry/autnum/398378), which registers 24 of 25 sampled blocks to Boost Mobile under names like `AMAZON-DISH` and `DISH-WIRELESS`, and 6 of 9 sampled addresses have reverse DNS names under `ue.boostmobile.com`.
 
 Only a reverse DNS name that points back to the peer counts, since a name that points elsewhere or no longer resolves may come from the peer's own reverse zone.
-That verified name says mobile when it has a part `mobile`, `wireless` or `mbb`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
+That verified name says mobile when it has a part `mobile` or `wireless`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
 Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS` or `GPRS`, or `MBB`, `MOBILITY`, `WIRELESSDATANETWORK`, `3G`, `4G` or `5G` as a whole word.
 `MOBILITY` and `WIRELESSDATANETWORK` are the names on some AT&T, Bell and Verizon blocks, but plain `WIRELESS` isn't a word here, by Sniffer's own choice of 2026-11-15, which no measurement backs yet.
-A reverse DNS name's `wireless` part still counts, also by Sniffer's own choice of 2026-11-15: a verified name comes from the address's own zone, while a network name covers blocks of several kinds, and no measurement backs the difference yet.
-The words `AUTOMOBIL`, `IMMOBIL`, `INMOBIL`, `EXXONMOBIL`, `REISEMOBIL`, `BYTEMOBILE` and `SONYMOBILE` are taken out first, so a car club, an estate agent, a mobile data vendor or a phone maker doesn't count, while `FREEMOBILE` still does.
+A reverse DNS name's `wireless` part still counts, by Sniffer's own choice of 2026-11-15: a verified name comes from the address's own zone, while a network name covers blocks of several kinds, and no measurement backs the difference yet.
+The words `AUTOMOBIL`, `IMMOBIL`, `REISEMOBIL`, `BYTEMOBILE` and `SONYMOBILE` are taken out first, so a car club, an estate agent, a mobile data vendor or a phone maker doesn't count, while `FREEMOBILE` still does.
 `BYTEMOBILE` is the netname of [RIPE's record](https://rdap.db.ripe.net/ip/194.72.124.130) for Bytemobile Europe Ltd, and `SONYMOBILE` sits in the name of [AS198538](https://rdap.db.ripe.net/autnum/198538), `SE-SONYMOBILE`, both read on 2026-11-15.
-Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
+Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
+
+#### Where each word comes from
+
+Each word is a row of [`network-tables.json`](../../crates/engine/src/lists/network-tables.json) whose source is a DNS answer or a registry record that holds it, read on 2026-11-18.
+A reverse DNS word cites the answer of an address next to a recorded peer's, so no row names a player's own address.
+Over the 235 IPv4 peers of the PS5 recordings `gta-2026-11-17.txt` and `gta-night-2026-11-17.txt`, 174 had a reverse DNS name, and the rules read these words in them: `dsl` 20, `cable` 9, `broadband` 5, `fixed` 3, `bredband` 2, `ftth` 1, `threembb.co.uk` 3, `mobile` 1 and `wireless` 1.
+The same 235 peers' RIPE, ARIN, APNIC and LACNIC records held `MOBILE` 13 times, `H3G` 3, `GPRS` 1, `3G` 1 and `MBB` 1.
+The recordings hold one console's peers, mostly on home lines, so the other words have no hit there, and each cites a record found by RIPE's full-text search instead.
+Reverse DNS names: `mobile` in [`109.56.0.1.mobile.3.dk`](https://dns.google/resolve?name=1.0.56.109.in-addr.arpa&type=PTR), `wireless` in `*.wireless.dyn.drei.com`, `myvzw.com` in `1.sub-72-104-245.myvzw.com`, `mycingular.net` in `mobile-166-187-132-001.mycingular.net`, `threembb.co.uk` in `92.40.0.1.threembb.co.uk` and `coucou-networks.fr` in Free Mobile's `37-164-32-1.coucou-networks.fr`, an address in `37.160.0.0/12`, which [RIPE](https://rdap.db.ripe.net/ip/37.160.0.0) registers to it.
+Fixed words: `ftth` in `*.ftth.glasoperator.nl`, `dsl` in `*.dsl.sta.abo.bbox.fr`, `cable` in `*.cable.virginm.net`, `fixed` in `*.fixed.kpn.net`, `bredband` in `*.bredband.tele2.se` and `broadband` in `*.skybroadband.com`.
+Registry words: `MOBILE` and `H3G` in [`H3GUK`, "Mobile Broadband Service"](https://rdap.db.ripe.net/ip/92.40.0.0), `HI3G` in [`HI3G-CUSTOMER-NET`](https://rdap.db.ripe.net/ip/109.56.0.0), `UMTS` in [WindTre's "UMTS company"](https://rdap.db.ripe.net/ip/5.84.0.0), `GPRS` and `3G` in [`MF-CENTER-3G-Static-Pool`](https://rdap.db.ripe.net/ip/37.28.185.0), `MBB` in [`MET-MBB`](https://rdap.db.ripe.net/ip/109.125.0.0), `4G` in [`RO-ORANGE-4G`](https://rdap.db.ripe.net/ip/109.166.128.0) and `5G` in [`ES-AIRENETWORKS-MOBILE`](https://rdap.db.ripe.net/ip/109.167.70.0), "4G/5G".
+The words taken out first each sit in a record that holds `MOBILE` inside them: `AUTOMOBIL` in [`HUILERIE-AUTOMOBILE-FRANCO-AMERICAINE`](https://rdap.db.ripe.net/ip/109.2.224.8), `IMMOBIL` in [`BANCADELLIMMOBILEDIFRIGENIEBAN`](https://rdap.db.ripe.net/ip/151.99.218.120) and `REISEMOBIL` in [`MORELO-REISEMOBILE-SCHLUESSELFELD-NET`](https://rdap.db.ripe.net/ip/217.239.132.64).
+Four words found no such name or record on 2026-11-18, so they are gone: the reverse DNS parts `mbb` and `hfc`, and the taken-out words `INMOBIL` and `EXXONMOBIL`, since no record holds `INMOBILE` or `EXXONMOBILE`.
 An unverified name says nothing about the type, so the RDAP answers decide it.
 Until a peer's reverse DNS answer settles it, or both lookups finish, its type is provisional, and it shows what the answers so far point to.
 A DNS server that answers a reverse DNS question with a failure, such as server failure (DNS status 9002), has answered with no name, so that lookup counts as finished and the type settles, while Sniffer still asks again later.
@@ -313,8 +326,9 @@ A mobile address on a console means a phone hotspot or a 4G or 5G router, and Sn
 
 ## Not measured yet
 
-The 1% and 3% caps, and the mobile and fixed-line words and domains above, are Sniffer's own choice, unmeasured, as of 2026-11-15.
-No ground truth exists for them before a capture.
+The 1% and 3% caps are Sniffer's own choice, unmeasured, as of 2026-11-15.
+No ground truth exists for them: of the 235 peers in the PS5 recordings, 208 sit on a network ipverse files as `isp`, 20 as `business` and 7 as `hosting`, and those 7 are on Microsoft's AS8075, 0.34% of its country's users in APNIC's report of 2026-11-15, and Sony's AS33353, with none counted.
+So the recordings hold no home or mobile peer on a network ipverse calls hosting, and no peer to set a cap by.
 An earlier hand check on a sample of carrier addresses and known networks isn't in this repository, so it can't be re-run and counts as no measurement.
 That check saw the RDAP rules call some fixed lines mobile, like a Spanish cable network whose remarks mention mobile and Wi-Fi.
-Real captures measure them before Sniffer relies on them.
+A capture with such a peer would measure them.

@@ -5,6 +5,7 @@ use crate::lists::formats::ParseError;
 use crate::lists::index::Share;
 
 const IP_TYPES: &str = include_str!("../../../../../docs/concepts/ip-types.md");
+const MEASUREMENTS: &str = include_str!("../../../../../docs/reference/measurements.md");
 const OWN_CHOICE: &str = "Sniffer's own choice, unmeasured";
 
 fn documented(heading: &str) -> Vec<(String, Vec<u32>)> {
@@ -103,6 +104,32 @@ fn names_a_source_and_its_date_on_every_row() {
 }
 
 #[test]
+fn cites_a_record_for_every_word_and_leaves_only_the_caps_as_own_choice() {
+    let file = json::parse(BUILT_IN.as_bytes()).expect("the built-in tables are JSON");
+    for row in file.member("words").expect("words").items() {
+        let source = row
+            .member("source")
+            .and_then(Json::text)
+            .unwrap_or_default();
+        assert!(source.starts_with("https://"), "{row:?}");
+    }
+    for row in file.member("caps").expect("caps").items() {
+        let source = row
+            .member("source")
+            .and_then(Json::text)
+            .unwrap_or_default();
+        assert_eq!(source, OWN_CHOICE, "{row:?}");
+    }
+}
+
+#[test]
+fn reads_no_word_that_no_record_held() {
+    let tables = NetworkTables::built_in();
+    assert!(!tables.is_a_mobile_line_name("a-mbb-b.example.net"));
+    assert!(!tables.is_a_fixed_line_name("c-1-2-3-4.hfc.example.net"));
+}
+
+#[test]
 fn lists_every_company_network_as_the_ip_types_doc_does() {
     for (heading, table) in [
         ("### Game server", NetworkTable::GameServer),
@@ -114,6 +141,72 @@ fn lists_every_company_network_as_the_ip_types_doc_does() {
         ("### ISP", NetworkTable::Isp),
     ] {
         assert_eq!(documented(heading), listed(table), "{heading}");
+    }
+}
+
+#[test]
+fn names_every_party_host_network_as_the_measurements_doc_does() {
+    let sentence = MEASUREMENTS
+        .lines()
+        .find(|line| line.starts_with("The party hosts are "))
+        .expect("measurements.md names the party hosts");
+    let mut documented: Vec<u32> = sentence
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter_map(|word| word.strip_prefix("AS")?.parse().ok())
+        .collect();
+    documented.sort_unstable();
+    let mut listed: Vec<u32> = NetworkTables::built_in()
+        .companies(NetworkTable::PartyHost)
+        .map(|(_, network)| network)
+        .collect();
+    listed.sort_unstable();
+    assert_eq!(documented, listed);
+    assert!(!listed.is_empty());
+}
+
+#[test]
+fn names_a_job_for_every_number_the_measurements_doc_calls_chosen() {
+    const HEADING: &str = "## Numbers still to source";
+    let rows = |lines: &[&str]| -> Vec<Vec<String>> {
+        lines
+            .iter()
+            .filter(|line| line.starts_with("| ") && !line.contains("| ---"))
+            .map(|line| {
+                line.trim_matches('|')
+                    .split(" | ")
+                    .map(|cell| cell.trim().to_owned())
+                    .collect()
+            })
+            .collect()
+    };
+    let lines: Vec<&str> = MEASUREMENTS.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| *line == HEADING)
+        .expect("measurements.md has the section of numbers still to source");
+    let end = lines
+        .iter()
+        .skip(start + 1)
+        .position(|line| line.starts_with("## "))
+        .map_or(lines.len(), |offset| start + 1 + offset);
+    let named: Vec<String> = rows(&lines[start..end])
+        .into_iter()
+        .map(|cells| cells[0].clone())
+        .collect();
+    let chosen: Vec<String> = rows(&lines[..start])
+        .into_iter()
+        .chain(rows(&lines[end..]))
+        .filter(|cells| {
+            cells.last().is_some_and(|from| {
+                let lowercase = from.to_ascii_lowercase();
+                lowercase.contains("chosen") || lowercase.contains("own choice")
+            })
+        })
+        .map(|cells| cells[0].clone())
+        .collect();
+    assert!(chosen.len() > 20);
+    for number in chosen {
+        assert!(named.contains(&number), "{number}");
     }
 }
 

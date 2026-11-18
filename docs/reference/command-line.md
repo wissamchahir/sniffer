@@ -1390,6 +1390,11 @@ Both are in [recording.md](../guides/recording.md), and the file is in [recordin
 With `--json`, it prints the `recording`'s name, `observed_seconds`, the `runs` and `packets` counts, the `ending`, one of `ended`, `cut` and `unended`, the `kernel` counts of each run, each of the `pauses` with the `at_seconds` it began since the first entry and its `length_seconds`, the `notes`, each `at_seconds` since the first entry, `peers`, each with the names `watch --save` uses for its address, place, network, owner and traffic, the `lobbies`, and the whole `report` and `numbers` as the text prints them, since `watch --numbers` reads the numbers as text.
 Each lobby holds its `since_seconds`, the `players` it held longest, and its `typed_counts`, each with its `at_seconds`, the count you `typed` and Sniffer's `players` then, which is `null` while the capture was paused.
 `lobbies` is `null` when the session numbers can't run the session model, and the report's `## Lobbies` section says why.
+Then `--save` saves nothing, prints the report, and exits with 1 after a message that names the missing number, such as this one for a recording in which no player left:
+
+```text
+Sniffer didn't save the numbers to evening-numbers, because sniffer watch --numbers couldn't run them: Goodbye size was not measured: no one size is the packet the console sent most players after their longest silence. Record a session in which players leave the lobby, and then analyse that recording.
+```
 
 #### Options
 

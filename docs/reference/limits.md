@@ -101,8 +101,9 @@ Npcap's drop count covers only its own buffer and resource limits, so `kernel dr
 
 ## Sessions
 
-The beta can't name a peer's kind or state yet, since only a console recording can measure the numbers behind them.
-The report of the recording of this PC's own traffic measures no number, because no player left during it, so `sniffer watch --numbers` refuses it.
+The GTA Online recordings of 2026-11-17 measure Goodbye size and Packets to show, so `sniffer watch --numbers` runs their reports.
+They have no note, so they measure no Stream gap or Stream lasts, and their reports name no relay.
+The recording of this PC's own traffic measures no number, because no player left during it, so `sniffer analyse --save` saves no file for it.
 While capturing live, Sniffer reads the company lists from the AS list built into `sniffer.exe`, as `sniffer analyse` does, so a newer downloaded AS list changes a peer's Network column but not its kind until the next build of Sniffer.
 
 ## IP types

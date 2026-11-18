@@ -59,6 +59,11 @@ pub(super) fn analyse(
         || facts_json(&facts, &lobbies, &report, &numbers),
     )?;
     if let Some(saved) = options.get(SAVE_FLAG) {
+        if let Err(refused) = &lobbies {
+            return Err(CommandFailure::Unable(wording::unusable_numbers(
+                saved, refused,
+            )));
+        }
         save_numbers(saved, &numbers)
             .map_err(|failure| CommandFailure::Unable(wording::numbers_unsaved(saved, &failure)))?;
     }
@@ -198,6 +203,7 @@ mod tests {
     use sniffer_engine::test_support::Scratch;
 
     use crate::command::tests::reference;
+    use crate::session;
     use crate::test_support::{Recording, run_without_engine};
 
     fn evening() -> String {
@@ -214,11 +220,10 @@ mod tests {
     }
 
     #[test]
-    fn prints_the_report_of_a_recording_and_saves_its_numbers() {
+    fn prints_the_report_of_a_recording_with_its_numbers() {
         let recording = Recording::new();
         fs::write(&recording.file, evening()).expect("the recording is written");
-        let numbers = Recording::new();
-        let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
+        let outcome = run_without_engine(&["analyse", recording.path()]);
         assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
         let name = recording
             .file
@@ -228,30 +233,30 @@ mod tests {
             .into_owned();
         assert!(outcome.output.starts_with(&format!("# Recording {name}\n")));
         assert!(outcome.output.contains("### Peer 1: 81.2.0.1, "));
-        let saved = fs::read_to_string(&numbers.file).expect("the numbers");
-        assert!(saved.starts_with(&format!(
+        let section = outcome
+            .output
+            .find("## Session numbers\n")
+            .and_then(|start| outcome.output.get(start..))
+            .unwrap_or_default()
+            .to_owned();
+        assert!(section.starts_with(&format!(
             "## Session numbers\n\n- Recording: {name}, 2.000000 s, 2 packets\n"
         )));
         assert!(
-            saved.contains("\n- Packets to show: not measured, Goodbye size was not measured\n")
+            section.contains("\n- Packets to show: not measured, Goodbye size was not measured\n")
         );
-        assert!(outcome.output.ends_with(&saved));
-        assert!(!saved.contains("81.2.0.1"));
-        let plain = run_without_engine(&["analyse", recording.path()]);
-        assert_eq!(
-            (plain.code, plain.output.as_str()),
-            (0, outcome.output.as_str())
-        );
+        assert!(outcome.output.ends_with(&section));
+        assert!(!section.contains("81.2.0.1"));
         let json = run_without_engine(&["analyse", recording.path(), "--json"]);
         assert_eq!((json.code, json.errors.as_str()), (0, ""));
-        let report = outcome.output.strip_suffix(&saved).unwrap_or_default();
+        let report = outcome.output.strip_suffix(&section).unwrap_or_default();
         let trimmed_report = report.strip_suffix('\n').unwrap_or_default();
         for part in [
             format!("{{\"recording\":{},", export::json_text(&name)),
             "\"observed_seconds\":2,\"runs\":1,\"packets\":2,\"ending\":\"ended\",\"kernel\":[],\"pauses\":[],\"notes\":[{\"at_seconds\":1,\"text\":\"home\"}],".to_owned(),
             "\"peers\":[{\"address\":\"81.2.0.1\",\"country\":\"RU\",\"network_number\":12389,\"network_name\":\"PJSC Rostelecom\",\"owner\":\"unlisted\",\"sent_packets\":1,\"sent_bytes\":60,\"received_packets\":1,\"received_bytes\":60}],".to_owned(),
             format!("\"report\":{},", export::json_text(trimmed_report)),
-            format!("\"numbers\":{}}}\n", export::json_text(&saved)),
+            format!("\"numbers\":{}}}\n", export::json_text(&section)),
         ] {
             assert!(json.output.contains(&part), "{part}\n{}", json.output);
         }
@@ -314,6 +319,80 @@ mod tests {
             line(56_000, "closed 1"),
             line(56_000, "ended")
         )
+    }
+
+    fn left_lobby() -> String {
+        let mut lines = Vec::new();
+        for (player, last) in [
+            ("81.2.0.1", 10_000),
+            ("81.2.0.2", 10_000),
+            ("81.2.0.3", 40_000),
+        ] {
+            for moment in (1_000..=last).step_by(500) {
+                lines.push(packet(moment, "sent", player, 6672, 120));
+                lines.push(packet(
+                    moment.saturating_add(20),
+                    "received",
+                    player,
+                    6672,
+                    120,
+                ));
+            }
+        }
+        for player in ["81.2.0.1", "81.2.0.2"] {
+            lines.push(packet(25_000, "received", player, 6672, 67));
+            lines.push(packet(25_010, "sent", player, 6672, 67));
+        }
+        lines.sort();
+        format!(
+            "{}\n{}{}{}{}",
+            first_line(),
+            line(0, "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}"),
+            lines.concat(),
+            line(41_000, "closed 1"),
+            line(41_000, "ended")
+        )
+    }
+
+    #[test]
+    fn saves_numbers_watch_runs_from_a_recording_with_no_notes() {
+        let recording = Recording::new();
+        fs::write(&recording.file, left_lobby()).expect("the recording is written");
+        let numbers = Recording::new();
+        let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
+        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+        let saved = fs::read_to_string(&numbers.file).expect("the numbers");
+        assert!(outcome.output.ends_with(&saved));
+        let measured = session::measured(numbers.path()).expect("watch runs the numbers");
+        assert_eq!(
+            (
+                measured.goodbye_size().amount(),
+                measured.packets_to_show().amount(),
+                measured.relay_stream()
+            ),
+            (67, 19, None)
+        );
+    }
+
+    #[test]
+    fn refuses_to_save_numbers_watch_could_not_run() {
+        let recording = Recording::new();
+        fs::write(&recording.file, evening()).expect("the recording is written");
+        let numbers = Recording::new();
+        let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
+        assert_eq!(
+            (outcome.code, outcome.errors),
+            (
+                1,
+                format!(
+                    "Sniffer didn't save the numbers to {}, because sniffer watch --numbers couldn't run them: Goodbye size was not measured: no one size is the packet the console sent most players after their longest silence. Record a session in which players leave the lobby, and then analyse that recording.\n",
+                    numbers.path()
+                )
+            )
+        );
+        assert!(outcome.output.contains("\n## Session numbers\n"));
+        assert!(!numbers.file.exists());
+        assert_eq!(part_files(&numbers), Vec::<String>::new());
     }
 
     #[test]
@@ -423,7 +502,7 @@ mod tests {
                 )
             )
         );
-        fs::write(&recording.file, evening()).expect("the recording is written");
+        fs::write(&recording.file, left_lobby()).expect("the recording is written");
         let taken = run_without_engine(&["analyse", recording.path(), "--save", recording.path()]);
         assert_eq!(taken.code, 1);
         assert!(taken.errors.starts_with(&format!(
@@ -432,7 +511,7 @@ mod tests {
         )));
         assert_eq!(
             fs::read_to_string(&recording.file).expect("the recording"),
-            evening()
+            left_lobby()
         );
         let usage = run_without_engine(&["analyse"]);
         assert_eq!(usage.code, 2);
@@ -530,7 +609,7 @@ mod tests {
     #[test]
     fn saves_after_a_crashed_run_and_sweeps_its_parts() {
         let recording = Recording::new();
-        fs::write(&recording.file, evening()).expect("the recording is written");
+        fs::write(&recording.file, left_lobby()).expect("the recording is written");
         let numbers = Recording::new();
         fs::write(format!("{}.part.4242-0", numbers.path()), "half").expect("an old part");
         let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
@@ -546,7 +625,7 @@ mod tests {
     #[test]
     fn refuses_a_target_that_names_a_folder() {
         let recording = Recording::new();
-        fs::write(&recording.file, evening()).expect("the recording is written");
+        fs::write(&recording.file, left_lobby()).expect("the recording is written");
         let folder = Scratch::new();
         let path = folder.path().to_str().expect("a path in text");
         let outcome = run_without_engine(&["analyse", recording.path(), "--save", path]);
@@ -562,7 +641,7 @@ mod tests {
     #[test]
     fn refuses_a_target_that_exists_and_keeps_its_bytes() {
         let recording = Recording::new();
-        fs::write(&recording.file, evening()).expect("the recording is written");
+        fs::write(&recording.file, left_lobby()).expect("the recording is written");
         let numbers = Recording::new();
         fs::write(&numbers.file, "my own numbers").expect("an existing file");
         let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);

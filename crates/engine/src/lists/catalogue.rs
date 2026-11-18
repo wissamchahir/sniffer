@@ -1,6 +1,8 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::time::Duration;
+
 use super::formats::{AddressFormat, After};
 use super::index::AssignmentSize;
 use crate::json::Part::{Any, Each, Key};
@@ -29,9 +31,8 @@ const GLUETUN_SERVERS: AddressFormat = AddressFormat::Json {
     after: After::Nothing,
 };
 
-const DAILY: Every = Every::Days(1);
-const WEEKLY: Every = Every::Days(7);
-const MONTHLY: Every = Every::Days(30);
+const NO_LIFETIME: Every = lifetime(0);
+const GITHUB_RAW: Every = lifetime(300);
 pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
     CatalogueEntry {
         key: "iana",
@@ -42,11 +43,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: Provider::feed(
             "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv",
             2_445,
-            Unconditional,
+            IfChanged,
         ),
         is_built_in: true,
         is_served: true,
-        every: MONTHLY,
+        every: lifetime(3_600),
         credit: None,
     },
     CatalogueEntry {
@@ -58,11 +59,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: Provider::feed(
             "https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv",
             2_300,
-            Unconditional,
+            IfChanged,
         ),
         is_built_in: true,
         is_served: true,
-        every: MONTHLY,
+        every: lifetime(3_600),
         credit: None,
     },
     CatalogueEntry {
@@ -82,7 +83,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: lifetime(213),
         credit: None,
     },
     CatalogueEntry {
@@ -99,7 +100,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: lifetime(3_600),
         credit: None,
     },
     CatalogueEntry {
@@ -116,7 +117,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: lifetime(14_400),
         credit: None,
     },
     CatalogueEntry {
@@ -133,7 +134,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -149,11 +150,11 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: Provider::feed(
             "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
             320_568,
-            Unconditional,
+            IfChanged,
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: lifetime(30),
         credit: None,
     },
     CatalogueEntry {
@@ -177,7 +178,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -197,7 +198,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: lifetime(14_400),
         credit: None,
     },
     gluetun(
@@ -227,7 +228,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -251,7 +252,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: lifetime(31_104_000),
         credit: None,
     },
     CatalogueEntry {
@@ -276,7 +277,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: Provider::feed("https://airvpn.org/api/status/", 215_061, Unconditional),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -296,7 +297,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     gluetun(
@@ -363,7 +364,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: Provider::feed("https://www.gstatic.com/vpn/geofeed", 1_186_032, IfChanged),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: lifetime(86_400),
         credit: None,
     },
     CatalogueEntry {
@@ -380,7 +381,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -403,7 +404,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -426,7 +427,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -458,7 +459,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         },
         is_built_in: false,
         is_served: true,
-        every: WEEKLY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -481,7 +482,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: WEEKLY,
+        every: lifetime(480),
         credit: None,
     },
     CatalogueEntry {
@@ -498,7 +499,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -515,7 +516,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -528,7 +529,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: Provider::feed("https://geofeed.constant.com/", 20_991, Unconditional),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: lifetime(86_400),
         credit: None,
     },
     CatalogueEntry {
@@ -551,7 +552,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: MONTHLY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -567,7 +568,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: Provider::feed("https://api.fastly.com/public-ip-list", 451, Unconditional),
         is_built_in: false,
         is_served: true,
-        every: MONTHLY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -580,7 +581,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: Provider::feed("https://geoip.starlinkisp.net/feed.csv", 521_300, IfChanged),
         is_built_in: false,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -594,7 +595,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: WEEKLY,
+        every: GITHUB_RAW,
         credit: None,
     },
     CatalogueEntry {
@@ -608,7 +609,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: WEEKLY,
+        every: GITHUB_RAW,
         credit: Some(Credit {
             owner: "brianhama",
             text: BRIANHAMA_LICENSE,
@@ -625,7 +626,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: WEEKLY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -659,7 +660,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         },
         is_built_in: true,
         is_served: true,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -668,12 +669,12 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Tables,
         source: Provider::feed(
             "https://sniffer.rs/data/network-tables.json",
-            17_543,
-            Unconditional,
+            17_535,
+            IfChanged,
         ),
         is_built_in: true,
         is_served: false,
-        every: DAILY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -704,7 +705,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: MONTHLY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -720,7 +721,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: MONTHLY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -736,7 +737,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: MONTHLY,
+        every: NO_LIFETIME,
         credit: None,
     },
     CatalogueEntry {
@@ -752,7 +753,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         ),
         is_built_in: false,
         is_served: true,
-        every: MONTHLY,
+        every: NO_LIFETIME,
         credit: None,
     },
 ];
@@ -871,7 +872,7 @@ pub(crate) struct CatalogueLink {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Every {
-    Days(u64),
+    Lifetime(Duration),
     Month,
 }
 
@@ -912,6 +913,10 @@ impl CatalogueEntry {
     }
 }
 
+const fn lifetime(seconds: u64) -> Every {
+    Every::Lifetime(Duration::from_secs(seconds))
+}
+
 const fn gluetun(
     key: &'static str,
     owner: &'static str,
@@ -928,7 +933,7 @@ const fn gluetun(
         source: Provider::feed(address, measured, IfChanged),
         is_built_in: false,
         is_served: true,
-        every: MONTHLY,
+        every: GITHUB_RAW,
         credit: Some(GLUETUN),
     }
 }

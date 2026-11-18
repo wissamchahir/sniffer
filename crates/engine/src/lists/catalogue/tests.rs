@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 
-use super::{CATALOGUE, GLUETUN, ListKind, MONTHLY, Provider};
+use super::{CATALOGUE, Every, GITHUB_RAW, GLUETUN, ListKind, Provider};
 use crate::cache::FileName;
 use crate::http::HttpsAddress;
 use crate::lists::formats::addresses;
@@ -379,7 +379,7 @@ fn credits_the_owners_whose_licenses_ask_for_it() {
 }
 
 #[test]
-fn credits_gluetun_and_asks_each_month_for_every_list_from_its_repository() {
+fn credits_gluetun_and_checks_every_list_from_its_repository_as_github_answers() {
     for entry in CATALOGUE {
         let is_from_gluetun = matches!(
             entry.source,
@@ -393,7 +393,7 @@ fn credits_gluetun_and_asks_each_month_for_every_list_from_its_repository() {
             entry.key
         );
         if is_from_gluetun {
-            assert_eq!(entry.every, MONTHLY, "{}", entry.key);
+            assert_eq!(entry.every, GITHUB_RAW, "{}", entry.key);
         }
     }
 }
@@ -502,6 +502,45 @@ fn measurements_names_the_unpacked_city_list() {
         test_support::measurement("dbip-city-lite unpacked"),
         Some(unpacked)
     );
+}
+
+#[test]
+fn ip_data_names_the_lifetime_each_list_server_answered() {
+    const IP_DATA: &str = include_str!("../../../../../docs/reference/ip-data.md");
+    let mut named = HashSet::new();
+    for row in IP_DATA.lines().filter(|line| line.starts_with("| ")) {
+        let Some(cell) = row.trim_end_matches('|').rsplit('|').next() else {
+            continue;
+        };
+        let refreshed = cell.trim();
+        for entry in CATALOGUE {
+            let address = match entry.source {
+                Provider::Feed(remote) | Provider::Page { page: remote, .. } => remote.address,
+                Provider::Checksummed { file, .. } => file.address,
+                Provider::Monthly { .. } => continue,
+            };
+            let Every::Lifetime(lifetime) = entry.every else {
+                continue;
+            };
+            if !row.contains(&format!("]({address})")) {
+                continue;
+            }
+            named.insert(entry.key);
+            if lifetime.is_zero() {
+                assert!(refreshed.to_lowercase().contains("every hour"), "{row}");
+            } else {
+                let answer = format!("`max-age={}`", lifetime.as_secs());
+                assert!(refreshed.ends_with(&answer), "{row}");
+            }
+        }
+    }
+    for entry in CATALOGUE.iter().filter(|entry| entry.is_served) {
+        assert!(
+            matches!(entry.every, Every::Month) || named.contains(entry.key),
+            "{}",
+            entry.key
+        );
+    }
 }
 
 #[test]

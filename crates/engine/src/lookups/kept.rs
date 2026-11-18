@@ -6,10 +6,12 @@ use super::registry::ANSWER_CEILING;
 use super::{LookupProblem, Registration, ResolvedHostname, Settled, SettledAnswer};
 use crate::VariantArray;
 use crate::cache::{Durability, FileName, Shelf};
+use crate::http::CHECK_EVERY;
 use crate::message::Message;
 use crate::time;
 
-const KEPT_LIFETIME: Duration = Duration::from_hours(24);
+const REGISTRATION_LIFETIME: Duration = CHECK_EVERY;
+const HOSTNAME_CEILING: Duration = Duration::from_hours(24);
 const UNTIL: &str = "until ";
 const KEPT: &str = "kept ";
 
@@ -117,7 +119,7 @@ impl Kept {
         address: IpAddr,
         now: SystemTime,
     ) -> Option<SettledAnswer<ResolvedHostname>> {
-        let loaded = self.load(&name(Kind::Hostname, address)?, now)?;
+        let loaded = self.load(&name(Kind::Hostname, address)?, HOSTNAME_CEILING, now)?;
         let at = loaded.kept?;
         let lines = lines(&loaded.text);
         let [(word, saved)] = lines.as_slice() else {
@@ -141,10 +143,14 @@ impl Kept {
         address: IpAddr,
         now: SystemTime,
     ) -> Option<SettledAnswer<Registration>> {
-        let loaded = self.load(&name(Kind::Registration, address)?, now)?;
+        let loaded = self.load(
+            &name(Kind::Registration, address)?,
+            REGISTRATION_LIFETIME,
+            now,
+        )?;
         let at = loaded
             .kept
-            .or_else(|| loaded.until.checked_sub(KEPT_LIFETIME))?;
+            .or_else(|| loaded.until.checked_sub(REGISTRATION_LIFETIME))?;
         let answer = read_registration(&loaded.text, address)?;
         Some(SettledAnswer { answer, at })
     }
@@ -184,7 +190,7 @@ impl Kept {
             self.store(
                 &name,
                 &[line],
-                now.checked_add(lifetime.min(KEPT_LIFETIME)),
+                now.checked_add(lifetime.min(HOSTNAME_CEILING)),
                 now,
             );
         }
@@ -196,7 +202,7 @@ impl Kept {
         registration: &Settled<Registration>,
         now: SystemTime,
     ) {
-        let until = now.checked_add(KEPT_LIFETIME);
+        let until = now.checked_add(REGISTRATION_LIFETIME);
         let lines = match registration {
             Settled::Found(found) => found_lines(found),
             Settled::Nothing => vec![KeptAnswer::Nothing.word().to_owned()],
@@ -247,13 +253,13 @@ impl Kept {
         }
     }
 
-    fn load(&mut self, name: &FileName, now: SystemTime) -> Option<Loaded> {
+    fn load(&mut self, name: &FileName, longest: Duration, now: SystemTime) -> Option<Loaded> {
         let file_text = self.text(name)?;
         let until = expiry(&file_text)?;
         let (_, rest) = file_text.split_once('\n')?;
         if until <= now
             || now
-                .checked_add(KEPT_LIFETIME)
+                .checked_add(longest)
                 .is_some_and(|latest| until > latest)
         {
             self.remove(name);

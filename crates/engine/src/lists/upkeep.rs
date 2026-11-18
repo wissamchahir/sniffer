@@ -4,14 +4,13 @@ mod tests;
 use std::time::{Duration, SystemTime};
 
 use super::catalogue::{CatalogueEntry, Every, Provider};
-use super::failure::Failure;
+use super::failure::{Failure, FailureKind};
 use super::month::{DAY_NAME_DIGITS, Month, date_name};
 use crate::cache::FileName;
-use crate::http::Validators;
+use crate::http::{CHECK_EVERY, Validators};
 use crate::retry;
 use crate::time::SECONDS_PER_DAY;
 
-const MISSED_FOR_STALE: u32 = 3;
 const LONGEST_MONTH_IN_DAYS: u64 = 31;
 const DATABASE: &str = ".mmdb";
 
@@ -151,7 +150,7 @@ impl Memory {
     #[cfg(test)]
     fn failed_until(mut self, retry: Retry) -> Self {
         self.trouble = Some(Trouble::new(
-            Failure::Recorded(super::failure::FailureKind::Status),
+            Failure::Recorded(FailureKind::Status),
             Some(retry),
         ));
         self
@@ -221,6 +220,15 @@ impl Memory {
         }
     }
 
+    fn has_failed_check(&self) -> bool {
+        self.error().is_some_and(|error| {
+            !matches!(
+                error.kind(),
+                FailureKind::Stopped | FailureKind::NotPublished
+            )
+        })
+    }
+
     fn month(&self) -> Option<Month> {
         self.stamp.as_ref().and_then(Stamp::as_month)
     }
@@ -232,13 +240,13 @@ impl Every {
             retry
                 .not_before
                 .duration_since(now)
-                .is_ok_and(|wait| !wait.is_zero() && wait <= self.interval())
+                .is_ok_and(|wait| !wait.is_zero() && wait <= self.period())
         });
         let has_come = match self {
-            Self::Days(_) => memory.confirmed.is_none_or(|confirmed| {
+            Self::Lifetime(_) => memory.confirmed.is_none_or(|confirmed| {
                 now.duration_since(confirmed)
                     .ok()
-                    .is_none_or(|age| age >= self.interval())
+                    .is_none_or(|age| age >= self.period())
             }),
             Self::Month => memory.month().is_none_or(|held| held < Month::of(now)),
         };
@@ -246,23 +254,30 @@ impl Every {
     }
 
     pub(crate) fn is_stale(self, memory: &Memory, now: SystemTime) -> bool {
-        match self {
-            Self::Days(_) => memory.confirmed.is_some_and(|confirmed| {
+        let has_expired = match self {
+            Self::Lifetime(lifetime) => memory.confirmed.is_some_and(|confirmed| {
                 now.duration_since(confirmed)
-                    .is_ok_and(|age| age >= self.interval().saturating_mul(MISSED_FOR_STALE))
+                    .is_ok_and(|age| age >= lifetime)
             }),
-            Self::Month => memory.month().is_some_and(|held| {
-                Month::of(now).count().saturating_sub(held.count()) >= i64::from(MISSED_FOR_STALE)
-            }),
+            Self::Month => memory.month().is_some_and(|held| held < Month::of(now)),
+        };
+        has_expired && memory.has_failed_check()
+    }
+
+    fn runs_out(self, memory: &Memory) -> Option<SystemTime> {
+        match self {
+            Self::Lifetime(_) => memory.confirmed?.checked_add(self.period()),
+            Self::Month => None,
         }
     }
 
-    fn interval(self) -> Duration {
-        let days = match self {
-            Self::Days(days) => days,
-            Self::Month => LONGEST_MONTH_IN_DAYS,
-        };
-        Duration::from_secs(days.saturating_mul(SECONDS_PER_DAY.unsigned_abs()))
+    fn period(self) -> Duration {
+        match self {
+            Self::Lifetime(lifetime) => lifetime.max(CHECK_EVERY),
+            Self::Month => Duration::from_secs(
+                LONGEST_MONTH_IN_DAYS.saturating_mul(SECONDS_PER_DAY.unsigned_abs()),
+            ),
+        }
     }
 }
 
@@ -321,9 +336,14 @@ pub(crate) fn next_wake<'list, 'memory>(
 ) -> Option<SystemTime> {
     lists
         .filter(|(entry, _)| state.can_start(entry))
-        .filter_map(|(_, memory)| memory.retry())
-        .map(|retry| retry.not_before)
-        .filter(|not_before| *not_before >= now)
+        .flat_map(|(entry, memory)| {
+            [
+                memory.retry().map(|retry| retry.not_before),
+                entry.every.runs_out(memory),
+            ]
+        })
+        .flatten()
+        .filter(|moment| *moment >= now)
         .min()
 }
 
@@ -335,8 +355,8 @@ pub(crate) fn retry(
 ) -> Retry {
     let streak = previous.map_or(1, |retry| retry.streak.saturating_add(1));
     let ours = later(now, retry::delay(streak));
-    let longest = later(now, every.interval());
-    let theirs = told.map_or(ours, |delay| later(now, delay.min(every.interval())));
+    let longest = later(now, every.period());
+    let theirs = told.map_or(ours, |delay| later(now, delay.min(every.period())));
     let kept = theirs.min(longest);
     Retry {
         not_before: ours.max(kept),

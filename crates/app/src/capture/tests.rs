@@ -33,7 +33,7 @@ use crate::test_support::{
 };
 
 use sniffer_engine::line::{self, Pinger};
-use sniffer_engine::recording::{Entry, entries, first_line};
+use sniffer_engine::recording::{Entry, entries};
 use sniffer_engine::test_support::{
     INTERNET_PEER, ManualClock, PATIENCE, after, before, reply_after, waiting_for, waiting_outside,
 };
@@ -1000,41 +1000,6 @@ fn a_refused_report_cannot_send_an_escape_sequence_to_the_terminal() {
             .chars()
             .any(|character| character == '\u{1b}' || character == '\u{7}'),
         "{:?}",
-        outcome.errors
-    );
-}
-
-#[test]
-fn reads_back_the_numbers_analyse_writes_for_a_recording_with_no_time() {
-    let scratch = Scratch::new();
-    let recording = scratch.path().join("zero.recording");
-    let numbers = scratch.path().join("zero.numbers");
-    fs::write(
-        &recording,
-        format!(
-            "{}\n\
-             1793999000.000000 started 1 mobile-hotspot 192.168.137.0/24 {{3C5D6B5A}}\n\
-             1793999000.000000 closed 1\n\
-             1793999000.000000 ended\n",
-            first_line()
-        ),
-    )
-    .expect("the recording is written");
-    let analysed = run_without_engine(&[
-        "analyse",
-        &recording.to_string_lossy(),
-        "--save",
-        &numbers.to_string_lossy(),
-    ]);
-    assert_eq!(analysed.code, 0, "{}", analysed.errors);
-    let given = numbers.to_string_lossy();
-    let outcome = run_without_engine(&["watch", "--numbers", &given]);
-    assert_eq!(outcome.code, 1);
-    assert!(
-        outcome.errors.ends_with(
-            ": Goodbye size was not measured: no one size is the packet the console sent most players after their longest silence.\n"
-        ),
-        "{}",
         outcome.errors
     );
 }
