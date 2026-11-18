@@ -193,7 +193,7 @@ DB-IP marks 18 ranges `ZZ`, such as the private, shared, documentation and loopb
 | ----- | --------------------------------------------------------------------------------- | --------- |
 | DB-IP | [City Lite](https://db-ip.com/db/download/ip-to-city-lite), a new file each month | Monthly   |
 
-`sniffer watch` shows a peer's city and region in its City column, and `sniffer details` shows them on its Region and city line.
+`sniffer watch --columns all` shows a peer's city and region in its City column, and `sniffer details` shows them on its Region and city line.
 The City Lite file answers for IPv4 and IPv6 addresses.
 Where a geofeed row gives the country, Sniffer shows that row's city, and no region, since a geofeed names a region only by its ISO 3166-2 code, like `ES-MD`.
 Otherwise Sniffer shows City Lite's region and city, from the same row as the country shown, so a city never contradicts the country next to it.
@@ -313,7 +313,7 @@ The downloaded AS file adds IPv6 answers.
 - A list is parsed in full before it is saved, and refused when it has fewer than half the records of the last good copy.
 - A downloaded GeoIP file's networks are counted before it is saved, and one whose search tree loops is refused.
 - A saved GeoIP file is opened without counting its networks, refused when it holds none, and counted when `sniffer lists` or a refresh asks for its records.
-- The DB-IP City Lite file is mapped into memory instead of read, so Windows loads only the parts a lookup touches.
+- The saved DB-IP City Lite, DB-IP Country Lite and origin-asn files are mapped into memory instead of read, so Windows loads only the parts a lookup touches.
 - Sniffer never writes into a saved file: a refresh writes a new file and renames it, and a file still mapped stays readable until Sniffer lets go of it.
 - A list is refused when it holds a block wider than the widest IANA gives one registry, a /8 for IPv4 or a /12 for IPv6.
 - ip-location-db files must match the SHA-256 published beside them.

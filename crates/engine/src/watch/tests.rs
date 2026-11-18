@@ -340,6 +340,46 @@ fn asks_again_for_a_peers_earlier_sessions_after_the_notebook_failed_to_answer()
 }
 
 #[test]
+fn asks_the_notebook_once_for_a_look_when_it_failed_for_the_first_peer() {
+    let mut watcher = Watcher::default();
+    let asked = Cell::new(0_i32);
+    let look = |subject: &mut Watcher, answer: Result<u64, Problem>| {
+        let mut sightings = Sightings {
+            rows: (1..=3_u8)
+                .map(|last| Sighting {
+                    address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, last)),
+                    ..peer(1)
+                })
+                .collect(),
+            ..Sightings::default()
+        };
+        subject.remember_seen(&mut sightings, |_| {
+            asked.set(asked.get() + 1_i32);
+            answer.clone()
+        });
+        sightings
+            .rows
+            .iter()
+            .map(|row| row.seen_before)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(look(&mut watcher, Err(Problem::Held)), [None, None, None]);
+    assert_eq!(
+        asked.get(),
+        1_i32,
+        "one failed answer ends the look's asking"
+    );
+    assert_eq!(look(&mut watcher, Err(Problem::Held)), [None, None, None]);
+    assert_eq!(asked.get(), 2_i32, "the next look asks once more");
+    assert_eq!(
+        look(&mut watcher, Ok(4)),
+        [Some(4), Some(4), Some(4)],
+        "the notebook answered on the next look"
+    );
+    assert_eq!(asked.get(), 5_i32);
+}
+
+#[test]
 fn moves_for_the_recordings_counts_and_failure_but_not_its_closed_run() {
     let mut watcher = Watcher::default();
     let recording = |datagrams, closed, failure| View {

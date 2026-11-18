@@ -34,6 +34,7 @@ pub(crate) const ADAPTER_FLAG: &str = "--adapter";
 pub(crate) const DEVICE_FLAG: &str = "--device";
 pub(crate) const MIRROR_FLAG: &str = "--mirror";
 pub(crate) const FOR_FLAG: &str = "--for";
+pub(crate) const COLUMNS_FLAG: &str = "--columns";
 pub(crate) const NUMBERS_FLAG: &str = "--numbers";
 pub(crate) const SAVE_FLAG: &str = "--save";
 pub(crate) const PROCESS_FLAG: &str = "--process";
@@ -97,6 +98,7 @@ pub(crate) struct Host<'host> {
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
     pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
     pub(crate) notify: &'host (dyn Fn(&Notice) -> Result<(), Refusal> + Sync),
+    pub(crate) terminal: &'host (dyn Fn() -> Option<usize> + Sync),
     pub(crate) listener: &'host dyn Listener,
     pub(crate) pending_stop: Mutex<Option<Sniffer>>,
 }

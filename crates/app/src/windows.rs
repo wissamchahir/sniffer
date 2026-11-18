@@ -1,3 +1,4 @@
+mod terminal;
 #[cfg(test)]
 mod tests;
 
@@ -11,6 +12,7 @@ use sniffer_bindings::{
 use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::sniffer::Parts;
 
+use self::terminal::Terminal;
 use crate::command::{self, Host};
 use crate::{interrupt, recording, toast};
 
@@ -65,6 +67,7 @@ impl Finish {
 pub(crate) fn main() -> ExitCode {
     interrupt::reset();
     install();
+    let terminal = Terminal::default();
     let outcome = command::main(
         env::args_os().skip(1),
         &mut io::stdout(),
@@ -75,10 +78,12 @@ pub(crate) fn main() -> ExitCode {
             create: &recording::create,
             is_interrupted: &interrupt::is_requested,
             notify: &toast::show,
+            terminal: &|| terminal.width(),
             listener: &interrupt::ConsoleListener,
             pending_stop: Mutex::new(None),
         },
     );
+    terminal.restore();
     FINISH.signal();
     ExitCode::from(outcome)
 }

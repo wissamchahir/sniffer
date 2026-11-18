@@ -1,13 +1,16 @@
 use std::fmt::Display;
+use std::time::SystemTime;
 
 use sniffer_engine::hiding::RuleId;
 use sniffer_engine::hops::HopTrail;
 use sniffer_engine::rates::Factors;
+use sniffer_engine::session::State;
 use sniffer_engine::source::Sourced;
 
-use crate::command::SAVE_FLAG;
+use crate::command::{COLUMNS_FLAG, SAVE_FLAG};
 
 use super::general::{UNKNOWN, counted, shown, source};
+use super::session::peer_state;
 
 pub(crate) const SIGHTINGS_HEADINGS: [&str; 19] = [
     "Country",
@@ -51,6 +54,81 @@ pub(crate) const LOOKUPS_HEADING: &str = "Lookups";
 pub(crate) const UNMEASURED: &str = "Unmeasured";
 pub(crate) const NEW_SESSION: &str = "New";
 pub(crate) const NEVER: &str = "Never";
+pub(crate) const PLAYER_HEADINGS: [&str; 8] = [
+    "State",
+    "Address",
+    "Country",
+    "Network",
+    "Packets/s",
+    "Last packet",
+    "Seen before",
+    "Label",
+];
+pub(crate) const NEW_MARK: &str = "new";
+pub(crate) const LEFT_MARK: &str = "left";
+pub(crate) const COLUMN_SETS: [&str; 2] = ["players", "all"];
+const ELLIPSIS: char = '\u{2026}';
+const SHORT_UNITS: [(u64, &str); 4] = [(24 * 60 * 60, "d"), (60 * 60, "h"), (60, "min"), (1, "s")];
+
+pub(crate) fn not_a_column_set(given: &str) -> String {
+    format!("{COLUMNS_FLAG} takes players or all, not {}.", shown(given))
+}
+
+pub(crate) fn packets_both_ways(received: u32, sent: u32) -> String {
+    format!("{received} in, {sent} out")
+}
+
+pub(crate) fn short_ago(now: SystemTime, then: SystemTime) -> String {
+    let seconds = now.duration_since(then).unwrap_or_default().as_secs();
+    let (size, symbol) = SHORT_UNITS
+        .iter()
+        .find(|(size, _)| seconds >= *size)
+        .copied()
+        .unwrap_or((1, "s"));
+    format!("{} {symbol}", seconds.checked_div(size).unwrap_or(0))
+}
+
+pub(crate) fn seen_before_count(count: Option<u64>) -> String {
+    match count {
+        None => UNKNOWN.to_owned(),
+        Some(0) => NEVER.to_owned(),
+        Some(present_count) => present_count.to_string(),
+    }
+}
+
+pub(crate) fn cut(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let mut kept: String = text.chars().take(width.saturating_sub(1)).collect();
+    kept.push(ELLIPSIS);
+    kept
+}
+
+pub(crate) fn group_heading(state: Option<State>) -> String {
+    let Some(present_state) = state else {
+        return NEW_SESSION.to_owned();
+    };
+    let word = peer_state(present_state);
+    let mut letters = word.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+pub(crate) fn services(count: usize, addresses: &[String]) -> String {
+    let more = count.saturating_sub(addresses.len());
+    let listed = addresses.join(", ");
+    let named = match (addresses.is_empty(), more) {
+        (true, _) => String::new(),
+        (false, 0) => format!(": {listed}"),
+        (false, _) => format!(": {listed} and {more} more"),
+    };
+    format!(
+        "{}{named}",
+        counted(count, "service or relay", "services and relays")
+    )
+}
 
 pub(crate) fn device(address: impl Display, maker: Option<&Sourced<String>>) -> String {
     match maker {

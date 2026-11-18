@@ -25,8 +25,10 @@ use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 use sniffer_engine::watch::Watcher;
 
 use super::follow::{Frames, Typed, follow, show, typed_lines};
+use super::screen::Screen;
 use super::stopped;
 use crate::command::{CommandFailure, Format};
+use crate::sightings::ColumnSet;
 use crate::test_support::{
     self, CLASSED_PEERS, Outcome, TypedLines, UnpluggedPinger, classes_analysed, column, now,
     recording_of, run_creating, run_creating_with, run_without_engine,
@@ -615,7 +617,7 @@ fn last_frame(output: &str) -> &str {
 
 #[test]
 fn watches_this_computers_own_traffic_when_no_console_adapter_exists() {
-    let outcome = watch(&["--for", "1"], || {
+    let outcome = watch(&["--columns", "all", "--for", "1"], || {
         TestCapture::with(
             vec![wi_fi()],
             Opening::Delivers(vec![
@@ -657,12 +659,15 @@ fn running_cs2(capture: TestCapture) -> TestCapture {
 
 #[test]
 fn names_the_process_beside_each_peer_and_watches_only_the_one_you_name() {
-    let outcome = watch(&["--for", "1", "--process", "CS2"], || {
-        running_cs2(TestCapture::with(
-            vec![wi_fi()],
-            Opening::Delivers(vec![datagram(INTERNET_PEER, Direction::Sent, 384)]),
-        ))
-    });
+    let outcome = watch(
+        &["--columns", "all", "--for", "1", "--process", "CS2"],
+        || {
+            running_cs2(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(vec![datagram(INTERNET_PEER, Direction::Sent, 384)]),
+            ))
+        },
+    );
     assert_eq!(outcome.code, 0);
     assert_eq!(
         last_frame(&outcome.output),
@@ -703,7 +708,7 @@ fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Observation {
 fn lists_each_peer_with_its_country_network_traffic_and_last_packet() {
     let google = INTERNET_PEER;
     let documentation = Ipv4Addr::new(198, 51, 100, 7);
-    let outcome = watch(&["--for", "1"], move || {
+    let outcome = watch(&["--columns", "all", "--for", "1"], move || {
         TestCapture::with(
             vec![wi_fi()],
             Opening::Delivers(vec![
@@ -820,7 +825,14 @@ fn shows_each_peers_session_kind_and_state_with_a_report() {
     let google = INTERNET_PEER;
     let documentation = Ipv4Addr::new(198, 51, 100, 7);
     let outcome = watch(
-        &["--for", "1", "--numbers", &path.to_string_lossy()],
+        &[
+            "--columns",
+            "all",
+            "--for",
+            "1",
+            "--numbers",
+            &path.to_string_lossy(),
+        ],
         move || {
             TestCapture::with(
                 vec![wi_fi()],
@@ -878,7 +890,14 @@ fn names_a_company_server_a_service_and_one_that_streams_a_relay_with_a_report()
     let party_host = Ipv4Addr::new(51, 137, 137, 111);
     let player = INTERNET_PEER;
     let outcome = watch(
-        &["--for", "1", "--numbers", &path.to_string_lossy()],
+        &[
+            "--columns",
+            "all",
+            "--for",
+            "1",
+            "--numbers",
+            &path.to_string_lossy(),
+        ],
         move || {
             let mut events = vec![
                 datagram_at(service, Direction::Sent, 0),
@@ -928,7 +947,14 @@ fn watch_gives_each_peer_the_class_analyse_gives_for_the_same_packets() {
     let scratch = Scratch::new();
     let path = report(&scratch, "measured.md", REPORT);
     let watched = watch(
-        &["--for", "1", "--numbers", &path.to_string_lossy()],
+        &[
+            "--columns",
+            "all",
+            "--for",
+            "1",
+            "--numbers",
+            &path.to_string_lossy(),
+        ],
         move || TestCapture::with(vec![wi_fi()], Opening::Delivers(events.clone())),
     );
     assert_eq!(watched.code, 0, "{}", watched.errors);
@@ -1155,7 +1181,7 @@ fn refuses_a_save_file_that_is_not_csv_or_json_before_capturing() {
     assert_eq!(
         outcome.errors,
         "--save takes a .csv or .json file, not table.txt.\n\
-         Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]\n"
+         Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]\n"
     );
 }
 
@@ -1166,7 +1192,7 @@ fn refuses_an_option_watch_does_not_take() {
     assert_eq!(
         outcome.errors,
         "Unknown option --hide-address.\n\
-         Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]\n"
+         Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]\n"
     );
 }
 
@@ -1353,6 +1379,7 @@ fn streams_one_json_line_for_each_revision_and_none_for_a_frame_that_did_not_cha
         &Frames {
             format: Format::Json,
             save: Some(&mut save),
+            ..Frames::default()
         },
         None,
     );
@@ -1450,7 +1477,10 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
         Some(Duration::from_secs(3)),
         &mut output,
         &host,
-        &Frames::default(),
+        &Frames {
+            columns: ColumnSet::All,
+            ..Frames::default()
+        },
         None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
@@ -1463,6 +1493,120 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
     assert_eq!(frames.len(), 3, "{text}");
     assert!(frames[1].contains("1 packet/s, 384 B/s"), "{text}");
     assert!(frames[2].contains("0 packets/s, 0 B/s"), "{text}");
+}
+
+#[test]
+fn redraws_each_frame_in_place_on_a_terminal_and_leaves_the_last_one_when_it_ends() {
+    let (release, released) = mpsc::channel();
+    let clock = ManualClock::stepped_by_waits();
+    let packet = Datagram {
+        ports: Ports {
+            local: 6672,
+            remote: 6672,
+        },
+        direction: Direction::Sent,
+        bytes: 384,
+        time: clock.start(),
+        ..Datagram::sample(INTERNET_PEER.into())
+    };
+    let sniffer = Sniffer::assemble(
+        test_support::engine(TestCapture::with(
+            vec![wi_fi()],
+            Opening::DeliversWhen(
+                Arc::new(Mutex::new(released)),
+                vec![Observation::Datagram(packet)],
+            ),
+        ))
+        .on(&clock)
+        .parts(),
+        None,
+    )
+    .expect("the Sniffer starts");
+    let width = || Some(120);
+    let host = test_support::host().drawing_on(&width);
+    let mut output = Releasing {
+        written: Vec::new(),
+        sniffer: &sniffer,
+        release: Some(release),
+    };
+    let followed = follow(
+        &sniffer,
+        Some(&Choice::Automatic),
+        Some(Duration::from_secs(3)),
+        &mut output,
+        &host,
+        &Frames::default(),
+        None,
+    );
+    assert_eq!(followed, Ok(()), "{followed:?}");
+    let written = mem::take(&mut output.written);
+    drop(output);
+    assert_eq!(sniffer.stop(), Ok(()));
+    let text = String::from_utf8(written).expect("the output is text");
+    let (drawn, left) = text
+        .split_once("\u{1b}[?1049l")
+        .expect("the main screen comes back");
+    let opened = drawn
+        .strip_prefix("\u{1b}[?1049h")
+        .expect("the alternate screen opens first");
+    assert!(!opened.contains("\n\n"), "{text:?}");
+    let frames: Vec<&str> = opened
+        .split("\u{1b}[H")
+        .skip(1)
+        .map(|frame| {
+            frame
+                .strip_suffix("\u{1b}[J")
+                .expect("each frame clears below it")
+        })
+        .collect();
+    assert_eq!(frames.len(), 3, "{text:?}");
+    assert!(frames[1].contains("0 in, 1 out"), "{text:?}");
+    assert!(frames[2].contains("0 in, 0 out"), "{text:?}");
+    assert!(
+        frames
+            .iter()
+            .all(|frame| frame.lines().all(|line| line.ends_with("\u{1b}[K"))),
+        "{text:?}"
+    );
+    assert_eq!(left, frames[2].replace("\u{1b}[K", ""));
+}
+
+#[test]
+fn prints_the_players_columns_by_default_and_refuses_a_column_set_it_lacks() {
+    let outcome = watch(&["--for", "1"], || {
+        TestCapture::with(
+            vec![wi_fi()],
+            Opening::Delivers(vec![datagram(INTERNET_PEER, Direction::Sent, 384)]),
+        )
+    });
+    assert_eq!(outcome.code, 0, "{}", outcome.errors);
+    let frame = last_frame(&outcome.output);
+    let table: Vec<&str> = frame
+        .lines()
+        .skip_while(|line| !line.starts_with("State "))
+        .collect();
+    assert_eq!(table.len(), 2, "{frame}");
+    assert_eq!(
+        table[0],
+        "State  Address         Country  Network     Packets/s    Last packet  Seen before"
+    );
+    assert!(
+        table[1]
+            .ends_with("  74.125.250.129  US       Google LLC  0 in, 0 out  2 min        Never"),
+        "{frame}"
+    );
+    assert!(!frame.contains("Lookups"), "{frame}");
+    let refused = watch(&["--columns", "wide"], || {
+        TestCapture::with(vec![wi_fi()], Opening::Panics)
+    });
+    assert_eq!(refused.code, 2);
+    assert!(
+        refused
+            .errors
+            .starts_with("--columns takes players or all, not wide.\nUsage: sniffer watch"),
+        "{}",
+        refused.errors
+    );
 }
 
 #[test]
@@ -2113,6 +2257,7 @@ fn show_waits_for_the_session_before_it_renders() {
         show(
             &sniffer,
             &mut Watcher::default(),
+            &mut Screen::default(),
             &mut output,
             &host,
             None,
@@ -2134,7 +2279,7 @@ fn refuses_a_duration_that_is_not_whole_seconds() {
     assert_eq!(outcome.code, 2);
     assert_eq!(
         outcome.errors,
-        "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]\n"
+        "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]\n"
     );
 }
 
@@ -2145,7 +2290,7 @@ fn refuses_a_duration_no_deadline_can_hold() {
     assert_eq!(outcome.output, "");
     assert_eq!(
         outcome.errors,
-        "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]\n"
+        "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]\n"
     );
 }
 

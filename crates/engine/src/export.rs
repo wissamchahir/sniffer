@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::fmt::Write as _;
 use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
@@ -306,6 +307,21 @@ impl Cell {
             Self::Flag(is_true) => Rendered::Bare(is_true.to_string()),
         }
     }
+
+    fn write_json(&self, text: &mut String) {
+        match self {
+            Self::Unknown => text.push_str("null"),
+            Self::Number(number) => write!(text, "{number}").unwrap_or_default(),
+            Self::Seconds(duration) => write_seconds(*duration, text),
+            Self::Text(content) => json::write_text(content, text),
+            Self::Time(time) => {
+                text.push('"');
+                text::write_rfc3339(*time, text);
+                text.push('"');
+            }
+            Self::Flag(is_true) => text.push_str(if *is_true { "true" } else { "false" }),
+        }
+    }
 }
 
 type Named = (StaticText<'static>, Cell);
@@ -567,7 +583,7 @@ pub fn csv(sightings: &Sightings, now: SystemTime) -> String {
 pub fn json(sightings: &Sightings, now: SystemTime) -> String {
     let mut text = String::from("[");
     write_separated(&mut text, shown(sightings), |output, sighting| {
-        output.push_str(&json_row(sighting, now));
+        write_json_row(sighting, now, output);
     });
     text.push(']');
     text
@@ -575,10 +591,15 @@ pub fn json(sightings: &Sightings, now: SystemTime) -> String {
 
 #[must_use]
 pub fn json_row(sighting: &Sighting, now: SystemTime) -> String {
-    let mut text = String::from("{");
-    write_members(row(sighting, now), &mut text);
-    text.push('}');
+    let mut text = String::new();
+    write_json_row(sighting, now, &mut text);
     text
+}
+
+fn write_json_row(sighting: &Sighting, now: SystemTime, text: &mut String) {
+    text.push('{');
+    write_members(row(sighting, now), text);
+    text.push('}');
 }
 
 #[must_use]
@@ -593,7 +614,7 @@ fn write_members(members: impl Iterator<Item = Named>, text: &mut String) {
     write_separated(text, members, |output, (name, cell)| {
         json::write_text(name, output);
         output.push(':');
-        write_json_cell(&cell, output);
+        cell.write_json(output);
     });
 }
 
@@ -648,21 +669,16 @@ fn csv_field(cell: &Cell) -> String {
     }
 }
 
-fn write_json_cell(cell: &Cell, text: &mut String) {
-    match cell.rendered() {
-        Rendered::Null => text.push_str("null"),
-        Rendered::Bare(bare) => text.push_str(&bare),
-        Rendered::Quoted(quoted) => json::write_text(&quoted, text),
-    }
+fn write_seconds(duration: Duration, text: &mut String) {
+    write!(text, "{}", duration.as_secs()).unwrap_or_default();
+    time::write_decimals(duration.subsec_nanos(), text);
 }
 
 #[must_use]
 pub fn seconds_text(duration: Duration) -> String {
-    format!(
-        "{}{}",
-        duration.as_secs(),
-        time::decimals(duration.subsec_nanos())
-    )
+    let mut text = String::new();
+    write_seconds(duration, &mut text);
+    text
 }
 
 fn optional_text(content: Option<&str>) -> Cell {

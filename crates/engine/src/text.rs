@@ -1,8 +1,9 @@
+use std::fmt::Write as _;
 use std::time::SystemTime;
 use std::{fmt, str};
 
 use crate::sizes::Average;
-use crate::time::{Date, Utc, decimals, utc_of};
+use crate::time::{Date, Utc, utc_of, write_decimals};
 
 pub(crate) const HEXADECIMAL_RADIX: u32 = 16;
 pub(crate) const BITS_PER_HEXADECIMAL_DIGIT: u32 = HEXADECIMAL_RADIX.ilog2();
@@ -122,13 +123,21 @@ pub fn utc(time: SystemTime) -> String {
 
 #[must_use]
 pub fn rfc3339(time: SystemTime) -> String {
+    let mut text = String::new();
+    write_rfc3339(time, &mut text);
+    text
+}
+
+pub(crate) fn write_rfc3339(time: SystemTime, text: &mut String) {
     let utc = utc_of(time);
-    format!(
-        "{}T{}{}Z",
-        day(utc.date),
-        clock(&utc),
-        decimals(utc.nanosecond)
+    write!(
+        text,
+        "{}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        utc.date.year, utc.date.month, utc.date.day, utc.hour, utc.minute, utc.second
     )
+    .unwrap_or_default();
+    write_decimals(utc.nanosecond, text);
+    text.push('Z');
 }
 
 fn digits_of(text: &str) -> Option<Vec<u8>> {

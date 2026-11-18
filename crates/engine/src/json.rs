@@ -181,16 +181,22 @@ fn write_json(json: &Json, text: &mut String) {
 
 pub(crate) fn write_text(content: &str, text: &mut String) {
     text.push('"');
-    for character in content.chars() {
+    let mut plain_from = 0;
+    for (position, character) in content.char_indices() {
+        if !(matches!(character, '"' | '\\') || character.is_control()) {
+            continue;
+        }
+        text.push_str(content.get(plain_from..position).unwrap_or_default());
         match character {
             '"' => text.push_str("\\\""),
             '\\' => text.push_str("\\\\"),
-            control if control.is_control() => {
+            control => {
                 write!(text, "\\u{:04x}", u32::from(control)).unwrap_or_default();
             }
-            printable => text.push(printable),
         }
+        plain_from = position.saturating_add(character.len_utf8());
     }
+    text.push_str(content.get(plain_from..).unwrap_or_default());
     text.push('"');
 }
 

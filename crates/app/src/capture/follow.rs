@@ -13,11 +13,12 @@ use sniffer_engine::sniffer::{Need, Sniffer};
 use sniffer_engine::watch::{Revision, View, Watcher};
 use sniffer_engine::watching::DeviceChoice;
 
+use super::screen::Screen;
 use super::stopped;
-use crate::command::{CommandFailure, Format, Host, deadline_at, rendered, write_text};
+use crate::command::{CommandFailure, Format, Host, deadline_at, rendered};
 use crate::export::Save;
 use crate::json::Json;
-use crate::sightings::{self, SightingsLayout};
+use crate::sightings::{self, ColumnSet, SightingsLayout, WatchTable};
 use crate::{display, toast, waiting, wording};
 
 pub(super) enum Typed {
@@ -34,6 +35,7 @@ pub(crate) struct Recorded<'recording> {
 #[derive(Default)]
 pub(crate) struct Frames<'save> {
     pub(crate) format: Format,
+    pub(crate) columns: ColumnSet,
     pub(crate) save: Option<&'save mut Save>,
 }
 
@@ -61,9 +63,14 @@ pub(super) fn typed_lines(
     lines
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a frame needs the engine, the watcher, the screen, the output, the host, the recording and the frame options"
+)]
 pub(super) fn show(
     sniffer: &Sniffer,
     watcher: &mut Watcher,
+    screen: &mut Screen,
     output: &mut dyn Write,
     host: &Host<'_>,
     recorded: Option<&Recorded<'_>>,
@@ -86,15 +93,25 @@ pub(super) fn show(
         return Ok(view.revision);
     }
     let refusals = notified(host, &view.alerts);
+    let width = match frames.format {
+        Format::Text => (host.terminal)(),
+        Format::Json => None,
+    };
+    let table = WatchTable {
+        columns: frames.columns,
+        width,
+        shown: &screen.shown,
+    };
     let frame = rendered(
         frames.format,
-        || text_frame(&view, &refusals, recorded, shown.is_some()),
+        || text_frame(&view, &refusals, recorded, table),
         || json_frame(&view),
     );
     if let Some(save) = frames.save.as_deref() {
         save.save(&view.sightings, view.now)?;
     }
-    write_text(output, &frame)?;
+    screen.shown.remember(&view.sightings);
+    screen.write(output, &frame, frames.format, width.is_some())?;
     Ok(view.revision)
 }
 
@@ -102,7 +119,7 @@ fn text_frame(
     view: &View,
     refusals: &str,
     recorded: Option<&Recorded<'_>>,
-    is_next: bool,
+    table: WatchTable<'_>,
 ) -> String {
     let recording = recorded
         .zip(view.recording.as_ref())
@@ -116,6 +133,7 @@ fn text_frame(
         SightingsLayout::Watch {
             line: view.line.as_ref(),
             watching: watching(view).as_deref(),
+            table,
         },
     );
     let arp_warnings: String = view
@@ -128,9 +146,7 @@ fn text_frame(
         .iter()
         .flat_map(|alert| [wording::alert(alert), "\n".to_owned()])
         .collect();
-    let text = format!("{rendered}{recording}{arp_warnings}{alerts}{refusals}");
-    let separator = if is_next { "\n" } else { "" };
-    format!("{separator}{text}")
+    format!("{rendered}{recording}{arp_warnings}{alerts}{refusals}")
 }
 
 fn json_frame(view: &View) -> Json {
@@ -218,11 +234,13 @@ pub(crate) fn follow(
         .map(|present_duration| deadline_at(sniffer.now().instant, present_duration))
         .transpose()?;
     let mut watcher = Watcher::default();
-    let mut frame = |shown: Option<&Shown>| {
+    let mut screen = Screen::default();
+    let mut frame = |written: &mut dyn Write, shown: Option<&Shown>| {
         show(
             sniffer,
             &mut watcher,
-            output,
+            &mut screen,
+            written,
             host,
             recorded,
             shown.map(|present_shown| present_shown.revision),
@@ -230,7 +248,7 @@ pub(crate) fn follow(
         )
     };
     let mut shown: Option<Shown> = None;
-    loop {
+    let outcome = loop {
         let now = sniffer.now().instant;
         let is_due = until_frame(shown.as_ref(), now).is_zero();
         if is_due || has_ended || sniffer.died().is_some() {
@@ -240,11 +258,16 @@ pub(crate) fn follow(
                 now
             };
             shown = Some(Shown {
-                revision: frame(shown.as_ref())?,
+                revision: match frame(output, shown.as_ref()) {
+                    Ok(revision) => revision,
+                    Err(failure) => break Err(failure),
+                },
                 at,
             });
         }
-        stopped(sniffer)?;
+        if let Err(failure) = stopped(sniffer) {
+            break Err(failure);
+        }
         if has_ended {
             break Err(CommandFailure::Reported);
         }
@@ -259,7 +282,9 @@ pub(crate) fn follow(
             if duration == Some(Duration::ZERO) && !has_ended {
                 break Ok(());
             }
-            frame(shown.as_ref())?;
+            if let Err(failure) = frame(output, shown.as_ref()) {
+                break Err(failure);
+            }
             if has_ended {
                 break Err(CommandFailure::Reported);
             }
@@ -271,7 +296,10 @@ pub(crate) fn follow(
             break Ok(());
         }
         has_ended = sniffer.capture().has_ended();
-    }
+    };
+    drop(frame);
+    let closed = screen.close(output);
+    outcome.and(closed)
 }
 
 fn obey(sniffer: &Sniffer, typed: &Receiver<Typed>, recorded: Option<&Recorded<'_>>) {

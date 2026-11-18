@@ -13,7 +13,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer devices [--adapter ID] [--json]`                                                                                           | Lists each device on the adapter's network, with its maker and the sources that named it                                                                                                                           |
 | `sniffer status [--adapter ID] [--json]`                                                                                            | Prints Npcap's state, and the adapter Sniffer would capture on and why                                                                                                                                             |
 | `sniffer check [--adapter ID] [--for N] [--json]`                                                                                   | Checks Npcap, the adapters and console sharing, and with `--for N` a capture of N seconds, and says what to do about each problem                                                                                  |
-| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]`                                 | Captures, prints the peer table each time it changes, pauses or resumes when you type it, keeps peers your hide rules hide out of it, or every device but the one you chose, or every process but the one you name |
+| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players \| all)] [--save FILE] [--process NAME] [--json]`    | Captures, prints the peer table each time it changes, pauses or resumes when you type it, keeps peers your hide rules hide out of it, or every device but the one you chose, or every process but the one you name |
 | `sniffer label --peer PEER [--text TEXT] [--json]`                                                                                  | Saves a peer's label, or clears it without `--text`                                                                                                                                                                |
 | `sniffer note --peer PEER [--text TEXT] [--json]`                                                                                   | Saves a peer's note, or clears it without `--text`                                                                                                                                                                 |
 | `sniffer list (--peer PEER --add LIST \| --peer PEER --remove LIST \| --add LIST --from FILE [--check]) [--json]`                   | Adds a peer to one of your lists, takes it off, adds every address in a plain text file, or checks what it would add and skip with `--check`                                                                       |
@@ -122,21 +122,23 @@ With `--json`, it prints `commands`, each with its `name`, `usage` and `summary`
 From a test run of `sniffer help watch`:
 
 ```text
-sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]
+sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]
 
 Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state
 
 Options:
-  Option     Takes   Default                                         Does
-  --adapter  ID      The adapter sniffer choose saved, or Automatic  Uses this adapter, an ID from sniffer adapters in any case, or automatic
-  --for      N       none                                            Stops after this many whole seconds, and runs until you press Ctrl+C without it
-  --numbers  REPORT  none                                            Shows each peer's session kind, state and time stayed from this analyser report
-  --save     FILE    none                                            Writes the table to this .csv or .json file each time it prints a frame
-  --process  NAME    none                                            Counts only this program's packets, named as Task Manager's Details tab shows it
+  Option     Takes           Default                                         Does
+  --adapter  ID              The adapter sniffer choose saved, or Automatic  Uses this adapter, an ID from sniffer adapters in any case, or automatic
+  --for      N               none                                            Stops after this many whole seconds, and runs until you press Ctrl+C without it
+  --numbers  REPORT          none                                            Shows each peer's session kind, state and time stayed from this analyser report
+  --columns  players or all  players                                         Shows the players' columns, or every column the table holds
+  --save     FILE            none                                            Writes the table to this .csv or .json file each time it prints a frame
+  --process  NAME            none                                            Counts only this program's packets, named as Task Manager's Details tab shows it
 
 Examples:
   sniffer watch
   sniffer watch --for 60 --save peers.csv
+  sniffer watch --columns all
   sniffer watch --process cs2.exe
 ```
 
@@ -173,7 +175,7 @@ From a test run of `sniffer help watch --json`, cut to one option and one exampl
 ```json
 {
   "name": "watch",
-  "usage": "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]",
+  "usage": "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]",
   "summary": "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state",
   "options": [
     {
@@ -552,9 +554,9 @@ From a test run of `sniffer check --json` on a PC with console sharing off:
 
 ### `sniffer watch`
 
-Usage: `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME] [--json]`
+Usage: `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]`
 
-Prints the frame when something changed, with a blank line between frames.
+Prints the frame when something changed.
 Sniffer checks the frame at most once a second, so a change shows in the next frame, at most a second later.
 It checks on a one-second beat that the time it takes to print a frame doesn't push later, and after a pause longer than a second the beat starts again at the resume.
 At a `--for` deadline above zero it takes one last snapshot, and prints that frame when the text changed.
@@ -563,6 +565,11 @@ Before its first frame, `watch` reads the lists Sniffer cached, so a city, type 
 When someone on the network may be ARP spoofing, the frame that first sees it ends with a `Warning:` line for each case, and later frames leave it out, as [capture.md](../concepts/capture.md#the-arp-spoofing-warning) says.
 When an alert you switched on with `sniffer alerts` happens, the frame that first sees it ends with an `Alert:` line for each, after any `Warning:` lines, and later frames leave it out, as [alerts.md](../guides/alerts.md) says.
 Each such alert also raises a Windows notification, and when Windows won't show it, the frame says why in one sentence, once for each reason.
+
+When standard output is a console, `watch` draws each frame over the last one, on the console's alternate screen.
+When it ends, it switches back to the main screen and prints the last frame there, so the frame stays in the window.
+A frame taller than the window scrolls on the alternate screen, so the window shows its last lines.
+When you redirect the output to a file or a program, or add `--json`, `watch` prints each frame after the last one, with a blank line between frames.
 
 ```text
 Npcap 1.88, captures as a standard user
@@ -573,32 +580,86 @@ Capturing, run 1, kernel drops 0
 Watching A4:FC:77:01:02:03, Sony Interactive Entertainment Inc.
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
+State  Address         Country  Network           Packets/s      Last packet  Seen before
+new    74.125.250.129  US       Google LLC        19 in, 19 out  1 s          Never
+       162.159.207.0   US       Cloudflare, Inc.  19 in, 19 out  1 s          4
+```
+
+| Line      | Shows                                                                                                                                                                         |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Npcap     | Its version, and whether a capture asks for administrator approval                                                                                                            |
+| Adapter   | Its name, why Sniffer picked it, and its network                                                                                                                              |
+| Mirroring | `Mirroring: on`, only while `sniffer choose --mirror on` has the adapter open in promiscuous mode                                                                             |
+| Notice    | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                                                                 |
+| State     | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N`, `Paused by you, run N` or `Stopped, run N`                                         |
+| Lobby     | With `--numbers REPORT`, when the current lobby started and how many players are in it, once a player joined                                                                  |
+| Your line | Your own last delay and jitter, this session's lost echoes out of the ones sent, and the target, once an echo has run                                                         |
+| Peers     | How many, with the packets and distinct addresses from before your console sent to them, those left out past 20000 peers, and those left out because another device sent them |
+| Watching  | The chosen device and its maker, once `sniffer choose --device` names one, and the process `--process` names                                                                  |
+| Devices   | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                                                         |
+| Table     | Each shown peer in the order it first appeared, in the columns `--columns` chooses                                                                                            |
+
+With a device chosen, the Watching line names it and its maker, and the Peers line counts the packets from every other device only when there are some.
+A chosen device counts in both directions, and a datagram with no hardware address never matches, so the frame adds the sentence `This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.`.
+The Peers line also counts the IPv6 and Teredo packets Sniffer can't read, each only when it isn't 0.
+The Your line line shows the last round-trip time and the RFC 3550 jitter over consecutive answers, with the session's lost echoes out of the echoes sent, and the target from `Sniffer.sqlite`, `1.1.1.1` by default.
+No command changes the target yet.
+Before the first answer it says `no answer yet`; while no echo has been lost it says `no echoes lost`, and after one is lost it keeps both counts, as `3 of 600 lost`.
+A frame waits until the line has sent the echo a run's start or resume asks for, which waits up to 4 seconds for its answer, and the line appears only once an echo has run.
+Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
+A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
+With `--numbers REPORT`, the Lobby line, such as `Lobby since 2026-11-17 22:25:58 UTC, 24 players`, counts the players that are joined, and its time is when the lobby's first player sent its first packet, as [peers.md](../concepts/peers.md#players-in-the-lobby) says.
+Peers a kept hide rule hides stay out of the table, and `watch` prints how many they are and names each one's rule under it, as `types` does.
+
+`watch` ends at its `--for` deadline with 0, and with 1 when the capture stops or fails, or when the last history save fails.
+Ctrl+C stops it through the same shutdown, so it saves what it holds.
+Type `pause` and press Enter to close the capture run and freeze the table and its timers, and type `resume` and press Enter to carry on in the same session with the same peers, counts and history.
+Each takes effect as soon as you press Enter, not at the next frame.
+While you paused it, the state line says `Paused by you, run N`, and an adapter that comes back does not resume it.
+While it is paused, the table reads at the moment you paused, so each Last packet age and each rate stands still, and the frame prints once and then not again until you resume.
+While the adapter is gone, it keeps waiting, and says `Paused, run N: the adapter went away, and Sniffer goes on when it comes back`.
+
+#### Players columns
+
+By default, and with `--columns players`, the table shows these columns:
+
+| Column      | Shows                                                                                                                         |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| State       | `new` for a peer that appeared or joined since the last frame, `left` for one that left since it, or nothing                  |
+| Address     | The peer's IPv4 or IPv6 address, never cut                                                                                    |
+| Country     | The peer's country code, or `Unknown`                                                                                         |
+| Network     | The network's name without its AS number, cut to 24 characters with `…`, or `Unknown`                                         |
+| Packets/s   | The packets from the peer and to it in the last whole second, as `19 in, 18 out`                                              |
+| Last packet | How long ago the peer's last packet passed, as `3 s`, `2 min`, `1 h` or `2 d`                                                 |
+| Seen before | How many earlier sessions in `History.sqlite` the peer appeared in, `Never` for none, or `Unknown` when history can't be read |
+| Label       | Your label for the peer, cut to 16 characters with `…`, a column shown only once one peer has a label                         |
+| Process     | On this PC's own traffic, the program behind the peer, a column shown only once one peer has one                              |
+
+A mark lasts one printed frame, with no timer, so the next frame leaves it out.
+The table writes each unit as its symbol, so `3 s` means 3 seconds, and `sniffer peer` spells each value out.
+On a console, the table fits the window's width, and when a line doesn't fit, it leaves out columns in this order: Label, Process, Seen before, Network and Last packet.
+State, Address, Country and Packets/s always stay.
+A lobby of 30 players with an IPv6 peer fits a window 120 characters wide without Label and Seen before.
+A redirected run has no window, so it shows every column.
+
+With `--numbers REPORT`, the rows form groups under the headings `Joined`, `Paused`, `New`, `Left` and `No direct link`, in that order, and each group keeps the order its peers first appeared in.
+`New` holds the peers the session model hasn't seen yet, and the other headings are the states [peers.md](../concepts/peers.md) explains.
+Services and relays leave the table for one line under it, such as `2 services and relays: 185.56.65.169, 185.56.65.171`, which names as many addresses as the width holds and counts the rest as `and 3 more`.
+Without a report, Sniffer knows no session states, so the rows stay one list.
+`sniffer peer` prints every other value Sniffer holds for a peer, with its source.
+
+#### Every column
+
+`sniffer watch --columns all` prints every column the table holds, in the order it first saw each peer, and a `Lookups` block under the frame.
+
+```text
 Country  City                       Address         Network                     Sent               Sent rate              Received            Received rate           Rate factor               Last packet   Hops  Type                     Owner     Organization      Label  Seen before  Note  Session     Stayed
 US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  14    Hosting, Google AS15169  Unlisted  Google LLC               Never              Unmeasured  Unknown
 US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  9     Hosting, Cloudflare      Unlisted  Cloudflare, Inc.         Never              Unmeasured  Unknown
 ```
 
-| Line        | Shows                                                                                                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Npcap       | Its version, and whether a capture asks for administrator approval                                                                                                                                                  |
-| Adapter     | Its name, why Sniffer picked it, and its network                                                                                                                                                                    |
-| Mirroring   | `Mirroring: on`, only while `sniffer choose --mirror on` has the adapter open in promiscuous mode                                                                                                                   |
-| Notice      | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                                                                                                       |
-| State       | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N`, `Paused by you, run N` or `Stopped, run N`                                                                               |
-| Lobby       | With `--numbers REPORT`, when the current lobby started and how many players are in it, once a player joined                                                                                                        |
-| Your line   | Your own last delay and jitter, this session's lost echoes out of the ones sent, and the target, once an echo has run                                                                                               |
-| Peers       | How many, with the packets and distinct addresses from before your console sent to them, those left out past 20000 peers, and those left out because another device sent them                                       |
-| Watching    | The chosen device and its maker, once `sniffer choose --device` names one, and the process `--process` names                                                                                                        |
-| Devices     | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                                                                                               |
-| Table       | Each shown peer in the order it first appeared, with its city, its rate factor, its hops, its IP type, its owner, its RDAP organization or block name, your label, the sessions it was seen in before this one, and your note |
-| Seen before | How many earlier sessions in `History.sqlite` the peer appeared in, `Never` for a peer in no earlier session, or `Unknown` when history can't be read                                                               |
-| Note        | Your note for the peer, from `sniffer note --peer`, or an empty cell without one                                                                                                                                    |
-| Stayed      | How long the peer stayed this session, summed over its stays, with time away left out, or `Unknown` without `--numbers`                                                                                             |
-| Process     | On this PC's own traffic, the program that owns the port the peer's latest packet used, a column shown only once one peer has one                                                                                   |
+Beyond the players columns, it adds each peer's city, totals, rates, rate factor, hops, IP type, owner, organization, note, session and time stayed.
 
-With a device chosen, the Watching line names it and its maker, and the Peers line counts the packets from every other device only when there are some.
-A chosen device counts in both directions, and a datagram with no hardware address never matches, so the frame adds the sentence `This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.`.
-The Peers line also counts the IPv6 and Teredo packets Sniffer can't read, each only when it isn't 0.
 The Sent rate and Received rate columns count the packets in the last whole second that ended, by each packet's own time, and say `0 packets/s, 0 B/s` when the peer was silent in that second.
 The Rate factor column divides the peer's packets, and its bytes, in that same second, sent and received together, by the mean of the peers that spoke in it, and shows tenths as `4.0x packets, 4.1x bytes`, so `1.0x` is the session's own average.
 A peer a hide rule hides is left out of the mean, and the column says `Unknown` when no peer spoke in that second.
@@ -613,34 +674,17 @@ The column keeps the last limit it saw, so when a later packet arrives with a di
 A limit also differs when the peer's own start value differs, so a count only says how far away a peer probably is, not the path it took.
 `peer` prints the same count as a `Hops` line with the limit and start value behind it, and the saved table and `--json` carry `hop_limit`, `hops` and `hops_changes`.
 The count lives in the session only, so `History.sqlite` doesn't keep it.
-The Your line line shows the last round-trip time and the RFC 3550 jitter over consecutive answers, with the session's lost echoes out of the echoes sent, and the target from `Sniffer.sqlite`, `1.1.1.1` by default.
-No command changes the target yet.
-Before the first answer it says `no answer yet`; while no echo has been lost it says `no echoes lost`, and after one is lost it keeps both counts, as `3 of 600 lost`.
-A frame waits until the line has sent the echo a run's start or resume asks for, which waits up to 4 seconds for its answer, and the line appears only once an echo has run.
-Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
-A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, joined`, `Player, left, 1 rejoin`, `Unconfirmed, joined`, `Unconfirmed, no direct link`, `Service, joined` or `Relay, joined`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
-With `--numbers REPORT`, the Lobby line, such as `Lobby since 2026-11-17 22:25:58 UTC, 24 players`, counts the players that are joined, and its time is when the lobby's first player sent its first packet, as [peers.md](../concepts/peers.md#players-in-the-lobby) says.
 With `--numbers REPORT`, the `Stayed` column adds the time the peer stayed this session, summed over its stays, so time away is left out; without a report it says `Unknown`.
 The `Seen before` column counts the sessions in `History.sqlite` before the one being captured, read once when the peer first appears, so it does not change when the current session saves.
 A peer in no earlier session says `Never`, and `Unknown` means history could not be read.
 The `Note` column shows the note `sniffer note` saved for the peer, the same text `sniffer peer` prints after `Note:`, and stays empty without one.
-Peers a kept hide rule hides stay out of the table, and `watch` prints how many they are and names each one's rule under it, as `types` does.
-
-Under the frame, `watch` adds a `Lookups` block with each peer's organization and hostname once RDAP and reverse DNS answer.
+Under the frame, `--columns all` adds a `Lookups` block with each peer's organization and hostname once RDAP and reverse DNS answer.
 
 ```text
 Lookups
   1.1.1.1  APNIC Research and Development  one.one.one.one, verified
 ```
-
-`watch` ends at its `--for` deadline with 0, and with 1 when the capture stops or fails, or when the last history save fails.
-Ctrl+C stops it through the same shutdown, so it saves what it holds.
-Type `pause` and press Enter to close the capture run and freeze the table and its timers, and type `resume` and press Enter to carry on in the same session with the same peers, counts and history.
-Each takes effect as soon as you press Enter, not at the next frame.
-While you paused it, the state line says `Paused by you, run N`, and an adapter that comes back does not resume it.
-While it is paused, the table reads at the moment you paused, so each Last packet age and each rate stands still, and the frame prints once and then not again until you resume.
-While the adapter is gone, it keeps waiting, and says `Paused, run N: the adapter went away, and Sniffer goes on when it comes back`.
 
 #### Watching one process
 
@@ -701,20 +745,22 @@ address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_
 
 #### Options
 
-| Option      | Takes    | Default                                        | Does                                                                             |
-| ----------- | -------- | ---------------------------------------------- | -------------------------------------------------------------------------------- |
-| `--adapter` | `ID`     | The adapter sniffer choose saved, or Automatic | Uses this adapter, an ID from sniffer adapters in any case, or automatic         |
-| `--for`     | `N`      | none                                           | Stops after this many whole seconds, and runs until you press Ctrl+C without it  |
-| `--numbers` | `REPORT` | none                                           | Shows each peer's session kind, state and time stayed from this analyser report  |
-| `--save`    | `FILE`   | none                                           | Writes the table to this .csv or .json file each time it prints a frame          |
-| `--process` | `NAME`   | none                                           | Counts only this program's packets, named as Task Manager's Details tab shows it |
-| `--json`    | none     | none                                           | Prints one JSON object per line instead of text                                  |
+| Option      | Takes            | Default                                        | Does                                                                             |
+| ----------- | ---------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- |
+| `--adapter` | `ID`             | The adapter sniffer choose saved, or Automatic | Uses this adapter, an ID from sniffer adapters in any case, or automatic         |
+| `--for`     | `N`              | none                                           | Stops after this many whole seconds, and runs until you press Ctrl+C without it  |
+| `--numbers` | `REPORT`         | none                                           | Shows each peer's session kind, state and time stayed from this analyser report  |
+| `--columns` | `players or all` | players                                        | Shows the players' columns, or every column the table holds                      |
+| `--save`    | `FILE`           | none                                           | Writes the table to this .csv or .json file each time it prints a frame          |
+| `--process` | `NAME`           | none                                           | Counts only this program's packets, named as Task Manager's Details tab shows it |
+| `--json`    | none             | none                                           | Prints one JSON object per line instead of text                                  |
 
 #### Examples
 
 ```text
 sniffer watch
 sniffer watch --for 60 --save peers.csv
+sniffer watch --columns all
 sniffer watch --process cs2.exe
 sniffer watch --for 60 --json
 ```
@@ -1361,6 +1407,7 @@ From a test run of `sniffer import notebook.json --check --json`:
 Usage: `sniffer record FILE [--adapter ID] [--for N] [--process NAME]`
 
 `sniffer record FILE` creates `FILE`, and refuses a file that already exists.
+It prints the frames `watch` prints with the players columns, and on a console it redraws them in place as `watch` does.
 Each frame gains two lines, `Recording to FILE:` and the packet and note counts, such as `Recording to FILE: 12 packets, 3 notes.`, and the six notes to mark what you do; when a burst outruns the PC, the counts also name the packets Sniffer left behind.
 Type `pause` or `resume` and press Enter to pause or resume the capture, and the recording gets a paused or resumed line for it.
 Once capturing starts, it ends at its `--for` deadline or on Ctrl+C with `Saved` and the packet and note counts, such as `Saved 12 packets and 3 notes to FILE.`, and the file holds every packet and note up to that stop except any the counts name as left behind, with its paused, resumed, closed and ended lines.

@@ -125,6 +125,19 @@ pub unsafe fn GetBestRoute2(
     }
 }
 #[inline]
+pub unsafe fn GetConsoleMode(hconsolehandle: HANDLE, lpmode: *mut u32) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn GetConsoleMode(hconsolehandle : HANDLE, lpmode : *mut u32) -> windows_core::BOOL);
+    unsafe { GetConsoleMode(hconsolehandle, lpmode as _) }
+}
+#[inline]
+pub unsafe fn GetConsoleScreenBufferInfo(
+    hconsoleoutput: HANDLE,
+    lpconsolescreenbufferinfo: *mut CONSOLE_SCREEN_BUFFER_INFO,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn GetConsoleScreenBufferInfo(hconsoleoutput : HANDLE, lpconsolescreenbufferinfo : *mut CONSOLE_SCREEN_BUFFER_INFO) -> windows_core::BOOL);
+    unsafe { GetConsoleScreenBufferInfo(hconsoleoutput, lpconsolescreenbufferinfo as _) }
+}
+#[inline]
 pub unsafe fn GetCurrentProcess() -> HANDLE {
     windows_core::link!("kernel32.dll" "system" fn GetCurrentProcess() -> HANDLE);
     unsafe { GetCurrentProcess() }
@@ -235,6 +248,11 @@ pub unsafe fn GetProcessMemoryInfo(
 ) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" "K32GetProcessMemoryInfo" fn GetProcessMemoryInfo(process : HANDLE, ppsmemcounters : *mut PROCESS_MEMORY_COUNTERS, cb : u32) -> windows_core::BOOL);
     unsafe { GetProcessMemoryInfo(process, ppsmemcounters as _, cb) }
+}
+#[inline]
+pub unsafe fn GetStdHandle(nstdhandle: u32) -> HANDLE {
+    windows_core::link!("kernel32.dll" "system" fn GetStdHandle(nstdhandle : u32) -> HANDLE);
+    unsafe { GetStdHandle(nstdhandle) }
 }
 #[inline]
 pub unsafe fn GetThreadDescription(hthread: HANDLE) -> windows_core::Result<windows_core::PWSTR> {
@@ -540,6 +558,11 @@ pub unsafe fn SetConsoleCtrlHandler(
     unsafe { SetConsoleCtrlHandler(handlerroutine, add.into()) }
 }
 #[inline]
+pub unsafe fn SetConsoleMode(hconsolehandle: HANDLE, dwmode: u32) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn SetConsoleMode(hconsolehandle : HANDLE, dwmode : u32) -> windows_core::BOOL);
+    unsafe { SetConsoleMode(hconsolehandle, dwmode) }
+}
+#[inline]
 pub unsafe fn SetFileInformationByHandle(
     hfile: HANDLE,
     fileinformationclass: FILE_INFO_BY_HANDLE_CLASS,
@@ -819,6 +842,21 @@ pub const AF_UNSPEC: i32 = 0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct BCRYPT_ALG_HANDLE(pub *mut core::ffi::c_void);
 pub const BCRYPT_SHA256_ALG_HANDLE: BCRYPT_ALG_HANDLE = BCRYPT_ALG_HANDLE(65 as _);
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CONSOLE_SCREEN_BUFFER_INFO {
+    pub dwSize: COORD,
+    pub dwCursorPosition: COORD,
+    pub wAttributes: u16,
+    pub srWindow: SMALL_RECT,
+    pub dwMaximumWindowSize: COORD,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct COORD {
+    pub X: i16,
+    pub Y: i16,
+}
 pub const CTRL_BREAK_EVENT: i32 = 1;
 pub const CTRL_CLOSE_EVENT: i32 = 2;
 pub const CTRL_C_EVENT: i32 = 0;
@@ -1601,6 +1639,8 @@ pub const DnsCharSetUnicode: DNS_CHARSET = 1;
 pub const DnsSectionAnswer: DNS_SECTION = 1;
 pub const DnsSectionAuthority: DNS_SECTION = 2;
 pub const DnsSectionQuestion: DNS_SECTION = 0;
+pub const ENABLE_PROCESSED_OUTPUT: i32 = 1;
+pub const ENABLE_VIRTUAL_TERMINAL_PROCESSING: i32 = 4;
 pub const ERROR_BUFFER_OVERFLOW: i32 = 111;
 pub const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
 pub const ERROR_INVALID_FUNCTION: i32 = 1;
@@ -3787,6 +3827,14 @@ pub struct SECURITY_ATTRIBUTES {
     pub bInheritHandle: windows_core::BOOL,
 }
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SMALL_RECT {
+    pub Left: i16,
+    pub Top: i16,
+    pub Right: i16,
+    pub Bottom: i16,
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SOCKADDR {
     pub sa_family: ADDRESS_FAMILY,
@@ -3854,6 +3902,7 @@ pub struct SOCKET_ADDRESS {
     pub lpSockaddr: LPSOCKADDR,
     pub iSockaddrLength: i32,
 }
+pub const STD_OUTPUT_HANDLE: u32 = 4294967285;
 pub const TH32CS_SNAPPROCESS: i32 = 2;
 pub const TH32CS_SNAPTHREAD: i32 = 4;
 #[repr(C)]

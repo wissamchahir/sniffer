@@ -104,7 +104,7 @@ Set it back to automatic once the flags are cleared, since a manual address stop
 | `Sniffer's capturing service stopped: CAUSE`                          | A service thread ended by surprise, CAUSE says why, and the command stops                                                       |
 | `Sniffer couldn't start its capturing thread: REASON`                 | The capture thread ended while Sniffer started, or Windows couldn't start it, and REASON says which step failed                 |
 
-The Session column says `Unmeasured` until you give `sniffer watch --numbers REPORT`, as [peers.md](../concepts/peers.md) says.
+The table has no Joined or Left groups, and the Session column of `--columns all` says `Unmeasured`, until you give `sniffer watch --numbers REPORT`, as [peers.md](../concepts/peers.md) says.
 
 ## Lookups
 

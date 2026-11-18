@@ -55,7 +55,7 @@ impl GeoIpError {
 
 #[derive(Debug)]
 pub(crate) struct MaxMindDatabase {
-    reader: Reader<Cow<'static, [u8]>>,
+    reader: Opened,
     records: Records,
     layout: MaxMindLayout,
 }
@@ -63,7 +63,7 @@ pub(crate) struct MaxMindDatabase {
 impl MaxMindDatabase {
     pub(super) fn built_in(layout: MaxMindLayout) -> Option<Self> {
         Some(Self {
-            reader: built_in_reader(layout)?,
+            reader: Opened::Loaded(built_in_reader(layout)?),
             records: OnceLock::from(Ok(0)),
             layout,
         })
@@ -75,13 +75,28 @@ impl MaxMindDatabase {
         Self::opened(download, expected, layout)
     }
 
+    pub(crate) fn mapped(path: &Path, layout: MaxMindLayout) -> Result<Self, GeoIpError> {
+        let expected =
+            built_in_reader(layout).map(|reader| reader.metadata().database_type.clone());
+        let reader = unsafe { Reader::open_mmap(path) }.map_err(GeoIpError::unreadable)?;
+        Self::checked(Opened::Mapped(reader), expected, layout)
+    }
+
     pub(super) fn opened(
         download: Vec<u8>,
         kind: Option<String>,
         layout: MaxMindLayout,
     ) -> Result<Self, GeoIpError> {
-        let expected = kind.ok_or(GeoIpError::BuiltInUnreadable)?;
         let reader = Reader::from_source(Cow::Owned(download)).map_err(GeoIpError::unreadable)?;
+        Self::checked(Opened::Loaded(reader), kind, layout)
+    }
+
+    fn checked(
+        reader: Opened,
+        kind: Option<String>,
+        layout: MaxMindLayout,
+    ) -> Result<Self, GeoIpError> {
+        let expected = kind.ok_or(GeoIpError::BuiltInUnreadable)?;
         let found = reader.metadata().database_type.clone();
         if found != expected {
             return Err(GeoIpError::WrongDatabase {
@@ -94,6 +109,20 @@ impl MaxMindDatabase {
             records: OnceLock::new(),
             layout,
         })
+    }
+
+    pub(crate) fn remapped(&self, path: &Path) -> Option<Self> {
+        let mapped = unsafe { Reader::open_mmap(path) }.ok()?;
+        (mapped.metadata() == self.reader.metadata()).then(|| Self {
+            reader: Opened::Mapped(mapped),
+            records: self.records.clone(),
+            layout: self.layout,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_mapped(&self) -> bool {
+        matches!(self.reader, Opened::Mapped(_))
     }
 
     pub(crate) fn layout(&self) -> MaxMindLayout {
@@ -110,7 +139,7 @@ impl MaxMindDatabase {
     }
 
     pub(crate) fn walked(&self) -> Result<usize, GeoIpError> {
-        self.records.get_or_init(|| count(&self.reader)).clone()
+        self.records.get_or_init(|| self.reader.count()).clone()
     }
 
     pub(crate) fn records(&self) -> usize {
@@ -118,16 +147,11 @@ impl MaxMindDatabase {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        !has_a_record(&self.reader)
+        !self.reader.has_a_record()
     }
 
     pub(super) fn country(&self, address: IpAddr) -> Option<Country> {
-        let record = self
-            .reader
-            .lookup(address)
-            .ok()?
-            .decode::<geoip2::Country<'_>>()
-            .ok()??;
+        let record = self.reader.country(address)?;
         let code = record.country.iso_code.filter(|code| *code != NO_COUNTRY)?;
         Some(Country {
             code: code.to_owned(),
@@ -135,7 +159,7 @@ impl MaxMindDatabase {
     }
 
     pub(super) fn network(&self, address: IpAddr) -> Option<NetworkName> {
-        let record = autonomous_system(&self.reader, address)?;
+        let record = self.reader.autonomous_system(address)?;
         Some(NetworkName {
             number: AsNumber(record.autonomous_system_number?),
             name: record
@@ -147,37 +171,26 @@ impl MaxMindDatabase {
 
     pub(super) fn network_number(&self, address: IpAddr) -> Option<AsNumber> {
         Some(AsNumber(
-            autonomous_system(&self.reader, address)?.autonomous_system_number?,
+            self.reader
+                .autonomous_system(address)?
+                .autonomous_system_number?,
         ))
     }
 
     pub(super) fn within(&self, cidr: IpNetwork) -> Vec<AsNumber> {
-        self.reader
-            .within(cidr, WithinOptions::default())
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|result| {
-                result
-                    .ok()?
-                    .decode::<geoip2::Asn<'_>>()
-                    .ok()??
-                    .autonomous_system_number
-                    .map(AsNumber)
-            })
-            .collect()
+        self.reader.within(cidr)
     }
 }
 
 type Records = OnceLock<Result<usize, GeoIpError>>;
 
 #[derive(Debug)]
-enum CityReader {
-    Loaded(Reader<Vec<u8>>),
+enum Opened {
+    Loaded(Reader<Cow<'static, [u8]>>),
     Mapped(Reader<Mmap>),
 }
 
-impl CityReader {
+impl Opened {
     fn metadata(&self) -> &Metadata {
         match self {
             Self::Loaded(reader) => reader.metadata(),
@@ -205,26 +218,47 @@ impl CityReader {
             Self::Mapped(reader) => city(reader, address),
         }
     }
+
+    fn country(&self, address: IpAddr) -> Option<geoip2::Country<'_>> {
+        match self {
+            Self::Loaded(reader) => country(reader, address),
+            Self::Mapped(reader) => country(reader, address),
+        }
+    }
+
+    fn autonomous_system(&self, address: IpAddr) -> Option<geoip2::Asn<'_>> {
+        match self {
+            Self::Loaded(reader) => autonomous_system(reader, address),
+            Self::Mapped(reader) => autonomous_system(reader, address),
+        }
+    }
+
+    fn within(&self, cidr: IpNetwork) -> Vec<AsNumber> {
+        match self {
+            Self::Loaded(reader) => within(reader, cidr),
+            Self::Mapped(reader) => within(reader, cidr),
+        }
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct Cities {
-    reader: Arc<CityReader>,
+    reader: Arc<Opened>,
     records: Records,
 }
 
 impl Cities {
     pub(crate) fn open(download: Vec<u8>) -> Result<Self, GeoIpError> {
-        let reader = Reader::from_source(download).map_err(GeoIpError::unreadable)?;
-        Self::checked(CityReader::Loaded(reader))
+        let reader = Reader::from_source(Cow::Owned(download)).map_err(GeoIpError::unreadable)?;
+        Self::checked(Opened::Loaded(reader))
     }
 
     pub(crate) fn mapped(path: &Path) -> Result<Self, GeoIpError> {
         let reader = unsafe { Reader::open_mmap(path) }.map_err(GeoIpError::unreadable)?;
-        Self::checked(CityReader::Mapped(reader))
+        Self::checked(Opened::Mapped(reader))
     }
 
-    fn checked(reader: CityReader) -> Result<Self, GeoIpError> {
+    fn checked(reader: Opened) -> Result<Self, GeoIpError> {
         let found = &reader.metadata().database_type;
         if found != CITIES {
             return Err(GeoIpError::WrongDatabase {
@@ -250,7 +284,7 @@ impl Cities {
 
     #[cfg(test)]
     pub(crate) fn is_mapped(&self) -> bool {
-        matches!(*self.reader, CityReader::Mapped(_))
+        matches!(*self.reader, Opened::Mapped(_))
     }
 
     pub(crate) fn built(&self) -> Option<SystemTime> {
@@ -371,15 +405,46 @@ where
         .ok()?
 }
 
-fn autonomous_system<'reader>(
-    reader: &'reader Reader<Cow<'static, [u8]>>,
-    address: IpAddr,
-) -> Option<geoip2::Asn<'reader>> {
+fn country<S>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::Country<'_>>
+where
+    S: AsRef<[u8]>,
+{
+    reader
+        .lookup(address)
+        .ok()?
+        .decode::<geoip2::Country<'_>>()
+        .ok()?
+}
+
+fn autonomous_system<S>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::Asn<'_>>
+where
+    S: AsRef<[u8]>,
+{
     reader
         .lookup(address)
         .ok()?
         .decode::<geoip2::Asn<'_>>()
         .ok()?
+}
+
+fn within<S>(reader: &Reader<S>, cidr: IpNetwork) -> Vec<AsNumber>
+where
+    S: AsRef<[u8]>,
+{
+    reader
+        .within(cidr, WithinOptions::default())
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|result| {
+            result
+                .ok()?
+                .decode::<geoip2::Asn<'_>>()
+                .ok()??
+                .autonomous_system_number
+                .map(AsNumber)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -394,10 +459,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, WALKS};
-    use crate::location::{Country, Place, Zone};
+    use crate::location::{AsNumber, Country, NetworkName, Place, Zone};
     use crate::test_support::Scratch;
     use crate::test_support::fixtures::{
-        CITIES, CITIES_CITY_ONLY, CITIES_NAMELESS, CITIES_V6, CITIES_ZONES, NETWORKS,
+        CITIES, CITIES_CITY_ONLY, CITIES_NAMELESS, CITIES_V6, CITIES_ZONES, COUNTRIES, NETWORKS,
+        NETWORKS_V6,
     };
 
     const HELSINKI: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
@@ -423,6 +489,117 @@ mod tests {
         );
         assert_eq!(WALKS.with(Cell::get), 0, "mapping walks nothing");
         assert_eq!((mapped.walked(), mapped.records()), (Ok(1), 1));
+    }
+
+    #[test]
+    fn maps_a_database_file_and_answers_like_the_loaded_one() {
+        let scratch = Scratch::new();
+        let networks_path = scratch.path().join("networks.mmdb");
+        let countries_path = scratch.path().join("countries.mmdb");
+        fs::write(&networks_path, NETWORKS).expect("the fixture writes");
+        fs::write(&countries_path, COUNTRIES).expect("the fixture writes");
+        WALKS.with(|walks| walks.set(0));
+        let mapped_networks = MaxMindDatabase::mapped(&networks_path, MaxMindLayout::Networks)
+            .expect("the fixture maps");
+        let loaded_networks = MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
+            .expect("the fixture opens");
+        let mapped_countries = MaxMindDatabase::mapped(&countries_path, MaxMindLayout::Countries)
+            .expect("the fixture maps");
+        assert!(mapped_networks.is_mapped() && mapped_countries.is_mapped());
+        assert!(!loaded_networks.is_mapped());
+        assert_eq!(
+            mapped_networks.network(HELSINKI),
+            Some(NetworkName {
+                number: AsNumber(64_500),
+                name: "Fixture Networks".to_owned(),
+            })
+        );
+        assert_eq!(
+            mapped_networks.network(HELSINKI),
+            loaded_networks.network(HELSINKI)
+        );
+        assert_eq!(
+            mapped_countries.country(HELSINKI),
+            Some(Country {
+                code: "FI".to_owned(),
+            })
+        );
+        assert_eq!(
+            (
+                mapped_networks.built(),
+                mapped_networks.nodes(),
+                mapped_networks.is_empty(),
+                mapped_networks.layout()
+            ),
+            (
+                loaded_networks.built(),
+                loaded_networks.nodes(),
+                false,
+                MaxMindLayout::Networks
+            )
+        );
+        assert_eq!(WALKS.with(Cell::get), 0, "mapping walks nothing");
+        assert_eq!(
+            (mapped_networks.walked(), mapped_networks.records()),
+            (Ok(1), 1)
+        );
+    }
+
+    #[test]
+    fn refuses_to_map_what_is_not_the_wanted_database() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("database.mmdb");
+        let is_unreadable = |mapped: Result<MaxMindDatabase, GeoIpError>| {
+            matches!(mapped.err(), Some(GeoIpError::Unreadable(_)))
+        };
+        assert!(
+            is_unreadable(MaxMindDatabase::mapped(&path, MaxMindLayout::Networks)),
+            "a missing file"
+        );
+        fs::write(&path, b"").expect("the empty file writes");
+        assert!(
+            is_unreadable(MaxMindDatabase::mapped(&path, MaxMindLayout::Networks)),
+            "an empty file"
+        );
+        fs::write(&path, b"not a database").expect("the broken file writes");
+        assert!(
+            is_unreadable(MaxMindDatabase::mapped(&path, MaxMindLayout::Networks)),
+            "a broken file"
+        );
+        fs::write(&path, CITIES).expect("the fixture writes");
+        assert_eq!(
+            MaxMindDatabase::mapped(&path, MaxMindLayout::Networks).err(),
+            Some(GeoIpError::WrongDatabase {
+                found: Message::new("DBIP-City-Lite"),
+                expected: Message::new("ASN (compat=GeoLite2-ASN)"),
+            })
+        );
+    }
+
+    #[test]
+    fn remaps_a_counted_database_only_onto_the_same_database() {
+        let scratch = Scratch::new();
+        let same = scratch.path().join("same.mmdb");
+        let other = scratch.path().join("other.mmdb");
+        fs::write(&same, NETWORKS).expect("the fixture writes");
+        fs::write(&other, NETWORKS_V6).expect("the fixture writes");
+        let loaded = MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
+            .expect("the fixture opens");
+        assert_eq!(loaded.walked(), Ok(1));
+        WALKS.with(|walks| walks.set(0));
+        let remapped = loaded.remapped(&same).expect("the same database remaps");
+        assert!(remapped.is_mapped());
+        assert_eq!(remapped.layout(), MaxMindLayout::Networks);
+        assert_eq!(remapped.records(), 1);
+        assert_eq!(WALKS.with(Cell::get), 0, "the count comes with the remap");
+        assert_eq!(remapped.network(HELSINKI), loaded.network(HELSINKI));
+        assert!(loaded.remapped(&other).is_none(), "another database");
+        assert!(
+            loaded
+                .remapped(&scratch.path().join("missing.mmdb"))
+                .is_none(),
+            "a missing file"
+        );
     }
 
     #[test]

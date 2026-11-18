@@ -1425,7 +1425,7 @@ fn watch_records_history_and_shows_labels() {
     };
     let watched = run_on(
         &scratch,
-        &["watch", "--for", "1"],
+        &["watch", "--columns", "all", "--for", "1"],
         vec![event(Direction::Sent, 48), event(Direction::Received, 60)],
     );
     assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
@@ -1514,7 +1514,7 @@ fn two_peers_in_history(scratch: &Scratch) {
     };
     let watched = run_on(
         scratch,
-        &["watch", "--for", "1"],
+        &["watch", "--columns", "all", "--for", "1"],
         [heard(OLDER_PEER, 0), heard(NEWER_PEER, 10)].concat(),
     );
     assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
@@ -1847,14 +1847,22 @@ fn watch_shows_a_returning_peers_seen_before_and_note_on_its_row() {
             ..Datagram::sample(peer.parse().expect("an address"))
         })
     };
-    let first = run_on(&scratch, &["watch", "--for", "1"], vec![event(0)]);
+    let first = run_on(
+        &scratch,
+        &["watch", "--columns", "all", "--for", "1"],
+        vec![event(0)],
+    );
     assert_eq!(first.code, 0, "{}{}", first.output, first.errors);
     let noted = run(
         &scratch,
         &["note", "--peer", peer, "--text", "modder from Tuesday"],
     );
     assert_eq!(noted.code, 0, "{}", noted.errors);
-    let second = run_on(&scratch, &["watch", "--for", "1"], vec![event(120)]);
+    let second = run_on(
+        &scratch,
+        &["watch", "--columns", "all", "--for", "1"],
+        vec![event(120)],
+    );
     assert_eq!(second.code, 0, "{}{}", second.output, second.errors);
     let header = second
         .output
@@ -2058,7 +2066,7 @@ fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
     };
     let watched = run_on(
         &scratch,
-        &["watch", "--for", "1"],
+        &["watch", "--columns", "all", "--for", "1"],
         vec![event(google), event("198.51.100.7")],
     );
     assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);

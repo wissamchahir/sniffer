@@ -106,13 +106,15 @@ impl Index {
     pub(crate) fn settled(self, path: &Path) -> Self {
         match self {
             Self::Cities(cities) => Self::Cities(cities.remapped(path).map_or(cities, Arc::new)),
+            Self::Database(database) => {
+                Self::Database(database.remapped(path).map_or(database, Arc::new))
+            }
             Self::Blocks(_)
             | Self::Categories(_)
             | Self::Networks(_)
             | Self::Shares(_)
             | Self::Makers(_)
             | Self::Special(_)
-            | Self::Database(_)
             | Self::Tables(_) => self,
         }
     }
@@ -203,9 +205,41 @@ impl Index {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Mapping {
+    Database(MaxMindLayout),
+    Cities,
+}
+
+impl Mapping {
+    fn open(self, path: &Path) -> Result<Index, ParseError> {
+        match self {
+            Self::Database(layout) => MaxMindDatabase::mapped(path, layout)
+                .map(|database| Index::Database(Arc::new(database))),
+            Self::Cities => Cities::mapped(path).map(|cities| Index::Cities(Arc::new(cities))),
+        }
+        .map_err(ParseError::GeoIp)
+    }
+}
+
 impl ListKind {
     pub(crate) fn is_networks(&self) -> bool {
         matches!(self, Self::Networks)
+    }
+
+    fn mapping(&self) -> Option<Mapping> {
+        match self {
+            Self::Countries => Some(Mapping::Database(MaxMindLayout::Countries)),
+            Self::Networks => Some(Mapping::Database(MaxMindLayout::Networks)),
+            Self::Cities => Some(Mapping::Cities),
+            Self::Addresses { .. }
+            | Self::Categories
+            | Self::HostingNetworks
+            | Self::Shares
+            | Self::Makers { .. }
+            | Self::Special { .. }
+            | Self::Tables => None,
+        }
     }
 
     pub(crate) fn parse(&self, download: Vec<u8>) -> Result<Index, ParseError> {
@@ -245,13 +279,13 @@ pub(crate) fn load(
     };
     let unread =
         |error: io::Error| unreadable(entry, SavedFailure::File(Message::new(error.to_string())));
-    let index = if matches!(entry.kind, ListKind::Cities) {
+    let index = if let Some(mapping) = entry.kind.mapping() {
         let Some(path) = shelf.found(&name, entry.ceiling()).map_err(unread)? else {
             return Ok(None);
         };
-        Cities::mapped(&path)
-            .map(|cities| Index::Cities(Arc::new(cities)))
-            .map_err(|error| unreadable(entry, SavedFailure::Unparsed(ParseError::GeoIp(error))))?
+        mapping
+            .open(&path)
+            .map_err(|error| unreadable(entry, SavedFailure::Unparsed(error)))?
     } else {
         let Some(download) = shelf.read(&name, entry.ceiling()).map_err(unread)? else {
             return Ok(None);

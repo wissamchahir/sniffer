@@ -1,3 +1,5 @@
+mod players;
+
 use std::iter;
 use std::time::SystemTime;
 
@@ -16,6 +18,8 @@ use crate::display;
 use crate::table;
 use crate::wording::{self, UNKNOWN};
 
+pub(crate) use self::players::{ColumnSet, Shown, WatchTable};
+
 const ADDRESS_WIDTH: usize = 15;
 
 #[derive(Clone, Copy)]
@@ -23,6 +27,7 @@ pub(crate) enum SightingsLayout<'view> {
     Watch {
         line: Option<&'view Quality>,
         watching: Option<&'view str>,
+        table: WatchTable<'view>,
     },
     Types,
 }
@@ -83,16 +88,24 @@ pub(crate) fn render(
         .iter()
         .filter(|sighting| sighting.is_shown())
         .collect();
-    if !shown.is_empty() {
-        lines.extend(peer_table(&shown, now, layout, sightings.is_measured));
-    }
     match layout {
+        SightingsLayout::Watch { table, .. } if table.columns == ColumnSet::Players => {
+            lines.extend(players::table(&shown, now, sightings.is_measured, table));
+            lines.extend(hidden_lines(sightings, ADDRESS_WIDTH));
+            lines.extend(problems(sightings));
+        }
         SightingsLayout::Watch { .. } => {
+            if !shown.is_empty() {
+                lines.extend(peer_table(&shown, now, layout, sightings.is_measured));
+            }
             lines.extend(hidden_lines(sightings, ADDRESS_WIDTH));
             lines.extend(problems(sightings));
             lines.extend(lookups(sightings));
         }
         SightingsLayout::Types => {
+            if !shown.is_empty() {
+                lines.extend(peer_table(&shown, now, layout, sightings.is_measured));
+            }
             let width = widest_address(sightings.rows.iter());
             lines.extend(
                 shown
