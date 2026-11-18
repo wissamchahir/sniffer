@@ -383,12 +383,21 @@ impl From<&Registration> for Registered {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Named {
+pub(crate) struct Named {
     name: String,
     is_verified: bool,
 }
+
+pub(crate) type Heard = (Answer<Named>, Answer<Registered>);
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AnswerSet(HashMap<IpAddr, (Answer<Named>, Answer<Registered>)>);
+pub struct AnswerSet(HashMap<IpAddr, Heard>);
+
+impl AnswerSet {
+    pub(crate) fn about(&self, address: IpAddr) -> Option<&Heard> {
+        self.0.get(&address)
+    }
+}
 
 impl ip_types::LookupAnswers for AnswerSet {
     fn hostname(&self, address: IpAddr) -> Answer<ip_types::Hostname<'_>> {

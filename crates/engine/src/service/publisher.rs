@@ -139,7 +139,10 @@ impl<T> Publisher<T> {
 
 impl<T: Clone> Publisher<T> {
     pub fn update<R>(&mut self, change: impl FnOnce(&mut T) -> R) -> R {
-        let result = change(Arc::make_mut(&mut self.view.shared.write().recovered()));
+        let mut published = self.view.shared.write().recovered();
+        published.revision = published.revision.wrapping_add(1);
+        let result = change(Arc::make_mut(&mut published.value));
+        drop(published);
         self.unannounced.mark();
         result
     }
@@ -162,8 +165,14 @@ impl<T: Clone> Publisher<T> {
 
 #[derive(Debug)]
 pub struct View<T> {
-    shared: Arc<RwLock<Arc<T>>>,
+    shared: Arc<RwLock<Published<T>>>,
     lifecycle: Arc<Lifecycle>,
+}
+
+#[derive(Debug)]
+struct Published<T> {
+    value: Arc<T>,
+    revision: u64,
 }
 
 impl<T> Clone for View<T> {
@@ -178,13 +187,21 @@ impl<T> Clone for View<T> {
 impl<T> View<T> {
     pub(super) fn new(initial: T, lifecycle: Arc<Lifecycle>) -> Self {
         Self {
-            shared: Arc::new(RwLock::new(Arc::new(initial))),
+            shared: Arc::new(RwLock::new(Published {
+                value: Arc::new(initial),
+                revision: 0,
+            })),
             lifecycle,
         }
     }
 
     pub fn read<R>(&self, reader: impl FnOnce(&T) -> R) -> R {
-        reader(&latest(&self.shared))
+        reader(&latest(&self.shared).0)
+    }
+
+    pub fn read_revised<R>(&self, reader: impl FnOnce(&T, u64) -> R) -> R {
+        let (value, revision) = latest(&self.shared);
+        reader(&value, revision)
     }
 
     #[must_use]
@@ -208,6 +225,7 @@ impl<T> View<T> {
     }
 }
 
-fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
-    Arc::clone(&shared.read().recovered())
+fn latest<T>(shared: &RwLock<Published<T>>) -> (Arc<T>, u64) {
+    let published = shared.read().recovered();
+    (Arc::clone(&published.value), published.revision)
 }

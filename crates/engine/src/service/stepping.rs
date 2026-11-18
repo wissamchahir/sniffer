@@ -1,10 +1,10 @@
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use super::{Letter, Service};
+use super::{Letter, Letters, Service};
 use crate::lock::Recovered as _;
 use crate::test_support;
 use crate::test_support::PATIENCE;
@@ -102,7 +102,7 @@ trait Follower: Send {
 }
 
 struct Followed<S: Service> {
-    letters: SyncSender<Letter<S>>,
+    letters: Letters<S>,
     presence: Arc<Presence>,
 }
 
@@ -114,7 +114,7 @@ impl<S: Service> Follower for Followed<S> {
             Asked::Outside => return true,
             Asked::Waiting(asker) => asker,
         };
-        let is_running = self.letters.send(Letter::Idle(answered)).is_ok() && {
+        let is_running = self.letters.has_waited_to_post(Letter::Idle(answered)) && {
             let heard = answer.recv_timeout(PATIENCE);
             test_support::gives_up_when(
                 heard == Err(RecvTimeoutError::Timeout),
@@ -135,7 +135,7 @@ impl Stepping {
         }
     }
 
-    pub(super) fn follow<S>(&self, letters: SyncSender<Letter<S>>, presence: Arc<Presence>)
+    pub(super) fn follow<S>(&self, letters: Letters<S>, presence: Arc<Presence>)
     where
         S: Service,
     {
@@ -216,9 +216,8 @@ pub fn waiting_outside<T>(work: impl FnOnce() -> T) -> T {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::mpsc;
 
-    use super::{Followed, Follower as _, Presence};
+    use super::{Followed, Follower as _, Letters, Presence};
     use crate::service::{Moment, Service};
 
     struct Still;
@@ -239,7 +238,7 @@ mod tests {
     fn lets_go_at_once_of_a_service_that_left_before_its_letters_closed() {
         let presence = Arc::new(Presence::default());
         presence.leave();
-        let (letters, _still_open) = mpsc::sync_channel(1);
+        let (letters, _still_open) = Letters::<Still>::open();
         let followed = Followed::<Still> { letters, presence };
         assert!(!followed.is_running_once_settled());
     }

@@ -80,6 +80,7 @@ On a real adapter, and at a console under a real game, the ceiling and the kerne
 
 Each service's queue holds at most 32,768 letters.
 The ceiling is the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449`, and above the 20,000-peer limit, so one packet from every peer fits in a burst; at the measured 48 bytes a letter, it caps a queue at 1,572,864 bytes.
+Only the capture service's queue reserves its 32,768 slots at start; every other service's queue grows as letters come, and what holds it to the ceiling is the count of packets waiting, which leaves a packet behind past 32,760.
 A letter left behind is one Sniffer did not handle, so a session that falls this far behind can miss a peer's packet in that run's history, while each queue keeps its last 8 letters for a run's start, pause, resume and close, which packets cannot fill.
 
 Measured on a Windows 11 machine with 8 logical cores on 2026-11-08 at commit `4c5be52`, whose rebased form is `fa818e7`, with the same test, across its three shapes:

@@ -81,6 +81,9 @@ Either way, the player leaves on the first goodbye, and its stay ends at its las
 A goodbye counts only from a player, so a company server or an unconfirmed address that sends a packet of the same size stays joined.
 After a player left, a packet of the Goodbye size never starts a new stay, so the second goodbye of a clean departure counts no rejoin.
 Any other packet starts a new stay and counts a rejoin once packets have gone both ways since the peer left.
+One address can carry players that come and go one after another, so a rejoin can be another player.
+In the lobby switch recording of 2026-11-18, Sony's `104.142.185.192` carried three players in turn, each from its own port, and showed two rejoins.
+Ending a stay per port instead would have kept a player who changed ports joined after it left, in the GTA Online recording of 2026-11-17, so a stay ends for the whole address.
 A game that sends no goodbye, or a player whose console never stops sending to it, keeps the peer joined until the capture ends.
 
 ## No direct link

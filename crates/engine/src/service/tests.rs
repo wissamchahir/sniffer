@@ -314,12 +314,32 @@ impl Service for Gated {
 
     const THREAD: &str = "gated";
 
+    const IS_FLOODED: bool = true;
+
     fn command(&mut self, number: u32, _now: Moment) {
         self.pass(number);
     }
 
     fn event(&mut self, number: u32, _now: Moment) {
         self.pass(number);
+    }
+}
+
+struct Roomy(Gated);
+
+impl Service for Roomy {
+    type Command = u32;
+    type Event = u32;
+    type State = ();
+
+    const THREAD: &str = "roomy";
+
+    fn command(&mut self, number: u32, _now: Moment) {
+        self.0.pass(number);
+    }
+
+    fn event(&mut self, number: u32, _now: Moment) {
+        self.0.pass(number);
     }
 }
 
@@ -1328,7 +1348,8 @@ fn a_command_does_not_count_as_a_waiting_event() {
 
 #[test]
 fn a_letter_the_mailbox_refuses_does_not_stay_in_the_backlog() {
-    let (letters, inbox) = mpsc::sync_channel(1);
+    let (sender, inbox) = mpsc::sync_channel(1);
+    let letters = super::mailbox::Letters::Flooded(sender);
     drop(inbox);
     let lifecycle = Arc::new(Lifecycle::new(Arc::new(AtomicU64::new(0))));
     let backlog = Arc::new(AtomicU64::new(0));
@@ -1351,7 +1372,8 @@ fn a_letter_the_mailbox_refuses_does_not_stay_in_the_backlog() {
 
 #[test]
 fn a_letter_the_sink_accepts_is_seen_by_a_drain_check() {
-    let (letters, inbox) = mpsc::sync_channel(1);
+    let (sender, inbox) = mpsc::sync_channel(1);
+    let letters = super::mailbox::Letters::Flooded(sender);
     let lifecycle = Arc::new(Lifecycle::new(Arc::new(AtomicU64::new(0))));
     let backlog = Arc::new(AtomicU64::new(0));
     let pending = Arc::new(AtomicU64::new(0));
@@ -1426,6 +1448,42 @@ fn a_full_mailbox_leaves_the_newest_letter_behind_and_counts_it() {
     assert!(!heard_numbers.contains(&u32::MAX));
     assert_eq!(handle.backlog(), 0);
     assert_eq!(handle.left_behind(), 1);
+}
+
+#[test]
+fn a_service_that_is_not_flooded_keeps_every_run_letter_past_the_ceiling() {
+    let changes = Changes::default();
+    let (started, starts) = mpsc::channel();
+    let (opener, gate) = mpsc::channel();
+    let (heard, numbers) = mpsc::channel();
+    let (sinks, sink) = mpsc::channel();
+    let handle = start((), &changes, move |_, mailbox: Mailbox<Roomy>| {
+        drop(sinks.send(mailbox.sink(|number: u32| number)));
+        Roomy(Gated {
+            started,
+            gate,
+            heard,
+        })
+    })
+    .expect("it starts");
+    let received_sink = sink.recv().expect("a sink");
+    assert!(received_sink.has_delivered(0));
+    assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
+    let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
+    for number in 1..=ceiling.saturating_add(1) {
+        assert!(received_sink.has_delivered(number));
+    }
+    assert_eq!(handle.left_behind(), 0);
+    assert_eq!(handle.backlog(), u64::from(ceiling) + 1);
+    for _ in 0..=ceiling.saturating_add(1) {
+        assert_eq!(opener.send(()), Ok(()));
+    }
+    let heard_count = (0..=ceiling.saturating_add(1))
+        .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
+        .count();
+    assert_eq!(heard_count, MAILBOX_CEILING + 2);
+    assert_eq!(handle.backlog(), 0);
+    assert_eq!(handle.left_behind(), 0);
 }
 
 #[test]
@@ -1793,4 +1851,26 @@ fn measurements_names_the_drain_poll() {
         test_support::measurement("How often a draining service checks its queue"),
         Some(u64::try_from(super::DRAIN_POLL.as_millis()).expect("the drain poll fits a u64"))
     );
+}
+
+#[test]
+fn numbers_each_update_a_reader_sees_and_skips_the_one_that_did_not_change() {
+    let changes = Changes::default();
+    let mut publisher = super::publishing(0_u32, &changes);
+    let view = publisher.view();
+    let seen = || view.read_revised(|value, revision| (*value, revision));
+    assert_eq!(seen(), (0, 0));
+    publisher.update(|value| *value += 1);
+    assert_eq!(seen(), (1, 1));
+    assert_eq!(
+        publisher.update_if(|value| *value > 5, |value| *value += 1),
+        None
+    );
+    assert_eq!(
+        seen(),
+        (1, 1),
+        "an update that was not made is not numbered"
+    );
+    publisher.update(|value| *value += 1);
+    assert_eq!(seen(), (2, 2));
 }

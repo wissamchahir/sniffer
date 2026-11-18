@@ -391,6 +391,8 @@ impl Service for CaptureService {
 
     const THREAD: &str = "capturing";
 
+    const IS_FLOODED: bool = true;
+
     fn begin(&mut self, now: Moment) {
         self.now = now.wall;
         self.check_npcap();
