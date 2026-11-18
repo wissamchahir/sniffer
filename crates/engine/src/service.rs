@@ -336,6 +336,9 @@ where
 {
     let visit = driver.inbox.probe.enter();
     let ran = panic::catch_unwind(AssertUnwindSafe(|| driver.run()));
+    if let Err(payload) = &ran {
+        driver.lifecycle.die(cause_of(payload.as_ref()));
+    }
     let ended = panic::catch_unwind(AssertUnwindSafe(|| {
         driver.service.end(driver.clock.now());
     }));

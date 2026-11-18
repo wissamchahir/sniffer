@@ -391,6 +391,30 @@ impl Service for Dying {
     }
 }
 
+struct DyingSlowEnd {
+    at_end: Sender<()>,
+    go_on: Receiver<()>,
+}
+
+impl Service for DyingSlowEnd {
+    type Command = ();
+    type Event = ();
+    type State = ();
+
+    const THREAD: &str = "dying-slow-end";
+
+    fn command(&mut self, (): (), _now: Moment) {
+        panic!("the service gives up");
+    }
+
+    fn event(&mut self, (): (), _now: Moment) {}
+
+    fn end(&mut self, _now: Moment) {
+        self.at_end.send(()).unwrap_or_default();
+        self.go_on.recv_timeout(PATIENCE).unwrap_or_default();
+    }
+}
+
 struct DyingEnd;
 
 impl Service for DyingEnd {
@@ -1692,6 +1716,25 @@ fn a_view_names_the_cause_of_a_panicked_service() {
         view.died(),
         Some(Cause::Said(Message::new("the counter gives up")))
     );
+}
+
+#[test]
+fn a_panicked_service_has_its_cause_before_its_end_publishes() {
+    let changes = Changes::default();
+    let (at_end, reached_end) = mpsc::channel();
+    let (go_on, waiting) = mpsc::channel();
+    let handle = start((), &changes, move |_, _| DyingSlowEnd {
+        at_end,
+        go_on: waiting,
+    })
+    .expect("it starts");
+    assert!(handle.has_sent(()));
+    assert_eq!(reached_end.recv_timeout(PATIENCE), Ok(()));
+    assert_eq!(
+        handle.view().died(),
+        Some(Cause::Said(Message::new("the service gives up")))
+    );
+    go_on.send(()).unwrap_or_default();
 }
 
 #[test]

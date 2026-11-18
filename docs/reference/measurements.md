@@ -170,7 +170,7 @@ The network-tables size is that of the copy built into the .exe, since its addre
 | apnic                    | 3,907,689      |
 | origin-asn file          | 10,606,287     |
 | origin-asn checksum      | 82             |
-| network-tables           | 17,535         |
+| network-tables           | 18,262         |
 | dbip-city-lite           | 60,125,343     |
 | dbip-country-lite        | 4,205,904      |
 | dbip-city-lite unpacked  | 126,873,350    |

@@ -669,7 +669,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         kind: ListKind::Tables,
         source: Provider::feed(
             "https://sniffer.rs/data/network-tables.json",
-            17_535,
+            18_262,
             IfChanged,
         ),
         is_built_in: true,

@@ -50,7 +50,9 @@ pub(super) fn typed_lines(
 ) -> Receiver<Typed> {
     let (sender, lines) = mpsc::channel();
     thread::spawn(move || {
-        for line in typed.lines().map_while(Result::ok) {
+        for bytes in typed.split(b'\n').map_while(Result::ok) {
+            let line =
+                String::from_utf8_lossy(bytes.strip_suffix(b"\r").unwrap_or(&bytes)).into_owned();
             let command = match line.trim() {
                 "pause" => Typed::Pause,
                 "resume" => Typed::Resume,
