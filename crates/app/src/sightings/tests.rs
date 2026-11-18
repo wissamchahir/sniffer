@@ -65,6 +65,7 @@ fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
             remote_ports: PortTrail::of(6672),
             local_ports: PortTrail::of(6672),
             received_gaps: None,
+            hops: None,
             last_packet: before(now(), Duration::from_secs(120)),
         }),
         country: None,
@@ -259,7 +260,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
     row.hostname = None;
     row.session = Some(SessionSighting {
         kind: Kind::Player,
-        state: State::Active,
+        state: State::Joined,
         rejoins: 2,
         first_seen: now() - Duration::from_secs(300),
         last_seen: now() - Duration::from_secs(60),
@@ -287,7 +288,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
     assert!(header.contains("Session"), "{header}");
     assert!(
         text.lines()
-            .any(|line| line.contains("Player, active, 2 rejoins")
+            .any(|line| line.contains("Player, joined, 2 rejoins")
                 && line.ends_with("1 minute 30 seconds")),
         "{text}"
     );
@@ -391,13 +392,13 @@ fn names_each_kind_state_and_rejoin_count() {
     let relay = Ipv4Addr::new(185, 56, 65, 10);
     assert_eq!(
         [
-            session_text(Kind::Relay, State::Quiet, 0),
+            session_text(Kind::Relay, State::Joined, 0),
             session_text(Kind::Service, State::Left, 1),
             session_text(Kind::Player, State::BehindRelay(IpAddr::V4(relay)), 2),
             session_text(Kind::Unconfirmed, State::Paused, 0),
         ],
         [
-            "Relay, quiet",
+            "Relay, joined",
             "Service, left, 1 rejoin",
             "Player, behind relay 185.56.65.10, 2 rejoins",
             "Unconfirmed, paused",
@@ -728,4 +729,58 @@ fn shows_the_country_and_network_its_sighting_carries() {
     let unlocated_row = row("74.125.250.130");
     assert!(unlocated_row.starts_with("Unknown"), "{unlocated_row}");
     assert!(!unlocated_row.contains("AS15169"), "{unlocated_row}");
+}
+
+#[test]
+fn shows_a_peers_hops_in_the_watch_table_and_its_details_with_the_source_and_changes() {
+    use sniffer_engine::hops::HopTrail;
+
+    let mut shown = sighting([74, 125, 250, 129], None);
+    assert_eq!(super::hops_column(&shown), "Unknown");
+    assert!(
+        !super::peer_details(&shown, None)
+            .iter()
+            .any(|line| line.starts_with("Hops"))
+    );
+    let mut trail = HopTrail::of(50);
+    if let Some(traffic) = &mut shown.traffic {
+        traffic.hops = Some(trail);
+    }
+    assert_eq!(super::hops_column(&shown), "14");
+    trail.add(52);
+    if let Some(traffic) = &mut shown.traffic {
+        traffic.hops = Some(trail);
+    }
+    assert_eq!(super::hops_column(&shown), "12, 1 change");
+    assert_eq!(
+        super::peer_details(&shown, None)
+            .iter()
+            .find(|line| line.starts_with("Hops"))
+            .map(String::as_str),
+        Some(
+            "Hops: 12, 1 change, hop limit 52 of start 64, from the hop limit of the peer's received packets, against the nearest start value of 64 (IANA's default TTL), 128 (Microsoft's DefaultTTL) or 255, the largest the field holds; a change means the route changed"
+        )
+    );
+    let sightings = Sightings {
+        rows: vec![shown],
+        ..Sightings::default()
+    };
+    let watch = render(
+        &capture(),
+        &sightings,
+        now(),
+        SightingsLayout::Watch {
+            line: None,
+            watching: None,
+        },
+    );
+    assert!(watch.contains("Hops"), "{watch}");
+    assert!(
+        watch
+            .lines()
+            .any(|line| line.contains("74.125.250.129") && line.contains("12, 1 change")),
+        "{watch}"
+    );
+    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
+    assert!(!types.contains("Hops"), "{types}");
 }

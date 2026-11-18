@@ -1,7 +1,8 @@
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::report::{Evidence, MeasuredValue, Outcome, Prose, Sample, Source, Unmeasured};
-use super::timeline::{Activity, Span, Timeline, is_in_play, segments};
+use super::timeline::{Activity, Span, Timeline, segments};
 use crate::VariantArray as _;
 use crate::analysis::{Facts, Owner, Packet, Series};
 use crate::datagram::Direction;
@@ -49,18 +50,6 @@ impl Facts {
         let timeline = Timeline {
             segments: segments(&self.notes),
         };
-        let quiet = self.silences(|first, second| {
-            timeline.run(first) == timeline.run(second)
-                && timeline.is_activity(first, Activity::Playing)
-        });
-        let left = self.silences(|first, second| {
-            let (from, to) = (timeline.segment(first), timeline.segment(second));
-            from.zip(to).is_some_and(|(from_segment, to_segment)| {
-                from_segment.region == to_segment.region
-                    && is_in_play(from_segment.activity)
-                    && is_in_play(to_segment.activity)
-            })
-        });
         let stream_gap = self.stream_gap(&timeline);
         let stream_lasts = self.stream_lasts(&timeline, stream_gap.value);
         let packets_to_show = self.packets_to_show(&timeline);
@@ -71,6 +60,7 @@ impl Facts {
             } => Some(*least),
             Outcome::Measured { .. } | Outcome::NotMeasured(_) => None,
         };
+        let goodbye_size = self.goodbye_size(least_each_way);
         let (within, together) = self.together(&timeline, least_each_way);
         let voice = self.voice(&timeline);
         Measurement::VARIANTS
@@ -78,19 +68,8 @@ impl Facts {
             .copied()
             .map(|name| {
                 let outcome = match name {
-                    Measurement::QuietAfter => measured(
-                        &quiet,
-                        MeasuredValue::Microseconds,
-                        Sample::Gaps,
-                        Source::Players,
-                    ),
-                    Measurement::LeftAfter => measured(
-                        &left,
-                        MeasuredValue::Microseconds,
-                        Sample::Gaps,
-                        Source::Players,
-                    ),
                     Measurement::PacketsToShow => packets_to_show,
+                    Measurement::GoodbyeSize => goodbye_size,
                     Measurement::StreamGap => measured(
                         &stream_gap,
                         MeasuredValue::Microseconds,
@@ -114,21 +93,34 @@ impl Facts {
             .collect()
     }
 
-    fn silences(&self, is_same: impl Fn(u64, u64) -> bool) -> Longest {
-        let mut longest = Longest::new();
-        for series in self.series.iter().filter(|series| series.is_player(1)) {
-            let received: Vec<&Packet> = series
-                .packets
-                .iter()
-                .filter(|packet| packet.direction == Direction::Received)
-                .collect();
-            longest.add_all(
-                pairs(&received)
-                    .filter(|(first, second)| is_same(*first, *second))
-                    .map(|(first, second)| second.saturating_sub(first)),
-            );
+    fn goodbye_size(&self, least_each_way: Option<u64>) -> Outcome {
+        let last_sizes: Vec<u16> = self
+            .series
+            .iter()
+            .filter(|series| series.is_player(least_each_way.unwrap_or(1)))
+            .filter_map(|series| {
+                series
+                    .packets
+                    .iter()
+                    .rfind(|packet| packet.direction == Direction::Sent)
+                    .map(|packet| packet.bytes)
+            })
+            .collect();
+        let mut sharing: BTreeMap<u16, usize> = BTreeMap::new();
+        for size in &last_sizes {
+            let count = sharing.entry(*size).or_insert(0);
+            *count = count.saturating_add(1);
         }
-        longest
+        sharing
+            .into_iter()
+            .find(|(_, count)| count.saturating_mul(2) > last_sizes.len())
+            .map_or(Outcome::NotMeasured(Unmeasured::NoGoodbye), |(size, _)| {
+                Outcome::Measured {
+                    value: MeasuredValue::Bytes(u64::from(size)),
+                    count: last_sizes.len(),
+                    evidence: Evidence::LastPackets,
+                }
+            })
     }
 
     fn relay(&self, timeline: &Timeline, run: usize) -> Option<&Series> {

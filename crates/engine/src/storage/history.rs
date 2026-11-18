@@ -18,6 +18,7 @@ use crate::database::{Database, DatabaseError, DatabaseRefusal};
 use crate::datagram::Datagram;
 use crate::peers::Flow;
 use crate::service::Moment;
+use crate::session::Stay;
 
 use self::query::JoinNumber;
 use self::table::{WrittenRun, write_run};
@@ -261,7 +262,7 @@ impl HistoryRecorder {
                     self.pending.push(Pending::Open(StoredRun::new()));
                 }
             }
-            Feed::Datagram(datagram) => self.heard(*datagram, false, now),
+            Feed::Datagram(datagram) => self.heard(*datagram, Stay::Kept, now),
             Feed::Paused(_) => {
                 drop(self.save(history, now));
             }
@@ -307,17 +308,18 @@ impl HistoryRecorder {
         }
     }
 
-    pub(crate) fn heard(&mut self, datagram: Datagram, is_join_start: bool, now: Moment) {
-        self.heard_at(datagram.remote, datagram, is_join_start, now);
+    pub(crate) fn heard(&mut self, datagram: Datagram, stay: Stay, now: Moment) {
+        self.heard_at(datagram.remote, datagram, stay, now);
     }
 
-    fn heard_at(&mut self, remote: IpAddr, datagram: Datagram, is_join_start: bool, now: Moment) {
+    fn heard_at(&mut self, remote: IpAddr, datagram: Datagram, stay: Stay, now: Moment) {
         let Some(run) = self.open_mut() else {
             return;
         };
-        let (joins, is_join_start_in_run) = match run.joins.entry(remote) {
-            Entry::Occupied(occupied) => (occupied.into_mut(), is_join_start),
-            Entry::Vacant(vacant) => (vacant.insert(Joins::starting(&datagram)), false),
+        let (joins, is_join_start_in_run) = match (run.joins.entry(remote), stay) {
+            (_, Stay::Outside) => return,
+            (Entry::Occupied(occupied), _) => (occupied.into_mut(), stay == Stay::Started),
+            (Entry::Vacant(vacant), _) => (vacant.insert(Joins::starting(&datagram)), false),
         };
         if is_join_start_in_run {
             let started = OpenJoin::rejoining(&datagram);

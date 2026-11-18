@@ -60,9 +60,8 @@ const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
 
 const REPORT: &str = "## Session numbers\n\n\
     - Recording: synthetic.recording, 60 s, 900 packets\n\
-    - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
-    - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
     - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
+    - Goodbye size: 67 bytes, from 9 players' last packets from the console, of a test, the game's goodbye\n\
     - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
     - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
     - Together within: 2 s, from 3 players, of a test, relay\n\
@@ -516,8 +515,8 @@ fn watches_this_computers_own_traffic_when_no_console_adapter_exists() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1, kernel drops 3\n1 peer\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
-             US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n"
+             Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
+             US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n"
         )
     );
     assert_eq!(outcome.errors, "");
@@ -552,8 +551,8 @@ fn names_the_process_beside_each_peer_and_watches_only_the_one_you_name() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Watching only CS2's traffic\nCapturing, run 1\n1 peer\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed   Process\n\
-             US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown  cs2.exe\n"
+             Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed   Process\n\
+             US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown  cs2.exe\n"
         )
     );
     let refused = watch(&["--for", "1", "--process", " "], || {
@@ -605,9 +604,9 @@ fn lists_each_peer_with_its_country_network_traffic_and_last_packet() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  City     Address         Network               Sent             Sent rate           Received          Received rate       Rate factor  Last packet    Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
-             US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  Unknown      2 minutes ago  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n\
-             Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Local, IANA              Unlisted  Unknown              Never              Unmeasured  Unknown\n"
+             Country  City     Address         Network               Sent             Sent rate           Received          Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
+             US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n\
+             Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Local, IANA              Unlisted  Unknown              Never              Unmeasured  Unknown\n"
         )
     );
 }
@@ -724,9 +723,9 @@ fn shows_each_peers_session_kind_and_state_with_a_report() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Rate factor  Last packet    Type                     Owner     Organization  Label  Seen before  Note  Session              Stayed\n\
-             US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Hosting, Google AS15169  Unlisted  Unknown              Never              Player, active       0 seconds\n\
-             Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Local, IANA              Unlisted  Unknown              Never              Unconfirmed, active  0 seconds\n"
+             Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session              Stayed\n\
+             US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Player, joined       0 seconds\n\
+             Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Local, IANA              Unlisted  Unknown              Never              Unconfirmed, joined  0 seconds\n"
         )
     );
 }
@@ -783,10 +782,10 @@ fn names_a_company_server_a_service_and_one_that_streams_a_relay_with_a_report()
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     let frame = last_frame(&outcome.output);
     for (address, session) in [
-        (service, "Service, active"),
-        (party_host, "Service, active"),
-        (relay, "Relay, active"),
-        (player, "Player, active"),
+        (service, "Service, joined"),
+        (party_host, "Service, joined"),
+        (relay, "Relay, joined"),
+        (player, "Player, joined"),
     ] {
         let row = frame
             .lines()
@@ -849,8 +848,8 @@ fn refuses_a_report_it_cannot_read_or_trust() {
         &scratch,
         "unmeasured.md",
         &REPORT.replace(
-            "- Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active",
-            "- Quiet after: not measured, no players",
+            "- Goodbye size: 67 bytes, from 9 players' last packets from the console, of a test, the game's goodbye",
+            "- Goodbye size: not measured, no players",
         ),
     );
     let path_outcome = run_without_engine(&["watch", "--numbers", &path.to_string_lossy()]);
@@ -859,7 +858,7 @@ fn refuses_a_report_it_cannot_read_or_trust() {
     assert!(
         path_outcome
             .errors
-            .ends_with(": Quiet after was not measured: no players.\n"),
+            .ends_with(": Goodbye size was not measured: no players.\n"),
         "{}",
         path_outcome.errors
     );
@@ -913,9 +912,9 @@ fn reads_back_the_numbers_analyse_writes_for_a_recording_with_no_time() {
     let outcome = run_without_engine(&["watch", "--numbers", &given]);
     assert_eq!(outcome.code, 1);
     assert!(
-        outcome
-            .errors
-            .ends_with(": Quiet after was not measured: the recording has no gaps to measure.\n"),
+        outcome.errors.ends_with(
+            ": Packets to show was not measured: the recording has no unlisted address at home.\n"
+        ),
         "{}",
         outcome.errors
     );

@@ -11,6 +11,7 @@ use crate::capture::{Observation, Statistics};
 use crate::capturing::{CaptureState, Capturing, Run, RunNumber, Snapshot, Source};
 use crate::datagram::Datagram;
 use crate::hiding::{Rule, RuleId, Target};
+use crate::hops::HopTrail;
 use crate::line::{DEFAULT_TARGET, Quality};
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::message::Message;
@@ -79,6 +80,7 @@ fn peer(packets: u64) -> Sighting {
             remote_ports: PortTrail::of(3074),
             local_ports: PortTrail::of(3074),
             received_gaps: None,
+            hops: None,
             last_packet: clock(),
         }),
         country: None,
@@ -235,6 +237,29 @@ fn moves_for_a_hidden_peers_rule_but_not_for_its_traffic() {
             .revision,
         first
     );
+}
+
+#[test]
+fn moves_when_a_peers_hop_count_or_its_changes_change() {
+    let mut watcher = Watcher::default();
+    let with_hops = |last, changes| {
+        let mut row = peer(1);
+        if let Some(traffic) = &mut row.traffic {
+            traffic.hops = Some(HopTrail { last, changes });
+        }
+        row
+    };
+    let first = watcher
+        .revise(with_peers(vec![with_hops(50, 0)], clock()))
+        .revision;
+    let same = watcher
+        .revise(with_peers(vec![with_hops(50, 0)], clock()))
+        .revision;
+    assert_eq!(same, first);
+    let moved = watcher
+        .revise(with_peers(vec![with_hops(52, 1)], clock()))
+        .revision;
+    assert_ne!(moved, first, "the hops column changed");
 }
 
 #[test]

@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use crate::analysis::Spread;
 use crate::devices::{Device, Devices};
 use crate::hiding::Rule;
+use crate::hops::HopTrail;
 use crate::lists::Lists;
 use crate::lists::Observed;
 use crate::lists::details::Located;
@@ -43,6 +44,7 @@ pub struct TrafficSighting {
     pub remote_ports: PortTrail,
     pub local_ports: PortTrail,
     pub received_gaps: Option<Spread>,
+    pub hops: Option<HopTrail>,
     pub last_packet: SystemTime,
 }
 
@@ -56,6 +58,7 @@ impl TrafficSighting {
             remote_ports: peer.flow.remote_ports,
             local_ports: peer.flow.local_ports,
             received_gaps: peer.flow.received_gaps.spread(),
+            hops: peer.flow.hops,
             last_packet: peer.last_packet,
         }
     }

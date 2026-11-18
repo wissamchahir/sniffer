@@ -30,6 +30,7 @@ use crate::location::{AsNumber, Country};
 use crate::message::Message;
 use crate::peers::PEER_LIMIT;
 use crate::service::{Changes, Sink, start};
+use crate::session::Stay;
 use crate::setting::Setting;
 use crate::sniffer::{Need, Readiness, Sniffer, StopError, StorageOnly, Why};
 use crate::storage::history;
@@ -1723,7 +1724,7 @@ fn a_packet_after_a_failed_save_leaves_the_problem_standing() {
     let run = history::tests::real_run();
     let packet = || Event::Datagram {
         datagram: datagram_at(FRIEND, Direction::Sent, 10),
-        is_join_start: false,
+        stay: Stay::Kept,
     };
     assert!(events.has_delivered(Event::Feed(Feed::Started(run.clone()))));
     assert!(events.has_delivered(packet()));
@@ -1762,7 +1763,7 @@ fn a_resumed_capture_keeps_a_failed_history_save_visible() {
     assert!(events.has_delivered(Event::Feed(Feed::Started(run.clone()))));
     assert!(events.has_delivered(Event::Datagram {
         datagram: datagram_at(FRIEND, Direction::Sent, 100),
-        is_join_start: false,
+        stay: Stay::Kept,
     }));
     assert!(events.has_delivered(Event::Feed(Feed::Paused(Closing {
         run: run.number,

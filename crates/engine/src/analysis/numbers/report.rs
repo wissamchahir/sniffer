@@ -38,7 +38,6 @@ pub enum Sample {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    Players,
     RelayStreams,
     Joins,
     CompanyAddresses,
@@ -52,6 +51,7 @@ pub enum Evidence {
         source: Source,
     },
     UnlistedAtHome,
+    LastPackets,
     Joins,
     PartyChat,
 }
@@ -60,6 +60,7 @@ pub enum Evidence {
 pub enum Unmeasured {
     Nothing(Sample),
     NoUnlistedAtHome,
+    NoGoodbye,
     NoStreamGap,
     NoRelayedJoin,
     NoPartyChat,

@@ -295,13 +295,13 @@ fn evidence(evidence: Evidence) -> String {
             "{} of {sources} {}",
             sample(counted),
             match source {
-                Source::Players => "players",
                 Source::RelayStreams => "relay streams",
                 Source::Joins => "joins",
                 Source::CompanyAddresses => "company addresses",
             }
         ),
         Evidence::UnlistedAtHome => "unlisted addresses at home".to_owned(),
+        Evidence::LastPackets => "players' last packets from the console".to_owned(),
         Evidence::Joins => "joins".to_owned(),
         Evidence::PartyChat => "packets of party chat".to_owned(),
     }
@@ -313,6 +313,9 @@ fn unmeasured(why: Unmeasured) -> String {
             format!("the recording has no {} to measure", sample(counted))
         }
         Unmeasured::NoUnlistedAtHome => "the recording has no unlisted address at home".to_owned(),
+        Unmeasured::NoGoodbye => {
+            "no one size ends the console's packets to most players in the recording".to_owned()
+        }
         Unmeasured::NoStreamGap => "Stream gap was not measured".to_owned(),
         Unmeasured::NoRelayedJoin => {
             "the recording has no join whose playing stretch had a relay".to_owned()
@@ -324,14 +327,11 @@ fn unmeasured(why: Unmeasured) -> String {
 
 fn how(measurement: Measurement) -> &'static str {
     match measurement {
-        Measurement::QuietAfter => {
-            "the longest gap between two packets received from one unlisted address that went both ways, both inside one playing stretch"
-        }
-        Measurement::LeftAfter => {
-            "the longest gap between two packets received from one unlisted address that went both ways, both inside one run of playing and idle stretches"
-        }
         Measurement::PacketsToShow => {
             "one more than the most packets, in its scarcer direction, that an unlisted address exchanged with the console while at home"
+        }
+        Measurement::GoodbyeSize => {
+            "the size of the last packet the console sent to more than half of the players, the game's goodbye"
         }
         Measurement::StreamGap => {
             "the longest gap both ways in the stream of the company address with the most packets in each playing stretch"

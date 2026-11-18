@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
+use crate::hops::HopTrail;
 use crate::json;
 use crate::lists::ip_types::{Classification, Matched};
 use crate::location::{AsNumber, NetworkName, Place};
@@ -391,6 +392,26 @@ fn traffic_cells(
         .chain(gap_cells(
             traffic.and_then(|traffic_sighting| traffic_sighting.received_gaps),
         ))
+        .chain(hop_cells(
+            traffic.and_then(|traffic_sighting| traffic_sighting.hops),
+        ))
+}
+
+fn hop_cells(trail: Option<HopTrail>) -> [Named; 3] {
+    [
+        (
+            "hop_limit",
+            number(trail.map(|present_trail| u64::from(present_trail.last))),
+        ),
+        (
+            "hops",
+            number(trail.map(|present_trail| u64::from(present_trail.hops()))),
+        ),
+        (
+            "hops_changes",
+            number(trail.map(|present_trail| u64::from(present_trail.changes))),
+        ),
+    ]
 }
 
 fn join_cells(join: &StoredJoin) -> impl Iterator<Item = Named> {
@@ -735,8 +756,7 @@ pub fn owner_key(owner: Owner) -> StaticText<'static> {
 
 fn state_key(state: State) -> StaticText<'static> {
     match state {
-        State::Active => "active",
-        State::Quiet => "quiet",
+        State::Joined => "joined",
         State::BehindRelay(_) => "behind-relay",
         State::Left => "left",
         State::Paused => "paused",
@@ -746,6 +766,6 @@ fn state_key(state: State) -> StaticText<'static> {
 fn relay(state: State) -> Option<IpAddr> {
     match state {
         State::BehindRelay(relay) => Some(relay),
-        State::Active | State::Quiet | State::Left | State::Paused => None,
+        State::Joined | State::Left | State::Paused => None,
     }
 }

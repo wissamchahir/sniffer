@@ -37,14 +37,13 @@ One evening's recording at the console can measure every number the peer rules n
 | 3    | Start a party with a friend who talks                             | `party on`  | Voice smallest and Voice largest                 |
 | 4    | End the party                                                     | `party off` | The end of the voice stream                      |
 | 5    | Join a public session, as its loading screen starts               | `joining`   | Together within and Together count               |
-| 6    | The moment you can move                                           | `playing`   | Quiet after and Stream gap                       |
-| 7    | Play for a long stretch, near and far from other players          | nothing     | More gaps, so the longest is closer to the truth |
-| 8    | Open a menu, pause, or step away                                  | `idle`      | Left after                                       |
+| 6    | The moment you can move                                           | `playing`   | Stream gap                                       |
+| 7    | Play for a long stretch, while other players come and go          | nothing     | Goodbye size, from each player who leaves        |
+| 8    | Open a menu, pause, or step away                                  | `idle`      | The end of the playing stretch                   |
 | 9    | Back in the game                                                  | `playing`   | The end of the idle stretch                      |
 | 10   | Leave to the home screen                                          | `home`      | The end of the session                           |
 | 11   | Repeat steps 5 to 10 in other sessions, as often as you can       | as above    | More samples of each number                      |
 
-Without an `idle` stretch, Quiet after and Left after come out the same, and the session model refuses them.
 Ctrl+C ends the recording through Sniffer's shutdown, so it keeps every packet and note it holds and writes its end line.
 Name each recording without an address in its name, and `sniffer analyse FILE --save NEW` then saves its session numbers, which name no address, for `sniffer watch --numbers NEW`.
 
@@ -126,13 +125,12 @@ These counts set no threshold: they are what the recordings of friends' sessions
 
 Its last section, `## Session numbers`, holds every number the peer rules need, each with how many samples it came from and how it was measured, and names no address.
 `--save NEW` saves that section alone to a new file.
-The six notes cut the recording into stretches, and each number is the longest or shortest of what happened inside the right ones, so no number rests on a threshold.
+The six notes cut the recording into stretches, and each number is the longest, the shortest or the most common of what happened inside the right ones, so no number rests on a threshold.
 
 | Number          | Measured as                                                                                                                               |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Quiet after     | The longest gap between two packets from one player while playing                                                                         |
-| Left after      | The longest gap between two packets from one player while playing or idle                                                                 |
 | Packets to show | One more than the most packets, in its scarcer direction, that an address outside the company networks exchanged with the console at home |
+| Goodbye size    | The size of the last packet the console sent to more than half of the players                                                             |
 | Stream gap      | The longest gap in the stream of the busiest Rockstar, Sony or Microsoft address while playing                                            |
 | Stream lasts    | The longest burst of such an address at home with party chat off                                                                          |
 | Together within | The furthest that a player who went silent after joining lies from the start of the relay's stream                                        |

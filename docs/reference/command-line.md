@@ -572,9 +572,9 @@ Capturing, run 1, kernel drops 0
 Watching A4:FC:77:01:02:03, Sony Interactive Entertainment Inc.
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
-Country  City                       Address         Network                     Sent               Sent rate              Received            Received rate           Rate factor               Last packet   Type                     Owner     Organization      Label  Seen before  Note  Session     Stayed
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Google AS15169  Unlisted  Google LLC               Never              Unmeasured  Unknown
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Cloudflare      Unlisted  Cloudflare, Inc.         Never              Unmeasured  Unknown
+Country  City                       Address         Network                     Sent               Sent rate              Received            Received rate           Rate factor               Last packet   Hops  Type                     Owner     Organization      Label  Seen before  Note  Session     Stayed
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  14    Hosting, Google AS15169  Unlisted  Google LLC               Never              Unmeasured  Unknown
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  9     Hosting, Cloudflare      Unlisted  Cloudflare, Inc.         Never              Unmeasured  Unknown
 ```
 
 | Line        | Shows                                                                                                                                                                                                               |
@@ -588,7 +588,7 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | Peers       | How many, with the packets and distinct addresses from before your console sent to them, those left out past 20000 peers, and those left out because another device sent them                                       |
 | Watching    | The chosen device and its maker, once `sniffer choose --device` names one, and the process `--process` names                                                                                                        |
 | Devices     | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                                                                                               |
-| Table       | Each shown peer in the order it first appeared, with its city, its rate factor, its IP type, its owner, its RDAP organization or block name, your label, the sessions it was seen in before this one, and your note |
+| Table       | Each shown peer in the order it first appeared, with its city, its rate factor, its hops, its IP type, its owner, its RDAP organization or block name, your label, the sessions it was seen in before this one, and your note |
 | Seen before | How many earlier sessions in `History.sqlite` the peer appeared in, `Never` for a peer in no earlier session, or `Unknown` when history can't be read                                                               |
 | Note        | Your note for the peer, from `sniffer note --peer`, or an empty cell without one                                                                                                                                    |
 | Stayed      | How long the peer stayed this session, summed over its stays, with time away left out, or `Unknown` without `--numbers`                                                                                             |
@@ -601,13 +601,21 @@ The Sent rate and Received rate columns count the packets in the last whole seco
 The Rate factor column divides the peer's packets, and its bytes, in that same second, sent and received together, by the mean of the peers that spoke in it, and shows tenths as `4.0x packets, 4.1x bytes`, so `1.0x` is the session's own average.
 A peer a hide rule hides is left out of the mean, and the column says `Unknown` when no peer spoke in that second.
 Sniffer sets no cut-off for a high rate, since no source gives one, so the factor is always shown and you decide what is high.
+The Hops column counts the routers between the peer and you, from the hop limit, the IPv4 time to live or the IPv6 hop limit, of the packets the peer sent.
+Each router lowers the limit by one, so Sniffer subtracts the limit from the nearest start value at or above it: 64, which IANA's IP Time to Live Parameter registry gives as the recommended default, 128, which Microsoft gives as the default of Windows' `DefaultTTL`, or 255, the largest the field holds.
+A peer that sent with a limit of 50 is 14 hops away, and one that sent with 114 is 14 hops away from a start of 128.
+The packets you send carry your own limit, so only the peer's count, and a peer that hasn't sent yet says `Unknown`.
+The column keeps the last limit it saw, so when a later packet arrives with a different one it shows the new count and `, 1 change`, then `, 2 changes`, and so on, because a change means the route changed.
+A limit also differs when the peer's own start value differs, so a count only says how far away a peer probably is, not the path it took.
+`peer` prints the same count as a `Hops` line with the limit and start value behind it, and the saved table and `--json` carry `hop_limit`, `hops` and `hops_changes`.
+The count lives in the session only, so `History.sqlite` doesn't keep it.
 The Your line line shows the last round-trip time and the RFC 3550 jitter over consecutive answers, with the session's lost echoes out of the echoes sent, and the target from `Sniffer.sqlite`, `1.1.1.1` by default.
 No command changes the target yet.
 Before the first answer it says `no answer yet`; while no echo has been lost it says `no echoes lost`, and after one is lost it keeps both counts, as `3 of 600 lost`.
 A frame waits until the line has sent the echo a run's start or resume asks for, which gives up after one second, and the line appears only once an echo has run.
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
-The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin`, `Unconfirmed, left`, `Service, active` or `Relay, active`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
+The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, joined`, `Player, left, 1 rejoin`, `Unconfirmed, joined`, `Service, joined` or `Relay, joined`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
 With `--numbers REPORT`, the `Stayed` column adds the time the peer stayed this session, summed over its stays, so time away is left out; without a report it says `Unknown`.
 The `Seen before` column counts the sessions in `History.sqlite` before the one being captured, read once when the peer first appears, so it does not change when the current session saves.
 A peer in no earlier session says `Never`, and `Unknown` means history could not be read.
@@ -672,7 +680,7 @@ The header names every column the engine holds for a row, and [engine-api.md](..
 From a test capture of two peers:
 
 ```text
-address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,sent_packets_peak,sent_packets_peak_bytes,sent_packets_peak_at,sent_bytes_peak_packets,sent_bytes_peak,sent_bytes_peak_at,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,received_packets_peak,received_packets_peak_bytes,received_packets_peak_at,received_bytes_peak_packets,received_bytes_peak,received_bytes_peak_at,remote_ports_first,remote_ports_last,remote_ports_between,remote_ports_has_more,remote_ports_changes,local_ports_first,local_ports_last,local_ports_between,local_ports_has_more,local_ports_changes,received_gap_count,received_gap_smallest,received_gap_lower_quartile,received_gap_median,received_gap_upper_quartile,received_gap_largest,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,owner,session_kind,session_state,session_relay,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
+address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,sent_packets_peak,sent_packets_peak_bytes,sent_packets_peak_at,sent_bytes_peak_packets,sent_bytes_peak,sent_bytes_peak_at,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,received_packets_peak,received_packets_peak_bytes,received_packets_peak_at,received_bytes_peak_packets,received_bytes_peak,received_bytes_peak_at,remote_ports_first,remote_ports_last,remote_ports_between,remote_ports_has_more,remote_ports_changes,local_ports_first,local_ports_last,local_ports_between,local_ports_has_more,local_ports_changes,received_gap_count,received_gap_smallest,received_gap_lower_quartile,received_gap_median,received_gap_upper_quartile,received_gap_largest,hop_limit,hops,hops_changes,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,owner,session_kind,session_state,session_relay,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
 81.2.69.160,GB,ip-location-db user-country,2026-11-11T00:00:00Z,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,unlisted,,,,,,,,
 198.51.100.7,,,,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,,,,,local,list,IANA,,false,false,IANA iana,2026-11-11T00:00:00Z,,,,,,,,,unlisted,,,,,,,,
 ```
@@ -1191,7 +1199,10 @@ From a test run of `sniffer peer --peer 74.125.250.129 --json` after a capture, 
         "received_gap_lower_quartile": null,
         "received_gap_median": null,
         "received_gap_upper_quartile": null,
-        "received_gap_largest": null
+        "received_gap_largest": null,
+        "hop_limit": null,
+        "hops": null,
+        "hops_changes": null
       }
     ]
   }
@@ -1203,6 +1214,9 @@ From a test run of `sniffer peer --peer 74.125.250.129 --json` after a capture, 
 Usage: `sniffer history [--json]`
 
 `sniffer history` prints one line per peer, the one seen last first, such as `1. 74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
+Peers are ordered by the millisecond each was last seen, newest first, and the text shows only whole seconds, so rows that show the same second still come in the order of the milliseconds the text leaves out.
+Peers last seen in the same millisecond come in the order of their address as text, so `198.51.100.10` comes before `198.51.100.9`.
+Row numbers follow that order, so `--peer 1` is always the peer seen last, and it changes when a new sniff moves a peer to the top.
 The number is the peer's row, which `--peer` takes in `label`, `note`, `list` and `peer`.
 With `--json`, it prints `peers`, each with its `row`, `address`, `first_seen`, `last_seen`, and its `sniffs`, `joins` and `rejoins` counts.
 

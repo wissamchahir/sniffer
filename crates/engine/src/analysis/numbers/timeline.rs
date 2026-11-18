@@ -13,7 +13,6 @@ pub(super) struct Segment {
     pub(super) start: u64,
     pub(super) activity: Option<Activity>,
     pub(super) is_party_on: bool,
-    pub(super) region: usize,
     pub(super) run: usize,
 }
 
@@ -76,7 +75,6 @@ pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
         start: 0,
         activity: None,
         is_party_on: false,
-        region: 0,
         run: 0,
     };
     let mut segments = vec![current];
@@ -92,17 +90,10 @@ pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
             None => continue,
         }
         current.start = *time;
-        if !(is_in_play(previous.activity) && is_in_play(current.activity)) {
-            current.region = current.region.saturating_add(1);
-        }
         if previous.activity != current.activity {
             current.run = current.run.saturating_add(1);
         }
         segments.push(current);
     }
     segments
-}
-
-pub(super) fn is_in_play(activity: Option<Activity>) -> bool {
-    matches!(activity, Some(Activity::Playing | Activity::Idle))
 }

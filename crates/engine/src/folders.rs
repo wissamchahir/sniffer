@@ -2,6 +2,8 @@
 mod windows;
 
 use std::path::{Path, PathBuf};
+#[cfg(all(windows, test))]
+use std::sync::OnceLock;
 
 use crate::cache::{FileName, Shelf};
 use crate::message::Message;
@@ -38,12 +40,26 @@ impl Folders {
 
     #[must_use]
     pub fn roaming(&self) -> &Path {
+        #[cfg(all(windows, test))]
+        self.refuse_the_real_folders();
         &self.roaming
     }
 
     #[must_use]
     pub fn local(&self) -> &Path {
+        #[cfg(all(windows, test))]
+        self.refuse_the_real_folders();
         &self.local
+    }
+
+    #[cfg(all(windows, test))]
+    fn refuse_the_real_folders(&self) {
+        static REAL: OnceLock<Option<Folders>> = OnceLock::new();
+        let real = REAL.get_or_init(|| Folders::locate().ok());
+        assert!(
+            real.as_ref() != Some(self),
+            "a test must use scratch folders, never the real Sniffer folders"
+        );
     }
 
     pub(crate) fn cache(&self, owner: &str) -> Result<Shelf, FolderError> {

@@ -6,6 +6,7 @@ use crate::adapter::Choice;
 use crate::capture::Statistics;
 use crate::capturing::{CaptureState, Snapshot, Source};
 use crate::hiding::{RuleId, Target};
+use crate::hops::HopTrail;
 use crate::line::{self, Quality};
 use crate::lists::ip_types::Classification;
 use crate::location::{Country, NetworkName, Place};
@@ -99,6 +100,7 @@ struct Listed {
     session: Option<ShownSession>,
     process: Option<ProcessName>,
     rate_factors: Option<Factors>,
+    hops: Option<HopTrail>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -249,6 +251,7 @@ impl Row {
             session: session.map(|present_session| ShownSession::of(&present_session)),
             process: process.clone(),
             rate_factors: *rate_factors,
+            hops: traffic.and_then(|present_traffic| present_traffic.hops),
         }))
     }
 }

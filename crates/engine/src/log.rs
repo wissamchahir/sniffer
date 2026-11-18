@@ -60,8 +60,6 @@ impl Log {
         folders.as_ref().map_or_else(
             |_| Self::default(),
             |present_folders| {
-                #[cfg(all(windows, test))]
-                refuse_the_real_log(&path_in(present_folders));
                 Self(Some(Arc::new(Mutex::new(Written {
                     path: path_in(present_folders),
                     clock,
@@ -141,15 +139,6 @@ fn path_in(folders: &Folders) -> PathBuf {
     folders.local().join(LOG_FILE)
 }
 
-#[cfg(all(windows, test))]
-fn refuse_the_real_log(path: &Path) {
-    let is_real_log = Folders::locate().is_ok_and(|real| path_in(&real) == path);
-    assert!(
-        !is_real_log,
-        "a test must log into a scratch folder, never into the real Sniffer.log"
-    );
-}
-
 fn append(path: &Path, line: &[u8]) -> io::Result<()> {
     let held = fs::metadata(path).map_or(0, |metadata| metadata.len());
     let length = u64::try_from(line.len()).unwrap_or(u64::MAX);
@@ -213,8 +202,6 @@ mod tests {
     use super::{LOG_CEILING, Log, LogEntry, Reader, Trouble, append, path_in};
     use crate::capturing::RunNumber;
     use crate::folders::FolderError;
-    #[cfg(windows)]
-    use crate::folders::Folders;
     use crate::message::Message;
     use crate::recording::RunLifecycle;
     use crate::service::{Changes, FinishError, Moment, Service, start};
@@ -281,13 +268,6 @@ mod tests {
             written(&scratch),
             format!("{expected} capture 3 paused\n{expected} capture 3 resumed\n")
         );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    #[should_panic(expected = "a test must log into a scratch folder")]
-    fn refuses_to_log_into_the_real_log_during_a_test() {
-        let _log = Log::beside(&Folders::locate(), ManualClock::default().clock());
     }
 
     #[test]

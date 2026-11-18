@@ -11,6 +11,7 @@ use std::time::SystemTime;
 use crate::datagram::Datagram;
 use crate::devices::Devices;
 pub use crate::gaps::{Gaps, Ring};
+use crate::hops::HopTrail;
 use crate::ports::PortTrail;
 use crate::processes::ProcessName;
 use crate::rates::{Peaks, Rates};
@@ -78,6 +79,7 @@ pub struct Flow {
     pub received_gaps: Gaps,
     pub remote_ports: PortTrail,
     pub local_ports: PortTrail,
+    pub hops: Option<HopTrail>,
 }
 
 impl Flow {
@@ -90,6 +92,7 @@ impl Flow {
             received_gaps: Gaps::default(),
             remote_ports: PortTrail::of(datagram.ports.remote),
             local_ports: PortTrail::of(datagram.ports.local),
+            hops: None,
         }
     }
 
@@ -107,6 +110,12 @@ impl Flow {
         }
         self.remote_ports.add(datagram.ports.remote);
         self.local_ports.add(datagram.ports.local);
+        if let Some(header) = datagram.header.filter(|_| datagram.direction.is_received()) {
+            match &mut self.hops {
+                Some(trail) => trail.add(header.hop_limit),
+                None => self.hops = Some(HopTrail::of(header.hop_limit)),
+            }
+        }
     }
 
     pub(crate) fn finish_rates(&mut self, now: SystemTime) -> bool {

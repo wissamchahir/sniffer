@@ -319,7 +319,6 @@ fn words_why_a_recording_without_markers_measures_nothing() {
         line(1000, "closed 1"),
     ]));
     for expected in [
-        "- Quiet after: not measured, the recording has no gaps to measure\n",
         "- Packets to show: not measured, the recording has no unlisted address at home\n",
         "- Stream lasts: not measured, Stream gap was not measured\n",
         "- Together count: not measured, the recording has no join whose playing stretch had a relay\n",
@@ -341,33 +340,34 @@ fn words_the_evidence_and_how_of_each_number() {
     };
     assert_eq!(
         [
-            of(Sample::Gaps, 1, Source::Players),
             of(Sample::Gaps, 2, Source::RelayStreams),
             of(Sample::SilentPeers, 1, Source::Joins),
             of(Sample::BurstLengths, 3, Source::CompanyAddresses),
             prose(Prose::Evidence(Evidence::UnlistedAtHome)),
+            prose(Prose::Evidence(Evidence::LastPackets)),
             prose(Prose::Evidence(Evidence::Joins)),
             prose(Prose::Evidence(Evidence::PartyChat)),
             prose(Prose::Unmeasured(Unmeasured::Nothing(Sample::SilentPeers))),
             prose(Prose::Unmeasured(Unmeasured::Nothing(Sample::BurstLengths))),
+            prose(Prose::Unmeasured(Unmeasured::NoGoodbye)),
         ],
         [
-            "gaps of 1 players",
             "gaps of 2 relay streams",
             "silent peers of 1 joins",
             "burst lengths of 3 company addresses",
             "unlisted addresses at home",
+            "players' last packets from the console",
             "joins",
             "packets of party chat",
             "the recording has no silent peers to measure",
             "the recording has no burst lengths to measure",
+            "no one size ends the console's packets to most players in the recording",
         ]
     );
     assert_eq!(
         [
-            Measurement::QuietAfter,
-            Measurement::LeftAfter,
             Measurement::PacketsToShow,
+            Measurement::GoodbyeSize,
             Measurement::StreamGap,
             Measurement::StreamLasts,
             Measurement::TogetherWithin,
@@ -378,9 +378,8 @@ fn words_the_evidence_and_how_of_each_number() {
         ]
         .map(|measurement| prose(Prose::How(measurement))),
         [
-            "the longest gap between two packets received from one unlisted address that went both ways, both inside one playing stretch",
-            "the longest gap between two packets received from one unlisted address that went both ways, both inside one run of playing and idle stretches",
             "one more than the most packets, in its scarcer direction, that an unlisted address exchanged with the console while at home",
+            "the size of the last packet the console sent to more than half of the players, the game's goodbye",
             "the longest gap both ways in the stream of the company address with the most packets in each playing stretch",
             "the longest burst of a company address at home with party chat off, its packets never further apart than Stream gap",
             "the largest distance between the last packet either way in a joining stretch from a player that then went silent and the first packet of the next playing stretch's relay",

@@ -42,51 +42,43 @@ pub(crate) fn folder_dot_net_reports(name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::process;
-
     use sniffer_bindings::GUID;
 
     use super::{folder_dot_net_reports, known_folder};
-    use crate::cache::{Durability, FileName, LOOKUPS_SHELF};
     use crate::folders::{FolderError, Folders};
+    use crate::test_support::Scratch;
 
     #[test]
     fn locates_the_application_data_folders_windows_gives_this_user() {
-        let folders = Folders::locate().expect("both folders exist for a signed-in user");
         assert_eq!(
-            folders.roaming(),
-            folder_dot_net_reports("ApplicationData").join("Sniffer")
-        );
-        assert_eq!(
-            folders.local(),
-            folder_dot_net_reports("LocalApplicationData").join("Sniffer")
+            Folders::locate(),
+            Ok(Folders::under(
+                &folder_dot_net_reports("ApplicationData"),
+                &folder_dot_net_reports("LocalApplicationData")
+            ))
         );
     }
 
     #[test]
-    fn finds_the_lookups_cache_shelf_through_windows() {
+    #[should_panic(expected = "a test must use scratch folders")]
+    fn refuses_to_give_the_real_local_folder_to_a_test() {
         let folders = Folders::locate().expect("both folders exist for a signed-in user");
-        let shelf = folders
-            .cache(LOOKUPS_SHELF)
-            .expect("the lookups shelf is named");
-        let name =
-            FileName::new(&format!("lookups-shelf-test-{}", process::id())).expect("a plain name");
-        shelf
-            .put(&name, b"held", Durability::Unsynced)
-            .expect("the lookups shelf takes a file");
-        assert_eq!(
-            fs::read(
-                folders
-                    .local()
-                    .join("Cache")
-                    .join(LOOKUPS_SHELF)
-                    .join(name.text())
-            )
-            .expect("the file is in the local cache"),
-            b"held"
-        );
-        shelf.remove(&name).expect("the test file is removed");
+        let _local = folders.local();
+    }
+
+    #[test]
+    #[should_panic(expected = "a test must use scratch folders")]
+    fn refuses_to_give_the_real_roaming_folder_to_a_test() {
+        let folders = Folders::locate().expect("both folders exist for a signed-in user");
+        let _roaming = folders.roaming();
+    }
+
+    #[test]
+    fn gives_a_scratch_folder_to_a_test() {
+        let scratch = Scratch::new();
+        let folders = scratch.folders();
+        assert!(folders.local().starts_with(scratch.path()));
+        assert!(folders.roaming().starts_with(scratch.path()));
     }
 
     #[test]

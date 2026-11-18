@@ -1,6 +1,7 @@
 use std::fmt::Display;
 
 use sniffer_engine::hiding::RuleId;
+use sniffer_engine::hops::HopTrail;
 use sniffer_engine::rates::Factors;
 use sniffer_engine::source::Sourced;
 
@@ -8,7 +9,7 @@ use crate::command::SAVE_FLAG;
 
 use super::general::{UNKNOWN, counted, shown, source};
 
-pub(crate) const SIGHTINGS_HEADINGS: [&str; 18] = [
+pub(crate) const SIGHTINGS_HEADINGS: [&str; 19] = [
     "Country",
     "City",
     "Address",
@@ -19,6 +20,7 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 18] = [
     "Received rate",
     RATE_FACTOR_LABEL,
     "Last packet",
+    HOPS_LABEL,
     "Type",
     "Owner",
     "Organization",
@@ -28,6 +30,8 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 18] = [
     "Session",
     "Stayed",
 ];
+pub(crate) const HOPS_LABEL: &str = "Hops";
+pub(crate) const HOPS_SOURCE: &str = "from the hop limit of the peer's received packets, against the nearest start value of 64 (IANA's default TTL), 128 (Microsoft's DefaultTTL) or 255, the largest the field holds; a change means the route changed";
 pub(crate) const RATE_FACTOR_LABEL: &str = "Rate factor";
 pub(crate) const RATE_FACTOR_SOURCE: &str =
     "against the mean of the peers that spoke in the last whole second";
@@ -90,6 +94,26 @@ pub(crate) fn not_a_table_file(path: &str) -> String {
 
 pub(crate) fn table_unsaved(path: impl Display, error: impl Display) -> String {
     format!("Sniffer couldn't save the table to {path}: {error}")
+}
+
+pub(crate) fn hops(trail: HopTrail) -> String {
+    match trail.changes {
+        0 => trail.hops().to_string(),
+        changes => format!(
+            "{}, {}",
+            trail.hops(),
+            counted(u64::from(changes), "change", "changes")
+        ),
+    }
+}
+
+pub(crate) fn hops_detail(trail: HopTrail) -> String {
+    format!(
+        "{}, hop limit {} of start {}",
+        hops(trail),
+        trail.last,
+        trail.start()
+    )
 }
 
 pub(crate) fn rate_factor(factors: Factors) -> Option<String> {

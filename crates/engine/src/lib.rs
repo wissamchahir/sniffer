@@ -19,6 +19,7 @@ pub mod folders;
 pub mod fuzzing;
 mod gaps;
 pub mod hiding;
+pub mod hops;
 pub mod http;
 mod json;
 mod libpcap;
