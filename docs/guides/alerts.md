@@ -23,12 +23,13 @@ Sniffer saves the switches in your notebook, so they hold from one run to the ne
 | `new-peer`    | A peer's address first appears in the table                                         |
 | `listed-peer` | A peer on one of your lists first appears in the table, and the line names the lists |
 | `new-device`  | A device that wasn't on the console's network when `watch` started appears there    |
-| `line-loss`   | One of your line's echoes gets no answer after an answered one                      |
+| `line-loss`   | One of your line's echoes gets no answer in 4 seconds after an answered one         |
 
 - A peer is new when this run's table first keeps its address, so Sniffer doesn't read your history, and a peer you met last week is new again in the next run.
 - A hide rule keeps a peer out of the alerts as well as the table, so hiding a relay silences its alert, and [hiding-peers.md](hiding-peers.md) covers the rules.
 - A peer whose hide rule you turn off or remove appears in the table then, so its new peer and listed peer alerts come then.
 - A listed peer's alert comes beside its new peer alert when you switched both on.
+- The line-loss alert fires on one lost echo, the first with no answer in 4 seconds after an answered one, and not on a run of them, so a line that stays down alerts once until an echo is answered.
 - A device is new when Windows' neighbour table, the Mobile Hotspot's clients or the packets Sniffer heard name it after the first look, and the first look is the devices already there.
 - A device that leaves and comes back isn't told twice, and the alert reads nothing while Sniffer captures this PC's own traffic, since there is no console network to read.
 - Your line loses packets at the first echo with no answer after an answered one, and it is told again each time the line answers and then loses again.

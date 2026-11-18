@@ -6,7 +6,9 @@ use std::ptr;
 use std::time::Duration;
 
 use sniffer_bindings::as_u16;
-use sniffer_bindings::{ADDRESS_FAMILY, HANDLE, INVALID_HANDLE_VALUE, IPAddr, SOCKADDR_IN6};
+use sniffer_bindings::{
+    ADDRESS_FAMILY, HANDLE, INVALID_HANDLE_VALUE, IO_STATUS_BLOCK, IPAddr, SOCKADDR_IN6,
+};
 use sniffer_bindings::{
     ICMPV6_ECHO_REPLY_LH, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE,
     IP_DEST_PORT_UNREACHABLE, IP_DEST_PROT_UNREACHABLE, IP_OPTION_INFORMATION, IP_REQ_TIMED_OUT,
@@ -23,7 +25,8 @@ const REQUEST_SIZE: u16 = 32;
     reason = "a const cannot call From, and this widening never truncates"
 )]
 const REQUEST_BYTES: usize = REQUEST_SIZE as usize;
-const TAIL_BYTES: usize = 32;
+const ICMP_ERROR_MESSAGE_BYTES: usize = 8;
+const TAIL_BYTES: usize = ICMP_ERROR_MESSAGE_BYTES + size_of::<IO_STATUS_BLOCK>();
 
 const _: () = assert!(
     size_of::<RequestOptions>() == 8,
@@ -233,14 +236,15 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
 
 #[cfg(test)]
 mod tests {
+    use std::mem::size_of;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ptr;
     use std::time::{Duration, Instant};
 
     use sniffer_bindings::{
-        HANDLE, INVALID_HANDLE_VALUE, IP_DEST_HOST_UNREACHABLE, IP_DEST_NET_UNREACHABLE,
-        IP_DEST_PORT_UNREACHABLE, IP_DEST_PROT_UNREACHABLE, IP_REQ_TIMED_OUT, IP_SUCCESS,
-        IP_TTL_EXPIRED_TRANSIT,
+        HANDLE, INVALID_HANDLE_VALUE, IO_STATUS_BLOCK, IP_DEST_HOST_UNREACHABLE,
+        IP_DEST_NET_UNREACHABLE, IP_DEST_PORT_UNREACHABLE, IP_DEST_PROT_UNREACHABLE,
+        IP_REQ_TIMED_OUT, IP_SUCCESS, IP_TTL_EXPIRED_TRANSIT,
     };
 
     use super::{Heard, WindowsPinger, ipv6_from, opened};
@@ -282,6 +286,21 @@ mod tests {
     }
 
     #[test]
+    fn an_echo_answered_after_one_second_and_before_the_timeout_counts_as_answered() {
+        let slow = Heard {
+            round_trip_milliseconds: 2_500,
+            ..heard(1, 0, IP_SUCCESS.cast_unsigned())
+        };
+        assert_eq!(
+            slow.reply(),
+            Reply::Answered {
+                from: IpAddr::V4(ROUTER),
+                delay: Duration::from_millis(2_500)
+            }
+        );
+    }
+
+    #[test]
     fn an_echo_that_took_exactly_the_timeout_still_counts() {
         let on_time = Heard {
             timeout: Duration::from_millis(7),
@@ -318,7 +337,7 @@ mod tests {
 
     #[test]
     fn reads_the_timeout_it_is_given() {
-        assert_eq!(super::milliseconds(ECHO_TIMEOUT), 1_000);
+        assert_eq!(super::milliseconds(ECHO_TIMEOUT), 4_000);
     }
 
     #[test]
@@ -329,7 +348,11 @@ mod tests {
         );
         assert_eq!(
             test_support::measurement("The echo reply's spare room"),
-            Some(u64::try_from(super::TAIL_BYTES).expect("the spare room fits a u64"))
+            Some(u64::try_from(super::ICMP_ERROR_MESSAGE_BYTES).expect("the room fits a u64"))
+        );
+        assert_eq!(
+            super::TAIL_BYTES,
+            super::ICMP_ERROR_MESSAGE_BYTES + size_of::<IO_STATUS_BLOCK>()
         );
     }
 

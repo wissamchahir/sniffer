@@ -555,7 +555,7 @@ let target = sniffer.line_target();               // IpAddr, 1.1.1.1 by default
 | `line::Unreachable`                          | `Network`, `Host`, `Protocol` or `Port`, the part of the destination a router says it can't reach                                                    |
 | `line::Quality::new(target)`               | a fresh state whose `delay` and `jitter` are `None`                                                                                                  |
 | `line::DEFAULT_TARGET`                       | `1.1.1.1`, the target a notebook without one uses                                                                                                    |
-| `line::ECHO_INTERVAL` / `line::ECHO_TIMEOUT` | 1 second each, so one echo runs at a time                                                                                                            |
+| `line::ECHO_INTERVAL` / `line::ECHO_TIMEOUT` | 1 second between echoes and 4000 milliseconds to wait for one, Microsoft's `ping` default; a call waits for its time-out, so one echo runs at a time                                                  |
 | `line::LOG_LIMIT`                            | 3,600, the latest results the log keeps, one hour at one a second                                                                                    |
 
 `Reply::responder()` is the address that answered, and `Reply::delay()` the round-trip time Windows measured, whole milliseconds, so a reply from under a millisecond reads 0.

@@ -1,11 +1,11 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
-use crate::line::{ECHO_INTERVAL, Pinger, Reply, Unreachable};
+use crate::line::{ECHO_INTERVAL, ECHO_TIMEOUT, Pinger, Reply, Unreachable};
 use crate::service::{Changes, Clock, Doorbell};
 
 pub const DEFAULT_COUNT: u32 = 4;
-pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(4_000);
+pub const DEFAULT_TIMEOUT: Duration = ECHO_TIMEOUT;
 pub const INTERVAL: Duration = ECHO_INTERVAL;
 pub const DEFAULT_MAXIMUM_HOPS: u8 = 30;
 pub const PROBES_PER_HOP: usize = 3;
