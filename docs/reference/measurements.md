@@ -1,7 +1,8 @@
 # Measurements
 
 Every number Sniffer uses, and where it comes from.
-A number comes from a real capture, a measurement or a published source, and the few that come from none are marked as chosen, so a capture can replace them.
+A number comes from a real capture, a measurement or a published source.
+A number that comes from none is a defect, and every row below that still says it is chosen is in [Numbers still to source](#numbers-still-to-source), with the job that sources it.
 
 ## Capture
 
@@ -80,17 +81,20 @@ Every time and count behind a peer's kind and state comes from an analyser's rep
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Packets to show | 16 packets, from 142 players who left in the GTA Online recording of 2026-11-17, and 75 packets, from 34 in the night recording |
 | Goodbye size    | 67 bytes, from 143 players in the day recording and 35 in the night recording                                                   |
-| Party hosts     | AS8075, Microsoft's network                                                                                                     |
+| Party hosts     | AS8075, Microsoft's network, and Sony's AS33353 and AS25562                                                                     |
 | Every other one | Not yet, since it needs a console recording with the notes recording.md lists                                                   |
 
+The party hosts are the three networks of the `party-host` table in [`network-tables.json`](../../crates/engine/src/lists/network-tables.json): Microsoft's AS8075 and Sony's AS33353 and AS25562.
 Microsoft's party host network is AS8075, which Microsoft's peering page names as its global network for Microsoft online services and Azure, checked on 2026-11-08.
 PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure, so the analyser counts AS8075 as a party host.
+Sony's two networks are in the table because they are Sony Interactive Entertainment's, as the RDAP records in the table's `source` field show, and those records prove the holder's name only: no source says Sony hosts party chat there, and the recordings hold no Sony party chat.
+Two addresses in AS33353 played as players in the recordings of 2026-11-17 and 18, so [peers.md](../concepts/peers.md) counts a Sony or Microsoft address as a player once your console sent to it on the game's port, and the rest of AS33353 and AS25562 stays a party host until a source or a recording says otherwise.
 
 ## Lists
 
 | Number                                 | Value                                     | From                                                                            |
 | -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- |
-| How often each list refreshes          | Daily, every 7 or 30 days, or each month  | Each list's own updates, as [ip-data.md](ip-data.md) says                       |
+| How often each list refreshes          | Once its server's lifetime has passed, an hour after its last answer when it gives none or a shorter one, or each month for DB-IP | Each server's `Cache-Control` answer, recorded on 2026-11-18, as [ip-data.md](ip-data.md) says, and DB-IP's new file each month |
 | A list's size ceiling                  | 4 times its size                          | Sizes measured on 2026-11-15, and the factor chosen                             |
 | How often Sniffer checks for due lists | Every hour                                | Chosen                                                                          |
 | The largest download during a capture  | 5 MB                                      | Chosen, and a list whose size ceiling would pass it waits until no capture runs |
@@ -103,7 +107,7 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 | The size of `sniffer.exe`              | 22,262,784 bytes                          | Measured on a Windows 11 machine with 8 logical cores on 2026-11-18 from `cargo build --release --locked --target x86_64-pc-windows-msvc`, with flate2's zlib-rs backend, after the built-in country file became DB-IP's 8,515,063-byte Country Lite for IPv4 and IPv6; it was 12,881,408 bytes on 2026-11-14 with the 2,600,366-byte IPv4 `user-country`, and the rest of the growth is other changes since, not measured apart |
 | The widest block a list may hold       | /8 for IPv4 and /12 for IPv6              | IANA's widest allocation to one registry, in its IPv4 address space and IPv6 unicast address assignments registries |
 | Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen, and the server's `Retry-After` on a refusal, from RFC 9110              |
-| A list counts as stale                 | After 3 missed refreshes                  | Chosen                                                                          |
+| A list counts as stale                 | Once its refresh is due and the latest check failed | RFC 9111, section 4.2: a response is stale once its age passes its freshness lifetime; Sniffer marks it only when a check couldn't renew it, so it counts no misses |
 | Hosting networks' share of a country   | Under 1%, or up to 3% on brianhama's list | Sniffer's own choice, unmeasured as of 2026-11-15, over APNIC's counts          |
 | IEEE names that are not makers         | IEEE Registration Authority and Private   | The IEEE OUI registry uses them for assignments, not device makers              |
 
@@ -161,7 +165,7 @@ The network-tables size is that of the copy built into the .exe, since its addre
 | apnic                    | 3,907,689      |
 | origin-asn file          | 10,606,287     |
 | origin-asn checksum      | 82             |
-| network-tables           | 17,543         |
+| network-tables           | 17,535         |
 | dbip-city-lite           | 60,125,343     |
 | dbip-country-lite        | 4,205,904      |
 | dbip-city-lite unpacked  | 126,873,350    |
@@ -178,10 +182,10 @@ The network-tables size is that of the copy built into the .exe, since its addre
 | The RDAP bootstrap file's ceiling                                | 22,516 bytes                                                                     | 4 times IANA's file, measured at 5,629 bytes                                                                                           |
 | The RDAP IPv6 bootstrap file's ceiling                           | 5,904 bytes                                                                      | 4 times IANA's IPv6 file, measured at 1,476 bytes                                                                                      |
 | An RDAP answer's ceiling                                         | 73,904 bytes                                                                     | 4 times the largest answer measured, 18,476 bytes from RIPE                                                                            |
-| Time between two LACNIC requests                                 | 6 seconds                                                                        | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms                                                    |
+| Time between two LACNIC requests | 6 seconds | LACNIC's [RDAP slides](https://ftp.registro.br/pub/gter/gter41/07-RDAP-LACNIC.pdf) of May 2016, read on 2026-11-18: "10 per minute and 1000 per hour, whichever is violated first"; one request each 6 seconds keeps under both, since 1000 an hour allows one each 3.6 seconds |
 | RIPE's pause after it answers 429                                | Until midnight UTC                                                               | RIPE's docs, since RIPE sends no `Retry-After`                                                                                         |
-| How long an RDAP answer is kept                                  | 24 hours                                                                         | Chosen: five registries sent no `Cache-Control`, checked on 2026-11-08                                                                 |
-| How long a hostname is kept                                      | Its DNS record's lifetime, at most 24 hours                                      | RFC 2181 for the record's lifetime, and 24 hours chosen, the same as an RDAP answer                                                    |
+| How long an RDAP answer is kept | An hour, until the hourly check | No registry gives a lifetime: ARIN, RIPE NCC, APNIC, LACNIC and AFRINIC sent no `Cache-Control`, `Expires` or `ETag`, checked from a Mac on 2026-11-18, and APNIC's `Last-Modified` is the answer's own time, so an answer is asked again once the hour that a list with no lifetime waits has passed |
+| How long a hostname is kept | Its DNS record's lifetime, at most 24 hours | RFC 2181 for the record's lifetime, and 24 hours chosen as the ceiling against a record that claims years |
 | Retries after a failed lookup                                    | 1 minute, doubling up to 6 hours                                                 | Chosen, and the registry's `Retry-After` on a refusal, from RFC 7480                                                                   |
 | A DNS query's timeout                                            | 10 seconds                                                                       | Windows' DNS client stops querying after 10 seconds, from Microsoft's DNS client resolution timeouts                                   |
 | How long one peer's hostname walk can hold another peer's        | 10 seconds, one DNS query's timeout                                              | A walk yields to the next peer after each forward query, and Windows' DNS client stops querying after 10 seconds                       |
@@ -214,9 +218,8 @@ The network-tables size is that of the copy built into the .exe, since its addre
 
 ## IP types
 
-The mobile and fixed-line words and domains of [ip-types.md](../concepts/ip-types.md), and its 1% and 3% hosting caps, are Sniffer's own choice, unmeasured as of 2026-11-15.
-An earlier hand check on a sample isn't in this repository, so it can't be re-run and counts as no measurement.
-Real captures measure them.
+Every mobile and fixed-line word and domain of [ip-types.md](../concepts/ip-types.md) cites the DNS answer or registry record that holds it, and its [measurement](../concepts/ip-types.md#where-each-word-comes-from) over the PS5 recordings.
+Its 1% and 3% hosting caps are Sniffer's own choice, unmeasured as of 2026-11-15, since the recordings hold no home or mobile peer on a network ipverse calls hosting.
 
 ## Build
 
@@ -224,3 +227,49 @@ Real captures measure them.
 | ----------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sniffer.exe`'s size in the release build | 12,949,504 bytes | Measured on a Windows 11 machine with 8 logical cores on 2026-11-15 with rustc 1.100.0 and the generated Windows bindings, from a clean `cargo build --release --locked --target x86_64-pc-windows-msvc` under `lto = "fat"` and `codegen-units = 1` |
 | A clean release build's time              | 78.6 seconds     | One such clean build, against 99.8 seconds for one with the `windows` crate the same night                                                              |
+
+## Numbers still to source
+
+Each row names the number as the tables above give it, and the job that replaces its choice with a source, a capture or a measurement.
+The jobs are `sourcing-intervals` for times and how often, `sourcing-size-bounds` for byte and item limits, `sourcing-list-limits` for the list ceiling, shrink and capture limits, `sourcing-retry-backoff` for the doubling wait after a failure, `sourcing-line-target` for the line's target and history, `sourcing-hosting-caps` for the hosting caps and the `wireless` rules, `sourcing-test-deadlines` for the waits only tests use, `sourcing-refresh-and-retry` for the refresh, kept-answer and stale times, and `sourcing-packets-to-show` for the one session number that is still a guess.
+
+| Number | Job |
+| --- | --- |
+| How often `watch` and the statistics refresh | sourcing-intervals |
+| How often the processes are read again | sourcing-intervals |
+| A rate's whole second | sourcing-intervals |
+| How long a command waits for the capture service to start | sourcing-intervals |
+| How long a test waits for one step | sourcing-test-deadlines |
+| How long the flood test drains | sourcing-test-deadlines |
+| The load measurement's deadline | sourcing-test-deadlines |
+| A benchmark replay's deadline | sourcing-test-deadlines |
+| Ports tracked to count the players of one address | sourcing-size-bounds |
+| A service's queue ceiling | sourcing-size-bounds |
+| Letters a queue keeps for a run's start, pause, resume and close | sourcing-size-bounds |
+| How long a stop waits for one service | sourcing-intervals |
+| How often a draining service checks its queue | sourcing-intervals |
+| The target of your line's echoes | sourcing-line-target |
+| How often `watch` and the line refresh | sourcing-intervals |
+| Results the line keeps | sourcing-line-target |
+| A list's size ceiling | sourcing-list-limits |
+| How often Sniffer checks for due lists | sourcing-refresh-and-retry |
+| The largest download during a capture | sourcing-list-limits |
+| A list refused for shrinking | sourcing-list-limits |
+| Retries after a failed download | sourcing-retry-backoff |
+| Hosting networks' share of a country | sourcing-hosting-caps |
+| A JSON document's deepest nesting | sourcing-size-bounds |
+| How long a hostname is kept | sourcing-refresh-and-retry |
+| Retries after a failed lookup | sourcing-retry-backoff |
+| How often history is saved | sourcing-intervals |
+| The longest line in a recording | sourcing-size-bounds |
+| An HTTP date's year window | sourcing-size-bounds |
+| A list request's budget | sourcing-intervals |
+| A Windows HTTP stage's patience | sourcing-intervals |
+| The periods a peer's seen counts cover | sourcing-intervals |
+| A notebook label's length | sourcing-size-bounds |
+| A notebook list name's length | sourcing-size-bounds |
+| A notebook export or import file | sourcing-size-bounds |
+| An address line in a plain text list | sourcing-size-bounds |
+| How often `sniffer logs --follow` reads the log again | sourcing-intervals |
+| Packets to show | sourcing-packets-to-show |
+| The `wireless` word rules of [ip-types.md](../concepts/ip-types.md) | sourcing-hosting-caps |

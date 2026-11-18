@@ -118,14 +118,15 @@ Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `
 ## The session numbers file
 
 `sniffer analyse FILE --save NEW` saves the report's last section alone, for `sniffer watch --numbers NEW`.
-This one comes from the real recording above, of this PC's own traffic, where no player left, so no number could be measured.
+It saves only numbers `sniffer watch --numbers` can run, so a recording in which no player left, such as the recording of this PC's own traffic above, saves no file.
+This one comes from the GTA Online recording of 2026-11-17, which has no note:
 
 ```text
 ## Session numbers
 
-- Recording: this-pc.recording, 30.000408 s, 50 packets
-- Packets to show: not measured, Goodbye size was not measured
-- Goodbye size: not measured, no one size is the packet the console sent most players after their longest silence
+- Recording: gta-2026-11-17.txt, 900.433933 s, 322663 packets
+- Packets to show: 16 packets, from 142 players who left with the goodbye, the fewest packets, in its scarcer direction, that a player who left exchanged with the console before its goodbye
+- Goodbye size: 67 bytes, from 143 players who got one packet from the console after their longest silence, the size of that packet for more than half of them, the game's goodbye
 - Stream gap: not measured, the recording has no gaps to measure
 - Stream lasts: not measured, Stream gap was not measured
 - Voice smallest: not measured, the recording has no party chat at home
@@ -140,4 +141,5 @@ A drive whose file system has no hard links, such as a FAT32 or exFAT stick, can
 A save first removes the `NEW.part*` files a crashed run left, unless another Sniffer still holds one.
 `sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a Voice smallest larger than its Voice largest.
 It also refuses a file whose Goodbye size or Packets to show says `not measured`, and runs without the other numbers.
+The file came from `sniffer analyse`, which saves no such file, so a refusal means the file was edited or comes from an older Sniffer.
 The file names no address, and its recording's name becomes `the recording` when the name holds an address.

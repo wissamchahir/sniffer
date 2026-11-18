@@ -133,7 +133,8 @@ When the numbers below can't run the session model, the section says why, such a
 [peers.md](../concepts/peers.md) says how the session model counts the players in a lobby.
 
 Its last section, `## Session numbers`, holds every number the peer rules need, each with how many samples it came from and how it was measured, and names no address.
-`--save NEW` saves that section alone to a new file.
+`--save NEW` saves that section alone to a new file, and only when `sniffer watch --numbers` can run it.
+Otherwise it saves nothing and says which number the recording lacks.
 The six notes cut the recording into stretches, and each number is the longest, the shortest or the most common of what happened inside the right ones, so no number rests on a threshold.
 Goodbye size and Packets to show need no note, so any recording of a session that players left measures them.
 `sniffer watch --numbers` needs only those two, and without Stream gap and Stream lasts it names no relay.

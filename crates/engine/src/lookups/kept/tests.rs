@@ -7,7 +7,10 @@ use crate::test_support::fixed;
 use proptest::prelude::*;
 
 use super::ANSWER_CEILING;
-use super::{KEPT_LIFETIME, Kept, KeptAnswer, Key, UNTIL, found_lines, lines, read_registration};
+use super::{
+    HOSTNAME_CEILING, Kept, KeptAnswer, Key, REGISTRATION_LIFETIME, UNTIL, found_lines, lines,
+    read_registration,
+};
 use crate::VariantArray as _;
 use crate::cache::{Durability, FileName, Shelf};
 use crate::lookups::hostname::HOSTNAME_LIFETIME;
@@ -123,7 +126,7 @@ fn keeps_each_answer_and_reads_it_back_while_it_is_valid() {
         day,
         now,
     );
-    let later = at(NOW + Duration::from_hours(1));
+    let later = at(NOW + Duration::from_mins(59));
     assert_eq!(
         kept.registration_answer(GOOGLE, later),
         Some(Settled::Found(google()))
@@ -179,7 +182,7 @@ fn keeps_when_each_answer_was_kept_for_its_source() {
         Duration::from_secs(72_883),
         now,
     );
-    let later = at(NOW + Duration::from_hours(1));
+    let later = at(NOW + Duration::from_mins(59));
     assert_eq!(
         kept.registration(GOOGLE, later).map(|found| found.at),
         Some(now)
@@ -198,9 +201,24 @@ fn keeps_when_each_answer_was_kept_for_its_source() {
     let text = String::from_utf8(registration).expect("text");
     assert!(text.starts_with(&format!(
         "until {}\nkept {}\n",
-        (NOW + KEPT_LIFETIME).as_secs(),
+        (NOW + REGISTRATION_LIFETIME).as_secs(),
         NOW.as_secs()
     )));
+}
+
+#[test]
+fn keeps_a_registration_until_the_hourly_check_since_registries_state_no_lifetime() {
+    let scratch = Scratch::new();
+    let mut kept = Kept::new(shelf(&scratch), at(NOW));
+    kept.keep_registration(GOOGLE, &Settled::Found(google()), at(NOW));
+    assert_eq!(
+        kept.registration_answer(GOOGLE, at(NOW + Duration::from_mins(59))),
+        Some(Settled::Found(google()))
+    );
+    assert_eq!(
+        kept.registration_answer(GOOGLE, at(NOW + Duration::from_hours(1))),
+        None
+    );
 }
 
 #[test]
@@ -224,7 +242,7 @@ fn dates_an_old_registration_as_its_lifetime_before_it_expires() {
     assert_eq!(
         kept_at,
         at(until
-            .checked_sub(KEPT_LIFETIME)
+            .checked_sub(REGISTRATION_LIFETIME)
             .expect("the lifetime is shorter than the test's time"))
     );
 }
@@ -308,7 +326,7 @@ fn serves_a_registration_only_to_the_address_it_was_asked_about() {
     let now = at(NOW);
     kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
     let neighbour = ipv4([8, 8, 8, 9]);
-    let later = at(NOW + Duration::from_hours(1));
+    let later = at(NOW + Duration::from_mins(59));
     assert_eq!(
         kept.registration_answer(GOOGLE, later),
         Some(Settled::Found(google()))
@@ -356,7 +374,7 @@ fn keeps_an_ipv6_answer_under_a_file_name_windows_can_hold() {
         Duration::from_secs(72_883),
         now,
     );
-    let later = at(NOW + Duration::from_hours(1));
+    let later = at(NOW + Duration::from_mins(59));
     assert_eq!(
         kept.registration_answer(peer, later),
         Some(Settled::Found(registration.clone()))
@@ -415,7 +433,7 @@ fn keeps_nothing_with_no_lifetime_and_forgets_what_expires() {
             .checked_sub(Duration::from_hours(48))
             .unwrap_or(now),
     );
-    let expired = at(NOW + KEPT_LIFETIME);
+    let expired = at(NOW + REGISTRATION_LIFETIME);
     assert_eq!(kept.registration_answer(GOOGLE, expired), None);
     assert_eq!(
         shelf(&scratch)
@@ -463,7 +481,7 @@ fn keeps_a_hostname_no_longer_than_the_ceiling_its_record_claims() {
     let text = String::from_utf8(file).expect("text");
     assert!(text.starts_with(&format!(
         "until {}\nkept {}\n",
-        (NOW + KEPT_LIFETIME).as_secs(),
+        (NOW + HOSTNAME_CEILING).as_secs(),
         NOW.as_secs()
     )));
 }

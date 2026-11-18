@@ -14,6 +14,7 @@ const NOT_MODIFIED: u16 = 304;
 pub(crate) const NOT_FOUND: u16 = 404;
 pub(crate) const TOO_MANY_REQUESTS: u16 = 429;
 pub(crate) const PLATFORM_PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const CHECK_EVERY: Duration = Duration::from_hours(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub enum Accept {

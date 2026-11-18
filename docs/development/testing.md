@@ -225,7 +225,7 @@ A mutant that no test on real hardware can kill, such as one that replaces `main
 `FILE` is a recording made with `sniffer record`, and the modes are `floor`, `parse`, `parse and table` and `whole engine`.
 The floor reads the input and does nothing, and it counts the recording's lines; every other mode counts its datagrams.
 `parse` reads every line through Sniffer's own recording reader, `parse and table` also records every datagram in the peer table, and `whole engine` also runs every service the app starts, with the recording in place of Npcap.
-The session model is left out of `whole engine`, because it needs the numbers of a real analyser report, and no report of a real recording exists yet.
+The session model is left out of `whole engine`, because it needs the numbers of a real analyser report, and the benchmark takes none.
 The file is read once before the table, so every row starts from the same text and the memory column is that mode's own growth.
 The rate is the units after the first over the time after the start, so the start column carries the setup and the rate carries the throughput.
 A recording holds real peers' addresses, so it stays on the PC and never enters the repository; the benchmark's tests build a recording in memory instead.

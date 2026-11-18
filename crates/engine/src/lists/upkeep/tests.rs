@@ -14,7 +14,7 @@ use crate::http::FetchError;
 use crate::lists::catalogue::{
     Bytes, CATALOGUE, CatalogueEntry, Every, Expected, Freshness, ListKind, Provider, Remote,
 };
-use crate::lists::failure::Failure;
+use crate::lists::failure::{Failure, FailureKind};
 use crate::lists::month::Month;
 use crate::lookups::Family;
 use crate::message::Message;
@@ -104,7 +104,7 @@ fn backs_off_from_a_minute_doubling_to_six_hours() {
 #[test]
 fn waits_as_long_as_the_server_asks_within_the_lists_interval() {
     let now = at(NOW);
-    let first = retry(None, None, Every::Days(1), now);
+    let first = retry(None, None, Every::Lifetime(Duration::from_secs(DAY)), now);
     assert_eq!(
         first,
         Retry {
@@ -113,7 +113,12 @@ fn waits_as_long_as_the_server_asks_within_the_lists_interval() {
             is_told: false
         }
     );
-    let second = retry(Some(first), None, Every::Days(1), now);
+    let second = retry(
+        Some(first),
+        None,
+        Every::Lifetime(Duration::from_secs(DAY)),
+        now,
+    );
     assert_eq!(
         second,
         Retry {
@@ -130,7 +135,7 @@ fn waits_as_long_as_the_server_asks_within_the_lists_interval() {
         (Some(Duration::ZERO), NOW + 60, false),
         (Some(Duration::MAX), NOW + DAY, true),
     ] {
-        let asked = retry(None, told, Every::Days(1), now);
+        let asked = retry(None, told, Every::Lifetime(Duration::from_secs(DAY)), now);
         assert_eq!(asked.not_before, at(not_before), "{told:?}");
         assert_eq!(asked.is_told, is_told, "{told:?}");
     }
@@ -154,7 +159,11 @@ fn a_failure_backs_off_and_keeps_the_wait_the_server_asked_for() {
     let unreachable = Failure::Fetch(FetchError::Unreachable(Unreached::Said(Message::new(
         "0x80072EE7",
     ))));
-    memory.failed(&unreachable, Every::Days(1), at(NOW));
+    memory.failed(
+        &unreachable,
+        Every::Lifetime(Duration::from_secs(DAY)),
+        at(NOW),
+    );
     assert_eq!(memory.retry(), Some(waiting(NOW + 60)));
     assert_eq!(
         memory.error(),
@@ -162,7 +171,11 @@ fn a_failure_backs_off_and_keeps_the_wait_the_server_asked_for() {
             Message::new("0x80072EE7")
         ))))
     );
-    memory.failed(&unreachable, Every::Days(1), at(NOW + 60));
+    memory.failed(
+        &unreachable,
+        Every::Lifetime(Duration::from_secs(DAY)),
+        at(NOW + 60),
+    );
     assert_eq!(
         memory.retry(),
         Some(Retry {
@@ -177,7 +190,7 @@ fn a_failure_backs_off_and_keeps_the_wait_the_server_asked_for() {
             code: 503,
             wait: Some(Duration::from_secs(3 * HOUR)),
         }),
-        Every::Days(1),
+        Every::Lifetime(Duration::from_secs(DAY)),
         at(NOW),
     );
     assert_eq!(
@@ -209,9 +222,9 @@ fn a_returned_network_clears_a_backoff_wait_and_keeps_the_wait_a_server_asked_fo
 }
 
 #[test]
-fn is_due_once_its_interval_has_passed_and_no_retry_waits() {
+fn is_due_at_the_last_check_before_its_lifetime_ends_and_no_retry_waits() {
     let now = at(NOW);
-    let daily = Every::Days(1);
+    let daily = Every::Lifetime(Duration::from_secs(DAY));
     assert!(daily.is_due(&Memory::default(), now));
     assert!(!daily.is_due(&confirmed(NOW - 23 * HOUR), now));
     assert!(daily.is_due(&confirmed(NOW - DAY), now));
@@ -242,20 +255,76 @@ fn is_due_once_its_interval_has_passed_and_no_retry_waits() {
 }
 
 #[test]
-fn is_stale_after_three_missed_refreshes() {
+fn a_list_without_a_lifetime_is_due_an_hour_after_its_last_answer_and_wakes_the_check_then() {
     let now = at(NOW);
-    let daily = Every::Days(1);
-    assert!(!daily.is_stale(&Memory::default(), now));
-    assert!(!daily.is_stale(&confirmed(NOW - 3 * DAY + 1), now));
-    assert!(daily.is_stale(&confirmed(NOW - 3 * DAY), now));
-    assert!(!daily.is_stale(&confirmed(NOW + DAY), now));
-    assert!(!Every::Month.is_stale(&Memory::default(), now));
+    let unstated = Every::Lifetime(Duration::ZERO);
+    let github = Every::Lifetime(Duration::from_secs(300));
+    let four_hours = Every::Lifetime(Duration::from_secs(4 * HOUR));
+    for every in [unstated, github] {
+        assert!(every.is_due(&confirmed(NOW - HOUR), now));
+        assert!(!every.is_due(&confirmed(NOW - HOUR + 1), now));
+        assert_eq!(every.runs_out(&confirmed(NOW)), Some(at(NOW + HOUR)));
+        let asked = retry(None, Some(Duration::from_secs(2 * HOUR)), every, now);
+        assert_eq!(asked.not_before, at(NOW + HOUR));
+        assert!(asked.is_told);
+    }
+    assert!(four_hours.is_due(&confirmed(NOW - 4 * HOUR), now));
+    assert!(!four_hours.is_due(&confirmed(NOW - 4 * HOUR + 1), now));
+    assert_eq!(four_hours.runs_out(&Memory::default()), None);
+    assert_eq!(Every::Month.runs_out(&confirmed(NOW)), None);
+    let asked = retry(None, Some(Duration::from_secs(5 * HOUR)), four_hours, now);
+    assert_eq!(asked.not_before, at(NOW + 4 * HOUR));
+    assert!(unstated.is_stale(&confirmed(NOW).failed_until(waiting(NOW + 60)), now));
+    assert!(!unstated.is_stale(&confirmed(NOW), now));
+}
+
+#[test]
+fn wakes_when_the_first_held_list_runs_out_or_a_retry_comes() {
+    let entry = catalogue_entry("cloudflare");
+    let held = confirmed(NOW);
+    let wake =
+        |memory: &Memory, state, now| next_wake([(entry, memory)].into_iter(), state, at(now));
+    assert_eq!(entry.every, Every::Lifetime(Duration::ZERO));
+    assert_eq!(wake(&held, DownloadState::Ready, NOW), Some(at(NOW + HOUR)));
+    assert_eq!(wake(&held, DownloadState::Ready, NOW + HOUR + 1), None);
+    assert_eq!(wake(&held, DownloadState::Unavailable, NOW), None);
+    let retrying = confirmed(NOW).failed_until(waiting(NOW + 60));
+    assert_eq!(
+        wake(&retrying, DownloadState::Ready, NOW),
+        Some(at(NOW + 60))
+    );
+    assert_eq!(wake(&Memory::default(), DownloadState::Ready, NOW), None);
+}
+
+#[test]
+fn is_stale_once_its_interval_has_passed_and_its_latest_check_failed() {
+    let now = at(NOW);
+    let daily = Every::Lifetime(Duration::from_secs(DAY));
+    let failed = |memory: Memory| memory.failed_until(waiting(NOW + 60));
+    assert!(!daily.is_stale(&failed(Memory::default()), now));
+    assert!(!daily.is_stale(&confirmed(NOW - 3 * DAY), now));
+    assert!(!daily.is_stale(&failed(confirmed(NOW - DAY + 1)), now));
+    assert!(daily.is_stale(&failed(confirmed(NOW - DAY)), now));
+    assert!(!daily.is_stale(&failed(confirmed(NOW + DAY)), now));
+    let mut stopped = confirmed(NOW - 3 * DAY);
+    stopped.stopped();
+    assert!(!daily.is_stale(&stopped, now));
+    let recorded_stop =
+        confirmed(NOW - 3 * DAY).with_error(Failure::Recorded(FailureKind::Stopped));
+    assert!(!daily.is_stale(&recorded_stop, now));
+    let october = || Memory::default().with_stamp(Stamp::Month(month("2026-10")));
+    assert!(!Every::Month.is_stale(&october(), now));
+    assert!(Every::Month.is_stale(&failed(october()), now));
+    let mut unpublished = october();
+    unpublished.failed(
+        &Failure::NotPublished("2026-11".to_owned()),
+        Every::Month,
+        now,
+    );
+    assert!(!Every::Month.is_stale(&unpublished, now));
+    assert!(!Every::Month.is_stale(&failed(Memory::default()), now));
     assert!(!Every::Month.is_stale(
-        &Memory::default().with_stamp(Stamp::Month(month("2026-09"))),
-        now
-    ));
-    assert!(Every::Month.is_stale(
-        &Memory::default().with_stamp(Stamp::Month(month("2026-08"))),
+        &failed(Memory::default().with_stamp(Stamp::Month(month("2026-11")))),
         now
     ));
 }
@@ -342,7 +411,7 @@ fn names_one_file_for_a_list_and_the_stamp_its_source_uses() {
         }),
         is_built_in: false,
         is_served: true,
-        every: Every::Days(1),
+        every: Every::Lifetime(Duration::from_secs(DAY)),
         credit: None,
     };
     assert_eq!(file_name(&broken, None), None);

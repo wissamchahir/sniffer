@@ -41,6 +41,13 @@ pub(crate) fn uncounted_lobbies(refused: &Refusal) -> String {
     )
 }
 
+pub(crate) fn unusable_numbers(saved: &str, refused: &Refusal) -> String {
+    format!(
+        "Sniffer didn't save the numbers to {saved}, because sniffer watch --numbers couldn't run them: {}. Record a session in which players leave the lobby, and then analyse that recording.",
+        refusal(refused)
+    )
+}
+
 pub(crate) fn unreadable_report(report: &str, error: &io::Error) -> String {
     format!("Sniffer couldn't read the report {report}: {error}")
 }

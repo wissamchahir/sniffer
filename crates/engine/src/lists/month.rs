@@ -54,12 +54,6 @@ impl Month {
                 month: month_number,
             })
     }
-
-    pub(crate) fn count(self) -> i64 {
-        self.year
-            .saturating_mul(i64::from(MONTHS_PER_YEAR))
-            .saturating_add(i64::from(self.month))
-    }
 }
 
 pub(crate) fn date_name(time: SystemTime) -> String {
@@ -124,7 +118,7 @@ mod tests {
         fn reads_back_every_month_it_names(year in 0_i64..=9999, month in 1_u8..=12) {
             let named = Month { year, month };
             prop_assert_eq!(Month::parse(&named.name()), Some(named), "{}", named.name());
-            prop_assert_eq!(named.previous().count().saturating_add(1), named.count());
+            prop_assert!(named.previous() < named);
         }
 
         #[test]

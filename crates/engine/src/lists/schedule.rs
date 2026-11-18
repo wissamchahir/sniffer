@@ -20,12 +20,10 @@ use crate::cache::Shelf;
 use crate::capturing::Feed;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
-use crate::http::{FetchError, Http, HttpsAddress};
+use crate::http::{CHECK_EVERY, FetchError, Http, HttpsAddress};
 use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink, Worker};
 use crate::special::Registry;
-
-const CHECK_EVERY: Duration = Duration::from_hours(1);
 
 #[derive(Debug)]
 pub enum Command {
