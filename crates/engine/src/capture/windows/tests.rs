@@ -552,6 +552,7 @@ fn full_engine(shape: Shape) -> (Sniffer, Arc<AtomicU64>, recorder::Recording, S
     let delivered = Arc::new(AtomicU64::new(0));
     let scratch = Scratch::new();
     let sniffer = TestEngine::default()
+        .on_the_system_clock()
         .capturing(flood_system(Load::Loopback, shape, &delivered))
         .keeping(&scratch)
         .with_session(
@@ -685,9 +686,15 @@ fn flood(shape: Shape) {
     }
     let read = delivered.load(Ordering::Relaxed);
     assert!(read > 0, "{shape:?} read no datagram");
-    assert!(test_support::until(&sniffer, || sniffer.handled().total()
-        == read
-        && recorder.progress().datagrams == sniffer.handled().kept));
+    let is_settled = test_support::until(&sniffer, || {
+        sniffer.handled().total() == read && recorder.progress().datagrams == sniffer.handled().kept
+    });
+    assert!(
+        is_settled,
+        "{shape:?} handled {:?} of {read} read, and the recorder wrote {} datagrams",
+        sniffer.handled(),
+        recorder.progress().datagrams
+    );
     largest.write("largest backlog", shape);
     left.write("left behind", shape);
     println!(

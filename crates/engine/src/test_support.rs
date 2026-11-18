@@ -392,7 +392,7 @@ pub struct TestEngine {
     zones: Box<dyn ZoneClock>,
     owners: Arc<dyn Owners>,
     session: Option<Numbers>,
-    clock: ManualClock,
+    clock: Clock,
 }
 
 impl Default for TestEngine {
@@ -411,7 +411,7 @@ impl Default for TestEngine {
             zones: Box::new(NoZoneClock),
             owners: Arc::new(NetworkOwners::built_in()),
             session: None,
-            clock: ManualClock::default(),
+            clock: ManualClock::default().clock(),
         }
     }
 }
@@ -419,7 +419,13 @@ impl Default for TestEngine {
 impl TestEngine {
     #[must_use]
     pub fn on(mut self, clock: &ManualClock) -> Self {
-        self.clock = clock.clone();
+        self.clock = clock.clock();
+        self
+    }
+
+    #[must_use]
+    pub fn on_the_system_clock(mut self) -> Self {
+        self.clock = Clock::system();
         self
     }
 
@@ -508,7 +514,7 @@ impl TestEngine {
             survey: self.survey,
             zones: self.zones,
             owners: self.owners,
-            clock: self.clock.clock(),
+            clock: self.clock,
         }
     }
 

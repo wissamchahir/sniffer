@@ -61,21 +61,25 @@ The other readers of a stranger's bytes, the JSON, list, DNS answer, recording a
 
 ## Throughput and kernel drops
 
-Measured on a Windows 11 machine with 8 logical cores and Npcap 1.88 on 2026-11-08 at `Fix the session model to keep up with a busy lobby`, with `cargo test --workspace --locked --release -- --ignored --nocapture measures_throughput_and_kernel_drops_under_a_flood`.
+Measured on a Windows 11 machine with 8 logical cores and Npcap 1.88 on 2026-11-18 at `Fix the flood measurement running the engine on a frozen clock`, with `cargo test --workspace --locked --release -- --ignored --nocapture measures_throughput_and_kernel_drops_under_a_flood`, in five runs.
+Each cell gives the median run, with the lowest and the highest in brackets.
 
-| Traffic                                  | Sent each second | Handled each second | Kernel drops | Largest backlog                                            |
-| ---------------------------------------- | ---------------- | ------------------- | ------------ | ---------------------------------------------------------- |
-| Strangers your console never answered    | 140,900          | 140,900             | 0            | 10 packets, in the capture                                 |
-| A new peer in every packet, up to 20,000 | 140,391          | 140,391             | 0            | 157 packets, in the capture                                |
-| Peers already in the table               | 128,857          | 128,857             | 0            | 153 packets, in the capture, with the session at 0 packets |
+| Traffic                                  | Sent each second             | Handled each second          | Kernel drops | Largest backlog                                                             |
+| ---------------------------------------- | ---------------------------- | ---------------------------- | ------------ | --------------------------------------------------------------------------- |
+| Strangers your console never answered    | 114,320 (110,144 to 118,653) | 114,320 (110,144 to 118,653) | 0            | 0 to 4 packets, in the capture                                              |
+| A new peer in every packet, up to 20,000 | 105,354 (49,163 to 105,557)  | 105,354 (49,163 to 105,557)  | 0            | 15,913 to 18,674 letters, in lookups, with the session at 0 packets         |
+| Peers already in the table               | 100,405 (50,675 to 122,841)  | 100,405 (50,675 to 122,841)  | 0            | 90,573 to 117,809 letters, in storage, with the session at 0 to 391 packets |
 
 Three threads sent 64-byte UDP packets from 127.0.0.1 to 127.0.0.2 through Npcap's loopback adapter for 10 seconds each, and the run reported every second until 10 seconds after the blast.
-Each run used Sniffer's own kernel filter from `crates/engine/src/capture.rs` and the whole engine, with a history folder, the session model on the synthetic report from the session tests, the recorder writing a real file, the lists service offline and lookups unplugged, and read every service's queue once a second.
+Each run used Sniffer's own kernel filter from `crates/engine/src/capture.rs` and the whole engine on the system clock, with a history folder, the session model on the synthetic report from the session tests, the recorder writing a real file, the lists service offline, lookups unplugged and a process reading that names no process, and read every service's queue once a second.
 Npcap's loopback adapter carries raw IP behind a 4-byte header and reports link type 0, which Sniffer refuses for a real capture, so the test strips that header and tells the reader the frame is raw IP; the table measures that rewritten path, not an adapter Sniffer would capture.
 The backlog is the number of letters waiting in a service's queue, and every service returned to zero within the 10 seconds after the blast.
-The same machine, shared with other work, sent between 94,568 and 198,168 known-peer packets a second across five runs of the shape, and the session's largest backlog was 18 at most.
+The machine was shared with other work, and the run that sent about half as many packets as the others did so on both peer shapes.
+In every run Sniffer handled every packet sent, so the sending threads, not Sniffer, set the rate, which was 128,857 to 140,900 packets a second on 2026-11-08.
+The lookups backlog is the 20,000 new peers waiting for their lookups, and it drained by the sixth second in four runs and by the fifteenth in the slow one.
+The storage backlog lasted one or two seconds in each run, and it counts the session's letters to storage, which no ceiling holds back, besides packets.
 The session model kept up with the known-peer shape, since it keeps each peer's next deadline in an index instead of reading every peer to schedule a wake.
-In the known-peer run above the session left no letters behind, while storage left 8,732 behind at that rate.
+In every run no service left a letter behind, while on 2026-11-08 storage left 8,732 behind in the known-peer shape.
 On a real adapter, and at a console under a real game, the ceiling and the kernel drops are unmeasured.
 
 Each service's queue holds at most 32,768 letters.
