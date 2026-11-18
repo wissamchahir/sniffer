@@ -3,7 +3,7 @@ pub(crate) mod numbers;
 mod replay;
 mod service;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::iter;
 use std::mem;
@@ -110,6 +110,7 @@ impl Join {
 pub struct Lobby {
     pub since: SystemTime,
     pub players: usize,
+    pub no_direct_link: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -336,6 +337,7 @@ pub struct Session {
     feeds_seen: u64,
     lobby: LobbyStart,
     heard: u64,
+    game_ports: HashSet<u16>,
 }
 
 impl Session {
@@ -351,6 +353,7 @@ impl Session {
             feeds_seen: 0,
             lobby: LobbyStart::default(),
             heard: 0,
+            game_ports: HashSet::new(),
         }
     }
 
@@ -436,11 +439,17 @@ impl Session {
             Track::starting(owner, &datagram, now)
         });
         track.owner = owner;
+        track.has_game_port |= owner == Owner::PartyHost
+            && datagram.direction == Direction::Received
+            && self.game_ports.contains(&datagram.ports.local);
         let was_left = track.presence.is_left();
         let stay = track.hear(&datagram, now, order, &self.numbers);
         let is_left = track.presence.is_left();
         let is_player = track.kind() == Kind::Player;
         let latest = track.latest;
+        if is_player && owner == Owner::Unlisted {
+            self.game_ports.insert(datagram.ports.local);
+        }
         match (was_left, is_left) {
             (false, true) => self.left(&latest),
             (_, false) if is_player => self.lobby.joined(&latest),
@@ -507,7 +516,16 @@ impl Session {
             .players()
             .filter(|track| !track.presence.is_left())
             .count();
-        Some(Lobby { since, players })
+        let no_direct_link = self
+            .tracks
+            .values()
+            .filter(|track| self.lobby.holds(&track.latest) && self.has_no_direct_link(track))
+            .count();
+        Some(Lobby {
+            since,
+            players,
+            no_direct_link,
+        })
     }
 
     #[must_use]

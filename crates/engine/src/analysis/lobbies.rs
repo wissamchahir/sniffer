@@ -14,6 +14,7 @@ pub struct TypedCount {
     pub at: u64,
     pub typed: u32,
     pub players: Option<usize>,
+    pub no_direct_link: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,7 @@ impl Owners for SeriesOwners {
 struct Held {
     since: u64,
     players: usize,
+    no_direct_link: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +83,7 @@ pub fn lobbies(
             .map(|lobby| Held {
                 since: microseconds_since_epoch(lobby.since),
                 players: lobby.players,
+                no_direct_link: lobby.no_direct_link,
             });
         if steps.last().is_none_or(|step| step.held != held) {
             steps.push(Step { at, held });
@@ -96,9 +99,9 @@ fn stretches(steps: &[Step], typed: &[(u64, u32)], end: u64) -> Vec<LobbyStretch
             sinces.push(held.since);
         }
     }
-    let count_at = |at: u64| {
+    let held_at = |at: u64| {
         let index = steps.partition_point(|step| step.at <= at).checked_sub(1)?;
-        steps.get(index)?.held.map(|held| held.players)
+        steps.get(index)?.held
     };
     sinces
         .iter()
@@ -138,7 +141,8 @@ fn stretches(steps: &[Step], typed: &[(u64, u32)], end: u64) -> Vec<LobbyStretch
                     .map(|(at, count)| TypedCount {
                         at: *at,
                         typed: *count,
-                        players: count_at(*at),
+                        players: held_at(*at).map(|held| held.players),
+                        no_direct_link: held_at(*at).map_or(0, |held| held.no_direct_link),
                     })
                     .collect(),
             })

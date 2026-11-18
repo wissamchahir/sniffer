@@ -92,6 +92,12 @@ fn a_one_way_peer_has_no_direct_link_once_the_console_sends_on_to_every_joined_p
     for player in PLAYERS {
         assert_eq!(state(&session, player), Some((Kind::Player, State::Joined)));
     }
+    assert_eq!(
+        session
+            .lobby()
+            .map(|lobby| (lobby.players, lobby.no_direct_link)),
+        Some((PLAYERS.len(), 1))
+    );
 }
 
 fn probe_among_players(session: &mut Session) -> u64 {

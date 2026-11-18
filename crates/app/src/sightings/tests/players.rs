@@ -247,6 +247,7 @@ fn fits_a_thirty_player_lobby_with_an_ipv6_peer_in_a_120_column_terminal() {
         lobby: Some(Lobby {
             since: now(),
             players: 30,
+            no_direct_link: 0,
         }),
         ..Sightings::default()
     };

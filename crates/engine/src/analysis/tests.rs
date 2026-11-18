@@ -664,11 +664,13 @@ fn counts_each_lobby_by_the_players_it_held_longest_while_live_and_beside_each_t
                         at: microseconds(30_000),
                         typed: 3,
                         players: None,
+                        no_direct_link: 0,
                     },
                     TypedCount {
                         at: microseconds(38_000),
                         typed: 2,
                         players: Some(2),
+                        no_direct_link: 0,
                     },
                 ],
             },

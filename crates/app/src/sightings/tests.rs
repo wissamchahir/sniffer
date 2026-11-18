@@ -454,6 +454,7 @@ fn words_one_frame_from_the_typed_sightings() {
         lobby: Some(Lobby {
             since: before(now(), Duration::from_secs(95)),
             players: 22,
+            no_direct_link: 0,
         }),
         problems: vec![
             Problem::Held,

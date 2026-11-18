@@ -373,6 +373,29 @@ fn counts_a_sony_address_that_plays_on_the_game_port_and_not_one_that_does_not()
 }
 
 #[test]
+fn counts_a_sony_address_that_answers_on_the_port_the_console_plays_its_players_on() {
+    let text = recording(&[
+        line(0, STARTED),
+        line(1000, "note playing"),
+        packet(1100, "sent", PLAYER, 90),
+        packet(1200, "received", PLAYER, 90),
+        packet(1400, "sent", PLAYER, 67),
+        packet_between(1100, "sent", (6672, 3454), VOICE, 90),
+        packet_between(1200, "received", (6672, 3454), VOICE, 90),
+        packet_between(1400, "sent", (6672, 3454), VOICE, 67),
+        line(3000, "closed 1"),
+    ]);
+    assert_eq!(
+        found(&text, Measurement::GoodbyeSize),
+        Outcome::Measured {
+            value: MeasuredValue::Bytes(67),
+            count: 2,
+            evidence: Evidence::AfterSilence
+        }
+    );
+}
+
+#[test]
 fn measures_no_goodbye_when_no_size_ends_most_players() {
     let text = recording(&[
         line(0, STARTED),

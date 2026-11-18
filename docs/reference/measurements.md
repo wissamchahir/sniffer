@@ -93,7 +93,7 @@ The party hosts are the three networks of the `party-host` table in [`network-ta
 Microsoft's party host network is AS8075, which Microsoft's peering page names as its global network for Microsoft online services and Azure, checked on 2026-11-08.
 PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure, so the analyser counts AS8075 as a party host.
 Sony's two networks are in the table because they are Sony Interactive Entertainment's, as the RDAP records in the table's `source` field show, and those records prove the holder's name only: no source says Sony hosts party chat there, and the recordings hold no Sony party chat.
-Two addresses in AS33353 played as players in the recordings of 2026-11-17 and 18, so [peers.md](../concepts/peers.md) counts a Sony or Microsoft address as a player once your console sent to it on the game's port, and the rest of AS33353 and AS25562 stays a party host until a source or a recording says otherwise.
+Two addresses in AS33353 played as players in the recordings of 2026-11-17 and 18, so [peers.md](../concepts/peers.md) counts a Sony or Microsoft address as a player once it answers on the game's port, and the rest of AS33353 and AS25562 stays a party host until a source or a recording says otherwise.
 
 ## Lists
 

@@ -253,6 +253,7 @@ fn words_a_peer_with_its_own_packets() {
         location: Location::default(),
         owner: Owner::Unlisted,
         syns: Vec::new(),
+        is_on_game_port: false,
         packets: vec![
             Packet {
                 run: 0,
