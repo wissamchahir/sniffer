@@ -23,8 +23,8 @@ pub(crate) const BYTES_SUFFIX: &str = " bytes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
 pub enum Measurement {
-    PacketsToShow,
     GoodbyeSize,
+    SendsBeforeAnswer,
     StreamGap,
     StreamLasts,
     VoiceSmallest,
@@ -35,15 +35,15 @@ pub enum Measurement {
 impl Measurement {
     #[must_use]
     pub(crate) fn is_required(self) -> bool {
-        matches!(self, Self::PacketsToShow | Self::GoodbyeSize)
+        matches!(self, Self::GoodbyeSize)
     }
 }
 
 impl fmt::Display for Measurement {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::PacketsToShow => "Packets to show",
             Self::GoodbyeSize => "Goodbye size",
+            Self::SendsBeforeAnswer => "Sends before an answer",
             Self::StreamGap => "Stream gap",
             Self::StreamLasts => "Stream lasts",
             Self::VoiceSmallest => "Voice smallest",
@@ -111,8 +111,8 @@ pub struct RelayStream {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Numbers {
     recording: RecordingFacts,
-    packets_to_show: Measured<u32>,
     goodbye_size: Measured<u16>,
+    sends_before_answer: Option<Measured<u32>>,
     relay_stream: Option<RelayStream>,
     voice: Option<Voice>,
     relaying_above: Option<Measured<Ratio>>,
@@ -270,7 +270,7 @@ impl Numbers {
         let recording = lines.recording()?;
         let goodbye_size =
             lines.required(Measurement::GoodbyeSize, |text| amount(text, BYTES_SUFFIX))?;
-        let packets_to_show = lines.required(Measurement::PacketsToShow, |text| {
+        let sends_before_answer = lines.measured(Measurement::SendsBeforeAnswer, |text| {
             amount(text, PACKETS_SUFFIX)
         })?;
         let gap = lines.measured(Measurement::StreamGap, seconds)?;
@@ -300,8 +300,8 @@ impl Numbers {
         };
         let numbers = Self {
             recording,
-            packets_to_show,
             goodbye_size,
+            sends_before_answer,
             relay_stream,
             voice,
             relaying_above,
@@ -325,7 +325,12 @@ impl Numbers {
             })
             .find(|(_, measured)| measured.amount.is_zero())
             .map(|(number, _)| number)
-            .or_else(|| (self.packets_to_show.amount == 0).then_some(Measurement::PacketsToShow));
+            .or_else(|| {
+                self.sends_before_answer
+                    .as_ref()
+                    .filter(|sends| sends.amount == 0)
+                    .map(|_| Measurement::SendsBeforeAnswer)
+            });
         [
             zero.map(Contradiction::Zero),
             self.voice
@@ -349,13 +354,13 @@ impl Numbers {
     }
 
     #[must_use]
-    pub fn packets_to_show(&self) -> &Measured<u32> {
-        &self.packets_to_show
+    pub fn goodbye_size(&self) -> &Measured<u16> {
+        &self.goodbye_size
     }
 
     #[must_use]
-    pub fn goodbye_size(&self) -> &Measured<u16> {
-        &self.goodbye_size
+    pub fn sends_before_answer(&self) -> Option<&Measured<u32>> {
+        self.sends_before_answer.as_ref()
     }
 
     #[must_use]

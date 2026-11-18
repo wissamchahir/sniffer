@@ -228,10 +228,6 @@ fn report(changes: &[(&str, &str)]) -> Numbers {
 
 fn quick() -> Numbers {
     report(&[
-        (
-            "Packets to show",
-            "1 packets, from 3 peers, of a test, quick",
-        ),
         ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
         ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
     ])

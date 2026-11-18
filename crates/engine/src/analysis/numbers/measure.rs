@@ -59,15 +59,15 @@ impl Facts {
             .filter_map(|series| after_longest_silence(series).map(|last| (series, last)))
             .collect();
         let goodbye_size = goodbye_size(&leavers);
-        let packets_to_show = packets_to_show(&leavers, &goodbye_size);
+        let sends_before_answer = sends_before_answer(&self.series);
         let voice = self.voice(&timeline);
         Measurement::VARIANTS
             .iter()
             .copied()
             .map(|name| {
                 let outcome = match name {
-                    Measurement::PacketsToShow => packets_to_show,
                     Measurement::GoodbyeSize => goodbye_size,
+                    Measurement::SendsBeforeAnswer => sends_before_answer,
                     Measurement::StreamGap => measured(
                         &stream_gap,
                         MeasuredValue::Microseconds,
@@ -265,44 +265,36 @@ fn goodbye_size(leavers: &[(&Series, &Packet)]) -> Outcome {
         })
 }
 
-fn packets_to_show(leavers: &[(&Series, &Packet)], goodbye_size: &Outcome) -> Outcome {
-    let Outcome::Measured {
-        value: MeasuredValue::Bytes(goodbye),
-        ..
-    } = *goodbye_size
-    else {
-        return Outcome::NotMeasured(Unmeasured::NoGoodbyeSize);
-    };
-    let scarcer: Vec<u64> = leavers
+fn sends_before_answer(series: &[Series]) -> Outcome {
+    let before: Vec<u64> = series
         .iter()
-        .filter(|(_, last)| u64::from(last.bytes) == goodbye)
-        .filter_map(|(series, _)| {
-            let before = || {
-                series
-                    .packets
-                    .iter()
-                    .take_while(|packet| u64::from(packet.bytes) != goodbye)
-            };
-            let each_way = |direction| {
-                u64::try_from(
-                    before()
-                        .filter(|packet| packet.direction == direction)
-                        .count(),
-                )
-                .unwrap_or(u64::MAX)
-            };
-            let fewer = each_way(Direction::Sent).min(each_way(Direction::Received));
-            (fewer > 0).then_some(fewer)
+        .filter(|peer| !peer.is_company())
+        .filter(|peer| {
+            peer.packets
+                .iter()
+                .any(|packet| packet.direction == Direction::Received)
         })
+        .map(|peer| {
+            u64::try_from(
+                peer.packets
+                    .iter()
+                    .take_while(|packet| packet.direction == Direction::Sent)
+                    .count(),
+            )
+            .unwrap_or(u64::MAX)
+        })
+        .filter(|sends| *sends > 0)
         .collect();
-    scarcer.iter().min().map_or(
-        Outcome::NotMeasured(Unmeasured::NoJoinBeforeGoodbye),
-        |fewest| Outcome::Measured {
-            value: MeasuredValue::Packets(*fewest),
-            count: scarcer.len(),
-            evidence: Evidence::Goodbyes,
-        },
-    )
+    before
+        .iter()
+        .max()
+        .map_or(Outcome::NotMeasured(Unmeasured::NoAnswer), |most| {
+            Outcome::Measured {
+                value: MeasuredValue::Packets(*most),
+                count: before.len(),
+                evidence: Evidence::Answers,
+            }
+        })
 }
 
 fn after_longest_silence(series: &Series) -> Option<&Packet> {

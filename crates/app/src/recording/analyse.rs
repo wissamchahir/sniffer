@@ -200,6 +200,7 @@ mod tests {
 
     use sniffer_engine::export;
     use sniffer_engine::recording::first_line;
+    use sniffer_engine::session::Measured;
     use sniffer_engine::test_support::Scratch;
 
     use crate::command::tests::reference;
@@ -242,9 +243,9 @@ mod tests {
         assert!(section.starts_with(&format!(
             "## Session numbers\n\n- Recording: {name}, 2.000000 s, 2 packets\n"
         )));
-        assert!(
-            section.contains("\n- Packets to show: not measured, Goodbye size was not measured\n")
-        );
+        assert!(section.contains(
+            "\n- Sends before an answer: 1 packets, from 1 peers outside the companies that answered the console, the most packets the console sent one of them before its first answer\n"
+        ));
         assert!(outcome.output.ends_with(&section));
         assert!(!section.contains("81.2.0.1"));
         let json = run_without_engine(&["analyse", recording.path(), "--json"]);
@@ -285,7 +286,6 @@ mod tests {
             line(1000, "note home"),
             packet(1100, "received", "81.2.0.9", 6672, 60),
             packet(1200, "received", "81.2.0.9", 6672, 60),
-            packet(1250, "sent", "81.2.0.9", 6672, 60),
             relay(2000, "sent"),
             relay(2100, "received"),
             relay(2200, "sent"),
@@ -367,10 +367,10 @@ mod tests {
         assert_eq!(
             (
                 measured.goodbye_size().amount(),
-                measured.packets_to_show().amount(),
+                measured.sends_before_answer().map(Measured::amount),
                 measured.relay_stream()
             ),
-            (67, 19, None)
+            (67, Some(1), None)
         );
     }
 

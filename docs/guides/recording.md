@@ -39,7 +39,7 @@ One evening's recording at the console can measure every number the peer rules n
 | 4    | End the party                                               | `party off` | The end of the voice stream                                   |
 | 5    | Join a public session, as its loading screen starts         | `joining`   | The end of the home stretch                                   |
 | 6    | The moment you can move                                     | `playing`   | Stream gap                                                    |
-| 7    | Play for a long stretch, while other players come and go    | nothing     | Goodbye size and Packets to show, from each player who leaves |
+| 7    | Play for a long stretch, while other players come and go    | nothing     | Goodbye size, from each player who leaves                     |
 | 8    | Count the other players in the lobby                        | `count 23`  | Your lobby count, beside Sniffer's                            |
 | 9    | Open a menu, pause, or step away                            | `idle`      | The end of the playing stretch                                |
 | 10   | Back in the game                                            | `playing`   | The end of the idle stretch                                   |
@@ -136,17 +136,18 @@ Its last section, `## Session numbers`, holds every number the peer rules need, 
 `--save NEW` saves that section alone to a new file, and only when `sniffer watch --numbers` can run it.
 Otherwise it saves nothing and says which number the recording lacks.
 The six notes cut the recording into stretches, and each number is the longest, the shortest or the most common of what happened inside the right ones, so no number rests on a threshold.
-Goodbye size and Packets to show need no note, so any recording of a session that players left measures them.
-`sniffer watch --numbers` needs only those two, and without Stream gap and Stream lasts it names no relay.
+Goodbye size and Sends before an answer need no note, so any recording of a session that players joined and left measures them.
+`sniffer watch --numbers` needs only Goodbye size.
+Without Sends before an answer it shows no address with no direct link, and without Stream gap and Stream lasts it names no relay.
 
-| Number          | Measured as                                                                                                                |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Packets to show | The fewest packets, in its scarcer direction, that a player who left with the goodbye exchanged with the console before it |
-| Goodbye size    | The size of the one packet the console sent a player after its longest silence, for more than half of such players         |
-| Stream gap      | The longest gap in the stream of the busiest Rockstar, Sony or Microsoft address while playing                             |
-| Stream lasts    | The longest burst of such an address at home with party chat off                                                           |
-| Voice smallest  | The smallest packet of the busiest Sony or Microsoft address at home with party chat on                                    |
-| Voice largest   | The largest packet of that address                                                                                         |
-| Relaying above  | Not measured, since nothing at the console tells which player relays others                                                |
+| Number                 | Measured as                                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Goodbye size           | The size of the one packet the console sent a player after its longest silence, for more than half of such players |
+| Sends before an answer | The most packets the console sent an address outside the companies before that address's first answer             |
+| Stream gap             | The longest gap in the stream of the busiest Rockstar, Sony or Microsoft address while playing                     |
+| Stream lasts           | The longest burst of such an address at home with party chat off                                                   |
+| Voice smallest         | The smallest packet of the busiest Sony or Microsoft address at home with party chat on                            |
+| Voice largest          | The largest packet of that address                                                                                 |
+| Relaying above         | Not measured, since nothing at the console tells which player relays others                                        |
 
 A recording holds no packet from an address before the console sends to it, so no number counts what strangers send first.

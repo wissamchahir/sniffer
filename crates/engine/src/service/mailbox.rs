@@ -16,7 +16,7 @@ const RUN_LETTER_RESERVE: usize = 8;
     clippy::as_conversions,
     reason = "a const cannot call From, and this widening never truncates"
 )]
-pub(super) const DATAGRAM_CEILING: u64 = (MAILBOX_CEILING - RUN_LETTER_RESERVE) as u64;
+pub const DATAGRAM_CEILING: u64 = (MAILBOX_CEILING - RUN_LETTER_RESERVE) as u64;
 
 pub(super) enum Letter<S: Service> {
     Event(S::Event, u64),

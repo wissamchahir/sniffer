@@ -1,5 +1,6 @@
 use crate::ports::tests::trail_parts;
 use crate::test_support::after_epoch;
+use std::hash::BuildHasher as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -11,6 +12,16 @@ use crate::rates::Rate;
 use crate::sizes::Sizes;
 use crate::test_support::{GOOGLE, INTERNET_PEER};
 use crate::text;
+
+#[test]
+fn each_peer_table_hashes_addresses_with_its_own_random_seed() {
+    let first = Peers::default();
+    let second = Peers::default();
+    assert_ne!(
+        first.positions.hasher().hash_one(GOOGLE),
+        second.positions.hasher().hash_one(GOOGLE)
+    );
+}
 
 fn at(seconds: u64) -> SystemTime {
     after_epoch(Duration::from_secs(seconds))

@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use super::numbers::tests::REPORT;
-use super::{Kind, Numbers, Owner, Phase, Session, State, Stay};
+use super::{Kind, Measured, Numbers, Owner, Phase, Session, State, Stay};
 use crate::VariantArray as _;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::recording::RunLifecycle;
@@ -409,7 +409,7 @@ fn no_silence_however_long_makes_a_peer_leave() {
 fn a_goodbye_size_from_a_peer_that_is_not_a_player_is_an_ordinary_packet() {
     let mut session = session();
     goodbye(&mut session, PLAYERS[0], Direction::Sent, 0);
-    goodbye(&mut session, PLAYERS[0], Direction::Received, 10);
+    goodbye(&mut session, PLAYERS[0], Direction::Sent, 10);
     sized(
         &mut session,
         RELAY,
@@ -524,7 +524,13 @@ fn a_close_ignores_later_packets_and_a_resume_starts_a_fresh_run() {
     leave(&mut session, PLAYERS[1], 15_000);
     session.close();
     assert_eq!(session.phase(), Phase::Closed);
-    assert_eq!(session.numbers().packets_to_show().amount(), 3);
+    assert_eq!(
+        session
+            .numbers()
+            .sends_before_answer()
+            .map(Measured::amount),
+        Some(3)
+    );
     assert_eq!(joined_or_left(&session, PLAYERS[1]), Some(State::Left));
     play(&mut session, PLAYERS[1], 47_000..48_000, Owner::Unlisted);
     assert_eq!(
@@ -567,6 +573,10 @@ fn a_player_talks_both_ways_and_a_relay_streams() {
             Owner::Unlisted,
         );
     }
+    assert_eq!(
+        state(&session, PLAYERS[1]).map(|peer| peer.0),
+        Some(Kind::Unconfirmed)
+    );
     packet(
         &mut session,
         PLAYERS[1],
@@ -574,16 +584,9 @@ fn a_player_talks_both_ways_and_a_relay_streams() {
         1_000,
         Owner::Unlisted,
     );
-    packet(
-        &mut session,
-        PLAYERS[1],
-        Direction::Received,
-        1_010,
-        Owner::Unlisted,
-    );
     assert_eq!(
         state(&session, PLAYERS[1]).map(|peer| peer.0),
-        Some(Kind::Unconfirmed)
+        Some(Kind::Player)
     );
     for moment in (0..20_000).step_by(1_000) {
         packet(
@@ -629,6 +632,55 @@ fn a_player_talks_both_ways_and_a_relay_streams() {
         order,
         [PLAYERS[0], PLAYERS[1], RELAY].map(|address| IpAddr::V4(Ipv4Addr::from(address)))
     );
+}
+
+#[test]
+fn one_packet_each_way_makes_a_player() {
+    let mut session = session();
+    packet(
+        &mut session,
+        PLAYERS[0],
+        Direction::Sent,
+        0,
+        Owner::Unlisted,
+    );
+    assert_eq!(
+        state(&session, PLAYERS[0]),
+        Some((Kind::Unconfirmed, State::Joined, 0, 1))
+    );
+    packet(
+        &mut session,
+        PLAYERS[0],
+        Direction::Received,
+        30,
+        Owner::Unlisted,
+    );
+    assert_eq!(
+        state(&session, PLAYERS[0]),
+        Some((Kind::Player, State::Joined, 0, 1))
+    );
+    assert_eq!(session.lobby().map(|lobby| lobby.players), Some(1));
+}
+
+#[test]
+fn the_measured_one_way_shape_never_makes_a_player() {
+    let mut session = session();
+    play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
+    for (packet, bytes) in (0..22_u64).zip([18, 297].into_iter().cycle()) {
+        sized(
+            &mut session,
+            PLAYERS[1],
+            Direction::Sent,
+            packet.saturating_mul(200),
+            Owner::Unlisted,
+            bytes,
+        );
+    }
+    assert_eq!(
+        state(&session, PLAYERS[1]).map(|peer| peer.0),
+        Some(Kind::Unconfirmed)
+    );
+    assert_eq!(session.lobby().map(|lobby| lobby.players), Some(1));
 }
 
 #[test]

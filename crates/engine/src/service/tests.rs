@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::{
     Cause, Changes, Clock, DATAGRAM_CEILING, Doorbell, FinishError, Handle, Lifecycle,
     MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink, StartError,
-    StartFailure, Stopped, View, Worker, cause_of, start, start_on,
+    StartFailure, Stopped, Unannounced, View, Worker, cause_of, start, start_on,
 };
 use crate::lock::Recovered as _;
 use crate::message::Message;
@@ -480,6 +480,49 @@ impl Service for Held {
     }
 
     fn event(&mut self, (): (), _now: Moment) {}
+}
+
+struct Stalled {
+    log: Publisher<Vec<String>>,
+    updated: Sender<()>,
+    gate: Receiver<()>,
+}
+
+impl Service for Stalled {
+    type Command = ();
+    type Event = String;
+    type State = Vec<String>;
+
+    const THREAD: &str = "gated";
+
+    fn command(&mut self, (): (), _now: Moment) {}
+
+    fn event(&mut self, word: String, _now: Moment) {
+        let is_gated = word == "gated";
+        self.log.update(|log| log.push(word));
+        if is_gated {
+            self.updated.send(()).unwrap_or_default();
+            self.gate.recv().unwrap_or_default();
+        }
+    }
+}
+
+struct Words {
+    log: Publisher<Vec<String>>,
+}
+
+impl Service for Words {
+    type Command = ();
+    type Event = String;
+    type State = Vec<String>;
+
+    const THREAD: &str = "words";
+
+    fn command(&mut self, (): (), _now: Moment) {}
+
+    fn event(&mut self, word: String, _now: Moment) {
+        self.log.update(|log| log.push(word));
+    }
 }
 
 fn counter(tally: Publisher<Tally>, mailbox: Mailbox<Counter>) -> Counter {
@@ -1622,21 +1665,87 @@ fn the_service_that_dies_first_has_the_earliest_order() {
 }
 
 #[test]
-fn a_write_that_changes_nothing_does_not_ring() {
+fn a_write_rings_once_when_announced_and_a_write_that_changes_nothing_never_rings() {
     let changes = Changes::default();
     let lifecycle = Arc::new(Lifecycle::new(Arc::new(AtomicU64::new(0))));
-    let mut publisher = Publisher::new(View::new(0u32, lifecycle), changes.doorbell());
+    let unannounced = Unannounced::new(changes.doorbell());
+    let mut publisher = Publisher::new(View::new(0u32, lifecycle), unannounced.clone());
     assert_eq!(
         publisher.update_if(|value| *value == 0, |value| *value = 1),
         Some(())
     );
+    publisher.update(|value| *value = 2);
+    assert!(!test_support::has_rung_already(&changes));
+    unannounced.announce();
     assert!(test_support::has_rung_already(&changes));
+    unannounced.announce();
+    assert!(!test_support::has_rung_already(&changes));
     assert_eq!(
-        publisher.update_if(|value| *value != 1, |value| *value = 1),
+        publisher.update_if(|value| *value != 2, |value| *value = 2),
         None
     );
+    unannounced.announce();
     assert!(!test_support::has_rung_already(&changes));
-    assert_eq!(publisher.read(|value| *value), 1);
+    assert_eq!(publisher.read(|value| *value), 2);
+}
+
+#[test]
+fn a_flush_answers_only_after_the_ring_for_what_came_before_it() {
+    let changes = Changes::default();
+    let (sinks, arriving) = mpsc::channel();
+    let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Words>| {
+        sinks
+            .send(mailbox.sink(|word: String| word))
+            .unwrap_or_default();
+        Words { log }
+    })
+    .expect("it starts");
+    let sink = arriving.recv_timeout(PATIENCE).expect("the sink arrives");
+    assert!(handle.has_flushed());
+    while test_support::has_rung_already(&changes) {}
+    for _ in 0_u8..100_u8 {
+        assert!(sink.has_delivered("word".to_owned()));
+        assert!(handle.has_flushed());
+        assert!(test_support::has_rung_already(&changes));
+    }
+    assert_eq!(handle.read(Vec::len), 100);
+    assert_eq!(handle.stop(), Ok(()));
+}
+
+#[test]
+fn a_batch_rings_once_after_its_last_change_and_never_while_it_runs() {
+    let changes = Changes::default();
+    let (updated, has_updated) = mpsc::channel();
+    let (gate, is_open) = mpsc::channel();
+    let (sinks, arriving) = mpsc::channel();
+    let handle = start(
+        Vec::new(),
+        &changes,
+        move |log, mailbox: Mailbox<Stalled>| {
+            sinks
+                .send(mailbox.sink(|word: String| word))
+                .unwrap_or_default();
+            Stalled {
+                log,
+                updated,
+                gate: is_open,
+            }
+        },
+    )
+    .expect("it starts");
+    let sink = arriving.recv_timeout(PATIENCE).expect("the sink arrives");
+    while test_support::has_rung_already(&changes) {}
+    assert!(sink.has_delivered("gated".to_owned()));
+    has_updated
+        .recv_timeout(PATIENCE)
+        .expect("the gated event changes the log");
+    assert!(sink.has_delivered("after".to_owned()));
+    assert!(!test_support::has_rung_already(&changes));
+    assert_eq!(handle.read(Clone::clone), ["gated"]);
+    gate.send(()).expect("the gate opens");
+    assert!(test_support::has_rung(&changes));
+    assert_eq!(handle.read(Clone::clone), ["gated", "after"]);
+    assert_eq!(handle.stop(), Ok(()));
 }
 
 #[test]

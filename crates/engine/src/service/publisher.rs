@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -86,21 +86,49 @@ impl Doorbell {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct Unannounced {
+    has_changes: Arc<AtomicBool>,
+    doorbell: Doorbell,
+}
+
+impl Unannounced {
+    pub(super) fn new(doorbell: Doorbell) -> Self {
+        Self {
+            has_changes: Arc::default(),
+            doorbell,
+        }
+    }
+
+    fn mark(&self) {
+        self.has_changes.store(true, Ordering::Release);
+    }
+
+    pub(super) fn announce(&self) {
+        if self.has_changes.swap(false, Ordering::AcqRel) {
+            self.doorbell.ring();
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Publisher<T> {
     view: View<T>,
-    doorbell: Doorbell,
+    unannounced: Unannounced,
 }
 
 #[cfg(test)]
 pub(crate) fn publishing<T>(initial: T, changes: &Changes) -> Publisher<T> {
     let lifecycle = Arc::new(Lifecycle::new(Arc::new(AtomicU64::new(0))));
-    Publisher::new(View::new(initial, lifecycle), changes.doorbell())
+    Publisher::new(
+        View::new(initial, lifecycle),
+        Unannounced::new(changes.doorbell()),
+    )
 }
 
 impl<T> Publisher<T> {
-    pub(super) fn new(view: View<T>, doorbell: Doorbell) -> Self {
-        Self { view, doorbell }
+    pub(super) fn new(view: View<T>, unannounced: Unannounced) -> Self {
+        Self { view, unannounced }
     }
 
     #[must_use]
@@ -112,7 +140,7 @@ impl<T> Publisher<T> {
 impl<T: Clone> Publisher<T> {
     pub fn update<R>(&mut self, change: impl FnOnce(&mut T) -> R) -> R {
         let result = change(Arc::make_mut(&mut self.view.shared.write().recovered()));
-        self.doorbell.ring();
+        self.unannounced.mark();
         result
     }
 

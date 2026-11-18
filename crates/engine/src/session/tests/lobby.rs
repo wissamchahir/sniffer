@@ -12,7 +12,6 @@ const COMPANY_PORT: u16 = 61_456;
 const RELAY: [u8; 4] = [185, 56, 65, 10];
 const GOODBYE: u16 = 67;
 const CADENCE: u64 = 500;
-const PLAYER_AFTER: u64 = 1_000;
 const GOODBYE_FROM: u64 = 14_070;
 const GOODBYE_SPREAD: u64 = 1_230;
 const ABRUPT_TRAIL: u64 = 15_000;
@@ -124,8 +123,7 @@ struct Player {
 
 impl Player {
     fn is_joined_at(&self, moment: u64) -> bool {
-        self.start.saturating_add(PLAYER_AFTER) <= moment
-            && self.goodbye.is_none_or(|goodbye| goodbye > moment)
+        self.start <= moment && self.goodbye.is_none_or(|goodbye| goodbye > moment)
     }
 
     fn heard(&self) -> Vec<Heard> {
@@ -292,7 +290,7 @@ fn expected_since(moment: u64) -> Option<u64> {
     let mut since = None;
     for (index, shape) in DAY.iter().enumerate() {
         let settled = match index.checked_sub(1).and_then(|previous| DAY.get(previous)) {
-            None => shape.burst.start.saturating_add(PLAYER_AFTER),
+            None => shape.burst.start,
             Some(previous) => previous.stop?.saturating_add(GOODBYE_FROM + GOODBYE_SPREAD),
         };
         if moment >= settled {

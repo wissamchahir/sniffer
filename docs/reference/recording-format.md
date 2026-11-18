@@ -125,8 +125,8 @@ This one comes from the GTA Online recording of 2026-11-17, which has no note:
 ## Session numbers
 
 - Recording: gta-2026-11-17.txt, 900.433933 s, 322663 packets
-- Packets to show: 16 packets, from 142 players who left with the goodbye, the fewest packets, in its scarcer direction, that a player who left exchanged with the console before its goodbye
 - Goodbye size: 67 bytes, from 143 players who got one packet from the console after their longest silence, the size of that packet for more than half of them, the game's goodbye
+- Sends before an answer: 8 packets, from 171 peers outside the companies that answered the console, the most packets the console sent one of them before its first answer
 - Stream gap: not measured, the recording has no gaps to measure
 - Stream lasts: not measured, Stream gap was not measured
 - Voice smallest: not measured, the recording has no party chat at home
@@ -140,6 +140,6 @@ A value is in `s`, with up to six decimals, or in `packets`, `bytes` or `times`.
 A drive whose file system has no hard links, such as a FAT32 or exFAT stick, cannot hold the save, and Sniffer says `this drive cannot hold the save`.
 A save first removes the `NEW.part*` files a crashed run left, unless another Sniffer still holds one.
 `sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a Voice smallest larger than its Voice largest.
-It also refuses a file whose Goodbye size or Packets to show says `not measured`, and runs without the other numbers.
+It also refuses a file whose Goodbye size says `not measured`, and runs without the other numbers.
 The file came from `sniffer analyse`, which saves no such file, so a refusal means the file was edited or comes from an older Sniffer.
 The file names no address, and its recording's name becomes `the recording` when the name holds an address.

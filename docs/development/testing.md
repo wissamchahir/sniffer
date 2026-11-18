@@ -71,6 +71,7 @@ Twelve ways a test once broke another test, or passed only by timing, and what t
   `crate::test_support::waiting_for` names the `Need` that `Sniffer::ready` is waiting on in the calling thread, so the check releases a held test adapter, or reads what has happened so far, at the moment the command waits for that need.
 - Every hook a test needs in a service's loop, its flushes, idle askers, errand count and drain waits, lives in `service/probe.rs`, and a build without tests compiles `service/unprobed.rs` in its place, whose hooks do nothing, so the loop a test drives is the code a release runs.
 - A flush, `Handle::has_flushed`, answers once the service handled every letter queued before it, and ends the service's batch there, so a second flush answers only after the service came round its loop and woke if its time had come.
+  Before it answers, the service rings `Changes` for every change made before the flush, so a test that drains the doorbell after a flush hears no ring left over from earlier work.
 - A test capture from `crate::test_support::TestCapture` queues its scripted events inside `open`, so the capture service holds them before its start answer, and it sends no `Idle`; only `Opening::DeliversWhen`, behind a gate the test opens, delivers later.
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.
 - A test on Windows replaces a file the way `replace` in `crates/engine/src/replacing/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
@@ -224,8 +225,15 @@ A mutant that no test on real hardware can kill, such as one that replaces `main
 `cargo run --release -p sniffer-benchmark -- FILE` replays a recording through the engine and prints one table: the floor, the rate of each mode, the most memory each mode holds, the time to its first unit, and the size of `sniffer.exe` beside it.
 `FILE` is a recording made with `sniffer record`, and the modes are `floor`, `parse`, `parse and table` and `whole engine`.
 The floor reads the input and does nothing, and it counts the recording's lines; every other mode counts its datagrams.
-`parse` reads every line through Sniffer's own recording reader, `parse and table` also records every datagram in the peer table, and `whole engine` also runs every service the app starts, with the recording in place of Npcap.
+`parse` reads every line through Sniffer's own recording reader, and `parse and table` also records every datagram in the peer table.
+Both time the recording's text reader, not the reader of Ethernet frames that a live capture uses.
+`whole engine` replays the datagrams through the engine with `Parts::offline`, the recording in place of Npcap, and its rate counts only the time after the engine handled the first datagram, so it is not comparable with `parse`.
+It runs the capture service with its subscribers, storage, the line, lookups and lists, with no folder, no network, no lookups, no list downloads and no echoes, and the table says so under its rows.
 The session model is left out of `whole engine`, because it needs the numbers of a real analyser report, and the benchmark takes none.
+The rates below come from seven release runs of each recording on a Windows 11 laptop with an Intel Core i7-10610U and 8 logical cores, on 2026-11-18 at commit `c44d82fe`.
+`whole engine` handled all 322,663 datagrams of a 900-second GTA Online recording at 3,299,576 to 3,666,263 a second, median 3,350,264, with none left behind.
+It handled all 377,192 datagrams of a second recording at 3,178,352 to 3,386,091 a second, median 3,337,093, with none left behind.
+That rate covers the capture service, its subscribers and the offline services the table names, from the first datagram the engine handled, and leaves out Npcap, the reader of Ethernet frames and the session model.
 The file is read once before the table, so every row starts from the same text and the memory column is that mode's own growth.
 The rate is the units after the first over the time after the start, so the start column carries the setup and the rate carries the throughput.
 A recording holds real peers' addresses, so it stays on the PC and never enters the repository; the benchmark's tests build a recording in memory instead.
@@ -234,3 +242,5 @@ Run it once per milestone on the same Windows 11 machine, on the same recording 
 To compare two commits, build each and run the same command on the same file, because the table always describes the build it runs in.
 A milestone has regressed when a number is worse than the last milestone's by more than the spread of its runs.
 The benchmark waits at most 60 seconds for one step, the load measurement's own deadline, so a stuck replay ends instead of hanging.
+The replay waits for room in the capture service's queue, keeping at most 16,380 datagrams ahead of what the engine has handled, half the queue's ceiling of 32,760.
+The benchmark fails, with the count, when the engine left any datagram behind, so a replay that overflowed the queue never prints a rate.

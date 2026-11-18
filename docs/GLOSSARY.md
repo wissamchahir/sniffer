@@ -135,7 +135,7 @@ The stream a capture sends every other service: Started, Resumed, Datagram, Paus
 _Avoid_: Channel, event stream
 
 **Changes**:
-The doorbell every service rings when its state changes, so a waiter looks only then.
+The doorbell every service rings once after a batch or command that changed its state, so a waiter looks only then.
 _Avoid_: Notifications, events
 
 **Stop**:

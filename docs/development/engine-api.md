@@ -19,6 +19,8 @@ How the services run is in [architecture.md](architecture.md).
 
 - Each service publishes one state value; a window reads what it shows through a Sniffer method that answers it, such as `sniffer.capture()` or `sniffer.lists()`, and never blocks a service.
 - All services ring one doorbell, so a window has one thing to wait on, `sniffer.wait(..)`.
+- A service rings once it finishes the command or the batch of events that changed its state.
+  A window sees every change, at the latest when that batch ends.
 - Commands are intents, such as `sniffer.choose(..)` and `sniffer.pause()`, or needs named to `sniffer.ready(..)`, such as `Need::Started`, `Need::Addresses` and `Need::Tried`, queued and handled in order.
 - No method hands out a service's handle or takes a closure over its state, so a front end learns only the values it shows.
 - Rings in a burst merge into one, so a window wakes once for many changes.

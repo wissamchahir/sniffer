@@ -13,6 +13,7 @@ const RATE_WIDTH: usize = 12;
 const MOST_HELD_WIDTH: usize = 20;
 const START_WIDTH: usize = 12;
 const SECONDS_PRECISION: usize = 6;
+const WHOLE_ENGINE_RUNS: &str = "whole engine runs every service but the session model, offline: no folder, network, lookups, list downloads or echoes\n";
 
 pub(crate) struct Table {
     measurements: Vec<Measurement>,
@@ -53,6 +54,7 @@ impl Table {
         };
         iter::once(header)
             .chain(rows)
+            .chain(iter::once(WHOLE_ENGINE_RUNS.to_owned()))
             .chain(iter::once(executable))
             .collect()
     }
@@ -173,7 +175,14 @@ mod tests {
         for (row, name) in rows.iter().zip(NAMES) {
             assert!(row.starts_with(name), "{row} is not a {name} row");
         }
-        assert_eq!(rows.len(), NAMES.len() + 1, "{rendered}");
+        assert_eq!(rows.len(), NAMES.len() + 2, "{rendered}");
+        assert_eq!(
+            rows.get(NAMES.len()).copied(),
+            Some(
+                "whole engine runs every service but the session model, offline: no folder, network, lookups, list downloads or echoes"
+            ),
+            "{rendered}"
+        );
     }
 
     #[test]

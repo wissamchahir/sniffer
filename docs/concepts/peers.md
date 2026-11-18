@@ -9,7 +9,7 @@ Sniffer's session model sorts every address the console talks to into one of fou
 
 | Kind        | Means                                                                          |
 | ----------- | ------------------------------------------------------------------------------ |
-| Unconfirmed | A public address that is no company server, with too few packets each way yet |
+| Unconfirmed | A public address that is no company server, before a packet goes each way      |
 | Player      | A public address that is no company server, talking both ways                  |
 | Relay       | A company server carrying a steady stream                                      |
 | Service     | Any other company server                                                       |
@@ -46,10 +46,10 @@ Sniffer also says whose network a peer is on, the same class `sniffer analyse` g
 The class comes from the AS list built into `sniffer.exe`, so `sniffer analyse`, `sniffer watch` and `sniffer details` give one address the same owner.
 Only a Company or PartyHost network can make a peer a relay or a service, unless your console sent to it on the game's port, and telling which takes a report, as below.
 
-An address becomes a player only after at least Packets to show packets go each way, so one stray probe never counts as a player.
-Packets to show is the fewest packets each way that a player who later left with the goodbye exchanged with the console before it.
+An address becomes a player once one packet has gone each way, which is when it joined.
+In the GTA Online recordings of 2026-11-17, every address outside the companies that answered your console went on to exchange at least 17 packets each way, so no address answered once and stopped.
 
-Every time and count behind the kinds and states, such as Packets to show, comes from an analyser's report of a real recording, as [recording.md](../guides/recording.md) says.
+Every time and count behind the kinds and states, such as the Goodbye size, comes from an analyser's report of a real recording, as [recording.md](../guides/recording.md) says.
 `sniffer watch --numbers REPORT` shows each peer's kind and state in its Session column, and without a report the column says Unmeasured.
 While capturing live, Sniffer reads the company lists as `sniffer analyse` does, from the AS list built into `sniffer.exe`, so with a report `sniffer watch` names a company server a service, and a relay once its stream turns steady.
 A report without Stream gap and Stream lasts names every company server a service, because only those two numbers tell a relay's steady stream.
@@ -87,7 +87,9 @@ It looks at the order of your console's packets instead: once your console has s
 Only the players your console sent to after its first packet to the address count, so an old lobby's players that still wait for their goodbye hold nothing back.
 With no joined player to compare with, the address stays `Unconfirmed, joined`.
 The address never joined, so it never counts in the lobby, and a packet from it ends the state, since it then answered.
-In the day recording, three addresses that answered after three or more packets from the console showed it for under a second first, because nothing before their first answer tells them from an address that never will.
+Your console must also have sent the address more packets than Sends before an answer, the most packets it sent any address before that address's first answer in the analysed recording.
+That number is 8 in the GTA Online recording of 2026-11-17, so with its report no address in that recording or the night one shows the state before it answers.
+A report without Sends before an answer shows no address with no direct link.
 The console must also have sent more packets since the address's last than the most it sent between two of the address's own, so a pace the address itself showed is never read as a stop.
 
 ## Players in the lobby

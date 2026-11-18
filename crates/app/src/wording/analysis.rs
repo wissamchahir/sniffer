@@ -346,7 +346,7 @@ fn evidence(evidence: Evidence) -> String {
                 Source::CompanyAddresses => "company addresses",
             }
         ),
-        Evidence::Goodbyes => "players who left with the goodbye".to_owned(),
+        Evidence::Answers => "peers outside the companies that answered the console".to_owned(),
         Evidence::AfterSilence => {
             "players who got one packet from the console after their longest silence".to_owned()
         }
@@ -359,9 +359,8 @@ fn unmeasured(why: Unmeasured) -> String {
         Unmeasured::Nothing(counted) => {
             format!("the recording has no {} to measure", sample(counted))
         }
-        Unmeasured::NoGoodbyeSize => "Goodbye size was not measured".to_owned(),
-        Unmeasured::NoJoinBeforeGoodbye => {
-            "no player who left with the goodbye exchanged packets both ways before it".to_owned()
+        Unmeasured::NoAnswer => {
+            "no peer outside the companies answered a packet from the console".to_owned()
         }
         Unmeasured::NoGoodbye => {
             "no one size is the packet the console sent most players after their longest silence"
@@ -375,11 +374,11 @@ fn unmeasured(why: Unmeasured) -> String {
 
 fn how(measurement: Measurement) -> &'static str {
     match measurement {
-        Measurement::PacketsToShow => {
-            "the fewest packets, in its scarcer direction, that a player who left exchanged with the console before its goodbye"
-        }
         Measurement::GoodbyeSize => {
             "the size of that packet for more than half of them, the game's goodbye"
+        }
+        Measurement::SendsBeforeAnswer => {
+            "the most packets the console sent one of them before its first answer"
         }
         Measurement::StreamGap => {
             "the longest gap both ways in the stream of the company address with the most packets in each playing stretch"

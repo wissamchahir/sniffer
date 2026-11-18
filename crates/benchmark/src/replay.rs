@@ -3,7 +3,7 @@ mod tests;
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 
 use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
@@ -15,18 +15,20 @@ use sniffer_engine::message::Message;
 use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::npcap::{CaptureAccess, Defect, Npcap, Version};
 use sniffer_engine::processes::Reading;
-use sniffer_engine::service::{Cause, Sink};
+use sniffer_engine::service::{Cause, DATAGRAM_CEILING, Sink};
 use sniffer_engine::special::Registry;
 
 pub(crate) const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);
 const PREFIX_LENGTH: u8 = 24;
 const ADAPTER_NAME: &str = "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}";
 const ADAPTER_DESCRIPTION: &str = "The recording the benchmark replays";
+pub(crate) const WINDOW: u64 = DATAGRAM_CEILING / 2;
 
 #[derive(Debug)]
 pub(crate) struct Replay {
     datagrams: Arc<[Datagram]>,
     stopping: Arc<AtomicBool>,
+    settled: Arc<AtomicU64>,
 }
 
 impl Replay {
@@ -34,11 +36,16 @@ impl Replay {
         Self {
             datagrams: Arc::from(datagrams),
             stopping: Arc::default(),
+            settled: Arc::default(),
         }
     }
 
     pub(crate) fn stopping(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.stopping)
+    }
+
+    pub(crate) fn settled(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.settled)
     }
 }
 
@@ -75,9 +82,10 @@ impl CaptureSystem for Replay {
     ) -> Result<(), Unopened> {
         let datagrams = Arc::clone(&self.datagrams);
         let stopping = Arc::clone(&self.stopping);
+        let settled = Arc::clone(&self.settled);
         thread::Builder::new()
             .name("benchmark-replay".to_owned())
-            .spawn(move || deliver(&datagrams, &events, &stopping))
+            .spawn(move || deliver(&datagrams, &events, &stopping, &settled))
             .map(|_| ())
             .map_err(|error| Unopened::Thread(Message::new(error.to_string())))
     }
@@ -100,16 +108,25 @@ fn adapters() -> Result<Vec<Adapter>, ListFailure> {
     Ok(vec![adapter(COMPUTER, PREFIX_LENGTH)?])
 }
 
-fn deliver(datagrams: &[Datagram], events: &Sink<Observation>, stopping: &AtomicBool) {
+fn deliver(
+    datagrams: &[Datagram],
+    events: &Sink<Observation>,
+    stopping: &AtomicBool,
+    settled: &AtomicU64,
+) {
+    let mut offered = 0_u64;
     for datagram in datagrams {
-        loop {
+        while offered.saturating_sub(settled.load(Ordering::Acquire)) >= WINDOW {
             if stopping.load(Ordering::Acquire) {
                 return;
             }
-            if events.has_delivered(Observation::Datagram(*datagram)) {
-                break;
-            }
             thread::yield_now();
         }
+        if stopping.load(Ordering::Acquire)
+            || !events.has_delivered(Observation::Datagram(*datagram))
+        {
+            return;
+        }
+        offered = offered.saturating_add(1);
     }
 }

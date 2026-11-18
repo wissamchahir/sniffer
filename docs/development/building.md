@@ -92,6 +92,7 @@ Without `SNIFFER_SIGN_CERTIFICATE`, the step prints that Sniffer is not signed a
 | <https://crates.io/crates/etherparse>      | Reading Ethernet, IPv4 and UDP headers                       |
 | <https://crates.io/crates/maxminddb>       | Reading the GeoIP `.mmdb` files, and mapping the city file   |
 | <https://crates.io/crates/flate2>          | Unpacking downloaded lists, with its zlib-rs backend         |
+| <https://crates.io/crates/foldhash>        | Hashing the peer, ARP and device tables, with a random seed  |
 | <https://crates.io/crates/memchr>          | Finding where a field ends in the CSV lists                  |
 | <https://crates.io/crates/windows-core>    | The types the Windows bindings use, on Windows only          |
 | <https://crates.io/crates/windows-bindgen> | Writing the Windows bindings, in their test and example only |

@@ -31,12 +31,12 @@ use lifecycle::ServicePhase;
 pub use lifecycle::{Cause, FinishError, Handle, Stopped};
 pub(crate) use lifecycle::{FINISH_PATIENCE, cause_of};
 use lifecycle::{Lifecycle, Running};
-#[cfg(test)]
-use mailbox::DATAGRAM_CEILING;
+pub use mailbox::DATAGRAM_CEILING;
 pub(crate) use mailbox::MAILBOX_CEILING;
 pub use mailbox::{Cancel, Commands, Mailbox};
 use mailbox::{Inbox, Letter};
 pub use mailbox::{Reply, Sink};
+use publisher::Unannounced;
 #[cfg(test)]
 pub(crate) use publisher::publishing;
 pub use publisher::{Changes, Doorbell};
@@ -117,6 +117,7 @@ where
     lifecycle: &'run Lifecycle,
     clock: &'run Clock,
     askers: Askers,
+    unannounced: Unannounced,
 }
 
 impl<'run, S> Driver<'run, S>
@@ -128,6 +129,7 @@ where
         inbox: &'run Inbox<S>,
         lifecycle: &'run Lifecycle,
         clock: &'run Clock,
+        unannounced: Unannounced,
     ) -> Self {
         Self {
             service,
@@ -135,24 +137,29 @@ where
             lifecycle,
             clock,
             askers: Askers::new(),
+            unannounced,
         }
     }
 
     fn run(&mut self) {
         self.service.begin(self.clock.now());
+        self.unannounced.announce();
         while !self.lifecycle.is_ended() {
             if self.lifecycle.is_stopping() {
                 if self.lifecycle.is_draining() {
                     drain(&mut self.service, self.inbox, self.clock);
+                    self.unannounced.announce();
                 }
                 break;
             }
             if let Some(command) = next_command(self.inbox, self.lifecycle) {
                 self.service.command(command, self.clock.now());
+                self.unannounced.announce();
                 continue;
             }
             let (letter, due, now) = self.next_letter();
             self.handle_batch(letter, due, now);
+            self.unannounced.announce();
         }
     }
 
@@ -183,25 +190,35 @@ where
     }
 
     fn handle_batch(&mut self, mut letter: Option<Letter<S>>, due: Option<Instant>, now: Moment) {
-        let batch_started = Instant::now();
+        let mut batch_started = None;
         while let Some(next) = letter {
+            let arrived = self.clock.now();
+            let started = *batch_started.get_or_insert(arrived.instant);
             if let Letter::Event(event, _) = next {
-                self.service.event(event, self.clock.now());
-            } else if self.askers.has_answered_flush(next) {
-                break;
+                self.service.event(event, arrived);
+            } else {
+                self.unannounced.announce();
+                if self.askers.has_answered_flush(next) {
+                    break;
+                }
             }
             while let Some(command) = next_command(self.inbox, self.lifecycle) {
                 self.service.command(command, self.clock.now());
             }
-            if self.should_end_batch(due, now, batch_started) {
+            if self.should_end_batch(due, now, started, arrived.instant) {
                 break;
             }
             letter = self.inbox.try_receive();
         }
     }
 
-    fn should_end_batch(&self, due: Option<Instant>, now: Moment, batch_started: Instant) -> bool {
-        let at = Instant::now();
+    fn should_end_batch(
+        &self,
+        due: Option<Instant>,
+        now: Moment,
+        batch_started: Instant,
+        at: Instant,
+    ) -> bool {
         let has_due_passed =
             due.is_some_and(|present_due| present_due > now.instant && at >= present_due);
         let has_batch_ticked = due.is_none_or(|present_due| present_due <= now.instant)
@@ -254,7 +271,11 @@ where
         pending: Arc::clone(&pending),
         probe: Probe::new(&doorbell),
     };
-    let publisher = Publisher::new(View::new(initial, Arc::clone(&lifecycle)), doorbell.clone());
+    let unannounced = Unannounced::new(doorbell.clone());
+    let publisher = Publisher::new(
+        View::new(initial, Arc::clone(&lifecycle)),
+        unannounced.clone(),
+    );
     let view = publisher.view();
     let service = build(
         publisher,
@@ -286,7 +307,7 @@ where
         .spawn(move || {
             log.write(LogEntry::Started(S::THREAD));
             drive(
-                Driver::new(service, &inbox, &running.lifecycle, &clock),
+                Driver::new(service, &inbox, &running.lifecycle, &clock, unannounced),
                 &log,
             );
         })
@@ -315,6 +336,7 @@ where
     let ended = panic::catch_unwind(AssertUnwindSafe(|| {
         driver.service.end(driver.clock.now());
     }));
+    driver.unannounced.announce();
     visit.leave();
     finish::<S>(ran, ended, driver.lifecycle, log);
 }

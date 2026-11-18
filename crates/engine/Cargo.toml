@@ -12,6 +12,7 @@ testing = []
 
 [dependencies]
 etherparse = "0.21.0"
+foldhash = "0.2.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["runtime_detection", "zlib-rs"] }
 ipnetwork = "0.21.1"
 maxminddb = { version = "0.33.0", features = ["mmap"] }

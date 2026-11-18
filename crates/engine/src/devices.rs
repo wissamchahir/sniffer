@@ -4,11 +4,12 @@ mod windows;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
 use std::fmt::Debug;
 use std::net::IpAddr;
 use std::slice::Iter;
 use std::sync::Arc;
+
+use foldhash::HashSet;
 
 use crate::adapter::CaptureAdapter;
 use crate::datagram::Datagram;

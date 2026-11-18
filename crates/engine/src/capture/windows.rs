@@ -20,7 +20,7 @@ fn opened(
     let inactive = libpcap::Capture::from_device(loaded, adapter)?;
     inactive
         .promiscuous(mirroring.is_promiscuous())
-        .immediate_mode(true)
+        .immediate_mode(false)
         .timeout(STATISTICS_INTERVAL)
         .open()
 }

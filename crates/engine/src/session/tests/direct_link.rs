@@ -175,7 +175,7 @@ fn an_answer_from_a_peer_with_no_direct_link_ends_the_state() {
     hear(&mut session, STRANGER, Direction::Received, 6_100);
     assert_eq!(
         state(&session, STRANGER),
-        Some((Kind::Unconfirmed, State::Joined))
+        Some((Kind::Player, State::Joined))
     );
 }
 
@@ -255,5 +255,62 @@ fn a_peer_with_no_direct_link_is_not_in_the_lobby_count() {
     assert_eq!(
         session.lobby().map(|lobby| lobby.players),
         Some(PLAYERS.len())
+    );
+}
+
+fn probe_rounds(session: &mut Session, sends: u64) {
+    for send in 0..sends {
+        let moment = 1_000_u64.saturating_add(send.saturating_mul(CADENCE));
+        hear(session, STRANGER, Direction::Sent, moment);
+        for round in 1..=2 {
+            send_to_every_player(session, moment.saturating_add(round));
+        }
+    }
+}
+
+fn rounds(session: &mut Session, from: u64, count: u64) {
+    for round in 0..count {
+        send_to_every_player(session, from.saturating_add(round));
+    }
+}
+
+#[test]
+fn a_peer_sent_no_more_than_the_measured_sends_before_an_answer_keeps_its_link() {
+    let mut session = session();
+    for player in PLAYERS {
+        play(&mut session, player, 0, 1_000);
+    }
+    probe_rounds(&mut session, 3);
+    rounds(&mut session, 9_000, 5);
+    assert_eq!(
+        state(&session, STRANGER),
+        Some((Kind::Unconfirmed, State::Joined))
+    );
+    hear(&mut session, STRANGER, Direction::Sent, 10_000);
+    rounds(&mut session, 10_001, 10);
+    assert_eq!(
+        state(&session, STRANGER),
+        Some((Kind::Unconfirmed, State::NoDirectLink))
+    );
+}
+
+#[test]
+fn a_report_without_sends_before_an_answer_never_shows_no_direct_link() {
+    let report = REPORT.replace(
+        "- Sends before an answer: 3 packets, from 48 peers outside the companies that answered the console, the most packets the console sent one of them before its first answer",
+        "- Sends before an answer: not measured, no peer outside the companies answered a packet from the console",
+    );
+    let numbers = Numbers::read(&report).expect("the report reads");
+    assert_eq!(numbers.sends_before_answer(), None);
+    let mut session = Session::new(numbers);
+    session.start();
+    for player in PLAYERS {
+        play(&mut session, player, 0, 1_000);
+    }
+    probe_rounds(&mut session, ONE_WAY_PACKETS);
+    rounds(&mut session, 20_000, 5);
+    assert_eq!(
+        state(&session, STRANGER),
+        Some((Kind::Unconfirmed, State::Joined))
     );
 }

@@ -1,8 +1,8 @@
-use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::net::{IpAddr, Ipv4Addr};
 
 use etherparse::{ArpHardwareId, ArpOperation, ArpPacketSlice, EtherType};
+use foldhash::{HashMap, HashSet};
 
 use crate::datagram::{Datagram, Direction};
 use crate::peers::PEER_LIMIT;
@@ -62,10 +62,14 @@ pub struct Watch {
     address_of: HashMap<[u8; 6], Ipv4Addr>,
     warned: HashSet<Warning>,
     warnings: Vec<Warning>,
+    last: Option<Claim>,
 }
 
 impl Watch {
     pub fn record(&mut self, claim: Claim) {
+        if self.last.replace(claim) == Some(claim) {
+            return;
+        }
         let moved = self
             .hardware_of
             .get(&claim.address)
@@ -117,6 +121,7 @@ where
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::hash::BuildHasher as _;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::SystemTime;
 
@@ -355,6 +360,45 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn each_watch_hashes_addresses_and_hardware_with_its_own_random_seed() {
+        let first = Watch::default();
+        let second = Watch::default();
+        assert_ne!(
+            first.hardware_of.hasher().hash_one(CONSOLE),
+            second.hardware_of.hasher().hash_one(CONSOLE)
+        );
+        assert_ne!(
+            first.address_of.hasher().hash_one(CONSOLE_HARDWARE),
+            second.address_of.hasher().hash_one(CONSOLE_HARDWARE)
+        );
+    }
+
+    #[test]
+    fn warns_again_when_an_address_goes_back_to_the_hardware_it_had() {
+        let watch = watched(&[
+            claim(ROUTER, ROUTER_HARDWARE),
+            claim(ROUTER, PHONE_HARDWARE),
+            claim(ROUTER, ROUTER_HARDWARE),
+            claim(ROUTER, ROUTER_HARDWARE),
+        ]);
+        assert_eq!(
+            watch.warnings(),
+            [
+                Warning::AddressMoved {
+                    address: ROUTER,
+                    was: ROUTER_HARDWARE,
+                    now: PHONE_HARDWARE,
+                },
+                Warning::AddressMoved {
+                    address: ROUTER,
+                    was: PHONE_HARDWARE,
+                    now: ROUTER_HARDWARE,
+                },
+            ]
+        );
+    }
+
     fn numbered(index: u32) -> Claim {
         let [_, high, middle, low] = index.to_be_bytes();
         claim(
@@ -393,6 +437,24 @@ pub(crate) mod tests {
 
     proptest! {
         #![proptest_config(test_support::fixed(256))]
+
+        #[test]
+        fn warns_the_same_whether_or_not_each_claim_comes_twice_in_a_row(
+            picks in collection::vec((0_usize..3, 0_usize..3), 0..40),
+        ) {
+            let addresses = [ROUTER, CONSOLE, PHONE];
+            let hardware = [ROUTER_HARDWARE, CONSOLE_HARDWARE, PHONE_HARDWARE];
+            let claims: Vec<Claim> = picks
+                .iter()
+                .filter_map(|(address, held)| {
+                    Some(claim(*addresses.get(*address)?, *hardware.get(*held)?))
+                })
+                .collect();
+            let doubled: Vec<Claim> = claims.iter().flat_map(|each| [*each, *each]).collect();
+            let once = watched(&claims);
+            let twice = watched(&doubled);
+            prop_assert_eq!(twice.warnings(), once.warnings());
+        }
 
         #[test]
         fn reads_any_bytes_without_panicking(frame in collection::vec(any::<u8>(), 0..80)) {

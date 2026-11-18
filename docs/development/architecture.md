@@ -160,7 +160,9 @@ The program, not the engine, raises each notification: `crates/app/src/toast.rs`
 - A service's events wait in a queue of at most 32,768 letters, and a full queue leaves the newest letter behind and counts it, so a service slower than the capture can't grow its queue without a number that shows it.
 - A letter can carry a batch, and then the queue counts each packet in it: the backlog, the ceiling and the count left behind are in packets, so the history route's batches of up to 64 hold no more than single packets would.
 - A service asked to finish handles every command and event already queued, then runs `end`.
-- `Publisher::update` changes the state under a lock and rings `Changes`, `Publisher::update_if` rings only when the state would change, and a reader gets a shared snapshot, so reading never blocks a service.
+- `Publisher::update` changes the state under a lock and marks it changed, `Publisher::update_if` changes it only when the state would change, and a reader gets a shared snapshot, so reading never blocks a service.
+- The service thread rings `Changes` once after `begin`, after each command it takes alone, after each batch, after a drain and after `end`.
+  It rings only when that step changed the state, so a flood of datagrams rings once a batch and not once a datagram.
 - The peer table shares its peers with a snapshot in chunks of 16, so a datagram that arrives while a reader holds a snapshot copies its peer's chunk and not the table.
 - The device list is shared with a snapshot whole, so only a device that sends for the first time while a reader holds a snapshot copies the list.
 - Rings in a burst merge into one, so a reader wakes once for many changes.
@@ -213,7 +215,8 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 2. The capture thread reads each ARP frame into the claim its sender makes, an IPv4 address at a hardware address, which `capturing` checks against the claims it saw before, and each UDP frame into a `Datagram`: its direction, both addresses, both ports and its size, and, for a Teredo packet, the peer its tunnel carries and how its address was read.
 3. On this PC's own traffic, `capturing` names the process that owns the datagram's local port from Windows' UDP table, and with `--process` drops every other process's datagram.
 4. `capturing` counts packets from addresses before your console sent to them, with their distinct addresses, packets left out once the table holds 20,000 peers, and the IPv6 and Teredo packets it can't name as peers, and records the rest in the peer table.
-5. It rings `Changes`, announces each peer's address once when the table first keeps it, and sends each datagram it kept on its feed.
+5. It announces each peer's address once when the table first keeps it, and sends each datagram it kept on its feed.
+   It rings `Changes` once when its batch of datagrams ends.
 6. `sniffer watch` reads the engine's watch view each second, with each peer's country and network from the lists the lists service holds, carried on its sighting, and renders and prints a frame only when the view's revision moved.
 
 ## Where the engine keeps state
