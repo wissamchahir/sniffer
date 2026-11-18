@@ -83,15 +83,19 @@ mod tests {
     use crate::mirroring::Mirroring;
     use crate::sniffer::{Need, Parts, Readiness, Sniffer};
     use crate::special::Registry;
-    use crate::test_support::{has_started, until};
+    use crate::test_support::{Scratch, has_started, until};
 
     use super::WindowsCapture;
     use crate::block::Subnet;
     use crate::npcap;
     use crate::service::Sink;
 
-    fn listed() -> Sniffer {
-        let sniffer = Sniffer::assemble(Parts::windows(), None).expect("the services start");
+    fn listed(scratch: &Scratch) -> Sniffer {
+        let parts = Parts {
+            folders: Ok(scratch.folders()),
+            ..Parts::windows()
+        };
+        let sniffer = Sniffer::assemble(parts, None).expect("the services start");
         assert_eq!(
             sniffer.ready(&[Need::Settled(None)], None, &|| false),
             Readiness::Ready
@@ -135,7 +139,8 @@ mod tests {
 
     #[test]
     fn lists_the_adapters_npcap_gives_with_npcap() {
-        let sniffer = listed();
+        let scratch = Scratch::new();
+        let sniffer = listed(&scratch);
         let adapters = npcap_adapters();
         assert_ne!(adapters, []);
         assert_eq!(sniffer.adapters().listed, adapters);
@@ -143,7 +148,8 @@ mod tests {
 
     #[test]
     fn picks_automatically_from_the_adapters_and_the_route_to_the_internet_with_npcap() {
-        let sniffer = listed();
+        let scratch = Scratch::new();
+        let sniffer = listed(&scratch);
         let adapters = npcap_adapters();
         let expected = choose(&adapters, adapter::internet_address());
         let expected_adapter = expected.expect("an adapter reaches the internet");
@@ -152,13 +158,15 @@ mod tests {
 
     #[test]
     fn follows_the_address_changes_windows_reports_with_npcap() {
-        let sniffer = listed();
+        let scratch = Scratch::new();
+        let sniffer = listed(&scratch);
         assert!(sniffer.capture().is_following_adapters);
     }
 
     #[test]
     fn reports_the_kernel_count_of_the_adapter_automatic_picks_with_npcap() {
-        let sniffer = listed();
+        let scratch = Scratch::new();
+        let sniffer = listed(&scratch);
         assert!(has_started(&sniffer));
         assert!(until(&sniffer, || matches!(
             sniffer.capture().state,

@@ -735,7 +735,11 @@ fn datagram_at(remote: Ipv4Addr, direction: Direction, seconds: u64) -> Observat
     Observation::Datagram(Datagram {
         ports: Ports {
             local: 6672,
-            remote: 6672,
+            remote: if remote == INTERNET_PEER {
+                6672
+            } else {
+                61_456
+            },
         },
         direction,
         bytes: 100,

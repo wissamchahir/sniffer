@@ -248,14 +248,28 @@ pub(crate) fn until(sniffer: &Sniffer, is_done: impl Fn(&Snapshot) -> bool) -> b
 }
 
 pub(crate) fn recording_of(peers: &[Ipv4Addr]) -> String {
-    use sniffer_engine::test_support::recording_text::{STARTED, line, packet, recording};
+    use sniffer_engine::analysis::NetworkOwners;
+    use sniffer_engine::session::{Owner, Owners as _};
+    use sniffer_engine::test_support::recording_text::{STARTED, line, packet_between, recording};
 
+    let owners = NetworkOwners::built_in();
     let mut lines = vec![line(0, STARTED)];
     let mut milliseconds: u64 = 1_000;
     for peer in peers {
         for direction in ["sent", "received", "sent", "received"] {
             milliseconds = milliseconds.saturating_add(100);
-            lines.push(packet(milliseconds, direction, peer, 60));
+            let remote_port = if owners.owner((*peer).into()) == Owner::Unlisted {
+                6672
+            } else {
+                61_456
+            };
+            lines.push(packet_between(
+                milliseconds,
+                direction,
+                (6672, remote_port),
+                peer,
+                60,
+            ));
         }
     }
     lines.push(line(10_000, "closed 1"));

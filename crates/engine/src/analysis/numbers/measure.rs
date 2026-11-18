@@ -152,7 +152,7 @@ impl Facts {
         let scarcer: Vec<u64> = self
             .series
             .iter()
-            .filter(|series| series.owner == Owner::Unlisted)
+            .filter(|series| !series.is_company())
             .filter_map(|series| {
                 let at_home = |direction| {
                     let packets = series
@@ -307,7 +307,7 @@ impl Facts {
         let host = self
             .series
             .iter()
-            .filter(|series| series.owner == Owner::PartyHost)
+            .filter(|series| series.is_company() && series.owner == Owner::PartyHost)
             .map(|series| (series.packets.iter().filter(is_voice).count(), series))
             .filter(|(count, _)| *count > 0)
             .max_by_key(|(count, _)| *count);

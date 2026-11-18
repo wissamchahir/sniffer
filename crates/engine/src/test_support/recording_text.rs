@@ -11,6 +11,7 @@ pub const RELAY: Ipv4Addr = Ipv4Addr::new(185, 56, 65, 1);
 pub const VOICE: Ipv4Addr = Ipv4Addr::new(100, 42, 96, 9);
 
 const GAME_PORT: u16 = 6672;
+const COMPANY_PORT: u16 = 61_456;
 const FIRST_SECOND: u64 = 1_793_999_000;
 
 #[must_use]
@@ -60,15 +61,17 @@ pub fn packet_between(
     )
 }
 
+fn remote_port(remote: &impl Display) -> u16 {
+    let is_company = [RELAY, VOICE]
+        .iter()
+        .any(|address| address.to_string() == remote.to_string());
+    if is_company { COMPANY_PORT } else { GAME_PORT }
+}
+
 #[must_use]
 pub fn packet(milliseconds: u64, direction: &str, remote: impl Display, bytes: u16) -> String {
-    packet_between(
-        milliseconds,
-        direction,
-        (GAME_PORT, GAME_PORT),
-        remote,
-        bytes,
-    )
+    let port = remote_port(&remote);
+    packet_between(milliseconds, direction, (GAME_PORT, port), remote, bytes)
 }
 
 #[must_use]
@@ -79,9 +82,10 @@ pub fn packet_with_header(
     bytes: u16,
     header: &str,
 ) -> String {
+    let port = remote_port(&remote);
     line(
         milliseconds,
-        &format!("{direction} {CONSOLE}:{GAME_PORT} {remote}:{GAME_PORT} {bytes} - {header}"),
+        &format!("{direction} {CONSOLE}:{GAME_PORT} {remote}:{port} {bytes} - {header}"),
     )
 }
 

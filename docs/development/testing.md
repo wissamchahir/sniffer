@@ -49,7 +49,7 @@ The warm gap is smaller than the spread on both systems, so the two runners meas
 
 ## Tests that stay independent
 
-Ten ways a test once broke another test, or passed only by timing, and what to do instead:
+Twelve ways a test once broke another test, or passed only by timing, and what to do instead:
 
 - A test waits through the one wait module, `crates/engine/src/test_support/wait.rs`: `until` and `settle` look first and look again at each ring, and `has_rung` waits for a ring.
   `until` takes anything that `Rings`, a `Changes` or a whole `Sniffer`, so a test of the engine never reaches past the `Sniffer`'s interface for its `Changes`.
@@ -74,6 +74,7 @@ Ten ways a test once broke another test, or passed only by timing, and what to d
 - A test capture from `crate::test_support::TestCapture` queues its scripted events inside `open`, so the capture service holds them before its start answer, and it sends no `Idle`; only `Opening::DeliversWhen`, behind a gate the test opens, delivers later.
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.
 - A test on Windows replaces a file the way `replace` in `crates/engine/src/replacing/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
+- A test on Windows assembles the engine over a `Scratch` folder, never over `Parts::windows()` alone, since its folders are the user's own: `Log::beside` fails a test that would write the real `%LOCALAPPDATA%\Sniffer\Sniffer.log`, where four such tests once wrote four interleaved sets of every service's start and stop on each run.
 
 ## Test adapters
 

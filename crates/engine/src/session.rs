@@ -226,6 +226,7 @@ impl Stream {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Track {
     owner: Owner,
+    has_game_port: bool,
     sent: u64,
     received: u64,
     stream: Stream,
@@ -239,6 +240,7 @@ impl Track {
     fn starting(owner: Owner, datagram: &Datagram, now: Duration) -> Self {
         Self {
             owner,
+            has_game_port: false,
             sent: 0,
             received: 0,
             stream: Stream::starting(now, datagram.direction, false),
@@ -252,6 +254,7 @@ impl Track {
     fn hear(&mut self, datagram: &Datagram, now: Duration, numbers: &Numbers) {
         let stream_gap = numbers.stream_gap().amount();
         let stream_lasts = numbers.stream_lasts().amount();
+        self.has_game_port |= datagram.ports.remote == datagram.ports.local;
         self.stream
             .hear_after(now, datagram.direction, stream_gap, stream_lasts);
         match datagram.direction {
@@ -308,11 +311,12 @@ impl Track {
 
     fn kind(&self, numbers: &Numbers) -> Kind {
         let enough = u64::from(numbers.packets_to_show().amount());
-        match (self.owner, self.stream.has_streamed()) {
-            (Owner::Unlisted, _) if self.sent >= enough && self.received >= enough => Kind::Player,
-            (Owner::Unlisted, _) => Kind::Unconfirmed,
-            (Owner::Company | Owner::PartyHost, true) => Kind::Relay,
-            (Owner::Company | Owner::PartyHost, false) => Kind::Service,
+        let is_listed = self.owner != Owner::Unlisted && !self.has_game_port;
+        match (is_listed, self.stream.has_streamed()) {
+            (false, _) if self.sent >= enough && self.received >= enough => Kind::Player,
+            (false, _) => Kind::Unconfirmed,
+            (true, true) => Kind::Relay,
+            (true, false) => Kind::Service,
         }
     }
 }
