@@ -82,10 +82,10 @@ pub(crate) use settings::{
     setting_set, setting_source, wrong_setting_value,
 };
 pub(crate) use sightings::{
-    LOOKUPS_HEADING, NEW_SESSION, PEER_DETAIL_LABELS, PROCESS_HEADING, PROCESS_SOURCE,
-    RATE_FACTOR_LABEL, RATE_FACTOR_SOURCE, SIGHTINGS_HEADINGS, UNMEASURED, device, hidden_by,
-    hidden_count, not_a_table_file, rate_factor, rejoins, seen_before, sighting_storage_problem,
-    table_unsaved,
+    HOPS_LABEL, HOPS_SOURCE, LOOKUPS_HEADING, NEW_SESSION, PEER_DETAIL_LABELS, PROCESS_HEADING,
+    PROCESS_SOURCE, RATE_FACTOR_LABEL, RATE_FACTOR_SOURCE, SIGHTINGS_HEADINGS, UNMEASURED, device,
+    hidden_by, hidden_count, hops, hops_detail, not_a_table_file, rate_factor, rejoins,
+    seen_before, sighting_storage_problem, table_unsaved,
 };
 pub(crate) use storage::{
     CHOOSE_COMMAND, EXPORT_COMMAND, HISTORY_COMMAND, IMPORT_COMMAND, LABEL_COMMAND, LIST_COMMAND,

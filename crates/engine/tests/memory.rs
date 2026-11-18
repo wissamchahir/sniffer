@@ -18,9 +18,9 @@ static MEASURING: Mutex<()> = Mutex::new(());
 static ALLOCATOR: Counting = Counting;
 
 #[cfg(windows)]
-const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 14_632_048;
+const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 14_952_112;
 #[cfg(windows)]
-const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 742;
+const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 758;
 #[cfg(windows)]
 const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
 #[cfg(windows)]

@@ -516,8 +516,8 @@ fn watches_this_computers_own_traffic_when_no_console_adapter_exists() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1, kernel drops 3\n1 peer\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
-             US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n"
+             Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
+             US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n"
         )
     );
     assert_eq!(outcome.errors, "");
@@ -552,8 +552,8 @@ fn names_the_process_beside_each_peer_and_watches_only_the_one_you_name() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Watching only CS2's traffic\nCapturing, run 1\n1 peer\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed   Process\n\
-             US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown  cs2.exe\n"
+             Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed   Process\n\
+             US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown  cs2.exe\n"
         )
     );
     let refused = watch(&["--for", "1", "--process", " "], || {
@@ -605,9 +605,9 @@ fn lists_each_peer_with_its_country_network_traffic_and_last_packet() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  City     Address         Network               Sent             Sent rate           Received          Received rate       Rate factor  Last packet    Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
-             US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  Unknown      2 minutes ago  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n\
-             Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Local, IANA              Unlisted  Unknown              Never              Unmeasured  Unknown\n"
+             Country  City     Address         Network               Sent             Sent rate           Received          Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session     Stayed\n\
+             US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown\n\
+             Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Local, IANA              Unlisted  Unknown              Never              Unmeasured  Unknown\n"
         )
     );
 }
@@ -724,9 +724,9 @@ fn shows_each_peers_session_kind_and_state_with_a_report() {
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-             Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Rate factor  Last packet    Type                     Owner     Organization  Label  Seen before  Note  Session              Stayed\n\
-             US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Hosting, Google AS15169  Unlisted  Unknown              Never              Player, active       0 seconds\n\
-             Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Local, IANA              Unlisted  Unknown              Never              Unconfirmed, active  0 seconds\n"
+             Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session              Stayed\n\
+             US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Player, active       0 seconds\n\
+             Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Local, IANA              Unlisted  Unknown              Never              Unconfirmed, active  0 seconds\n"
         )
     );
 }

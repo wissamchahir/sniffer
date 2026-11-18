@@ -8,6 +8,7 @@ use super::{
 use crate::VariantArray as _;
 use crate::analysis::Spread;
 use crate::hiding::{Rule, RuleId, Target};
+use crate::hops::HopTrail;
 use crate::json;
 use crate::json::Json;
 use crate::lists;
@@ -79,6 +80,10 @@ fn sighting(address: IpAddr) -> Sighting {
             remote_ports,
             local_ports,
             received_gaps,
+            hops: Some(HopTrail {
+                last: 50,
+                changes: 1,
+            }),
             last_packet: at(1_762_527_385),
         }),
         country: Some(Country {
@@ -222,6 +227,9 @@ fn writes_every_cell_of_a_row_from_the_one_column_list() {
         ("received_gap_median", "10000"),
         ("received_gap_upper_quartile", "10000"),
         ("received_gap_largest", "10000"),
+        ("hop_limit", "50"),
+        ("hops", "14"),
+        ("hops_changes", "1"),
         ("last_packet", last_seen.as_str()),
         ("type", "hosting"),
         ("matched_kind", "list"),
@@ -417,6 +425,9 @@ fn writes_an_unknown_value_as_an_empty_cell_and_null() {
         "received_gap_median",
         "received_gap_upper_quartile",
         "received_gap_largest",
+        "hop_limit",
+        "hops",
+        "hops_changes",
         "received_bytes",
         "received_largest_packet",
         "last_packet",

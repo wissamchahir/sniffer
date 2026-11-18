@@ -218,6 +218,16 @@ pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) ->
                     wording::RATE_FACTOR_SOURCE,
                 )
             }),
+        sighting
+            .traffic
+            .and_then(|traffic| traffic.hops)
+            .map(|trail| {
+                sourced(
+                    wording::HOPS_LABEL,
+                    &wording::hops_detail(trail),
+                    wording::HOPS_SOURCE,
+                )
+            }),
         process(sighting).map(|process| {
             sourced(
                 wording::PROCESS_HEADING,
@@ -259,7 +269,7 @@ fn columns_for(layout: SightingsLayout<'_>, shown: &[&Sighting]) -> Vec<Column> 
     columns
 }
 
-fn all_columns() -> [Column; 18] {
+fn all_columns() -> [Column; 19] {
     let [
         country,
         city,
@@ -271,6 +281,7 @@ fn all_columns() -> [Column; 18] {
         received_rate,
         rate_factor,
         last_packet,
+        hops,
         kind,
         owner,
         organization,
@@ -355,6 +366,11 @@ fn all_columns() -> [Column; 18] {
                     context.now,
                 )
             },
+        },
+        Column {
+            heading: hops,
+            is_watch_only: true,
+            cell: |sighting, _| hops_column(sighting),
         },
         Column {
             heading: kind,
@@ -521,6 +537,13 @@ fn factor(sighting: &Sighting) -> String {
         .rate_factors
         .and_then(wording::rate_factor)
         .unwrap_or_else(|| UNKNOWN.to_owned())
+}
+
+fn hops_column(sighting: &Sighting) -> String {
+    sighting
+        .traffic
+        .and_then(|traffic| traffic.hops)
+        .map_or_else(|| UNKNOWN.to_owned(), wording::hops)
 }
 
 fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {

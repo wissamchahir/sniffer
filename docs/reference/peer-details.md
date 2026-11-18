@@ -42,6 +42,7 @@ A value no list or lookup matched has no source, and `sniffer peer` prints no li
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Packets per second and bytes per second                 | Each packet's own time and size, for the last whole second that ended                                                           |
 | Rate factor                                             | The peer's packets and bytes in the last whole second, both ways, over the mean of the peers that spoke in that second, when a live session gives it                           |
+| Hops                                                    | The routers between the peer and you, from the hop limit of the packets it sent against the nearest start value of 64 (IANA), 128 (Microsoft's `DefaultTTL`) or 255, counted live and not saved in history; a change in the limit means the route changed |
 | Highest packets per second and highest bytes per second | Each packet's own time and size, for the join's highest whole second, with that second's start, and the earlier second on a tie |
 | Time between received packets                           | Each received packet's own time, over the latest 64 gaps in the join                                                            |
 

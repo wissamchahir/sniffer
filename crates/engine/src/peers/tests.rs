@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use super::{Admission, CHUNK, PEER_LIMIT, Peers, Roster, Traffic};
 use crate::analysis::Spread;
-use crate::datagram::{Datagram, Direction, Ports};
+use crate::datagram::{Datagram, Direction, Header, Ports};
 use crate::rates::Rate;
 use crate::sizes::Sizes;
 use crate::test_support::{GOOGLE, INTERNET_PEER};
@@ -522,4 +522,47 @@ fn a_stranger_after_a_snapshot_copies_the_addresses_only_when_it_is_new() {
     );
     assert_eq!((ours.packets(), ours.addresses()), (3, 2));
     assert_eq!((theirs.packets(), theirs.addresses()), (1, 1));
+}
+
+fn with_hop_limit(direction: Direction, hop_limit: u8) -> Datagram {
+    Datagram {
+        header: Some(Header {
+            hop_limit,
+            differentiated_services: 0,
+            congestion: 0,
+            fragmentation: None,
+        }),
+        ..datagram([74, 125, 250, 129], direction, 48, 1)
+    }
+}
+
+#[test]
+fn keeps_the_last_received_hop_limit_and_counts_each_change_of_it() {
+    let mut roster = Roster::default();
+    let address = IpAddr::V4(Ipv4Addr::new(74, 125, 250, 129));
+    roster.record(with_hop_limit(Direction::Sent, 128));
+    let hops = |held: &Roster| held.peers().get(address).and_then(|peer| peer.flow.hops);
+    assert_eq!(
+        hops(&roster),
+        None,
+        "a sent packet carries this side's limit"
+    );
+    for limit in [50, 50, 52, 52, 50] {
+        roster.record(with_hop_limit(Direction::Received, limit));
+    }
+    roster.record(with_hop_limit(Direction::Sent, 128));
+    let trail = hops(&roster).expect("a received packet gave a hop limit");
+    assert_eq!((trail.last, trail.changes, trail.hops()), (50, 2, 14));
+}
+
+#[test]
+fn has_no_hops_for_a_peer_whose_received_packets_carry_no_header() {
+    let mut roster = Roster::default();
+    roster.record(datagram([74, 125, 250, 129], Direction::Sent, 48, 1));
+    roster.record(datagram([74, 125, 250, 129], Direction::Received, 48, 2));
+    let address = IpAddr::V4(Ipv4Addr::new(74, 125, 250, 129));
+    assert_eq!(
+        roster.peers().get(address).and_then(|peer| peer.flow.hops),
+        None
+    );
 }
