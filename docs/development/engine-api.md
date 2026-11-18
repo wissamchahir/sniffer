@@ -62,7 +62,7 @@ When more than one applies, `stop` reports `Save` first, then `StillRunning`, th
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `StorageOnly::edit(Edit)` saves one edit, `StorageOnly::everyone()` reads every peer's summary, `StorageOnly::history(peer)` reads one peer's history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
-`Parts::windows()` exists only on Windows, and its ten fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line`, `neighbours`, `zones`, `owners` and `clock`, are public, so tests and previews can build fake ones.
+`Parts::windows()` exists only on Windows, and its eleven fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line`, `neighbours`, `survey`, `zones`, `owners` and `clock`, are public, so tests and previews can build fake ones.
 `Parts::offline(capture)` runs the engine on the capture it is given and nothing else: no folder, no network, no lookups, no list downloads, no echoes, no neighbours and no zones, with the built-in owners, on the system clock, as the benchmark replays a recording.
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
 `Parts.lists` is the `lists::Hasher` the lists service checks each download with: `sha256(bytes)` gives the 32-byte digest, or `None` when Windows can't hash.
@@ -373,7 +373,7 @@ region, city, place_source, place_source_date, network_number, network_name,
 network_source, network_source_date, type, matched_kind, matched_name, matched_network,
 is_type_stale, is_provisional, classification_source, classification_source_date,
 organization, organization_source, organization_source_date, hostname,
-is_hostname_verified, hostname_source, hostname_source_date, label, owner, session_kind,
+is_hostname_verified, hostname_source, hostname_source_date, label, owner, process, session_kind,
 session_state, session_rejoins, session_first_seen, session_last_seen,
 session_last_rejoin, session_stayed_seconds
 ```
@@ -400,6 +400,7 @@ session_last_rejoin, session_stayed_seconds
 | `hostname`, `is_hostname_verified`, `hostname_source`, `hostname_source_date`                                                                                                                   | the reverse DNS answer and its source                |
 | `label`                                                                                                                                                                                         | your label                                           |
 | `owner`                                                                                                                                                                                         | `Sighting.owner`, `unlisted`, `company` or `party-host` |
+| `process`                                                                                                                                                                                       | `Sighting.process`, the process name, empty or `null` for a console's peers |
 | `session_kind`, `session_state`, `session_rejoins`, `session_first_seen`, `session_last_seen`, `session_last_rejoin`, `session_stayed_seconds`                                 | `Sighting.session`                                   |
 
 A value the row does not hold is an empty field in CSV and `null` in JSON, and a measured zero stays 0.
@@ -1095,19 +1096,20 @@ let check = sniffer.check();
 for finding in &check.findings {
     match finding {
         Finding::Npcap(problem) => { /* Missing, Broken or Outdated(version) */ }
-        Finding::SharingOff { has_internet } => { /* no Mobile Hotspot or Internet Connection Sharing adapter */ }
+        Finding::SharingOff { has_internet, hotspot } => { /* no Mobile Hotspot or Internet Connection Sharing adapter, and what Windows says about starting Mobile Hotspot */ }
         Finding::OnlyServers(servers) => { /* servers.types counts each server type, servers.hidden the peers a rule hides */ }
         _ => {}
     }
 }
 let players = check.players;               // NotCaptured, Shown(count) or NoneShown
+let signal = check.signal;                 // Absent, Percent(0..=100), NeedsLocation or Unreadable(Message)
 ```
 
 | Type                   | Values                                                                                                                                                                                                                                               |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `check::Check`         | `findings: Vec<Finding>`, `players: Players`                                                                                                                                                                                                         |
+| `check::Check`         | `findings: Vec<Finding>`, `players: Players`, `signal: Signal`                                                                                                                                                                                       |
 | `check::Players`       | `NotCaptured`, no capture ran; `Shown(count)`, the shown peers that aren't settled servers; `NoneShown`, the list is empty, hidden or only servers                                                                                                   |
-| `check::Finding`       | `Npcap(Defect)`; `AdaptersUnlisted(ListFailure)`; `SharingOff { has_internet }`; `WrongAdapter(WrongAdapter)`; `AdapterWentAway(CaptureAdapter)`; `CaptureFailed(Fault)`; `NoConsoleSeen(NoConsole)`; `UnreadTraffic`; `DeviceFilter`; `EveryPeerHidden(Vec<HidingRule>)`; `OnlyServers(Servers)` |
+| `check::Finding`       | `Npcap(Defect)`; `AdaptersUnlisted(ListFailure)`; `SharingOff { has_internet, hotspot: Tethering }`; `WrongAdapter(WrongAdapter)`; `AdapterWentAway(CaptureAdapter)`; `CaptureFailed(Fault)`; `NoConsoleSeen(NoConsole)`; `UnreadTraffic`; `DeviceFilter`; `EveryPeerHidden(Vec<HidingRule>)`; `OnlyServers(Servers)` |
 | `check::WrongAdapter`  | `Unknown(AdapterId)`, `NoAddress(AdapterId)`, or `NotConsole { chosen, console }`, when you chose an adapter and another is the one the console joins                                                                                                  |
 | `check::NoConsole`     | `adapter`, `has_captured`, `connected: Vec<Neighbour>` Windows names on its network, the `problems` reading them, and `packets_before_console_sent`                                                                                                   |
 | `check::UnreadTraffic` | `teredo` and `ipv6`, the packets Sniffer counts but can't name a peer for                                                                                                                                                                            |
@@ -1116,9 +1118,25 @@ let players = check.players;               // NotCaptured, Shown(count) or NoneS
 | `check::Servers`       | `types: Vec<(IpType, usize)>`, the shown peers by settled type, and `hidden`, the peers a rule hides                                                                                                                                                 |
 
 Console sharing is off when no adapter holds Mobile Hotspot's or Internet Connection Sharing's address, and `has_internet` is false when no adapter reaches the internet either.
+`hotspot` is what `Parts.survey` read for the connection that reaches the internet, as [The uplink](#the-uplink) says.
 The console is missing without a capture when Windows names no device on a console adapter, and with a capture when no peer was kept, no device sent, and no unread, other-device or hardware-less packet crossed.
 A peer is a server when its IP type is `GameServer`, `Relay` or `Hosting` and the type is `Classification::Known`, so a provisional type never counts.
 The traffic, device, hidden and server problems are looked for only when `players` is `NoneShown`.
+
+### The uplink
+
+`uplink::Survey` is the trait a system implements, with the one method `read(&self) -> Uplink`, and `Sniffer::check` calls it once for each check.
+`uplink::WindowsSurvey` takes the connection that reaches the internet from `NetworkInformation::GetInternetConnectionProfile`.
+It reads Mobile Hotspot's capability with `NetworkOperatorTetheringManager::GetTetheringCapabilityFromConnectionProfile`, and whether Windows' no-connections timeout is on with `IsNoConnectionsTimeoutEnabled`.
+For a Wi-Fi connection, it reads the `wlanSignalQuality` of the interface that connection uses with `WlanQueryInterface`.
+`uplink::NoSurvey` reads nothing, for tests and a platform with no such reading, and `test_support::ScriptedSurvey::showing(uplink)` is the test's, which `TestEngine::surveying` takes.
+
+| Type                | Values                                                                                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `uplink::Uplink`    | `hotspot: Tethering`, `signal: Signal`                                                                                                                        |
+| `uplink::Tethering` | `NoInternet`; `Read { capability: Capability, is_timeout_on }`; `Unreadable(Message)`                                                                         |
+| `uplink::Capability` | `Enabled`, `GroupPolicy`, `Hardware`, `Operator`, `Sku`, `RequiredAppMissing`, `UnknownCause`, `SystemCapability`, one for each value Windows defines, and `Unlisted(i32)` for a newer one |
+| `uplink::Signal`    | `Absent`, for a wired connection; `Percent(u8)`, the percentage Windows gives; `NeedsLocation`, Windows refused while location access is off; `Unreadable(Message)` |
 
 ## Small types
 

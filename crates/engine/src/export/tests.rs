@@ -18,6 +18,7 @@ use crate::location::{AsNumber, Country, NetworkName, Place};
 use crate::lookups::ResolvedHostname;
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
+use crate::processes::ProcessName;
 use crate::rates::Rates;
 use crate::session::{Kind, Owner, State};
 use crate::sightings::{SessionSighting, Sighting, Sightings, TrafficSighting};
@@ -605,6 +606,36 @@ fn writes_the_owner_of_each_peer_as_the_class_analyse_column_names() {
             .map(|row| row.member("owner").and_then(Json::text))
             .collect::<Vec<_>>(),
         [Some("unlisted"), Some("company"), Some("party-host")]
+    );
+}
+
+#[test]
+fn writes_the_process_of_a_peer_and_leaves_a_console_peers_empty() {
+    let mut playing = sighting(address(7));
+    playing.process = ProcessName::new("cs2.exe");
+    let console = sighting(address(8));
+    let sightings = with(vec![playing, console]);
+    let now = at(1_762_527_386);
+    let saved = csv(&sightings, now);
+    assert_eq!(cell(&saved, 1, "process"), "cs2.exe");
+    assert_eq!(cell(&saved, 2, "process"), "");
+    let saved_json = json_text(&sightings, now);
+    let rows = values(&saved_json);
+    assert_eq!(
+        rows.first()
+            .and_then(|row| row.member("process"))
+            .and_then(Json::text),
+        Some("cs2.exe")
+    );
+    assert_eq!(
+        rows.get(1).and_then(|row| row.member("process")),
+        Some(&Json::Null)
+    );
+    let columns: Vec<&str> = column_names().collect();
+    let position = |name: &str| columns.iter().position(|column| *column == name);
+    assert_eq!(
+        position("process"),
+        position("owner").map(|owner| owner + 1)
     );
 }
 

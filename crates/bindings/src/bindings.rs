@@ -828,6 +828,59 @@ pub unsafe fn WinHttpSetTimeouts(
         )
     }
 }
+#[inline]
+pub unsafe fn WlanCloseHandle(
+    hclienthandle: HANDLE,
+    preserved: Option<*const core::ffi::c_void>,
+) -> u32 {
+    windows_core::link!("wlanapi.dll" "system" fn WlanCloseHandle(hclienthandle : HANDLE, preserved : *const core::ffi::c_void) -> u32);
+    unsafe { WlanCloseHandle(hclienthandle, preserved.unwrap_or(core::mem::zeroed()) as _) }
+}
+#[inline]
+pub unsafe fn WlanFreeMemory(pmemory: *const core::ffi::c_void) {
+    windows_core::link!("wlanapi.dll" "system" fn WlanFreeMemory(pmemory : *const core::ffi::c_void));
+    unsafe { WlanFreeMemory(pmemory) }
+}
+#[inline]
+pub unsafe fn WlanOpenHandle(
+    dwclientversion: u32,
+    preserved: Option<*const core::ffi::c_void>,
+    pdwnegotiatedversion: *mut u32,
+    phclienthandle: *mut HANDLE,
+) -> u32 {
+    windows_core::link!("wlanapi.dll" "system" fn WlanOpenHandle(dwclientversion : u32, preserved : *const core::ffi::c_void, pdwnegotiatedversion : *mut u32, phclienthandle : *mut HANDLE) -> u32);
+    unsafe {
+        WlanOpenHandle(
+            dwclientversion,
+            preserved.unwrap_or(core::mem::zeroed()) as _,
+            pdwnegotiatedversion as _,
+            phclienthandle as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn WlanQueryInterface(
+    hclienthandle: HANDLE,
+    pinterfaceguid: *const windows_core::GUID,
+    opcode: WLAN_INTF_OPCODE,
+    preserved: Option<*const core::ffi::c_void>,
+    pdwdatasize: *mut u32,
+    ppdata: *mut *mut core::ffi::c_void,
+    pwlanopcodevaluetype: Option<*mut WLAN_OPCODE_VALUE_TYPE>,
+) -> u32 {
+    windows_core::link!("wlanapi.dll" "system" fn WlanQueryInterface(hclienthandle : HANDLE, pinterfaceguid : *const windows_core::GUID, opcode : WLAN_INTF_OPCODE, preserved : *const core::ffi::c_void, pdwdatasize : *mut u32, ppdata : *mut *mut core::ffi::c_void, pwlanopcodevaluetype : *mut WLAN_OPCODE_VALUE_TYPE) -> u32);
+    unsafe {
+        WlanQueryInterface(
+            hclienthandle,
+            pinterfaceguid,
+            opcode,
+            preserved.unwrap_or(core::mem::zeroed()) as _,
+            pdwdatasize as _,
+            ppdata as _,
+            pwlanopcodevaluetype.unwrap_or(core::mem::zeroed()) as _,
+        )
+    }
+}
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct ACCESS_MASK(pub u32);
@@ -870,6 +923,29 @@ windows_core::imp::interface_hierarchy!(
     windows_core::IUnknown,
     windows_core::IInspectable
 );
+impl ConnectionProfile {
+    pub fn NetworkAdapter(&self) -> windows_core::Result<NetworkAdapter> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).NetworkAdapter)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub fn IsWlanConnectionProfile(&self) -> windows_core::Result<bool> {
+        let this = &windows_core::Interface::cast::<IConnectionProfile2>(self)?;
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).IsWlanConnectionProfile)(
+                windows_core::Interface::as_raw(this),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+}
 impl windows_core::RuntimeType for ConnectionProfile {
     const SIGNATURE: windows_core::imp::ConstBuffer =
         windows_core::imp::ConstBuffer::for_class::<Self, IConnectionProfile>();
@@ -1634,6 +1710,22 @@ impl Default for DNS_WKS_DATA {
         unsafe { core::mem::zeroed() }
     }
 }
+pub type DOT11_AUTH_ALGORITHM = i32;
+pub type DOT11_BSS_TYPE = i32;
+pub type DOT11_CIPHER_ALGORITHM = i32;
+pub type DOT11_MAC_ADDRESS = [u8; 6];
+pub type DOT11_PHY_TYPE = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DOT11_SSID {
+    pub uSSIDLength: u32,
+    pub ucSSID: [u8; 32],
+}
+impl Default for DOT11_SSID {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
 pub const DnsCharSetAnsi: DNS_CHARSET = 3;
 pub const DnsCharSetUnicode: DNS_CHARSET = 1;
 pub const DnsSectionAnswer: DNS_SECTION = 1;
@@ -1641,6 +1733,7 @@ pub const DnsSectionAuthority: DNS_SECTION = 2;
 pub const DnsSectionQuestion: DNS_SECTION = 0;
 pub const ENABLE_PROCESSED_OUTPUT: i32 = 1;
 pub const ENABLE_VIRTUAL_TERMINAL_PROCESSING: i32 = 4;
+pub const ERROR_ACCESS_DENIED: i32 = 5;
 pub const ERROR_BUFFER_OVERFLOW: i32 = 111;
 pub const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
 pub const ERROR_INVALID_FUNCTION: i32 = 1;
@@ -1846,6 +1939,34 @@ impl windows_core::RuntimeType for IConnectionProfile {
 #[repr(C)]
 pub struct IConnectionProfile_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
+    ProfileName: usize,
+    GetNetworkConnectivityLevel: usize,
+    GetNetworkNames: usize,
+    GetConnectionCost: usize,
+    GetDataPlanStatus: usize,
+    pub NetworkAdapter: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IConnectionProfile2,
+    IConnectionProfile2_Vtbl,
+    0xE2045145_4C9F_400C_9150_7EC7D6E2888A
+);
+impl windows_core::RuntimeType for IConnectionProfile2 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.Networking.Connectivity.IConnectionProfile2",
+    );
+}
+#[repr(C)]
+pub struct IConnectionProfile2_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    IsWwanConnectionProfile: usize,
+    pub IsWlanConnectionProfile:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
     IConnectionProfileFilter,
@@ -2011,6 +2132,14 @@ impl windows_core::RuntimeType for INetworkAdapter {
 #[repr(C)]
 pub struct INetworkAdapter_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
+    OutboundMaxBitsPerSecond: usize,
+    InboundMaxBitsPerSecond: usize,
+    IanaInterfaceType: usize,
+    NetworkItem: usize,
+    pub NetworkAdapterId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::GUID,
+    ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
     INetworkInformationStatics,
@@ -2156,7 +2285,12 @@ impl windows_core::RuntimeType for INetworkOperatorTetheringManagerStatics2 {
 #[repr(C)]
 pub struct INetworkOperatorTetheringManagerStatics2_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
-    GetTetheringCapabilityFromConnectionProfile: usize,
+    pub GetTetheringCapabilityFromConnectionProfile:
+        unsafe extern "system" fn(
+            *mut core::ffi::c_void,
+            *mut core::ffi::c_void,
+            *mut TetheringCapability,
+        ) -> windows_core::HRESULT,
     pub CreateFromConnectionProfile: unsafe extern "system" fn(
         *mut core::ffi::c_void,
         *mut core::ffi::c_void,
@@ -3382,6 +3516,18 @@ windows_core::imp::interface_hierarchy!(
     windows_core::IUnknown,
     windows_core::IInspectable
 );
+impl NetworkAdapter {
+    pub fn NetworkAdapterId(&self) -> windows_core::Result<windows_core::GUID> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).NetworkAdapterId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+}
 impl windows_core::RuntimeType for NetworkAdapter {
     const SIGNATURE: windows_core::imp::ConstBuffer =
         windows_core::imp::ConstBuffer::for_class::<Self, INetworkAdapter>();
@@ -3543,6 +3689,22 @@ impl NetworkOperatorTetheringManager {
                 &mut result__,
             )
             .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    pub fn GetTetheringCapabilityFromConnectionProfile<P0>(
+        profile: P0,
+    ) -> windows_core::Result<TetheringCapability>
+    where
+        P0: windows_core::Param<ConnectionProfile>,
+    {
+        Self::INetworkOperatorTetheringManagerStatics2(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).GetTetheringCapabilityFromConnectionProfile)(
+                windows_core::Interface::as_raw(this),
+                profile.param().abi(),
+                &mut result__,
+            )
+            .map(|| result__)
         })
     }
     pub fn CreateFromConnectionProfile<P0>(profile: P0) -> windows_core::Result<Self>
@@ -4494,6 +4656,52 @@ pub type WINHTTP_STATUS_CALLBACK = Option<
         dwstatusinformationlength: u32,
     ),
 >;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WLAN_ASSOCIATION_ATTRIBUTES {
+    pub dot11Ssid: DOT11_SSID,
+    pub dot11BssType: DOT11_BSS_TYPE,
+    pub dot11Bssid: DOT11_MAC_ADDRESS,
+    pub dot11PhyType: DOT11_PHY_TYPE,
+    pub uDot11PhyIndex: u32,
+    pub wlanSignalQuality: WLAN_SIGNAL_QUALITY,
+    pub ulRxRate: u32,
+    pub ulTxRate: u32,
+}
+impl Default for WLAN_ASSOCIATION_ATTRIBUTES {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WLAN_CONNECTION_ATTRIBUTES {
+    pub isState: WLAN_INTERFACE_STATE,
+    pub wlanConnectionMode: WLAN_CONNECTION_MODE,
+    pub strProfileName: [u16; 256],
+    pub wlanAssociationAttributes: WLAN_ASSOCIATION_ATTRIBUTES,
+    pub wlanSecurityAttributes: WLAN_SECURITY_ATTRIBUTES,
+}
+impl Default for WLAN_CONNECTION_ATTRIBUTES {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type WLAN_CONNECTION_MODE = i32;
+pub type WLAN_INTERFACE_STATE = i32;
+pub type WLAN_INTF_OPCODE = i32;
+pub type WLAN_OPCODE_VALUE_TYPE = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WLAN_SECURITY_ATTRIBUTES {
+    pub bSecurityEnabled: windows_core::BOOL,
+    pub bOneXEnabled: windows_core::BOOL,
+    pub dot11AuthAlgorithm: DOT11_AUTH_ALGORITHM,
+    pub dot11CipherAlgorithm: DOT11_CIPHER_ALGORITHM,
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct WLAN_SIGNAL_QUALITY(pub u32);
 pub const WinHttpConnectFailureCount: WINHTTP_REQUEST_STAT_ENTRY = 0;
 pub const WinHttpProxyFailureCount: WINHTTP_REQUEST_STAT_ENTRY = 1;
 pub const WinHttpProxyTlsHandshakeClientLeg1Size: WINHTTP_REQUEST_STAT_ENTRY = 12;
@@ -4616,3 +4824,4 @@ impl windows_core::RuntimeName for XmlLoadSettings {
 }
 unsafe impl Send for XmlLoadSettings {}
 unsafe impl Sync for XmlLoadSettings {}
+pub const wlan_intf_opcode_current_connection: WLAN_INTF_OPCODE = 7;

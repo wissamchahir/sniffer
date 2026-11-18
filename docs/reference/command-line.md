@@ -467,6 +467,7 @@ Usage: `sniffer check [--adapter ID] [--for N] [--json]`
 Checks the setup from real state and prints each problem with what to do about it, then exits with 0 when it found nothing wrong, and with 1 when it found one problem or more.
 Without `--for`, it starts no capture: it reads Npcap, the adapter list, the adapter Automatic picks or `--adapter` names, and, for a console adapter, the devices Windows names on its network.
 With `--for N`, it also captures for N seconds on that adapter, then checks the console and the peers the capture kept.
+It also reads the Wi-Fi signal of the adapter that reaches the internet, and prints it on its own line when that adapter is Wi-Fi.
 It changes nothing in Windows, and a problem that points to a Windows setting names its page, which you open yourself.
 
 From a test run on a PC whose only adapter is its Wi-Fi:
@@ -499,7 +500,7 @@ No players show.
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | Npcap is missing, too old or can't load       | Npcap's state, as `sniffer status` reads it                                                                          |
 | The adapters can't be listed                  | The adapter list, as `sniffer adapters` reads it                                                                     |
-| Console sharing is off                        | No adapter holds Mobile Hotspot's or Internet Connection Sharing's address, with or without an internet connection   |
+| Console sharing is off                        | No adapter holds Mobile Hotspot's or Internet Connection Sharing's address, with or without an internet connection, and what Windows says about starting Mobile Hotspot |
 | The adapter you chose is wrong                | It isn't there, has no IPv4 address, or isn't the one the console joins while another adapter is                     |
 | No device on the console's adapter            | Windows' neighbour table and Mobile Hotspot's client list name none; with `--for`, also that none sent a game packet |
 | The adapter went away, or the capture stopped | The capture's state, with `--for`                                                                                    |
@@ -518,6 +519,17 @@ With `--json`, it prints `capture_seconds`, `null` without `--for`, `peers_shown
 Each `why` is the same text the text output prints under its title, built once for both.
 When packets arrived from internet addresses before any device sent to them, `No console sent a packet Sniffer keeps` adds to its `why` how many came, such as `26 packets came from internet addresses no device had sent to yet.`, and Sniffer leaves those packets out of the peers.
 With a problem, it exits with 1 and writes the error `reported`.
+
+When Mobile Hotspot is off and the PC has internet, `Console sharing is off` adds to its `why` what Windows says about starting it, from `NetworkOperatorTetheringManager.GetTetheringCapabilityFromConnectionProfile` for the connection that reaches the internet.
+Each of Windows' eight capability values has its own sentence and its own next step, and a value this Sniffer doesn't know is quoted with its number.
+When Windows allows Mobile Hotspot, the `why` also says whether Windows' no-connections timeout is on, read with `NetworkOperatorTetheringManager.IsNoConnectionsTimeoutEnabled`.
+With the timeout on, Windows turns Mobile Hotspot off by itself 5 minutes after the last device leaves.
+
+The Wi-Fi signal line shows the percentage in `wlanSignalQuality`, which Windows' Native Wi-Fi API gives through `WlanQueryInterface`.
+A value of 0 means a signal of -100 dBm, and a value of 100 means -50 dBm.
+The line comes from the Wi-Fi interface of the connection that reaches the internet, so a wired connection prints no line and has `null` for `wifi_signal`.
+When location access is off, Windows refuses the read, and the line says so and names the Windows setting.
+In `--json`, `wifi_signal` is `null` or an object with the `percent`, the `source` and the `problem`, where `percent` is `null` when Windows gave none and `problem` is `null` when it did.
 
 #### Options
 
@@ -541,6 +553,7 @@ From a test run of `sniffer check --json` on a PC with console sharing off:
 {
   "capture_seconds": null,
   "peers_shown": null,
+  "wifi_signal": null,
   "problems": [
     {
       "kind": "sharing_off",
@@ -549,6 +562,21 @@ From a test run of `sniffer check --json` on a PC with console sharing off:
       "what_to_do": "for a console on Wi-Fi, turn on Mobile Hotspot in Windows: Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot); for a console on a cable, turn on Internet Connection Sharing in Windows: Network Connections, the adapter with internet, Properties, Sharing. Sniffer never changes either."
     }
   ]
+}
+```
+
+From a test run of `sniffer check --json` where Windows reported a Wi-Fi signal of 72% and nothing was wrong:
+
+```json
+{
+  "capture_seconds": null,
+  "peers_shown": null,
+  "wifi_signal": {
+    "percent": 72,
+    "source": "Windows' Native Wi-Fi API (WlanQueryInterface)",
+    "problem": null
+  },
+  "problems": []
 }
 ```
 
@@ -729,6 +757,7 @@ With `--numbers REPORT`, once players joined, the `lobby` reads like this:
 `.csv` writes RFC 4180 with CRLF line ends and a header row, and a field with a comma, quote or line break is quoted with its quotes doubled.
 `.json` writes one array of objects with the same names as keys.
 A CSV cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a hostile hostname or label cannot run as a spreadsheet formula.
+The `process` column names the process that sent or received the peer's latest packet when Sniffer captures this computer, as the Process column of `watch` does, and is empty in CSV and `null` in JSON for a console's peers.
 A value the row does not hold is empty in CSV and `null` in JSON, and every value is raw: bytes and packets are numbers, and times, including each source's date, are RFC 3339 UTC, with a fraction only when the time has one.
 A source is the list or lookup that gave a value, such as `DB-IP dbip-country-lite`, `RDAP` or `reverse DNS`.
 Hidden peers stay out, as they do in the frame.
@@ -739,9 +768,9 @@ The header names every column the engine holds for a row, and [engine-api.md](..
 From a test capture of two peers:
 
 ```text
-address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,sent_packets_peak,sent_packets_peak_bytes,sent_packets_peak_at,sent_bytes_peak_packets,sent_bytes_peak,sent_bytes_peak_at,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,received_packets_peak,received_packets_peak_bytes,received_packets_peak_at,received_bytes_peak_packets,received_bytes_peak,received_bytes_peak_at,remote_ports_first,remote_ports_last,remote_ports_between,remote_ports_has_more,remote_ports_changes,local_ports_first,local_ports_last,local_ports_between,local_ports_has_more,local_ports_changes,received_gap_count,received_gap_smallest,received_gap_lower_quartile,received_gap_median,received_gap_upper_quartile,received_gap_largest,hop_limit,hops,hops_changes,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,owner,session_kind,session_state,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
-81.2.69.160,GB,DB-IP dbip-country-lite,2026-11-11T00:00:00Z,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,unlisted,,,,,,,,
-198.51.100.7,,,,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,,,,,local,list,IANA,,false,false,IANA iana,2026-11-11T00:00:00Z,,,,,,,,,unlisted,,,,,,,,
+address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,sent_packets_peak,sent_packets_peak_bytes,sent_packets_peak_at,sent_bytes_peak_packets,sent_bytes_peak,sent_bytes_peak_at,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,received_packets_peak,received_packets_peak_bytes,received_packets_peak_at,received_bytes_peak_packets,received_bytes_peak,received_bytes_peak_at,remote_ports_first,remote_ports_last,remote_ports_between,remote_ports_has_more,remote_ports_changes,local_ports_first,local_ports_last,local_ports_between,local_ports_has_more,local_ports_changes,received_gap_count,received_gap_smallest,received_gap_lower_quartile,received_gap_median,received_gap_upper_quartile,received_gap_largest,hop_limit,hops,hops_changes,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,owner,process,session_kind,session_state,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
+81.2.69.160,GB,DB-IP dbip-country-lite,2026-11-11T00:00:00Z,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,unlisted,,,,,,,,,
+198.51.100.7,,,,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,,,,,local,list,IANA,,false,false,IANA iana,2026-11-11T00:00:00Z,,,,,,,,,unlisted,,,,,,,,,
 ```
 
 #### Options

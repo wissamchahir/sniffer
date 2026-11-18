@@ -127,7 +127,7 @@ A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer.rs`
 
 ### The setup check
 
-`Sniffer::check` in `crates/engine/src/sniffer.rs` joins one read of the capture's snapshot, the adapter list, the devices Windows names on the console's adapter and, once a capture ran, the sightings into findings, so a front end learns what is wrong with the setup from one call.
+`Sniffer::check` in `crates/engine/src/sniffer.rs` joins one read of the capture's snapshot, the adapter list, the devices Windows names on the console's adapter, what Windows says about the uplink and, once a capture ran, the sightings into findings, so a front end learns what is wrong with the setup from one call.
 Each finding is a value, and the program words it, with the Windows setting that fixes it, in `crates/app/src/wording/check.rs`.
 The check changes nothing: it reads state the services already hold.
 

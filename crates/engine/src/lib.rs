@@ -60,6 +60,7 @@ pub mod test_support;
 pub mod text;
 mod time;
 pub mod times;
+pub mod uplink;
 pub mod watch;
 pub mod watching;
 

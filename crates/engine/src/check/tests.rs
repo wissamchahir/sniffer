@@ -18,9 +18,10 @@ use crate::session::Owner;
 use crate::sightings::{Sighting, Sightings};
 use crate::sniffer::{Need, Readiness, Sniffer};
 use crate::test_support::{
-    GOOGLE, HOTSPOT, HOTSPOT_ID, Opening, Scratch, ScriptedNeighbours, TestCapture, TestEngine,
-    WI_FI_DESCRIPTION, WI_FI_ID, adapter, hotspot, outdated_npcap, until, wi_fi,
+    GOOGLE, HOTSPOT, HOTSPOT_ID, Opening, Scratch, ScriptedNeighbours, ScriptedSurvey, TestCapture,
+    TestEngine, WI_FI_DESCRIPTION, WI_FI_ID, adapter, hotspot, outdated_npcap, until, wi_fi,
 };
+use crate::uplink::{Capability, Signal, Tethering, Uplink};
 use crate::watching::DeviceChoice;
 
 const QUAD9: Ipv4Addr = Ipv4Addr::new(9, 9, 9, 9);
@@ -145,7 +146,13 @@ fn says_when_the_adapters_cannot_be_listed() {
 #[test]
 fn says_sharing_is_off_when_only_this_pc_has_an_adapter() {
     let check = checked(computer(vec![wi_fi()]), None);
-    assert_eq!(check.findings, [Finding::SharingOff { has_internet: true }]);
+    assert_eq!(
+        check.findings,
+        [Finding::SharingOff {
+            has_internet: true,
+            hotspot: Tethering::NoInternet,
+        }]
+    );
 }
 
 #[test]
@@ -158,9 +165,60 @@ fn says_sharing_is_off_and_nothing_reaches_the_internet() {
     assert_eq!(
         check.findings,
         [Finding::SharingOff {
-            has_internet: false
+            has_internet: false,
+            hotspot: Tethering::NoInternet,
         }]
     );
+}
+
+fn checked_uplink(capture: TestCapture, uplink: Uplink) -> Check {
+    let scratch = Scratch::new();
+    let sniffer = TestEngine::default()
+        .capturing(capture)
+        .keeping(&scratch)
+        .naming(connected())
+        .surveying(ScriptedSurvey::showing(uplink))
+        .build()
+        .expect("the services start");
+    assert_eq!(
+        sniffer.ready(&[Need::Settled(None)], None, &|| false),
+        Readiness::Ready
+    );
+    let check = sniffer.check();
+    assert_eq!(sniffer.stop(), Ok(()));
+    check
+}
+
+#[test]
+fn carries_what_windows_says_about_the_hotspot_into_the_sharing_finding() {
+    let hotspot = Tethering::Read {
+        capability: Capability::GroupPolicy,
+        is_timeout_on: true,
+    };
+    let uplink = Uplink {
+        hotspot: hotspot.clone(),
+        signal: Signal::Absent,
+    };
+    let check = checked_uplink(computer(vec![wi_fi()]), uplink);
+    assert_eq!(
+        check.findings,
+        [Finding::SharingOff {
+            has_internet: true,
+            hotspot,
+        }]
+    );
+}
+
+#[test]
+fn carries_the_wi_fi_signal_whether_or_not_anything_is_wrong() {
+    for adapters in [vec![wi_fi()], vec![wi_fi(), hotspot()]] {
+        let uplink = Uplink {
+            hotspot: Tethering::NoInternet,
+            signal: Signal::Percent(72),
+        };
+        let check = checked_uplink(computer(adapters), uplink);
+        assert_eq!(check.signal, Signal::Percent(72));
+    }
 }
 
 #[test]
@@ -229,6 +287,7 @@ fn finds_nothing_before_it_has_read_npcap_or_the_adapters() {
         adapters: Adapters::default(),
         neighbourhood: None,
         sightings: None,
+        uplink: Uplink::default(),
     };
     assert_eq!(assess(&evidence), Check::default());
 }
@@ -663,6 +722,7 @@ fn capturing_with(sightings: Sightings) -> Check {
         adapters: Adapters::default(),
         neighbourhood: None,
         sightings: Some(sightings),
+        uplink: Uplink::default(),
     })
 }
 

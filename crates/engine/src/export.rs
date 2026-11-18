@@ -185,6 +185,14 @@ const TRAILING_COLUMNS: &[Column] = &[
         cell: |sighting, _| Cell::Text(owner_key(sighting.owner).to_owned()),
     },
     Column {
+        name: "process",
+        cell: |sighting, _| {
+            sighting.process.as_ref().map_or(Cell::Unknown, |process| {
+                Cell::Text(process.as_str().to_owned())
+            })
+        },
+    },
+    Column {
         name: "session_kind",
         cell: |sighting, _| {
             session_cell(sighting, |session| {

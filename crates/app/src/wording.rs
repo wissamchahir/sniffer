@@ -32,7 +32,9 @@ pub(crate) use capture::{
     npcap_problem, offer, origin, process_failure, seen_by, summary, this_computer, unlisted,
     watching, watching_process,
 };
-pub(crate) use check::{CHECK_COMMAND, Captured, check, check_problem};
+pub(crate) use check::{
+    CHECK_COMMAND, Captured, SIGNAL_SOURCE, check, check_problem, signal_percent, signal_problem,
+};
 pub(crate) use completion::{
     COMPLETER_HEAD, COMPLETER_TAIL, COMPLETION_ARGUMENTS, COMPLETION_COMMAND, COMPLETION_SHELL,
     NO_VALUE,

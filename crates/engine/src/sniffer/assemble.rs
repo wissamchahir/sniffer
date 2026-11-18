@@ -32,6 +32,9 @@ use crate::service::{
 use crate::session::{Numbers, Owners, Session, SessionService};
 use crate::special::Registry;
 use crate::storage::{Event, StorageService, Stored};
+#[cfg(windows)]
+use crate::uplink::WindowsSurvey;
+use crate::uplink::{NoSurvey, Survey};
 
 #[derive(Default)]
 pub(super) struct Wiring(OnceLock<StartError>);
@@ -71,6 +74,7 @@ pub struct Parts {
     pub lists: Arc<dyn Hasher>,
     pub line: Box<dyn Pinger>,
     pub neighbours: Box<dyn Neighbours>,
+    pub survey: Box<dyn Survey>,
     pub zones: Box<dyn ZoneClock>,
     pub owners: Arc<dyn Owners>,
     pub clock: Clock,
@@ -87,6 +91,7 @@ impl Parts {
             lists: Arc::new(NoLists),
             line: Box::new(NoPinger),
             neighbours: Box::new(NoNeighbours),
+            survey: Box::new(NoSurvey),
             zones: Box::new(NoZoneClock),
             owners: Arc::new(NetworkOwners::built_in()),
             clock: Clock::system(),
@@ -104,6 +109,7 @@ impl Parts {
             lists: Arc::new(WindowsHasher),
             line: Box::new(WindowsPinger),
             neighbours: Box::new(WindowsNeighbours),
+            survey: Box::new(WindowsSurvey),
             zones: Box::new(WindowsZoneClock::default()),
             owners: Arc::new(NetworkOwners::built_in()),
             clock: Clock::system(),
