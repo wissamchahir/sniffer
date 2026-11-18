@@ -407,7 +407,7 @@ impl Lists {
             place: locations
                 .placed(ip_address)
                 .and_then(|(place, origin)| self.sourced(place, origin)),
-            network: locations.locate(ip_address).network.and_then(|network| {
+            network: locations.network(ip_address).and_then(|network| {
                 self.source_of(ListKind::is_networks).map(|source| Sourced {
                     value: network,
                     source,

@@ -1228,3 +1228,51 @@ fn stopping_ends_the_capture_service() {
             .any(|feed| matches!(feed, Feed::Closed(_)))
     );
 }
+
+#[test]
+fn reads_the_same_sightings_again_without_placing_or_classifying_the_peer_again() {
+    let sniffer = TestEngine::default()
+        .capturing(one_pc())
+        .build()
+        .expect("the services start");
+    assert!(sniffer.capture.has_sent(Command::start()));
+    assert!(until(&sniffer.changes, || {
+        sniffer
+            .capture
+            .read(|capturing| capturing.peers().count() == 1)
+    }));
+    assert!(sniffer.lists.has_gone_idle());
+    assert!(sniffer.lookups.has_gone_idle());
+    let counts = || {
+        let remembered = sniffer.remembered.lock().recovered();
+        (remembered.fresh, remembered.classified)
+    };
+    let first = sniffer.sightings();
+    assert_eq!(counts(), (1, 1));
+    let second = sniffer.sightings();
+    assert_eq!(
+        counts(),
+        (1, 1),
+        "the second read placed and classified no one"
+    );
+    assert_eq!(second, first);
+    let placed = sniffer.lists.read(|lists| lists.located(GOOGLE));
+    let [row] = second.rows.as_slice() else {
+        panic!("one row for the one peer");
+    };
+    assert_eq!(
+        (
+            row.country.clone(),
+            row.place.clone(),
+            row.network.clone(),
+            row.is_tunnel
+        ),
+        (
+            placed.country.map(|country| country.value),
+            placed.place.map(|place| place.value),
+            placed.network.map(|network| network.value),
+            placed.is_tunnel
+        )
+    );
+    assert_eq!(sniffer.stop(), Ok(()));
+}

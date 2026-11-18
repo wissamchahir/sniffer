@@ -8,7 +8,7 @@ use super::geofeed::{Geofeed, Stated};
 use super::reader::BuiltIn;
 use super::reader::{Cities, MaxMindDatabase, MaxMindLayout};
 use crate::block::Subnet;
-use crate::location::{AsNumber, Country, Location, Place, Zone};
+use crate::location::{AsNumber, Country, Location, NetworkName, Place, Zone};
 use crate::special::{PublicAddress, SpecialBlocks};
 
 #[derive(Clone, Debug, Default)]
@@ -84,11 +84,12 @@ impl Locations {
         let converted_address = address.into();
         Location {
             country: self.country(converted_address).map(|(country, _)| country),
-            network: self
-                .networks
-                .as_ref()
-                .and_then(|database| database.network(converted_address)),
+            network: self.network(converted_address),
         }
+    }
+
+    pub(crate) fn network(&self, address: IpAddr) -> Option<NetworkName> {
+        self.networks.as_ref()?.network(address)
     }
 
     pub(crate) fn country(&self, address: IpAddr) -> Option<(Country, Origin)> {

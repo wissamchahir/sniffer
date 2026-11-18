@@ -32,9 +32,10 @@ pub use lifecycle::{Cause, FinishError, Handle, Stopped};
 pub(crate) use lifecycle::{FINISH_PATIENCE, cause_of};
 use lifecycle::{Lifecycle, Running};
 pub use mailbox::DATAGRAM_CEILING;
+#[cfg(test)]
 pub(crate) use mailbox::MAILBOX_CEILING;
 pub use mailbox::{Cancel, Commands, Mailbox};
-use mailbox::{Inbox, Letter};
+use mailbox::{Inbox, Letter, Letters};
 pub use mailbox::{Reply, Sink};
 use publisher::Unannounced;
 #[cfg(test)]
@@ -59,6 +60,8 @@ pub trait Service: Send + Sized + 'static {
     type State: Clone + Send + Sync + 'static;
 
     const THREAD: &str;
+
+    const IS_FLOODED: bool = false;
 
     fn begin(&mut self, _now: Moment) {}
 
@@ -257,7 +260,7 @@ where
 {
     let doorbell = changes.doorbell();
     let lifecycle = Arc::new(Lifecycle::new(doorbell.deaths()));
-    let (letters, letters_inbox) = mpsc::sync_channel(MAILBOX_CEILING);
+    let (letters, letters_inbox) = Letters::<S>::open();
     let (commands, commands_inbox) = mpsc::channel();
     let (ended, ending) = mpsc::sync_channel(1);
     let backlog = Arc::new(AtomicU64::new(0));

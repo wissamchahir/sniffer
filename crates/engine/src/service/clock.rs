@@ -1,14 +1,12 @@
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
-#[cfg(any(test, feature = "testing"))]
-use std::sync::mpsc::SyncSender;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
 
 #[cfg(any(test, feature = "testing"))]
 use super::Service;
 #[cfg(any(test, feature = "testing"))]
-use super::mailbox::Letter;
+use super::mailbox::Letters;
 #[cfg(any(test, feature = "testing"))]
 use super::stepping::{self, Stepping};
 
@@ -80,11 +78,8 @@ impl Clock {
     }
 
     #[cfg(any(test, feature = "testing"))]
-    pub(super) fn follow<S>(
-        &self,
-        letters: SyncSender<Letter<S>>,
-        presence: Arc<stepping::Presence>,
-    ) where
+    pub(super) fn follow<S>(&self, letters: Letters<S>, presence: Arc<stepping::Presence>)
+    where
         S: Service,
     {
         if let Some(stepping) = &self.stepping {

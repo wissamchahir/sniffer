@@ -45,9 +45,9 @@ use crate::service::{
 use crate::session::{Numbers, Owner, Owners, Session, SessionService};
 use crate::setting::Setting;
 use crate::sightings::{
-    DeviceSighting, Placings, RowContext, SessionSighting, Sighting, Sightings, SourcedHostnames,
-    SourcedRegistrations, TrafficSighting, classification_source, give_rate_factors, listings,
-    organization_of, owned_texts, sourced_maps,
+    DeviceSighting, Placings, Remembered, RowContext, SessionSighting, Sighting, Sightings,
+    SourcedHostnames, SourcedRegistrations, TrafficSighting, classification_source,
+    give_rate_factors, listings, organization_of, owned_texts, sourced_maps,
 };
 use crate::special::Registry;
 use crate::storage::{
@@ -89,6 +89,7 @@ pub struct Sniffer {
     owners: Arc<dyn Owners>,
     zones: Box<dyn ZoneClock>,
     alerts: Mutex<Tracker>,
+    remembered: Mutex<Remembered>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -629,8 +630,17 @@ impl Sniffer {
         answered: &AnswerSet,
         devices: &Devices,
     ) -> (Vec<Observed>, Placings, Vec<DeviceSighting>) {
-        self.lists_handle()
-            .read(|lists| listings(lists, addresses, answered, devices))
+        self.lists_handle().read_revised(|lists, revision| {
+            let mut remembered = self.remembered.lock().recovered();
+            listings(
+                lists,
+                revision,
+                &mut remembered,
+                addresses,
+                answered,
+                devices,
+            )
+        })
     }
 
     fn labels_and_notes(
@@ -735,6 +745,7 @@ impl Sniffer {
             owners,
             zones,
             alerts: Mutex::default(),
+            remembered: Mutex::default(),
         })
     }
 

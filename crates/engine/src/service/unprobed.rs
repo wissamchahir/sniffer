@@ -1,8 +1,6 @@
-use std::sync::mpsc::SyncSender;
-
 use super::Service;
 use super::clock::Clock;
-use super::mailbox::Letter;
+use super::mailbox::{Letter, Letters};
 use super::publisher::Doorbell;
 
 pub(crate) struct OnThisThread;
@@ -19,7 +17,7 @@ impl Probe {
         Self
     }
 
-    pub(super) fn follow<S: Service>(&self, _clock: &Clock, _letters: &SyncSender<Letter<S>>) {}
+    pub(super) fn follow<S: Service>(&self, _clock: &Clock, _letters: &Letters<S>) {}
 
     pub(super) fn enter(&self) -> Visit {
         Visit
@@ -31,7 +29,7 @@ impl Probe {
 
     pub(super) fn waited_to_drain(&self) {}
 
-    pub(super) fn errand<S: Service>(&self, _letters: &SyncSender<Letter<S>>) -> Errand {
+    pub(super) fn errand<S: Service>(&self, _letters: &Letters<S>) -> Errand {
         Errand
     }
 }

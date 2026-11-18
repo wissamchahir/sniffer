@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, SyncSender};
+use std::sync::mpsc::Sender;
 
 use super::Service;
 use super::clock::Clock;
-use super::mailbox::Letter;
+use super::mailbox::{Letter, Letters};
 use super::publisher::Doorbell;
 use super::stepping::{self, Entered, Presence};
 
@@ -28,7 +28,7 @@ impl Probe {
         }
     }
 
-    pub(super) fn follow<S>(&self, clock: &Clock, letters: &SyncSender<Letter<S>>)
+    pub(super) fn follow<S>(&self, clock: &Clock, letters: &Letters<S>)
     where
         S: Service,
     {
@@ -51,7 +51,7 @@ impl Probe {
         self.doorbell.ring();
     }
 
-    pub(super) fn errand<S>(&self, letters: &SyncSender<Letter<S>>) -> Errand
+    pub(super) fn errand<S>(&self, letters: &Letters<S>) -> Errand
     where
         S: Service,
     {
@@ -60,7 +60,7 @@ impl Probe {
         Errand {
             errands: Arc::clone(&self.errands),
             ring: Arc::new(move || {
-                drop(cloned_letters.try_send(Letter::Ring));
+                cloned_letters.ring();
             }),
         }
     }

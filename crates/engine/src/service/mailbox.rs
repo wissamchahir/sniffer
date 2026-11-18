@@ -27,10 +27,73 @@ pub(super) enum Letter<S: Service> {
     Idle(Sender<()>),
 }
 
+#[derive(Debug)]
+pub(super) enum Letters<S: Service> {
+    Flooded(SyncSender<Letter<S>>),
+    Growing(Sender<Letter<S>>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Posted {
+    Sent,
+    Full,
+    Closed,
+}
+
+impl<S: Service> Letters<S> {
+    pub(super) fn open() -> (Self, Receiver<Letter<S>>) {
+        if S::IS_FLOODED {
+            let (sender, receiver) = mpsc::sync_channel(MAILBOX_CEILING);
+            (Self::Flooded(sender), receiver)
+        } else {
+            let (sender, receiver) = mpsc::channel();
+            (Self::Growing(sender), receiver)
+        }
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub(super) fn has_waited_to_post(&self, letter: Letter<S>) -> bool {
+        match self {
+            Self::Flooded(sender) => sender.send(letter).is_ok(),
+            Self::Growing(sender) => sender.send(letter).is_ok(),
+        }
+    }
+
+    pub(super) fn ring(&self) {
+        self.post(Letter::Ring);
+    }
+
+    pub(super) fn post(&self, letter: Letter<S>) -> Posted {
+        match self {
+            Self::Flooded(sender) => match sender.try_send(letter) {
+                Ok(()) => Posted::Sent,
+                Err(TrySendError::Full(_)) => Posted::Full,
+                Err(TrySendError::Disconnected(_)) => Posted::Closed,
+            },
+            Self::Growing(sender) => {
+                if sender.send(letter).is_ok() {
+                    Posted::Sent
+                } else {
+                    Posted::Closed
+                }
+            }
+        }
+    }
+}
+
+impl<S: Service> Clone for Letters<S> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Flooded(sender) => Self::Flooded(sender.clone()),
+            Self::Growing(sender) => Self::Growing(sender.clone()),
+        }
+    }
+}
+
 pub(super) struct Inbox<S: Service> {
     pub(super) letters: Receiver<Letter<S>>,
     pub(super) commands: Receiver<S::Command>,
-    pub(super) sender: SyncSender<Letter<S>>,
+    pub(super) sender: Letters<S>,
     pub(super) backlog: Arc<AtomicU64>,
     pub(super) pending: Arc<AtomicU64>,
     pub(super) probe: Probe,
@@ -59,7 +122,7 @@ impl<S: Service> Inbox<S> {
 
 #[derive(Debug)]
 pub struct Commands<S: Service> {
-    pub(super) letters: SyncSender<Letter<S>>,
+    pub(super) letters: Letters<S>,
     pub(super) outbox: Sender<S::Command>,
     pub(super) lifecycle: Arc<Lifecycle>,
     pub(super) pending: Arc<AtomicU64>,
@@ -76,27 +139,24 @@ impl<S: Service> Commands<S> {
         self.pending.fetch_add(1, Ordering::SeqCst);
         let is_sent = self.lifecycle.is_accepting_letters()
             && self.outbox.send(command).is_ok()
-            && !matches!(
-                self.letters.try_send(Letter::Ring),
-                Err(TrySendError::Disconnected(_))
-            );
+            && self.letters.post(Letter::Ring) != Posted::Closed;
         self.pending.fetch_sub(1, Ordering::Relaxed);
         is_sent
     }
 
     #[cfg(test)]
     pub(super) fn has_posted(&self, letter: Letter<S>) -> bool {
-        self.letters.try_send(letter).is_ok()
+        self.letters.post(letter) == Posted::Sent
     }
 
     pub(super) fn stop(&self) {
         self.lifecycle.ask_to_stop();
-        drop(self.letters.try_send(Letter::Ring));
+        self.letters.ring();
     }
 
     pub(super) fn finish(&self) {
         self.lifecycle.ask_to_finish();
-        drop(self.letters.try_send(Letter::Ring));
+        self.letters.ring();
     }
 }
 
@@ -113,7 +173,7 @@ impl<S: Service> Clone for Commands<S> {
 
 #[derive(Debug)]
 pub struct Mailbox<S: Service> {
-    pub(super) letters: SyncSender<Letter<S>>,
+    pub(super) letters: Letters<S>,
     pub(super) lifecycle: Arc<Lifecycle>,
     pub(super) backlog: Arc<AtomicU64>,
     pub(super) left_behind: Arc<AtomicU64>,
@@ -172,14 +232,14 @@ impl<S: Service> Mailbox<S> {
                 backlog.fetch_sub(count, Ordering::SeqCst);
                 return true;
             }
-            match letters.try_send(Letter::Event(wrap(item), count)) {
-                Ok(()) => true,
-                Err(TrySendError::Full(_)) => {
+            match letters.post(Letter::Event(wrap(item), count)) {
+                Posted::Sent => true,
+                Posted::Full => {
                     left_behind.fetch_add(count, Ordering::Relaxed);
                     backlog.fetch_sub(count, Ordering::SeqCst);
                     true
                 }
-                Err(TrySendError::Disconnected(_)) => {
+                Posted::Closed => {
                     backlog.fetch_sub(count, Ordering::SeqCst);
                     false
                 }
