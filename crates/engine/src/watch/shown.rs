@@ -16,7 +16,7 @@ use crate::peers::Traffic;
 use crate::processes::ProcessName;
 use crate::rates::{Factors, Rate};
 use crate::recorder::RecordingFailure;
-use crate::session::{Kind, Owner, State};
+use crate::session::{Kind, Lobby, Owner, State};
 use crate::sightings::{SessionSighting, Sighting};
 use crate::source::Sourced;
 use crate::storage::Problem;
@@ -41,7 +41,7 @@ struct Watched {
 #[derive(Debug, PartialEq)]
 enum ShownCapture {
     Checking(Option<Result<Npcap, Defect>>),
-    Ready(Box<Snapshot>, Table),
+    Ready(Box<Snapshot>, Box<Table>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -50,6 +50,7 @@ struct Table {
     devices: Vec<(IpAddr, Option<Sourced<String>>)>,
     rows: Vec<Row>,
     is_measured: bool,
+    lobby: Option<Lobby>,
     problems: Vec<Problem>,
 }
 
@@ -128,7 +129,7 @@ impl Shown {
             can_tell_devices_apart: capture.can_tell_devices_apart,
         });
         let capture_view = if capture.is_npcap_ready() {
-            ShownCapture::Ready(Box::new(shown_capture(capture)), Table::of(view))
+            ShownCapture::Ready(Box::new(shown_capture(capture)), Box::new(Table::of(view)))
         } else {
             ShownCapture::Checking(capture.npcap)
         };
@@ -163,6 +164,7 @@ impl Table {
                 .map(|sighting| Row::of(sighting, view))
                 .collect(),
             is_measured: sightings.is_measured,
+            lobby: sightings.lobby,
             problems: sightings.problems.clone(),
         }
     }

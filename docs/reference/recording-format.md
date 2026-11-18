@@ -43,6 +43,7 @@ A recording holds no SYN from an address before your device sends to it, as it h
 The adapter's ID is in capitals, without Npcap's `\Device\NPF_` prefix.
 In a note, each control or white-space character becomes a space, and the note is trimmed at both ends.
 Six notes mark what you do at the console: `home`, `joining`, `playing`, `idle`, `party on` and `party off`, and any other text is kept as it is.
+A note of `count` and a whole number, such as `count 23`, is the number of other players you counted in the lobby, which `sniffer analyse` puts beside its own count.
 
 Packet lines carry Npcap's packet time, and every other line the PC's clock when Sniffer wrote it, so a statistics line can come before a packet line with an earlier time.
 Statistics lines are written only when the counts change, and a run that pauses or closes writes its last statistics before that pause or close line.

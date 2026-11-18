@@ -1,9 +1,11 @@
+mod lobbies;
 pub mod numbers;
 mod owners;
 
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use lobbies::{LobbyStretch, TypedCount, lobbies};
 pub use owners::{NetworkOwners, owner};
 
 use std::collections::{BTreeMap, HashMap};

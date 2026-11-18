@@ -584,6 +584,7 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | Mirroring   | `Mirroring: on`, only while `sniffer choose --mirror on` has the adapter open in promiscuous mode                                                                                                                   |
 | Notice      | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                                                                                                       |
 | State       | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N`, `Paused by you, run N` or `Stopped, run N`                                                                               |
+| Lobby       | With `--numbers REPORT`, when the current lobby started and how many players are in it, once a player joined                                                                                                        |
 | Your line   | Your own last delay and jitter, this session's lost echoes out of the ones sent, and the target, once an echo has run                                                                                               |
 | Peers       | How many, with the packets and distinct addresses from before your console sent to them, those left out past 20000 peers, and those left out because another device sent them                                       |
 | Watching    | The chosen device and its maker, once `sniffer choose --device` names one, and the process `--process` names                                                                                                        |
@@ -618,6 +619,7 @@ A frame waits until the line has sent the echo a run's start or resume asks for,
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, joined`, `Player, left, 1 rejoin`, `Unconfirmed, joined`, `Service, joined` or `Relay, joined`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
+With `--numbers REPORT`, the Lobby line, such as `Lobby since 2026-11-17 22:25:58 UTC, 24 players`, counts the players that are joined, and its time is when the lobby's first player sent its first packet, as [peers.md](../concepts/peers.md#players-in-the-lobby) says.
 With `--numbers REPORT`, the `Stayed` column adds the time the peer stayed this session, summed over its stays, so time away is left out; without a report it says `Unknown`.
 The `Seen before` column counts the sessions in `History.sqlite` before the one being captured, read once when the peer first appears, so it does not change when the current session saves.
 A peer in no earlier session says `Never`, and `Unknown` means history could not be read.
@@ -655,7 +657,8 @@ When Windows refuses to list the ports or processes, the frame says `Sniffer cou
 
 `sniffer watch --json` prints one line of JSON each time the frame would have changed, instead of the frame, so a program that reads the lines gets one for each `revision` and none for a second that changed nothing.
 Each line is a whole view, never a change, so a reader that misses a line loses nothing.
-A line holds the `revision`, which only rises, the `time` it was taken, the `capture`'s values as `sniffer status --json` prints them, the `line`, which is `null` until an echo has run, and `peers`, the rows `--save FILE.json` writes.
+A line holds the `revision`, which only rises, the `time` it was taken, the `capture`'s values as `sniffer status --json` prints them, the `line`, which is `null` until an echo has run, the `lobby`, and `peers`, the rows `--save FILE.json` writes.
+The `lobby` holds its `since` time and its `players`, and is `null` without `--numbers` or before a player joined.
 The `line` holds its `target`, the echoes it `sent` and `lost`, the last `delay` and the `jitter` in seconds, and `null` for a value it doesn't hold.
 `--json` works with `--save` and `--for`, and typing `pause` and `resume` still works.
 Warnings and alerts raise their Windows notifications and print no line of their own.
@@ -663,7 +666,13 @@ Warnings and alerts raise their Windows notifications and print no line of their
 From a test run of `sniffer watch --for 3 --json`, cut to its first line, before a peer is heard:
 
 ```jsonl
-{"revision":1,"time":"2026-11-07T12:00:00Z","capture":{"npcap":"ready","npcap_version":"1.86","npcap_access":"standard_user","adapter":{"id":"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}","name":"Intel(R) Wi-Fi 6 AX201 160MHz","network":"192.168.1.0/24","origin":"this-pc"},"mirroring":"off","device":"all","process":null,"state":"capturing","peers":0,"other_devices":0,"other_processes":0,"packets_before_console_sent":0,"addresses_before_console_sent":0,"left_out":0,"unread_ipv6":0,"unread_teredo":0,"lines":["Npcap 1.86, captures as a standard user","Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24","No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.","Capturing, run 1","0 peers"]},"line":{"target":"1.1.1.1","sent":1,"lost":0,"delay":0.014,"jitter":0},"peers":[]}
+{"revision":1,"time":"2026-11-07T12:00:00Z","capture":{"npcap":"ready","npcap_version":"1.86","npcap_access":"standard_user","adapter":{"id":"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}","name":"Intel(R) Wi-Fi 6 AX201 160MHz","network":"192.168.1.0/24","origin":"this-pc"},"mirroring":"off","device":"all","process":null,"state":"capturing","peers":0,"other_devices":0,"other_processes":0,"packets_before_console_sent":0,"addresses_before_console_sent":0,"left_out":0,"unread_ipv6":0,"unread_teredo":0,"lines":["Npcap 1.86, captures as a standard user","Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24","No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.","Capturing, run 1","0 peers"]},"line":{"target":"1.1.1.1","sent":1,"lost":0,"delay":0.014,"jitter":0},"lobby":null,"peers":[]}
+```
+
+With `--numbers REPORT`, once players joined, the `lobby` reads like this:
+
+```json
+{ "lobby": { "since": "2026-11-17T22:25:58.84Z", "players": 24 } }
 ```
 
 #### Saving the table
@@ -1375,7 +1384,9 @@ Usage: `sniffer analyse FILE [--save NEW] [--json]`
 
 `sniffer analyse FILE` prints the report, and `--save NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
 Both are in [recording.md](../guides/recording.md), and the file is in [recording-format.md](recording-format.md).
-With `--json`, it prints the `recording`'s name, `observed_seconds`, the `runs` and `packets` counts, the `ending`, one of `ended`, `cut` and `unended`, the `kernel` counts of each run, each of the `pauses` with the `at_seconds` it began since the first entry and its `length_seconds`, the `notes`, each `at_seconds` since the first entry, `peers`, each with the names `watch --save` uses for its address, place, network, owner and traffic, and the whole `report` and `numbers` as the text prints them, since `watch --numbers` reads the numbers as text.
+With `--json`, it prints the `recording`'s name, `observed_seconds`, the `runs` and `packets` counts, the `ending`, one of `ended`, `cut` and `unended`, the `kernel` counts of each run, each of the `pauses` with the `at_seconds` it began since the first entry and its `length_seconds`, the `notes`, each `at_seconds` since the first entry, `peers`, each with the names `watch --save` uses for its address, place, network, owner and traffic, the `lobbies`, and the whole `report` and `numbers` as the text prints them, since `watch --numbers` reads the numbers as text.
+Each lobby holds its `since_seconds`, the `players` it held longest, and its `typed_counts`, each with its `at_seconds`, the count you `typed` and Sniffer's `players` then, which is `null` while the capture was paused.
+`lobbies` is `null` when the session numbers can't run the session model, and the report's `## Lobbies` section says why.
 
 #### Options
 
@@ -1417,8 +1428,24 @@ From a test run of `sniffer analyse test.recording --json` on a recording paused
       "received_bytes": 60
     }
   ],
+  "lobbies": null,
   "report": "# Recording test.recording\n\n## Recording\n\n- Observed for 2.000000 s, in 2 runs, 2 packets, ended\n",
   "numbers": "## Session numbers\n\n- Recording: test.recording, 2.000000 s, 2 packets\n"
+}
+```
+
+From a test recording whose numbers run the session model, `lobbies` reads like this:
+
+```json
+{
+  "lobbies": [
+    { "since_seconds": 5, "players": 2, "typed_counts": [] },
+    {
+      "since_seconds": 13,
+      "players": 2,
+      "typed_counts": [{ "at_seconds": 30, "typed": 2, "players": 2 }]
+    }
+  ]
 }
 ```
 
@@ -1716,6 +1743,7 @@ Usage: `sniffer lists [--for N] [--try LIST --from ADDRESS] [--json]`
 
 Refreshes the lists that are due, waits for Windows to report the network, then until none is downloading or `--for` ends, and prints one row per list, `List`, `Owner`, `Age`, `Records` and `Last error`, then the credits.
 The `Records` column counts the rows a list holds after duplicate keys and overlapping ranges collapse.
+The `network-tables` list isn't downloaded while its address serves no file, so its row reads `Built in` with the record count of the copy built into `sniffer.exe` and no error.
 An age reads `Not downloaded yet`, `Built in`, `Updated 3 hours ago` or `Downloaded, age unknown`, with `, stale` or `, refreshing` after it.
 The first run downloads every list, which takes about a minute.
 Beside a running `sniffer watch` or `sniffer record`, it downloads nothing and says the other Sniffer keeps the lists current.

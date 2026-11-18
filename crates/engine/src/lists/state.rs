@@ -381,11 +381,11 @@ impl Lists {
                 ListStatus {
                     key: entry.key,
                     owner: entry.owner,
-                    records: shelved.records(),
+                    records: shelved.records().or_else(|| built_in_records(entry)),
                     age: age(shelved),
                     is_stale: upkeep.is_stale,
                     is_fetching: upkeep.is_fetching,
-                    error: upkeep.memory.error().cloned(),
+                    error: upkeep.memory.error().filter(|_| entry.is_served).cloned(),
                     credit: entry.credit.map(|credit| credit.text),
                 }
             })
@@ -824,6 +824,11 @@ pub fn credits() -> Vec<(StaticText<'static>, StaticText<'static>)> {
             }
             credits
         })
+}
+
+fn built_in_records(entry: &CatalogueEntry) -> Option<usize> {
+    (entry.is_built_in && !entry.is_served && matches!(entry.kind, ListKind::Tables))
+        .then(|| NetworkTables::built_in().records())
 }
 
 pub(super) fn age(shelved: &Shelved) -> Age {

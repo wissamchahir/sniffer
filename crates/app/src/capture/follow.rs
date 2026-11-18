@@ -142,6 +142,15 @@ fn json_frame(view: &View) -> Json {
             Json::optional(view.line.as_ref(), display::line_json),
         ),
         (
+            "lobby",
+            Json::optional(view.sightings.lobby.as_ref(), |lobby| {
+                Json::Object(vec![
+                    ("since", Json::Time(lobby.since)),
+                    ("players", Json::count(lobby.players)),
+                ])
+            }),
+        ),
+        (
             "peers",
             Json::Written(export::json(&view.sightings, view.now)),
         ),

@@ -522,6 +522,9 @@ impl Sniffer {
         let (labels, notes, problems) = self.labels_and_notes(addresses);
         let session = self.sessions(addresses);
         let is_measured = session.is_some();
+        let lobby = self
+            .session_handle()
+            .and_then(|handle| handle.read(Session::lobby));
         let mut context = RowContext {
             located,
             hostnames,
@@ -547,6 +550,7 @@ impl Sniffer {
             rows,
             devices: listed_devices,
             is_measured,
+            lobby,
             problems,
         }
     }

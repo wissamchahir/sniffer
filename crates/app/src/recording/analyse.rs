@@ -6,10 +6,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use sniffer_engine::VariantArray as _;
-use sniffer_engine::analysis::{self, Ending, Facts, Series};
+use sniffer_engine::analysis::{self, Ending, Facts, LobbyStretch, Series};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::export::owner_key;
 use sniffer_engine::location::Locations;
+use sniffer_engine::session::{Numbers, Refusal};
 use sniffer_engine::storage::{Policy, SaveFailure, SavedFile};
 
 use crate::command::{CommandFailure, Host, SAVE_FLAG, chosen_format, options, print};
@@ -36,12 +37,26 @@ pub(super) fn analyse(
     })
     .map_err(|error| unable(&wording::read_error(&error)))?;
     let numbers = wording::numbers(&facts);
-    let report = wording::report(&facts);
+    let lobbies = match Numbers::read(&numbers) {
+        Ok(measured) => {
+            let again = File::open(path).map_err(|error| unable(&error))?;
+            Ok(
+                analysis::lobbies(&facts, measured, io::BufReader::new(again))
+                    .map_err(|error| unable(&wording::read_error(&error)))?,
+            )
+        }
+        Err(refused) => Err(refused),
+    };
+    let report = format!(
+        "{}{}",
+        wording::report(&facts),
+        wording::lobbies(&facts, &lobbies)
+    );
     print(
         output,
         format,
         || format!("{report}\n{numbers}"),
-        || facts_json(&facts, &report, &numbers),
+        || facts_json(&facts, &lobbies, &report, &numbers),
     )?;
     if let Some(saved) = options.get(SAVE_FLAG) {
         save_numbers(saved, &numbers)
@@ -93,9 +108,30 @@ fn peer_json(series: &Series) -> Json {
     Json::Object(members)
 }
 
-fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
+fn facts_json(
+    facts: &Facts,
+    lobbies: &Result<Vec<LobbyStretch>, Refusal>,
+    report: &str,
+    numbers: &str,
+) -> Json {
     let start = facts.first.unwrap_or_default();
     let since = |time: u64| Json::Seconds(Duration::from_micros(time.saturating_sub(start)));
+    let lobby = |stretch: &LobbyStretch| {
+        Json::Object(vec![
+            ("since_seconds", since(stretch.since)),
+            ("players", Json::count(stretch.players)),
+            (
+                "typed_counts",
+                Json::list(&stretch.typed, |typed| {
+                    Json::Object(vec![
+                        ("at_seconds", since(typed.at)),
+                        ("typed", Json::count(typed.typed)),
+                        ("players", Json::optional(typed.players, Json::count)),
+                    ])
+                }),
+            ),
+        ])
+    };
     Json::Object(vec![
         ("recording", Json::optional(facts.name.text(), Json::text)),
         (
@@ -137,6 +173,12 @@ fn facts_json(facts: &Facts, report: &str, numbers: &str) -> Json {
             }),
         ),
         ("peers", Json::list(&facts.series, peer_json)),
+        (
+            "lobbies",
+            Json::optional(lobbies.as_ref().ok(), |stretches| {
+                Json::list(stretches, lobby)
+            }),
+        ),
         ("report", Json::text(report)),
         ("numbers", Json::text(numbers)),
     ])
@@ -214,6 +256,105 @@ mod tests {
             assert!(json.output.contains(&part), "{part}\n{}", json.output);
         }
         reference::assert_documented("analyse", &json.output);
+    }
+
+    fn line(milliseconds: u64, rest: &str) -> String {
+        format!(
+            "{}.{:06} {rest}\n",
+            1_793_999_000_u64.saturating_add(milliseconds.div_euclid(1000)),
+            milliseconds.rem_euclid(1000).saturating_mul(1000)
+        )
+    }
+
+    fn packet(milliseconds: u64, direction: &str, remote: &str, port: u16, bytes: u16) -> String {
+        line(
+            milliseconds,
+            &format!("{direction} 192.168.137.23:6672 {remote}:{port} {bytes} - 128 0 0 -"),
+        )
+    }
+
+    fn lobby_evening() -> String {
+        let relay =
+            |milliseconds, direction| packet(milliseconds, direction, "185.56.65.1", 61_456, 80);
+        let mut lines = vec![
+            line(1000, "note home"),
+            packet(1100, "received", "81.2.0.9", 6672, 60),
+            packet(1200, "received", "81.2.0.9", 6672, 60),
+            packet(1250, "sent", "81.2.0.9", 6672, 60),
+            relay(2000, "sent"),
+            relay(2100, "received"),
+            relay(2200, "sent"),
+            line(4000, "note joining"),
+            line(5000, "note playing"),
+            relay(5100, "sent"),
+            relay(5300, "received"),
+            relay(5600, "sent"),
+            line(30_000, "note count 2"),
+        ];
+        let lobbies = [
+            (["81.2.0.1", "81.2.0.2"], 5_000, 10_000, 25_000),
+            (["81.2.0.3", "81.2.0.4"], 13_000, 40_000, 55_000),
+        ];
+        for (players, start, stop, goodbye) in lobbies {
+            for player in players {
+                for moment in (start..=stop).step_by(500) {
+                    lines.push(packet(moment, "sent", player, 6672, 120));
+                    lines.push(packet(moment, "received", player, 6672, 120));
+                }
+                lines.push(packet(goodbye, "received", player, 6672, 67));
+                lines.push(packet(goodbye.saturating_add(10), "sent", player, 6672, 67));
+            }
+        }
+        lines.sort();
+        format!(
+            "{}\n{}{}{}{}",
+            first_line(),
+            line(0, "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}"),
+            lines.concat(),
+            line(56_000, "closed 1"),
+            line(56_000, "ended")
+        )
+    }
+
+    #[test]
+    fn counts_each_lobby_and_puts_a_typed_count_beside_its_own() {
+        let recording = Recording::new();
+        fs::write(&recording.file, lobby_evening()).expect("the recording is written");
+        let outcome = run_without_engine(&["analyse", recording.path()]);
+        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+        assert!(
+            outcome.output.contains(
+                "\n## Lobbies\n\n- Lobby since 5.000000 s, 2 players\n- Lobby since 13.000000 s, 2 players\n  - At 30.000000 s you counted 2, and Sniffer 2\n\n## Session numbers\n"
+            ),
+            "{}",
+            outcome.output
+        );
+        let json = run_without_engine(&["analyse", recording.path(), "--json"]);
+        assert_eq!((json.code, json.errors.as_str()), (0, ""));
+        assert!(
+            json.output.contains(
+                "\"lobbies\":[{\"since_seconds\":5,\"players\":2,\"typed_counts\":[]},{\"since_seconds\":13,\"players\":2,\"typed_counts\":[{\"at_seconds\":30,\"typed\":2,\"players\":2}]}],"
+            ),
+            "{}",
+            json.output
+        );
+        reference::assert_documented("analyse", &json.output);
+    }
+
+    #[test]
+    fn says_why_it_counted_no_lobby() {
+        let recording = Recording::new();
+        fs::write(&recording.file, evening()).expect("the recording is written");
+        let outcome = run_without_engine(&["analyse", recording.path()]);
+        assert!(
+            outcome.output.contains(
+                "\n## Lobbies\n\n- Not counted, since the session numbers can't run: Goodbye size was not measured: "
+            ),
+            "{}",
+            outcome.output
+        );
+        let json = run_without_engine(&["analyse", recording.path(), "--json"]);
+        assert!(json.output.contains("\"lobbies\":null,"), "{}", json.output);
     }
 
     #[test]

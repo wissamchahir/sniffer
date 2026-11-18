@@ -720,6 +720,7 @@ fn shows_each_peers_session_kind_and_state_with_a_report() {
         last_frame(&outcome.output),
         format!(
             "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers\n\
+             Lobby since 2026-11-07 11:58:00 UTC, 1 player\n\
              Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
              Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Rate factor  Last packet    Hops     Type                     Owner     Organization  Label  Seen before  Note  Session              Stayed\n\
              US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Player, joined       0 seconds\n\

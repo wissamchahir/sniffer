@@ -1758,3 +1758,30 @@ fn prints_every_list_as_json() {
     );
     reference::assert_documented("lists", &outcome.output);
 }
+
+#[test]
+fn counts_the_built_in_network_tables_with_no_error_in_text_and_json() {
+    let text = run_creating(&["lists"], served(), "", recording::create);
+    assert_eq!((text.code, text.errors.as_str()), (0, ""));
+    let row = text
+        .output
+        .lines()
+        .find(|line| line.starts_with("network-tables "))
+        .expect("the row is printed");
+    let cells: Vec<&str> = row.split_whitespace().collect();
+    assert_eq!(&cells[..4], ["network-tables", "Sniffer", "Built", "in"]);
+    assert!(
+        cells[4].parse::<usize>().is_ok_and(|records| records > 0),
+        "{row}"
+    );
+    assert_eq!(cells.len(), 5, "{row}");
+    let json = run_creating(&["lists", "--json"], served(), "", recording::create);
+    let start = "{\"key\":\"network-tables\",\"owner\":\"Sniffer\",\"age\":\"built_in\",\"updated\":null,\"is_stale\":false,\"is_fetching\":false,\"records\":";
+    let after = json.output.split_once(start).expect("the row is printed").1;
+    let (count, rest) = after.split_once(',').expect("the row goes on");
+    assert!(
+        count.parse::<usize>().is_ok_and(|records| records > 0),
+        "{count}"
+    );
+    assert!(rest.starts_with("\"error\":null}"), "{rest}");
+}

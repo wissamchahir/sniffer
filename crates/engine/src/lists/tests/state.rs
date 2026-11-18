@@ -12,6 +12,7 @@ use crate::lists::index::Blocks;
 use crate::lists::ledger;
 use crate::lists::refresh::{Index, Refreshed};
 use crate::lists::state::{age, problem, retiring};
+use crate::lists::tables::NetworkTables;
 use crate::lists::upkeep::Stamp;
 use crate::lists::{Age, Failure, LedgerProblem, Lists, ListsProblem, Shelved, credits};
 use crate::special::Registry;
@@ -474,4 +475,28 @@ fn takes_the_ledger_and_downloads_once_the_holder_closes() {
     );
     assert_eq!(second.handle.stop(), Ok(()));
     drop(fs::remove_dir_all(computer.root.path()));
+}
+
+#[test]
+fn counts_the_built_in_tables_and_shows_no_error_while_no_file_is_served() {
+    let now = UNIX_EPOCH + Duration::from_secs(1_000);
+    let unserved: Vec<&str> = CATALOGUE
+        .iter()
+        .filter(|entry| !entry.is_served)
+        .map(|entry| entry.key)
+        .collect();
+    assert_eq!(unserved, ["network-tables"]);
+    let mut tables = Shelved::new(catalogue_entry("network-tables"));
+    tables.record(Err(Failure::Empty), &Registry::built_in(), now);
+    let mut cloudflare = Shelved::new(catalogue_entry("cloudflare"));
+    cloudflare.record(Err(Failure::Empty), &Registry::built_in(), now);
+    let statuses = Lists::holding(vec![tables, cloudflare]).statuses();
+    assert_eq!(
+        statuses[0].records,
+        Some(NetworkTables::built_in().records())
+    );
+    assert_eq!(statuses[0].error, None);
+    assert_eq!(statuses[0].age, Age::BuiltIn);
+    assert_eq!(statuses[1].records, None);
+    assert_eq!(statuses[1].error, Some(Failure::Empty));
 }

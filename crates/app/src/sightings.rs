@@ -68,6 +68,9 @@ pub(crate) fn render(
     if !capture.is_npcap_ready() {
         return table::text(&lines);
     }
+    if layout.is_watch() {
+        lines.extend(sightings.lobby.map(wording::lobby));
+    }
     lines.extend(layout.line().map(wording::line));
     lines.extend(
         sightings

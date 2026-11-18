@@ -73,6 +73,20 @@ After a player left, a packet of the Goodbye size never starts a new stay, so th
 Any other packet starts a new stay and counts a rejoin once packets have gone both ways since the peer left.
 A game that sends no goodbye, or a player whose console never stops sending to it, keeps the peer joined until the capture ends.
 
+## Players in the lobby
+
+With a report, `sniffer watch` shows `Lobby since TIME, N players` above the table, and `sniffer analyse` gives each lobby a line like it.
+The count is the players that are joined, so an unconfirmed address, a relay and a service never count, and no time window decides it.
+A lobby starts at the first packet of its first player.
+When a player of the lobby leaves, Sniffer takes the players that were in the lobby at that player's last packet, and once more than half of them have left, the lobby has switched.
+More than half is the plain meaning of most, and no number of Sniffer's own sets it.
+The new lobby starts at the first packet of the first player whose stay starts after that last packet, and until such a player joins, `sniffer watch` shows no lobby line.
+
+In the five lobby switches of the GTA Online recording of 2026-11-17, the old lobby's last packets came 3.3 to 4.0 seconds before the new lobby's first, so a player of one lobby never counts as present in the next.
+Because a player leaves only on its goodbye, the count holds both lobbies for about 15 seconds after a switch, until the old lobby's goodbyes arrive.
+In that recording Sniffer found all five switches, and once the old lobby's goodbyes had arrived it counted 24 players where the player counted 22, two of them Sony addresses, and 10 where the player counted 8.
+In the night recording of the same day, it counted 23 to 25 players in the first minute, when the player counted 25.
+
 ## A peer's times
 
 A join is one stay, from a peer's first packet to its last.

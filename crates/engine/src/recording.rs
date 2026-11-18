@@ -33,6 +33,7 @@ const LONGEST_NOTE: usize = LONGEST_LINE - 33;
     reason = "a const cannot call From, and this widening never truncates"
 )]
 const LONGEST_LINE_WITH_ENDING: u64 = LONGEST_LINE as u64 + 2;
+pub const COUNT_NOTE: &str = "count";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 enum Keyword {
@@ -846,6 +847,16 @@ fn hexadecimal(text: &str) -> Option<u8> {
         .flatten()
 }
 
+#[must_use]
+pub fn typed_count(note: &str) -> Option<u32> {
+    let (word, count) = note.split_once(' ')?;
+    if word != COUNT_NOTE {
+        return None;
+    }
+    count.trim().parse().ok()
+}
+
+#[must_use]
 pub fn entries<R>(input: R) -> Entries<R>
 where
     R: BufRead,
