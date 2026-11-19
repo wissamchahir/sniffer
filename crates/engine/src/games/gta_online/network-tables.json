@@ -1,0 +1,8 @@
+{
+  "networks": [
+    {"table": "game-server", "company": "Rockstar", "network": 46555, "holder": "TAKE-TWO INTERACTIVE SOFTWARE, INC.", "source": "https://rdap.arin.net/registry/autnum/46555", "checked": "2026-11-16"},
+    {"table": "game-server", "company": "Rockstar", "network": 202021, "holder": "Take-Two Interactive Software, Inc.", "source": "https://rdap.db.ripe.net/autnum/202021", "checked": "2026-11-16"},
+    {"table": "game-company", "company": "Rockstar", "network": 46555, "holder": "TAKE-TWO INTERACTIVE SOFTWARE, INC.", "source": "https://rdap.arin.net/registry/autnum/46555", "checked": "2026-11-16"},
+    {"table": "game-company", "company": "Rockstar", "network": 202021, "holder": "Take-Two Interactive Software, Inc.", "source": "https://rdap.db.ripe.net/autnum/202021", "checked": "2026-11-16"}
+  ]
+}

@@ -220,25 +220,27 @@ impl<S: Service> Mailbox<S> {
         let lifecycle = Arc::clone(&self.lifecycle);
         let backlog = Arc::clone(&self.backlog);
         let left_behind = Arc::clone(&self.left_behind);
-        Sink::new(move |item| {
-            let count = weight(&item);
+        let leave_behind = {
+            let shared_backlog = Arc::clone(&backlog);
+            move |count: u64| {
+                left_behind.fetch_add(count, Ordering::Relaxed);
+                shared_backlog.fetch_sub(count, Ordering::SeqCst);
+                true
+            }
+        };
+        Sink::new(move |submission| {
+            let count = weight(&submission);
             backlog.fetch_add(count, Ordering::SeqCst);
             if !lifecycle.is_accepting_letters() {
                 backlog.fetch_sub(count, Ordering::SeqCst);
                 return false;
             }
-            if !is_run_letter(&item) && backlog.load(Ordering::SeqCst) > DATAGRAM_CEILING {
-                left_behind.fetch_add(count, Ordering::Relaxed);
-                backlog.fetch_sub(count, Ordering::SeqCst);
-                return true;
+            if !is_run_letter(&submission) && backlog.load(Ordering::SeqCst) > DATAGRAM_CEILING {
+                return leave_behind(count);
             }
-            match letters.post(Letter::Event(wrap(item), count)) {
+            match letters.post(Letter::Event(wrap(submission), count)) {
                 Posted::Sent => true,
-                Posted::Full => {
-                    left_behind.fetch_add(count, Ordering::Relaxed);
-                    backlog.fetch_sub(count, Ordering::SeqCst);
-                    true
-                }
+                Posted::Full => leave_behind(count),
                 Posted::Closed => {
                     backlog.fetch_sub(count, Ordering::SeqCst);
                     false
@@ -288,16 +290,16 @@ impl<T: 'static> Sink<T> {
         Self(Arc::new(deliver))
     }
 
-    pub fn has_delivered(&self, item: T) -> bool {
-        (self.0)(item)
+    pub fn has_delivered(&self, submission: T) -> bool {
+        (self.0)(submission)
     }
 
     #[must_use]
     pub fn cancellable(self) -> (Self, Cancel) {
         let is_cancelled = Arc::new(AtomicBool::new(false));
         let cancel = Cancel(Arc::clone(&is_cancelled));
-        let sink = Self::new(move |item| {
-            !is_cancelled.load(Ordering::Acquire) && self.has_delivered(item)
+        let sink = Self::new(move |submission| {
+            !is_cancelled.load(Ordering::Acquire) && self.has_delivered(submission)
         });
         (sink, cancel)
     }

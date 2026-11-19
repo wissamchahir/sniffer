@@ -13,12 +13,12 @@ pub(crate) fn peer_kind(kind: Kind) -> &'static str {
     }
 }
 
-pub(crate) fn peer_state(state: State) -> String {
+pub(crate) fn peer_state(state: State) -> &'static str {
     match state {
-        State::Joined => "joined".to_owned(),
-        State::Left => "left".to_owned(),
-        State::Paused => "paused".to_owned(),
-        State::NoDirectLink => "no direct link".to_owned(),
+        State::Joined => "joined",
+        State::Left => "left",
+        State::Paused => "paused",
+        State::NoDirectLink => "no direct link",
     }
 }
 
@@ -44,7 +44,7 @@ pub(crate) fn players(count: usize) -> String {
 
 pub(crate) fn uncounted_lobbies(refused: &Refusal) -> String {
     format!(
-        "Not counted, since the session numbers can't run: {}",
+        "Not counted because the session numbers can't run: {}",
         refusal(refused)
     )
 }

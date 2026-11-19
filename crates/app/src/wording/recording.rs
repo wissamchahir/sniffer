@@ -7,8 +7,8 @@ use sniffer_engine::storage::SaveFailure;
 use sniffer_engine::watch::RecordingProgress;
 
 use super::general::{
-    ADAPTER_OPTION, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION, counted, shown, start_failure,
-    still_running, stopped_text,
+    ADAPTER_OPTION, FILE_EXISTS, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION, counted,
+    create_reason, shown, shown_path, start_failure, still_running, stopped_text,
 };
 use crate::command::{CommandOption, CommandText, SAVE_FLAG};
 
@@ -40,10 +40,10 @@ pub(crate) const ANALYSE_COMMAND: CommandText = CommandText {
         "sniffer analyse evening.recording --json",
     ],
 };
-pub(crate) const NO_RECORDING_FILE: &str = "Name a new file to record to.";
-pub(crate) const NO_RECORDING_TO_ANALYSE: &str = "Name the recording to analyse.";
-const DRIVE_CANNOT_HOLD: &str = "this drive cannot hold the save";
-const FILE_EXISTS: &str = "the file already exists";
+pub(crate) const NO_RECORDING_FILE: &str = "record takes one new file to record to.";
+pub(crate) const NO_RECORDING_TO_ANALYSE: &str = "analyse takes one recording to read.";
+const DRIVE_CANNOT_HOLD: &str =
+    "this drive can't hold it, so free space or name a file on another drive";
 
 pub(crate) fn save_failure(failure: &SaveFailure) -> String {
     match failure {
@@ -96,8 +96,12 @@ pub(crate) fn numbers_unsaved(saved: &str, failure: &SaveFailure) -> String {
 
 pub(crate) fn recording_error(error: &RecordingError) -> String {
     match error {
-        RecordingError::Create { path, reason } => {
-            format!("Sniffer couldn't create {path}: {}", reason.text())
+        RecordingError::Create { path, kind, reason } => {
+            format!(
+                "Sniffer couldn't create {}: {}",
+                shown_path(path),
+                create_reason(*kind, reason.text())
+            )
         }
         RecordingError::Start(start_error) => {
             format!(
@@ -173,9 +177,18 @@ mod tests {
         assert_eq!(
             recording_error(&RecordingError::Create {
                 path: "full.recording".to_owned(),
+                kind: io::ErrorKind::StorageFull,
                 reason: Message::new("the disk is full"),
             }),
             "Sniffer couldn't create full.recording: the disk is full"
+        );
+        assert_eq!(
+            recording_error(&RecordingError::Create {
+                path: "taken.recording".to_owned(),
+                kind: io::ErrorKind::AlreadyExists,
+                reason: Message::new("Cannot create a file when that file already exists."),
+            }),
+            "Sniffer couldn't create taken.recording: the file already exists, so name a file that doesn't exist yet"
         );
         assert_eq!(
             recording_error(&RecordingError::Start(StartError {
@@ -248,9 +261,12 @@ mod tests {
         let failures = [
             (
                 SaveFailure::DriveCannotHold,
-                "this drive cannot hold the save",
+                "this drive can't hold it, so free space or name a file on another drive",
             ),
-            (SaveFailure::AlreadyExists, "the file already exists"),
+            (
+                SaveFailure::AlreadyExists,
+                "the file already exists, so name a file that doesn't exist yet",
+            ),
             (
                 SaveFailure::Other(io::Error::other("the disk is full")),
                 "the disk is full",

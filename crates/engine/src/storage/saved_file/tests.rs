@@ -94,8 +94,12 @@ fn writes_a_file_that_did_not_exist_under_either_policy() {
         (Policy::KeepExisting, "numbers.md"),
     ] {
         let path = scratch.path().join(name);
-        assert_eq!(kind(SavedFile::at(&path, policy).save(b"[]")), Ok(()));
-        assert_eq!(fs::read(&path).ok(), Some(b"[]".to_vec()));
+        assert_eq!(
+            kind(SavedFile::at(&path, policy).save(b"[]")),
+            Ok(()),
+            "{policy:?}"
+        );
+        assert_eq!(fs::read(&path).ok(), Some(b"[]".to_vec()), "{policy:?}");
     }
     assert_eq!(part_names(scratch.path()), Vec::<String>::new());
 }
@@ -268,10 +272,10 @@ fn keeps_a_part_its_writer_holds_open_from_a_sweep() {
         assert_eq!(
             in_flight.lock().expect("the parts in flight").len(),
             1,
-            "the sweep deleted the part in flight"
+            "{policy:?}: the sweep deleted the part in flight"
         );
-        assert_eq!(kind(saved), Ok(()));
-        assert_eq!(fs::read(&path).ok(), Some(b"whole".to_vec()));
+        assert_eq!(kind(saved), Ok(()), "{policy:?}");
+        assert_eq!(fs::read(&path).ok(), Some(b"whole".to_vec()), "{policy:?}");
     }
     assert_eq!(part_names(scratch.path()), Vec::<String>::new());
 }

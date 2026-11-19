@@ -196,30 +196,6 @@ fn shows_every_detail_of_an_ipv6_peer_once_both_lookups_answer() {
 }
 
 #[test]
-fn details_prints_an_ipv6_peers_organization_block_and_verified_hostname() {
-    let outcome = run_creating(
-        &["details", "2001:4860:4860::8888"],
-        || {
-            test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                .resolving(names())
-                .watching(ScriptedNetwork::serving(pages()))
-                .parts()
-        },
-        "",
-        recording::create,
-    );
-    assert_eq!(outcome.code, 0, "{}", outcome.errors);
-    for line in [
-        "Organization        Google LLC",
-        "Address block       2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff (GOOGLE)",
-        "Region and city     Unknown",
-        "Hostname            dns.google, verified",
-    ] {
-        assert!(outcome.output.contains(line), "{line}\n{}", outcome.output);
-    }
-}
-
-#[test]
 fn details_prints_organization_block_abuse_contact_and_verified_hostname_together() {
     let outcome = run_creating(
         &["details", "2001:4860:4860::8888"],
@@ -412,7 +388,7 @@ fn details_says_offline_and_refuses_an_address_it_cannot_look_up() {
         ),
         (
             &["details", "dns.google"][..],
-            "dns.google is not a public IP address.",
+            "dns.google is not an IPv4 or IPv6 address.",
         ),
         (&["details"][..], "details takes one address."),
     ] {

@@ -1,4 +1,5 @@
 use std::io::{BufRead, Write};
+use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ use super::stopped;
 use crate::command::{CommandFailure, Format, Host, deadline_at, rendered};
 use crate::export::Save;
 use crate::json::Json;
-use crate::sightings::{self, ColumnSet, SightingsLayout, WatchTable};
+use crate::sightings::{self, ColumnSet, Layout, WatchTable};
 use crate::{display, toast, waiting, wording};
 
 pub(super) enum Typed {
@@ -39,9 +40,113 @@ pub(crate) struct Frames<'save> {
     pub(crate) save: Option<&'save mut Save>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Following<'run> {
+    pub(crate) sniffer: &'run Sniffer,
+    pub(crate) host: &'run Host<'run>,
+    pub(crate) frames: &'run Frames<'run>,
+    pub(crate) recorded: Option<&'run Recorded<'run>>,
+}
+
 struct Shown {
     revision: Revision,
     at: Instant,
+}
+
+struct Run<'run> {
+    following: Following<'run>,
+    typed: Option<Receiver<Typed>>,
+    deadline: Option<Instant>,
+    duration: Option<Duration>,
+    watcher: Watcher,
+    screen: Screen,
+    shown: Option<Shown>,
+    has_ended: bool,
+}
+
+impl Run<'_> {
+    fn until_done(&mut self, output: &mut dyn Write) -> Result<(), CommandFailure> {
+        loop {
+            if self.step(output)?.is_break() {
+                return Ok(());
+            }
+        }
+    }
+
+    fn step(&mut self, output: &mut dyn Write) -> Result<ControlFlow<()>, CommandFailure> {
+        let Following {
+            sniffer, recorded, ..
+        } = self.following;
+        self.show_when_due(output)?;
+        stopped(sniffer)?;
+        if self.has_ended {
+            return Err(CommandFailure::Reported);
+        }
+        if let Some(present_typed) = &self.typed {
+            obey(sniffer, present_typed, recorded);
+        }
+        let until_deadline = self.deadline.map(|present_deadline| {
+            present_deadline.saturating_duration_since(sniffer.now().instant)
+        });
+        if until_deadline.is_some_and(|left| left.is_zero()) {
+            self.reach_deadline(output)?;
+            return Ok(ControlFlow::Break(()));
+        }
+        Ok(self.wait(until_deadline))
+    }
+
+    fn write_frame(&mut self, output: &mut dyn Write) -> Result<Revision, CommandFailure> {
+        show(
+            self.following,
+            &mut self.watcher,
+            &mut self.screen,
+            output,
+            self.shown
+                .as_ref()
+                .map(|present_shown| present_shown.revision),
+        )
+    }
+
+    fn show_when_due(&mut self, output: &mut dyn Write) -> Result<(), CommandFailure> {
+        let sniffer = self.following.sniffer;
+        let now = sniffer.now().instant;
+        let is_due = until_frame(self.shown.as_ref(), now).is_zero();
+        if !(is_due || self.has_ended || sniffer.died().is_some()) {
+            return Ok(());
+        }
+        let at = if is_due {
+            due_at(self.shown.as_ref(), now)
+        } else {
+            now
+        };
+        let revision = self.write_frame(output)?;
+        self.shown = Some(Shown { revision, at });
+        Ok(())
+    }
+
+    fn reach_deadline(&mut self, output: &mut dyn Write) -> Result<(), CommandFailure> {
+        self.has_ended = self.following.sniffer.capture().has_ended();
+        if self.duration == Some(Duration::ZERO) && !self.has_ended {
+            return Ok(());
+        }
+        self.write_frame(output)?;
+        if self.has_ended {
+            return Err(CommandFailure::Reported);
+        }
+        Ok(())
+    }
+
+    fn wait(&mut self, until_deadline: Option<Duration>) -> ControlFlow<()> {
+        let Following { sniffer, host, .. } = self.following;
+        let until_next_frame = until_frame(self.shown.as_ref(), sniffer.now().instant);
+        let wait = until_deadline.map_or(until_next_frame, |left| until_next_frame.min(left));
+        sniffer.wait(wait);
+        if (host.is_interrupted)() {
+            return ControlFlow::Break(());
+        }
+        self.has_ended = sniffer.capture().has_ended();
+        ControlFlow::Continue(())
+    }
 }
 
 pub(super) fn typed_lines(
@@ -58,27 +163,28 @@ pub(super) fn typed_lines(
                 "resume" => Typed::Resume,
                 _ => Typed::Note(line),
             };
-            drop(sender.send(command));
+            if sender.send(command).is_err() {
+                break;
+            }
             wake();
         }
     });
     lines
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a frame needs the engine, the watcher, the screen, the output, the host, the recording and the frame options"
-)]
 pub(super) fn show(
-    sniffer: &Sniffer,
+    following: Following<'_>,
     watcher: &mut Watcher,
     screen: &mut Screen,
     output: &mut dyn Write,
-    host: &Host<'_>,
-    recorded: Option<&Recorded<'_>>,
     shown: Option<Revision>,
-    frames: &Frames<'_>,
 ) -> Result<Revision, CommandFailure> {
+    let Following {
+        sniffer,
+        host,
+        frames,
+        recorded,
+    } = following;
     waiting::ready(sniffer, host, &[Need::Settled(None)])?;
     let view = watcher.look(
         sniffer,
@@ -132,22 +238,14 @@ fn text_frame(
         &view.capture,
         &view.sightings,
         view.now,
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: view.line.as_ref(),
             watching: watching(view).as_deref(),
             table,
         },
     );
-    let arp_warnings: String = view
-        .arp_warnings
-        .iter()
-        .flat_map(|warning| [wording::arp_warning(warning), "\n".to_owned()])
-        .collect();
-    let alerts: String = view
-        .alerts
-        .iter()
-        .flat_map(|alert| [wording::alert(alert), "\n".to_owned()])
-        .collect();
+    let arp_warnings = terminated(view.arp_warnings.iter().map(wording::arp_warning));
+    let alerts = terminated(view.alerts.iter().map(wording::alert));
     format!("{rendered}{recording}{arp_warnings}{alerts}{refusals}")
 }
 
@@ -190,12 +288,14 @@ fn notified(host: &Host<'_>, alerts: &[Alert]) -> String {
             }
         }
     }
-    let mut text = String::new();
-    for sentence in &refusals {
-        text.push_str(sentence);
-        text.push('\n');
-    }
-    text
+    terminated(refusals)
+}
+
+fn terminated(lines: impl IntoIterator<Item = String>) -> String {
+    lines
+        .into_iter()
+        .flat_map(|line| [line, "\n".to_owned()])
+        .collect()
 }
 
 fn watching(view: &View) -> Option<String> {
@@ -212,20 +312,18 @@ fn watching(view: &View) -> Option<String> {
 }
 
 pub(crate) fn follow(
-    sniffer: &Sniffer,
+    following: Following<'_>,
     choice: Option<&Choice>,
     duration: Option<Duration>,
     output: &mut dyn Write,
-    host: &Host<'_>,
-    frames: &Frames<'_>,
-    recorded: Option<&Recorded<'_>>,
 ) -> Result<(), CommandFailure> {
+    let Following { sniffer, host, .. } = following;
     waiting::ready(
         sniffer,
         host,
         &[Need::Started(choice.cloned()), Need::Notebook, Need::Lists],
     )?;
-    let mut has_ended = sniffer.capture().has_ended();
+    let has_ended = sniffer.capture().has_ended();
     let doorbell = sniffer.doorbell();
     let typed = host
         .typed
@@ -236,72 +334,18 @@ pub(crate) fn follow(
     let deadline = duration
         .map(|present_duration| deadline_at(sniffer.now().instant, present_duration))
         .transpose()?;
-    let mut watcher = Watcher::default();
-    let mut screen = Screen::default();
-    let mut frame = |written: &mut dyn Write, shown: Option<&Shown>| {
-        show(
-            sniffer,
-            &mut watcher,
-            &mut screen,
-            written,
-            host,
-            recorded,
-            shown.map(|present_shown| present_shown.revision),
-            frames,
-        )
+    let mut run = Run {
+        following,
+        typed,
+        deadline,
+        duration,
+        watcher: Watcher::default(),
+        screen: Screen::default(),
+        shown: None,
+        has_ended,
     };
-    let mut shown: Option<Shown> = None;
-    let outcome = loop {
-        let now = sniffer.now().instant;
-        let is_due = until_frame(shown.as_ref(), now).is_zero();
-        if is_due || has_ended || sniffer.died().is_some() {
-            let at = if is_due {
-                due_at(shown.as_ref(), now)
-            } else {
-                now
-            };
-            shown = Some(Shown {
-                revision: match frame(output, shown.as_ref()) {
-                    Ok(revision) => revision,
-                    Err(failure) => break Err(failure),
-                },
-                at,
-            });
-        }
-        if let Err(failure) = stopped(sniffer) {
-            break Err(failure);
-        }
-        if has_ended {
-            break Err(CommandFailure::Reported);
-        }
-        if let Some(present_typed) = &typed {
-            obey(sniffer, present_typed, recorded);
-        }
-        let until_deadline = deadline.map_or(Duration::MAX, |present_deadline| {
-            present_deadline.saturating_duration_since(sniffer.now().instant)
-        });
-        if until_deadline.is_zero() {
-            has_ended = sniffer.capture().has_ended();
-            if duration == Some(Duration::ZERO) && !has_ended {
-                break Ok(());
-            }
-            if let Err(failure) = frame(output, shown.as_ref()) {
-                break Err(failure);
-            }
-            if has_ended {
-                break Err(CommandFailure::Reported);
-            }
-            break Ok(());
-        }
-        let wait = until_frame(shown.as_ref(), sniffer.now().instant).min(until_deadline);
-        sniffer.wait(wait);
-        if (host.is_interrupted)() {
-            break Ok(());
-        }
-        has_ended = sniffer.capture().has_ended();
-    };
-    drop(frame);
-    let closed = screen.close(output);
+    let outcome = run.until_done(output);
+    let closed = run.screen.close(output);
     outcome.and(closed)
 }
 

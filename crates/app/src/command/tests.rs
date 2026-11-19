@@ -192,7 +192,7 @@ fn a_failure_with_json_writes_its_code_and_message_as_one_object() {
     assert_eq!(unread.code, 1);
     assert_eq!(
         unread.errors,
-        "{\"error\":{\"code\":\"unable\",\"message\":\"Sniffer couldn't read argument 2, since it isn't text.\"}}\n"
+        "{\"error\":{\"code\":\"unable\",\"message\":\"Sniffer couldn't read argument 2 because it isn't text.\"}}\n"
     );
 }
 
@@ -279,7 +279,7 @@ fn refuses_an_argument_it_cannot_read() {
     assert_eq!(outcome.output, "");
     assert_eq!(
         outcome.errors,
-        "Sniffer couldn't read argument 2, since it isn't text.\n"
+        "Sniffer couldn't read argument 2 because it isn't text.\n"
     );
 }
 
@@ -806,4 +806,44 @@ fn record_refuses_json_as_an_unknown_option() {
         "{}",
         outcome.errors
     );
+}
+
+#[test]
+fn no_refusal_echoes_a_control_character_the_user_typed() {
+    let hostile = "\u{1b}[2J";
+    let flag = format!("--{hostile}");
+    let attempts: Vec<Vec<&str>> = vec![
+        vec![hostile],
+        vec!["help", hostile],
+        vec!["help", &flag],
+        vec!["about", &flag],
+        vec!["watch", "--for", hostile],
+        vec!["watch", "--columns", hostile],
+        vec!["watch", "--save", hostile],
+        vec!["watch", "--adapter"],
+        vec!["ping", hostile],
+        vec!["ping", "--peer", hostile],
+        vec!["ping", "127.0.0.1", "--count", hostile],
+        vec!["traceroute", hostile],
+        vec!["choose", "--device", hostile],
+        vec!["choose", "--mirror", hostile],
+        vec!["alerts", "--new-peer", hostile],
+        vec!["details", hostile],
+        vec!["type", hostile],
+        vec!["unhide", hostile, "x"],
+        vec!["unhide", "port", hostile],
+        vec!["types", "--for", "1", "--hide-port", hostile],
+        vec!["types", "--for", "1", "--confirm", hostile],
+        vec!["lists", "--try", "x", "--from", hostile],
+        vec!["set", hostile, "x"],
+        vec!["set", "lookups.enabled", hostile],
+    ];
+    for arguments in attempts {
+        let outcome = run_without_engine(&arguments);
+        assert!(
+            !outcome.errors.contains('\u{1b}'),
+            "{arguments:?} echoed {:?}",
+            outcome.errors.lines().next()
+        );
+    }
 }

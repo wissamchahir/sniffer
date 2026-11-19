@@ -3,7 +3,9 @@ use std::time::Duration;
 use crate::test_support::fixed;
 use proptest::prelude::*;
 
-use super::{Contradiction, HEADING, Measurement, Message, Numbers, RecordingFacts, Refusal};
+use super::{
+    Contradiction, HEADING, Measurement, Message, Numbers, RecordingFacts, Refusal, recording_of,
+};
 use crate::VariantArray as _;
 
 pub(crate) const REPORT: &str = "\
@@ -71,12 +73,12 @@ fn rewrites_only_the_lines_inside_the_section() {
 fn reads_every_number_with_how_it_was_measured() {
     let numbers = Numbers::read(REPORT).expect("the report reads");
     assert_eq!(
-        numbers.recording(),
-        &RecordingFacts {
+        recording_of(REPORT),
+        Ok(RecordingFacts {
             name: "synthetic, lobby.recording".to_owned(),
             length: Duration::from_millis(600_500),
             packets: 41_000,
-        }
+        })
     );
     assert_eq!(
         numbers
@@ -149,9 +151,10 @@ fn refuses_a_report_without_the_section_or_the_recording() {
             "synthetic, lobby.recording, 600.5 s, 41000 packets",
             recording,
         );
-        let numbers = Numbers::read(&report).expect("a zero recording reads");
+        Numbers::read(&report).expect("a zero recording reads");
+        let recording_facts = recording_of(&report).expect("the recording line reads");
         assert_eq!(
-            (numbers.recording().length, numbers.recording().packets),
+            (recording_facts.length, recording_facts.packets),
             (length, packets)
         );
     }

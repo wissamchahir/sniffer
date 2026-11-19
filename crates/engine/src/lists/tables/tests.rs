@@ -1,19 +1,16 @@
-use super::{BUILT_IN, NetworkTable, NetworkTables};
+use super::{BUILT_IN, NetworkTable, NetworkTables, members};
 use crate::json::{self, Json};
 use crate::lists::catalogue::{CATALOGUE, ListKind, Provider};
 use crate::lists::formats::ParseError;
 use crate::lists::index::Share;
 
-const IP_TYPES: &str = include_str!("../../../../../docs/concepts/ip-types.md");
-const MEASUREMENTS: &str = include_str!("../../../../../docs/reference/measurements.md");
+const CARRIERS: &str = include_str!("../../../../../docs/development/mobile-carriers.md");
+const MEASUREMENTS: &str = include_str!("../../../../../docs/development/measurements.md");
 const OWN_CHOICE: &str = "Sniffer's own choice, unmeasured";
 
-fn documented(heading: &str) -> Vec<(String, Vec<u32>)> {
-    IP_TYPES
+fn documented() -> Vec<(String, Vec<u32>)> {
+    CARRIERS
         .lines()
-        .skip_while(|line| *line != heading)
-        .skip(1)
-        .take_while(|line| !line.starts_with('#'))
         .filter(|line| line.starts_with("| ") && !line.contains("---"))
         .skip(1)
         .map(|line| {
@@ -32,22 +29,18 @@ fn documented(heading: &str) -> Vec<(String, Vec<u32>)> {
         .collect()
 }
 
-fn listed(table: NetworkTable) -> Vec<(String, Vec<u32>)> {
-    let mut companies: Vec<(String, Vec<u32>)> = Vec::new();
-    for (company, network) in NetworkTables::built_in().companies(table) {
-        match companies.last_mut() {
-            Some((last, networks)) if last == company => networks.push(network),
-            _ => companies.push((company.to_owned(), vec![network])),
-        }
-    }
-    companies
-}
-
 fn built_in_rows() -> Vec<Json> {
     let file = json::parse(BUILT_IN.as_bytes()).expect("the built-in tables are JSON");
-    ["networks", "words", "caps"]
+    let general = ["networks", "words", "caps"]
         .iter()
         .flat_map(|list| file.member(list).expect(list).items().to_vec())
+        .collect::<Vec<_>>();
+    members()
+        .flat_map(|member| {
+            let rows = json::parse(member.as_bytes()).expect("a member's rows are JSON");
+            rows.member("networks").expect("networks").items().to_vec()
+        })
+        .chain(general)
         .collect()
 }
 
@@ -76,7 +69,7 @@ fn edited(from: &str, to: &str) -> Result<NetworkTables, ParseError> {
 
 #[test]
 fn reads_every_row_of_the_built_in_tables() {
-    let tables = NetworkTables::parse(BUILT_IN.as_bytes()).expect("the built-in tables parse");
+    let tables = NetworkTables::assembled(BUILT_IN, members()).expect("the built-in tables parse");
     assert_eq!(tables.records(), built_in_rows().len() - 2);
     assert_eq!(&tables, NetworkTables::built_in());
     assert_eq!(tables.hosting_share_cap(), Share::of(100));
@@ -123,25 +116,21 @@ fn cites_a_record_for_every_word_and_leaves_only_the_caps_as_own_choice() {
 }
 
 #[test]
+fn refuses_a_member_that_isnt_rows_of_networks() {
+    for member in ["not JSON", r#"{"words": []}"#] {
+        assert_eq!(
+            NetworkTables::assembled(BUILT_IN, [member]),
+            Err(ParseError::NoTables),
+            "{member}"
+        );
+    }
+}
+
+#[test]
 fn reads_no_word_that_no_record_held() {
     let tables = NetworkTables::built_in();
     assert!(!tables.is_a_mobile_line_name("a-mbb-b.example.net"));
     assert!(!tables.is_a_fixed_line_name("c-1-2-3-4.hfc.example.net"));
-}
-
-#[test]
-fn lists_every_company_network_as_the_ip_types_doc_does() {
-    for (heading, table) in [
-        ("### Game server", NetworkTable::GameServer),
-        ("### VPN", NetworkTable::Vpn),
-        ("### Satellite", NetworkTable::Satellite),
-        ("### Hosting, from published lists", NetworkTable::Hosting),
-        ("### Mobile", NetworkTable::Mobile),
-        ("### Education", NetworkTable::Education),
-        ("### ISP", NetworkTable::Isp),
-    ] {
-        assert_eq!(documented(heading), listed(table), "{heading}");
-    }
 }
 
 #[test]
@@ -212,7 +201,7 @@ fn names_a_job_for_every_number_the_measurements_doc_calls_chosen() {
 
 #[test]
 fn keeps_every_carrier_that_mixes_home_and_mobile_lines_out_of_the_mobile_networks() {
-    let mixed: Vec<u32> = documented("#### Carriers that mix home and mobile lines")
+    let mixed: Vec<u32> = documented()
         .into_iter()
         .flat_map(|(_, networks)| networks)
         .collect();
@@ -261,23 +250,23 @@ fn refuses_a_file_that_isnt_whole_tables() {
             bad_row("networks", 1),
         ),
         (
-            r#""network": 46555"#,
-            r#""network": 46555.5"#,
+            r#""network": 32590"#,
+            r#""network": 32590.5"#,
             bad_row("networks", 1),
         ),
         (
-            r#""network": 46555"#,
-            r#""network": -46555"#,
+            r#""network": 32590"#,
+            r#""network": -32590"#,
             bad_row("networks", 1),
         ),
         (
-            r#""network": 46555"#,
-            r#""network": "46555""#,
+            r#""network": 32590"#,
+            r#""network": "32590""#,
             bad_row("networks", 1),
         ),
-        (r#""company": "Rockstar", "#, "", bad_row("networks", 1)),
+        (r#""company": "Valve", "#, "", bad_row("networks", 1)),
         (
-            r#", "source": "https://rdap.arin.net/registry/autnum/46555""#,
+            r#", "source": "https://rdap.arin.net/registry/autnum/32590""#,
             "",
             bad_row("networks", 1),
         ),
@@ -345,6 +334,23 @@ fn measures_the_downloaded_tables_by_the_built_in_copy() {
     };
     assert_eq!(
         usize::try_from(remote.expected.measured.value()),
-        Ok(BUILT_IN.len())
+        Ok(served().len())
     );
+    assert_eq!(
+        NetworkTables::parse(served().as_bytes()).as_ref(),
+        Ok(NetworkTables::built_in())
+    );
+}
+
+fn served() -> String {
+    const OPENING: &str = "\"networks\": [\n";
+    let mut rows = String::new();
+    for line in members()
+        .flat_map(str::lines)
+        .filter(|line| line.contains("\"table\""))
+    {
+        rows.push_str(line.trim_end_matches(','));
+        rows.push_str(",\n");
+    }
+    BUILT_IN.replacen(OPENING, &format!("{OPENING}{rows}"), 1)
 }

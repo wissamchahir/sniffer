@@ -1,20 +1,20 @@
 use std::fmt::Display;
 
-use super::super::catalogue::CatalogueEntry;
+use super::super::catalogue;
 use super::super::failure::{Failure, SavedFailure};
 use super::super::upkeep::{Stamp, file_name};
 use crate::cache::FileName;
 use crate::http::HttpsAddress;
 use crate::message::Message;
 
-pub(super) fn unreadable(entry: &CatalogueEntry, reason: SavedFailure) -> Failure {
+pub(super) fn unreadable(entry: &catalogue::Entry, reason: SavedFailure) -> Failure {
     Failure::Saved {
         list: entry.key.to_owned(),
         reason,
     }
 }
 
-pub(super) fn dated(entry: &CatalogueEntry, stamp: &Stamp) -> Result<FileName, Failure> {
+pub(super) fn dated(entry: &catalogue::Entry, stamp: &Stamp) -> Result<FileName, Failure> {
     file_name(entry, Some(stamp)).ok_or_else(|| Failure::NoFileName(entry.key.to_owned()))
 }
 

@@ -108,25 +108,31 @@ fn opens_a_database_whose_tree_loops_and_refuses_it_when_counted() {
 
 #[test]
 fn keeps_the_record_counts_of_the_six_fixture_databases() {
-    for (download, layout) in [
-        (NETWORKS, MaxMindLayout::Networks),
-        (NETWORKS_V6, MaxMindLayout::Networks),
-        (COUNTRIES, MaxMindLayout::Countries),
-        (COUNTRIES_V6, MaxMindLayout::Countries),
+    for (name, download, layout) in [
+        ("networks", NETWORKS, MaxMindLayout::Networks),
+        ("networks, version 6", NETWORKS_V6, MaxMindLayout::Networks),
+        ("countries", COUNTRIES, MaxMindLayout::Countries),
+        (
+            "countries, version 6",
+            COUNTRIES_V6,
+            MaxMindLayout::Countries,
+        ),
     ] {
         assert_eq!(
             MaxMindDatabase::open(download.to_vec(), layout)
                 .expect("a fixture database")
                 .records(),
-            1
+            1,
+            "{name}"
         );
     }
-    for download in [CITIES, CITIES_V6] {
+    for (name, download) in [("cities", CITIES), ("cities, version 6", CITIES_V6)] {
         assert_eq!(
             Cities::open(download.to_vec())
                 .expect("a fixture database")
                 .records(),
-            1
+            1,
+            "{name}"
         );
     }
 }
@@ -409,14 +415,24 @@ fn refuses_a_download_when_its_own_kind_cannot_be_read() {
 
 #[test]
 fn refuses_a_download_that_is_not_the_same_kind_of_database() {
-    for (download, layout) in [
-        (NETWORKS, MaxMindLayout::Countries),
-        (COUNTRIES, MaxMindLayout::Networks),
+    for (name, download, layout) in [
+        (
+            "networks read as countries",
+            NETWORKS,
+            MaxMindLayout::Countries,
+        ),
+        (
+            "countries read as networks",
+            COUNTRIES,
+            MaxMindLayout::Networks,
+        ),
     ] {
-        assert!(matches!(
-            MaxMindDatabase::open(download.to_vec(), layout),
-            Err(GeoIpError::WrongDatabase { .. })
-        ));
+        let opened = MaxMindDatabase::open(download.to_vec(), layout);
+        assert!(
+            matches!(opened, Err(GeoIpError::WrongDatabase { .. })),
+            "{name}: {:?}",
+            opened.err()
+        );
     }
     assert!(matches!(
         MaxMindDatabase::open(b"not a database".to_vec(), MaxMindLayout::Countries),

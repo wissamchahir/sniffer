@@ -351,10 +351,12 @@ fn never_overwrites_a_file_and_opens_no_capture_for_it() {
         recording::create,
     );
     assert_eq!(outcome.code, 1);
-    assert!(
-        outcome
-            .errors
-            .starts_with(&format!("Sniffer couldn't create {}: ", recording.path()))
+    assert_eq!(
+        outcome.errors,
+        format!(
+            "Sniffer couldn't create {}: the file already exists, so name a file that doesn't exist yet\n",
+            recording.path()
+        )
     );
     assert_eq!(
         fs::read_to_string(&recording.file).expect("the file"),
@@ -366,11 +368,13 @@ fn never_overwrites_a_file_and_opens_no_capture_for_it() {
 fn needs_the_file_to_record_to() {
     for arguments in [&["record"][..], &["record", "--for", "10"]] {
         let outcome = run_without_engine(arguments);
-        assert_eq!(outcome.code, 2);
+        assert_eq!(outcome.code, 2, "{arguments:?}: {}", outcome.errors);
         assert!(
             outcome
                 .errors
-                .starts_with("Name a new file to record to.\nUsage: sniffer record FILE")
+                .starts_with("record takes one new file to record to.\nUsage: sniffer record FILE"),
+            "{arguments:?}: {}",
+            outcome.errors
         );
     }
 }

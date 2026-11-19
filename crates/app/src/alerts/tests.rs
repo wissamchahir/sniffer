@@ -409,6 +409,22 @@ fn watch_says_once_why_windows_would_not_show_the_notifications() {
 }
 
 #[test]
+fn watch_ends_each_alert_and_each_refusal_with_a_newline() {
+    let scratch = Scratch::new();
+    turned_on(&scratch);
+    let (_, output) = notified(
+        peers_watched(&scratch),
+        Err(Refusal::Off(Blocker::YourAccount)),
+    );
+    for expected in [
+        "Alert: new peer 8.8.8.8.\nAlert: new peer 203.0.113.7.\nAlert: 203.0.113.7 joined, and is on your list Avoid.\n",
+        "Notifications.\n",
+    ] {
+        assert!(output.contains(expected), "{expected}\n{output}");
+    }
+}
+
+#[test]
 fn watch_says_what_windows_answered_when_a_notification_failed() {
     let scratch = Scratch::new();
     turned_on(&scratch);

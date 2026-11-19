@@ -14,9 +14,17 @@ use sniffer_engine::location::{AsNumber, Country, GeoIpError};
 use sniffer_engine::message::Message;
 
 use super::{
-    classification, ip_type, ip_type_named, list_failure, lists_problem, parse_error, rule_expects,
-    rule_line, rule_target,
+    classification, ip_type, ip_type_named, list_failure, lists_problem, not_a_rule_kind,
+    parse_error, rule_expects, rule_line, rule_target,
 };
+
+#[test]
+fn names_every_kind_of_rule_unhide_takes() {
+    assert_eq!(
+        not_a_rule_kind("colour"),
+        "colour is no kind of rule: address, block, network, organization, type, country or port."
+    );
+}
 
 #[test]
 fn words_why_the_lists_cannot_be_kept() {
@@ -216,7 +224,7 @@ fn words_why_a_list_could_not_be_kept() {
         ),
         (
             Failure::NoTrial("origin-asn".to_owned()),
-            "origin-asn takes no other address, since it is built in or checked against its own files",
+            "origin-asn takes no other address because it is built in or checked against its own files",
         ),
         (
             Failure::Unpacked(Message::new("corrupt")),
@@ -285,7 +293,7 @@ fn words_each_failure_kind_a_kept_ledger_names() {
         (FailureKind::UnknownList, "no list has that name"),
         (
             FailureKind::NoTrial,
-            "the list takes no other address, since it is built in or checked against its own files",
+            "the list takes no other address because it is built in or checked against its own files",
         ),
         (
             FailureKind::NotPublished,
@@ -458,12 +466,12 @@ fn words_a_classification_with_its_match_and_marks() {
                 ..typing(
                     IpType::GameServer,
                     Matched::Company {
-                        name: "Rockstar".into(),
-                        network: AsNumber(46_555),
+                        name: "Valve".into(),
+                        network: AsNumber(32_590),
                     },
                 )
             }),
-            "Game server, Rockstar AS46555 (stale, provisional)",
+            "Game server, Valve AS32590 (stale, provisional)",
         ),
         (
             Classification::Known(Typing {
@@ -573,7 +581,7 @@ fn words_each_hide_rule_and_what_each_kind_takes() {
         [
             Target::Address(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7))),
             Target::Block(block),
-            Target::Network(AsNumber(46_555)),
+            Target::Network(AsNumber(32_590)),
             Target::Organization("Example Hosting".to_owned()),
             Target::Type(IpType::GameServer),
             Target::Country(Country {
@@ -594,7 +602,7 @@ fn words_each_hide_rule_and_what_each_kind_takes() {
         [
             "address 203.0.113.7",
             "block 203.0.113.0/24",
-            "network AS46555",
+            "network AS32590",
             "organization Example Hosting",
             "type Game server",
             "country FI",
@@ -611,7 +619,7 @@ fn words_each_hide_rule_and_what_each_kind_takes() {
         [
             "an IP address".to_owned(),
             "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
-            "an AS number like AS46555".to_owned(),
+            "an AS number like AS64496".to_owned(),
             "an organization's name".to_owned(),
             "one of local, game-server, relay, vpn, satellite, hosting, mobile, education, isp, unknown"
                 .to_owned(),

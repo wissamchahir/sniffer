@@ -36,6 +36,7 @@ impl Changes {
         }
     }
 
+    #[must_use = "logging returns the changes with the log attached"]
     pub(crate) fn logging(mut self, folders: &Result<Folders, FolderError>) -> Self {
         self.log = Log::beside(folders, self.clock());
         self

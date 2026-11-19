@@ -9,7 +9,7 @@ use sniffer_engine::sightings::{SessionSighting, Sighting, Sightings};
 use sniffer_engine::test_support::{before, clock as now};
 
 use super::{capture, sighting};
-use crate::sightings::{ColumnSet, Shown, SightingsLayout, WatchTable, render};
+use crate::sightings::{ColumnSet, Layout, Shown, WatchTable, render};
 
 const REAL_NETWORKS: [&str; 27] = [
     "British Telecommunications Limited",
@@ -54,7 +54,7 @@ fn watch_frame(sightings: &Sightings, table: WatchTable<'_>) -> String {
         &capture(),
         sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table,
@@ -132,7 +132,7 @@ fn shows_eight_columns_with_both_rates_in_one_cell_a_short_age_and_cut_names() {
         3,
         2,
     );
-    row.label = Some("Friend from GTA online".to_owned());
+    row.label = Some("Friend from the lobby".to_owned());
     let sightings = Sightings {
         rows: vec![row],
         ..Sightings::default()
@@ -142,7 +142,7 @@ fn shows_eight_columns_with_both_rates_in_one_cell_a_short_age_and_cut_names() {
         table_lines(&frame),
         [
             "State  Address      Country  Network                   Packets/s    Last packet  Seen before  Label",
-            "new    81.2.69.160  GB       British Telecommunicati\u{2026}  3 in, 2 out  3 s          4            Friend from GTA\u{2026}",
+            "new    81.2.69.160  GB       British Telecommunicati\u{2026}  3 in, 2 out  3 s          4            Friend from the\u{2026}",
         ]
     );
     assert!(!frame.contains("Lookups"), "{frame}");
@@ -231,12 +231,7 @@ fn fits_a_thirty_player_lobby_with_an_ipv6_peer_in_a_120_column_terminal() {
     ));
     rows.extend((1..=5).map(|last| {
         in_session(
-            player(
-                documentation(last),
-                "Take-Two Interactive Software, Inc.",
-                1,
-                1,
-            ),
+            player(documentation(last), "Valve Corporation", 1, 1),
             Kind::Service,
             Some(State::Joined),
         )

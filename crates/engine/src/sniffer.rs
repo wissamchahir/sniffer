@@ -11,7 +11,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::adapter::{CaptureAdapter, Choice, Origin};
+use crate::adapter::{CaptureAdapter, Choice};
 use crate::alerts::{Alert, AlertKind, AlertSettings, Tracker};
 use crate::arp;
 use crate::capture::STATISTICS_INTERVAL;
@@ -25,7 +25,6 @@ use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, HideError, Outcome, Rule, RuleBook, RuleId, SortedPeers, Target};
 use crate::http::HttpsAddress;
 use crate::line::{Monitor, Quality};
-use crate::lists::details::Located;
 use crate::lists::{self, Lists, ListsService, Observed, Report, Sources, TrialAnswer};
 use crate::local_time::{PeerTime, ZoneClock};
 use crate::location::{Locations, Place};
@@ -45,9 +44,8 @@ use crate::service::{
 use crate::session::{Numbers, Owner, Owners, Session, SessionService};
 use crate::setting::Setting;
 use crate::sightings::{
-    DeviceSighting, Placings, Remembered, RowContext, SessionSighting, Sighting, Sightings,
-    SourcedHostnames, SourcedRegistrations, TrafficSighting, classification_source,
-    give_rate_factors, listings, organization_of, owned_texts, sourced_maps,
+    Listed, LookedUp, Notebook, Remembered, RowContext, SessionSighting, Sighting, Sightings,
+    give_rate_factors, listings, owned_texts, sourced_maps,
 };
 use crate::special::Registry;
 use crate::storage::{
@@ -438,7 +436,7 @@ impl Sniffer {
                 .state()
                 .run()
                 .map(|run| run.adapter.clone())
-                .filter(|adapter| adapter.origin != Origin::ThisComputer)
+                .filter(|adapter| !adapter.origin.is_this_computer())
         });
         let Some(present_adapter) = adapter else {
             return Vec::new();
@@ -474,7 +472,7 @@ impl Sniffer {
     pub fn check(&self) -> check::Check {
         let capture = self.capture();
         let neighbourhood = in_use(&capture)
-            .filter(|adapter| adapter.origin != Origin::ThisComputer)
+            .filter(|adapter| !adapter.origin.is_this_computer())
             .map(|adapter| self.neighbours(adapter));
         let sightings = capture.state.run().map(|_| self.sightings());
         let adapters = self.adapters();
@@ -521,16 +519,22 @@ impl Sniffer {
         peers: &Peers,
         devices: &Devices,
     ) -> Sightings {
-        let (answered, hostnames, registrations) = self.answered(addresses);
-        let (mut observed_peers, located, listed_devices) =
-            self.listed(addresses, &answered, devices);
-        for peer in &mut observed_peers {
-            peer.country = located.country_code(peer.address);
-            peer.ports = peers
-                .get(peer.address)
-                .map_or_else(Vec::new, |found| found.flow.remote_port_list());
-        }
-        let (labels, notes, problems) = self.labels_and_notes(addresses);
+        let LookedUp {
+            answers,
+            hostnames,
+            registrations,
+        } = self.answered(addresses);
+        let Listed {
+            observed: mut observed_peers,
+            located,
+            devices: listed_devices,
+        } = self.listed(addresses, &answers, devices);
+        located.fill(&mut observed_peers, peers);
+        let Notebook {
+            labels,
+            notes,
+            problems,
+        } = self.notebook(addresses);
         let session = self.sessions(addresses);
         let is_measured = session.is_some();
         let lobby = self
@@ -545,18 +549,7 @@ impl Sniffer {
             session,
             peers,
         };
-        let SortedPeers { shown, hidden } = book.sort(observed_peers);
-        let mut rows: Vec<Sighting> = shown
-            .into_iter()
-            .map(|observed| (observed, None))
-            .chain(
-                hidden
-                    .into_iter()
-                    .map(|(observed, rule)| (observed, Some(rule))),
-            )
-            .map(|(observed, hidden_by)| self.sighting(observed, hidden_by, &mut context))
-            .collect();
-        give_rate_factors(&mut rows, self.table_time());
+        let rows = self.rows(book, observed_peers, &mut context);
         Sightings {
             rows,
             devices: listed_devices,
@@ -566,73 +559,36 @@ impl Sniffer {
         }
     }
 
-    fn sighting(
+    fn rows(
         &self,
-        observed: Observed,
-        hidden_by: Option<&Rule>,
+        book: &RuleBook,
+        observed_peers: Vec<Observed>,
         context: &mut RowContext<'_>,
-    ) -> Sighting {
-        let address = observed.address;
-        let Located {
-            country,
-            place,
-            network,
-            is_tunnel,
-        } = context.located.take(address);
-        let registration = context.registrations.get(&address);
-        let hostname = context.hostnames.get(&address);
-        let classification_source =
-            classification_source(&observed, &context.hostnames, &context.registrations);
-        let (organization, organization_source) = organization_of(registration);
-        Sighting {
-            address,
-            traffic: context.peers.get(address).map(TrafficSighting::of),
-            country_source: country
-                .as_ref()
-                .map(|present_country| present_country.source),
-            country: country.map(|present_country| present_country.value),
-            place_source: place.as_ref().map(|present_place| present_place.source),
-            place: place.map(|present_place| present_place.value),
-            network_source: network
-                .as_ref()
-                .map(|present_network| present_network.source),
-            network: network.map(|present_network| present_network.value),
-            classification: observed.classification,
-            classification_source,
-            is_tunnel,
-            owner: self.owner_of(address),
-            organization,
-            organization_source,
-            hostname: hostname.map(|present_hostname| present_hostname.value.clone()),
-            hostname_source: hostname.map(|present_hostname| present_hostname.source),
-            label: context.labels.get(&address).cloned(),
-            note: context.notes.get(&address).cloned(),
-            seen_before: None,
-            hidden_by: hidden_by.cloned(),
-            session: context
-                .session
-                .as_ref()
-                .and_then(|present_session| present_session.get(&address))
-                .copied(),
-            process: context.peers.process(address).cloned(),
-            rate_factors: None,
-        }
+    ) -> Vec<Sighting> {
+        let SortedPeers { shown, hidden } = book.sort(observed_peers);
+        let mut rows: Vec<Sighting> = shown
+            .into_iter()
+            .map(|observed| (observed, None))
+            .chain(
+                hidden
+                    .into_iter()
+                    .map(|(observed, rule)| (observed, Some(rule))),
+            )
+            .map(|(observed, hidden_by)| {
+                let owner = self.owner_of(observed.address);
+                context.sighting(observed, hidden_by, owner)
+            })
+            .collect();
+        give_rate_factors(&mut rows, self.table_time());
+        rows
     }
 
-    fn answered(
-        &self,
-        addresses: &[IpAddr],
-    ) -> (AnswerSet, SourcedHostnames, SourcedRegistrations) {
+    fn answered(&self, addresses: &[IpAddr]) -> LookedUp {
         self.lookups_handle()
             .read(|lookups| sourced_maps(addresses, lookups))
     }
 
-    fn listed(
-        &self,
-        addresses: &[IpAddr],
-        answered: &AnswerSet,
-        devices: &Devices,
-    ) -> (Vec<Observed>, Placings, Vec<DeviceSighting>) {
+    fn listed(&self, addresses: &[IpAddr], answered: &AnswerSet, devices: &Devices) -> Listed {
         self.lists_handle().read_revised(|lists, revision| {
             let mut remembered = self.remembered.lock().recovered();
             listings(
@@ -646,14 +602,7 @@ impl Sniffer {
         })
     }
 
-    fn labels_and_notes(
-        &self,
-        addresses: &[IpAddr],
-    ) -> (
-        HashMap<IpAddr, String>,
-        HashMap<IpAddr, String>,
-        Vec<Problem>,
-    ) {
+    fn notebook(&self, addresses: &[IpAddr]) -> Notebook {
         self.storage_handle().read(|stored| {
             let labels = owned_texts(addresses, |address| stored.label(address));
             let notes = owned_texts(addresses, |address| stored.note(address));
@@ -664,7 +613,11 @@ impl Sniffer {
                 .chain(&stored.warnings)
                 .cloned()
                 .collect();
-            (labels, notes, problems)
+            Notebook {
+                labels,
+                notes,
+                problems,
+            }
         })
     }
 
@@ -674,20 +627,8 @@ impl Sniffer {
                 addresses
                     .iter()
                     .filter_map(|address| {
-                        let peer = model.peer(*address)?;
-                        let times = peer.times;
-                        Some((
-                            *address,
-                            SessionSighting {
-                                kind: peer.kind,
-                                state: peer.state,
-                                rejoins: u32::try_from(times.rejoins).unwrap_or(u32::MAX),
-                                first_seen: times.first_seen,
-                                last_seen: times.last_seen,
-                                last_rejoin: times.last_rejoin,
-                                stayed: times.stayed,
-                            },
-                        ))
+                        let member = model.peer(*address)?;
+                        Some((*address, SessionSighting::of(member)))
                     })
                     .collect()
             })
@@ -732,7 +673,7 @@ impl Sniffer {
                 network,
                 folders,
             },
-            Arc::clone(&special),
+            special,
         )?;
         let session = numbers
             .map(|loaded| starter.start_session(loaded, Arc::clone(&owners), events))
@@ -821,7 +762,8 @@ impl Sniffer {
             Command::Start,
             wait,
         )
-        .map_or_else(|readiness| readiness, |_| Readiness::Ready)
+        .err()
+        .unwrap_or(Readiness::Ready)
     }
 
     fn try_list(&self, key: &str, from: &HttpsAddress, wait: &Wait<'_>) -> Readiness {
@@ -835,7 +777,8 @@ impl Sniffer {
             },
             wait,
         )
-        .map_or_else(|readiness| readiness, |_| Readiness::Ready)
+        .err()
+        .unwrap_or(Readiness::Ready)
     }
 
     fn look_up(&self, addresses: &[IpAddr], wait: &Wait<'_>) -> Readiness {
@@ -893,13 +836,15 @@ impl Sniffer {
         {
             return stopped;
         }
-        let (is_settled, feeds, runs) = self.capture.read(|capturing: &Capturing| {
-            (
-                capturing.is_settled()
-                    && choice.is_none_or(|present_choice| capturing.choice() == present_choice),
-                capturing.feeds_sent(),
-                capturing.runs_sent(),
-            )
+        let Settlement {
+            is_settled,
+            feeds,
+            runs,
+        } = self.capture.read(|capturing: &Capturing| Settlement {
+            is_settled: capturing.is_settled()
+                && choice.is_none_or(|present_choice| capturing.choice() == present_choice),
+            feeds: capturing.feeds_sent(),
+            runs: capturing.runs_sent(),
         });
         let has_session_drained = self
             .session
@@ -937,6 +882,12 @@ impl Sniffer {
             }
         }
     }
+}
+
+struct Settlement {
+    is_settled: bool,
+    feeds: u64,
+    runs: u64,
 }
 
 #[cfg(all(test, windows))]

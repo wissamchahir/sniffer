@@ -57,7 +57,7 @@ fn starts_with_every_kind_off_and_switches_one_without_touching_the_rest() {
     let off = AlertSettings::default();
     assert!(!off.has_any());
     for &kind in AlertKind::VARIANTS {
-        assert!(!off.is_enabled(kind));
+        assert!(!off.is_enabled(kind), "{kind:?}");
     }
     let one = off.with(AlertKind::NewDevice, true);
     assert!(one.has_any());
@@ -186,11 +186,9 @@ fn tells_nothing_of_a_peer_while_a_hide_rule_hides_it() {
         .build()
         .expect("the services start");
     ready(&sniffer);
-    assert!(
-        sniffer
-            .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
-            .is_ok()
-    );
+    sniffer
+        .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
+        .expect("the hide rule saves");
     heard(&sniffer, &capture, &clock, GOOGLE, 1);
     heard(&sniffer, &capture, &clock, INTERNET_PEER, 2);
     assert_eq!(told(&sniffer), [new_peer(GOOGLE)]);
@@ -209,11 +207,9 @@ fn tells_a_hidden_peer_as_new_once_its_hide_rule_goes() {
         .build()
         .expect("the services start");
     ready(&sniffer);
-    assert!(
-        sniffer
-            .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
-            .is_ok()
-    );
+    sniffer
+        .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
+        .expect("the hide rule saves");
     heard(&sniffer, &capture, &clock, INTERNET_PEER, 1);
     assert_eq!(told(&sniffer), []);
     let rules = sniffer.rules().expect("the rules read");
@@ -343,7 +339,7 @@ fn tells_a_device_that_joins_the_console_network_after_the_first_look_once() {
 }
 
 #[test]
-fn reads_no_neighbours_on_this_pcs_own_adapter_or_before_a_capture_runs() {
+fn reads_no_neighbours_before_a_capture_runs() {
     let scratch = Scratch::new();
     switched_on(&scratch, &[AlertKind::NewDevice], &[]);
     let clock = ManualClock::default();
@@ -360,6 +356,14 @@ fn reads_no_neighbours_on_this_pcs_own_adapter_or_before_a_capture_runs() {
     assert_eq!(told(&before), []);
     assert_eq!(neighbours.reads(), 0);
     assert_eq!(before.stop(), Ok(()));
+}
+
+#[test]
+fn reads_no_neighbours_on_this_pcs_own_adapter() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[AlertKind::NewDevice], &[]);
+    let clock = ManualClock::default();
+    let neighbours = ScriptedNeighbours::showing(vec![row(CONSOLE_HARDWARE, CONSOLE)]);
     let own = TestCapture::with(vec![wi_fi()], Opening::Holds);
     let sniffer = engine(&scratch, &clock, &own)
         .naming(neighbours.clone())

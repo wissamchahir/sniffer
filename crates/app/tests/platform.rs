@@ -50,6 +50,6 @@ fn refuses_a_path_that_is_not_text_on_windows() {
     assert_eq!(output.status.code(), Some(1_i32));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
-        "Sniffer couldn't read argument 2, since it isn't text.\n"
+        "Sniffer couldn't read argument 2 because it isn't text.\n"
     );
 }

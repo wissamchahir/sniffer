@@ -57,7 +57,11 @@ impl Written {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RecordingError {
-    Create { path: String, reason: Message },
+    Create {
+        path: String,
+        kind: io::ErrorKind,
+        reason: Message,
+    },
     Start(StartError),
     Stopped(Stopped),
     StillRunning(String),
@@ -440,6 +444,7 @@ pub(crate) fn start(
 ) -> Result<Recording, RecordingError> {
     let output = Output::create(path, create).map_err(|error| RecordingError::Create {
         path: path.to_owned(),
+        kind: error.kind(),
         reason: Message::new(error.to_string()),
     })?;
     let recorder =

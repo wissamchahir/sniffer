@@ -82,6 +82,7 @@ fn filled(count: u32) -> Peers {
 #[test]
 fn a_snapshot_shares_the_devices_and_copies_them_only_for_a_new_device() {
     const DEVICES: u32 = 1_000;
+    const ADDED: u32 = 2;
     let _measuring = MEASURING.lock().recovered();
     let mut devices = Devices::default();
     for host in 0..DEVICES {
@@ -97,8 +98,8 @@ fn a_snapshot_shares_the_devices_and_copies_them_only_for_a_new_device() {
     assert!(copied > 0);
     devices.record(datagram(DEVICES + 1, Direction::Sent, 16));
     assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, copied);
-    assert_eq!(snapshot.count(), 1_000);
-    assert_eq!(devices.count(), 1_002);
+    assert_eq!(usize::try_from(DEVICES), Ok(snapshot.count()));
+    assert_eq!(usize::try_from(DEVICES + ADDED), Ok(devices.count()));
 }
 
 #[test]

@@ -660,7 +660,10 @@ fn stands_still_while_paused_and_counts_nothing_captured_then() {
     let paused = watcher.look(&sniffer, None);
     assert_eq!(paused.now, paused_at);
     clock.advance(Duration::from_secs(30));
-    let _late = capture.has_delivered(0, heard(Duration::from_secs(20)));
+    assert!(
+        !capture.has_delivered(0, heard(Duration::from_secs(20))),
+        "a paused capture takes no more packets"
+    );
     assert_eq!(
         sniffer.ready(&[Need::Settled(None)], None, &|| false),
         Readiness::Ready

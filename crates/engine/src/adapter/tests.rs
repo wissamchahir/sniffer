@@ -276,6 +276,14 @@ fn finds_only_the_way_of_capturing_it_is_asked_for() {
 }
 
 #[test]
+fn only_the_origin_this_computer_is_this_computer() {
+    assert!(Origin::ThisComputer.is_this_computer());
+    assert!(!Origin::Chosen.is_this_computer());
+    assert!(!Origin::Console(Sharing::MobileHotspot).is_this_computer());
+    assert!(!Origin::Console(Sharing::InternetConnectionSharing).is_this_computer());
+}
+
+#[test]
 fn names_an_adapter_by_its_windows_id_however_it_is_written() {
     let adapters = recorded_computer(SHARING_OFF.0, SHARING_OFF.1);
     let wifi = adapters.get(1).expect("the Wi-Fi adapter");

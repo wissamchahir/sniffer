@@ -40,6 +40,7 @@ const SILENT: Heard = Heard {
     registered: Answer::Nothing,
 };
 
+#[derive(Debug)]
 struct Heard {
     hostname: Answer<Hostname<'static>>,
     registered: Answer<Box<Registered>>,
@@ -104,6 +105,24 @@ fn shelves_at(
                 Shelved::holding_at(entry, index, stale.contains(&entry.key), confirmed)
             })
             .collect(),
+    )
+}
+
+fn registered_in(ipverse_rows: &str, apnic_rows: &str) -> Lists {
+    shelves(
+        vec![
+            (
+                "ipverse",
+                Index::Categories(
+                    categories(ipverse_rows.as_bytes()).expect("ipverse's real rows"),
+                ),
+            ),
+            (
+                "apnic",
+                Index::Shares(shares(apnic_rows.as_bytes()).expect("APNIC's real rows")),
+            ),
+        ],
+        &[],
     )
 }
 
@@ -191,38 +210,38 @@ fn gives_every_type_but_unknown_a_row_in_the_precedence_table() {
 
 #[test]
 fn reads_company_networks_from_the_downloaded_tables_once_they_are_held() {
-    let rockstar_service = Ipv4Addr::new(192, 81, 241, 100);
-    let rockstar = Some(AsNumber(46_555));
+    let valve_server = Ipv4Addr::new(155, 133, 224, 1);
+    let valve = Some(AsNumber(32_590));
     let company = |ip_type| {
         known(
             ip_type,
             Matched::Company {
-                name: "Rockstar".into(),
-                network: AsNumber(46_555),
+                name: "Valve".into(),
+                network: AsNumber(32_590),
             },
         )
     };
     assert_eq!(
-        shelves(vec![], &[]).classify_on(rockstar_service, rockstar, &SILENT),
+        shelves(vec![], &[]).classify_on(valve_server, valve, &SILENT),
         company(IpType::GameServer)
     );
     let moved = BUILT_IN.replace(
-        r#""table": "game-server", "company": "Rockstar""#,
-        r#""table": "hosting", "company": "Rockstar""#,
+        r#""table": "game-server", "company": "Valve""#,
+        r#""table": "hosting", "company": "Valve""#,
     );
     let downloaded =
         || Index::Tables(NetworkTables::parse(moved.as_bytes()).expect("the edited tables read"));
     assert_eq!(
         shelves(vec![("network-tables", downloaded())], &[]).classify_on(
-            rockstar_service,
-            rockstar,
+            valve_server,
+            valve,
             &SILENT
         ),
         company(IpType::Hosting)
     );
     assert!(
         shelves(vec![("network-tables", downloaded())], &["network-tables"])
-            .classify_on(rockstar_service, rockstar, &SILENT)
+            .classify_on(valve_server, valve, &SILENT)
             .typing()
             .is_stale
     );
@@ -231,9 +250,9 @@ fn reads_company_networks_from_the_downloaded_tables_once_they_are_held() {
 #[test]
 fn keeps_the_first_row_that_matches_and_names_whose_list_it_was() {
     let lists = world(&[]);
-    let rockstar = Matched::Company {
-        name: "Rockstar".into(),
-        network: AsNumber(46_555),
+    let valve_network = Matched::Company {
+        name: "Valve".into(),
+        network: AsNumber(32_590),
     };
     let starlink = Matched::Company {
         name: "Starlink".into(),
@@ -252,8 +271,8 @@ fn keeps_the_first_row_that_matches_and_names_whose_list_it_was() {
         ),
         (
             [5, 5, 5, 5],
-            Some(AsNumber(46_555)),
-            known(IpType::GameServer, rockstar),
+            Some(AsNumber(32_590)),
+            known(IpType::GameServer, valve_network),
         ),
         (
             [9, 9, 9, 9],
@@ -642,7 +661,7 @@ fn names_the_list_that_decided_each_type_and_when_it_arrived() {
         (Ipv4Addr::new(8, 8, 8, 8), None, "steam"),
         (
             Ipv4Addr::new(7, 7, 7, 7),
-            Some(AsNumber(46_555)),
+            Some(AsNumber(32_590)),
             "origin-asn",
         ),
         (Ipv4Addr::new(7, 7, 7, 7), Some(SOME_HOSTING), "ipverse"),
@@ -680,21 +699,7 @@ fn reads_a_university_network_as_education_but_not_the_networks_ipverse_mislabel
     const ANNOUNCED_BY_MIT_ON_RIPESTAT: Ipv4Addr = Ipv4Addr::new(18, 4, 0, 0);
     const ANNOUNCED_BY_ICE_ON_RIPESTAT: Ipv4Addr = Ipv4Addr::new(201, 201, 0, 0);
     const ANNOUNCED_BY_SPKVA_ON_RIPESTAT: Ipv4Addr = Ipv4Addr::new(77, 120, 56, 0);
-    let lists = shelves(
-        vec![
-            (
-                "ipverse",
-                Index::Categories(
-                    categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real rows"),
-                ),
-            ),
-            (
-                "apnic",
-                Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real rows")),
-            ),
-        ],
-        &[],
-    );
+    let lists = registered_in(IPVERSE_ROWS, APNIC_ROWS);
     for (address, network, expected) in [
         (
             ANNOUNCED_BY_MIT_ON_RIPESTAT,
@@ -780,21 +785,7 @@ fn reads_research_networks_ipverse_files_as_hosting_as_education() {
         ("Jisc", AsNumber(786), Ipv4Addr::new(152, 78, 0, 0)),
         ("SURF", AsNumber(1_103), Ipv4Addr::new(145, 117, 0, 0)),
     ];
-    let lists = shelves(
-        vec![
-            (
-                "ipverse",
-                Index::Categories(
-                    categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real rows"),
-                ),
-            ),
-            (
-                "apnic",
-                Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real rows")),
-            ),
-        ],
-        &[],
-    );
+    let lists = registered_in(IPVERSE_ROWS, APNIC_ROWS);
     for (name, network, address) in ANNOUNCED_ON_RIPESTAT {
         assert_eq!(
             lists.classify_on(address, Some(network), &SILENT),
@@ -822,21 +813,7 @@ fn reads_comcast_networks_ipverse_files_as_hosting_as_isp() {
         (AsNumber(33_656), "2001:559:1e2::"),
         (AsNumber(33_665), "2001:559:868b::"),
     ];
-    let lists = shelves(
-        vec![
-            (
-                "ipverse",
-                Index::Categories(
-                    categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real rows"),
-                ),
-            ),
-            (
-                "apnic",
-                Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real rows")),
-            ),
-        ],
-        &[],
-    );
+    let lists = registered_in(IPVERSE_ROWS, APNIC_ROWS);
     for (network, address) in ANNOUNCED_ON_RIPESTAT {
         let parsed_address: Ipv6Addr = address.parse().expect("an IPv6 address");
         assert_eq!(
@@ -859,19 +836,7 @@ fn reads_grain_home_broadband_ipverse_files_as_hosting_as_isp() {
     const APNIC_ROWS: &str = r#"#Rank,AS,"AS Name",CC,"Users (est.)","% of Country","% of Internet","Samples"
 2194,"AS199468","SOLWAY-COMMS-UK - GRAIN COMMUNICATIONS LIMITED","GB",112951,0.17,0.0027,5871
 "#;
-    let lists = shelves(
-        vec![
-            (
-                "ipverse",
-                Index::Categories(categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real row")),
-            ),
-            (
-                "apnic",
-                Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real row")),
-            ),
-        ],
-        &[],
-    );
+    let lists = registered_in(IPVERSE_ROWS, APNIC_ROWS);
     let network = AsNumber(199_468);
     assert_eq!(
         lists.classify_on(
@@ -902,21 +867,7 @@ fn reads_google_and_cloudflare_public_resolvers_as_hosting_though_apnic_counts_u
         (AsNumber(13_335), "1.1.1.1", "Cloudflare"),
         (AsNumber(15_169), "2001:4860:4860::8888", "Google"),
     ];
-    let lists = shelves(
-        vec![
-            (
-                "ipverse",
-                Index::Categories(
-                    categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real rows"),
-                ),
-            ),
-            (
-                "apnic",
-                Index::Shares(shares(APNIC_ROWS.as_bytes()).expect("APNIC's real rows")),
-            ),
-        ],
-        &[],
-    );
+    let lists = registered_in(IPVERSE_ROWS, APNIC_ROWS);
     for (network, address, company) in ANNOUNCED_ON_RIPESTAT {
         let parsed_address: IpAddr = address.parse().expect("an address");
         assert_eq!(
@@ -1124,7 +1075,8 @@ fn reads_mobile_from_the_answers_and_waits_for_them() {
         };
         assert_eq!(
             lists.classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(SOME_HOSTING), &heard),
-            expected
+            expected,
+            "{heard:?}"
         );
     }
     assert_eq!(
@@ -1187,7 +1139,7 @@ fn marks_a_match_from_a_stale_list() {
     let lists = world(&["aws", "origin-asn", "ipverse", "iana"]);
     for (address, network) in [
         ([6, 6, 6, 6], None),
-        ([5, 5, 5, 5], Some(AsNumber(46_555))),
+        ([5, 5, 5, 5], Some(AsNumber(32_590))),
         ([7, 7, 7, 7], Some(SOME_HOSTING)),
         ([10, 0, 0, 1], None),
     ] {
@@ -1349,24 +1301,24 @@ fn shows_the_country_city_network_and_type_of_an_ipv6_address() {
 #[test]
 fn decides_local_from_the_special_list_it_holds() {
     let special = |reachable| {
-        Some(Index::Special(
+        Index::Special(
             SpecialBlocks::parse(
                 &format!("Address Block,Globally Reachable\n8.8.8.0/24,{reachable}\n"),
                 Family::Ipv4,
             )
             .expect("a registry"),
-        ))
+        )
     };
     let first = shelves(
         vec![
-            ("iana", special("False").expect("a list")),
+            ("iana", special("False")),
             ("steam", blocks(&["8.8.8.0/24"])),
         ],
         &[],
     );
     let second = shelves(
         vec![
-            ("iana", special("True").expect("a list")),
+            ("iana", special("True")),
             ("steam", blocks(&["8.8.8.0/24"])),
         ],
         &[],

@@ -17,6 +17,7 @@ pub mod export;
 pub mod folders;
 #[cfg(feature = "fuzzing")]
 pub mod fuzzing;
+mod games;
 mod gaps;
 pub mod hiding;
 pub mod hops;
@@ -38,6 +39,7 @@ mod notification;
 pub mod npcap;
 pub mod peers;
 pub mod ping;
+mod platforms;
 pub mod ports;
 pub mod processes;
 pub mod rates;
@@ -64,11 +66,11 @@ pub mod uplink;
 pub mod watch;
 pub mod watching;
 
-#[cfg(test)]
-mod tests;
-
 pub use connectivity::Reach;
 pub use sizes::Sizes;
 pub use strum::VariantArray;
 
 pub(crate) type StaticText<'text> = &'text str;
+
+#[cfg(test)]
+mod tests;

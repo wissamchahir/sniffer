@@ -6,13 +6,11 @@ use std::time::{Duration, SystemTime};
 use crate::test_support::fixed;
 use proptest::prelude::*;
 
-use super::{
-    DownloadState, Memory, Retry, Stamp, file_name, is_day, next_to_start, next_wake, retry,
-};
+use super::{DownloadState, Memory, Retry, Stamp, file_name, next_to_start, next_wake, retry};
 use crate::cache::FileName;
 use crate::http::FetchError;
 use crate::lists::catalogue::{
-    Bytes, CATALOGUE, CatalogueEntry, Every, Expected, Freshness, ListKind, Provider, Remote,
+    self, Bytes, CATALOGUE, Every, Expected, Freshness, ListKind, Provider, Remote,
 };
 use crate::lists::failure::{Failure, FailureKind};
 use crate::lists::month::Month;
@@ -38,7 +36,7 @@ fn month(name: &str) -> Month {
 
 fn a_stamp() -> impl Strategy<Value = Stamp> {
     prop_oneof![
-        (0_u32..100_000_000).prop_map(|day| Stamp::Day(format!("{day:08}"))),
+        (0_u32..100_000_000).prop_map(|day| Stamp::day_named(&format!("{day:08}"))),
         (0_i64..=9999, 1_u8..=12).prop_map(|(year, month)| {
             Stamp::Month(Month::parse(&format!("{year:04}-{month:02}")).expect("a month"))
         }),
@@ -131,6 +129,7 @@ fn waits_as_long_as_the_server_asks_within_the_lists_interval() {
         (Some(Duration::from_secs(2 * HOUR)), NOW + 2 * HOUR, true),
         (Some(Duration::from_secs(365 * DAY)), NOW + DAY, true),
         (Some(Duration::from_secs(3 * HOUR)), NOW + 3 * HOUR, true),
+        (Some(Duration::from_secs(60)), NOW + 60, true),
         (Some(Duration::from_secs(30)), NOW + 60, false),
         (Some(Duration::ZERO), NOW + 60, false),
         (Some(Duration::MAX), NOW + DAY, true),
@@ -249,7 +248,7 @@ fn is_due_at_the_last_check_before_its_lifetime_ends_and_no_retry_waits() {
         now
     ));
     assert!(Every::Month.is_due(
-        &Memory::default().with_stamp(Stamp::Day("20261107".to_owned())),
+        &Memory::default().with_stamp(Stamp::day_named("20261107")),
         now
     ));
 }
@@ -261,12 +260,22 @@ fn a_list_without_a_lifetime_is_due_an_hour_after_its_last_answer_and_wakes_the_
     let github = Every::Lifetime(Duration::from_secs(300));
     let four_hours = Every::Lifetime(Duration::from_secs(4 * HOUR));
     for every in [unstated, github] {
-        assert!(every.is_due(&confirmed(NOW - HOUR), now));
-        assert!(!every.is_due(&confirmed(NOW - HOUR + 1), now));
-        assert_eq!(every.runs_out(&confirmed(NOW)), Some(at(NOW + HOUR)));
+        assert!(
+            every.is_due(&confirmed(NOW - HOUR), now),
+            "{every:?} an hour after its last answer"
+        );
+        assert!(
+            !every.is_due(&confirmed(NOW - HOUR + 1), now),
+            "{every:?} a second before the hour"
+        );
+        assert_eq!(
+            every.runs_out(&confirmed(NOW)),
+            Some(at(NOW + HOUR)),
+            "{every:?}"
+        );
         let asked = retry(None, Some(Duration::from_secs(2 * HOUR)), every, now);
-        assert_eq!(asked.not_before, at(NOW + HOUR));
-        assert!(asked.is_told);
+        assert_eq!(asked.not_before, at(NOW + HOUR), "{every:?}");
+        assert!(asked.is_told, "{every:?}");
     }
     assert!(four_hours.is_due(&confirmed(NOW - 4 * HOUR), now));
     assert!(!four_hours.is_due(&confirmed(NOW - 4 * HOUR + 1), now));
@@ -286,6 +295,10 @@ fn wakes_when_the_first_held_list_runs_out_or_a_retry_comes() {
         |memory: &Memory, state, now| next_wake([(entry, memory)].into_iter(), state, at(now));
     assert_eq!(entry.every, Every::Lifetime(Duration::ZERO));
     assert_eq!(wake(&held, DownloadState::Ready, NOW), Some(at(NOW + HOUR)));
+    assert_eq!(
+        wake(&held, DownloadState::Ready, NOW + HOUR),
+        Some(at(NOW + HOUR))
+    );
     assert_eq!(wake(&held, DownloadState::Ready, NOW + HOUR + 1), None);
     assert_eq!(wake(&held, DownloadState::Unavailable, NOW), None);
     let retrying = confirmed(NOW).failed_until(waiting(NOW + 60));
@@ -331,12 +344,9 @@ fn is_stale_once_its_interval_has_passed_and_its_latest_check_failed() {
 
 #[test]
 fn names_the_stamp_of_a_day_or_a_month() {
-    assert_eq!(Stamp::day(at(NOW)), Stamp::Day("20261107".to_owned()));
+    assert_eq!(Stamp::day(at(NOW)), Stamp::day_named("20261107"));
     assert_eq!(Stamp::Month(month("2026-11")).name(), "2026-11");
-    assert_eq!(
-        Stamp::parse("20261107"),
-        Some(Stamp::Day("20261107".to_owned()))
-    );
+    assert_eq!(Stamp::parse("20261107"), Some(Stamp::day_named("20261107")));
     assert_eq!(
         Stamp::parse("2026-11"),
         Some(Stamp::Month(month("2026-11")))
@@ -363,13 +373,11 @@ fn names_the_stamp_of_a_day_or_a_month() {
     ] {
         assert_eq!(Stamp::parse(name), None, "{name}");
     }
-    assert!(is_day("20261107"));
-    assert!(!is_day("2026-11"));
 }
 
 #[test]
 fn names_one_file_for_a_list_and_the_stamp_its_source_uses() {
-    let day = Stamp::Day("20261107".to_owned());
+    let day = Stamp::day_named("20261107");
     let monthly = Stamp::Month(month("2026-11"));
     assert_eq!(
         file_name(catalogue_entry("origin-asn"), Some(&day)),
@@ -396,7 +404,7 @@ fn names_one_file_for_a_list_and_the_stamp_its_source_uses() {
         None
     );
     assert_eq!(file_name(catalogue_entry("dbip-city-lite"), None), None);
-    let broken = CatalogueEntry {
+    let broken = catalogue::Entry {
         key: "bad/name",
         owner: "somebody",
         kind: ListKind::Special {
@@ -421,7 +429,7 @@ fn names_one_file_for_a_list_and_the_stamp_its_source_uses() {
 fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
     let now = at(NOW);
     let due = Memory::default();
-    let start = |entry: &'static CatalogueEntry, memory: &Memory, state| {
+    let start = |entry: &'static catalogue::Entry, memory: &Memory, state| {
         next_to_start([(entry, memory)].into_iter(), state, now)
             .map(|started_entry| started_entry.key)
     };
@@ -472,7 +480,7 @@ fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
 #[test]
 fn wakes_for_the_soonest_retry_it_could_start() {
     let now = at(NOW);
-    let mut lists: Vec<(&CatalogueEntry, Memory)> = CATALOGUE
+    let mut lists: Vec<(&catalogue::Entry, Memory)> = CATALOGUE
         .iter()
         .map(|entry| (entry, Memory::default()))
         .collect();

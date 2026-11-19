@@ -232,7 +232,7 @@ fn logs_each_service_once_as_started_and_once_as_stopped_with_the_start_first() 
         let first_stop = entries
             .iter()
             .position(|entry| *entry == format!("{service} stopped"));
-        assert!(first_start < first_stop, "{log}");
+        assert!(first_start < first_stop, "{service}: {log}");
     }
 }
 
@@ -327,21 +327,27 @@ fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service
 }
 
 #[test]
-fn a_wait_for_an_answer_says_ready_stopped_late_or_interrupted() {
+fn a_wait_for_an_answer_says_ready_with_the_answer_sent() {
     let (sender, answers) = mpsc::channel();
     sender.send(7_i32).expect("an answer");
     assert_eq!(
         wait_for_answer(&answers, &Clock::system(), None, &|| false),
         Waited::Ready(7_i32)
     );
+}
 
+#[test]
+fn a_wait_for_an_answer_says_stopped_when_the_sender_is_gone() {
     let (closed_sender, closed_answers) = mpsc::channel::<u32>();
     drop(closed_sender);
     assert_eq!(
         wait_for_answer(&closed_answers, &Clock::system(), None, &|| false),
         Waited::Stopped(None)
     );
+}
 
+#[test]
+fn a_wait_for_an_answer_says_late_when_its_deadline_has_passed() {
     let (_late_sender, late_answers) = mpsc::channel::<u32>();
     assert_eq!(
         wait_for_answer(
@@ -352,7 +358,10 @@ fn a_wait_for_an_answer_says_ready_stopped_late_or_interrupted() {
         ),
         Waited::Late
     );
+}
 
+#[test]
+fn a_wait_for_an_answer_says_interrupted_when_asked_to_stop() {
     let (_interrupted_sender, interrupted_answers) = mpsc::channel::<u32>();
     assert_eq!(
         wait_for_answer(&interrupted_answers, &Clock::system(), None, &|| true),
@@ -721,14 +730,14 @@ fn a_sighting_holds_a_public_ipv6_peer_without_details_of_the_ipv4_lists() {
 
 #[test]
 fn a_sighting_names_the_owner_of_each_peer_by_its_company_network() {
-    let rockstar = Ipv4Addr::new(104, 255, 104, 10);
+    let valve = Ipv4Addr::new(155, 133, 224, 10);
     let microsoft = Ipv4Addr::new(51, 137, 137, 111);
     let scratch = Scratch::new();
     let sniffer = TestEngine::default()
         .capturing(TestCapture::with(
             vec![test_support::wi_fi()],
             Opening::Delivers(
-                [rockstar, microsoft, GOOGLE]
+                [valve, microsoft, GOOGLE]
                     .map(|address| Observation::Datagram(datagram(address)))
                     .to_vec(),
             ),
@@ -752,7 +761,7 @@ fn a_sighting_names_the_owner_of_each_peer_by_its_company_network() {
         .map(|row| (row.address, row.owner))
         .collect();
     for (address, owner) in [
-        (rockstar, Owner::Company),
+        (valve, Owner::Company),
         (microsoft, Owner::PartyHost),
         (GOOGLE, Owner::Unlisted),
     ] {
@@ -842,7 +851,8 @@ fn a_session_with_one_fast_peer_gives_it_a_factor_over_the_average_of_the_peers_
     for remote in slow {
         assert_eq!(
             factor_of(remote),
-            Some((Some("0.2".to_owned()), Some("0.2".to_owned())))
+            Some((Some("0.2".to_owned()), Some("0.2".to_owned()))),
+            "{remote}"
         );
     }
     assert_eq!(
@@ -987,7 +997,7 @@ fn a_storage_only_start_lists_every_label_with_its_peer() {
             peer: peer.into(),
             text: text.and_then(NonEmptyText::parse),
         };
-        assert_eq!(storage.edit(edit), Ok(()));
+        assert_eq!(storage.edit(edit), Ok(()), "{peer}");
     }
     assert_eq!(
         storage.labels(),

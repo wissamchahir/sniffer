@@ -177,7 +177,7 @@ fn hides_each_peer_by_the_first_rule_that_matches_and_names_it() {
         Target::Organization("Example Hosting".to_owned()),
         Target::Type(IpType::Hosting),
         Target::Address(Ipv4Addr::new(203, 0, 113, 9).into()),
-        Target::Network(AsNumber(46_555)),
+        Target::Network(AsNumber(32_590)),
     ]);
     let mut organized = known_peer([9, 9, 9, 9], None, IpType::Unknown);
     organized.organization = Some("Example Hosting".to_owned());
@@ -236,39 +236,61 @@ fn keeps_a_rule_that_is_off_without_using_it() {
     let rule = book.rules().first().expect("the rule").clone();
     book.update(&Rule {
         is_on: false,
-        ..rule.clone()
+        ..rule
     });
     assert_eq!(
         hidden_by(&book, peer()),
         vec![(Ipv4Addr::new(1, 1, 1, 1).into(), None)]
     );
     assert!(book.rules().iter().all(|candidate| !candidate.is_on));
+}
+
+#[test]
+fn uses_a_rule_again_once_it_is_turned_back_on() {
+    let mut book = book(vec![Target::Address(Ipv4Addr::new(1, 1, 1, 1).into())]);
+    let peer = || vec![known_peer([1, 1, 1, 1], None, IpType::Isp)];
+    let rule = book.rules().first().expect("the rule").clone();
+    book.update(&Rule {
+        is_on: false,
+        ..rule.clone()
+    });
     book.update(&rule);
     assert_eq!(
         hidden_by(&book, peer()),
         vec![(Ipv4Addr::new(1, 1, 1, 1).into(), Some(RuleId(1)))]
     );
+}
+
+#[test]
+fn removes_only_the_rule_with_the_given_id() {
+    let mut book = book(vec![
+        Target::Address(Ipv4Addr::new(1, 1, 1, 1).into()),
+        Target::Address(Ipv4Addr::new(2, 2, 2, 2).into()),
+    ]);
     book.remove(RuleId(1));
-    assert_eq!(book.rules(), []);
+    assert_eq!(
+        book.rules().iter().map(|rule| rule.id).collect::<Vec<_>>(),
+        [RuleId(2)]
+    );
 }
 
 #[test]
 fn warns_before_a_rule_hides_a_game_company_network() {
     assert_eq!(warning(Target::Network(AsNumber(16_509))), None);
-    let warned = warning(Target::Network(AsNumber(46_555))).expect("a game network warns");
-    assert_eq!(warned, [company_network("Rockstar", AsNumber(46_555))]);
+    let warned = warning(Target::Network(AsNumber(32_590))).expect("a game network warns");
+    assert_eq!(warned, [company_network("Valve", AsNumber(32_590))]);
     let every = warning(Target::Type(IpType::GameServer)).expect("game servers warn");
-    assert_eq!(every.len(), 8);
+    assert!(every.contains(&company_network("Valve", AsNumber(32_590))));
     assert!(every.contains(&company_network("Bungie", AsNumber(394_073))));
     assert_eq!(warning(Target::Type(IpType::Hosting)), None);
 }
 
 #[test]
 fn warns_before_a_rule_hides_a_block_of_a_game_company_network() {
-    let relay = Subnet::new(Ipv4Addr::new(104, 255, 104, 0), 24).expect("a block");
+    let relay = Subnet::new(Ipv4Addr::new(155, 133, 224, 0), 24).expect("a block");
     assert_eq!(
         warning(Target::Block(relay)),
-        Some(vec![company_network("Rockstar", AsNumber(46_555))])
+        Some(vec![company_network("Valve", AsNumber(32_590))])
     );
     let elsewhere = Subnet::new(Ipv4Addr::new(8, 8, 8, 0), 24).expect("a block");
     assert_eq!(warning(Target::Block(elsewhere)), None);
@@ -280,19 +302,19 @@ fn decides_a_block_from_the_locations_it_is_given() {
     let networks = MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
         .expect("the fixture is an ASN database");
     locations.set_networks(Arc::new(networks));
-    let relay = Subnet::try_from("104.255.104.0/24").expect("a block");
+    let relay = Subnet::try_from("155.133.224.0/24").expect("a block");
     assert_eq!(warning_within(Target::Block(relay), &locations), None);
     assert_eq!(
         warning(Target::Block(relay)),
-        Some(vec![company_network("Rockstar", AsNumber(46_555))])
+        Some(vec![company_network("Valve", AsNumber(32_590))])
     );
 }
 
 #[test]
 fn warns_before_a_rule_hides_a_game_company_address() {
     assert_eq!(
-        warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10).into())),
-        Some(vec![company_network("Rockstar", AsNumber(46_555))])
+        warning(Target::Address(Ipv4Addr::new(155, 133, 224, 10).into())),
+        Some(vec![company_network("Valve", AsNumber(32_590))])
     );
     assert_eq!(warning(Target::Address(GOOGLE.into())), None);
 }
@@ -358,11 +380,8 @@ fn warns_before_a_rule_hides_an_ipv6_block_whose_networks_share_a_terminal_recor
 #[test]
 fn warns_before_a_rule_hides_a_game_company_organization() {
     assert_eq!(
-        warning(Target::Organization("Rockstar".to_owned())),
-        Some(vec![
-            company_network("Rockstar", AsNumber(46_555)),
-            company_network("Rockstar", AsNumber(202_021)),
-        ])
+        warning(Target::Organization("Valve".to_owned())),
+        Some(vec![company_network("Valve", AsNumber(32_590))])
     );
     assert_eq!(
         warning(Target::Organization(
@@ -381,23 +400,23 @@ fn warns_before_a_rule_hides_a_game_company_organization() {
 
 #[test]
 fn hides_the_organization_the_warning_names_whatever_its_case() {
-    let book = book(vec![Target::Organization("Rockstar".to_owned())]);
+    let book = book(vec![Target::Organization("Valve".to_owned())]);
     let mut relay = known_peer(
-        [104, 255, 104, 10],
-        Some(AsNumber(46_555)),
+        [155, 133, 224, 10],
+        Some(AsNumber(32_590)),
         IpType::GameServer,
     );
-    relay.organization = Some("rockstar".to_owned());
+    relay.organization = Some("valve".to_owned());
     assert_eq!(
         hidden_by(&book, vec![relay]),
-        vec![(Ipv4Addr::new(104, 255, 104, 10).into(), Some(RuleId(1)))]
+        vec![(Ipv4Addr::new(155, 133, 224, 10).into(), Some(RuleId(1)))]
     );
 }
 
 #[test]
 fn approves_a_warned_rule_only_with_its_confirmation_and_refuses_the_first_stray() {
     let locations = Locations::built_in();
-    let relay = || Target::Network(AsNumber(46_555));
+    let relay = || Target::Network(AsNumber(32_590));
     let every = || Target::Type(IpType::GameServer);
     let quiet = || Target::Address(Ipv4Addr::new(1, 1, 1, 1).into());
     let elsewhere = || Target::Address(Ipv4Addr::new(9, 9, 9, 9).into());
@@ -413,7 +432,7 @@ fn approves_a_warned_rule_only_with_its_confirmation_and_refuses_the_first_stray
         approve(vec![quiet(), relay(), every()], &[every()], &locations),
         Err(Refusal::Unconfirmed {
             target: relay(),
-            networks: vec![company_network("Rockstar", AsNumber(46_555))],
+            networks: vec![company_network("Valve", AsNumber(32_590))],
         })
     );
     assert_eq!(

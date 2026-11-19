@@ -10,8 +10,8 @@ use sniffer_engine::source::{Origin, Source};
 use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
 
 use super::{
-    ago, cause, counted, counted_grouped, duration, late, rate, source, start_failure, stop_error,
-    traffic, unreached, why,
+    ago, cause, counted, counted_grouped, duration, late, rate, shown_path, source, start_failure,
+    stop_error, traffic, unreached, why,
 };
 
 #[test]
@@ -240,5 +240,13 @@ fn words_each_origin_and_the_date_a_value_is_from() {
             as_of,
         }),
         "from reverse DNS, 2025-11-07"
+    );
+}
+
+#[test]
+fn shows_a_path_with_its_backslashes_and_without_its_control_characters() {
+    assert_eq!(
+        shown_path("C:\\Users\\me\\\u{1b}[2Jlist.txt"),
+        "C:\\Users\\me\\\\u{1b}[2Jlist.txt"
     );
 }

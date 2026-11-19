@@ -1,9 +1,7 @@
-use std::fmt::Write as _;
-
-use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasured};
-use std::fmt::Display;
+use std::fmt::{Display, Write as _};
 
 use sniffer_engine::VariantArray as _;
+use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasured};
 use sniffer_engine::analysis::{Counted, Counts, Ending, Facts, LobbyStretch, Series, Spread};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::microseconds::Microseconds;
@@ -16,6 +14,21 @@ const UNNAMED_RECORDING: &str = "the recording";
 
 pub(crate) fn report(facts: &Facts) -> String {
     let start = facts.first.unwrap_or_default();
+    let mut text = recording_section(facts, start);
+    text.push_str(&notes_section(facts, start));
+    writeln!(text, "\n## Peers").unwrap_or_default();
+    for (number, series) in facts.series.iter().enumerate() {
+        text.push_str(&peer(
+            series,
+            number.saturating_add(1),
+            start,
+            facts.can_hold_syns,
+        ));
+    }
+    text
+}
+
+fn recording_section(facts: &Facts, start: u64) -> String {
     let mut text = String::new();
     writeln!(
         text,
@@ -58,18 +71,14 @@ pub(crate) fn report(facts: &Facts) -> String {
         )
         .unwrap_or_default();
     }
+    text
+}
+
+fn notes_section(facts: &Facts, start: u64) -> String {
+    let mut text = String::new();
     writeln!(text, "\n## Notes\n").unwrap_or_default();
     for (time, note) in &facts.notes {
         writeln!(text, "- {} s {note}", since(start, *time)).unwrap_or_default();
-    }
-    writeln!(text, "\n## Peers").unwrap_or_default();
-    for (number, series) in facts.series.iter().enumerate() {
-        text.push_str(&peer(
-            series,
-            number.saturating_add(1),
-            start,
-            facts.can_hold_syns,
-        ));
     }
     text
 }
@@ -128,8 +137,7 @@ fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> Stri
         .as_ref()
         .map_or("unknown country", |country| country.code.as_str());
     let mut text = format!(
-        "\n### Peer {}: {}, {country}, {network}, {}\n",
-        number,
+        "\n### Peer {number}: {}, {country}, {network}, {}\n",
         series.address,
         owner(series.owner)
     );
@@ -278,7 +286,7 @@ fn tallied(tallies: &[(&str, u64)]) -> String {
 
 fn listed(entries: impl Iterator<Item = (String, u64)>) -> String {
     let written: Vec<String> = entries
-        .map(|(value, times)| format!("{value} x {times}"))
+        .map(|(label, times)| format!("{label} x {times}"))
         .collect();
     if written.is_empty() {
         NONE.to_owned()

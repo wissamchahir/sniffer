@@ -74,10 +74,10 @@ fn answers_whether_it_can_start_and_why_not() {
 }
 
 fn cannot_start(capturing: &mut Capturing, source: &Source) {
-    assert_eq!(capturing.source(), *source);
-    assert!(!capturing.can_start());
-    assert_eq!(capturing.start(), Vec::new());
-    assert_eq!(capturing.state(), &CaptureState::Stopped);
+    assert_eq!(capturing.source(), *source, "{source:?}");
+    assert!(!capturing.can_start(), "{source:?}");
+    assert_eq!(capturing.start(), Vec::new(), "{source:?}");
+    assert_eq!(capturing.state(), &CaptureState::Stopped, "{source:?}");
 }
 
 #[test]

@@ -2,6 +2,7 @@
 mod tests;
 
 use std::fmt::Display;
+use std::io;
 use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
@@ -22,7 +23,7 @@ use crate::command::{
 
 use super::general::{
     ALL_DEVICES, AUTOMATIC, JSON_LINES_OPTION, JSON_ONLY, JSON_OPTION, OFF_DEFAULT, ON_OR_OFF,
-    ON_OR_OFF_TAKES, counted, shown,
+    ON_OR_OFF_TAKES, counted, create_reason, shown, shown_path,
 };
 
 pub(crate) const LABEL_COMMAND: CommandText = CommandText {
@@ -39,9 +40,9 @@ pub(crate) const LABEL_COMMAND: CommandText = CommandText {
         JSON_OPTION,
     ],
     examples: &[
-        "sniffer label --peer 203.0.113.7 --text \"Friend from GTA\"",
+        "sniffer label --peer 203.0.113.7 --text \"Friend from the lobby\"",
         "sniffer label --peer 203.0.113.7",
-        "sniffer label --peer \"Friend from GTA\" --text Pal",
+        "sniffer label --peer \"Friend from the lobby\" --text Pal",
         "sniffer label --peer 203.0.113.7 --text Friend --json",
     ],
 };
@@ -100,7 +101,7 @@ pub(crate) const LIST_COMMAND: CommandText = CommandText {
 };
 pub(crate) const CHOOSE_COMMAND: CommandText = CommandText {
     usage: "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]",
-    summary: "Remembers the adapter, the device and switch mirroring that watch and status use without flags",
+    summary: "Remembers the adapter, the device and switch mirroring that devices, status, watch, check and record use",
     options: &[
     CommandOption::new(
         ADAPTER_FLAG,
@@ -206,11 +207,10 @@ const PEER_OPTION: CommandOption = CommandOption::new(
     PEER_FLAG,
     Some("PEER"),
     None,
-    "Names the peer: an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history",
+    "Names the peer by an IPv4 or IPv6 address, one of your labels, or a row number from sniffer history",
 );
-pub(crate) const NO_EXPORT_FILE: &str = "Give the file to export to.";
-pub(crate) const NO_IMPORT_FILE: &str = "Give the file to import.";
-pub(crate) const MORE_THAN_ONE_IMPORT_FILE: &str = "Give one file to import.";
+pub(crate) const NO_EXPORT_FILE: &str = "export takes one file to write to.";
+pub(crate) const IMPORT_ARGUMENTS: &str = "import takes one file to read.";
 
 pub(crate) fn log_problem(problem: &Trouble) -> String {
     match problem {
@@ -224,16 +224,17 @@ pub(crate) fn log_problem(problem: &Trouble) -> String {
 }
 
 pub(crate) fn no_peer() -> String {
-    format!("{PEER_FLAG} is needed.")
+    format!("This command needs {PEER_FLAG} PEER.")
 }
 
 pub(crate) fn not_an_address(given: &str) -> String {
-    format!("{PEER_FLAG} takes an IP address, not {given}.")
+    format!("{PEER_FLAG} takes an IP address, not {}.", shown(given))
 }
 
 pub(crate) fn not_a_peer(given: &str) -> String {
     format!(
-        "{PEER_FLAG} takes an IP address, one of your labels or a row number from sniffer history, not {given}."
+        "{PEER_FLAG} takes an IP address, one of your labels or a row number from sniffer history, not {}.",
+        shown(given)
     )
 }
 
@@ -247,11 +248,11 @@ pub(crate) fn shared_label(label: &str, peers: &[IpAddr]) -> String {
 }
 
 pub(crate) fn add_and_remove() -> String {
-    format!("Give {ADD_FLAG} or {REMOVE_FLAG}, not both.")
+    format!("list takes {ADD_FLAG} or {REMOVE_FLAG}, not both.")
 }
 
 pub(crate) fn neither_add_nor_remove() -> String {
-    format!("Give {ADD_FLAG} or {REMOVE_FLAG}.")
+    format!("list takes {ADD_FLAG} or {REMOVE_FLAG}.")
 }
 
 pub(crate) fn from_without_add() -> String {
@@ -259,7 +260,7 @@ pub(crate) fn from_without_add() -> String {
 }
 
 pub(crate) fn from_with_peer() -> String {
-    format!("Give {FROM_FLAG} with {ADD_FLAG}, not {PEER_FLAG}.")
+    format!("list takes {FROM_FLAG} with {ADD_FLAG}, not with {PEER_FLAG}.")
 }
 
 pub(crate) fn check_without_from() -> String {
@@ -267,19 +268,22 @@ pub(crate) fn check_without_from() -> String {
 }
 
 pub(crate) fn not_a_hardware_address(given: &str) -> String {
-    format!("{DEVICE_FLAG} takes a hardware address, not {given}.")
+    format!(
+        "{DEVICE_FLAG} takes a hardware address, not {}.",
+        shown(given)
+    )
 }
 
 pub(crate) fn no_choice() -> String {
-    format!("{ADAPTER_FLAG}, {DEVICE_FLAG} or {MIRROR_FLAG} is needed.")
+    format!("choose needs {ADAPTER_FLAG}, {DEVICE_FLAG} or {MIRROR_FLAG}.")
 }
 
 pub(crate) fn not_on_or_off(flag: &str, given: &str) -> String {
-    format!("{flag} takes {ON_OR_OFF_TAKES}, not {given}.")
+    format!("{flag} takes {ON_OR_OFF_TAKES}, not {}.", shown(given))
 }
 
 pub(crate) fn read_failure(path: &str, why: impl Display) -> String {
-    format!("Sniffer couldn't read {path}: {why}")
+    format!("Sniffer couldn't read {}: {why}", shown_path(path))
 }
 
 pub(crate) fn notebook_refused(path: &str, failure: &ImportFailure) -> String {
@@ -290,12 +294,16 @@ pub(crate) fn address_list_refused(path: &str, failure: &AddressListFailure) -> 
     read_failure(path, address_list_failure(failure))
 }
 
-pub(crate) fn create_failure(path: &str, why: impl Display) -> String {
-    format!("Sniffer couldn't create {path}: {why}")
+pub(crate) fn create_failure(path: &str, error: &io::Error) -> String {
+    format!(
+        "Sniffer couldn't create {}: {}",
+        shown_path(path),
+        create_reason(error.kind(), &error.to_string())
+    )
 }
 
 pub(crate) fn write_failure(path: &str, why: impl Display) -> String {
-    format!("Sniffer couldn't write {path}: {why}")
+    format!("Sniffer couldn't write {}: {why}", shown_path(path))
 }
 
 pub(crate) fn label_saved(peer: IpAddr, text: Option<&str>) -> String {

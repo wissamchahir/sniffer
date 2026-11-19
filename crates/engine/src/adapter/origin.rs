@@ -30,6 +30,11 @@ impl Origin {
     }
 
     #[must_use]
+    pub fn is_this_computer(self) -> bool {
+        self == Self::ThisComputer
+    }
+
+    #[must_use]
     pub fn named(word: &str) -> Option<Self> {
         Self::ALL
             .iter()

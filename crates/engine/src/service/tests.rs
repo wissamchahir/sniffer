@@ -4,12 +4,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::{
     Cause, Changes, Clock, DATAGRAM_CEILING, Doorbell, FinishError, Handle, Lifecycle,
     MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink, StartError,
-    StartFailure, Stopped, Unannounced, View, Worker, cause_of, start, start_on,
+    StartFailure, Stopped, Unannounced, View, Wait, Worker, cause_of, start, start_on, wait_for,
 };
 use crate::lock::Recovered as _;
 use crate::message::Message;
@@ -569,12 +569,46 @@ impl Service for Words {
     }
 }
 
+struct Gate {
+    starts: Receiver<u32>,
+    opener: Sender<()>,
+    numbers: Receiver<u32>,
+}
+
 fn counter(tally: Publisher<Tally>, mailbox: Mailbox<Counter>) -> Counter {
     Counter {
         tally,
         mailbox,
         alarm: None,
     }
+}
+
+fn gated() -> (Changes, Handle<Gated>, Sink<u32>, Gate) {
+    let changes = Changes::default();
+    let (started, starts) = mpsc::channel();
+    let (opener, gate) = mpsc::channel();
+    let (heard, numbers) = mpsc::channel();
+    let (sinks, sink) = mpsc::channel();
+    let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
+        drop(sinks.send(mailbox.sink(|number: u32| number)));
+        Gated {
+            started,
+            gate,
+            heard,
+        }
+    })
+    .expect("it starts");
+    let received_sink = sink.recv().expect("a sink");
+    (
+        changes,
+        handle,
+        received_sink,
+        Gate {
+            starts,
+            opener,
+            numbers,
+        },
+    )
 }
 
 fn has_ended<T>(changes: &Changes, view: &View<T>) -> bool {
@@ -639,7 +673,7 @@ fn wakes_only_once_its_clock_reaches_its_time() {
     assert!(handle.has_flushed());
     assert_eq!(handle.read(|tally| tally.wakes), 0);
     clock.advance(delay);
-    assert!(handle.has_flushed() && handle.has_flushed());
+    assert!(handle.has_gone_idle());
     assert_eq!(handle.read(|tally| tally.wakes), 1);
     assert_eq!(handle.stop(), Ok(()));
 }
@@ -686,8 +720,8 @@ fn asks_for_the_time_once_for_each_batch_of_letters() {
         &changes,
         move |log, mailbox: Mailbox<Counting>| {
             let sink = mailbox.sink(|word: String| word);
-            for _ in 0_i32..3_i32 {
-                assert!(sink.has_delivered("event".to_owned()));
+            for event in 0_i32..3_i32 {
+                assert!(sink.has_delivered("event".to_owned()), "event {event}");
             }
             Counting {
                 log,
@@ -747,15 +781,16 @@ fn a_command_goes_before_a_backlog_of_events() {
     .expect("it starts");
     let received_sink = sink.recv().expect("a sink");
     for number in 1..=2_000 {
-        assert!(received_sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number), "letter {number}");
     }
     assert!(handle.has_sent(()));
-    let position = (0_i32..50_i32)
+    let window = 50_i32;
+    let position = (0_i32..window)
         .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
         .position(|number| number == 0);
     assert!(
-        position.is_some_and(|present_position| present_position < 50),
-        "{position:?}"
+        position.is_some(),
+        "the command was not among the first {window} handled"
     );
 }
 
@@ -772,8 +807,8 @@ fn a_flood_wakes_each_interval_before_its_last_event() {
     let changes = Changes::default();
     let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Flood>| {
         let sink = mailbox.sink(|_event: ()| ());
-        for _ in 0_i32..2_000_i32 {
-            assert!(sink.has_delivered(()));
+        for event in 0_i32..2_000_i32 {
+            assert!(sink.has_delivered(()), "event {event}");
         }
         Flood {
             log,
@@ -801,8 +836,8 @@ fn a_time_that_comes_during_a_flood_wakes_before_its_last_event() {
     let changes = Changes::default();
     let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Timed>| {
         let sink = mailbox.sink(|_event: ()| ());
-        for _ in 0_i32..1_000_i32 {
-            assert!(sink.has_delivered(()));
+        for event in 0_i32..1_000_i32 {
+            assert!(sink.has_delivered(()), "event {event}");
         }
         Timed { log, alarm: None }
     })
@@ -823,23 +858,18 @@ fn a_time_that_comes_during_a_flood_wakes_before_its_last_event() {
 
 #[test]
 fn takes_every_waiting_command_before_the_next_event() {
-    let changes = Changes::default();
-    let (started, starts) = mpsc::channel();
-    let (opener, gate) = mpsc::channel();
-    let (heard, numbers) = mpsc::channel();
-    let (sinks, sink) = mpsc::channel();
-    let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        drop(sinks.send(mailbox.sink(|number: u32| number)));
-        Gated {
-            started,
-            gate,
-            heard,
-        }
-    })
-    .expect("it starts");
-    let received_sink = sink.recv().expect("a sink");
+    let (
+        _changes,
+        handle,
+        received_sink,
+        Gate {
+            starts,
+            opener,
+            numbers,
+        },
+    ) = gated();
     for number in 1..=3 {
-        assert!(received_sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number), "letter {number}");
     }
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     assert!(handle.has_sent(100));
@@ -883,25 +913,20 @@ fn a_flush_answers_after_every_letter_before_it() {
 fn heard_after_a_stop(
     first: impl FnOnce(&Handle<Gated>, &Sink<u32>) -> bool,
 ) -> (Vec<u32>, Option<Cause>) {
-    let changes = Changes::default();
-    let (started, starts) = mpsc::channel();
-    let (opener, gate) = mpsc::channel();
-    let (heard, numbers) = mpsc::channel();
-    let (sinks, sink) = mpsc::channel();
-    let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        drop(sinks.send(mailbox.sink(|number: u32| number)));
-        Gated {
-            started,
-            gate,
-            heard,
-        }
-    })
-    .expect("it starts");
-    let received_sink = sink.recv().expect("a sink");
+    let (
+        _changes,
+        handle,
+        received_sink,
+        Gate {
+            starts,
+            opener,
+            numbers,
+        },
+    ) = gated();
     assert!(first(&handle, &received_sink));
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     for number in 2..=50 {
-        assert!(handle.has_sent(number));
+        assert!(handle.has_sent(number), "command {number}");
     }
     let view = handle.view();
     drop(handle);
@@ -1001,7 +1026,7 @@ fn finish_handles_every_waiting_command_and_letter_before_it_ends() {
     let received_sink = sink.recv().expect("a sink");
     let commands = handle.commands();
     for number in 1..=3 {
-        assert!(received_sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number), "letter {number}");
     }
     assert!(commands.has_sent(10));
     assert!(commands.has_sent(11));
@@ -1098,7 +1123,7 @@ fn stops_at_once_however_many_letters_wait() {
     .expect("it starts");
     let received_sink = sink.recv().expect("a sink");
     for number in 1..=2_000 {
-        assert!(received_sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number), "letter {number}");
     }
     assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
     let view = handle.view();
@@ -1331,23 +1356,18 @@ fn an_unanswered_reply_says_what_was_lost_and_an_answered_one_does_not() {
 
 #[test]
 fn counts_the_letters_waiting_before_a_service_hears_them() {
-    let changes = Changes::default();
-    let (started, starts) = mpsc::channel();
-    let (opener, gate) = mpsc::channel();
-    let (heard, numbers) = mpsc::channel();
-    let (sinks, sink) = mpsc::channel();
-    let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        drop(sinks.send(mailbox.sink(|number: u32| number)));
-        Gated {
-            started,
-            gate,
-            heard,
-        }
-    })
-    .expect("it starts");
-    let received_sink = sink.recv().expect("a sink");
+    let (
+        _changes,
+        handle,
+        received_sink,
+        Gate {
+            starts,
+            opener,
+            numbers,
+        },
+    ) = gated();
     for number in 1..=3 {
-        assert!(received_sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number), "letter {number}");
     }
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
     assert_eq!(handle.backlog(), 2);
@@ -1438,26 +1458,21 @@ fn a_letter_the_sink_accepts_is_seen_by_a_drain_check() {
 
 #[test]
 fn a_full_mailbox_leaves_the_newest_letter_behind_and_counts_it() {
-    let changes = Changes::default();
-    let (started, starts) = mpsc::channel();
-    let (opener, gate) = mpsc::channel();
-    let (heard, numbers) = mpsc::channel();
-    let (sinks, sink) = mpsc::channel();
-    let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
-        drop(sinks.send(mailbox.sink(|number: u32| number)));
-        Gated {
-            started,
-            gate,
-            heard,
-        }
-    })
-    .expect("it starts");
-    let received_sink = sink.recv().expect("a sink");
+    let (
+        _changes,
+        handle,
+        received_sink,
+        Gate {
+            starts,
+            opener,
+            numbers,
+        },
+    ) = gated();
     assert!(received_sink.has_delivered(0));
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
     let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
     for number in 1..=ceiling {
-        assert!(received_sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number), "letter {number}");
     }
     assert!(received_sink.has_delivered(u32::MAX));
     assert_eq!(handle.backlog(), u64::from(ceiling));
@@ -1495,7 +1510,7 @@ fn a_service_that_is_not_flooded_keeps_every_run_letter_past_the_ceiling() {
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
     let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
     for number in 1..=ceiling.saturating_add(1) {
-        assert!(received_sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number), "letter {number}");
     }
     assert_eq!(handle.left_behind(), 0);
     assert_eq!(handle.backlog(), u64::from(ceiling) + 1);
@@ -1534,7 +1549,7 @@ fn a_letter_left_behind_counts_as_much_as_it_weighs() {
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
     let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
     for number in 1..=ceiling {
-        assert!(received_sink.has_delivered(number));
+        assert!(received_sink.has_delivered(number), "letter {number}");
     }
     assert!(weighed.has_delivered(7));
     assert_eq!(handle.left_behind(), 7);
@@ -1668,7 +1683,7 @@ fn a_full_queue_keeps_room_for_a_run_letter() {
     assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
     let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
     for number in 1..=ceiling.saturating_add(1) {
-        assert!(datagram_sink.has_delivered(number));
+        assert!(datagram_sink.has_delivered(number), "letter {number}");
     }
     assert!(handle.left_behind() > 0, "the datagrams fill the queue");
     let left_behind = handle.left_behind();
@@ -1804,10 +1819,13 @@ fn a_flush_answers_only_after_the_ring_for_what_came_before_it() {
     let sink = arriving.recv_timeout(PATIENCE).expect("the sink arrives");
     assert!(handle.has_flushed());
     while test_support::has_rung_already(&changes) {}
-    for _ in 0_u8..100_u8 {
-        assert!(sink.has_delivered("word".to_owned()));
-        assert!(handle.has_flushed());
-        assert!(test_support::has_rung_already(&changes));
+    for round in 0_u8..100_u8 {
+        assert!(sink.has_delivered("word".to_owned()), "word {round}");
+        assert!(handle.has_flushed(), "flush after word {round}");
+        assert!(
+            test_support::has_rung_already(&changes),
+            "ring for word {round}"
+        );
     }
     assert_eq!(handle.read(Vec::len), 100);
     assert_eq!(handle.stop(), Ok(()));
@@ -1916,4 +1934,17 @@ fn numbers_each_update_a_reader_sees_and_skips_the_one_that_did_not_change() {
     );
     publisher.update(|value| *value += 1);
     assert_eq!(seen(), (2, 2));
+}
+
+#[test]
+fn waits_until_the_due_instant_and_not_at_all_once_it_has_come() {
+    let now = Moment {
+        instant: Instant::now(),
+        wall: SystemTime::UNIX_EPOCH,
+    };
+    let later = Duration::from_secs(3);
+    assert_eq!(wait_for(None, now), Wait::Forever);
+    assert_eq!(wait_for(Some(now.instant + later), now), Wait::For(later));
+    assert_eq!(wait_for(Some(now.instant), now), Wait::Due);
+    assert_eq!(wait_for(now.instant.checked_sub(later), now), Wait::Due);
 }

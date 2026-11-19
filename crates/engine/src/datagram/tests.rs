@@ -369,6 +369,15 @@ fn read(frame: &[u8]) -> Option<Datagram> {
     read_datagram(frame, LinkLayer::Ethernet, network())
 }
 
+fn raw_ip_udp() -> Vec<u8> {
+    let mut packet = Vec::new();
+    PacketBuilder::ipv4(CONSOLE, PLAYER, 64)
+        .udp(6672, 6672)
+        .write(&mut packet, &[0; 20])
+        .expect("the packet is built");
+    packet
+}
+
 pub(crate) fn ipv6_udp(
     source: [u8; 16],
     destination: [u8; 16],
@@ -423,6 +432,10 @@ fn reads_a_public_ipv6_peer_in_either_direction() {
     assert_eq!(received.bytes, 68);
     assert_eq!(received.sender_hardware, Some([2, 0, 0, 0, 0, 1]));
     assert_eq!(received.local_hardware, Some([2, 0, 0, 0, 0, 2]));
+}
+
+#[test]
+fn reads_a_raw_ipv6_packet_the_console_sends_as_sent() {
     let mut packet = Vec::new();
     PacketBuilder::ipv6(CONSOLE_V6, PLAYER_V6, 64)
         .udp(6672, 6672)
@@ -432,6 +445,10 @@ fn reads_a_public_ipv6_peer_in_either_direction() {
         read_datagram(&packet, LinkLayer::Ip, network()).map(|datagram| datagram.direction),
         Some(Direction::Sent)
     );
+}
+
+#[test]
+fn reads_no_ipv6_peer_from_a_tcp_frame() {
     let mut tcp = Vec::new();
     PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
         .ipv6(CONSOLE_V6, PLAYER_V6, 64)
@@ -439,11 +456,19 @@ fn reads_a_public_ipv6_peer_in_either_direction() {
         .write(&mut tcp, &[0; 10])
         .expect("the frame is built");
     assert_eq!(read(&tcp), None);
+}
+
+#[test]
+fn reads_no_ipv6_peer_at_a_multicast_destination() {
     let multicast = [0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFB];
     assert_eq!(
         read(&ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10)),
         None
     );
+}
+
+#[test]
+fn reads_no_ipv6_peer_from_a_packet_claiming_less_than_its_header() {
     let mut claims_less = ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10);
     claims_less[58..60].copy_from_slice(&8_u16.to_be_bytes());
     assert_eq!(read(&claims_less), None);
@@ -519,7 +544,11 @@ fn drops_the_ipv6_domain_name_time_and_multicast_traffic_it_should_not_count() {
         } else {
             ipv6_udp(PLAYER_V6, CONSOLE_V6, ports, 10)
         };
-        assert_eq!(read_unread(&frame, LinkLayer::Ethernet), None);
+        assert_eq!(
+            read_unread(&frame, LinkLayer::Ethernet),
+            None,
+            "ports {ports:?}, from the console: {is_from_console}"
+        );
     }
     let multicast = [0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFB];
     assert_eq!(
@@ -1042,11 +1071,7 @@ fn keeps_the_source_hardware_of_an_ethernet_frame_only() {
         read(&udp(CONSOLE, PLAYER, (6672, 6672), 10)).map(|datagram| datagram.sender_hardware),
         Some(Some([2, 0, 0, 0, 0, 1]))
     );
-    let mut packet = Vec::new();
-    PacketBuilder::ipv4(CONSOLE, PLAYER, 64)
-        .udp(6672, 6672)
-        .write(&mut packet, &[0; 20])
-        .expect("the packet is built");
+    let packet = raw_ip_udp();
     assert_eq!(
         read_datagram(&packet, LinkLayer::Ip, network()).map(|datagram| datagram.sender_hardware),
         Some(None)
@@ -1059,11 +1084,7 @@ fn keeps_the_hardware_of_the_device_on_this_side_in_either_direction() {
     assert_eq!(sent.local_hardware, Some([2, 0, 0, 0, 0, 1]));
     let received = read(&udp(PLAYER, CONSOLE, (6672, 6672), 10)).expect("a datagram");
     assert_eq!(received.local_hardware, Some([2, 0, 0, 0, 0, 2]));
-    let mut packet = Vec::new();
-    PacketBuilder::ipv4(CONSOLE, PLAYER, 64)
-        .udp(6672, 6672)
-        .write(&mut packet, &[0; 20])
-        .expect("the packet is built");
+    let packet = raw_ip_udp();
     assert_eq!(
         read_datagram(&packet, LinkLayer::Ip, network()).map(|datagram| datagram.local_hardware),
         Some(None)
@@ -1244,11 +1265,7 @@ fn drops_a_vlan_tagged_frame_as_the_kernel_filter_does() {
 
 #[test]
 fn reads_raw_ip_from_an_adapter_without_ethernet() {
-    let mut packet = Vec::new();
-    PacketBuilder::ipv4(CONSOLE, PLAYER, 64)
-        .udp(6672, 6672)
-        .write(&mut packet, &[0; 20])
-        .expect("the packet is built");
+    let packet = raw_ip_udp();
     assert_eq!(
         read_datagram(&packet, LinkLayer::Ip, network()).map(|datagram| datagram.bytes),
         Some(48)

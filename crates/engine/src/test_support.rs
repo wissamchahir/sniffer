@@ -48,7 +48,7 @@ use crate::http::{
 use crate::json::{self, Json};
 use crate::line::{Pinger, Reply};
 #[cfg(test)]
-use crate::lists::catalogue::{CATALOGUE, CatalogueEntry};
+use crate::lists::catalogue::{self, CATALOGUE};
 use crate::lists::{Hasher, KnownDigests};
 use crate::local_time::{NoZoneClock, ZoneClock};
 use crate::location::Locations;
@@ -1523,7 +1523,7 @@ pub fn moment_at(wall: SystemTime) -> Moment {
 
 #[cfg(test)]
 pub(crate) fn measurement(title: &str) -> Option<u64> {
-    let value = include_str!("../../../docs/reference/measurements.md")
+    let value = include_str!("../../../docs/development/measurements.md")
         .lines()
         .filter_map(|line| line.strip_prefix('|'))
         .find_map(|row| {
@@ -1702,7 +1702,7 @@ pub(crate) fn at(milliseconds: u64) -> SystemTime {
 }
 
 #[cfg(test)]
-pub(crate) fn catalogue_entry(key: &str) -> &'static CatalogueEntry {
+pub(crate) fn catalogue_entry(key: &str) -> &'static catalogue::Entry {
     CATALOGUE
         .iter()
         .find(|entry| entry.key == key)

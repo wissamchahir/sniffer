@@ -20,12 +20,12 @@ pub(crate) const SET_COMMAND: CommandText = CommandText {
         "sniffer set lookups.enabled off --json",
     ],
 };
-pub(crate) const SET_ARGUMENTS: &str = "sniffer set takes a setting's name and its value.";
+pub(crate) const SET_ARGUMENTS: &str = "set takes a setting's name and its value.";
 pub(crate) const SETTING_HEADINGS: [&str; 5] = ["Setting", "Value", "Default", "Source", "Does"];
 
 pub(crate) const fn setting_does(setting: Setting) -> &'static str {
     match setting {
-        Setting::CaptureAdapter => "The adapter that status, watch and record capture on",
+        Setting::CaptureAdapter => "The adapter that devices, status, watch, check and record use",
         Setting::CaptureDevice => "The device whose packets count, or every device",
         Setting::LineTarget => "The address your line pings once a second while a capture runs",
         Setting::LookupsEnabled => {

@@ -1,8 +1,8 @@
 # Measurements
 
-Every number Sniffer uses, and where it comes from.
-A number comes from a real capture, a measurement or a published source.
-A number that comes from none is a defect, and every row below that still says it is chosen is in [Numbers still to source](#numbers-still-to-source), with the job that sources it.
+Every number Sniffer uses comes from a real capture, a measurement or a published source.
+A number that comes from none is a defect, so every row that still says it is chosen is in [Numbers still to source](#numbers-still-to-source), with the job that sources it.
+`measurement` in `crates/engine/src/test_support.rs` reads a value from this page by its row's first cell, so a test of a number fails when the page and the code differ.
 
 ## Capture
 
@@ -26,7 +26,7 @@ A number that comes from none is a defect, and every row below that still says i
 | A benchmark replay's deadline                             | 60 seconds                                               | Chosen, the load measurement's deadline, so a stuck replay ends instead of hanging                                                                                                                    |
 | Datagrams a benchmark replay keeps ahead of the engine | 16,382 | Chosen: half the capture queue's ceiling of 32,765 datagrams, so the service's other letters, which count toward that ceiling, always find room; windows of 64, 1,000 and 16,000 replayed `gta-2026-11-17.txt` in the same time on an Apple M1 Pro on 2026-11-18 |
 
-How fast the capture was measured to run is in [limits.md](limits.md).
+How fast the capture was measured to run is on [the limits page](https://sniffer.rs/docs/reference/limits).
 
 ## Ports
 
@@ -46,8 +46,8 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 
 | Number                                           | Value          | From                                                                                                                                                                                                  |
 | ------------------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A service's queue ceiling                        | 32,768 letters | Chosen: the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449` in [limits.md](limits.md), and above the 20,000-peer limit, so one packet from every peer fits |
-| Letters a queue keeps for a run's start, pause, resume and close | 3 letters | The most run letters one command sends, counted from the capture service: a start refused while a run is open sends the old run's close, the new run's start and its close, and `the_most_run_letters_one_command_sends_is_what_each_queue_reserves` pins it, so one command's letters always arrive whole; see [limits.md](limits.md) |
+| A service's queue ceiling                        | 32,768 letters | Chosen: the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449` in [the limits page](https://sniffer.rs/docs/reference/limits), and above the 20,000-peer limit, so one packet from every peer fits |
+| Letters a queue keeps for a run's start, pause, resume and close | 3 letters | The most run letters one command sends, counted from the capture service: a start refused while a run is open sends the old run's close, the new run's start and its close, and `the_most_run_letters_one_command_sends_is_what_each_queue_reserves` pins it, so one command's letters always arrive whole; see [the limits page](https://sniffer.rs/docs/reference/limits) |
 | Packets in one history letter                    | At most 64     | Measured on a Windows 11 machine with 8 logical cores on 2026-11-15: one letter to history cost about 325 ns of a known-peer packet, so at 64 a letter it costs about 5 ns, under 1% of the packet; with it `measures_the_most_datagrams_the_capture_service_handles` took a known-peer packet from 973 to 765 ns at the median of ten interleaved runs at high priority (from 966,751 / 1,027,608 / 1,515,321 to 1,188,327 / 1,306,929 / 1,684,207 a second, lowest / median / highest), faster in all ten pairs |
 | Memory one queued letter takes                   | 48 bytes       | Measured in the hardening flood at `8dd76e7`, the growth per datagram a service falls behind                                                                                                          |
 | How long a stop waits for one service            | 30 seconds     | Chosen, the same patience as a capture start, so a handler that never returns fails with a message instead of hanging                                                                                 |
@@ -78,7 +78,7 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 
 ## Session numbers
 
-Every time and count behind a peer's kind and state comes from an analyser's report of a real recording, never from the code, as [recording.md](../guides/recording.md) says.
+Every time and count behind a peer's kind and state comes from an analyser's report of a real recording, never from the code, as [the recording page](https://sniffer.rs/docs/guides/recording) says.
 
 | Number                 | Measured so far                                                                                                                           |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -87,19 +87,19 @@ Every time and count behind a peer's kind and state comes from an analyser's rep
 | Party hosts            | AS8075, Microsoft's network, and Sony's AS33353 and AS25562                                                                               |
 | Every other one        | Not yet, since it needs a console recording with the notes recording.md lists                                                             |
 
-A player joins on one packet each way, which is the meaning of joined and not a count, as [peers.md](../concepts/peers.md) says.
+A player joins on one packet each way, which is the meaning of joined and not a count, as [the peers page](https://sniffer.rs/docs/concepts/peers) says.
 
 The party hosts are the three networks of the `party-host` table in [`network-tables.json`](../../crates/engine/src/lists/network-tables.json): Microsoft's AS8075 and Sony's AS33353 and AS25562.
 Microsoft's party host network is AS8075, which Microsoft's peering page names as its global network for Microsoft online services and Azure, checked on 2026-11-08.
 PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure, so the analyser counts AS8075 as a party host.
 Sony's two networks are in the table because they are Sony Interactive Entertainment's, as the RDAP records in the table's `source` field show, and those records prove the holder's name only: no source says Sony hosts party chat there, and the recordings hold no Sony party chat.
-Two addresses in AS33353 played as players in the recordings of 2026-11-17 and 18, so [peers.md](../concepts/peers.md) counts a Sony or Microsoft address as a player once it answers on the game's port, and the rest of AS33353 and AS25562 stays a party host until a source or a recording says otherwise.
+Two addresses in AS33353 played as players in the recordings of 2026-11-17 and 18, so [the peers page](https://sniffer.rs/docs/concepts/peers) counts a Sony or Microsoft address as a player once it answers on the game's port, and the rest of AS33353 and AS25562 stays a party host until a source or a recording says otherwise.
 
 ## Lists
 
 | Number                                 | Value                                     | From                                                                            |
 | -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- |
-| How often each list refreshes          | Once its server's lifetime has passed, an hour after its last answer when it gives none or a shorter one, or each month for DB-IP | Each server's `Cache-Control` answer, recorded on 2026-11-18, as [ip-data.md](ip-data.md) says, and DB-IP's new file each month |
+| How often each list refreshes          | Once its server's lifetime has passed, an hour after its last answer when it gives none or a shorter one, or each month for DB-IP | Each server's `Cache-Control` answer, recorded on 2026-11-18, as [the IP data page](https://sniffer.rs/docs/reference/ip-data) says, and DB-IP's new file each month |
 | A list's size ceiling                  | 4 times its size                          | Sizes measured on 2026-11-15, and the factor chosen                             |
 | How often Sniffer checks for due lists | Every hour                                | Chosen                                                                          |
 | The largest download during a capture  | 5 MB                                      | Chosen, and a list whose size ceiling would pass it waits until no capture runs |
@@ -109,7 +109,7 @@ Two addresses in AS33353 played as players in the recordings of 2026-11-17 and 1
 | Memory after 100,000 city lookups      | 70,995,968 bytes of working set           | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14, the median of five runs of `measures_the_open_of_a_geoip_file` in a release test build, on the 126,873,350-byte file, for 100,000 IPv4 addresses spread 42,949 apart; read whole it was 135,577,600 bytes |
 | Counting a daily GeoIP file's networks | 24.0596 ms and 15.2141 ms                 | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14, the median of five runs of `measures_the_open_of_a_geoip_file` in a release test build, for origin-asn and the old user-country of 2026-11-11, paid by `sniffer lists` and a refresh, not by a launch |
 | Unpacking the city file                | 0.6601 s with zlib-rs, 1.1115 s with miniz_oxide | Measured on a Windows 11 machine with 8 logical cores on 2026-11-14, the median of five interleaved runs in a release test build, unpacking the 60,125,343-byte DB-IP City Lite download to 126,873,350 bytes in 8 KiB writes; the lowest and highest were 0.6478 and 0.7630 s for zlib-rs, 0.9145 and 1.2600 s for miniz_oxide, so zlib-rs is 40.6% faster |
-| The size of `sniffer.exe`              | 22,262,784 bytes                          | Measured on a Windows 11 machine with 8 logical cores on 2026-11-18 from `cargo build --release --locked --target x86_64-pc-windows-msvc`, with flate2's zlib-rs backend, after the built-in country file became DB-IP's 8,515,063-byte Country Lite for IPv4 and IPv6; it was 12,881,408 bytes on 2026-11-14 with the 2,600,366-byte IPv4 `user-country`, and the rest of the growth is other changes since, not measured apart |
+| The size of `sniffer.exe`              | 16,278,528 bytes                          | Measured on a Windows 11 machine with 8 logical cores on 2026-11-19 from `cargo build --release --locked --target x86_64-pc-windows-msvc`, with flate2's zlib-rs backend, the built-in country file packed with gzip and the network file kept as it is, as [Building](building.md) says; it was 22,262,784 bytes on 2026-11-18 and 12,881,408 bytes on 2026-11-14 |
 | The widest block a list may hold       | /8 for IPv4 and /12 for IPv6              | IANA's widest allocation to one registry, in its IPv4 address space and IPv6 unicast address assignments registries |
 | Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen, and the server's `Retry-After` on a refusal, from RFC 9110              |
 | A list counts as stale                 | Once its refresh is due and the latest check failed | RFC 9111, section 4.2: a response is stale once its age passes its freshness lifetime; Sniffer marks it only when a check couldn't renew it, so it counts no misses |
@@ -223,15 +223,8 @@ The network-tables size is that of the copy built into the .exe, since its addre
 
 ## IP types
 
-Every mobile and fixed-line word and domain of [ip-types.md](../concepts/ip-types.md) cites the DNS answer or registry record that holds it, and its [measurement](../concepts/ip-types.md#where-each-word-comes-from) over the PS5 recordings.
-Its 1% and 3% hosting caps are Sniffer's own choice, unmeasured as of 2026-11-15, since the recordings hold no home or mobile peer on a network ipverse calls hosting.
-
-## Build
-
-| Number                                    | Value            | From                                                                                                                                                                                                      |
-| ----------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sniffer.exe`'s size in the release build | 12,949,504 bytes | Measured on a Windows 11 machine with 8 logical cores on 2026-11-15 with rustc 1.100.0 and the generated Windows bindings, from a clean `cargo build --release --locked --target x86_64-pc-windows-msvc` under `lto = "fat"` and `codegen-units = 1` |
-| A clean release build's time              | 78.6 seconds     | One such clean build, against 99.8 seconds for one with the `windows` crate the same night                                                              |
+Every mobile and fixed-line word and domain in `crates/engine/src/lists/network-tables.json` cites in its `source` field the DNS answer or registry record that holds it.
+The 1% and 3% hosting caps are Sniffer's own choice, unmeasured as of 2026-11-15, since the recordings hold no home or mobile peer on a network ipverse calls hosting.
 
 ## Numbers still to source
 
@@ -277,4 +270,4 @@ The jobs are `sourcing-intervals` for times and how often, `sourcing-size-bounds
 | A notebook export or import file | sourcing-size-bounds |
 | An address line in a plain text list | sourcing-size-bounds |
 | How often `sniffer logs --follow` reads the log again | sourcing-intervals |
-| The `wireless` word rules of [ip-types.md](../concepts/ip-types.md) | sourcing-hosting-caps |
+| The `wireless` word rules of the IP types | sourcing-hosting-caps |

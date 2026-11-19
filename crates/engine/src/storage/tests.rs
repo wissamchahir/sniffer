@@ -630,7 +630,7 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
     for edit in [
         Edit::Label {
             peer: FRIEND.into(),
-            text: NonEmptyText::parse("Friend \"from\" GTA\\heist"),
+            text: NonEmptyText::parse("Friend \"from\" lobby\\two"),
         },
         Edit::Note {
             peer: FRIEND.into(),
@@ -895,15 +895,23 @@ fn a_check_reports_the_counts_its_import_then_makes() {
         let checked = storage
             .check_import(&file, is_replace)
             .expect("the import checks");
-        assert_eq!(storage.import(file, is_replace), Ok(checked));
+        assert_eq!(
+            storage.import(file, is_replace),
+            Ok(checked),
+            "is_replace: {is_replace}"
+        );
         let addresses = AddressList::check(Cursor::new("203.0.113.7\n198.51.100.20\n"))
             .expect("the list checks");
         let friends = ListName::parse("Friends").expect("a list name");
         let checked_again = storage
             .check_add_to_list(&friends, &addresses)
             .expect("the list checks");
-        assert_eq!(storage.add_to_list(friends, addresses), Ok(checked_again));
-        assert_eq!(storage.stop(), Ok(()));
+        assert_eq!(
+            storage.add_to_list(friends, addresses),
+            Ok(checked_again),
+            "is_replace: {is_replace}"
+        );
+        assert_eq!(storage.stop(), Ok(()), "is_replace: {is_replace}");
     }
 }
 

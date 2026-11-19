@@ -200,7 +200,10 @@ fn says_nothing_for_an_unregistered_address_and_why_others_failed() {
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
     for address in [unregistered, unlisted, GOOGLE] {
-        assert!(running.handle.has_sent(Command::look_up(address)));
+        assert!(
+            running.handle.has_sent(Command::look_up(address)),
+            "{address}"
+        );
     }
     assert!(
         running.has_settled(unregistered, |answers| answers.registration
@@ -409,7 +412,10 @@ fn pauses_the_host_a_redirect_ends_at_not_the_one_it_started_from() {
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
     for address in [redirected, ripe] {
-        assert!(running.handle.has_sent(Command::look_up(address)));
+        assert!(
+            running.handle.has_sent(Command::look_up(address)),
+            "{address}"
+        );
     }
     assert!(running.has_settled(redirected, |answers| matches!(
         &answers.registration,

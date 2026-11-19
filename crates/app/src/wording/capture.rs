@@ -31,7 +31,7 @@ pub(crate) const ADAPTERS_COMMAND: CommandText = CommandText {
 };
 pub(crate) const STATUS_COMMAND: CommandText = CommandText {
     usage: "sniffer status [--adapter ID] [--json]",
-    summary: "Prints Npcap's state, the adapter Sniffer would capture on and why, and exits",
+    summary: "Prints Npcap's state, and the adapter Sniffer would capture on and why",
     options: &[ADAPTER_OPTION, JSON_OPTION],
     examples: &[
         "sniffer status",
@@ -41,7 +41,7 @@ pub(crate) const STATUS_COMMAND: CommandText = CommandText {
 };
 pub(crate) const WATCH_COMMAND: CommandText = CommandText {
     usage: "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]",
-    summary: "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state",
+    summary: "Captures on an adapter and prints the peer table each time it changes",
     options: &[
         ADAPTER_OPTION,
         RUN_FOR_OPTION,
@@ -81,7 +81,7 @@ pub(crate) const NO_HARDWARE_ADDRESS: &str =
 pub(crate) const NO_ADAPTER: &str = "No console adapter and no internet connection.";
 const NPCAP_NOT_LOADED: &str = "Sniffer hasn't loaded Npcap yet";
 pub(crate) const CHECKING_NPCAP: &str = "Sniffer is checking Npcap.";
-const TURN_ON_SHARING: &str = "Turn on Mobile Hotspot or Internet Connection Sharing in Windows";
+const TURN_ON_SHARING: &str = "Turn on Mobile hotspot or Internet Connection Sharing in Windows";
 pub(crate) const NOT_FOLLOWING: &str = "Windows doesn't report address changes, \
                              so Sniffer won't see the adapter go away or come back.";
 pub(crate) const LISTING_ADAPTERS: &str = "Sniffer is listing the network adapters.";
@@ -177,7 +177,7 @@ pub(crate) fn npcap_problem(problem: Defect) -> String {
 
 pub(crate) fn origin(origin: Origin) -> &'static str {
     match origin {
-        Origin::Console(Sharing::MobileHotspot) => "Mobile Hotspot",
+        Origin::Console(Sharing::MobileHotspot) => "Mobile hotspot",
         Origin::Console(Sharing::InternetConnectionSharing) => "Internet Connection Sharing",
         Origin::ThisComputer => "This PC",
         Origin::Chosen => "Your choice",
@@ -186,7 +186,7 @@ pub(crate) fn origin(origin: Origin) -> &'static str {
 
 pub(crate) fn seen_by(seen_by: SeenBy) -> String {
     [
-        (seen_by.is_mobile_hotspot, "Mobile Hotspot"),
+        (seen_by.is_mobile_hotspot, "Mobile hotspot"),
         (seen_by.is_neighbour_table, "neighbour table"),
         (seen_by.is_captured, "captured packets"),
     ]
@@ -388,7 +388,7 @@ pub(crate) fn neighbour_problem(problem: &NeighbourProblem) -> String {
             )
         }
         NeighbourProblem::Hotspot(message) => format!(
-            "Sniffer couldn't read the Mobile Hotspot clients: {}",
+            "Sniffer couldn't read the Mobile hotspot clients: {}",
             message.text()
         ),
     }
@@ -615,7 +615,7 @@ mod tests {
             .map(origin),
             [
                 "This PC",
-                "Mobile Hotspot",
+                "Mobile hotspot",
                 "Internet Connection Sharing",
                 "Your choice",
             ]
@@ -631,7 +631,7 @@ mod tests {
         };
         assert_eq!(
             seen_by(every),
-            "Mobile Hotspot, neighbour table, captured packets"
+            "Mobile hotspot, neighbour table, captured packets"
         );
         assert_eq!(
             seen_by(SeenBy {

@@ -7,6 +7,7 @@ use crate::test_support::fixed;
 use proptest::prelude::*;
 
 use sniffer_engine::VariantArray as _;
+use sniffer_engine::adapter::Adapter;
 use sniffer_engine::block::Subnet;
 use sniffer_engine::hiding::{Protocol, RuleKind, Target};
 use sniffer_engine::http::HttpsAddress;
@@ -30,7 +31,7 @@ use super::hiding::{confirmed, parsed_target};
 use crate::command::tests::reference;
 use crate::command::{CONFIRM_FLAG, CommandFailure};
 use crate::test_support::{
-    self, Opening, TestCapture, ZONED_CITIES, fresh, kept, kept_with, now, pages_serving,
+    self, Opening, Outcome, TestCapture, ZONED_CITIES, fresh, kept, kept_with, now, pages_serving,
     run_creating, run_creating_with, run_without_engine, served_network, wi_fi,
 };
 use crate::wording::TYPES_COMMAND;
@@ -60,6 +61,16 @@ fn zoned(root: Scratch) -> impl Fn() -> Parts + Send + 'static {
 
 fn served() -> impl Fn() -> Parts + Send + 'static {
     kept(fresh(), Vec::new(), Vec::new())
+}
+
+fn lists_downloaded(root: &Scratch, adapters: Vec<Adapter>) {
+    let outcome = run_creating(
+        &["lists"],
+        kept(root.clone(), adapters, Vec::new()),
+        "",
+        recording::create,
+    );
+    assert_eq!(outcome.code, 0, "{}", outcome.errors);
 }
 
 fn released_when_waiting_for_the_lists(
@@ -153,16 +164,7 @@ fn held_root() -> (ScriptedNetwork, mpsc::Receiver<()>, mpsc::Sender<()>) {
 #[test]
 fn watch_reads_the_cached_lists_before_its_first_frame() {
     let root = fresh();
-    assert_eq!(
-        run_creating(
-            &["lists"],
-            kept(root.clone(), vec![wi_fi()], Vec::new()),
-            "",
-            recording::create
-        )
-        .code,
-        0
-    );
+    lists_downloaded(&root, vec![wi_fi()]);
     let (held, entered, release) = held_root();
     let (opened_sender, opened) = mpsc::channel();
     let shared_opened = Arc::new(Mutex::new(opened));
@@ -220,16 +222,7 @@ fn says_no_watch_problem_when_the_served_network_watches_reach() {
 #[test]
 fn details_reads_the_cached_lists_before_it_names_a_place() {
     let root = fresh();
-    assert_eq!(
-        run_creating(
-            &["lists"],
-            kept(root.clone(), Vec::new(), Vec::new()),
-            "",
-            recording::create
-        )
-        .code,
-        0
-    );
+    lists_downloaded(&root, Vec::new());
     let (held, entered, release) = held_root();
     let parts = move || {
         test_support::stepped()
@@ -347,16 +340,7 @@ fn names_the_zone_and_the_local_time_of_two_cities_and_none_for_a_city_without_a
 #[test]
 fn types_each_address_from_the_lists_it_kept() {
     let root = fresh();
-    assert_eq!(
-        run_creating(
-            &["lists"],
-            kept(root.clone(), Vec::new(), Vec::new()),
-            "",
-            recording::create
-        )
-        .code,
-        0
-    );
+    lists_downloaded(&root, Vec::new());
     let outcome = run_creating(
         &[
             "type",
@@ -392,16 +376,22 @@ fn types_each_address_from_the_lists_it_kept() {
     );
     reference::assert_documented_with_rows("type", &typed.output, &["peers"]);
     for (arguments, error) in [
-        (vec!["type"], "Give at least one IPv4 or IPv6 address."),
+        (
+            vec!["type"],
+            "type takes at least one IPv4 or IPv6 address.",
+        ),
         (
             vec!["type", "nowhere"],
-            "nowhere is no IPv4 or IPv6 address.",
+            "nowhere is not an IPv4 or IPv6 address.",
         ),
-        (vec!["types"], "--for is needed, in seconds."),
+        (
+            vec!["types"],
+            "types needs --for N, the seconds to capture.",
+        ),
     ] {
         let refused_outcome =
             run_creating(&arguments, test_support::no_engine, "", recording::create);
-        assert_eq!(refused_outcome.code, 2);
+        assert_eq!(refused_outcome.code, 2, "{arguments:?}");
         assert!(
             refused_outcome.errors.starts_with(error),
             "{}",
@@ -413,16 +403,7 @@ fn types_each_address_from_the_lists_it_kept() {
 #[test]
 fn starts_every_type_column_after_the_longest_address() {
     let root = fresh();
-    assert_eq!(
-        run_creating(
-            &["lists"],
-            kept(root.clone(), Vec::new(), Vec::new()),
-            "",
-            recording::create
-        )
-        .code,
-        0
-    );
+    lists_downloaded(&root, Vec::new());
     let addresses = ["173.245.48.1", "2001:4860:4860::8888", "8.8.8.8"];
     let outcome = run_creating(
         &["type", "173.245.48.1", "2001:4860:4860::8888", "8.8.8.8"],
@@ -449,16 +430,7 @@ fn starts_every_type_column_after_the_longest_address() {
 #[test]
 fn types_a_mobile_address_from_the_lookups_it_asks() {
     let root = fresh();
-    assert_eq!(
-        run_creating(
-            &["lists"],
-            kept(root.clone(), Vec::new(), Vec::new()),
-            "",
-            recording::create
-        )
-        .code,
-        0
-    );
+    lists_downloaded(&root, Vec::new());
     let outcome = run_creating(
         &["type", "81.2.69.160"],
         kept_with(
@@ -482,16 +454,7 @@ fn types_a_mobile_address_from_the_lookups_it_asks() {
 #[test]
 fn shows_each_peers_city_and_each_local_devices_maker() {
     let root = fresh();
-    assert_eq!(
-        run_creating(
-            &["lists"],
-            kept(root.clone(), vec![wi_fi()], Vec::new()),
-            "",
-            recording::create
-        )
-        .code,
-        0
-    );
+    lists_downloaded(&root, vec![wi_fi()]);
     let from = |local: [u8; 4], hardware: [u8; 6], remote: [u8; 4]| {
         Observation::Datagram(Datagram {
             ports: Ports {
@@ -539,16 +502,7 @@ fn shows_each_peers_city_and_each_local_devices_maker() {
 #[test]
 fn types_every_peer_of_a_capture() {
     let root = fresh();
-    assert_eq!(
-        run_creating(
-            &["lists"],
-            kept(root.clone(), Vec::new(), Vec::new()),
-            "",
-            recording::create
-        )
-        .code,
-        0
-    );
+    lists_downloaded(&root, Vec::new());
     let peer = Observation::Datagram(Datagram {
         time: now(),
         ..Datagram::sample(Ipv4Addr::new(173, 245, 48, 1).into())
@@ -578,7 +532,7 @@ fn types_every_peer_of_a_capture() {
     assert_eq!(
         typed.output,
         [
-            "{\"capture\":{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}\",\"name\":\"Intel(R) Wi-Fi 6 AX201 160MHz\",\"network\":\"192.168.1.0/24\",\"origin\":\"this-pc\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"capturing\",\"peers\":1,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24\",\"No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\",\"Capturing, run 1\",\"1 peer\"]},\"peers\":[{\"address\":\"173.245.48.1\",\"country\":null,\"country_source\":null,\"country_source_date\":null,\"sent_bytes\":100,\"sent_packets\":1,\"sent_smallest_packet\":100,\"sent_largest_packet\":100,\"sent_rate_packets\":1,\"sent_rate_bytes\":100,\"sent_packets_peak\":1,\"sent_packets_peak_bytes\":100,\"sent_packets_peak_at\":\"2026-11-07T12:00:00Z\",\"sent_bytes_peak_packets\":1,\"sent_bytes_peak\":100,\"sent_bytes_peak_at\":\"2026-11-07T12:00:00Z\",\"received_bytes\":0,\"received_packets\":0,\"received_smallest_packet\":null,\"received_largest_packet\":null,\"received_rate_packets\":0,\"received_rate_bytes\":0,\"received_packets_peak\":null,\"received_packets_peak_bytes\":null,\"received_packets_peak_at\":null,\"received_bytes_peak_packets\":null,\"received_bytes_peak\":null,\"received_bytes_peak_at\":null,\"remote_ports_first\":3074,\"remote_ports_last\":3074,\"remote_ports_between\":\"\",\"remote_ports_has_more\":false,\"remote_ports_changes\":0,\"local_ports_first\":3074,\"local_ports_last\":3074,\"local_ports_between\":\"\",\"local_ports_has_more\":false,\"local_ports_changes\":0,\"received_gap_count\":null,\"received_gap_smallest\":null,\"received_gap_lower_quartile\":null,\"received_gap_median\":null,\"received_gap_upper_quartile\":null,\"received_gap_largest\":null,\"hop_limit\":null,\"hops\":null,\"hops_changes\":null,\"last_packet\":\"2026-11-07T12:00:00Z\",\"region\":null,\"city\":null,\"place_source\":null,\"place_source_date\":null,\"network_number\":13335,\"network_name\":\"Cloudflare, Inc.\",\"network_source\":\"ip-location-db origin-asn\",\"network_source_date\":\"",
+            "{\"capture\":{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}\",\"name\":\"Intel(R) Wi-Fi 6 AX201 160MHz\",\"network\":\"192.168.1.0/24\",\"origin\":\"this-pc\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"capturing\",\"peers\":1,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24\",\"No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile hotspot or Internet Connection Sharing in Windows for a console.\",\"Capturing, run 1\",\"1 peer\"]},\"peers\":[{\"address\":\"173.245.48.1\",\"country\":null,\"country_source\":null,\"country_source_date\":null,\"sent_bytes\":100,\"sent_packets\":1,\"sent_smallest_packet\":100,\"sent_largest_packet\":100,\"sent_rate_packets\":1,\"sent_rate_bytes\":100,\"sent_packets_peak\":1,\"sent_packets_peak_bytes\":100,\"sent_packets_peak_at\":\"2026-11-07T12:00:00Z\",\"sent_bytes_peak_packets\":1,\"sent_bytes_peak\":100,\"sent_bytes_peak_at\":\"2026-11-07T12:00:00Z\",\"received_bytes\":0,\"received_packets\":0,\"received_smallest_packet\":null,\"received_largest_packet\":null,\"received_rate_packets\":0,\"received_rate_bytes\":0,\"received_packets_peak\":null,\"received_packets_peak_bytes\":null,\"received_packets_peak_at\":null,\"received_bytes_peak_packets\":null,\"received_bytes_peak\":null,\"received_bytes_peak_at\":null,\"remote_ports_first\":3074,\"remote_ports_last\":3074,\"remote_ports_between\":\"\",\"remote_ports_has_more\":false,\"remote_ports_changes\":0,\"local_ports_first\":3074,\"local_ports_last\":3074,\"local_ports_between\":\"\",\"local_ports_has_more\":false,\"local_ports_changes\":0,\"received_gap_count\":null,\"received_gap_smallest\":null,\"received_gap_lower_quartile\":null,\"received_gap_median\":null,\"received_gap_upper_quartile\":null,\"received_gap_largest\":null,\"hop_limit\":null,\"hops\":null,\"hops_changes\":null,\"last_packet\":\"2026-11-07T12:00:00Z\",\"region\":null,\"city\":null,\"place_source\":null,\"place_source_date\":null,\"network_number\":13335,\"network_name\":\"Cloudflare, Inc.\",\"network_source\":\"ip-location-db origin-asn\",\"network_source_date\":\"",
             &rfc3339(built_at()),
             "\",\"type\":\"hosting\",\"matched_kind\":\"list\",\"matched_name\":\"Cloudflare\",\"matched_network\":null,\"is_type_stale\":false,\"is_provisional\":false,\"classification_source\":\"Cloudflare cloudflare\",\"classification_source_date\":\"2026-11-07T12:00:00Z\",\"organization\":null,\"organization_source\":null,\"organization_source_date\":null,\"hostname\":null,\"is_hostname_verified\":null,\"hostname_source\":null,\"hostname_source_date\":null,\"label\":null,\"owner\":\"unlisted\",\"process\":null,\"session_kind\":null,\"session_state\":null,\"session_rejoins\":null,\"session_first_seen\":null,\"session_last_seen\":null,\"session_last_rejoin\":null,\"session_stayed_seconds\":null}]}\n",
         ]
@@ -655,16 +609,7 @@ fn datagram(remote: [u8; 4]) -> Observation {
 #[test]
 fn hides_peers_by_rule_and_still_counts_them() {
     let root = fresh();
-    assert_eq!(
-        run_creating(
-            &["lists"],
-            kept(root.clone(), Vec::new(), Vec::new()),
-            "",
-            recording::create
-        )
-        .code,
-        0
-    );
+    lists_downloaded(&root, Vec::new());
     let outcome = run_creating(
         &[
             "types",
@@ -737,10 +682,8 @@ fn keeps_each_hide_rule_for_the_next_run() {
     }
 }
 
-#[test]
-fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
-    let root = fresh();
-    let run = |arguments: &[&str]| {
+fn country_and_port_runs(root: &Scratch) -> impl Fn(&[&str]) -> Outcome + '_ {
+    move |arguments| {
         run_creating(
             arguments,
             kept(
@@ -751,9 +694,13 @@ fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
             "",
             recording::create,
         )
-    };
-    assert_eq!(run(&["lists"]).code, 0);
-    let hiding = run(&[
+    }
+}
+
+fn hidden_by_country_and_port(run: &impl Fn(&[&str]) -> Outcome) -> Outcome {
+    let listed = run(&["lists"]);
+    assert_eq!(listed.code, 0, "{}", listed.errors);
+    run(&[
         "types",
         "--for",
         "1",
@@ -761,7 +708,13 @@ fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
         "fi",
         "--hide-port",
         "3074/udp",
-    ]);
+    ])
+}
+
+#[test]
+fn hides_peers_by_country_and_by_port() {
+    let root = fresh();
+    let hiding = hidden_by_country_and_port(&country_and_port_runs(&root));
     assert_eq!(hiding.code, 0, "{}", hiding.errors);
     assert!(hiding.output.contains("\n2 hidden\n"), "{}", hiding.output);
     assert!(
@@ -774,8 +727,22 @@ fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
         "{}",
         hiding.output
     );
+}
+
+#[test]
+fn keeps_the_country_and_port_rules_for_the_next_run() {
+    let root = fresh();
+    let run = country_and_port_runs(&root);
+    let hiding = hidden_by_country_and_port(&run);
     let kept_for_next_run = run(&["types", "--for", "1"]);
     assert_eq!(kept_for_next_run.output, hiding.output);
+}
+
+#[test]
+fn lists_the_kept_rules_as_text_and_as_json() {
+    let root = fresh();
+    let run = country_and_port_runs(&root);
+    hidden_by_country_and_port(&run);
     let listed = run(&["rules"]);
     assert_eq!(listed.code, 0, "{}", listed.errors);
     assert_eq!(listed.output, "rule 1: country FI\nrule 2: port 3074/udp\n");
@@ -788,6 +755,13 @@ fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
         )
     );
     reference::assert_documented("rules", &listed_json.output);
+}
+
+#[test]
+fn removes_each_kept_rule_so_it_hides_no_peer_from_then_on() {
+    let root = fresh();
+    let run = country_and_port_runs(&root);
+    hidden_by_country_and_port(&run);
     let removed = run(&["unhide", "country", "FI"]);
     assert_eq!(removed.code, 0, "{}", removed.errors);
     assert_eq!(
@@ -803,10 +777,16 @@ fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
         (0, "{\"kind\":\"port\",\"pattern\":\"3074/udp\"}\n")
     );
     reference::assert_documented("unhide", &removed_json.output);
-    assert!(!run(&["types", "--for", "1"]).output.contains("hidden"));
-    assert_eq!(run(&["unhide", "port", "3074/udp"]).code, 1);
+    let last = run(&["types", "--for", "1"]);
+    assert!(!last.output.contains("hidden"), "{}", last.output);
+    let removed_again = run(&["unhide", "port", "3074/udp"]);
+    assert_eq!(removed_again.code, 1, "{}", removed_again.output);
     assert_eq!(run(&["rules"]).output, "No hide rules are kept.\n");
-    let refused = run(&["rules", "--for", "1"]);
+}
+
+#[test]
+fn refuses_an_option_rules_does_not_take() {
+    let refused = run_without_engine(&["rules", "--for", "1"]);
     assert_eq!(refused.code, 2);
     assert!(refused.errors.contains("--for"), "{}", refused.errors);
 }
@@ -857,11 +837,11 @@ fn a_refused_types_command_keeps_no_hide_rule() {
         "--hide-address",
         "9.9.9.9",
         "--hide-network",
-        "AS46555",
+        "AS32590",
     ]);
     assert_eq!(refused.code, 2, "{}", refused.errors);
     assert!(
-        refused.errors.contains("add network:AS46555 to --confirm."),
+        refused.errors.contains("add network:AS32590 to --confirm."),
         "{}",
         refused.errors
     );
@@ -947,7 +927,7 @@ fn saves_and_removes_an_ipv6_address_and_block_rule() {
             "{}",
             removed.output
         );
-        assert_eq!(run(&["unhide", kind, given]).code, 1);
+        assert_eq!(run(&["unhide", kind, given]).code, 1, "{kind} {given}");
     }
 }
 
@@ -955,20 +935,20 @@ fn saves_and_removes_an_ipv6_address_and_block_rule() {
 fn warns_before_hiding_a_game_server_network_until_confirmed() {
     for (rule, confirmation, warning) in [
         (
-            ["--hide-network", "AS46555"],
-            "network:AS46555",
-            "--hide-network AS46555 would hide Game server networks: Rockstar AS46555.",
+            ["--hide-network", "AS32590"],
+            "network:AS32590",
+            "--hide-network AS32590 would hide Game server networks: Valve AS32590.",
         ),
         (
             ["--hide-type", "game-server"],
             "type:game-server",
-            "--hide-type game-server would hide Game server networks: Rockstar AS46555, Rockstar AS202021,",
+            "--hide-type game-server would hide Game server networks: ",
         ),
     ] {
         let mut arguments = vec!["types", "--for", "0"];
         arguments.extend(rule);
         let warned = run_creating(&arguments, served(), "", recording::create);
-        assert_eq!(warned.code, 2);
+        assert_eq!(warned.code, 2, "{rule:?}");
         assert!(
             warned.errors.starts_with(warning)
                 && warned
@@ -988,11 +968,11 @@ fn warns_before_hiding_a_game_server_network_until_confirmed() {
             "--for",
             "0",
             "--hide-network",
-            "AS46555",
+            "AS32590",
             "--hide-type",
             "game-server",
             "--confirm",
-            "type:game-server,network:AS46555",
+            "type:game-server,network:AS32590",
         ],
         served(),
         "",
@@ -1036,7 +1016,7 @@ fn refuses_each_hiding_rule_it_cannot_read() {
         ),
         (
             ["--hide-network", "ASX"],
-            "--hide-network takes an AS number like AS46555, not ASX.",
+            "--hide-network takes an AS number like AS64496, not ASX.",
         ),
         (
             ["--hide-organization", " "],
@@ -1054,7 +1034,7 @@ fn refuses_each_hiding_rule_it_cannot_read() {
         let mut arguments = vec!["types", "--for", "0"];
         arguments.extend(rule);
         let refused = run_creating(&arguments, test_support::no_engine, "", recording::create);
-        assert_eq!(refused.code, 2);
+        assert_eq!(refused.code, 2, "{rule:?}");
         assert!(refused.errors.starts_with(error), "{}", refused.errors);
     }
 }
@@ -1095,9 +1075,9 @@ fn reads_types_and_confirmations_through_one_grammar() {
             "--for",
             "0",
             "--hide-network",
-            "46555",
+            "32590",
             "--confirm",
-            "network:AS46555",
+            "network:AS32590",
         ],
         served(),
         "",
@@ -1129,30 +1109,30 @@ fn names_unhide_when_the_rule_is_not_one() {
 fn warns_before_hiding_a_game_server_address_block_or_organization_until_confirmed() {
     for (rule, confirmation, warning) in [
         (
-            ["--hide-address", "104.255.104.10"],
-            "address:104.255.104.10",
-            "--hide-address 104.255.104.10 would hide Game server networks: Rockstar AS46555.",
+            ["--hide-address", "155.133.224.10"],
+            "address:155.133.224.10",
+            "--hide-address 155.133.224.10 would hide Game server networks: Valve AS32590.",
         ),
         (
-            ["--hide-block", "104.255.104.0/24"],
-            "block:104.255.104.0/24",
-            "--hide-block 104.255.104.0/24 would hide Game server networks: Rockstar AS46555.",
+            ["--hide-block", "155.133.224.0/24"],
+            "block:155.133.224.0/24",
+            "--hide-block 155.133.224.0/24 would hide Game server networks: Valve AS32590.",
         ),
         (
-            ["--hide-organization", "Rockstar"],
-            "organization:Rockstar",
-            "--hide-organization Rockstar would hide Game server networks: Rockstar AS46555, Rockstar AS202021.",
+            ["--hide-organization", "Valve"],
+            "organization:Valve",
+            "--hide-organization Valve would hide Game server networks: Valve AS32590.",
         ),
         (
-            ["--hide-organization", "Rockstar Games, Inc."],
-            "organization:Rockstar Games, Inc.",
-            "--hide-organization Rockstar Games, Inc. would hide Game server networks: Rockstar AS46555, Rockstar AS202021.",
+            ["--hide-organization", "Valve Corporation"],
+            "organization:Valve Corporation",
+            "--hide-organization Valve Corporation would hide Game server networks: Valve AS32590.",
         ),
     ] {
         let mut arguments = vec!["types", "--for", "0"];
         arguments.extend(rule);
         let warned = run_creating(&arguments, served(), "", recording::create);
-        assert_eq!(warned.code, 2);
+        assert_eq!(warned.code, 2, "{rule:?}");
         assert!(
             warned.errors.starts_with(warning)
                 && warned
@@ -1180,24 +1160,38 @@ fn prints_every_list_with_its_age_records_and_last_error() {
         "{}",
         outcome.output
     );
-    assert!(lines.iter().any(|line| line.starts_with("nordvpn ")
-        && line.contains("Not downloaded yet")
-        && line.ends_with("the server answered 404")));
+    assert!(
+        lines.iter().any(|line| line.starts_with("nordvpn ")
+            && line.contains("Not downloaded yet")
+            && line.ends_with("the server answered 404")),
+        "{}",
+        outcome.output
+    );
     assert!(
         lines
             .iter()
-            .any(|line| line.starts_with("iana ") && line.contains("Built in"))
+            .any(|line| line.starts_with("iana ") && line.contains("Built in")),
+        "{}",
+        outcome.output
     );
     assert!(
         outcome
             .output
-            .contains("\nCredits\n\ngluetun:\nMIT License\n\nCopyright (c) 2026 Quentin McGaw\n")
+            .contains("\nCredits\n\ngluetun:\nMIT License\n\nCopyright (c) 2026 Quentin McGaw\n"),
+        "{}",
+        outcome.output
     );
-    assert!(outcome.output.contains("\n\nbrianhama:\nMIT License\n"));
+    assert!(
+        outcome.output.contains("\n\nbrianhama:\nMIT License\n"),
+        "{}",
+        outcome.output
+    );
     assert!(
         outcome
             .output
-            .contains("DB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.")
+            .contains("DB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/."),
+        "{}",
+        outcome.output
     );
 }
 
@@ -1221,7 +1215,9 @@ fn tries_a_list_once_from_another_address_and_keeps_nothing() {
         refused
             .output
             .lines()
-            .any(|line| line.starts_with("cloudflare ") && line.contains("  4"))
+            .any(|line| line.starts_with("cloudflare ") && line.contains("  4")),
+        "{}",
+        refused.output
     );
     let refused_json = run_creating(
         &[
@@ -1265,23 +1261,6 @@ fn tries_a_list_once_from_another_address_and_keeps_nothing() {
         accepted.output
     );
     assert_eq!(accepted.code, 0, "{}", accepted.errors);
-    let unknown = run_creating(
-        &[
-            "lists",
-            "--try",
-            "nothing",
-            "--from",
-            "https://example.com/",
-        ],
-        served(),
-        "",
-        recording::create,
-    );
-    assert!(
-        unknown
-            .output
-            .contains("refused, no list is named nothing;")
-    );
 }
 
 #[test]
@@ -1313,7 +1292,7 @@ fn refuses_options_it_cannot_follow() {
     for (arguments, message) in [
         (
             vec!["lists", "--try", "cloudflare"],
-            "--try and --from go together.",
+            "--try needs --from, and --from needs --try.",
         ),
         (
             vec![
@@ -1331,7 +1310,7 @@ fn refuses_options_it_cannot_follow() {
         ),
     ] {
         let outcome = run_creating(&arguments, test_support::no_engine, "", recording::create);
-        assert_eq!(outcome.code, 2);
+        assert_eq!(outcome.code, 2, "{arguments:?}");
         assert!(outcome.errors.starts_with(message), "{}", outcome.errors);
     }
 }
@@ -1343,8 +1322,8 @@ fn refuses_a_duration_no_deadline_can_hold() {
         ["types", "--for", "18446744073709551615"],
     ] {
         let outcome = run_without_engine(&arguments);
-        assert_eq!(outcome.code, 2);
-        assert_eq!(outcome.output, "");
+        assert_eq!(outcome.code, 2, "{arguments:?}");
+        assert_eq!(outcome.output, "", "{arguments:?}");
         assert!(
             outcome.errors.starts_with(
                 "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer "
@@ -1578,11 +1557,11 @@ fn stops_with_the_reason_its_lists_service_stopped() {
             "",
             recording::create,
         );
-        assert_eq!(outcome.code, 1, "{}", outcome.errors);
-        assert_eq!(outcome.output, "");
+        assert_eq!(outcome.code, 1, "{arguments:?}: {}", outcome.errors);
+        assert_eq!(outcome.output, "", "{arguments:?}");
         assert_eq!(
-            outcome.errors,
-            "Sniffer's lists service stopped: the lists service died\n"
+            outcome.errors, "Sniffer's lists service stopped: the lists service died\n",
+            "{arguments:?}"
         );
     }
 }

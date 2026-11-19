@@ -4,14 +4,11 @@ use std::time::{Duration, Instant};
 use std::{fmt, io};
 
 use super::Hasher;
-use super::catalogue::{CATALOGUE, CatalogueEntry};
+use super::catalogue::{self, CATALOGUE};
 use super::failure::Failure;
 use super::ledger::LedgerProblem;
 use super::refresh::{self, Order, Refresh, Refreshed};
-use super::state::{
-    ListCache, Lists, ListsProblem, Shelved, install_special, load_ledger, problem, retiring,
-    shelve, sweep,
-};
+use super::state::{ListCache, Lists, ListsProblem, Shelved, install_special, problem, retiring};
 use super::trials::Trials;
 use super::upkeep::{DownloadState, Memory, next_to_start, next_wake};
 use super::worker::{ListRun, Task};
@@ -254,7 +251,7 @@ impl ListsService {
 
     fn task(
         &self,
-        entry: &'static CatalogueEntry,
+        entry: &'static catalogue::Entry,
         cache: Shelf,
         now: Moment,
     ) -> Result<Task, Failure> {
@@ -281,7 +278,7 @@ impl ListsService {
         });
     }
 
-    pub(super) fn start(&mut self, entry: &'static CatalogueEntry, cache: Shelf, now: Moment) {
+    pub(super) fn start(&mut self, entry: &'static catalogue::Entry, cache: Shelf, now: Moment) {
         let task = match self.task(entry, cache, now) {
             Ok(task) => task,
             Err(failure) => return self.accept(entry.key, Err(failure), now),
@@ -426,15 +423,19 @@ impl ListsService {
 
     pub(super) fn load(&mut self, place: &mut ListCache, now: Moment) {
         let mut problems = Vec::new();
-        let mut memories = match load_ledger(place, &mut problems) {
-            Some(memories) => {
-                sweep(place, &memories);
+        let mut memories = match place.load_ledger() {
+            Ok(memories) => {
+                place.sweep(&memories);
                 memories
             }
-            None => Vec::new(),
+            Err(problem) => {
+                problems.push(problem);
+                Vec::new()
+            }
         };
-        let lists = shelve(place, &mut memories, &mut problems);
-        self.publish(lists, now, &problems);
+        let shelving = place.shelve(&mut memories);
+        problems.extend(shelving.problems);
+        self.publish(shelving.shelved, now, &problems);
     }
 
     fn publish(&mut self, shelved: Vec<Shelved>, now: Moment, problems: &[ListsProblem]) {

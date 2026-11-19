@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::time::SystemTime;
 
-use super::catalogue::{CATALOGUE, CatalogueEntry};
+use super::catalogue::{self, CATALOGUE};
 use super::failure::{Failure, FailureKind};
 use super::upkeep::{Memory, Retry, Stamp, Trouble};
 use crate::cache::{Durability, FileName, Held, Shelf};
@@ -201,7 +201,7 @@ fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, UnreadLedger> {
 fn longest() -> u64 {
     CATALOGUE
         .iter()
-        .map(CatalogueEntry::ceiling)
+        .map(catalogue::Entry::ceiling)
         .fold(0, u64::saturating_add)
 }
 

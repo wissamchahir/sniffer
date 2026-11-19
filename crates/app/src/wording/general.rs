@@ -95,6 +95,8 @@ pub(crate) const INTERRUPTED: &str = "You stopped Sniffer before it was ready.";
 pub(crate) const REPORTED: &str =
     "Sniffer couldn't do all of it, and its output says what went wrong.";
 pub(crate) const NONE: &str = "none";
+pub(crate) const FILE_EXISTS: &str =
+    "the file already exists, so name a file that doesn't exist yet";
 
 pub(crate) const COPYRIGHT: &str = "Copyright (C) 2026 Wissam Chahir";
 pub(crate) const LICENSE_ADDRESS: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
@@ -169,8 +171,12 @@ pub(crate) fn counted_grouped(count: impl Counted, singular: &str, plural: &str)
     format!("{} {unit}", text::grouped(counted_number))
 }
 
+pub(crate) fn elapsed(now: SystemTime, then: SystemTime) -> Duration {
+    now.duration_since(then).unwrap_or(Duration::ZERO)
+}
+
 pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {
-    format!("{} ago", span(now.duration_since(then).unwrap_or_default()))
+    format!("{} ago", span(elapsed(now, then)))
 }
 
 pub(crate) fn duration(duration: Duration) -> String {
@@ -297,8 +303,20 @@ pub(crate) fn shown(text: &str) -> String {
     text::shown(text)
 }
 
+pub(crate) fn shown_path(path: &str) -> String {
+    path.chars()
+        .flat_map(|character| {
+            if character.is_control() {
+                character.escape_unicode().collect::<Vec<char>>()
+            } else {
+                vec![character]
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn unknown_option(given: &str) -> String {
-    format!("Unknown option {given}.")
+    format!("Unknown option {}.", shown(given))
 }
 
 pub(super) fn folder_error(error: &FolderError) -> String {
@@ -340,6 +358,14 @@ pub(crate) fn about(version: &str, credits: &str) -> String {
     )
 }
 
+pub(crate) fn create_reason(kind: io::ErrorKind, reason: &str) -> String {
+    if kind == io::ErrorKind::AlreadyExists {
+        FILE_EXISTS.to_owned()
+    } else {
+        reason.to_owned()
+    }
+}
+
 pub(crate) fn unwritable(error: &io::Error) -> String {
     format!("Sniffer couldn't write its output: {error}")
 }
@@ -353,11 +379,11 @@ pub(crate) fn unable_to_start(error: &StartError) -> String {
 }
 
 pub(crate) fn not_text(position: usize) -> String {
-    format!("Sniffer couldn't read argument {position}, since it isn't text.")
+    format!("Sniffer couldn't read argument {position} because it isn't text.")
 }
 
 pub(crate) fn unknown_command(given: &str, listing: &str) -> String {
-    format!("Unknown command {given}.\n\n{listing}")
+    format!("Unknown command {}.\n\n{listing}", shown(given))
 }
 
 pub(crate) fn with_usage(problem: &str, usage: &str) -> String {
@@ -373,11 +399,17 @@ pub(crate) fn given_twice(name: &str) -> String {
 }
 
 pub(crate) fn not_whole_seconds(seconds: &str) -> String {
-    format!("{FOR_FLAG} takes a whole number of seconds, not {seconds}.")
+    format!(
+        "{FOR_FLAG} takes a whole number of seconds, not {}.",
+        shown(seconds)
+    )
 }
 
 pub(crate) fn not_waitable_seconds(seconds: &str) -> String {
-    format!("{FOR_FLAG} takes a number of seconds Sniffer can wait, not {seconds}.")
+    format!(
+        "{FOR_FLAG} takes a number of seconds Sniffer can wait, not {}.",
+        shown(seconds)
+    )
 }
 
 pub(crate) fn too_long() -> String {

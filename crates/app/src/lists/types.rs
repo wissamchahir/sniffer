@@ -14,7 +14,7 @@ use crate::command::{
     rendered, seconds, with_engine, write_text,
 };
 use crate::json::Json;
-use crate::sightings::{self, SightingsLayout};
+use crate::sightings::{self, Layout};
 use crate::{display, waiting, wording};
 
 pub(super) fn classify(
@@ -79,7 +79,7 @@ fn report(
     print(
         output,
         format,
-        || sightings::render(capture, &sightings, now, SightingsLayout::Types),
+        || sightings::render(capture, &sightings, now, Layout::Types),
         || {
             Json::Object(vec![
                 (

@@ -10,14 +10,14 @@ use crate::message::Message;
 use crate::microseconds::{MILLIONTHS_PER_WHOLE, Microseconds, millionths, whole};
 
 pub const HEADING: &str = "## Session numbers";
-pub(crate) const RECORDING: &str = "Recording";
-pub(crate) const NOT_MEASURED: &str = "not measured, ";
-pub(crate) const ITEM_PREFIX: &str = "- ";
-pub(crate) const VALUE_SEPARATOR: &str = ": ";
-pub(crate) const EVIDENCE_SEPARATOR: &str = ", ";
-pub(crate) const FROM_PREFIX: &str = "from ";
+const RECORDING: &str = "Recording";
+const NOT_MEASURED: &str = "not measured, ";
+const ITEM_PREFIX: &str = "- ";
+const VALUE_SEPARATOR: &str = ": ";
+const EVIDENCE_SEPARATOR: &str = ", ";
+const FROM_PREFIX: &str = "from ";
 pub(crate) const SECONDS_SUFFIX: &str = " s";
-pub(crate) const TIMES_SUFFIX: &str = " times";
+const TIMES_SUFFIX: &str = " times";
 pub(crate) const PACKETS_SUFFIX: &str = " packets";
 pub(crate) const BYTES_SUFFIX: &str = " bytes";
 
@@ -34,7 +34,7 @@ pub enum Measurement {
 
 impl Measurement {
     #[must_use]
-    pub(crate) fn is_required(self) -> bool {
+    fn is_required(self) -> bool {
         matches!(self, Self::GoodbyeSize)
     }
 }
@@ -102,15 +102,44 @@ pub struct Voice {
     pub largest: Measured<u16>,
 }
 
+impl Voice {
+    fn pair(
+        smallest: Option<Measured<u16>>,
+        largest: Option<Measured<u16>>,
+    ) -> Result<Option<Self>, Refusal> {
+        match (smallest, largest) {
+            (Some(present_smallest), Some(present_largest)) => Ok(Some(Self {
+                smallest: present_smallest,
+                largest: present_largest,
+            })),
+            (None, None) => Ok(None),
+            (Some(_), None) | (None, Some(_)) => {
+                Err(Refusal::Contradicts(Contradiction::HalfTheVoice))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelayStream {
     pub gap: Measured<Duration>,
     pub lasts: Measured<Duration>,
 }
 
+impl RelayStream {
+    fn pair(gap: Option<Measured<Duration>>, lasts: Option<Measured<Duration>>) -> Option<Self> {
+        match (gap, lasts) {
+            (Some(present_gap), Some(present_lasts)) => Some(Self {
+                gap: present_gap,
+                lasts: present_lasts,
+            }),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Numbers {
-    recording: RecordingFacts,
     goodbye_size: Measured<u16>,
     sends_before_answer: Option<Measured<u32>>,
     relay_stream: Option<RelayStream>,
@@ -231,15 +260,7 @@ impl<'report> Lines<'report> {
             });
         }
         let (shown, evidence) = line.split_once(EVIDENCE_SEPARATOR).ok_or_else(unreadable)?;
-        let (samples, _) = evidence
-            .strip_prefix(FROM_PREFIX)
-            .and_then(|rest| rest.split_once(' '))
-            .filter(|(_, counted)| {
-                counted
-                    .split_once(EVIDENCE_SEPARATOR)
-                    .is_some_and(|(what, how)| !what.trim().is_empty() && !how.trim().is_empty())
-            })
-            .ok_or_else(unreadable)?;
+        let samples = evidence_samples(evidence).ok_or_else(unreadable)?;
         let whole_samples = whole(samples).ok_or_else(unreadable)?;
         let amount = read(shown).ok_or_else(unreadable)?;
         if whole_samples == 0 {
@@ -267,39 +288,17 @@ impl<'report> Lines<'report> {
 impl Numbers {
     pub fn read(report: &str) -> Result<Self, Refusal> {
         let lines = Lines::of(report)?;
-        let recording = lines.recording()?;
-        let goodbye_size =
-            lines.required(Measurement::GoodbyeSize, |text| amount(text, BYTES_SUFFIX))?;
-        let sends_before_answer = lines.measured(Measurement::SendsBeforeAnswer, |text| {
-            amount(text, PACKETS_SUFFIX)
-        })?;
+        lines.recording()?;
+        let goodbye_size = lines.required(Measurement::GoodbyeSize, bytes)?;
+        let sends_before_answer = lines.measured(Measurement::SendsBeforeAnswer, packets)?;
         let gap = lines.measured(Measurement::StreamGap, seconds)?;
         let lasts = lines.measured(Measurement::StreamLasts, seconds)?;
-        let smallest = lines.measured(Measurement::VoiceSmallest, |text| {
-            amount(text, BYTES_SUFFIX)
-        })?;
-        let largest =
-            lines.measured(Measurement::VoiceLargest, |text| amount(text, BYTES_SUFFIX))?;
+        let smallest = lines.measured(Measurement::VoiceSmallest, bytes)?;
+        let largest = lines.measured(Measurement::VoiceLargest, bytes)?;
         let relaying_above = lines.measured(Measurement::RelayingAbove, times)?;
-        let voice = match (smallest, largest) {
-            (Some(present_smallest), Some(present_largest)) => Some(Voice {
-                smallest: present_smallest,
-                largest: present_largest,
-            }),
-            (None, None) => None,
-            (Some(_), None) | (None, Some(_)) => {
-                return Err(Refusal::Contradicts(Contradiction::HalfTheVoice));
-            }
-        };
-        let relay_stream = match (gap, lasts) {
-            (Some(present_gap), Some(present_lasts)) => Some(RelayStream {
-                gap: present_gap,
-                lasts: present_lasts,
-            }),
-            _ => None,
-        };
+        let voice = Voice::pair(smallest, largest)?;
+        let relay_stream = RelayStream::pair(gap, lasts);
         let numbers = Self {
-            recording,
             goodbye_size,
             sends_before_answer,
             relay_stream,
@@ -348,12 +347,6 @@ impl Numbers {
     }
 
     #[must_use]
-    #[cfg(test)]
-    pub(crate) fn recording(&self) -> &RecordingFacts {
-        &self.recording
-    }
-
-    #[must_use]
     pub fn goodbye_size(&self) -> &Measured<u16> {
         &self.goodbye_size
     }
@@ -379,10 +372,51 @@ impl Numbers {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn recording_of(report: &str) -> Result<RecordingFacts, Refusal> {
+    Lines::of(report)?.recording()
+}
+
+pub(crate) fn recording_line(
+    name: &str,
+    length: impl fmt::Display,
+    packets: impl fmt::Display,
+) -> String {
+    format!(
+        "{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{name}{EVIDENCE_SEPARATOR}{length}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{packets}{PACKETS_SUFFIX}"
+    )
+}
+
+pub(crate) fn measured_line(
+    measurement: Measurement,
+    value: impl fmt::Display,
+    count: impl fmt::Display,
+    evidence: &str,
+    how: &str,
+) -> String {
+    format!(
+        "{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{value}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {evidence}{EVIDENCE_SEPARATOR}{how}"
+    )
+}
+
+pub(crate) fn unmeasured_line(measurement: Measurement, why: &str) -> String {
+    format!("{ITEM_PREFIX}{measurement}{VALUE_SEPARATOR}{NOT_MEASURED}{why}")
+}
+
 fn unreadable_item(label: impl fmt::Display, line: &str) -> Refusal {
     Refusal::Unreadable(Message::new(format!(
         "{ITEM_PREFIX}{label}{VALUE_SEPARATOR}{line}"
     )))
+}
+
+fn evidence_samples(evidence: &str) -> Option<&str> {
+    let (samples, counted) = evidence.strip_prefix(FROM_PREFIX)?.split_once(' ')?;
+    let (what, how) = counted.split_once(EVIDENCE_SEPARATOR)?;
+    (!is_blank(what) && !is_blank(how)).then_some(samples)
+}
+
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
 }
 
 fn seconds(text: &str) -> Option<Duration> {
@@ -397,6 +431,20 @@ where
 {
     let amount = whole(text.strip_suffix(unit)?)?;
     T::try_from(amount).ok()
+}
+
+fn bytes<T>(text: &str) -> Option<T>
+where
+    T: TryFrom<u64>,
+{
+    amount(text, BYTES_SUFFIX)
+}
+
+fn packets<T>(text: &str) -> Option<T>
+where
+    T: TryFrom<u64>,
+{
+    amount(text, PACKETS_SUFFIX)
 }
 
 fn times(text: &str) -> Option<Ratio> {

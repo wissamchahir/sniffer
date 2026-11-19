@@ -1,9 +1,10 @@
 mod clock;
+mod game_ports;
 pub(crate) mod numbers;
 mod replay;
 mod service;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Debug;
 use std::iter;
 use std::mem;
@@ -18,6 +19,7 @@ use crate::recording::RunLifecycle;
 use crate::recording::{Entry, ReadError, Runs};
 use crate::times::Times;
 use clock::Clock;
+pub(crate) use game_ports::{GamePorts, is_company};
 
 pub use numbers::{
     Contradiction, HEADING, Measured, Measurement, Numbers, Ratio, Refusal, RelayStream, Voice,
@@ -222,7 +224,7 @@ struct Track {
     has_game_port: bool,
     sent: u64,
     received: u64,
-    first_sent_at: u64,
+    first_sent_at: Option<u64>,
     last_sent_at: u64,
     longest_wait: u64,
     stream: Stream,
@@ -239,7 +241,7 @@ impl Track {
             has_game_port: false,
             sent: 0,
             received: 0,
-            first_sent_at: 0,
+            first_sent_at: None,
             last_sent_at: 0,
             longest_wait: 0,
             stream: Stream::starting(now, datagram.direction, false),
@@ -251,7 +253,6 @@ impl Track {
     }
 
     fn hear(&mut self, datagram: &Datagram, now: Duration, order: u64, numbers: &Numbers) -> Stay {
-        self.has_game_port |= datagram.ports.remote == datagram.ports.local;
         if let Some(relay_stream) = numbers.relay_stream() {
             self.stream.hear_after(
                 now,
@@ -263,8 +264,8 @@ impl Track {
         match datagram.direction {
             Direction::Sent => {
                 self.sent = self.sent.saturating_add(1);
-                if self.first_sent_at == 0 {
-                    self.first_sent_at = order;
+                if self.first_sent_at.is_none() {
+                    self.first_sent_at = Some(order);
                 } else {
                     self.longest_wait = self
                         .longest_wait
@@ -305,10 +306,16 @@ impl Track {
         Stay::Started
     }
 
+    fn is_two_way(&self) -> bool {
+        self.sent > 0 && self.received > 0
+    }
+
     fn kind(&self) -> Kind {
-        let is_listed = self.owner != Owner::Unlisted && !self.has_game_port;
-        match (is_listed, self.stream.has_streamed()) {
-            (false, _) if self.sent > 0 && self.received > 0 => Kind::Player,
+        match (
+            is_company(self.owner, self.has_game_port),
+            self.stream.has_streamed(),
+        ) {
+            (false, _) if self.is_two_way() => Kind::Player,
             (false, _) => Kind::Unconfirmed,
             (true, true) => Kind::Relay,
             (true, false) => Kind::Service,
@@ -337,7 +344,7 @@ pub struct Session {
     feeds_seen: u64,
     lobby: LobbyStart,
     heard: u64,
-    game_ports: HashSet<u16>,
+    game_ports: GamePorts,
 }
 
 impl Session {
@@ -353,7 +360,7 @@ impl Session {
             feeds_seen: 0,
             lobby: LobbyStart::default(),
             heard: 0,
-            game_ports: HashSet::new(),
+            game_ports: GamePorts::default(),
         }
     }
 
@@ -439,18 +446,17 @@ impl Session {
             Track::starting(owner, &datagram, now)
         });
         track.owner = owner;
-        track.has_game_port |= owner == Owner::PartyHost
-            && datagram.direction == Direction::Received
-            && self.game_ports.contains(&datagram.ports.local);
-        let was_left = track.presence.is_left();
+        track.has_game_port |=
+            self.game_ports
+                .is_heard_on(owner, datagram.direction, datagram.ports);
+        let has_left_before = track.presence.is_left();
         let stay = track.hear(&datagram, now, order, &self.numbers);
         let is_left = track.presence.is_left();
         let is_player = track.kind() == Kind::Player;
         let latest = track.latest;
-        if is_player && owner == Owner::Unlisted {
-            self.game_ports.insert(datagram.ports.local);
-        }
-        match (was_left, is_left) {
+        self.game_ports
+            .learn(owner, track.is_two_way(), datagram.ports);
+        match (has_left_before, is_left) {
             (false, true) => self.left(&latest),
             (_, false) if is_player => self.lobby.joined(&latest),
             _ => {}
@@ -504,7 +510,7 @@ impl Session {
                 .players()
                 .filter(|player| !player.presence.is_left())
                 .map(|player| player.last_sent_at)
-                .filter(|sent_at| *sent_at > track.first_sent_at)
+                .filter(|sent_at| track.first_sent_at.is_none_or(|first| *sent_at > first))
                 .min()
                 .is_some_and(|oldest| oldest > track.last_sent_at)
     }

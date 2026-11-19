@@ -1,4 +1,4 @@
-use super::catalogue::CatalogueEntry;
+use super::catalogue;
 use super::state::Shelved;
 use crate::StaticText;
 use crate::cache::Shelf;
@@ -12,7 +12,7 @@ pub(super) struct ListRun {
 }
 
 pub(super) struct Task {
-    pub(super) entry: &'static CatalogueEntry,
+    pub(super) entry: &'static catalogue::Entry,
     pub(super) cache: Shelf,
     pub(super) now: Moment,
     pub(super) held: Shelved,

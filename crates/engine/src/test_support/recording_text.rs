@@ -7,7 +7,7 @@ use crate::recording::first_line;
 
 pub const STARTED: &str = "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}";
 pub const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
-pub const RELAY: Ipv4Addr = Ipv4Addr::new(185, 56, 65, 1);
+pub const RELAY: Ipv4Addr = Ipv4Addr::new(162, 254, 193, 1);
 pub const VOICE: Ipv4Addr = Ipv4Addr::new(100, 42, 96, 9);
 
 const GAME_PORT: u16 = 6672;
@@ -29,7 +29,7 @@ pub fn locate(address: IpAddr) -> Location {
     Location {
         country: None,
         network: match ipv4_address {
-            RELAY => named(46_555, "Rockstar Games"),
+            RELAY => named(32_590, "Valve Corporation"),
             VOICE => named(33_353, "Sony Interactive Entertainment"),
             _ => None,
         },

@@ -375,6 +375,10 @@ fn says_why_when_windows_http_stack_cannot_open() {
         == Lookup::Failed(LookupFailure::Fetch(FetchError::Stack(Message::new(
             "WinHTTP is missing"
         ))))));
+}
+
+#[test]
+fn says_offline_while_the_network_is_unplugged() {
     let unplugged = run_with(
         Box::new(ScriptedSystem::default()),
         Arc::new(Unplugged),

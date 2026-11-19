@@ -774,11 +774,14 @@ fn a_capture_that_ends_without_failing_is_a_failure() {
     for end in [Conclusion::Finished, Conclusion::Stopped] {
         let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
         capturing.start();
-        capturing.end(RunNumber(1), end, None);
-        assert!(matches!(
-            capturing.state(),
-            CaptureState::Failed { reason, .. } if *reason == Fault::EndedOnItsOwn
-        ));
+        capturing.end(RunNumber(1), end.clone(), None);
+        assert!(
+            matches!(
+                capturing.state(),
+                CaptureState::Failed { reason, .. } if *reason == Fault::EndedOnItsOwn
+            ),
+            "{end:?}"
+        );
     }
 }
 
@@ -1451,7 +1454,7 @@ fn warns_of_an_arp_spoofer_and_forgets_the_warning_when_a_new_run_starts() {
         Observation::Arp(claim(PHONE, PHONE_HARDWARE)),
         Observation::Arp(claim(CONSOLE, CONSOLE_HARDWARE)),
     ] {
-        assert_eq!(capturing.captured(run, &event), None);
+        assert_eq!(capturing.captured(run, &event), None, "{event:?}");
     }
     assert_eq!(capturing.arp_warnings(), []);
     assert_eq!(

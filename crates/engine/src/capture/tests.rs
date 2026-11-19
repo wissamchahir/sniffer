@@ -691,7 +691,7 @@ fn the_kernel_filter_keeps_a_tcp_syn_to_the_console_as_the_reader_does() {
 
 #[test]
 fn writes_the_packet_lines_the_recording_format_shows() {
-    const FORMAT: &str = include_str!("../../../../docs/reference/recording-format.md");
+    const FORMAT: &str = include_str!("../../../../docs/development/recording-format.md");
     let recording = Recording::write(0);
     let (events, _) = replay(&mut recording.open());
     for index in [0, 1, 9] {

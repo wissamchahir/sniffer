@@ -5,7 +5,7 @@ use sniffer_engine::adapter::Choice;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::watch::RecordingProgress;
 
-use crate::capture::follow::{Frames, Recorded, follow};
+use crate::capture::follow::{Following, Frames, Recorded, follow};
 use crate::command::{
     CommandFailure, Host, adapter_choice, options, process_choice, seconds, unwritable, with_engine,
 };
@@ -41,16 +41,18 @@ fn record_to(
         .record(path, host.create)
         .map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
     let followed = follow(
-        sniffer,
+        Following {
+            sniffer,
+            host,
+            frames: &Frames::default(),
+            recorded: Some(&Recorded {
+                path,
+                recording: &recording,
+            }),
+        },
         choice,
         duration,
         output,
-        host,
-        &Frames::default(),
-        Some(&Recorded {
-            path,
-            recording: &recording,
-        }),
     );
     let left_behind = RecordingProgress::of(&recording, sniffer).left_behind;
     let finished = recording.finish();

@@ -479,13 +479,16 @@ fn writes_the_kernel_statistics_once_each_time_they_change() {
     assert_eq!(progress.closed, Some(RunNumber::of(1)));
     let saved = file.entries();
     for statistics in [first, second] {
-        assert!(saved.iter().any(|entry| matches!(
-            entry,
-            Entry::Statistics {
-                statistics: found,
-                ..
-            } if found.run == RunNumber::of(1) && found.statistics == statistics
-        )));
+        assert!(
+            saved.iter().any(|entry| matches!(
+                entry,
+                Entry::Statistics {
+                    statistics: found,
+                    ..
+                } if found.run == RunNumber::of(1) && found.statistics == statistics
+            )),
+            "{statistics:?}"
+        );
     }
     let kinds = kinds(&saved);
     assert_eq!(kinds.first().map(String::as_str), Some("started"));

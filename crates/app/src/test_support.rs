@@ -32,8 +32,8 @@ pub(crate) use sniffer_engine::test_support::{
 };
 
 pub(crate) const CLASSED_PEERS: [Ipv4Addr; 5] = [
-    Ipv4Addr::new(104, 255, 104, 10),
-    Ipv4Addr::new(185, 56, 64, 1),
+    Ipv4Addr::new(155, 133, 224, 10),
+    Ipv4Addr::new(162, 254, 192, 1),
     Ipv4Addr::new(51, 137, 137, 111),
     Ipv4Addr::new(74, 125, 250, 129),
     Ipv4Addr::new(81, 2, 69, 160),

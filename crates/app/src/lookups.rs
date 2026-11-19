@@ -125,7 +125,7 @@ fn details(
     let parsed_address: IpAddr = address
         .parse()
         .ok()
-        .ok_or_else(|| CommandFailure::Usage(wording::not_public(address)))?;
+        .ok_or_else(|| CommandFailure::Usage(wording::not_an_ip_address(address)))?;
     with_engine(host, |sniffer| {
         look_up(sniffer, parsed_address, output, format, host)
     })

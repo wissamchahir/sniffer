@@ -2,8 +2,8 @@ use std::sync::{Arc, LazyLock};
 
 use super::formats::{ParseError, text};
 use super::index::Share;
-use crate::VariantArray;
 use crate::json::{self, Json};
+use crate::{VariantArray, games, platforms};
 
 pub(super) const BUILT_IN: &str = include_str!("network-tables.json");
 const NETWORKS: &str = "networks";
@@ -11,7 +11,7 @@ const WORDS: &str = "words";
 const CAPS: &str = "caps";
 
 static BUILT_IN_TABLES: LazyLock<NetworkTables> =
-    LazyLock::new(|| NetworkTables::parse(BUILT_IN.as_bytes()).unwrap_or_default());
+    LazyLock::new(|| NetworkTables::assembled(BUILT_IN, members()).unwrap_or_default());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
 pub(crate) enum NetworkTable {
@@ -117,13 +117,7 @@ impl NetworkTables {
 
     pub(crate) fn parse(download: &[u8]) -> Result<Self, ParseError> {
         let file = json::parse(text(download)?.as_bytes()).ok_or(ParseError::NoTables)?;
-        let networks = rows(&file, NETWORKS, |row| {
-            Some(CompanyNetwork {
-                table: known(row, NetworkTable::VARIANTS, NetworkTable::key)?,
-                company: Arc::from(row.member("company")?.text()?),
-                network: whole_number(row.member("network")?)?,
-            })
-        })?;
+        let networks = rows(&file, NETWORKS, company_network)?;
         let words = rows(&file, WORDS, |row| {
             let table = known(row, WordTable::VARIANTS, WordTable::key)?;
             let word = row.member("word")?.text()?;
@@ -148,6 +142,21 @@ impl NetworkTables {
             networks,
             words,
         })
+    }
+
+    fn assembled(
+        general: &str,
+        members: impl IntoIterator<Item = &'static str>,
+    ) -> Result<Self, ParseError> {
+        let mut tables = Self::parse(general.as_bytes())?;
+        let mut networks = Vec::new();
+        for member in members {
+            let file = json::parse(member.as_bytes()).ok_or(ParseError::NoTables)?;
+            networks.extend(rows(&file, NETWORKS, company_network)?);
+        }
+        networks.append(&mut tables.networks);
+        tables.networks = networks;
+        Ok(tables)
     }
 
     pub(crate) fn records(&self) -> usize {
@@ -229,6 +238,20 @@ impl NetworkTables {
                         .any(|word| word == part)
                 })
     }
+}
+
+pub(super) fn members() -> impl Iterator<Item = &'static str> {
+    games::NETWORK_TABLES
+        .into_iter()
+        .chain(platforms::NETWORK_TABLES)
+}
+
+fn company_network(row: &Json) -> Option<CompanyNetwork> {
+    Some(CompanyNetwork {
+        table: known(row, NetworkTable::VARIANTS, NetworkTable::key)?,
+        company: Arc::from(row.member("company")?.text()?),
+        network: whole_number(row.member("network")?)?,
+    })
 }
 
 fn rows<Row>(

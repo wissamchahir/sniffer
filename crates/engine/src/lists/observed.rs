@@ -72,7 +72,7 @@ mod tests {
         assert_eq!(observed.organization.as_deref(), Some("GOGL"));
         let book = RuleBook::from_rules(
             [
-                Target::Organization("Rockstar".to_owned()),
+                Target::Organization("Valve".to_owned()),
                 Target::Organization("gogl".to_owned()),
             ]
             .into_iter()

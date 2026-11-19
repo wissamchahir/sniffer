@@ -17,10 +17,16 @@ pub(super) struct Segment {
 }
 
 pub(super) struct Timeline {
-    pub(super) segments: Vec<Segment>,
+    segments: Vec<Segment>,
 }
 
 impl Timeline {
+    pub(super) fn from_notes(notes: &[(u64, String)]) -> Self {
+        Self {
+            segments: segments(notes),
+        }
+    }
+
     pub(super) fn segment(&self, time: u64) -> Option<&Segment> {
         self.segments.get(
             self.segments
@@ -36,9 +42,9 @@ impl Timeline {
     pub(super) fn runs(&self) -> Vec<Span> {
         let mut runs: Vec<Span> = Vec::new();
         for segment in &self.segments {
-            if runs.last().is_none_or(|last| last.number != segment.run) {
+            if runs.last().is_none_or(|last| last.run != segment.run) {
                 runs.push(Span {
-                    number: segment.run,
+                    run: segment.run,
                     activity: segment.activity,
                 });
             }
@@ -49,11 +55,11 @@ impl Timeline {
 
 #[derive(Clone, Copy)]
 pub(super) struct Span {
-    pub(super) number: usize,
+    pub(super) run: usize,
     pub(super) activity: Option<Activity>,
 }
 
-pub(super) fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
+fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
     let mut sorted_notes: Vec<_> = notes.iter().collect();
     sorted_notes.sort_by_key(|(time, _)| *time);
     let mut current = Segment {

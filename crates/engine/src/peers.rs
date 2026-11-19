@@ -125,7 +125,9 @@ impl Flow {
     }
 
     pub(crate) fn finish_rates(&mut self, now: SystemTime) -> bool {
-        self.sent_rates.finish(now) | self.received_rates.finish(now)
+        let is_sent_finished = self.sent_rates.finish(now);
+        let is_received_finished = self.received_rates.finish(now);
+        is_sent_finished || is_received_finished
     }
 
     pub(crate) fn sent_peaks(&self, now: SystemTime) -> Peaks {
@@ -213,11 +215,15 @@ impl Peers {
     }
 
     fn peer_mut(&mut self, position: u32) -> Option<&mut Peer> {
-        let usize_position = usize::try_from(position).ok()?;
-        match self.chunks.get_mut(usize_position / CHUNK) {
-            Some(chunk) => Arc::make_mut(chunk).get_mut(usize_position % CHUNK),
-            None => self.newest.get_mut(usize_position % CHUNK),
+        let (chunk_index, slot) = Self::locate(usize::try_from(position).ok()?);
+        match self.chunks.get_mut(chunk_index) {
+            Some(chunk) => Arc::make_mut(chunk).get_mut(slot),
+            None => self.newest.get_mut(slot),
         }
+    }
+
+    fn locate(position: usize) -> (usize, usize) {
+        (position / CHUNK, position % CHUNK)
     }
 
     #[must_use]
@@ -231,10 +237,11 @@ impl Peers {
 
     #[must_use]
     pub fn get(&self, address: IpAddr) -> Option<&Peer> {
-        let position = usize::try_from(*self.positions.get(&address)?).ok()?;
-        match self.chunks.get(position / CHUNK) {
-            Some(chunk) => chunk.get(position % CHUNK),
-            None => self.newest.get(position % CHUNK),
+        let (chunk_index, slot) =
+            Self::locate(usize::try_from(*self.positions.get(&address)?).ok()?);
+        match self.chunks.get(chunk_index) {
+            Some(chunk) => chunk.get(slot),
+            None => self.newest.get(slot),
         }
     }
 

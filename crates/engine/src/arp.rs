@@ -202,7 +202,8 @@ pub(crate) mod tests {
                     &arp_frame(operation, ROUTER_HARDWARE, ROUTER),
                     LinkLayer::Ethernet
                 ),
-                Some(claim(ROUTER, ROUTER_HARDWARE))
+                Some(claim(ROUTER, ROUTER_HARDWARE)),
+                "{operation:?}"
             );
         }
     }
@@ -262,21 +263,30 @@ pub(crate) mod tests {
             Claim::sent_by(&sent),
             Some(claim(CONSOLE, CONSOLE_HARDWARE))
         );
-        for unclaiming in [
-            Datagram {
-                direction: Direction::Received,
-                ..sent
-            },
-            Datagram {
-                sender_hardware: None,
-                ..sent
-            },
-            Datagram {
-                local: IpAddr::V6(Ipv6Addr::LOCALHOST),
-                ..sent
-            },
+        for (case, unclaiming) in [
+            (
+                "received",
+                Datagram {
+                    direction: Direction::Received,
+                    ..sent
+                },
+            ),
+            (
+                "no hardware",
+                Datagram {
+                    sender_hardware: None,
+                    ..sent
+                },
+            ),
+            (
+                "IPv6",
+                Datagram {
+                    local: IpAddr::V6(Ipv6Addr::LOCALHOST),
+                    ..sent
+                },
+            ),
         ] {
-            assert_eq!(Claim::sent_by(&unclaiming), None);
+            assert_eq!(Claim::sent_by(&unclaiming), None, "{case}");
         }
     }
 

@@ -140,7 +140,8 @@ mod tests {
         for local_hardware in [None, Some(SONY), Some(PHONE)] {
             assert_eq!(
                 choice.admit(&datagram(Direction::Sent, local_hardware)),
-                DeviceMatch::Counted
+                DeviceMatch::Counted,
+                "{local_hardware:?}"
             );
         }
     }
@@ -151,15 +152,18 @@ mod tests {
         for &direction in Direction::VARIANTS {
             assert_eq!(
                 choice.admit(&datagram(direction, Some(SONY))),
-                DeviceMatch::Counted
+                DeviceMatch::Counted,
+                "{direction:?} from the chosen device"
             );
             assert_eq!(
                 choice.admit(&datagram(direction, Some(PHONE))),
-                DeviceMatch::OtherDevice
+                DeviceMatch::OtherDevice,
+                "{direction:?} from another device"
             );
             assert_eq!(
                 choice.admit(&datagram(direction, None)),
-                DeviceMatch::NoHardware
+                DeviceMatch::NoHardware,
+                "{direction:?} with no hardware"
             );
         }
     }

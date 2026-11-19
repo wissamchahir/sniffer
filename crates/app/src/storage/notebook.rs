@@ -25,7 +25,7 @@ pub(super) fn export(
             .map_err(|failure| CommandFailure::Unable(wording::export_failure(path, &failure)))
     })?;
     let mut file = (host.create)(path)
-        .map_err(|error| CommandFailure::Unable(wording::create_failure(path, error)))?;
+        .map_err(|error| CommandFailure::Unable(wording::create_failure(path, &error)))?;
     file.write_all(export.text().as_bytes())
         .and_then(|()| file.flush())
         .map_err(|error| CommandFailure::Unable(wording::write_failure(path, error)))?;
@@ -54,12 +54,12 @@ pub(super) fn import(
     let (given, path) = options_and_one_word(
         &remaining_arguments,
         wording::IMPORT_COMMAND.options,
-        wording::MORE_THAN_ONE_IMPORT_FILE,
+        wording::IMPORT_ARGUMENTS,
     )?;
     let is_replace = given.is_given(REPLACE_FLAG);
     let is_check = given.is_given(CHECK_FLAG);
     let import_path =
-        path.ok_or_else(|| CommandFailure::Usage(wording::NO_IMPORT_FILE.to_owned()))?;
+        path.ok_or_else(|| CommandFailure::Usage(wording::IMPORT_ARGUMENTS.to_owned()))?;
     let file = open_to_read(import_path)?;
     let notebook = NotebookFile::read_limited(file).map_err(|refusal| {
         CommandFailure::Unable(wording::notebook_refused(import_path, &refusal))

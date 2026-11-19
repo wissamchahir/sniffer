@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::time::{Duration, SystemTime};
 
@@ -298,20 +299,20 @@ enum Cell {
 }
 
 #[derive(Debug)]
-enum Rendered {
+enum Rendered<'cell> {
     Null,
     Bare(String),
-    Quoted(String),
+    Quoted(Cow<'cell, str>),
 }
 
 impl Cell {
-    fn rendered(&self) -> Rendered {
+    fn rendered(&self) -> Rendered<'_> {
         match self {
             Self::Unknown => Rendered::Null,
             Self::Number(number) => Rendered::Bare(number.to_string()),
             Self::Seconds(duration) => Rendered::Bare(seconds_text(*duration)),
-            Self::Text(content) => Rendered::Quoted(content.clone()),
-            Self::Time(time) => Rendered::Quoted(text::rfc3339(*time)),
+            Self::Text(content) => Rendered::Quoted(Cow::Borrowed(content)),
+            Self::Time(time) => Rendered::Quoted(Cow::Owned(text::rfc3339(*time))),
             Self::Flag(is_true) => Rendered::Bare(is_true.to_string()),
         }
     }
@@ -370,8 +371,12 @@ fn column_names() -> impl Iterator<Item = StaticText<'static>> {
     LEADING_COLUMNS
         .iter()
         .map(|column| column.name)
-        .chain(traffic_cells(None, SystemTime::UNIX_EPOCH).map(|(name, _)| name))
+        .chain(traffic_column_names())
         .chain(TRAILING_COLUMNS.iter().map(|column| column.name))
+}
+
+fn traffic_column_names() -> impl Iterator<Item = StaticText<'static>> {
+    traffic_cells(None, SystemTime::UNIX_EPOCH).map(|(name, _)| name)
 }
 
 fn traffic_cells(
@@ -491,13 +496,13 @@ fn peak_cells(names: &DirectionNames, peaks: Option<Peaks>) -> [Named; 6] {
             names.packets_peak_bytes,
             number(packets.map(|peak| peak.rate.bytes)),
         ),
-        (names.packets_peak_at, time(packets)),
+        (names.packets_peak_at, peak_start(packets)),
         (
             names.bytes_peak_packets,
             number(bytes.map(|peak| u64::from(peak.rate.packets))),
         ),
         (names.bytes_peak, number(bytes.map(|peak| peak.rate.bytes))),
-        (names.bytes_peak_at, time(bytes)),
+        (names.bytes_peak_at, peak_start(bytes)),
     ]
 }
 
@@ -514,14 +519,7 @@ fn port_cells(names: &PortNames, trail: Option<PortTrail>) -> [Named; 5] {
         (
             names.between,
             trail.map_or(Cell::Unknown, |present_trail| {
-                Cell::Text(
-                    present_trail
-                        .between
-                        .ports()
-                        .map(|port| port.to_string())
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                )
+                Cell::Text(between_text(present_trail))
             }),
         ),
         (
@@ -535,6 +533,17 @@ fn port_cells(names: &PortNames, trail: Option<PortTrail>) -> [Named; 5] {
             number(trail.map(|present_trail| u64::from(present_trail.changes))),
         ),
     ]
+}
+
+fn between_text(trail: PortTrail) -> String {
+    let mut text = String::new();
+    for (position, port) in trail.between.ports().enumerate() {
+        if position > 0 {
+            text.push(' ');
+        }
+        write!(text, "{port}").unwrap_or_default();
+    }
+    text
 }
 
 fn gap_cells(gaps: Option<Spread>) -> [Named; 6] {
@@ -570,7 +579,7 @@ fn number(value: Option<u64>) -> Cell {
     value.map_or(Cell::Unknown, Cell::Number)
 }
 
-fn time(peak: Option<Peak>) -> Cell {
+fn peak_start(peak: Option<Peak>) -> Cell {
     peak.map_or(Cell::Unknown, |present_peak| Cell::Time(present_peak.start))
 }
 
@@ -639,7 +648,7 @@ fn shown(sightings: &Sightings) -> impl Iterator<Item = &Sighting> {
 
 fn write_record(text: &mut String, cells: impl Iterator<Item = Cell>) {
     write_separated(text, cells, |output, cell| {
-        output.push_str(&csv_field(&cell));
+        write_csv_field(&cell, output);
     });
     text.push_str("\r\n");
 }
@@ -657,23 +666,35 @@ fn write_separated<Item>(
     }
 }
 
-fn csv_field(cell: &Cell) -> String {
+fn write_csv_field(cell: &Cell, output: &mut String) {
     let raw = match cell.rendered() {
-        Rendered::Null => String::new(),
-        Rendered::Bare(text) | Rendered::Quoted(text) => text,
+        Rendered::Null => Cow::Borrowed(""),
+        Rendered::Bare(text) => Cow::Owned(text),
+        Rendered::Quoted(text) => text,
     };
-    let guards = raw
+    let should_guard = raw
         .chars()
         .next()
         .is_some_and(|first| matches!(first, '=' | '+' | '-' | '@'));
-    let guarded = if guards { format!("'{raw}") } else { raw };
-    let needs_quotes = guarded
+    let should_quote = raw
         .chars()
         .any(|character| matches!(character, ',' | '"' | '\r' | '\n'));
-    if needs_quotes {
-        format!("\"{}\"", guarded.replace('"', "\"\""))
+    if should_quote {
+        output.push('"');
+    }
+    if should_guard {
+        output.push('\'');
+    }
+    if should_quote {
+        for character in raw.chars() {
+            if character == '"' {
+                output.push('"');
+            }
+            output.push(character);
+        }
+        output.push('"');
     } else {
-        guarded
+        output.push_str(&raw);
     }
 }
 

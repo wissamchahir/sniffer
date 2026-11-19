@@ -200,17 +200,16 @@ mod tests {
     #[test]
     fn the_table_names_the_size_of_the_sniffer_build() {
         let (recording, _, _) = recording();
-        let table = Table::measure(&recording, Some(4_182_016)).expect("the recording is measured");
-        let rendered = table.render();
+        let rendered = Table::measure(&recording, Some(4_182_016))
+            .expect("the recording is measured")
+            .render();
         assert!(
             rendered.contains("sniffer.exe 4,182,016 bytes"),
             "{rendered}"
         );
-        let absent = Table {
-            measurements: table.measurements,
-            executable_bytes: None,
-        }
-        .render();
+        let absent = Table::measure(&recording, None)
+            .expect("the recording is measured")
+            .render();
         assert!(absent.contains("sniffer.exe absent"), "{absent}");
     }
 

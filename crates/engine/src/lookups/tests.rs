@@ -354,10 +354,12 @@ fn types_and_hides_each_peer_by_what_its_lookups_answered() {
     assert_eq!(typed.organization.as_deref(), Some("Example Mobile"));
     let waiting = lists.observe(UNASKED, &answered);
     for peer in [&waiting, &lists.observe(FAILED, &answered)] {
-        assert!(matches!(
-            peer.classification,
-            Classification::Provisional(_)
-        ));
+        assert!(
+            matches!(peer.classification, Classification::Provisional(_)),
+            "{}: {:?}",
+            peer.address,
+            peer.classification
+        );
     }
     let mut book = RuleBook::default();
     let rule = RuleId(1);

@@ -359,14 +359,14 @@ fn pinged_peer_until(
 #[test]
 fn pings_a_listed_peer_with_its_label_and_says_it_is_still_there() {
     let root = Scratch::new();
-    seeded(&root, Some("Friend from GTA"));
+    seeded(&root, Some("Friend from the lobby"));
     let pinger = ScriptedPinger::replying([answered(9)]);
     let outcome = pinged_peer(&root, &["--peer", "203.0.113.7", "--count", "1"], &pinger);
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     assert_eq!(
         outcome.output,
         "Pinging peer 203.0.113.7 with 1 echo, waiting up to 4000 ms for each.\n\
-             Label: Friend from GTA\n\
+             Label: Friend from the lobby\n\
              Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n\
              Reply from 203.0.113.7: time 9 ms\n\
              \n\
@@ -384,7 +384,7 @@ fn pings_a_listed_peer_with_its_label_and_says_it_is_still_there() {
     assert_eq!((json.code, json.errors.as_str()), (0, ""));
     assert!(
         json.output.starts_with(
-            "{\"kind\":\"start\",\"target\":\"203.0.113.7\",\"count\":1,\"timeout_seconds\":4,\"is_peer\":true,\"label\":\"Friend from GTA\"}\n"
+            "{\"kind\":\"start\",\"target\":\"203.0.113.7\",\"count\":1,\"timeout_seconds\":4,\"is_peer\":true,\"label\":\"Friend from the lobby\"}\n"
         ),
         "{}",
         json.output
@@ -411,7 +411,7 @@ fn says_that_no_answer_does_not_prove_a_listed_peer_left() {
              No answer from 203.0.113.7 within 300 ms.\n\
              \n\
              Sent 2 echoes to 203.0.113.7: 0 answered, 2 lost (100%).\n\
-             203.0.113.7 did not answer. That doesn't mean it left, since a peer's router or console often ignores echoes, and only an answer proves it is up.\n"
+             203.0.113.7 did not answer. That doesn't mean it left because a peer's router or console often ignores echoes, and only an answer proves it is up.\n"
     );
     assert_eq!(pinger.asked().len(), 2);
 }

@@ -165,8 +165,6 @@ mod tests {
                 .expect("a measured line")
                 .to_owned()
         };
-        assert!(measured("Stream lasts").starts_with("0.200000 s, "));
-        assert!(measured("Stream gap").starts_with("0.300000 s, "));
         let report = report_with("Stream lasts", Some(&measured("Stream lasts"))).replace(
             "- Stream gap: 0.412 s, from 6 relay streams, the longest gap inside a relay stream",
             &format!("- Stream gap: {}", measured("Stream gap")),
@@ -175,6 +173,10 @@ mod tests {
         assert_eq!(
             numbers.relay_stream().map(|stream| stream.gap.amount()),
             Some(Duration::from_millis(300))
+        );
+        assert_eq!(
+            numbers.relay_stream().map(|stream| stream.lasts.amount()),
+            Some(Duration::from_millis(200))
         );
         let at_home = recording::entries(Cursor::new(text))
             .collect::<Result<Vec<_>, _>>()

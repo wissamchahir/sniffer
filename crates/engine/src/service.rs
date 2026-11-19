@@ -111,6 +111,57 @@ pub enum Waited<T> {
     Interrupted,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Wait {
+    Forever,
+    For(Duration),
+    Due,
+}
+
+impl Wait {
+    const fn limit(&self) -> Option<Duration> {
+        match *self {
+            Self::Forever => Some(Duration::MAX),
+            Self::For(wait) => Some(wait),
+            Self::Due => None,
+        }
+    }
+}
+
+struct Turn<S>
+where
+    S: Service,
+{
+    letter: Option<Letter<S>>,
+    due: Option<Instant>,
+    now: Moment,
+}
+
+struct Wires<S>
+where
+    S: Service,
+{
+    inbox: Inbox<S>,
+    commands: mpsc::Sender<S::Command>,
+    ended: mpsc::SyncSender<()>,
+    ending: mpsc::Receiver<()>,
+    backlog: Arc<AtomicU64>,
+    left_behind: Arc<AtomicU64>,
+    pending: Arc<AtomicU64>,
+}
+
+struct Driving<S>
+where
+    S: Service,
+{
+    service: S,
+    inbox: Inbox<S>,
+    running: Running,
+    clock: Clock,
+    unannounced: Unannounced,
+    log: Log,
+}
+
 struct Driver<'run, S>
 where
     S: Service,
@@ -123,27 +174,10 @@ where
     unannounced: Unannounced,
 }
 
-impl<'run, S> Driver<'run, S>
+impl<S> Driver<'_, S>
 where
     S: Service,
 {
-    fn new(
-        service: S,
-        inbox: &'run Inbox<S>,
-        lifecycle: &'run Lifecycle,
-        clock: &'run Clock,
-        unannounced: Unannounced,
-    ) -> Self {
-        Self {
-            service,
-            inbox,
-            lifecycle,
-            clock,
-            askers: Askers::new(),
-            unannounced,
-        }
-    }
-
     fn run(&mut self) {
         self.service.begin(self.clock.now());
         self.unannounced.announce();
@@ -160,27 +194,22 @@ where
                 self.unannounced.announce();
                 continue;
             }
-            let (letter, due, now) = self.next_letter();
-            self.handle_batch(letter, due, now);
+            let turn = self.next_letter();
+            self.handle_batch(turn.letter, turn.due, turn.now);
             self.unannounced.announce();
         }
     }
 
-    fn next_letter(&mut self) -> (Option<Letter<S>>, Option<Instant>, Moment) {
+    fn next_letter(&mut self) -> Turn<S> {
         let now = self.clock.now();
         let due = self.service.due(now);
-        let wait = due.map_or(Some(Duration::MAX), |present_due| {
-            present_due
-                .checked_duration_since(now.instant)
-                .filter(|wait| !wait.is_zero())
-        });
-        let letter = wait.and_then(|present_wait| {
+        let letter = wait_for(due, now).limit().and_then(|limit| {
             let is_quiet = self.inbox.probe.has_no_errands();
             self.inbox.try_receive().or_else(|| {
                 if is_quiet {
                     self.askers.answer_idle();
                 }
-                self.inbox.receive(present_wait)
+                self.inbox.receive(limit)
             })
         });
         if letter.is_none() {
@@ -189,7 +218,11 @@ where
                 self.service.wake(woken_at);
             }
         }
-        (letter.or_else(|| self.inbox.try_receive()), due, now)
+        Turn {
+            letter: letter.or_else(|| self.inbox.try_receive()),
+            due,
+            now,
+        }
     }
 
     fn handle_batch(&mut self, mut letter: Option<Letter<S>>, due: Option<Instant>, now: Moment) {
@@ -260,20 +293,15 @@ where
 {
     let doorbell = changes.doorbell();
     let lifecycle = Arc::new(Lifecycle::new(doorbell.deaths()));
-    let (letters, letters_inbox) = Letters::<S>::open();
-    let (commands, commands_inbox) = mpsc::channel();
-    let (ended, ending) = mpsc::sync_channel(1);
-    let backlog = Arc::new(AtomicU64::new(0));
-    let left_behind = Arc::new(AtomicU64::new(0));
-    let pending = Arc::new(AtomicU64::new(0));
-    let inbox = Inbox {
-        letters: letters_inbox,
-        commands: commands_inbox,
-        sender: letters,
-        backlog: Arc::clone(&backlog),
-        pending: Arc::clone(&pending),
-        probe: Probe::new(&doorbell),
-    };
+    let Wires {
+        inbox,
+        commands,
+        ended,
+        ending,
+        backlog,
+        left_behind,
+        pending,
+    } = open_wires::<S>(&doorbell);
     let unannounced = Unannounced::new(doorbell.clone());
     let publisher = Publisher::new(
         View::new(initial, Arc::clone(&lifecycle)),
@@ -306,23 +334,87 @@ where
     inbox.probe.follow(&clock, &inbox.sender);
     #[cfg(test)]
     let drain_waits = inbox.probe.drain_waits();
+    let spawned_thread = spawn_driver(
+        thread,
+        Driving {
+            service,
+            inbox,
+            running,
+            clock,
+            unannounced,
+            log,
+        },
+    )?;
+    Ok(Handle {
+        commands: command_handle,
+        view,
+        thread: Some(spawned_thread),
+        ending: Mutex::new(ending),
+        backlog,
+        left_behind,
+        #[cfg(test)]
+        drain_waits,
+    })
+}
+
+fn open_wires<S>(doorbell: &Doorbell) -> Wires<S>
+where
+    S: Service,
+{
+    let (letters, letters_inbox) = Letters::<S>::open();
+    let (commands, commands_inbox) = mpsc::channel();
+    let (ended, ending) = mpsc::sync_channel(1);
+    let backlog = Arc::new(AtomicU64::new(0));
+    let left_behind = Arc::new(AtomicU64::new(0));
+    let pending = Arc::new(AtomicU64::new(0));
+    let inbox = Inbox {
+        letters: letters_inbox,
+        commands: commands_inbox,
+        sender: letters,
+        backlog: Arc::clone(&backlog),
+        pending: Arc::clone(&pending),
+        probe: Probe::new(doorbell),
+    };
+    Wires {
+        inbox,
+        commands,
+        ended,
+        ending,
+        backlog,
+        left_behind,
+        pending,
+    }
+}
+
+fn spawn_driver<S>(
+    thread: thread::Builder,
+    driving: Driving<S>,
+) -> Result<thread::JoinHandle<()>, StartError>
+where
+    S: Service,
+{
     thread
         .spawn(move || {
+            let Driving {
+                service,
+                inbox,
+                running,
+                clock,
+                unannounced,
+                log,
+            } = driving;
             log.write(LogEntry::Started(S::THREAD));
             drive(
-                Driver::new(service, &inbox, &running.lifecycle, &clock, unannounced),
+                Driver {
+                    service,
+                    inbox: &inbox,
+                    lifecycle: &running.lifecycle,
+                    clock: &clock,
+                    askers: Askers::new(),
+                    unannounced,
+                },
                 &log,
             );
-        })
-        .map(|spawned_thread| Handle {
-            commands: command_handle,
-            view,
-            thread: Some(spawned_thread),
-            ending: Mutex::new(ending),
-            backlog,
-            left_behind,
-            #[cfg(test)]
-            drain_waits,
         })
         .map_err(|error| StartError {
             thread: S::THREAD.to_owned(),
@@ -353,8 +445,8 @@ where
 {
     let cause = ran
         .err()
-        .map(|payload| cause_of(payload.as_ref()))
-        .or_else(|| ended.err().map(|payload| cause_of(payload.as_ref())));
+        .or_else(|| ended.err())
+        .map(|payload| cause_of(payload.as_ref()));
     let entry = match cause {
         Some(present_cause) => {
             lifecycle.die(present_cause);
@@ -397,5 +489,18 @@ where
         }
         inbox.probe.waited_to_drain();
         thread::sleep(DRAIN_POLL);
+    }
+}
+
+fn wait_for(due: Option<Instant>, now: Moment) -> Wait {
+    let Some(present_due) = due else {
+        return Wait::Forever;
+    };
+    match present_due
+        .checked_duration_since(now.instant)
+        .filter(|wait| !wait.is_zero())
+    {
+        Some(wait) => Wait::For(wait),
+        None => Wait::Due,
     }
 }

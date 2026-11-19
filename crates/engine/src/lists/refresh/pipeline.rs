@@ -7,9 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::super::SHA_256_BYTES;
-use super::super::catalogue::{
-    Bytes, CatalogueEntry, CatalogueLink, Expected, Freshness, Provider, Remote,
-};
+use super::super::catalogue::{self, Bytes, Expected, Freshness, Provider, Remote};
 use super::super::failure::Failure;
 use super::super::formats;
 use super::super::month::Month;
@@ -29,7 +27,7 @@ pub(crate) use unpacking::unpack;
 const BUDGET: Duration = Duration::from_hours(1);
 
 pub(crate) struct Order<'order> {
-    pub(crate) entry: &'order CatalogueEntry,
+    pub(crate) entry: &'order catalogue::Entry,
     pub(crate) held: Existing<'order>,
     pub(crate) stop: &'order AtomicBool,
     pub(crate) now: SystemTime,
@@ -114,7 +112,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
     fn through_page(
         &mut self,
         page: Remote,
-        link: CatalogueLink,
+        link: catalogue::Link,
         file: Expected,
     ) -> Result<Refreshed, Failure> {
         let mut bytes = Vec::new();
@@ -360,7 +358,7 @@ fn request<'request>(
 }
 
 fn admitted(
-    entry: &CatalogueEntry,
+    entry: &catalogue::Entry,
     download: Vec<u8>,
     held: &Existing<'_>,
 ) -> Result<Index, Failure> {
@@ -374,7 +372,7 @@ fn admitted(
 }
 
 pub(crate) fn trial(
-    entry: &CatalogueEntry,
+    entry: &catalogue::Entry,
     address: &HttpsAddress,
     held: &Existing<'_>,
     stop: &AtomicBool,

@@ -1,22 +1,18 @@
 use std::net::IpAddr;
-use std::path::Path;
-use std::{fs, iter};
 
-use sniffer_engine::VariantArray as _;
 use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::lookups::ScriptedSystem;
 use sniffer_engine::network::ScriptedNetwork;
-use sniffer_engine::setting::Setting;
 use sniffer_engine::storage::refuse_setting;
 use sniffer_engine::test_support::{GOOGLE, Page, ServedPages};
 
 use crate::command::tests::reference::assert_documented;
+use crate::recording;
 use crate::test_support::{self, Opening, Outcome, Scratch, TestCapture, run_creating, wi_fi};
-use crate::{recording, wording};
 
 const ALL_DEFAULT: &str = "Setting          Value      Default    Source   Does\n\
-    capture.adapter  automatic  automatic  default  The adapter that status, watch and record capture on\n\
+    capture.adapter  automatic  automatic  default  The adapter that devices, status, watch, check and record use\n\
     capture.device   all        all        default  The device whose packets count, or every device\n\
     line.target      1.1.1.1    1.1.1.1    default  The address your line pings once a second while a capture runs\n\
     lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n";
@@ -24,8 +20,6 @@ const ALL_DEFAULT: &str = "Setting          Value      Default    Source   Does\
 const SET_USAGE: &str = "Usage: sniffer set NAME VALUE [--json]\n";
 
 const GOOGLE_ADDRESS: IpAddr = IpAddr::V4(GOOGLE);
-
-const REFERENCE_HEADINGS: [&str; 4] = ["Setting", "Takes", "Default", "Does"];
 
 fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
     let folders = scratch.folders();
@@ -66,7 +60,7 @@ fn sets_the_line_target_and_lists_it_as_yours() {
     assert_eq!(
         run(&scratch, &["settings"]).output,
         "Setting          Value      Default    Source   Does\n\
-         capture.adapter  automatic  automatic  default  The adapter that status, watch and record capture on\n\
+         capture.adapter  automatic  automatic  default  The adapter that devices, status, watch, check and record use\n\
          capture.device   all        all        default  The device whose packets count, or every device\n\
          line.target      9.9.9.9    1.1.1.1    you      The address your line pings once a second while a capture runs\n\
          lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n"
@@ -102,7 +96,7 @@ fn says_a_setting_s_value_in_its_own_form() {
     assert_eq!(
         run(&scratch, &["settings"]).output,
         "Setting          Value              Default    Source   Does\n\
-         capture.adapter  {ABC}              automatic  you      The adapter that status, watch and record capture on\n\
+         capture.adapter  {ABC}              automatic  you      The adapter that devices, status, watch, check and record use\n\
          capture.device   A4:FC:77:01:02:03  all        you      The device whose packets count, or every device\n\
          line.target      1.1.1.1            1.1.1.1    default  The address your line pings once a second while a capture runs\n\
          lookups.enabled  off                on         you      Whether Sniffer asks RDAP and reverse DNS about a peer's address\n"
@@ -165,8 +159,9 @@ fn refuses_a_setting_it_does_not_have_and_a_wrong_number_of_arguments() {
             (refused.code, refused.errors.as_str()),
             (
                 2,
-                format!("sniffer set takes a setting's name and its value.\n{SET_USAGE}").as_str()
-            )
+                format!("set takes a setting's name and its value.\n{SET_USAGE}").as_str()
+            ),
+            "{arguments:?}"
         );
     }
     let listing = run(&scratch, &["settings", "--all"]);
@@ -185,7 +180,7 @@ fn choose_remembers_the_first_two_settings_as_yours() {
     assert_eq!(
         run(&scratch, &["settings"]).output,
         "Setting          Value              Default    Source   Does\n\
-         capture.adapter  {ABC}              automatic  you      The adapter that status, watch and record capture on\n\
+         capture.adapter  {ABC}              automatic  you      The adapter that devices, status, watch, check and record use\n\
          capture.device   A4:FC:77:01:02:03  all        you      The device whose packets count, or every device\n\
          line.target      1.1.1.1            1.1.1.1    default  The address your line pings once a second while a capture runs\n\
          lookups.enabled  on                 on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n"
@@ -330,59 +325,4 @@ fn sends_no_lookup_request_in_a_capture_or_a_details_command_while_lookups_are_o
             .iter()
             .all(|(address, _)| !address.contains("rdap"))
     );
-}
-
-fn reference() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/settings.md");
-    fs::read_to_string(path).expect("the settings reference reads")
-}
-
-fn cells(line: &str) -> Vec<String> {
-    line.trim()
-        .trim_matches('|')
-        .split('|')
-        .map(|cell| cell.trim().trim_matches('`').to_owned())
-        .collect()
-}
-
-fn documented(reference: &str) -> Vec<Vec<String>> {
-    reference
-        .lines()
-        .filter(|line| line.starts_with('|') && !line.starts_with("| -"))
-        .map(cells)
-        .collect()
-}
-
-fn listed() -> Vec<Vec<String>> {
-    let headings = REFERENCE_HEADINGS
-        .iter()
-        .map(|heading| (*heading).to_owned());
-    let rows = Setting::VARIANTS.iter().map(|&setting| {
-        vec![
-            setting.name().to_owned(),
-            wording::setting_takes(setting.kind()).to_owned(),
-            setting.default_text(),
-            wording::setting_does(setting).to_owned(),
-        ]
-    });
-    iter::once(headings.collect()).chain(rows).collect()
-}
-
-#[test]
-fn the_reference_lists_every_setting_as_the_engine_and_the_wording_hold_it() {
-    assert_eq!(documented(&reference()), listed());
-}
-
-#[test]
-fn the_reference_check_fails_on_a_renamed_setting() {
-    let renamed = reference().replacen("`line.target`", "`line.targets`", 1);
-    assert_ne!(documented(&renamed), listed());
-}
-
-#[test]
-fn the_reference_check_fails_on_a_missing_setting_and_a_changed_default() {
-    let missing = reference().replacen("`lookups.enabled`", "`lookups`", 1);
-    assert_ne!(documented(&missing), listed());
-    let changed = reference().replacen("`1.1.1.1`", "`8.8.8.8`", 1);
-    assert_ne!(documented(&changed), listed());
 }

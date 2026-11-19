@@ -43,7 +43,7 @@ impl AsNumber {
 
 impl fmt::Display for AsNumber {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}{}", AS_PREFIX, self.0)
+        write!(formatter, "{AS_PREFIX}{}", self.0)
     }
 }
 

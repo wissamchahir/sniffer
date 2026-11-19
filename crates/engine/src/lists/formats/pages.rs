@@ -1,12 +1,12 @@
 use super::super::SHA_256_BYTES;
-use super::super::catalogue::CatalogueLink;
+use super::super::catalogue;
 use super::{ParseError, text};
 
 const HEX_DIGITS_PER_BYTE: usize = 2;
 const SHA_256_HEX_DIGITS: usize = SHA_256_BYTES * HEX_DIGITS_PER_BYTE;
 
-pub(crate) fn link(page: &str, link: CatalogueLink) -> Result<&str, ParseError> {
-    let CatalogueLink { starts, ends } = link;
+pub(crate) fn link(page: &str, link: catalogue::Link) -> Result<&str, ParseError> {
+    let catalogue::Link { starts, ends } = link;
     if starts.is_empty() || ends.is_empty() {
         return Err(ParseError::NoPageLink);
     }

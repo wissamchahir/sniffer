@@ -278,7 +278,9 @@ impl Capturing {
             return None;
         };
         let listing = self.discovery.listing()?;
-        (run.adapter.origin == Origin::ThisComputer)
+        run.adapter
+            .origin
+            .is_this_computer()
             .then(|| listing.console())
             .flatten()
     }
@@ -312,7 +314,7 @@ impl Capturing {
     pub(crate) fn is_on_this_computer(&self) -> bool {
         self.state
             .run()
-            .is_some_and(|run| run.adapter.origin == Origin::ThisComputer)
+            .is_some_and(|run| run.adapter.origin.is_this_computer())
     }
 
     pub(crate) fn read_processes(&mut self, failure: Option<Message>) {
@@ -562,7 +564,7 @@ impl Capturing {
             }
         }
         let is_other_process = self.process_choice.as_ref().is_some_and(|chosen| {
-            origin == Origin::ThisComputer
+            origin.is_this_computer()
                 && !owner.is_some_and(|process_owner| process_owner.is_named(chosen))
         });
         if is_other_process {

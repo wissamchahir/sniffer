@@ -27,17 +27,21 @@ impl Stated {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Level {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Prefix {
     is_ipv4: bool,
     length: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Level {
+    prefix: Prefix,
     networks: Vec<IpAddr>,
     places: Vec<usize>,
 }
 
 struct Keyed {
-    is_ipv4: bool,
-    length: u8,
+    prefix: Prefix,
     network: IpAddr,
     place: usize,
 }
@@ -73,8 +77,10 @@ impl GeofeedBuilder {
             new_place
         };
         self.keyed.push(Keyed {
-            is_ipv4: block.is_ipv4(),
-            length: block.prefix_length(),
+            prefix: Prefix {
+                is_ipv4: block.is_ipv4(),
+                length: block.prefix_length(),
+            },
             network: block.first_address(),
             place,
         });
@@ -88,23 +94,19 @@ impl GeofeedBuilder {
         } = self;
         keyed.sort_by(|left, right| {
             right
+                .prefix
                 .length
-                .cmp(&left.length)
-                .then_with(|| left.is_ipv4.cmp(&right.is_ipv4))
+                .cmp(&left.prefix.length)
+                .then_with(|| left.prefix.is_ipv4.cmp(&right.prefix.is_ipv4))
                 .then_with(|| left.network.cmp(&right.network))
         });
-        keyed.dedup_by(|left, right| {
-            left.is_ipv4 == right.is_ipv4
-                && left.length == right.length
-                && left.network == right.network
-        });
+        keyed.dedup_by(|left, right| left.prefix == right.prefix && left.network == right.network);
         let levels = keyed
-            .chunk_by(|left, right| left.is_ipv4 == right.is_ipv4 && left.length == right.length)
+            .chunk_by(|left, right| left.prefix == right.prefix)
             .filter_map(|run| {
                 let first = run.first()?;
                 Some(Level {
-                    is_ipv4: first.is_ipv4,
-                    length: first.length,
+                    prefix: first.prefix,
                     networks: run.iter().map(|keyed_row| keyed_row.network).collect(),
                     places: run.iter().map(|keyed_row| keyed_row.place).collect(),
                 })
@@ -133,9 +135,9 @@ impl Geofeed {
     pub(crate) fn stated(&self, address: IpAddr) -> Option<&Stated> {
         self.levels
             .iter()
-            .filter(|level| level.is_ipv4 == address.is_ipv4())
+            .filter(|level| level.prefix.is_ipv4 == address.is_ipv4())
             .find_map(|level| {
-                let network = Subnet::new(address, level.length)?.first_address();
+                let network = Subnet::new(address, level.prefix.length)?.first_address();
                 let index = level.networks.binary_search(&network).ok()?;
                 level.places.get(index)
             })

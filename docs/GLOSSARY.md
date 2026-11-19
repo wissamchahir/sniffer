@@ -10,8 +10,12 @@ An address your console exchanged packets with, with everything Sniffer knows ab
 _Avoid_: Player (a peer's kind), host, node
 
 **Player**:
-A peer's kind: a public address outside every company list that sends and receives.
+A peer's kind: a public address that sends and receives, outside every company list or on the game port.
 _Avoid_: User, gamer
+
+**Game port**:
+A console port the game's players use, learned from unlisted peers heard both ways, or a port a peer uses at both ends.
+_Avoid_: Player port
 
 **Relay**:
 A peer's kind: a company server carrying a steady stream, so the players behind it show as one row.
@@ -123,6 +127,20 @@ _Avoid_: Category, class
 **Owner**:
 Whose network a peer is on: Unlisted, Company or Party host.
 _Avoid_: ISP
+
+## Games and platforms
+
+**Game member**:
+The module under `games` that holds what Sniffer knows about one game, such as GTA Online, as rows of the network tables.
+_Avoid_: Plugin, game profile
+
+**Platform member**:
+The module under `platforms` that holds what Sniffer knows about one console platform, such as PlayStation or Xbox, as rows of the network tables.
+_Avoid_: Console (the device, not its maker's networks)
+
+**Network tables**:
+Sniffer's own built-in list of company networks, words and caps, made from the general file and every member's rows.
+_Avoid_: Company list
 
 ## How the engine runs
 

@@ -69,7 +69,7 @@ pub(crate) fn echo_address(given: &str) -> Result<IpAddr, CommandFailure> {
     given
         .parse()
         .ok()
-        .ok_or_else(|| CommandFailure::Usage(wording::not_an_echo_address(given)))
+        .ok_or_else(|| CommandFailure::Usage(wording::not_an_ip_address(given)))
 }
 
 fn count(options: &Options<'_>) -> Result<u32, CommandFailure> {

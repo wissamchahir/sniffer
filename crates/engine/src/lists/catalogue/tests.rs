@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::net::IpAddr;
 
-use super::{CATALOGUE, Every, GITHUB_RAW, GLUETUN, ListKind, Provider};
+use super::{CATALOGUE, GITHUB_RAW, GLUETUN, ListKind, Provider};
 use crate::cache::FileName;
 use crate::http::HttpsAddress;
 use crate::lists::formats::addresses;
@@ -399,72 +399,6 @@ fn credits_gluetun_and_checks_every_list_from_its_repository_as_github_answers()
 }
 
 #[test]
-fn credits_match_their_rows_in_the_notices() {
-    const NOTICES: &str = include_str!("../../../../../docs/reference/notices.md");
-    for credit in CATALOGUE.iter().filter_map(|entry| entry.credit) {
-        let row = NOTICES
-            .lines()
-            .filter(|line| line.starts_with("| "))
-            .find(|line| {
-                line.split('|')
-                    .nth(1)
-                    .is_some_and(|owner| owner.trim() == credit.owner)
-            })
-            .map(|line| line.split('|').nth(2).expect("a credit cell").trim())
-            .expect("a row for every credited owner")
-            .replace(['<', '>'], "");
-        if row.ends_with("below") {
-            let heading = format!("### {}'s ", credit.owner);
-            let below = NOTICES.split(&heading).nth(1).expect("the notice below");
-            let block = below.split("```text\n").nth(1).expect("a fenced notice");
-            let text = block.split("\n```").next().expect("a closed notice").trim();
-            assert_eq!(
-                text,
-                credit.text.trim(),
-                "{}'s notice differs",
-                credit.owner
-            );
-        } else {
-            assert_eq!(
-                row.trim_end_matches('.'),
-                credit.text.trim_end_matches('.'),
-                "{}'s credit differs from the notices",
-                credit.owner
-            );
-        }
-    }
-}
-
-#[test]
-fn notices_quote_each_owners_page_or_say_it_states_no_license() {
-    const NOTICES: &str = include_str!("../../../../../docs/reference/notices.md");
-    const OWNERS_READ_ON_2026_11_15: usize = 13;
-    let data = NOTICES
-        .split("## Data\n")
-        .nth(1)
-        .and_then(|after| after.split("\n## ").next())
-        .expect("a data section");
-    let rows: Vec<&str> = data
-        .lines()
-        .filter(|line| line.starts_with("| "))
-        .skip(2)
-        .collect();
-    assert_eq!(rows.len(), OWNERS_READ_ON_2026_11_15);
-    for row in rows {
-        let says = row
-            .split('|')
-            .nth(3)
-            .expect("a cell for what the owner's page says")
-            .trim();
-        assert!(
-            says.starts_with("No license stated")
-                || (says.starts_with('"') && says.contains("<https://")),
-            "{row}"
-        );
-    }
-}
-
-#[test]
 fn asks_the_registry_with_the_longest_assignment_first() {
     let sizes: Vec<u32> = CATALOGUE
         .iter()
@@ -502,67 +436,6 @@ fn measurements_names_the_unpacked_city_list() {
         test_support::measurement("dbip-city-lite unpacked"),
         Some(unpacked)
     );
-}
-
-#[test]
-fn ip_data_names_the_lifetime_each_list_server_answered() {
-    const IP_DATA: &str = include_str!("../../../../../docs/reference/ip-data.md");
-    let mut named = HashSet::new();
-    for row in IP_DATA.lines().filter(|line| line.starts_with("| ")) {
-        let Some(cell) = row.trim_end_matches('|').rsplit('|').next() else {
-            continue;
-        };
-        let refreshed = cell.trim();
-        for entry in CATALOGUE {
-            let address = match entry.source {
-                Provider::Feed(remote) | Provider::Page { page: remote, .. } => remote.address,
-                Provider::Checksummed { file, .. } => file.address,
-                Provider::Monthly { .. } => continue,
-            };
-            let Every::Lifetime(lifetime) = entry.every else {
-                continue;
-            };
-            if !row.contains(&format!("]({address})")) {
-                continue;
-            }
-            named.insert(entry.key);
-            if lifetime.is_zero() {
-                assert!(refreshed.to_lowercase().contains("every hour"), "{row}");
-            } else {
-                let answer = format!("`max-age={}`", lifetime.as_secs());
-                assert!(refreshed.ends_with(&answer), "{row}");
-            }
-        }
-    }
-    for entry in CATALOGUE.iter().filter(|entry| entry.is_served) {
-        assert!(
-            matches!(entry.every, Every::Month) || named.contains(entry.key),
-            "{}",
-            entry.key
-        );
-    }
-}
-
-#[test]
-fn ip_data_names_every_list_a_capture_holds_back() {
-    const SENTENCE: &str = "- The ten lists a capture holds back are ";
-    let sentence = include_str!("../../../../../docs/reference/ip-data.md")
-        .lines()
-        .find_map(|line| line.strip_prefix(SENTENCE))
-        .expect("ip-data.md names the lists a capture holds back");
-    let line = sentence
-        .strip_suffix('.')
-        .expect("the sentence ends with a period");
-    let with_commas = line.replace(" and ", ", ");
-    let mut named: Vec<&str> = with_commas.split(", ").collect();
-    named.sort_unstable();
-    let mut large: Vec<&str> = CATALOGUE
-        .iter()
-        .filter(|entry| entry.is_large())
-        .map(|entry| entry.key)
-        .collect();
-    large.sort_unstable();
-    assert_eq!(named, large);
 }
 
 #[test]
@@ -609,5 +482,30 @@ fn measurements_names_the_file_and_checksum_of_each_checksummed_list() {
             "{}",
             entry.key
         );
+    }
+}
+
+#[test]
+fn caps_each_download_at_four_times_the_size_it_must_hold() {
+    for entry in CATALOGUE {
+        let (held, largest) = match &entry.source {
+            Provider::Feed(download) => (
+                download.expected.measured.value(),
+                download.expected.measured.value(),
+            ),
+            Provider::Page { page, file, .. } => (
+                file.measured.value(),
+                page.expected.measured.value().max(file.measured.value()),
+            ),
+            Provider::Checksummed { file, .. } => (
+                file.expected.measured.value(),
+                file.expected.measured.value(),
+            ),
+            Provider::Monthly {
+                packed, unpacked, ..
+            } => (unpacked.value(), packed.measured.value()),
+        };
+        assert_eq!(entry.ceiling(), held * 4, "{}", entry.key);
+        assert_eq!(entry.is_large(), largest * 4 > 5_000_000, "{}", entry.key);
     }
 }

@@ -6,10 +6,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use sniffer_engine::VariantArray as _;
-use sniffer_engine::analysis::{self, Ending, Facts, LobbyStretch, Series};
+use sniffer_engine::analysis::{self, Ending, Facts, LobbyStretch, Pause, Series};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::export::owner_key;
 use sniffer_engine::location::Locations;
+use sniffer_engine::recording::RunStatistics;
 use sniffer_engine::session::{Numbers, Refusal};
 use sniffer_engine::storage::{Policy, SaveFailure, SavedFile};
 
@@ -37,16 +38,7 @@ pub(super) fn analyse(
     })
     .map_err(|error| unable(&wording::read_error(&error)))?;
     let numbers = wording::numbers(&facts);
-    let lobbies = match Numbers::read(&numbers) {
-        Ok(measured) => {
-            let again = File::open(path).map_err(|error| unable(&error))?;
-            Ok(
-                analysis::lobbies(&facts, measured, io::BufReader::new(again))
-                    .map_err(|error| unable(&wording::read_error(&error)))?,
-            )
-        }
-        Err(refused) => Err(refused),
-    };
+    let lobbies = read_lobbies(path, &facts, &numbers)?;
     let report = format!(
         "{}{}",
         wording::report(&facts),
@@ -58,16 +50,44 @@ pub(super) fn analyse(
         || format!("{report}\n{numbers}"),
         || facts_json(&facts, &lobbies, &report, &numbers),
     )?;
-    if let Some(saved) = options.get(SAVE_FLAG) {
-        if let Err(refused) = &lobbies {
-            return Err(CommandFailure::Unable(wording::unusable_numbers(
-                saved, refused,
-            )));
+    save_if_asked(options.get(SAVE_FLAG), &lobbies, &numbers)
+}
+
+fn read_lobbies(
+    path: &str,
+    facts: &Facts,
+    numbers: &str,
+) -> Result<Result<Vec<LobbyStretch>, Refusal>, CommandFailure> {
+    let unable = |reason: &dyn Display| CommandFailure::Unable(wording::unanalysable(path, reason));
+    match Numbers::read(numbers) {
+        Ok(measured) => {
+            let again = File::open(path).map_err(|error| unable(&error))?;
+            Ok(Ok(analysis::lobbies(
+                facts,
+                measured,
+                io::BufReader::new(again),
+            )
+            .map_err(|error| unable(&wording::read_error(&error)))?))
         }
-        save_numbers(saved, &numbers)
-            .map_err(|failure| CommandFailure::Unable(wording::numbers_unsaved(saved, &failure)))?;
+        Err(refused) => Ok(Err(refused)),
     }
-    Ok(())
+}
+
+fn save_if_asked(
+    asked: Option<&str>,
+    lobbies: &Result<Vec<LobbyStretch>, Refusal>,
+    numbers: &str,
+) -> Result<(), CommandFailure> {
+    let Some(saved) = asked else {
+        return Ok(());
+    };
+    if let Err(refused) = lobbies {
+        return Err(CommandFailure::Unable(wording::unusable_numbers(
+            saved, refused,
+        )));
+    }
+    save_numbers(saved, numbers)
+        .map_err(|failure| CommandFailure::Unable(wording::numbers_unsaved(saved, &failure)))
 }
 
 fn ending_word(ending: Ending) -> &'static str {
@@ -113,6 +133,53 @@ fn peer_json(series: &Series) -> Json {
     Json::Object(members)
 }
 
+fn lobby_json(stretch: &LobbyStretch, start: u64) -> Json {
+    Json::Object(vec![
+        ("since_seconds", seconds_since(start, stretch.since)),
+        ("players", Json::count(stretch.players)),
+        (
+            "typed_counts",
+            Json::list(&stretch.typed, |typed| {
+                Json::Object(vec![
+                    ("at_seconds", seconds_since(start, typed.at)),
+                    ("typed", Json::count(typed.typed)),
+                    ("players", Json::optional(typed.players, Json::count)),
+                    ("no_direct_link", Json::count(typed.no_direct_link)),
+                ])
+            }),
+        ),
+    ])
+}
+
+fn kernel_json(statistics: RunStatistics) -> Json {
+    Json::Object(vec![
+        ("run", Json::Written(statistics.run.to_string())),
+        ("received", Json::count(statistics.statistics.received)),
+        ("dropped", Json::count(statistics.statistics.dropped)),
+    ])
+}
+
+fn pause_json(pause: &Pause, start: u64) -> Json {
+    Json::Object(vec![
+        ("at_seconds", seconds_since(start, pause.start)),
+        (
+            "length_seconds",
+            Json::Seconds(Duration::from_micros(pause.length)),
+        ),
+    ])
+}
+
+fn note_json(time: u64, note: &str, start: u64) -> Json {
+    Json::Object(vec![
+        ("at_seconds", seconds_since(start, time)),
+        ("text", Json::text(note)),
+    ])
+}
+
+fn seconds_since(start: u64, time: u64) -> Json {
+    Json::Seconds(Duration::from_micros(time.saturating_sub(start)))
+}
+
 fn facts_json(
     facts: &Facts,
     lobbies: &Result<Vec<LobbyStretch>, Refusal>,
@@ -120,24 +187,6 @@ fn facts_json(
     numbers: &str,
 ) -> Json {
     let start = facts.first.unwrap_or_default();
-    let since = |time: u64| Json::Seconds(Duration::from_micros(time.saturating_sub(start)));
-    let lobby = |stretch: &LobbyStretch| {
-        Json::Object(vec![
-            ("since_seconds", since(stretch.since)),
-            ("players", Json::count(stretch.players)),
-            (
-                "typed_counts",
-                Json::list(&stretch.typed, |typed| {
-                    Json::Object(vec![
-                        ("at_seconds", since(typed.at)),
-                        ("typed", Json::count(typed.typed)),
-                        ("players", Json::optional(typed.players, Json::count)),
-                        ("no_direct_link", Json::count(typed.no_direct_link)),
-                    ])
-                }),
-            ),
-        ])
-    };
     Json::Object(vec![
         ("recording", Json::optional(facts.name.text(), Json::text)),
         (
@@ -147,42 +196,20 @@ fn facts_json(
         ("runs", Json::count(facts.runs.len())),
         ("packets", Json::Number(facts.packets)),
         ("ending", Json::text(ending_word(facts.ending))),
-        (
-            "kernel",
-            Json::list(facts.kernel_statistics(), |statistics| {
-                Json::Object(vec![
-                    ("run", Json::Written(statistics.run.to_string())),
-                    ("received", Json::count(statistics.statistics.received)),
-                    ("dropped", Json::count(statistics.statistics.dropped)),
-                ])
-            }),
-        ),
+        ("kernel", Json::list(facts.kernel_statistics(), kernel_json)),
         (
             "pauses",
-            Json::list(&facts.pauses, |pause| {
-                Json::Object(vec![
-                    ("at_seconds", since(pause.start)),
-                    (
-                        "length_seconds",
-                        Json::Seconds(Duration::from_micros(pause.length)),
-                    ),
-                ])
-            }),
+            Json::list(&facts.pauses, |pause| pause_json(pause, start)),
         ),
         (
             "notes",
-            Json::list(&facts.notes, |(time, note)| {
-                Json::Object(vec![
-                    ("at_seconds", since(*time)),
-                    ("text", Json::text(note)),
-                ])
-            }),
+            Json::list(&facts.notes, |(time, note)| note_json(*time, note, start)),
         ),
         ("peers", Json::list(&facts.series, peer_json)),
         (
             "lobbies",
             Json::optional(lobbies.as_ref().ok(), |stretches| {
-                Json::list(stretches, lobby)
+                Json::list(stretches, |stretch| lobby_json(stretch, start))
             }),
         ),
         ("report", Json::text(report)),
@@ -282,7 +309,7 @@ mod tests {
 
     fn lobby_evening() -> String {
         let relay =
-            |milliseconds, direction| packet(milliseconds, direction, "185.56.65.1", 61_456, 80);
+            |milliseconds, direction| packet(milliseconds, direction, "162.254.193.1", 61_456, 80);
         let mut lines = vec![
             line(1000, "note home"),
             packet(1100, "received", "81.2.0.9", 6672, 60),
@@ -428,7 +455,7 @@ mod tests {
         let outcome = run_without_engine(&["analyse", recording.path()]);
         assert!(
             outcome.output.contains(
-                "\n## Lobbies\n\n- Not counted, since the session numbers can't run: Goodbye size was not measured: "
+                "\n## Lobbies\n\n- Not counted because the session numbers can't run: Goodbye size was not measured: "
             ),
             "{}",
             outcome.output
@@ -459,6 +486,33 @@ mod tests {
         assert!(
             text.output
                 .contains("- Paused from 2.000000 s for 20.300000 s\n"),
+            "{}",
+            text.output
+        );
+    }
+
+    #[test]
+    fn names_the_kernel_statistics_of_each_run_in_its_json() {
+        let recording = Recording::new();
+        let counted = evening().replace(
+            "1793999002.000000 closed 1\n",
+            "1793999001.500000 statistics 1 500 0\n\
+             1793999001.800000 statistics 1 530 2\n\
+             1793999002.000000 closed 1\n",
+        );
+        fs::write(&recording.file, counted).expect("the recording is written");
+        let json = run_without_engine(&["analyse", recording.path(), "--json"]);
+        assert_eq!((json.code, json.errors.as_str()), (0, ""));
+        assert!(
+            json.output
+                .contains("\"kernel\":[{\"run\":1,\"received\":530,\"dropped\":2}],"),
+            "{}",
+            json.output
+        );
+        let text = run_without_engine(&["analyse", recording.path()]);
+        assert!(
+            text.output
+                .contains("- Kernel, run 1: 530 packets received, 2 dropped\n"),
             "{}",
             text.output
         );
@@ -519,7 +573,7 @@ mod tests {
         assert!(
             usage
                 .errors
-                .starts_with("Name the recording to analyse.\nUsage: sniffer analyse FILE")
+                .starts_with("analyse takes one recording to read.\nUsage: sniffer analyse FILE")
         );
     }
 
@@ -634,7 +688,9 @@ mod tests {
             (outcome.code, outcome.errors),
             (
                 1,
-                format!("Sniffer couldn't save the numbers to {path}: the file already exists\n")
+                format!(
+                    "Sniffer couldn't save the numbers to {path}: the file already exists, so name a file that doesn't exist yet\n"
+                )
             )
         );
     }
@@ -651,7 +707,7 @@ mod tests {
             (
                 1,
                 format!(
-                    "Sniffer couldn't save the numbers to {}: the file already exists\n",
+                    "Sniffer couldn't save the numbers to {}: the file already exists, so name a file that doesn't exist yet\n",
                     numbers.path()
                 )
             )

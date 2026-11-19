@@ -224,8 +224,9 @@ fn carries_the_wi_fi_signal_whether_or_not_anything_is_wrong() {
 #[test]
 fn finds_nothing_wrong_while_mobile_hotspot_or_sharing_has_its_adapter_and_a_device() {
     for adapters in [vec![wi_fi(), hotspot()], vec![wi_fi(), sharing()]] {
+        let case = format!("{adapters:?}");
         let check = checked(computer(adapters), None);
-        assert_eq!(check.findings, Vec::<Finding>::new());
+        assert_eq!(check.findings, Vec::<Finding>::new(), "{case}");
     }
 }
 
@@ -491,18 +492,16 @@ fn says_which_rules_hide_every_peer() {
         sniffer.ready(&[Need::Notebook, Need::Lists], None, &|| false),
         Readiness::Ready
     );
-    assert!(
-        sniffer
-            .hide(
-                vec![
-                    Target::Address(GOOGLE.into()),
-                    Target::Address(other.into()),
-                    Target::Address(Ipv4Addr::new(9, 9, 9, 9).into()),
-                ],
-                &[]
-            )
-            .is_ok()
-    );
+    sniffer
+        .hide(
+            vec![
+                Target::Address(GOOGLE.into()),
+                Target::Address(other.into()),
+                Target::Address(Ipv4Addr::new(9, 9, 9, 9).into()),
+            ],
+            &[],
+        )
+        .expect("the hide rules save");
     assert_eq!(
         sniffer.ready(&[Need::Started(None)], None, &|| false),
         Readiness::Ready
@@ -545,7 +544,9 @@ fn counts_the_peers_one_rule_hides() {
         Readiness::Ready
     );
     let block = Subnet::try_from("8.8.0.0/16").expect("a block");
-    assert!(sniffer.hide(vec![Target::Block(block)], &[]).is_ok());
+    sniffer
+        .hide(vec![Target::Block(block)], &[])
+        .expect("the hide rule saves");
     assert_eq!(
         sniffer.ready(&[Need::Started(None)], None, &|| false),
         Readiness::Ready
@@ -575,11 +576,9 @@ fn finds_nothing_wrong_while_a_peer_a_rule_leaves_shown_is_not_a_server() {
         sniffer.ready(&[Need::Notebook, Need::Lists], None, &|| false),
         Readiness::Ready
     );
-    assert!(
-        sniffer
-            .hide(vec![Target::Address(QUAD9.into())], &[])
-            .is_ok()
-    );
+    sniffer
+        .hide(vec![Target::Address(QUAD9.into())], &[])
+        .expect("the hide rule saves");
     assert_eq!(
         sniffer.ready(&[Need::Started(None)], None, &|| false),
         Readiness::Ready
@@ -770,12 +769,13 @@ fn shows_a_player_while_one_peer_is_not_a_known_server() {
         typed(IpType::Unknown),
         provisional(IpType::Hosting),
     ] {
+        let case = format!("{other:?}");
         let check = capturing_with(rows(vec![
             row([203, 0, 113, 1], typed(IpType::GameServer), None),
             row([203, 0, 113, 2], other, None),
         ]));
-        assert_eq!(check.findings, Vec::<Finding>::new());
-        assert_eq!(check.players, Players::Shown(1));
+        assert_eq!(check.findings, Vec::<Finding>::new(), "{case}");
+        assert_eq!(check.players, Players::Shown(1), "{case}");
     }
 }
 

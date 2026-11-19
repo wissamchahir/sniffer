@@ -411,7 +411,10 @@ fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
     assert!(has_started(&sniffer));
     assert!(until(&sniffer, || computer.open_count() > 0));
     for &direction in Direction::VARIANTS {
-        assert!(computer.has_delivered_to_latest(packet(PLAYER, direction, 60)));
+        assert!(
+            computer.has_delivered_to_latest(packet(PLAYER, direction, 60)),
+            "{direction:?}"
+        );
     }
     assert!(has_seen(&sniffer, |session| peer(session)
         == Some((Kind::Player, State::Joined))));
@@ -467,7 +470,10 @@ fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
     assert!(has_seen(&sniffer, |session| peer(session)
         == Some((Kind::Player, State::Left))));
     for &direction in Direction::VARIANTS {
-        assert!(computer.has_delivered_to_latest(packet(PLAYER, direction, 60)));
+        assert!(
+            computer.has_delivered_to_latest(packet(PLAYER, direction, 60)),
+            "{direction:?}"
+        );
     }
     assert!(has_seen(&sniffer, |session| session
         .peer(PLAYER.into())

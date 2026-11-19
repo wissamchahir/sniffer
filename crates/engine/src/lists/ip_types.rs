@@ -330,7 +330,7 @@ pub(super) fn registered(
             },
             is_stale,
         },
-        super::state::list_source(shelved),
+        shelved.list_source(),
     )
 }
 

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use super::super::catalogue::{CatalogueEntry, ListKind};
+use super::super::catalogue::{self, ListKind};
 use super::super::failure::{Failure, SavedFailure};
 use super::super::formats::{self, ParseError};
 use super::super::index::{Blocks, Categories, Category, Makers, Networks, Shares};
@@ -270,7 +270,7 @@ fn database(download: Vec<u8>, layout: MaxMindLayout) -> Result<Index, ParseErro
 }
 
 pub(crate) fn load(
-    entry: &CatalogueEntry,
+    entry: &catalogue::Entry,
     shelf: &Shelf,
     stamp: Option<&Stamp>,
 ) -> Result<Option<Index>, Failure> {

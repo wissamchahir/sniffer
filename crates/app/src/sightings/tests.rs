@@ -27,8 +27,8 @@ use sniffer_engine::test_support::{Sizes, before, clock as now};
 use sniffer_engine::watching::DeviceChoice;
 
 use super::{
-    ColumnSet, Shown, SightingsLayout, WatchTable, classification_rows, rate, render, session_text,
-    since, traffic,
+    ColumnSet, Layout, Shown, WatchTable, classification_rows, rate, render, session_text, since,
+    traffic,
 };
 use crate::test_support::column;
 
@@ -143,10 +143,12 @@ fn capture() -> Snapshot {
 #[test]
 fn names_the_process_in_a_peers_details_with_where_it_came_from() {
     let mut named = sighting([74, 125, 250, 129], None);
+    let unnamed_details = super::peer_details(&named, None);
     assert!(
-        !super::peer_details(&named, None)
+        !unnamed_details
             .iter()
-            .any(|line| line.starts_with("Process"))
+            .any(|line| line.starts_with("Process")),
+        "{unnamed_details:?}"
     );
     named.process = ProcessName::new("cs2.exe");
     assert_eq!(
@@ -181,7 +183,7 @@ fn shows_a_peers_rate_factor_in_the_watch_table_and_not_in_the_types_table() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -194,7 +196,7 @@ fn shows_a_peers_rate_factor_in_the_watch_table_and_not_in_the_types_table() {
         ),
         "{watch}"
     );
-    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
+    let types = render(&capture(), &sightings, now(), Layout::Types);
     assert!(!types.contains("Rate factor"), "{types}");
     assert!(!types.contains("4.0x"), "{types}");
 }
@@ -209,10 +211,10 @@ fn says_unknown_for_a_peer_without_a_rate_factor_and_skips_an_empty_one() {
     assert_eq!(super::factor(&quiet), "Unknown");
     quiet.rate_factors = None;
     assert_eq!(super::factor(&quiet), "Unknown");
+    let details = super::peer_details(&quiet, None);
     assert!(
-        !super::peer_details(&quiet, None)
-            .iter()
-            .any(|line| line.starts_with("Rate factor"))
+        !details.iter().any(|line| line.starts_with("Rate factor")),
+        "{details:?}"
     );
 }
 
@@ -314,7 +316,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -331,7 +333,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
                 && line.ends_with("1 minute 30 seconds")),
         "{text}"
     );
-    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
+    let types = render(&capture(), &sightings, now(), Layout::Types);
     assert!(!types.contains("Stayed"), "{types}");
 }
 
@@ -354,7 +356,7 @@ fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
     };
     let nothing_shown = Shown::default();
     let shown = |layout| render(&capture(), &sightings, now(), layout);
-    let watch = shown(SightingsLayout::Watch {
+    let watch = shown(Layout::Watch {
         line: None,
         watching: None,
         table: every_column(&nothing_shown),
@@ -370,7 +372,8 @@ fn shows_each_peers_owner_beside_its_type_only_in_the_watch_layout() {
         ["104.255.104.10", "51.137.137.111", "74.125.250.129"]
     );
     assert_eq!(column_rows("Owner"), ["Company", "Party host", "Unlisted"]);
-    assert!(!shown(SightingsLayout::Types).contains("Owner"));
+    let types = shown(Layout::Types);
+    assert!(!types.contains("Owner"), "{types}");
 }
 
 #[test]
@@ -397,7 +400,7 @@ fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -411,7 +414,7 @@ fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout
     );
     assert!(text.contains("Sent rate"), "{text}");
     assert!(text.contains("Received rate"), "{text}");
-    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
+    let types = render(&capture(), &sightings, now(), Layout::Types);
     assert!(!types.contains("packet/s"), "{types}");
 }
 
@@ -489,7 +492,7 @@ fn words_one_frame_from_the_typed_sightings() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -511,20 +514,142 @@ fn words_one_frame_from_the_typed_sightings() {
     ] {
         assert!(text.contains(expected), "{expected}\n{text}");
     }
-    assert!(!text.contains("Label: 74.125.250.129"));
+    assert!(!text.contains("Label: 74.125.250.129"), "{text}");
     let lobby = "Lobby since 2026-11-07 11:58:25 UTC, 22 players\n";
     assert!(text.contains(lobby), "{text}");
     assert!(
         text.find(lobby) < text.find("Device 192.168.1.17"),
         "{text}"
     );
-    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
+    let types = render(&capture(), &sightings, now(), Layout::Types);
     assert!(!types.contains("Lobby since"), "{types}");
+}
+
+#[test]
+fn pads_each_typed_row_to_the_widest_address_of_either_family() {
+    let short = sighting([198, 51, 100, 7], None);
+    let mut long = sighting([74, 125, 250, 129], None);
+    long.address = IpAddr::V6("2606:4700:4700::1111".parse().expect("an IPv6 address"));
+    let sightings = Sightings {
+        rows: vec![short, long],
+        ..Sightings::default()
+    };
+    let text = classification_rows(&sightings);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            "198.51.100.7          Hosting, Cloudflare",
+            "2606:4700:4700::1111  Hosting, Cloudflare"
+        ],
+        "{text}"
+    );
+}
+
+#[test]
+fn heads_the_watch_columns_and_the_types_columns_in_order() {
+    let sightings = Sightings {
+        rows: vec![sighting([74, 125, 250, 129], None)],
+        ..Sightings::default()
+    };
+    let watch = render(
+        &capture(),
+        &sightings,
+        now(),
+        Layout::Watch {
+            line: None,
+            watching: None,
+            table: every_column(&Shown::default()),
+        },
+    );
+    let types = render(&capture(), &sightings, now(), Layout::Types);
+    let headings = |text: &str| -> Vec<String> {
+        let heading_line = text
+            .lines()
+            .find(|line| line.starts_with("Country"))
+            .expect("a heading line");
+        heading_line
+            .split("  ")
+            .map(str::trim)
+            .filter(|heading| !heading.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(
+        headings(&watch),
+        [
+            "Country",
+            "City",
+            "Address",
+            "Network",
+            "Sent",
+            "Sent rate",
+            "Received",
+            "Received rate",
+            "Rate factor",
+            "Last packet",
+            "Hops",
+            "Type",
+            "Owner",
+            "Organization",
+            "Label",
+            "Seen before",
+            "Note",
+            "Session",
+            "Stayed",
+        ],
+        "{watch}"
+    );
+    assert_eq!(
+        headings(&types),
+        [
+            "Country",
+            "Address",
+            "Network",
+            "Sent",
+            "Received",
+            "Last packet",
+            "Session"
+        ],
+        "{types}"
+    );
 }
 
 #[test]
 fn says_nothing_when_there_are_no_typed_rows() {
     assert_eq!(classification_rows(&Sightings::default()), "");
+}
+
+#[test]
+fn prints_no_table_heading_when_no_peer_is_shown() {
+    let hidden_only = Sightings {
+        rows: vec![{
+            let mut hidden = sighting([198, 51, 100, 7], None);
+            hidden.hidden_by = Some(Rule {
+                id: RuleId(1),
+                target: Target::Address(Ipv4Addr::new(198, 51, 100, 7).into()),
+                is_on: true,
+            });
+            hidden
+        }],
+        ..Sightings::default()
+    };
+    for sightings in [&Sightings::default(), &hidden_only] {
+        let watch = render(
+            &capture(),
+            sightings,
+            now(),
+            Layout::Watch {
+                line: None,
+                watching: None,
+                table: every_column(&Shown::default()),
+            },
+        );
+        let types = render(&capture(), sightings, now(), Layout::Types);
+        for text in [watch, types] {
+            assert!(!text.contains("Address"), "{text}");
+        }
+    }
 }
 
 #[test]
@@ -539,7 +664,7 @@ fn words_the_same_organization_in_the_column_and_the_block() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -569,7 +694,7 @@ fn keeps_a_registry_text_on_one_line_in_the_row_and_the_block() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -600,7 +725,7 @@ fn marks_a_tunnel_address_in_the_details_and_the_watch() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -614,7 +739,7 @@ fn marks_a_tunnel_address_in_the_details_and_the_watch() {
             ..Sightings::default()
         },
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -647,7 +772,7 @@ fn marks_a_mobile_or_relay_peer_as_located_unreliably_in_the_details_and_the_wat
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -673,7 +798,7 @@ fn shows_an_ipv6_peer_without_a_country_or_network() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -714,7 +839,7 @@ fn keeps_a_lists_text_on_one_line() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -741,7 +866,7 @@ fn says_new_for_a_peer_a_measured_session_has_not_seen() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -774,7 +899,7 @@ fn shows_the_country_and_network_its_sighting_carries() {
             ..Sightings::default()
         },
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -803,10 +928,10 @@ fn shows_a_peers_hops_in_the_watch_table_and_its_details_with_the_source_and_cha
 
     let mut shown = sighting([74, 125, 250, 129], None);
     assert_eq!(super::hops_column(&shown), "Unknown");
+    let details = super::peer_details(&shown, None);
     assert!(
-        !super::peer_details(&shown, None)
-            .iter()
-            .any(|line| line.starts_with("Hops"))
+        !details.iter().any(|line| line.starts_with("Hops")),
+        "{details:?}"
     );
     let mut trail = HopTrail::of(50);
     if let Some(traffic) = &mut shown.traffic {
@@ -835,7 +960,7 @@ fn shows_a_peers_hops_in_the_watch_table_and_its_details_with_the_source_and_cha
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),
@@ -848,7 +973,7 @@ fn shows_a_peers_hops_in_the_watch_table_and_its_details_with_the_source_and_cha
             .any(|line| line.contains("74.125.250.129") && line.contains("12, 1 change")),
         "{watch}"
     );
-    let types = render(&capture(), &sightings, now(), SightingsLayout::Types);
+    let types = render(&capture(), &sightings, now(), Layout::Types);
     assert!(!types.contains("Hops"), "{types}");
 }
 
@@ -872,7 +997,7 @@ fn shows_two_players_on_the_row_beside_the_rate_factor() {
         &capture(),
         &sightings,
         now(),
-        SightingsLayout::Watch {
+        Layout::Watch {
             line: None,
             watching: None,
             table: every_column(&Shown::default()),

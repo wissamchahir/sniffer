@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::StaticText;
-use crate::lists::catalogue::CatalogueEntry;
+use crate::lists::catalogue;
 
 const BUILD_AT: &str = env!("SNIFFER_BUILD_AT");
 
@@ -14,7 +14,7 @@ pub struct Provider {
 }
 
 impl Provider {
-    pub(crate) fn of(entry: &'static CatalogueEntry) -> Self {
+    pub(crate) fn of(entry: &'static catalogue::Entry) -> Self {
         Self {
             key: entry.key,
             owner: entry.owner,
@@ -66,7 +66,7 @@ pub struct Source {
 }
 
 impl Source {
-    pub(crate) fn list(entry: &'static CatalogueEntry, as_of: SystemTime) -> Self {
+    pub(crate) fn list(entry: &'static catalogue::Entry, as_of: SystemTime) -> Self {
         Self::built_in(Provider::of(entry), as_of)
     }
 

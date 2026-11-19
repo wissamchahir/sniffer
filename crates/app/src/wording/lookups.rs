@@ -258,7 +258,7 @@ pub(crate) fn lookup_problem(problem: &LookupProblem) -> String {
             )
         }
         LookupProblem::KeptText(reason) => format!(
-            "Sniffer couldn't read a kept lookup answer, since it isn't text: {}",
+            "Sniffer couldn't read a kept lookup answer because it isn't text: {}",
             reason.text()
         ),
         LookupProblem::KeptRemoving(reason) => format!(
@@ -487,7 +487,7 @@ mod tests {
             ),
             (
                 LookupProblem::KeptText(Message::new("invalid utf-8")),
-                "Sniffer couldn't read a kept lookup answer, since it isn't text: invalid utf-8",
+                "Sniffer couldn't read a kept lookup answer because it isn't text: invalid utf-8",
             ),
             (
                 LookupProblem::KeptRemoving(Message::new("read-only folder")),

@@ -79,9 +79,14 @@ fn marks_each_file_as_its_own_and_refuses_another_program() {
         let before = fs::read(folder.join("Sniffer.sqlite")).expect("its bytes");
         assert_eq!(
             File::Notebook.open(&folder).err(),
-            Some(Unopened::Foreign("Sniffer.sqlite".to_owned()))
+            Some(Unopened::Foreign("Sniffer.sqlite".to_owned())),
+            "{name}"
         );
-        assert_eq!(fs::read(folder.join("Sniffer.sqlite")).ok(), Some(before));
+        assert_eq!(
+            fs::read(folder.join("Sniffer.sqlite")).ok(),
+            Some(before),
+            "{name}"
+        );
     }
 }
 

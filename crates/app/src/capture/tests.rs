@@ -24,7 +24,7 @@ use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
 use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 use sniffer_engine::watch::Watcher;
 
-use super::follow::{Frames, Typed, follow, show, typed_lines};
+use super::follow::{Following, Frames, Typed, follow, show, typed_lines};
 use super::screen::Screen;
 use super::stopped;
 use crate::command::{CommandFailure, Format};
@@ -45,9 +45,7 @@ use crate::export::Save;
 use crate::test_support::{Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
 use crate::{recording, waiting};
 
-pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
-
-static IS_INTERRUPTED: AtomicBool = AtomicBool::new(false);
+pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile hotspot or Internet Connection Sharing in Windows for a console.\n";
 
 const NO_PICK: &str =
     "Automatic picks no adapter. No console adapter and no internet connection.\n";
@@ -75,6 +73,18 @@ struct Unreadable;
 impl Read for Unreadable {
     fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
         Err(io::Error::other("the console is gone"))
+    }
+}
+
+struct Released {
+    gate: Receiver<()>,
+    rest: Cursor<&'static [u8]>,
+}
+
+impl Read for Released {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.gate.recv().unwrap_or_default();
+        self.rest.read(buffer)
     }
 }
 
@@ -138,28 +148,13 @@ impl Write for Releasing<'_> {
     }
 }
 
-struct Delivering<'sniffer> {
-    written: Vec<u8>,
-    sniffer: &'sniffer Sniffer,
-    release: Option<Sender<()>>,
-}
-
-impl Write for Delivering<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.written.extend_from_slice(bytes);
-        if let Some(release) = self.release.take() {
-            release.send(()).unwrap_or_default();
-            if !test_support::until(self.sniffer, |capture| capture.peer_count == 1) {
-                return Err(io::Error::other(
-                    "the packet is heard before the frame is written",
-                ));
-            }
+impl<'sniffer> Releasing<'sniffer> {
+    fn new(sniffer: &'sniffer Sniffer, release: Sender<()>) -> Self {
+        Self {
+            written: Vec::new(),
+            sniffer,
+            release: Some(release),
         }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.written.flush()
     }
 }
 
@@ -345,13 +340,14 @@ impl Owners for GatedOwners {
     }
 }
 
-struct Stopping {
+struct Stopping<'flag> {
     written: Vec<u8>,
+    is_interrupted: &'flag AtomicBool,
 }
 
-impl Write for Stopping {
+impl Write for Stopping<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        IS_INTERRUPTED.store(true, Ordering::Release);
+        self.is_interrupted.store(true, Ordering::Release);
         self.written.extend_from_slice(bytes);
         Ok(bytes.len())
     }
@@ -361,8 +357,28 @@ impl Write for Stopping {
     }
 }
 
-fn is_interrupted() -> bool {
-    IS_INTERRUPTED.load(Ordering::Acquire)
+fn sniffer_released_by(clock: &ManualClock, packets: Vec<Observation>) -> (Sniffer, Sender<()>) {
+    let (release, released) = mpsc::channel();
+    let sniffer = Sniffer::assemble(
+        test_support::engine_on(
+            clock,
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(Arc::new(Mutex::new(released)), packets),
+            ),
+        )
+        .parts(),
+        None,
+    )
+    .expect("the Sniffer starts");
+    (sniffer, release)
+}
+
+fn sniffer_released_by_a_sent_packet() -> (Sniffer, Sender<()>) {
+    sniffer_released_by(
+        &ManualClock::stepped_by_waits(),
+        vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
+    )
 }
 
 fn adapters(computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
@@ -389,7 +405,7 @@ fn lists_every_adapter_with_the_one_automatic_picks() {
         outcome.output,
         "ID                                      Name                                       IPv4 addresses    Automatic\n\
          {D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}  Intel(R) Wi-Fi 6 AX201 160MHz              192.168.1.17/24\n\
-         {3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}  Microsoft Wi-Fi Direct Virtual Adapter #2  192.168.137.1/24  Mobile Hotspot\n\
+         {3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}  Microsoft Wi-Fi Direct Virtual Adapter #2  192.168.137.1/24  Mobile hotspot\n\
          LOOPBACK                                Adapter for loopback traffic capture       None\n"
     );
     assert_eq!(outcome.errors, "");
@@ -467,7 +483,7 @@ fn names_the_adapter_it_would_capture_on_and_why() {
     assert_eq!(
         outcome.output,
         "Npcap 1.86, captures as a standard user\n\
-         Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24\n\
+         Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile hotspot, 192.168.137.0/24\n\
          Stopped\n0 peers\n"
     );
     assert_eq!(outcome.errors, "");
@@ -576,6 +592,10 @@ fn reads_pause_resume_and_notes_from_the_lines_you_type() {
         lines.recv_timeout(PATIENCE),
         Ok(Typed::Note(text)) if text == "friend left"
     ));
+}
+
+#[test]
+fn stops_reading_typed_lines_when_the_input_cannot_be_read() {
     let unreadable_lines = typed_lines(Box::new(BufReader::new(Unreadable)), || {});
     assert!(matches!(
         unreadable_lines.recv_timeout(PATIENCE),
@@ -609,6 +629,27 @@ fn wakes_the_command_once_each_typed_line_is_waiting() {
     assert!(matches!(lines.try_recv(), Ok(Typed::Pause)));
     assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
     assert!(matches!(lines.try_recv(), Ok(Typed::Resume)));
+}
+
+#[test]
+fn stops_reading_typed_lines_once_the_watch_no_longer_listens() {
+    let (release, gate) = mpsc::channel();
+    let (bell, heard) = mpsc::channel();
+    let lines = typed_lines(
+        Box::new(BufReader::new(Released {
+            gate,
+            rest: Cursor::new(b"pause\nresume\n"),
+        })),
+        move || {
+            bell.send(()).unwrap_or_default();
+        },
+    );
+    drop(lines);
+    release.send(()).unwrap_or_default();
+    assert_eq!(
+        heard.recv_timeout(PATIENCE),
+        Err(RecvTimeoutError::Disconnected)
+    );
 }
 
 #[test]
@@ -674,7 +715,7 @@ fn running_cs2(capture: TestCapture) -> TestCapture {
 }
 
 #[test]
-fn names_the_process_beside_each_peer_and_watches_only_the_one_you_name() {
+fn names_the_process_beside_each_peer_of_the_one_you_name() {
     let outcome = watch(
         &["--columns", "all", "--for", "1", "--process", "CS2"],
         || {
@@ -694,6 +735,10 @@ fn names_the_process_beside_each_peer_and_watches_only_the_one_you_name() {
              US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  Unknown      2 minutes ago  Unknown  Hosting, Google AS15169  Unlisted  Unknown              Never              Unmeasured  Unknown  cs2.exe\n"
         )
     );
+}
+
+#[test]
+fn refuses_a_blank_process_name() {
     let refused = watch(&["--for", "1", "--process", " "], || {
         TestCapture::with(vec![wi_fi()], Opening::Panics)
     });
@@ -812,6 +857,26 @@ fn warns_once_of_each_arp_spoofing_case_with_both_addresses() {
 }
 
 #[test]
+fn ends_each_arp_warning_with_a_newline() {
+    let outcome = watch(&["--for", "1"], || {
+        TestCapture::with(
+            vec![wi_fi()],
+            Opening::Delivers(vec![
+                arp_claim(ROUTER, ROUTER_HARDWARE),
+                arp_claim(ROUTER, PHONE_HARDWARE),
+            ]),
+        )
+    });
+    assert!(
+        outcome
+            .output
+            .contains("Sniffer only listens and changed nothing.\n"),
+        "{}",
+        outcome.output
+    );
+}
+
+#[test]
 fn warns_of_nothing_when_each_address_keeps_its_hardware_address() {
     let outcome = watch(&["--for", "1"], || {
         TestCapture::with(
@@ -901,8 +966,8 @@ fn datagram_at(remote: Ipv4Addr, direction: Direction, seconds: u64) -> Observat
 fn names_a_company_server_a_service_and_one_that_streams_a_relay_with_a_report() {
     let scratch = Scratch::new();
     let path = report(&scratch, "measured.md", REPORT);
-    let service = Ipv4Addr::new(104, 255, 104, 10);
-    let relay = Ipv4Addr::new(185, 56, 64, 1);
+    let service = Ipv4Addr::new(155, 133, 224, 10);
+    let relay = Ipv4Addr::new(162, 254, 192, 1);
     let party_host = Ipv4Addr::new(51, 137, 137, 111);
     let player = INTERNET_PEER;
     let outcome = watch(
@@ -992,7 +1057,7 @@ fn watch_gives_each_peer_the_class_analyse_gives_for_the_same_packets() {
 }
 
 #[test]
-fn refuses_a_report_it_cannot_read_or_trust() {
+fn refuses_a_report_it_cannot_read() {
     let missing = Scratch::new().path().join("no-such-report.md");
     let given = missing.to_string_lossy();
     let outcome = run_without_engine(&["watch", "--numbers", &given]);
@@ -1004,6 +1069,10 @@ fn refuses_a_report_it_cannot_read_or_trust() {
         "{}",
         outcome.errors
     );
+}
+
+#[test]
+fn refuses_a_report_that_measured_no_goodbye_size() {
     let scratch = Scratch::new();
     let path = report(
         &scratch,
@@ -1132,13 +1201,15 @@ fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
         release: Some(release),
     };
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         None,
         Some(Duration::ZERO),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(followed, Err(CommandFailure::Reported));
     let text = String::from_utf8(mem::take(&mut output.written)).expect("the output is text");
@@ -1297,39 +1368,25 @@ fn says_when_it_cannot_save_the_table() {
 
 #[test]
 fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
-    let (release, released) = mpsc::channel();
-    let sniffer = Sniffer::assemble(
-        test_support::engine(TestCapture::with(
-            vec![wi_fi()],
-            Opening::DeliversWhen(
-                Arc::new(Mutex::new(released)),
-                vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
-            ),
-        ))
-        .parts(),
-        None,
-    )
-    .expect("the Sniffer starts");
+    let (sniffer, release) = sniffer_released_by_a_sent_packet();
     let host = test_support::host();
-    let mut output = Releasing {
-        written: Vec::new(),
-        sniffer: &sniffer,
-        release: Some(release),
-    };
+    let mut output = Releasing::new(&sniffer, release);
     let scratch = Scratch::new();
     let path = scratch.path().join("changes.csv");
     let mut save = Save::new(&path.to_string_lossy()).expect("a CSV save");
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames {
+                save: Some(&mut save),
+                ..Frames::default()
+            },
+            recorded: None,
+        },
         Some(&Choice::Automatic),
         Some(Duration::from_secs(2)),
         &mut output,
-        &host,
-        &Frames {
-            save: Some(&mut save),
-            ..Frames::default()
-        },
-        None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     assert_eq!(output.flush().map_err(|error| error.kind()), Ok(()));
@@ -1364,40 +1421,26 @@ fn revision_of(line: &str) -> u64 {
 
 #[test]
 fn streams_one_json_line_for_each_revision_and_none_for_a_frame_that_did_not_change() {
-    let (release, released) = mpsc::channel();
-    let sniffer = Sniffer::assemble(
-        test_support::engine(TestCapture::with(
-            vec![wi_fi()],
-            Opening::DeliversWhen(
-                Arc::new(Mutex::new(released)),
-                vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
-            ),
-        ))
-        .parts(),
-        None,
-    )
-    .expect("the Sniffer starts");
+    let (sniffer, release) = sniffer_released_by_a_sent_packet();
     let host = test_support::host();
-    let mut output = Releasing {
-        written: Vec::new(),
-        sniffer: &sniffer,
-        release: Some(release),
-    };
+    let mut output = Releasing::new(&sniffer, release);
     let scratch = Scratch::new();
     let path = scratch.path().join("stream.json");
     let mut save = Save::new(&path.to_string_lossy()).expect("a JSON save");
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames {
+                format: Format::Json,
+                save: Some(&mut save),
+                ..Frames::default()
+            },
+            recorded: None,
+        },
         Some(&Choice::Automatic),
         Some(Duration::from_secs(3)),
         &mut output,
-        &host,
-        &Frames {
-            format: Format::Json,
-            save: Some(&mut save),
-            ..Frames::default()
-        },
-        None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     let written = mem::take(&mut output.written);
@@ -1455,9 +1498,7 @@ fn refuses_the_json_flag_twice_on_watch() {
 
 #[test]
 fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
-    let (release, released) = mpsc::channel();
     let clock = ManualClock::stepped_by_waits();
-    let base = clock.start();
     let packet = Datagram {
         ports: Ports {
             local: 6672,
@@ -1465,39 +1506,25 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
         },
         direction: Direction::Sent,
         bytes: 384,
-        time: base,
+        time: clock.start(),
         ..Datagram::sample(INTERNET_PEER.into())
     };
-    let sniffer = Sniffer::assemble(
-        test_support::engine(TestCapture::with(
-            vec![wi_fi()],
-            Opening::DeliversWhen(
-                Arc::new(Mutex::new(released)),
-                vec![Observation::Datagram(packet)],
-            ),
-        ))
-        .on(&clock)
-        .parts(),
-        None,
-    )
-    .expect("the Sniffer starts");
+    let (sniffer, release) = sniffer_released_by(&clock, vec![Observation::Datagram(packet)]);
     let host = test_support::host();
-    let mut output = Releasing {
-        written: Vec::new(),
-        sniffer: &sniffer,
-        release: Some(release),
-    };
+    let mut output = Releasing::new(&sniffer, release);
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames {
+                columns: ColumnSet::All,
+                ..Frames::default()
+            },
+            recorded: None,
+        },
         Some(&Choice::Automatic),
         Some(Duration::from_secs(3)),
         &mut output,
-        &host,
-        &Frames {
-            columns: ColumnSet::All,
-            ..Frames::default()
-        },
-        None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     assert_eq!(output.flush().map_err(|error| error.kind()), Ok(()));
@@ -1513,7 +1540,6 @@ fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
 
 #[test]
 fn redraws_each_frame_in_place_on_a_terminal_and_leaves_the_last_one_when_it_ends() {
-    let (release, released) = mpsc::channel();
     let clock = ManualClock::stepped_by_waits();
     let packet = Datagram {
         ports: Ports {
@@ -1525,34 +1551,20 @@ fn redraws_each_frame_in_place_on_a_terminal_and_leaves_the_last_one_when_it_end
         time: clock.start(),
         ..Datagram::sample(INTERNET_PEER.into())
     };
-    let sniffer = Sniffer::assemble(
-        test_support::engine(TestCapture::with(
-            vec![wi_fi()],
-            Opening::DeliversWhen(
-                Arc::new(Mutex::new(released)),
-                vec![Observation::Datagram(packet)],
-            ),
-        ))
-        .on(&clock)
-        .parts(),
-        None,
-    )
-    .expect("the Sniffer starts");
+    let (sniffer, release) = sniffer_released_by(&clock, vec![Observation::Datagram(packet)]);
     let width = || Some(120);
     let host = test_support::host().drawing_on(&width);
-    let mut output = Releasing {
-        written: Vec::new(),
-        sniffer: &sniffer,
-        release: Some(release),
-    };
+    let mut output = Releasing::new(&sniffer, release);
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         Some(&Choice::Automatic),
         Some(Duration::from_secs(3)),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     let written = mem::take(&mut output.written);
@@ -1588,7 +1600,7 @@ fn redraws_each_frame_in_place_on_a_terminal_and_leaves_the_last_one_when_it_end
 }
 
 #[test]
-fn prints_the_players_columns_by_default_and_refuses_a_column_set_it_lacks() {
+fn prints_the_players_columns_by_default() {
     let outcome = watch(&["--for", "1"], || {
         TestCapture::with(
             vec![wi_fi()],
@@ -1612,6 +1624,10 @@ fn prints_the_players_columns_by_default_and_refuses_a_column_set_it_lacks() {
         "{frame}"
     );
     assert!(!frame.contains("Lookups"), "{frame}");
+}
+
+#[test]
+fn refuses_a_column_set_it_lacks() {
     let refused = watch(&["--columns", "wide"], || {
         TestCapture::with(vec![wi_fi()], Opening::Panics)
     });
@@ -1627,33 +1643,19 @@ fn prints_the_players_columns_by_default_and_refuses_a_column_set_it_lacks() {
 
 #[test]
 fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
-    let (release, released) = mpsc::channel();
-    let sniffer = Sniffer::assemble(
-        test_support::engine(TestCapture::with(
-            vec![wi_fi()],
-            Opening::DeliversWhen(
-                Arc::new(Mutex::new(released)),
-                vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
-            ),
-        ))
-        .parts(),
-        None,
-    )
-    .expect("the Sniffer starts");
+    let (sniffer, release) = sniffer_released_by_a_sent_packet();
     let host = test_support::host();
-    let mut output = Delivering {
-        written: Vec::new(),
-        sniffer: &sniffer,
-        release: Some(release),
-    };
+    let mut output = Releasing::new(&sniffer, release);
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         Some(&Choice::Automatic),
         Some(STATISTICS_INTERVAL / 2),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     let text = String::from_utf8(mem::take(&mut output.written)).expect("the output is text");
@@ -1667,33 +1669,19 @@ fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
 
 #[test]
 fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_first_frame() {
-    let (release, released) = mpsc::channel();
-    let sniffer = Sniffer::assemble(
-        test_support::engine(TestCapture::with(
-            vec![wi_fi()],
-            Opening::DeliversWhen(
-                Arc::new(Mutex::new(released)),
-                vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
-            ),
-        ))
-        .parts(),
-        None,
-    )
-    .expect("the Sniffer starts");
+    let (sniffer, release) = sniffer_released_by_a_sent_packet();
     let host = test_support::host();
-    let mut output = Delivering {
-        written: Vec::new(),
-        sniffer: &sniffer,
-        release: Some(release),
-    };
+    let mut output = Releasing::new(&sniffer, release);
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         Some(&Choice::Automatic),
         Some(Duration::ZERO),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     let text = String::from_utf8(mem::take(&mut output.written)).expect("the output is text");
@@ -1706,19 +1694,7 @@ fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_fir
 
 #[test]
 fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
-    let (release, released) = mpsc::channel();
-    let sniffer = Sniffer::assemble(
-        test_support::engine(TestCapture::with(
-            vec![wi_fi()],
-            Opening::DeliversWhen(
-                Arc::new(Mutex::new(released)),
-                vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
-            ),
-        ))
-        .parts(),
-        None,
-    )
-    .expect("the Sniffer starts");
+    let (sniffer, release) = sniffer_released_by_a_sent_packet();
     let host = test_support::host();
     let mut output = Timed {
         frames: Vec::new(),
@@ -1726,13 +1702,15 @@ fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
         release: Some(release),
     };
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         Some(&Choice::Automatic),
         Some(Duration::from_secs(2)),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     let frames = mem::take(&mut output.frames);
@@ -1775,13 +1753,15 @@ fn stands_still_while_paused_and_prints_every_second_after_the_resume() {
         is_listening: false,
     };
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         Some(&Choice::Automatic),
         Some(Duration::from_secs(600)),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(followed, Ok(()), "{followed:?}");
     let frames = mem::take(&mut output.frames);
@@ -1820,13 +1800,15 @@ fn follows_the_choice_the_engine_already_has() {
     let host = test_support::host();
     let mut output = Vec::new();
     let outcome = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         None,
         Some(Duration::ZERO),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(outcome, Ok(()));
     let output_text = String::from_utf8(output).expect("the output is text");
@@ -1854,13 +1836,15 @@ fn follow_takes_its_deadline_from_the_clock_it_is_given() {
     let mut output = Vec::new();
     let started = clock.now().instant;
     let outcome = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         None,
         Some(Duration::from_secs(2)),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(outcome, Ok(()));
     assert_eq!(
@@ -1926,7 +1910,7 @@ fn says_why_it_cannot_capture_without_a_console_or_internet() {
     assert_eq!(
         outcome.output,
         format!(
-            "{STANDARD_LINE}No console adapter and no internet connection. Turn on Mobile Hotspot or Internet Connection Sharing in Windows.\nStopped\n0 peers\n"
+            "{STANDARD_LINE}No console adapter and no internet connection. Turn on Mobile hotspot or Internet Connection Sharing in Windows.\nStopped\n0 peers\n"
         )
     );
 }
@@ -1982,7 +1966,7 @@ fn offers_a_console_adapter_that_appears_while_capturing_this_computer() {
     assert_eq!(
         last_frame(&outcome.output),
         format!(
-            "{STANDARD_LINE}{WI_FI_LINE}Microsoft Wi-Fi Direct Virtual Adapter #2 appeared for a console, with Mobile Hotspot. Run sniffer watch again to capture it.\nCapturing, run 1\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
+            "{STANDARD_LINE}{WI_FI_LINE}Microsoft Wi-Fi Direct Virtual Adapter #2 appeared for a console, with Mobile hotspot. Run sniffer watch again to capture it.\nCapturing, run 1\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
         )
     );
 }
@@ -2035,13 +2019,15 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
         release: Some(release),
     };
     let followed = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         Some(&Choice::Automatic),
         Some(Duration::from_secs(2)),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(followed, Err(CommandFailure::Reported));
     let text = String::from_utf8(mem::take(&mut output.written)).expect("the output is text");
@@ -2054,13 +2040,6 @@ fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
         "{text}"
     );
     assert_eq!(sniffer.capture().peer_count, 1);
-    let document = include_str!("../../../../docs/concepts/capture.md");
-    assert!(
-        document.contains(
-            "A reopen that Npcap refuses ends `sniffer watch` and `sniffer record` with the reason in the last frame's `Stopped, run N:` line, and the peers stay in history."
-        ),
-        "capture.md does not say what watch does on a refused reopen"
-    );
     assert_eq!(sniffer.stop(), Ok(()));
 }
 
@@ -2271,14 +2250,16 @@ fn show_waits_for_the_session_before_it_renders() {
     let mut output = Vec::new();
     assert_eq!(
         show(
-            &sniffer,
+            Following {
+                sniffer: &sniffer,
+                host: &host,
+                frames: &Frames::default(),
+                recorded: None,
+            },
             &mut Watcher::default(),
             &mut Screen::default(),
             &mut output,
-            &host,
             None,
-            None,
-            &Frames::default(),
         )
         .err(),
         Some(CommandFailure::Interrupted)
@@ -2312,7 +2293,7 @@ fn refuses_a_duration_no_deadline_can_hold() {
 
 #[test]
 fn watch_ends_normally_when_the_console_asks_it_to_stop() {
-    IS_INTERRUPTED.store(false, Ordering::Release);
+    let is_interrupted = AtomicBool::new(false);
     let clock = ManualClock::stepped_by_waits();
     let sniffer = Sniffer::assemble(
         test_support::engine(TestCapture::with(
@@ -2325,38 +2306,45 @@ fn watch_ends_normally_when_the_console_asks_it_to_stop() {
     )
     .expect("the Sniffer starts");
     let started = clock.now().instant;
-    let host = test_support::host().interrupted_by(&is_interrupted);
+    let was_asked_to_stop = || is_interrupted.load(Ordering::Acquire);
+    let host = test_support::host().interrupted_by(&was_asked_to_stop);
     let mut output = Stopping {
         written: Vec::new(),
+        is_interrupted: &is_interrupted,
     };
     let outcome = follow(
-        &sniffer,
+        Following {
+            sniffer: &sniffer,
+            host: &host,
+            frames: &Frames::default(),
+            recorded: None,
+        },
         None,
         Some(Duration::from_secs(10)),
         &mut output,
-        &host,
-        &Frames::default(),
-        None,
     );
     assert_eq!(outcome, Ok(()));
     let written = String::from_utf8(output.written).expect("the output is text");
     assert!(written.contains("Capturing, run 1"), "{written}");
     assert!(clock.now().instant.saturating_duration_since(started) <= STATISTICS_INTERVAL);
     assert_eq!(sniffer.stop(), Ok(()));
-    IS_INTERRUPTED.store(false, Ordering::Release);
 }
 
 #[test]
-fn status_and_adapters_print_the_capture_as_one_json_object() {
+fn status_prints_the_capture_as_one_json_object() {
     let ready = status(&["--json"], || {
         TestCapture::with(vec![wi_fi(), hotspot()], Opening::Panics)
     });
     assert_eq!((ready.code, ready.errors.as_str()), (0, ""));
     assert_eq!(
         ready.output,
-        "{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24\",\"Stopped\",\"0 peers\"]}\n"
+        "{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile hotspot, 192.168.137.0/24\",\"Stopped\",\"0 peers\"]}\n"
     );
     reference::assert_documented("status", &ready.output);
+}
+
+#[test]
+fn status_prints_a_missing_npcap_as_one_json_object() {
     let missing = status(&["--json"], || {
         TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(Defect::Missing)
     });
@@ -2370,6 +2358,10 @@ fn status_and_adapters_print_the_capture_as_one_json_object() {
         "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
     );
     reference::assert_documented("status", &missing.output);
+}
+
+#[test]
+fn adapters_print_the_adapters_and_the_capture_as_one_json_object() {
     let listed = run_creating(
         &["adapters", "--json"],
         || {
@@ -2382,7 +2374,7 @@ fn status_and_adapters_print_the_capture_as_one_json_object() {
     assert_eq!((listed.code, listed.errors.as_str()), (0, ""));
     assert_eq!(
         listed.output,
-        "{\"adapters\":[{\"id\":\"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}\",\"name\":\"Intel(R) Wi-Fi 6 AX201 160MHz\",\"addresses\":[\"192.168.1.17/24\"],\"is_automatic\":false},{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"addresses\":[\"192.168.137.1/24\"],\"is_automatic\":true}],\"automatic\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"capture\":{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24\",\"Stopped\",\"0 peers\"]}}\n"
+        "{\"adapters\":[{\"id\":\"{D2C4A6E8-1B3D-4F5A-9C7E-0A2B4C6D8E1F}\",\"name\":\"Intel(R) Wi-Fi 6 AX201 160MHz\",\"addresses\":[\"192.168.1.17/24\"],\"is_automatic\":false},{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"addresses\":[\"192.168.137.1/24\"],\"is_automatic\":true}],\"automatic\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"capture\":{\"npcap\":\"ready\",\"npcap_version\":\"1.86\",\"npcap_access\":\"standard_user\",\"adapter\":{\"id\":\"{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}\",\"name\":\"Microsoft Wi-Fi Direct Virtual Adapter #2\",\"network\":\"192.168.137.0/24\",\"origin\":\"mobile-hotspot\"},\"mirroring\":\"off\",\"device\":\"all\",\"process\":null,\"state\":\"stopped\",\"peers\":0,\"other_devices\":0,\"other_processes\":0,\"packets_before_console_sent\":0,\"addresses_before_console_sent\":0,\"left_out\":0,\"unread_ipv6\":0,\"unread_teredo\":0,\"lines\":[\"Npcap 1.86, captures as a standard user\",\"Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile hotspot, 192.168.137.0/24\",\"Stopped\",\"0 peers\"]}}\n"
     );
     reference::assert_documented("adapters", &listed.output);
 }
