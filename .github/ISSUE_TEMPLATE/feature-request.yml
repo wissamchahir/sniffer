@@ -1,0 +1,16 @@
+name: Feature request
+description: Ask for something Sniffer doesn't do yet.
+type: Feature
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need
+      description: Describe what you are trying to do.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do today
+      description: Describe how you work around it now.
