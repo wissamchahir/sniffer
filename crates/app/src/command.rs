@@ -1,5 +1,6 @@
 mod failure;
 mod options;
+mod shortfall;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -13,6 +14,7 @@ use sniffer_engine::ping::Prober;
 use sniffer_engine::service::{Doorbell, StartError};
 use sniffer_engine::session::Numbers;
 use sniffer_engine::sniffer::{Parts, Sniffer, StopError, StorageOnly};
+use sniffer_engine::storage::{SaveFailure, SavedFile};
 
 use crate::json::{JSON_FLAG, Json};
 use crate::toast::{Notice, Refusal};
@@ -25,9 +27,10 @@ pub(crate) use failure::{
     CommandFailure, Format, chosen_format, print, rendered, unwritable, write_text,
 };
 pub(crate) use options::{
-    Options, adapter_choice, chosen_adapter, deadline_at, options, options_and_one_word,
-    positional, process_choice, seconds,
+    Options, adapter_choice, address_argument, chosen_adapter, deadline_at, options,
+    options_and_one_word, positional, process_choice, seconds,
 };
+pub(crate) use shortfall::{Missing, Shortfall, Unanswered};
 
 pub(crate) const FLAG_PREFIX: &str = "--";
 pub(crate) const ADAPTER_FLAG: &str = "--adapter";
@@ -52,6 +55,7 @@ pub(crate) const TIMEOUT_FLAG: &str = "--timeout";
 pub(crate) const HOPS_FLAG: &str = "--hops";
 pub(crate) const NEW_PEER_FLAG: &str = "--new-peer";
 pub(crate) const LISTED_PEER_FLAG: &str = "--listed-peer";
+pub(crate) const LISTED_REJOIN_FLAG: &str = "--listed-rejoin";
 pub(crate) const NEW_DEVICE_FLAG: &str = "--new-device";
 pub(crate) const LINE_LOSS_FLAG: &str = "--line-loss";
 pub(crate) const FOLLOW_FLAG: &str = "--follow";
@@ -92,24 +96,40 @@ pub(crate) trait Listener: Sync {
     fn stop_listening(&self);
 }
 
+pub(crate) type Saver = dyn Fn(&SavedFile, &[u8]) -> Result<(), SaveFailure>;
+
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
-    pub(crate) typed: &'host Mutex<Option<Box<dyn BufRead + Send>>>,
+    pub(crate) typed: &'host dyn Fn() -> Box<dyn BufRead + Send>,
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
+    pub(crate) save: &'host Saver,
     pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
     pub(crate) notify: &'host (dyn Fn(&Notice) -> Result<(), Refusal> + Sync),
     pub(crate) terminal: &'host (dyn Fn() -> Option<usize> + Sync),
     pub(crate) listener: &'host dyn Listener,
     pub(crate) pending_stop: Mutex<Option<Sniffer>>,
+    pub(crate) unstopped: Mutex<Option<StopError>>,
 }
 
 impl Host<'_> {
     fn stop_pending(&self) {
-        let mut pending = self.pending_stop.lock().recovered();
-        if let Some(sniffer) = pending.take() {
-            drop(sniffer.stop());
+        let pending = self.pending_stop.lock().recovered().take();
+        if let Some(sniffer) = pending {
+            let stopped = sniffer.stop();
             self.listener.stop_listening();
+            self.keep_unstopped(stopped);
         }
+    }
+
+    fn keep_unstopped(&self, stopped: Result<(), StopError>) {
+        if let Err(why) = stopped {
+            self.unstopped.lock().recovered().get_or_insert(why);
+        }
+    }
+
+    fn unstopped(&self) -> Option<StopError> {
+        self.stop_pending();
+        self.unstopped.lock().recovered().take()
     }
 }
 
@@ -195,7 +215,7 @@ pub(crate) fn with_session<T>(
         host.listener.stop_listening();
         stopped
     };
-    finished(outcome, stopped)
+    finished(host, outcome, stopped)
 }
 
 pub(crate) fn with_pinging<T>(
@@ -216,17 +236,21 @@ pub(crate) fn with_storage<T>(
 ) -> Result<T, CommandFailure> {
     let Parts { folders, .. } = (host.parts)();
     let storage = StorageOnly::open(folders).map_err(|error| unable_to_start(&error))?;
-    finished(work(&storage), storage.stop())
+    finished(host, work(&storage), storage.stop())
 }
 
 fn finished<T>(
+    host: &Host<'_>,
     outcome: Result<T, CommandFailure>,
     stopped: Result<(), StopError>,
 ) -> Result<T, CommandFailure> {
     match (outcome, stopped) {
         (Ok(result), Ok(())) => Ok(result),
         (Ok(_), Err(why)) => Err(CommandFailure::Unable(wording::stop_error(&why))),
-        (Err(failure), _) => Err(failure),
+        (Err(failure), unstopped) => {
+            host.keep_unstopped(unstopped);
+            Err(failure)
+        }
     }
 }
 
@@ -263,8 +287,18 @@ pub(crate) fn run(
     match dispatch(arguments, output, host) {
         Ok(()) => 0,
         Err(failure) => {
-            let code = write_failure(&failure, errors, failure_format(arguments));
-            host.stop_pending();
+            let format = failure_format(arguments);
+            let code = write_failure(&failure, errors, format);
+            if let Some(why) = host
+                .unstopped()
+                .filter(|why| !matches!(why, StopError::Service(_)))
+            {
+                write_failure(
+                    &CommandFailure::Unable(wording::stop_error(&why)),
+                    errors,
+                    format,
+                );
+            }
             code
         }
     }
@@ -317,7 +351,7 @@ fn dispatch(
         | CommandFailure::Late(_)
         | CommandFailure::Ambiguous(_)
         | CommandFailure::Interrupted
-        | CommandFailure::Reported => failure,
+        | CommandFailure::Reported(_) => failure,
     })
 }
 

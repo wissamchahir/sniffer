@@ -5,21 +5,21 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use sniffer_bindings::CoTaskMemFree;
-use sniffer_bindings::GUID;
+use sniffer_bindings::{GUID, PWSTR};
 use sniffer_bindings::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
 use super::FolderError;
 use crate::message::Message;
 
 pub(crate) fn known_folder(folder: &GUID) -> Result<PathBuf, FolderError> {
-    match unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None) } {
-        Ok(path) => {
-            let located = PathBuf::from(OsString::from_wide(unsafe { path.as_wide() }));
-            unsafe { CoTaskMemFree(path.as_ptr().cast()) };
-            Ok(located)
-        }
-        Err(error) => Err(FolderError::Windows(Message::new(error.message()))),
-    }
+    let mut path = PWSTR::null();
+    let status = SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, &mut path);
+    let located = status
+        .ok()
+        .map(|()| PathBuf::from(OsString::from_wide(unsafe { path.as_wide() })))
+        .map_err(|error| FolderError::Windows(Message::new(error.message())));
+    unsafe { CoTaskMemFree(path.as_ptr().cast()) };
+    located
 }
 
 #[cfg(test)]
@@ -46,7 +46,7 @@ mod tests {
 
     use super::{folder_dot_net_reports, known_folder};
     use crate::folders::{FolderError, Folders};
-    use crate::test_support::Scratch;
+    use crate::testing::Scratch;
 
     #[test]
     fn locates_the_application_data_folders_windows_gives_this_user() {

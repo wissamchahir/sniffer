@@ -17,6 +17,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use failure::BenchmarkFailure;
+#[cfg(windows)]
+use sniffer_bindings as _;
 
 fn main() -> ExitCode {
     match run(env::args_os().skip(1)) {

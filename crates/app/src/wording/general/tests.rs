@@ -1,3 +1,4 @@
+use std::io::ErrorKind;
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::http::{HttpsAddress, Unreached};
@@ -10,9 +11,25 @@ use sniffer_engine::source::{Origin, Source};
 use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
 
 use super::{
-    ago, cause, counted, counted_grouped, duration, late, rate, shown_path, source, start_failure,
-    stop_error, traffic, unreached, why,
+    ago, cause, counted, counted_grouped, duration, late, rate, said, shown_path, source,
+    start_failure, stop_error, traffic, unreached, why,
 };
+
+#[test]
+fn words_a_system_code_in_the_systems_words_and_text_as_it_came() {
+    #[cfg(windows)]
+    assert_eq!(said(&Message::Code(5)), "Access is denied. (os error 5)");
+    #[cfg(not(windows))]
+    assert_eq!(said(&Message::Code(13)), "Permission denied (os error 13)");
+    assert_eq!(
+        said(&Message::Kind(ErrorKind::OutOfMemory)),
+        "out of memory"
+    );
+    assert_eq!(
+        said(&Message::new("database disk image is malformed")),
+        "database disk image is malformed"
+    );
+}
 
 #[test]
 fn words_why_a_server_could_not_be_reached() {
@@ -53,6 +70,7 @@ fn words_why_a_service_could_not_start() {
         (Step::LookupPeers, "the lookup peers joined it"),
         (Step::ListFeed, "the list feed joined it"),
         (Step::LineFeed, "the line feed joined it"),
+        (Step::LinePeers, "the line peers joined it"),
     ] {
         assert_eq!(
             start_failure(&StartFailure::StoppedBefore(step)),

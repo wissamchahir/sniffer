@@ -26,11 +26,11 @@ const SESSION_LAST_SEEN: &str = "session_last_seen";
 const LEADING_COLUMNS: &[Column] = &[
     Column {
         name: "address",
-        cell: |sighting, _| Cell::Text(sighting.address.to_string()),
+        cell: |sighting| Cell::Text(sighting.address.to_string()),
     },
     Column {
         name: "country",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .country
                 .as_ref()
@@ -39,18 +39,18 @@ const LEADING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "country_source",
-        cell: |sighting, _| source_origin(sighting.country_source),
+        cell: |sighting| source_origin(sighting.country_source),
     },
     Column {
         name: "country_source_date",
-        cell: |sighting, _| source_date(sighting.country_source),
+        cell: |sighting| source_date(sighting.country_source),
     },
 ];
 
 const TRAILING_COLUMNS: &[Column] = &[
     Column {
         name: "last_packet",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .traffic
                 .map_or(Cell::Unknown, |traffic| Cell::Time(traffic.last_packet))
@@ -58,27 +58,27 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "region",
-        cell: |sighting, _| place_text(sighting, |place| place.region.as_deref()),
+        cell: |sighting| place_text(sighting, |place| place.region.as_deref()),
     },
     Column {
         name: "city",
-        cell: |sighting, _| place_text(sighting, |place| place.city.as_deref()),
+        cell: |sighting| place_text(sighting, |place| place.city.as_deref()),
     },
     Column {
         name: "place_source",
-        cell: |sighting, _| source_origin(sighting.place_source),
+        cell: |sighting| source_origin(sighting.place_source),
     },
     Column {
         name: "place_source_date",
-        cell: |sighting, _| source_date(sighting.place_source),
+        cell: |sighting| source_date(sighting.place_source),
     },
     Column {
         name: "network_number",
-        cell: |sighting, _| network_number(sighting.network.as_ref()),
+        cell: |sighting| network_number(sighting.network.as_ref()),
     },
     Column {
         name: "network_name",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .network
                 .as_ref()
@@ -87,30 +87,30 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "network_source",
-        cell: |sighting, _| source_origin(sighting.network_source),
+        cell: |sighting| source_origin(sighting.network_source),
     },
     Column {
         name: "network_source_date",
-        cell: |sighting, _| source_date(sighting.network_source),
+        cell: |sighting| source_date(sighting.network_source),
     },
     Column {
         name: "type",
-        cell: |sighting, _| Cell::Text(sighting.classification.ip_type().key().to_owned()),
+        cell: |sighting| Cell::Text(sighting.classification.ip_type().key().to_owned()),
     },
     Column {
         name: "matched_kind",
-        cell: |sighting, _| Cell::Text(matched_kind(sighting.classification.matched()).to_owned()),
+        cell: |sighting| Cell::Text(matched_kind(sighting.classification.matched()).to_owned()),
     },
     Column {
         name: "matched_name",
-        cell: |sighting, _| {
+        cell: |sighting| {
             matched_name(sighting.classification.matched())
                 .map_or(Cell::Unknown, |name| Cell::Text(name.to_owned()))
         },
     },
     Column {
         name: "matched_network",
-        cell: |sighting, _| {
+        cell: |sighting| {
             matched_network(sighting.classification.matched()).map_or(Cell::Unknown, |network| {
                 Cell::Number(u64::from(network.number()))
             })
@@ -118,11 +118,11 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "is_type_stale",
-        cell: |sighting, _| Cell::Flag(sighting.classification.typing().is_stale),
+        cell: |sighting| Cell::Flag(sighting.classification.typing().is_stale),
     },
     Column {
         name: "is_provisional",
-        cell: |sighting, _| {
+        cell: |sighting| {
             Cell::Flag(matches!(
                 sighting.classification,
                 Classification::Provisional(_)
@@ -131,27 +131,27 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "classification_source",
-        cell: |sighting, _| source_origin(sighting.classification_source),
+        cell: |sighting| source_origin(sighting.classification_source),
     },
     Column {
         name: "classification_source_date",
-        cell: |sighting, _| source_date(sighting.classification_source),
+        cell: |sighting| source_date(sighting.classification_source),
     },
     Column {
         name: "organization",
-        cell: |sighting, _| optional_text(sighting.organization.as_deref()),
+        cell: |sighting| optional_text(sighting.organization.as_deref()),
     },
     Column {
         name: "organization_source",
-        cell: |sighting, _| source_origin(sighting.organization_source),
+        cell: |sighting| source_origin(sighting.organization_source),
     },
     Column {
         name: "organization_source_date",
-        cell: |sighting, _| source_date(sighting.organization_source),
+        cell: |sighting| source_date(sighting.organization_source),
     },
     Column {
         name: "hostname",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .hostname
                 .as_ref()
@@ -162,7 +162,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "is_hostname_verified",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting
                 .hostname
                 .as_ref()
@@ -171,23 +171,23 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "hostname_source",
-        cell: |sighting, _| source_origin(sighting.hostname_source),
+        cell: |sighting| source_origin(sighting.hostname_source),
     },
     Column {
         name: "hostname_source_date",
-        cell: |sighting, _| source_date(sighting.hostname_source),
+        cell: |sighting| source_date(sighting.hostname_source),
     },
     Column {
         name: "label",
-        cell: |sighting, _| optional_text(sighting.label.as_deref()),
+        cell: |sighting| optional_text(sighting.label.as_deref()),
     },
     Column {
         name: "owner",
-        cell: |sighting, _| Cell::Text(owner_key(sighting.owner).to_owned()),
+        cell: |sighting| Cell::Text(owner_key(sighting.owner).to_owned()),
     },
     Column {
         name: "process",
-        cell: |sighting, _| {
+        cell: |sighting| {
             sighting.process.as_ref().map_or(Cell::Unknown, |process| {
                 Cell::Text(process.as_str().to_owned())
             })
@@ -195,7 +195,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "session_kind",
-        cell: |sighting, _| {
+        cell: |sighting| {
             session_cell(sighting, |session| {
                 Cell::Text(kind_key(session.kind).to_owned())
             })
@@ -203,7 +203,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "session_state",
-        cell: |sighting, _| {
+        cell: |sighting| {
             session_cell(sighting, |session| {
                 Cell::Text(state_key(session.state).to_owned())
             })
@@ -211,21 +211,19 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "session_rejoins",
-        cell: |sighting, _| {
-            session_cell(sighting, |session| Cell::Number(u64::from(session.rejoins)))
-        },
+        cell: |sighting| session_cell(sighting, |session| Cell::Number(u64::from(session.rejoins))),
     },
     Column {
         name: SESSION_FIRST_SEEN,
-        cell: |sighting, _| session_cell(sighting, |session| Cell::Time(session.first_seen)),
+        cell: |sighting| session_cell(sighting, |session| Cell::Time(session.first_seen)),
     },
     Column {
         name: SESSION_LAST_SEEN,
-        cell: |sighting, _| session_cell(sighting, |session| Cell::Time(session.last_seen)),
+        cell: |sighting| session_cell(sighting, |session| Cell::Time(session.last_seen)),
     },
     Column {
         name: "session_last_rejoin",
-        cell: |sighting, _| {
+        cell: |sighting| {
             session_cell(sighting, |session| {
                 session.last_rejoin.map_or(Cell::Unknown, Cell::Time)
             })
@@ -233,7 +231,7 @@ const TRAILING_COLUMNS: &[Column] = &[
     },
     Column {
         name: "session_stayed_seconds",
-        cell: |sighting, _| session_cell(sighting, |session| Cell::Seconds(session.stayed)),
+        cell: |sighting| session_cell(sighting, |session| Cell::Seconds(session.stayed)),
     },
 ];
 
@@ -285,7 +283,7 @@ const LOCAL_PORTS: PortNames = PortNames {
 
 struct Column {
     name: StaticText<'static>,
-    cell: fn(&Sighting, SystemTime) -> Cell,
+    cell: fn(&Sighting) -> Cell,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -359,7 +357,7 @@ struct PortNames {
 }
 
 fn row(sighting: &Sighting, now: SystemTime) -> impl Iterator<Item = Named> {
-    let cell = move |column: &Column| (column.name, (column.cell)(sighting, now));
+    let cell = move |column: &Column| (column.name, (column.cell)(sighting));
     LEADING_COLUMNS
         .iter()
         .map(cell)

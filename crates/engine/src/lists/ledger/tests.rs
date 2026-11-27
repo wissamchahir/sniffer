@@ -1,8 +1,8 @@
 use std::fs;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::test_support::after_epoch;
-use crate::test_support::fixed;
+use crate::testing::after_epoch;
+use crate::testing::fixed;
 use proptest::prelude::*;
 
 use super::{Ledger, LedgerProblem, NAME, UnreadLedger, decode, encode, escape, longest};
@@ -12,8 +12,8 @@ use crate::http::{EntityTag, FetchError, LastModified, Validators};
 use crate::lists::month::Month;
 use crate::lists::upkeep::{Memory, Retry, Stamp, Trouble};
 use crate::lists::{Failure, FailureKind};
-use crate::test_support::NOW;
-use crate::test_support::Scratch;
+use crate::testing::NOW;
+use crate::testing::Scratch;
 
 fn a_field_value() -> impl Strategy<Value = String> {
     prop::collection::vec(

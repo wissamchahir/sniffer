@@ -24,7 +24,7 @@ use crate::session::{Kind, Owner, State};
 use crate::sightings::{SessionSighting, Sighting, Sightings, TrafficSighting};
 use crate::sizes::Sizes;
 use crate::source::Source;
-use crate::test_support::after_epoch;
+use crate::testing::after_epoch;
 use crate::text;
 
 fn csv_field(cell: &Cell) -> String {

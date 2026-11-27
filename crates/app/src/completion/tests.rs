@@ -3,7 +3,7 @@ mod pwsh;
 
 use super::{powershell, quoted};
 use crate::command::commands;
-use crate::test_support::run_without_engine;
+use crate::testing::run_without_engine;
 use crate::wording;
 
 #[test]
@@ -54,6 +54,7 @@ fn every_option_that_takes_on_or_off_lists_it() {
         [
             "alerts --line-loss",
             "alerts --listed-peer",
+            "alerts --listed-rejoin",
             "alerts --new-device",
             "alerts --new-peer",
             "choose --mirror",

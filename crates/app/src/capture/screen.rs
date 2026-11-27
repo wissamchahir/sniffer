@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::mem;
 
 use crate::command::{CommandFailure, Format, write_text};
 use crate::sightings::Shown;
@@ -12,49 +13,64 @@ const ERASE_BELOW: &str = "\u{1b}[J";
 #[derive(Debug, Default)]
 pub(crate) struct Screen {
     pub(crate) shown: Shown,
-    has_written: bool,
-    is_alternate: bool,
-    last_frame: String,
+    shape: Shape,
+}
+
+#[derive(Debug, Default)]
+enum Shape {
+    #[default]
+    Blank,
+    Written,
+    Alternate {
+        last_frame: String,
+    },
 }
 
 impl Screen {
-    pub(crate) fn write(
+    pub(crate) fn append(
         &mut self,
         output: &mut dyn Write,
         frame: &str,
         format: Format,
-        is_drawn: bool,
     ) -> Result<(), CommandFailure> {
-        let text = if is_drawn {
-            let opening = if self.is_alternate {
-                ""
-            } else {
-                ALTERNATE_SCREEN
-            };
-            self.is_alternate = true;
-            frame.clone_into(&mut self.last_frame);
-            let lines: String = frame
-                .lines()
-                .flat_map(|line| [line, ERASE_REST_OF_LINE, "\n"])
-                .collect();
-            format!("{opening}{CURSOR_HOME}{lines}{ERASE_BELOW}")
+        let separator = if matches!(self.shape, Shape::Blank) || format != Format::Text {
+            ""
         } else {
-            let separator = if self.has_written && format == Format::Text {
-                "\n"
-            } else {
-                ""
-            };
-            format!("{separator}{frame}")
+            "\n"
         };
-        self.has_written = true;
-        write_text(output, &text)
+        if matches!(self.shape, Shape::Blank) {
+            self.shape = Shape::Written;
+        }
+        write_text(output, &format!("{separator}{frame}"))
+    }
+
+    pub(crate) fn draw(
+        &mut self,
+        output: &mut dyn Write,
+        frame: &str,
+    ) -> Result<(), CommandFailure> {
+        let opening = if matches!(self.shape, Shape::Alternate { .. }) {
+            ""
+        } else {
+            ALTERNATE_SCREEN
+        };
+        self.shape = Shape::Alternate {
+            last_frame: frame.to_owned(),
+        };
+        let lines: String = frame
+            .lines()
+            .flat_map(|line| [line, ERASE_REST_OF_LINE, "\n"])
+            .collect();
+        write_text(
+            output,
+            &format!("{opening}{CURSOR_HOME}{lines}{ERASE_BELOW}"),
+        )
     }
 
     pub(crate) fn close(&mut self, output: &mut dyn Write) -> Result<(), CommandFailure> {
-        if !self.is_alternate {
+        let Shape::Alternate { last_frame } = mem::replace(&mut self.shape, Shape::Written) else {
             return Ok(());
-        }
-        self.is_alternate = false;
-        write_text(output, &format!("{MAIN_SCREEN}{}", self.last_frame))
+        };
+        write_text(output, &format!("{MAIN_SCREEN}{last_frame}"))
     }
 }

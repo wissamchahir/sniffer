@@ -3,8 +3,8 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use super::{
-    DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, LOG_LIMIT, Monitor, Pinger as _, Quality,
-    Reply, Unreachable,
+    DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, Event, LOG_LIMIT, Monitor, Pinger as _,
+    Quality, Reply, Unreachable,
 };
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::Subnet;
@@ -12,8 +12,8 @@ use crate::capturing::{Closing, Feed, Run, RunNumber};
 use crate::datagram::Datagram;
 use crate::service;
 use crate::service::{Changes, Handle, Service as _, Sink, start};
-use crate::test_support;
-use crate::test_support::{
+use crate::testing;
+use crate::testing::{
     Asked, FRIEND, GOOGLE, ManualClock, ScriptedPinger, THIS_COMPUTER, reply_after, until,
 };
 
@@ -22,7 +22,7 @@ const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 struct Started {
     changes: Changes,
     handle: Handle<Monitor>,
-    feed: Sink<Feed>,
+    feed: Sink<Event>,
     pinger: ScriptedPinger,
     clock: ManualClock,
 }
@@ -34,7 +34,7 @@ impl Started {
         let (sinks, sink) = mpsc::channel();
         let given = pinger.clone();
         let handle = start(Quality::new(target), &changes, move |state, mailbox| {
-            drop(sinks.send(mailbox.sink(|feed| feed)));
+            drop(sinks.send(mailbox.sink(|event| event)));
             Monitor::new(state, Box::new(given))
         })
         .expect("the line service starts");
@@ -48,13 +48,22 @@ impl Started {
         }
     }
 
+    fn deliver(&self, feed: Feed) -> bool {
+        self.feed.has_delivered(Event::Feed(feed))
+    }
+
     fn run(&self) {
-        assert!(self.feed.has_delivered(Feed::Started(run(1))));
+        assert!(self.feed.has_delivered(Event::Peer));
+        self.run_without_peers();
+    }
+
+    fn run_without_peers(&self) {
+        assert!(self.deliver(Feed::Started(run(1))));
         assert!(self.until(|state| state.sent == 1));
     }
 
     fn pause(&self) {
-        assert!(self.feed.has_delivered(Feed::Paused(Closing {
+        assert!(self.deliver(Feed::Paused(Closing {
             run: RunNumber::of(1),
             statistics: None,
         })));
@@ -62,11 +71,11 @@ impl Started {
     }
 
     fn resume(&self) {
-        assert!(self.feed.has_delivered(Feed::Resumed(run(2))));
+        assert!(self.deliver(Feed::Resumed(run(2))));
     }
 
     fn close(&self) {
-        assert!(self.feed.has_delivered(Feed::Closed(Closing {
+        assert!(self.deliver(Feed::Closed(Closing {
             run: RunNumber::of(2),
             statistics: None,
         })));
@@ -253,13 +262,59 @@ fn sends_one_echo_each_second_with_the_four_second_timeout_of_microsofts_ping() 
 }
 
 #[test]
+fn echoes_once_each_timeout_until_the_capture_meets_a_peer() {
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
+    started.run_without_peers();
+    started.advance(ECHO_INTERVAL);
+    assert_eq!(started.state().sent, 1);
+    started.advance(ECHO_TIMEOUT.saturating_sub(ECHO_INTERVAL + Duration::from_millis(1)));
+    assert_eq!(started.state().sent, 1);
+    started.advance(Duration::from_millis(1));
+    assert!(started.until(|state| state.sent == 2));
+    assert_eq!(started.handle.stop(), Ok(()));
+}
+
+#[test]
+fn the_first_peer_brings_the_next_echo_to_one_interval_after_the_last() {
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
+    started.run_without_peers();
+    let half = ECHO_INTERVAL / 2;
+    started.advance(half);
+    assert!(started.feed.has_delivered(Event::Peer));
+    assert!(started.handle.has_flushed());
+    started.advance(half.saturating_sub(Duration::from_millis(1)));
+    assert_eq!(started.state().sent, 1);
+    started.advance(Duration::from_millis(1));
+    assert!(started.until(|state| state.sent == 2));
+    assert!(started.feed.has_delivered(Event::Peer));
+    started.advance(ECHO_INTERVAL);
+    assert!(started.until(|state| state.sent == 3));
+    assert_eq!(started.handle.stop(), Ok(()));
+}
+
+#[test]
+fn a_peer_long_after_the_last_echo_brings_the_next_echo_to_now() {
+    let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
+    started.run_without_peers();
+    started.advance(ECHO_INTERVAL * 2);
+    assert_eq!(started.state().sent, 1);
+    assert!(started.feed.has_delivered(Event::Peer));
+    assert!(started.until(|state| state.sent == 2));
+    assert_eq!(started.handle.stop(), Ok(()));
+}
+
+#[test]
 fn the_echo_timeout_is_the_one_measurements_names() {
     assert_eq!(
-        test_support::measurement("How long one echo waits for its answer"),
+        testing::measurement("How long one echo waits for its answer"),
         u64::try_from(ECHO_TIMEOUT.as_millis()).ok()
     );
     assert_eq!(
-        test_support::measurement("Time between `sniffer ping` echoes"),
+        testing::measurement("How often the line echoes before the capture meets a peer"),
+        u64::try_from(ECHO_TIMEOUT.as_millis()).ok()
+    );
+    assert_eq!(
+        testing::measurement("Time between `sniffer ping` echoes"),
         Some(ECHO_INTERVAL.as_secs())
     );
 }
@@ -290,11 +345,7 @@ fn a_wake_after_a_full_interval_records_one_echo() {
 fn the_only_address_it_pings_is_the_configured_one() {
     let started = Started::new(FRIEND.into(), ScriptedPinger::default());
     started.run();
-    assert!(
-        started
-            .feed
-            .has_delivered(Feed::Datagram(Datagram::sample(GOOGLE.into())))
-    );
+    assert!(started.deliver(Feed::Datagram(Datagram::sample(GOOGLE.into()))));
     started.advance(ECHO_INTERVAL);
     assert!(started.until(|state| state.sent == 2));
     assert_eq!(
@@ -343,11 +394,7 @@ fn the_state_before_the_first_echo_is_all_none() {
 #[test]
 fn a_datagram_does_not_start_an_echo() {
     let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
-    assert!(
-        started
-            .feed
-            .has_delivered(Feed::Datagram(Datagram::sample(FRIEND.into())))
-    );
+    assert!(started.deliver(Feed::Datagram(Datagram::sample(FRIEND.into()))));
     started.advance(Duration::from_secs(2));
     assert_eq!(started.state().sent, 0);
     assert_eq!(started.pinger.asked().len(), 0);
@@ -400,12 +447,12 @@ fn a_run_that_starts_and_stops_at_once_still_records_its_first_echo() {
     let publisher = service::publishing(Quality::new(CLOUDFLARE.into()), &changes);
     let mut service = Monitor::new(publisher, Box::new(pinger.clone()));
     let now = changes.clock().now();
-    service.event(Feed::Started(run(1)), now);
+    service.event(Event::Feed(Feed::Started(run(1))), now);
     service.event(
-        Feed::Closed(Closing {
+        Event::Feed(Feed::Closed(Closing {
             run: RunNumber::of(1),
             statistics: None,
-        }),
+        })),
         now,
     );
     assert_eq!(service.state.read(|state| state.sent), 1);
@@ -427,11 +474,7 @@ fn a_datagram_from_a_peer_never_becomes_the_target() {
     let started = Started::new(CLOUDFLARE.into(), ScriptedPinger::default());
     started.run();
     for remote in [GOOGLE, FRIEND] {
-        assert!(
-            started
-                .feed
-                .has_delivered(Feed::Datagram(Datagram::sample(remote.into())))
-        );
+        assert!(started.deliver(Feed::Datagram(Datagram::sample(remote.into()))));
     }
     assert_eq!(
         started

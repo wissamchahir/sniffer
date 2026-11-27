@@ -1,5 +1,5 @@
 use sniffer_engine::service::Changes;
-use sniffer_engine::test_support::has_rung_already;
+use sniffer_engine::testing::has_rung_already;
 
 use super::{ConsoleListener, is_requested, request, reset, serialize_interrupt_tests};
 use crate::command::Listener as _;

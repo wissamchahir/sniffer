@@ -11,6 +11,7 @@ use sniffer_bindings::{
 };
 use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::sniffer::Parts;
+use sniffer_engine::storage::SavedFile;
 
 use self::terminal::Terminal;
 use crate::command::{self, Host};
@@ -74,13 +75,15 @@ pub(crate) fn main() -> ExitCode {
         &mut io::stderr(),
         &Host {
             parts: &Parts::windows,
-            typed: &Mutex::new(Some(Box::new(io::BufReader::new(io::stdin())))),
+            typed: &|| Box::new(io::BufReader::new(io::stdin())),
             create: &recording::create,
+            save: &SavedFile::save,
             is_interrupted: &interrupt::is_requested,
             notify: &toast::show,
             terminal: &|| terminal.width(),
             listener: &interrupt::ConsoleListener,
             pending_stop: Mutex::new(None),
+            unstopped: Mutex::new(None),
         },
     );
     terminal.restore();

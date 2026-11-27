@@ -7,6 +7,7 @@ capture::tests::lists_every_public_address_of_the_recorded_computer_with_traffic
 capture::tests::reads_the_ip_header_fields_of_each_packet_of_the_recorded_computer
 capture::tests::reads_the_ipv6_peers_and_counts_only_the_teredo_tunnel
 capture::tests::removes_a_recording_while_a_child_started_during_its_replay_runs
+capture::tests::sends_every_frame_of_one_read_buffer_as_one_letter_in_order
 capture::tests::stops_when_nobody_listens_anymore
 capture::tests::the_kernel_filter_counts_fragments_as_the_reader_does
 capture::tests::the_kernel_filter_keeps_a_tcp_syn_to_the_console_as_the_reader_does
@@ -26,9 +27,12 @@ devices::windows::tests::reads_the_hotspot_on_every_tick_after_the_first_with_wi
 devices::windows::tests::reads_the_real_neighbour_table_once_with_npcap
 libpcap::bindings::tests::closes_the_handle_of_a_dropped_capture_once_and_nothing_without_one
 libpcap::bindings::tests::frees_the_adapter_list_even_when_it_is_empty
+libpcap::bindings::tests::hands_a_panic_in_the_reader_back_after_the_read
 libpcap::bindings::tests::reads_a_packet_with_no_captured_bytes_without_touching_its_data
+libpcap::bindings::tests::reads_every_packet_of_a_buffer_in_order_by_its_captured_length
 libpcap::bindings::tests::reads_idle_the_end_and_an_error_from_reading
 libpcap::bindings::tests::reads_the_captured_length_and_never_the_wire_length
+libpcap::bindings::tests::reads_the_end_of_a_file_a_break_and_an_error_from_reading
 libpcap::bindings::tests::reads_the_kernel_counts
 libpcap::bindings::tests::reads_the_link_type
 libpcap::bindings::tests::refuses_a_packet_without_its_data
@@ -37,6 +41,8 @@ libpcap::bindings::tests::refuses_a_string_with_a_nul_byte
 libpcap::bindings::tests::reports_an_error_from_listing_adapters
 libpcap::bindings::tests::reports_an_error_from_the_kernel_counts
 libpcap::bindings::tests::reports_an_error_without_text_as_a_libpcap_error
+libpcap::bindings::tests::sets_npcap_to_utf_8_strings_when_it_loads
+libpcap::bindings::tests::stops_at_a_packet_without_its_header
 line::windows::tests::a_hop_limit_of_one_is_answered_by_a_router_before_the_target_over_the_internet
 line::windows::tests::pings_cloudflares_public_resolver_over_the_internet
 line::windows::tests::the_largest_hop_limit_still_reaches_the_target_over_the_internet

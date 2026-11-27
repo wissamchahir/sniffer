@@ -5,7 +5,7 @@ use std::process;
 use std::sync::Mutex;
 
 use super::{Disk, Policy, SaveFailure, SavedFile, Steps, folder_of, sweep_parts};
-use crate::test_support::Scratch;
+use crate::testing::Scratch;
 
 struct Faulty<Writing, Publishing> {
     write: Writing,

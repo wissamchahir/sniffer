@@ -111,7 +111,7 @@ fn adapter_list() -> Result<Vec<u64>, Message> {
     }
     let length = usize::try_from(size)
         .ok()
-        .ok_or_else(|| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
+        .ok_or(Message::Kind(io::ErrorKind::OutOfMemory))?;
     let mut buffer = vec![0_u64; length.div_ceil(size_of::<u64>())];
     let mut written = size;
     let status = unsafe {
@@ -155,8 +155,8 @@ fn table(luid: InterfaceLuid) -> Result<Vec<NeighbourRow>, Message> {
     let Some(head) = ptr::NonNull::new(allocation.0) else {
         return Ok(Vec::new());
     };
-    let count = unsafe { head.as_ref().NumEntries };
-    let first = unsafe { head.as_ref().Table.as_ptr() };
+    let count = unsafe { (*head.as_ptr()).NumEntries };
+    let first: *const MIB_IPNET_ROW2 = unsafe { &raw const (*head.as_ptr()).Table }.cast();
     let mut rows = Vec::new();
     for index in 0..count {
         let Ok(usize_index) = usize::try_from(index) else {

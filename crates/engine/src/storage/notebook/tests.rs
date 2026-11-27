@@ -1,25 +1,25 @@
 use crate::alerts::{AlertKind, AlertSettings};
-use crate::database::DatabaseFailure;
 use crate::mirroring::Mirroring;
+use crate::storage::database::DatabaseFailure;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr};
 
 use super::{
-    Edit, EditError, Loaded, NonEmptyText, PeerNotes, SettingValue, apply, change_rule, hide, load,
-    remove_rule,
+    Edit, EditError, ListName, Loaded, NonEmptyText, PeerNotes, SettingValue, apply, change_rule,
+    hide, load, remove_rule,
 };
 use crate::adapter::{AdapterId, Choice};
 use crate::block::Subnet;
-use crate::database::{Database, Value};
+use crate::devices::DeviceChoice;
 use crate::hiding::{Outcome, RuleId, RuleKind, Step, Target};
 use crate::line::DEFAULT_TARGET;
 use crate::lists::ip_types::IpType;
 use crate::location::AsNumber;
 use crate::message::Message;
+use crate::storage::database::{Database, DatabaseError, Value};
 use crate::storage::files::{File, read_integer};
-use crate::test_support::FRIEND;
-use crate::test_support::Scratch;
-use crate::watching::DeviceChoice;
+use crate::testing::FRIEND;
+use crate::testing::Scratch;
 
 const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
 
@@ -82,11 +82,11 @@ fn keeps_every_kind_of_change_across_a_reopen() {
             text: NonEmptyText::parse("Plays most evenings"),
         },
         Edit::AddToList {
-            list: "Friends".to_owned(),
+            list: ListName::parse("Friends").expect("a list name"),
             peer: FRIEND.into(),
         },
         Edit::AddToList {
-            list: "Watch".to_owned(),
+            list: ListName::parse("Watch").expect("a list name"),
             peer: STRANGER,
         },
         Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
@@ -166,7 +166,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
             text: NonEmptyText::parse("Kind"),
         },
         Edit::AddToList {
-            list: "Friends".to_owned(),
+            list: ListName::parse("Friends").expect("a list name"),
             peer: FRIEND.into(),
         },
         Edit::Label {
@@ -194,7 +194,7 @@ fn clearing_a_label_keeps_the_note_and_the_lists() {
         edit(
             &database,
             &Edit::RemoveFromList {
-                list: "Friends".to_owned(),
+                list: ListName::parse("Friends").expect("a list name"),
                 peer: FRIEND.into()
             }
         ),
@@ -233,7 +233,7 @@ fn keeps_the_chosen_adapter_and_the_line_target_across_changes() {
         loaded.settings.choice(),
         &Choice::Chosen(AdapterId::of("{D2C4A6E8-1B3D}"))
     );
-    assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
+    assert_eq!(Choice::Automatic.to_string(), "automatic");
     assert_eq!(
         edit(
             &database,
@@ -305,34 +305,14 @@ fn changes_and_deletes_only_rules_that_exist() {
 }
 
 #[test]
-fn refuses_a_blank_list_name_and_a_peer_that_is_not_on_the_list() {
+fn refuses_to_remove_a_peer_that_is_not_on_the_list() {
     let scratch = Scratch::new();
     let database = File::Notebook.open(scratch.path()).expect("it opens");
     assert_eq!(
         edit(
             &database,
-            &Edit::AddToList {
-                list: " ".to_owned(),
-                peer: FRIEND.into()
-            }
-        ),
-        Err(EditError::EmptyListName)
-    );
-    assert_eq!(
-        edit(
-            &database,
             &Edit::RemoveFromList {
-                list: " ".to_owned(),
-                peer: FRIEND.into()
-            }
-        ),
-        Err(EditError::EmptyListName)
-    );
-    assert_eq!(
-        edit(
-            &database,
-            &Edit::RemoveFromList {
-                list: "Never".to_owned(),
+                list: ListName::parse("Never").expect("a list name"),
                 peer: FRIEND.into()
             }
         ),
@@ -687,7 +667,7 @@ fn a_missing_table_still_fails_the_load() {
             .execute(&format!("DROP TABLE {table};"))
             .expect("a broken file");
         assert_eq!(
-            load(&database).err().map(|error| error.failure().clone()),
+            load(&database).err().map(DatabaseError::into_failure),
             Some(DatabaseFailure::Said(Message::new(format!(
                 "no such table: {table}"
             ))))
@@ -716,7 +696,8 @@ fn an_edit_reports_a_missing_table() {
             apply(&database, &edit).err(),
             Some(EditError::Failed(DatabaseFailure::Said(Message::new(
                 "no such table: peers"
-            ))))
+            )))),
+            "{edit:?}"
         );
     }
     database

@@ -66,7 +66,7 @@ mod tests {
 
     use super::{LocalTime, NoZoneClock, ScriptedZoneClock, Weekday, ZoneClock as _};
     use crate::location::Zone;
-    use crate::test_support::after_epoch;
+    use crate::testing::after_epoch;
     use crate::time::{Date, SECONDS_PER_DAY, days_of_date};
 
     pub(crate) fn utc(year: i64, month: u8, day: u8, hour: u64, minute: u64) -> SystemTime {

@@ -155,8 +155,8 @@ impl DatabaseError {
         }
     }
 
-    pub(crate) fn failure(&self) -> &DatabaseFailure {
-        &self.failure
+    pub(crate) fn into_failure(self) -> DatabaseFailure {
+        self.failure
     }
 
     pub(crate) fn is_busy(&self) -> bool {

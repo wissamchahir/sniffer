@@ -1,5 +1,5 @@
 use crate::ports::tests::trail_parts;
-use crate::test_support::after_epoch;
+use crate::testing::after_epoch;
 use std::hash::BuildHasher as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use crate::analysis::Spread;
 use crate::datagram::{Datagram, Direction, Header, Ports};
 use crate::rates::Rate;
 use crate::sizes::Sizes;
-use crate::test_support::{GOOGLE, INTERNET_PEER};
+use crate::testing::{GOOGLE, INTERNET_PEER};
 use crate::text;
 
 #[test]

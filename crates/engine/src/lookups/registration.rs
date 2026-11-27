@@ -175,13 +175,13 @@ fn clean(text: &str) -> Option<String> {
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    use crate::test_support::fixed;
+    use crate::testing::fixed;
     use proptest::prelude::*;
 
     use super::{ABUSE_ROLE, REGISTRANT_ROLE, Registration, TECHNICAL_ROLE};
     use crate::json::tests::{object, text};
     use crate::json::{Json, parse};
-    use crate::test_support::GOOGLE as GOOGLE_IPV4;
+    use crate::testing::GOOGLE as GOOGLE_IPV4;
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 
@@ -517,8 +517,8 @@ pub(crate) mod tests {
 
     #[test]
     fn reads_arins_saved_answer() {
-        let answer = parse(include_bytes!("../../samples/rdap-arin-8.8.8.8.json"))
-            .expect("ARIN's saved answer parses");
+        let answer =
+            parse(include_bytes!("rdap-arin-8.8.8.8.json")).expect("ARIN's saved answer parses");
         let registration = Registration::read(&answer, GOOGLE).expect("the answer covers 8.8.8.8");
         assert_eq!(
             registration.first_address,

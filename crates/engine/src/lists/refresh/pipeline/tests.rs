@@ -24,12 +24,12 @@ use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
 use crate::lists::{Hasher as _, KnownDigests};
 use crate::location::{GeoIpError, Locations};
-use crate::test_support::catalogue_entry;
-use crate::test_support::fixtures::{
+use crate::testing::catalogue_entry;
+use crate::testing::fixtures::{
     CITIES, CITIES_V6, CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES,
     COUNTRIES_V6, NETWORKS, NETWORKS_V6, looping,
 };
-use crate::test_support::{Page, ServedPages, clock};
+use crate::testing::{Page, ServedPages, clock};
 
 #[test]
 fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
@@ -847,7 +847,7 @@ fn leaves_everything_as_it_was_when_any_step_of_a_source_fails() {
 fn says_when_the_shelf_cannot_be_written() {
     use std::fs;
 
-    use crate::test_support::Scratch;
+    use crate::testing::Scratch;
 
     let scratch = Scratch::new();
     let shelf = scratch.shelf("lists").expect("a plain test shelf name");

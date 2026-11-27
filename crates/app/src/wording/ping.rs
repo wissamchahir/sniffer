@@ -169,14 +169,12 @@ pub(crate) fn ping_tally(target: IpAddr, count: u32, tally: &Tally) -> String {
             percent(tally.lost(), tally.sent)
         ));
     }
-    if let (Some(smallest), Some(average), Some(largest)) =
-        (tally.smallest, tally.average(), tally.largest)
-    {
+    if let (Some(delays), Some(average)) = (tally.delays, tally.average()) {
         lines.push(format!(
             "Time: smallest {}, average {}, largest {}.",
-            elapsed(smallest),
+            elapsed(delays.smallest),
             elapsed(rounded(average)),
-            elapsed(largest)
+            elapsed(delays.largest)
         ));
     }
     if tally.is_interrupted {

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::adapter::{CaptureAdapter, Choice};
-use crate::alerts::{Alert, AlertKind, AlertSettings, Tracker};
+use crate::alerts::{Alert, AlertKind, AlertSettings, SHORTEST_LEAVING_SILENCE, Tracker};
 use crate::arp;
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{
@@ -20,7 +20,7 @@ use crate::capturing::{
     StartAnswer, StartRefusal,
 };
 use crate::check::{self, Evidence, assess, in_use};
-use crate::devices::{self, Device, Devices, Neighbourhood, Neighbours};
+use crate::devices::{self, Device, DeviceChoice, Devices, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, HideError, Outcome, Rule, RuleBook, RuleId, SortedPeers, Target};
 use crate::http::HttpsAddress;
@@ -42,21 +42,20 @@ use crate::service::{
     Waited, start,
 };
 use crate::session::{Numbers, Owner, Owners, Session, SessionService};
-use crate::setting::Setting;
+use crate::setting::{PlaceColumns, Setting};
 use crate::sightings::{
-    Listed, LookedUp, Notebook, Remembered, RowContext, SessionSighting, Sighting, Sightings,
-    give_rate_factors, listings, owned_texts, sourced_maps,
+    Listed, LookedUp, Measured, Notebook, Remembered, RowContext, SessionSighting, Sighting,
+    Sightings, give_rate_factors, listings, owned_texts, sourced_maps,
 };
 use crate::special::Registry;
 use crate::storage::{
-    AddressList, Command as StorageCommand, Counts, Edit, Export, ExportFailure, ImportReport,
-    ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Problem, StorageService, Stored,
-    ask,
+    AddressList, Command as StorageCommand, Counts, Edit, Export, ExportFailure, ImportMode,
+    ImportReport, ListName, NotebookFile, PeerHistory, PeerNotes, PeerSummary, Problem,
+    StorageService, Stored, ask,
 };
 #[cfg(any(test, feature = "testing"))]
-use crate::test_support::Rings;
+use crate::testing::Rings;
 use crate::uplink::Survey;
-use crate::watching::DeviceChoice;
 
 pub use assemble::Parts;
 use assemble::{Starter, Wiring, start_capturing};
@@ -129,6 +128,11 @@ impl Sniffer {
     }
 
     #[must_use]
+    pub fn has_changed_within(&self, longest: Duration) -> bool {
+        self.changes.has_changed_within(longest)
+    }
+
+    #[must_use]
     pub fn now(&self) -> Moment {
         self.changes.now()
     }
@@ -184,6 +188,11 @@ impl Sniffer {
     #[must_use]
     pub fn capture(&self) -> Snapshot {
         self.capture.read(Capturing::snapshot)
+    }
+
+    #[must_use]
+    pub fn peer_count(&self) -> usize {
+        self.capture.read(|capturing| capturing.peers().count())
     }
 
     #[must_use]
@@ -244,6 +253,16 @@ impl Sniffer {
         let zone = self.lists.read(|lists| lists.zone(address))?;
         let time = self.zones.read(zone.value, self.now().wall);
         Some(PeerTime { zone, time })
+    }
+
+    #[must_use]
+    pub fn columns(&self) -> PlaceColumns {
+        self.storage.read(Stored::columns)
+    }
+
+    #[must_use]
+    pub fn is_loading_cities(&self) -> bool {
+        self.lists.read(Lists::is_loading_cities)
     }
 
     #[must_use]
@@ -329,32 +348,14 @@ impl Sniffer {
         ask(&self.storage, |reply| StorageCommand::RemoveRule(id, reply))
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn capture_handle(&self) -> &Handle<CaptureService> {
         &self.capture
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn storage_handle(&self) -> &Handle<StorageService> {
         &self.storage
-    }
-
-    pub(crate) fn lookups_handle(&self) -> &Handle<LookupService> {
-        &self.lookups
-    }
-
-    pub(crate) fn lists_handle(&self) -> &Handle<ListsService> {
-        &self.lists
-    }
-
-    pub(crate) fn line_handle(&self) -> &Handle<Monitor> {
-        &self.line
-    }
-
-    pub(crate) fn alert_tracker(&self) -> &Mutex<Tracker> {
-        &self.alerts
-    }
-
-    pub(crate) fn session_handle(&self) -> Option<&Handle<SessionService>> {
-        self.session.as_ref()
     }
 
     pub fn stop(self) -> Result<(), StopError> {
@@ -379,11 +380,11 @@ impl Sniffer {
 
     #[must_use]
     pub fn alerts(&self, sightings: &Sightings) -> Vec<Alert> {
-        let settings = self.storage_handle().read(Stored::alerts);
+        let settings = self.storage.read(Stored::alerts);
         if !settings.has_any() {
             return Vec::new();
         }
-        let mut tracker = self.alert_tracker().lock().recovered();
+        let mut tracker = self.alerts.lock().recovered();
         let mut alerts = self.peer_alerts(&mut tracker, settings, &sightings.rows);
         if settings.is_enabled(AlertKind::NewDevice) {
             alerts.extend(self.device_alerts(&mut tracker));
@@ -402,36 +403,52 @@ impl Sniffer {
     ) -> Vec<Alert> {
         let is_new = settings.is_enabled(AlertKind::NewPeer);
         let is_listed = settings.is_enabled(AlertKind::ListedPeer);
-        if !is_new && !is_listed {
-            return Vec::new();
-        }
         let mut alerts = Vec::new();
-        for address in tracker.new_peers(rows) {
-            if is_new {
-                alerts.push(Alert::NewPeer { address });
+        if is_new || is_listed {
+            for address in tracker.new_peers(rows) {
+                if is_new {
+                    alerts.push(Alert::NewPeer { address });
+                }
+                if is_listed {
+                    alerts.extend(
+                        self.lists_of(address)
+                            .map(|lists| Alert::ListedPeer { address, lists }),
+                    );
+                }
             }
-            if is_listed {
-                alerts.extend(self.listed_alert(address));
+        }
+        if settings.is_enabled(AlertKind::ListedRejoin) {
+            for address in tracker.rejoined(rows) {
+                alerts.extend(self.rejoin_alert(address));
             }
         }
         alerts
     }
 
-    fn listed_alert(&self, address: IpAddr) -> Option<Alert> {
-        let lists = self
-            .storage_handle()
-            .read(|stored| stored.lists.of(address));
+    fn lists_of(&self, address: IpAddr) -> Option<Vec<String>> {
+        let lists = self.storage.read(|stored| stored.lists.of(address));
         if lists.is_empty() {
             return None;
         }
-        Some(Alert::ListedPeer {
+        Some(lists.into_iter().collect())
+    }
+
+    fn rejoin_alert(&self, address: IpAddr) -> Option<Alert> {
+        let away = self
+            .session
+            .as_ref()?
+            .read(|model| model.peer(address)?.away())
+            .filter(|away| *away >= SHORTEST_LEAVING_SILENCE)?;
+        let lists = self.lists_of(address)?;
+        Some(Alert::ListedRejoin {
             address,
-            lists: lists.into_iter().collect(),
+            lists,
+            away,
         })
     }
 
     fn device_alerts(&self, tracker: &mut Tracker) -> Vec<Alert> {
-        let adapter = self.capture_handle().read(|capturing| {
+        let adapter = self.capture.read(|capturing| {
             capturing
                 .state()
                 .run()
@@ -454,7 +471,7 @@ impl Sniffer {
     }
 
     fn line_alerts(&self, tracker: &mut Tracker) -> Vec<Alert> {
-        self.line_handle().read(|line| {
+        self.line.read(|line| {
             tracker
                 .line_losses(line)
                 .into_iter()
@@ -487,9 +504,9 @@ impl Sniffer {
 
     #[must_use]
     pub fn sightings(&self) -> Sightings {
-        let book = self.storage_handle().read(|stored| stored.rules.clone());
+        let book = self.storage.read(|stored| stored.rules.clone());
         let (peers, devices) = self
-            .capture_handle()
+            .capture
             .read(|capturing| (capturing.peers().clone(), capturing.devices().clone()));
         let addresses: Vec<IpAddr> = peers.iter().map(|peer| peer.address).collect();
         self.join(&book, &addresses, &peers, &devices)
@@ -536,10 +553,9 @@ impl Sniffer {
             problems,
         } = self.notebook(addresses);
         let session = self.sessions(addresses);
-        let is_measured = session.is_some();
-        let lobby = self
-            .session_handle()
-            .and_then(|handle| handle.read(Session::lobby));
+        let measured = self.session.as_ref().map(|handle| Measured {
+            lobby: handle.read(Session::lobby),
+        });
         let mut context = RowContext {
             located,
             hostnames,
@@ -553,8 +569,7 @@ impl Sniffer {
         Sightings {
             rows,
             devices: listed_devices,
-            is_measured,
-            lobby,
+            measured,
             problems,
         }
     }
@@ -584,12 +599,12 @@ impl Sniffer {
     }
 
     fn answered(&self, addresses: &[IpAddr]) -> LookedUp {
-        self.lookups_handle()
+        self.lookups
             .read(|lookups| sourced_maps(addresses, lookups))
     }
 
     fn listed(&self, addresses: &[IpAddr], answered: &AnswerSet, devices: &Devices) -> Listed {
-        self.lists_handle().read_revised(|lists, revision| {
+        self.lists.read_revised(|lists, revision| {
             let mut remembered = self.remembered.lock().recovered();
             listings(
                 lists,
@@ -603,7 +618,7 @@ impl Sniffer {
     }
 
     fn notebook(&self, addresses: &[IpAddr]) -> Notebook {
-        self.storage_handle().read(|stored| {
+        self.storage.read(|stored| {
             let labels = owned_texts(addresses, |address| stored.label(address));
             let notes = owned_texts(addresses, |address| stored.note(address));
             let problems: Vec<Problem> = stored
@@ -622,7 +637,7 @@ impl Sniffer {
     }
 
     fn sessions(&self, addresses: &[IpAddr]) -> Option<HashMap<IpAddr, SessionSighting>> {
-        self.session_handle().map(|handle| {
+        self.session.as_ref().map(|handle| {
             handle.read(|model| {
                 addresses
                     .iter()
@@ -674,6 +689,7 @@ impl Sniffer {
                 folders,
             },
             special,
+            storage.read(Stored::columns).needs_cities(),
         )?;
         let session = numbers
             .map(|loaded| starter.start_session(loaded, Arc::clone(&owners), events))
@@ -909,6 +925,10 @@ pub(crate) struct Queues {
 
 #[cfg(test)]
 impl Sniffer {
+    pub(crate) fn session_handle(&self) -> Option<&Handle<SessionService>> {
+        self.session.as_ref()
+    }
+
     pub(crate) fn stop_capture(&self) -> bool {
         self.capture.has_sent(Command::Stop)
     }
@@ -992,10 +1012,10 @@ impl StorageOnly {
         file.export().map_err(ExportFailure::Refused)
     }
 
-    pub fn import(&self, file: NotebookFile, is_replace: bool) -> Result<ImportReport, Problem> {
+    pub fn import(&self, file: NotebookFile, mode: ImportMode) -> Result<ImportReport, Problem> {
         ask(&self.storage, |reply| StorageCommand::Import {
             file,
-            is_replace,
+            mode,
             reply,
         })
     }
@@ -1011,10 +1031,9 @@ impl StorageOnly {
     pub fn check_import(
         &self,
         file: &NotebookFile,
-        is_replace: bool,
+        mode: ImportMode,
     ) -> Result<ImportReport, Problem> {
-        self.storage
-            .read(|stored| stored.check_import(file, is_replace))
+        self.storage.read(|stored| stored.check_import(file, mode))
     }
 
     pub fn check_add_to_list(

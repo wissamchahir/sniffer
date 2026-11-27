@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd)
 catalogue="$root/crates/engine/src/lists/catalogue.rs"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -9,7 +9,7 @@ failures=0
 
 entries() {
 	awk '
-		/^#\[cfg\(test\)\]/ { exit }
+		/^\];/ { exit }
 		function value(line) { sub(/^[^"]*"/, "", line); sub(/".*$/, "", line); return line }
 		function bytes(line) { sub(/^.*Bytes::of\(/, "", line); sub(/\).*$/, "", line); gsub(/_/, "", line); return line }
 		function flush() {
@@ -25,8 +25,8 @@ entries() {
 			flush()
 			key = value($0); count = 0; measured = 0; prefix = ""; suffix = ""; starts = ""; ends = ""; unpacked = ""
 		}
-		/^ +address: "/ { count += 1; addresses[count] = value($0) }
-		/^ +measured: Bytes::of\(/ { measured += 1; sizes[measured] = bytes($0) }
+		/^ +(address: )?"https:/ { count += 1; addresses[count] = value($0) }
+		/Bytes::of\(/ && !/unpacked:/ { measured += 1; sizes[measured] = bytes($0) }
 		/^ +prefix: "/ { prefix = value($0) }
 		/^ +suffix: "/ { suffix = value($0) }
 		/^ +starts: "/ { starts = value($0) }

@@ -1,9 +1,10 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::VariantArray;
 use crate::devices::{Neighbour, Neighbourhood};
@@ -12,11 +13,13 @@ use crate::sightings::Sighting;
 
 pub const ON_WORD: &str = "on";
 pub const OFF_WORD: &str = "off";
+pub const SHORTEST_LEAVING_SILENCE: Duration = Duration::from_millis(13_680);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, VariantArray)]
 pub enum AlertKind {
     NewPeer,
     ListedPeer,
+    ListedRejoin,
     NewDevice,
     LineLoss,
 }
@@ -27,6 +30,7 @@ impl AlertKind {
         match self {
             Self::NewPeer => "new-peer",
             Self::ListedPeer => "listed-peer",
+            Self::ListedRejoin => "listed-rejoin",
             Self::NewDevice => "new-device",
             Self::LineLoss => "line-loss",
         }
@@ -85,6 +89,11 @@ pub enum Alert {
         address: IpAddr,
         lists: Vec<String>,
     },
+    ListedRejoin {
+        address: IpAddr,
+        lists: Vec<String>,
+        away: Duration,
+    },
     NewDevice {
         hardware: [u8; 6],
         addresses: Vec<IpAddr>,
@@ -104,6 +113,7 @@ impl Alert {
         match self {
             Self::NewPeer { .. } => AlertKind::NewPeer,
             Self::ListedPeer { .. } => AlertKind::ListedPeer,
+            Self::ListedRejoin { .. } => AlertKind::ListedRejoin,
             Self::NewDevice { .. } => AlertKind::NewDevice,
             Self::LineLoss { .. } => AlertKind::LineLoss,
         }
@@ -113,6 +123,7 @@ impl Alert {
 #[derive(Debug, Default)]
 pub(crate) struct Tracker {
     peers: HashSet<IpAddr>,
+    rejoins: HashMap<IpAddr, u32>,
     devices: Option<HashSet<[u8; 6]>>,
     echoes: u64,
     is_answering: bool,
@@ -125,6 +136,27 @@ impl Tracker {
             .filter(|row| self.peers.insert(row.address))
             .map(|row| row.address)
             .collect()
+    }
+
+    pub(crate) fn rejoined(&mut self, rows: &[Sighting]) -> Vec<IpAddr> {
+        let mut rejoined = Vec::new();
+        for row in rows.iter().filter(|row| row.is_shown()) {
+            let Some(session) = row.session else {
+                continue;
+            };
+            match self.rejoins.entry(row.address) {
+                Entry::Vacant(vacant) => {
+                    vacant.insert(session.rejoins);
+                }
+                Entry::Occupied(mut occupied) => {
+                    if session.rejoins > *occupied.get() {
+                        rejoined.push(row.address);
+                    }
+                    occupied.insert(session.rejoins);
+                }
+            }
+        }
+        rejoined
     }
 
     pub(crate) fn new_devices<'found>(

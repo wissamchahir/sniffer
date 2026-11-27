@@ -33,6 +33,7 @@ const UNITS: [(u64, &str, &str); 4] = [
 ];
 
 pub(crate) const UNKNOWN: &str = "Unknown";
+pub(crate) const LOADING: &str = "Loading";
 
 pub(crate) const HELP_COMMAND: CommandText = CommandText {
     usage: "sniffer help [COMMAND] [--json]",
@@ -92,8 +93,6 @@ pub(crate) const JSON_LINES_OPTION: CommandOption = CommandOption::new(
 );
 pub(crate) const JSON_ONLY: &[CommandOption] = &[JSON_OPTION];
 pub(crate) const INTERRUPTED: &str = "You stopped Sniffer before it was ready.";
-pub(crate) const REPORTED: &str =
-    "Sniffer couldn't do all of it, and its output says what went wrong.";
 pub(crate) const NONE: &str = "none";
 pub(crate) const FILE_EXISTS: &str =
     "the file already exists, so name a file that doesn't exist yet";
@@ -123,13 +122,21 @@ impl Counted for usize {
     }
 }
 
+pub(crate) fn said(message: &Message) -> String {
+    match message {
+        Message::Code(code) => io::Error::from_raw_os_error(*code).to_string(),
+        Message::Kind(kind) => io::Error::from(*kind).to_string(),
+        Message::Text(text) => text.clone(),
+    }
+}
+
 pub(crate) fn http_stack_failure(reason: &Message) -> String {
-    format!("{HTTP_STACK_NOT_OPENED}: {}", reason.text())
+    format!("{HTTP_STACK_NOT_OPENED}: {}", said(reason))
 }
 
 pub(crate) fn unreached(reason: &Unreached) -> String {
     match reason {
-        Unreached::Said(said_reason) => said_reason.text().to_owned(),
+        Unreached::Said(said_reason) => said(said_reason),
         Unreached::NoStatusCode => "WinHTTP gave no status code".to_owned(),
         Unreached::NoNetwork => "Sniffer looks nothing up without a network".to_owned(),
     }
@@ -137,12 +144,10 @@ pub(crate) fn unreached(reason: &Unreached) -> String {
 
 pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> String {
     let counted_number = count.number();
-    let unit = if counted_number == 1 {
-        singular
-    } else {
-        plural
-    };
-    format!("{counted_number} {unit}")
+    format!(
+        "{counted_number} {}",
+        unit(counted_number, singular, plural)
+    )
 }
 
 pub(crate) fn addresses_text(addresses: &[IpAddr]) -> String {
@@ -151,6 +156,14 @@ pub(crate) fn addresses_text(addresses: &[IpAddr]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+pub(crate) fn packets_text(count: impl Counted) -> String {
+    counted(count, "packet", "packets")
+}
+
+pub(crate) fn peers_text(count: impl Counted) -> String {
+    counted(count, "peer", "peers")
 }
 
 pub(crate) fn ipv6_packets(count: impl Counted) -> String {
@@ -163,12 +176,15 @@ pub(crate) fn teredo_packets(count: impl Counted) -> String {
 
 pub(crate) fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
     let counted_number = count.number();
-    let unit = if counted_number == 1 {
-        singular
-    } else {
-        plural
-    };
-    format!("{} {unit}", text::grouped(counted_number))
+    format!(
+        "{} {}",
+        text::grouped(counted_number),
+        unit(counted_number, singular, plural)
+    )
+}
+
+fn unit<'word>(number: u64, singular: &'word str, plural: &'word str) -> &'word str {
+    if number == 1 { singular } else { plural }
 }
 
 pub(crate) fn elapsed(now: SystemTime, then: SystemTime) -> Duration {
@@ -209,14 +225,14 @@ pub(crate) fn traffic(traffic: Traffic) -> String {
     format!(
         "{}, {}",
         text::size(traffic.bytes),
-        counted(traffic.packets, "packet", "packets")
+        packets_text(traffic.packets)
     )
 }
 
 pub(crate) fn rate(rate: Rate) -> String {
     format!(
         "{}/s, {}/s",
-        counted(rate.packets, "packet", "packets"),
+        packets_text(rate.packets),
         text::size(rate.bytes)
     )
 }
@@ -232,7 +248,7 @@ pub(crate) fn utc(time: SystemTime) -> String {
 
 pub(crate) fn start_failure(failure: &StartFailure) -> String {
     match failure {
-        StartFailure::Thread(message) => message.text().to_owned(),
+        StartFailure::Thread(message) => said(message),
         StartFailure::StoppedBefore(step) => format!("it stopped before {}", step_text(*step)),
         StartFailure::FeedRefused => "the capture feed refused it".to_owned(),
     }
@@ -248,12 +264,13 @@ fn step_text(step: Step) -> String {
         Step::LookupPeers => "the lookup peers joined it".to_owned(),
         Step::ListFeed => "the list feed joined it".to_owned(),
         Step::LineFeed => "the line feed joined it".to_owned(),
+        Step::LinePeers => "the line peers joined it".to_owned(),
     }
 }
 
 pub(crate) fn cause(cause: &Cause) -> String {
     match cause {
-        Cause::Said(message) => message.text().to_owned(),
+        Cause::Said(message) => said(message),
         Cause::Unsaid => "it didn't say why".to_owned(),
     }
 }
@@ -322,7 +339,7 @@ pub(crate) fn unknown_option(given: &str) -> String {
 pub(super) fn folder_error(error: &FolderError) -> String {
     match error {
         FolderError::Unnamed => "Sniffer's cache files have no names".to_owned(),
-        FolderError::Windows(reason) => shown(reason.text()),
+        FolderError::Windows(reason) => shown(&said(reason)),
     }
 }
 

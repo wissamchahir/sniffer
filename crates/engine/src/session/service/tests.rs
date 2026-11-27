@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::{EveryAddressUnlisted, SessionService};
@@ -14,26 +14,19 @@ use crate::lock::Recovered as _;
 use crate::service::Sink;
 use crate::service::{Changes, Handle, MAILBOX_CEILING, Waited, start};
 use crate::session::numbers::tests::{REPORT, report_with};
-use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
+use crate::session::{Kind, Numbers, Owner, Phase, Session, State};
 use crate::sniffer::Sniffer;
 use crate::storage::Event as StorageEvent;
-use crate::test_support::{ManualClock, Opening, TestCapture, wi_fi};
-use crate::test_support::{Scratch, THIS_COMPUTER, TestEngine, WI_FI_DESCRIPTION, WI_FI_ID};
-use crate::test_support::{after, after_epoch};
-use crate::test_support::{has_started, until};
+use crate::testing::{ManualClock, Opening, TestCapture, wi_fi};
+use crate::testing::{PATIENCE, has_started, until};
+use crate::testing::{
+    Scratch, ScriptedOwners, THIS_COMPUTER, TestEngine, WI_FI_DESCRIPTION, WI_FI_ID,
+};
+use crate::testing::{after, after_epoch};
 
 const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
 const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
 const GOODBYE: u16 = 67;
-
-#[derive(Debug)]
-struct Companies;
-
-impl Owners for Companies {
-    fn owner(&self, _address: IpAddr) -> Owner {
-        Owner::Company
-    }
-}
 
 struct Running {
     handle: Handle<SessionService>,
@@ -105,39 +98,6 @@ impl Running {
                 .peer(address.into())
                 .map_or(0, |peer| peer.latest.received.packets)
         })
-    }
-}
-
-#[derive(Debug)]
-struct Gate {
-    visits: AtomicUsize,
-    held_at: usize,
-    release: Mutex<Option<mpsc::Receiver<()>>>,
-}
-
-impl Gate {
-    fn new(held_at: usize) -> (Self, mpsc::Sender<()>) {
-        let (sender, receiver) = mpsc::channel();
-        (
-            Self {
-                visits: AtomicUsize::new(0),
-                held_at,
-                release: Mutex::new(Some(receiver)),
-            },
-            sender,
-        )
-    }
-}
-
-impl Owners for Gate {
-    fn owner(&self, _address: IpAddr) -> Owner {
-        let visit = self.visits.fetch_add(1, Ordering::AcqRel).saturating_add(1);
-        if visit == self.held_at
-            && let Some(release) = self.release.lock().recovered().take()
-        {
-            release.recv().unwrap_or_default();
-        }
-        Owner::Unlisted
     }
 }
 
@@ -383,7 +343,7 @@ fn gives_the_session_and_each_sighting_the_owner_it_was_given() {
     let computer = computer();
     let sniffer = TestEngine::default()
         .capturing(computer)
-        .with_session(quick(), Companies)
+        .with_session(quick(), ScriptedOwners::answering(|_| Owner::Company))
         .build()
         .expect("the services start");
     assert!(has_started(&sniffer));
@@ -506,7 +466,8 @@ fn a_rejoin_reaches_history_before_the_packets_after_it() {
     let scratch = Scratch::new();
     let clock = ManualClock::default();
     let computer = on_demand();
-    let (owners, release) = Gate::new(5);
+    let (release, gate) = mpsc::channel();
+    let owners = ScriptedOwners::default().held_until(5, gate);
     let sniffer = TestEngine::default()
         .capturing(computer.clone())
         .keeping(&scratch)
@@ -659,4 +620,69 @@ fn keeps_up_with_a_burst_while_many_peers_are_known() {
         "the session did not drain its burst"
     );
     assert_eq!(handle.stop(), Ok(()));
+}
+
+#[test]
+fn stopping_saves_to_history_every_datagram_the_session_still_holds() {
+    let scratch = Scratch::new();
+    let peers = [
+        Ipv4Addr::new(203, 0, 113, 7),
+        Ipv4Addr::new(203, 0, 113, 8),
+        Ipv4Addr::new(203, 0, 113, 9),
+    ];
+    let computer = on_demand();
+    let (entered, has_entered) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let sniffer = TestEngine::default()
+        .capturing(computer.clone())
+        .keeping(&scratch)
+        .with_session(
+            quick(),
+            ScriptedOwners::default().held_telling(entered, gate),
+        )
+        .build()
+        .expect("the services start");
+    assert!(has_started(&sniffer));
+    assert!(until(&sniffer, || computer.open_count() > 0));
+    let [first, rest @ ..] = peers;
+    assert!(computer.has_delivered_to_latest(packet(first, Direction::Sent, 60)));
+    has_entered
+        .recv_timeout(PATIENCE)
+        .expect("the session holds the first datagram");
+    for peer in rest {
+        assert!(
+            computer.has_delivered_to_latest(packet(peer, Direction::Sent, 60)),
+            "{peer}"
+        );
+    }
+    let session = sniffer
+        .session_handle()
+        .expect("a session service")
+        .commands();
+    let releasing = thread::spawn(move || {
+        let deadline = Instant::now().checked_add(PATIENCE);
+        while session.is_accepting() && deadline.is_some_and(|end| Instant::now() < end) {
+            thread::yield_now();
+        }
+        release.send(())
+    });
+    assert_eq!(sniffer.stop(), Ok(()));
+    releasing
+        .join()
+        .expect("the release thread ends")
+        .expect("the session still waits for the release");
+    let again = TestEngine::default()
+        .keeping(&scratch)
+        .build()
+        .expect("the services start again");
+    for peer in peers {
+        assert!(
+            again
+                .history(peer.into())
+                .expect("history answers")
+                .is_some(),
+            "{peer}"
+        );
+    }
+    assert_eq!(again.stop(), Ok(()));
 }

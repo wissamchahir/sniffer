@@ -202,6 +202,19 @@ where
     }
 }
 #[inline]
+pub unsafe fn GetIfTable2(table: *mut PMIB_IF_TABLE2) -> windows_core::NTSTATUS {
+    windows_core::link!("iphlpapi.dll" "system" fn GetIfTable2(table : *mut PMIB_IF_TABLE2) -> windows_core::NTSTATUS);
+    unsafe { GetIfTable2(table as _) }
+}
+#[inline]
+pub unsafe fn GetIpInterfaceTable(
+    family: ADDRESS_FAMILY,
+    table: *mut PMIB_IPINTERFACE_TABLE,
+) -> windows_core::NTSTATUS {
+    windows_core::link!("iphlpapi.dll" "system" fn GetIpInterfaceTable(family : ADDRESS_FAMILY, table : *mut PMIB_IPINTERFACE_TABLE) -> windows_core::NTSTATUS);
+    unsafe { GetIpInterfaceTable(family, table as _) }
+}
+#[inline]
 pub unsafe fn GetIpNetTable2(
     family: ADDRESS_FAMILY,
     table: *mut PMIB_IPNET_TABLE2,
@@ -248,6 +261,25 @@ pub unsafe fn GetProcessMemoryInfo(
 ) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" "K32GetProcessMemoryInfo" fn GetProcessMemoryInfo(process : HANDLE, ppsmemcounters : *mut PROCESS_MEMORY_COUNTERS, cb : u32) -> windows_core::BOOL);
     unsafe { GetProcessMemoryInfo(process, ppsmemcounters as _, cb) }
+}
+#[inline]
+pub unsafe fn GetProcessTimes(
+    hprocess: HANDLE,
+    lpcreationtime: *mut FILETIME,
+    lpexittime: *mut FILETIME,
+    lpkerneltime: *mut FILETIME,
+    lpusertime: *mut FILETIME,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn GetProcessTimes(hprocess : HANDLE, lpcreationtime : *mut FILETIME, lpexittime : *mut FILETIME, lpkerneltime : *mut FILETIME, lpusertime : *mut FILETIME) -> windows_core::BOOL);
+    unsafe {
+        GetProcessTimes(
+            hprocess,
+            lpcreationtime as _,
+            lpexittime as _,
+            lpkerneltime as _,
+            lpusertime as _,
+        )
+    }
 }
 #[inline]
 pub unsafe fn GetStdHandle(nstdhandle: u32) -> HANDLE {
@@ -409,6 +441,11 @@ pub unsafe fn NotifyUnicastIpAddressChange(
     }
 }
 #[inline]
+pub unsafe fn OpenProcess(dwdesiredaccess: u32, binherithandle: bool, dwprocessid: u32) -> HANDLE {
+    windows_core::link!("kernel32.dll" "system" fn OpenProcess(dwdesiredaccess : u32, binherithandle : windows_core::BOOL, dwprocessid : u32) -> HANDLE);
+    unsafe { OpenProcess(dwdesiredaccess, binherithandle.into(), dwprocessid) }
+}
+#[inline]
 pub unsafe fn OpenThread(dwdesiredaccess: u32, binherithandle: bool, dwthreadid: u32) -> HANDLE {
     windows_core::link!("kernel32.dll" "system" fn OpenThread(dwdesiredaccess : u32, binherithandle : windows_core::BOOL, dwthreadid : u32) -> HANDLE);
     unsafe { OpenThread(dwdesiredaccess, binherithandle.into(), dwthreadid) }
@@ -422,6 +459,14 @@ pub unsafe fn Process32FirstW(hsnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> 
 pub unsafe fn Process32NextW(hsnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" fn Process32NextW(hsnapshot : HANDLE, lppe : *mut PROCESSENTRY32W) -> windows_core::BOOL);
     unsafe { Process32NextW(hsnapshot, lppe as _) }
+}
+#[inline]
+pub unsafe fn QueryProcessCycleTime(
+    processhandle: HANDLE,
+    cycletime: *mut u64,
+) -> windows_core::BOOL {
+    windows_core::link!("kernel32.dll" "system" fn QueryProcessCycleTime(processhandle : HANDLE, cycletime : *mut u64) -> windows_core::BOOL);
+    unsafe { QueryProcessCycleTime(processhandle, cycletime as _) }
 }
 #[inline]
 pub unsafe fn RegCloseKey(hkey: HKEY) -> LSTATUS {
@@ -529,24 +574,6 @@ where
             lpdata.map_or(core::ptr::null(), |slice| slice.as_ptr()),
             lpdata.map_or(0, |slice| slice.len().try_into().unwrap_or(u32::MAX)),
         )
-    }
-}
-#[inline]
-pub unsafe fn SHGetKnownFolderPath(
-    rfid: *const KNOWNFOLDERID,
-    dwflags: u32,
-    htoken: Option<HANDLE>,
-) -> windows_core::Result<windows_core::PWSTR> {
-    windows_core::link!("shell32.dll" "system" fn SHGetKnownFolderPath(rfid : *const KNOWNFOLDERID, dwflags : u32, htoken : HANDLE, ppszpath : *mut windows_core::PWSTR) -> windows_core::HRESULT);
-    unsafe {
-        let mut result__ = core::mem::zeroed();
-        SHGetKnownFolderPath(
-            rfid,
-            dwflags,
-            htoken.unwrap_or(core::mem::zeroed()) as _,
-            &mut result__,
-        )
-        .map(|| result__)
     }
 }
 #[inline]
@@ -1744,6 +1771,12 @@ pub const ERROR_SUCCESS: i32 = 0;
 pub const E_INVALIDARG: windows_core::HRESULT = windows_core::HRESULT(0x80070057_u32 as _);
 pub const E_POINTER: windows_core::HRESULT = windows_core::HRESULT(0x80004003_u32 as _);
 pub type FARPROC = Option<unsafe extern "system" fn() -> isize>;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FILETIME {
+    pub dwLowDateTime: u32,
+    pub dwHighDateTime: u32,
+}
 pub const FILE_DISPOSITION_FLAG_DELETE: i32 = 1;
 pub const FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE: i32 = 16;
 pub const FILE_DISPOSITION_FLAG_POSIX_SEMANTICS: i32 = 2;
@@ -3286,10 +3319,10 @@ pub struct IXmlNodeSerializer_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
+pub const IfOperStatusUp: IF_OPER_STATUS = 1;
 pub const KEY_READ: i32 = 131097;
 pub const KEY_SET_VALUE: i32 = 2;
 pub const KF_FLAG_DEFAULT: KNOWN_FOLDER_FLAG = 0;
-pub type KNOWNFOLDERID = windows_core::GUID;
 pub type KNOWN_FOLDER_FLAG = u32;
 pub const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: i32 = 256;
 pub const LOAD_LIBRARY_SEARCH_SYSTEM32: i32 = 2048;
@@ -3298,6 +3331,72 @@ pub type LPSOCKADDR = *mut SOCKADDR;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LSTATUS(pub i32);
 pub const MAX_PATH: i32 = 260;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MIB_IF_ROW2 {
+    pub InterfaceLuid: NET_LUID,
+    pub InterfaceIndex: NET_IFINDEX,
+    pub InterfaceGuid: windows_core::GUID,
+    pub Alias: [u16; 257],
+    pub Description: [u16; 257],
+    pub PhysicalAddressLength: u32,
+    pub PhysicalAddress: [u8; 32],
+    pub PermanentPhysicalAddress: [u8; 32],
+    pub Mtu: u32,
+    pub Type: IFTYPE,
+    pub TunnelType: TUNNEL_TYPE,
+    pub MediaType: NDIS_MEDIUM,
+    pub PhysicalMediumType: NDIS_PHYSICAL_MEDIUM,
+    pub AccessType: NET_IF_ACCESS_TYPE,
+    pub DirectionType: NET_IF_DIRECTION_TYPE,
+    pub InterfaceAndOperStatusFlags: MIB_IF_ROW2_0,
+    pub OperStatus: IF_OPER_STATUS,
+    pub AdminStatus: NET_IF_ADMIN_STATUS,
+    pub MediaConnectState: NET_IF_MEDIA_CONNECT_STATE,
+    pub NetworkGuid: NET_IF_NETWORK_GUID,
+    pub ConnectionType: NET_IF_CONNECTION_TYPE,
+    pub TransmitLinkSpeed: u64,
+    pub ReceiveLinkSpeed: u64,
+    pub InOctets: u64,
+    pub InUcastPkts: u64,
+    pub InNUcastPkts: u64,
+    pub InDiscards: u64,
+    pub InErrors: u64,
+    pub InUnknownProtos: u64,
+    pub InUcastOctets: u64,
+    pub InMulticastOctets: u64,
+    pub InBroadcastOctets: u64,
+    pub OutOctets: u64,
+    pub OutUcastPkts: u64,
+    pub OutNUcastPkts: u64,
+    pub OutDiscards: u64,
+    pub OutErrors: u64,
+    pub OutUcastOctets: u64,
+    pub OutMulticastOctets: u64,
+    pub OutBroadcastOctets: u64,
+    pub OutQLen: u64,
+}
+impl Default for MIB_IF_ROW2 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MIB_IF_ROW2_0 {
+    pub _bitfield: bool,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MIB_IF_TABLE2 {
+    pub NumEntries: u32,
+    pub Table: [MIB_IF_ROW2; 1],
+}
+impl Default for MIB_IF_TABLE2 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct MIB_IPFORWARD_ROW2 {
@@ -3318,6 +3417,61 @@ pub struct MIB_IPFORWARD_ROW2 {
     pub Origin: NL_ROUTE_ORIGIN,
 }
 impl Default for MIB_IPFORWARD_ROW2 {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MIB_IPINTERFACE_ROW {
+    pub Family: ADDRESS_FAMILY,
+    pub InterfaceLuid: NET_LUID,
+    pub InterfaceIndex: NET_IFINDEX,
+    pub MaxReassemblySize: u32,
+    pub InterfaceIdentifier: u64,
+    pub MinRouterAdvertisementInterval: u32,
+    pub MaxRouterAdvertisementInterval: u32,
+    pub AdvertisingEnabled: bool,
+    pub ForwardingEnabled: bool,
+    pub WeakHostSend: bool,
+    pub WeakHostReceive: bool,
+    pub UseAutomaticMetric: bool,
+    pub UseNeighborUnreachabilityDetection: bool,
+    pub ManagedAddressConfigurationSupported: bool,
+    pub OtherStatefulConfigurationSupported: bool,
+    pub AdvertiseDefaultRoute: bool,
+    pub RouterDiscoveryBehavior: NL_ROUTER_DISCOVERY_BEHAVIOR,
+    pub DadTransmits: u32,
+    pub BaseReachableTime: u32,
+    pub RetransmitTime: u32,
+    pub PathMtuDiscoveryTimeout: u32,
+    pub LinkLocalAddressBehavior: NL_LINK_LOCAL_ADDRESS_BEHAVIOR,
+    pub LinkLocalAddressTimeout: u32,
+    pub ZoneIndices: [u32; 16],
+    pub SitePrefixLength: u32,
+    pub Metric: u32,
+    pub NlMtu: u32,
+    pub Connected: bool,
+    pub SupportsWakeUpPatterns: bool,
+    pub SupportsNeighborDiscovery: bool,
+    pub SupportsRouterDiscovery: bool,
+    pub ReachableTime: u32,
+    pub TransmitOffload: NL_INTERFACE_OFFLOAD_ROD,
+    pub ReceiveOffload: NL_INTERFACE_OFFLOAD_ROD,
+    pub DisableDefaultRoutes: bool,
+}
+impl Default for MIB_IPINTERFACE_ROW {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MIB_IPINTERFACE_TABLE {
+    pub NumEntries: u32,
+    pub Table: [MIB_IPINTERFACE_ROW; 1],
+}
+impl Default for MIB_IPINTERFACE_TABLE {
     fn default() -> Self {
         unsafe { core::mem::zeroed() }
     }
@@ -3445,13 +3599,19 @@ pub const MibAddInstance: MIB_NOTIFICATION_TYPE = 1;
 pub const MibDeleteInstance: MIB_NOTIFICATION_TYPE = 2;
 pub const MibInitialNotification: MIB_NOTIFICATION_TYPE = 3;
 pub const MibParameterNotification: MIB_NOTIFICATION_TYPE = 0;
+pub type NDIS_MEDIUM = i32;
+pub type NDIS_PHYSICAL_MEDIUM = i32;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct NET_IFINDEX(pub u32);
+pub type NET_IF_ACCESS_TYPE = i32;
+pub type NET_IF_ADMIN_STATUS = i32;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct NET_IF_COMPARTMENT_ID(pub u32);
 pub type NET_IF_CONNECTION_TYPE = i32;
+pub type NET_IF_DIRECTION_TYPE = i32;
+pub type NET_IF_MEDIA_CONNECT_STATE = i32;
 pub type NET_IF_NETWORK_GUID = windows_core::GUID;
 pub type NET_LUID = NET_LUID_LH;
 #[repr(C)]
@@ -3491,6 +3651,12 @@ impl NET_LUID_LH_0 {
     }
 }
 pub type NL_DAD_STATE = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NL_INTERFACE_OFFLOAD_ROD {
+    pub _bitfield: bool,
+}
+pub type NL_LINK_LOCAL_ADDRESS_BEHAVIOR = i32;
 pub type NL_NEIGHBOR_STATE = i32;
 pub type NL_NETWORK_CONNECTIVITY_COST_HINT = i32;
 #[repr(C)]
@@ -3504,6 +3670,7 @@ pub struct NL_NETWORK_CONNECTIVITY_HINT {
 }
 pub type NL_NETWORK_CONNECTIVITY_LEVEL_HINT = i32;
 pub type NL_PREFIX_ORIGIN = i32;
+pub type NL_ROUTER_DISCOVERY_BEHAVIOR = i32;
 pub type NL_ROUTE_ORIGIN = i32;
 pub type NL_ROUTE_PROTOCOL = i32;
 pub type NL_SUFFIX_ORIGIN = i32;
@@ -3886,6 +4053,8 @@ pub type PIP_ADAPTER_MULTICAST_ADDRESS_XP = *mut IP_ADAPTER_MULTICAST_ADDRESS_XP
 pub type PIP_ADAPTER_PREFIX_XP = *mut IP_ADAPTER_PREFIX_XP;
 pub type PIP_ADAPTER_UNICAST_ADDRESS_LH = *mut IP_ADAPTER_UNICAST_ADDRESS_LH;
 pub type PIP_ADAPTER_WINS_SERVER_ADDRESS_LH = *mut IP_ADAPTER_WINS_SERVER_ADDRESS_LH;
+pub type PMIB_IF_TABLE2 = *mut MIB_IF_TABLE2;
+pub type PMIB_IPINTERFACE_TABLE = *mut MIB_IPINTERFACE_TABLE;
 pub type PMIB_IPNET_TABLE2 = *mut MIB_IPNET_TABLE2;
 pub type PNETWORK_CONNECTIVITY_HINT_CHANGE_CALLBACK = Option<
     unsafe extern "system" fn(
@@ -3926,6 +4095,22 @@ pub struct PROCESS_MEMORY_COUNTERS {
     pub PagefileUsage: usize,
     pub PeakPagefileUsage: usize,
 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PROCESS_MEMORY_COUNTERS_EX {
+    pub cb: u32,
+    pub PageFaultCount: u32,
+    pub PeakWorkingSetSize: usize,
+    pub WorkingSetSize: usize,
+    pub QuotaPeakPagedPoolUsage: usize,
+    pub QuotaPagedPoolUsage: usize,
+    pub QuotaPeakNonPagedPoolUsage: usize,
+    pub QuotaNonPagedPoolUsage: usize,
+    pub PagefileUsage: usize,
+    pub PeakPagefileUsage: usize,
+    pub PrivateUsage: usize,
+}
+pub const PROCESS_QUERY_LIMITED_INFORMATION: i32 = 4096;
 pub type PUCHAR = *mut u8;
 pub type PUNICAST_IPADDRESS_CHANGE_CALLBACK = Option<
     unsafe extern "system" fn(

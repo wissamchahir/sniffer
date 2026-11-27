@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd)
 destination="$root/crates/engine/src/location/geonames-cities5000.tsv"
 address=https://download.geonames.org/export/dump/cities5000.zip
 scratch=$(mktemp -d)

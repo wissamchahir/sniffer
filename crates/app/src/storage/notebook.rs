@@ -1,6 +1,7 @@
 use std::io::Write;
+use std::path::Path;
 
-use sniffer_engine::storage::{Counts, NotebookFile};
+use sniffer_engine::storage::{Counts, ImportMode, NotebookFile, Policy, SavedFile};
 
 use super::open_to_read;
 use crate::command::{
@@ -24,11 +25,11 @@ pub(super) fn export(
             .export()
             .map_err(|failure| CommandFailure::Unable(wording::export_failure(path, &failure)))
     })?;
-    let mut file = (host.create)(path)
-        .map_err(|error| CommandFailure::Unable(wording::create_failure(path, &error)))?;
-    file.write_all(export.text().as_bytes())
-        .and_then(|()| file.flush())
-        .map_err(|error| CommandFailure::Unable(wording::write_failure(path, error)))?;
+    (host.save)(
+        &SavedFile::at(Path::new(path), Policy::KeepExisting),
+        export.text().as_bytes(),
+    )
+    .map_err(|failure| CommandFailure::Unable(wording::export_unsaved(path, &failure)))?;
     let contents = export.contents();
     print(
         output,
@@ -56,7 +57,11 @@ pub(super) fn import(
         wording::IMPORT_COMMAND.options,
         wording::IMPORT_ARGUMENTS,
     )?;
-    let is_replace = given.is_given(REPLACE_FLAG);
+    let mode = if given.is_given(REPLACE_FLAG) {
+        ImportMode::Replace
+    } else {
+        ImportMode::KeepExisting
+    };
     let is_check = given.is_given(CHECK_FLAG);
     let import_path =
         path.ok_or_else(|| CommandFailure::Usage(wording::IMPORT_ARGUMENTS.to_owned()))?;
@@ -66,9 +71,9 @@ pub(super) fn import(
     })?;
     let report = with_storage(host, |storage| {
         if is_check {
-            storage.check_import(&notebook, is_replace)
+            storage.check_import(&notebook, mode)
         } else {
-            storage.import(notebook, is_replace)
+            storage.import(notebook, mode)
         }
         .map_err(CommandFailure::from)
     })?;
@@ -79,7 +84,7 @@ pub(super) fn import(
         || {
             Json::Object(vec![
                 ("is_check", Json::Flag(is_check)),
-                ("is_replace", Json::Flag(is_replace)),
+                ("is_replace", Json::Flag(mode == ImportMode::Replace)),
                 ("labels", counts_json(&report.labels)),
                 ("notes", counts_json(&report.notes)),
                 ("list_entries", counts_json(&report.lists)),

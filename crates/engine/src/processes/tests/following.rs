@@ -10,7 +10,7 @@ use crate::message::Message;
 use crate::peers::Admission;
 use crate::service::Waited;
 use crate::sniffer::Sniffer;
-use crate::test_support::{ManualClock, TestCapture, TestEngine, has_started, until};
+use crate::testing::{ManualClock, TestCapture, TestEngine, has_started, until};
 
 use crate::processes::{Endpoint, Process, ProcessName, Reading};
 
@@ -126,6 +126,32 @@ fn names_the_process_that_owns_a_peers_port_and_reads_again_only_for_a_new_sent_
         process_of(&sniffer, CLOUDFLARE) == Some(name("Discord.exe"))
     }));
     assert_eq!(reads(&capture), 2);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn reads_once_for_each_sent_port_no_process_owns_while_they_take_turns() {
+    let capture = TestCapture::opened();
+    script(&capture, Ok(reading(true)));
+    let clock = ManualClock::default();
+    let sniffer = TestEngine::default()
+        .on(&clock)
+        .capturing(capture.clone())
+        .build()
+        .expect("the services start");
+    assert!(has_started(&sniffer));
+    assert!(until(&sniffer, || reads(&capture) == 1));
+    for (kept, port, reads_by_then) in [
+        (1, 40_001, 2),
+        (2, 40_002, 3),
+        (3, 40_001, 3),
+        (4, 40_002, 3),
+    ] {
+        assert!(capture.has_delivered_to_latest(sent(CLOUDFLARE, port, Direction::Sent)));
+        assert!(until(&sniffer, || sniffer.handled().kept == kept));
+        assert_eq!(reads(&capture), reads_by_then, "{port}");
+    }
+    assert_eq!(process_of(&sniffer, CLOUDFLARE), None);
     assert_eq!(sniffer.stop(), Ok(()));
 }
 

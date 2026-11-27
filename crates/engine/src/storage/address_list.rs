@@ -5,7 +5,7 @@ use std::io::Read;
 use std::net::IpAddr;
 
 use super::files::FileFailure;
-use super::notebook_file::{LONGEST_FILE, MOST_ADDRESSES, ReadProblem, bounded};
+use super::notebook_file::{LONGEST_FILE, MOST_ADDRESSES, ReadProblem, read_bounded};
 
 const LONGEST_ADDRESS_LINE: usize = 64;
 
@@ -34,7 +34,7 @@ impl AddressList {
     }
 
     fn scan(reader: impl Read, is_checking: bool) -> Result<Self, AddressListFailure> {
-        let bytes = bounded(reader).map_err(|problem| match problem {
+        let bytes = read_bounded(reader).map_err(|problem| match problem {
             ReadProblem::TooBig => AddressListFailure::TooBig {
                 longest: LONGEST_FILE,
             },

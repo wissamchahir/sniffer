@@ -51,7 +51,7 @@ impl Shown {
             .rows
             .iter()
             .filter(|sighting| sighting.is_shown())
-            .map(|sighting| (sighting.address, group(sighting, sightings.is_measured)))
+            .map(|sighting| (sighting.address, group(sighting, sightings.is_measured())))
             .collect();
     }
 
@@ -70,6 +70,7 @@ pub(crate) struct WatchTable<'view> {
     pub(crate) columns: ColumnSet,
     pub(crate) width: Option<usize>,
     pub(crate) shown: &'view Shown,
+    pub(crate) places: super::Places,
 }
 
 struct Row<'sighting> {

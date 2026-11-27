@@ -4,13 +4,13 @@ use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
-use crate::database::{Database, DatabaseError, DatabaseRefusal, Value};
 use crate::gaps::CAPACITY;
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
 use crate::rates::{Peak, Peaks, Rate};
 use crate::sizes::Sizes;
 use crate::storage::columns::{address, time};
+use crate::storage::database::{Database, DatabaseError, DatabaseRefusal, Value};
 use crate::times::{Overview, Times};
 
 use super::counted;
@@ -428,7 +428,7 @@ fn bounded_count(saved: i64) -> Result<u32, DatabaseError> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::after_epoch;
+    use crate::testing::after_epoch;
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::Duration;
 

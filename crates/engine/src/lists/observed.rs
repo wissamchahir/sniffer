@@ -16,29 +16,12 @@ pub struct Observed {
 }
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::Ipv4Addr;
 
     use crate::hiding::{Rule, RuleBook, RuleId, Target};
     use crate::lists::Lists;
-    use crate::lists::ip_types::{
-        Answer, Classification, Hostname, IpType, LookupAnswers, Registered,
-    };
-    use crate::test_support::GOOGLE;
-
-    struct Registry(Answer<Registered>);
-
-    impl LookupAnswers for Registry {
-        fn hostname(&self, _address: IpAddr) -> Answer<Hostname<'_>> {
-            Answer::Nothing
-        }
-
-        fn registered(&self, _address: IpAddr) -> Answer<&Registered> {
-            match &self.0 {
-                Answer::Found(registered) => Answer::Found(registered),
-                Answer::Waiting | Answer::Offline | Answer::Nothing => Answer::Waiting,
-            }
-        }
-    }
+    use crate::lists::ip_types::{Answer, Classification, IpType, Registered};
+    use crate::testing::{GOOGLE, ScriptedAnswers};
 
     #[test]
     fn observes_the_network_organization_and_type_of_a_peer() {
@@ -49,11 +32,20 @@ mod tests {
         };
         let observed = lists.observe(
             Ipv4Addr::new(10, 0, 0, 1),
-            &Registry(Answer::Found(registered)),
+            &ScriptedAnswers {
+                hostname: Answer::Nothing,
+                registered: Answer::Found(Box::new(registered)),
+            },
         );
         assert_eq!(observed.organization.as_deref(), Some("Example Hosting"));
         assert_eq!(observed.classification.typing().ip_type, IpType::Local);
-        let waiting = lists.observe(Ipv4Addr::new(7, 7, 7, 7), &Registry(Answer::Waiting));
+        let waiting = lists.observe(
+            Ipv4Addr::new(7, 7, 7, 7),
+            &ScriptedAnswers {
+                hostname: Answer::Nothing,
+                registered: Answer::Waiting,
+            },
+        );
         assert_eq!(waiting.organization, None);
         assert!(matches!(
             waiting.classification,
@@ -68,7 +60,13 @@ mod tests {
             remarks: Vec::new(),
             organization: None,
         };
-        let observed = Lists::default().observe(GOOGLE, &Registry(Answer::Found(registered)));
+        let observed = Lists::default().observe(
+            GOOGLE,
+            &ScriptedAnswers {
+                hostname: Answer::Nothing,
+                registered: Answer::Found(Box::new(registered)),
+            },
+        );
         assert_eq!(observed.organization.as_deref(), Some("GOGL"));
         let book = RuleBook::from_rules(
             [

@@ -5,8 +5,8 @@ use crate::adapter::{Adapter, AdapterId, Choice};
 use crate::capture::Observation;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::npcap::Npcap;
-pub(crate) use crate::test_support::adapter;
-use crate::test_support::{self, WI_FI_DESCRIPTION};
+pub(crate) use crate::testing::adapter;
+use crate::testing::{self, WI_FI_DESCRIPTION};
 
 use super::discovery::Listing;
 use super::{Capturing, RunNumber};
@@ -16,14 +16,14 @@ pub(crate) const HOTSPOT: &str = "\\Device\\NPF_{773F8938-E387-4C49-8973-E7E2495
 pub(crate) const OTHER_HOTSPOT: &str = "\\Device\\NPF_{5F6D7EB5-C054-4B7F-BDE6-06AD4C77DA12}";
 pub(crate) const PLAYER: [u8; 4] = [74, 125, 250, 129];
 pub(crate) const BLUETOOTH: &str = "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}";
-pub(crate) const PATIENCE: Duration = test_support::PATIENCE;
+pub(crate) const PATIENCE: Duration = testing::PATIENCE;
 
 pub(crate) const HOME: [u8; 4] = [192, 168, 1, 17];
 pub(crate) const IDLE: [u8; 4] = [169, 254, 105, 10];
 pub(crate) const SHARED: [u8; 4] = [192, 168, 137, 1];
 
 pub(crate) fn npcap() -> Npcap {
-    test_support::standard()
+    testing::standard()
 }
 
 pub(crate) fn computer_adapters(

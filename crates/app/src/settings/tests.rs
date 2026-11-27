@@ -5,17 +5,19 @@ use sniffer_engine::datagram::Datagram;
 use sniffer_engine::lookups::ScriptedSystem;
 use sniffer_engine::network::ScriptedNetwork;
 use sniffer_engine::storage::refuse_setting;
-use sniffer_engine::test_support::{GOOGLE, Page, ServedPages};
+use sniffer_engine::testing::{GOOGLE, Page, ServedPages};
 
 use crate::command::tests::reference::assert_documented;
-use crate::recording;
-use crate::test_support::{self, Opening, Outcome, Scratch, TestCapture, run_creating, wi_fi};
+use crate::testing::{self, Opening, Outcome, Scratch, TestCapture, run_creating, wi_fi};
 
 const ALL_DEFAULT: &str = "Setting          Value      Default    Source   Does\n\
     capture.adapter  automatic  automatic  default  The adapter that devices, status, watch, check and record use\n\
     capture.device   all        all        default  The device whose packets count, or every device\n\
     line.target      1.1.1.1    1.1.1.1    default  The address your line pings once a second while a capture runs\n\
-    lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n";
+    lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
+    columns.city     off        off        default  Shows each peer's city, and downloads DB-IP's city file once\n\
+    columns.region   off        off        default  Shows each peer's region, and downloads DB-IP's city file once\n\
+    columns.zone     off        off        default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n";
 
 const SET_USAGE: &str = "Usage: sniffer set NAME VALUE [--json]\n";
 
@@ -26,12 +28,11 @@ fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
     run_creating(
         arguments,
         move || {
-            test_support::stepped()
+            testing::TestEngine::default()
                 .with_folders(Ok(folders.clone()))
                 .parts()
         },
         "",
-        recording::create,
     )
 }
 
@@ -63,14 +64,17 @@ fn sets_the_line_target_and_lists_it_as_yours() {
          capture.adapter  automatic  automatic  default  The adapter that devices, status, watch, check and record use\n\
          capture.device   all        all        default  The device whose packets count, or every device\n\
          line.target      9.9.9.9    1.1.1.1    you      The address your line pings once a second while a capture runs\n\
-         lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n"
+         lookups.enabled  on         on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
+         columns.city     off        off        default  Shows each peer's city, and downloads DB-IP's city file once\n\
+         columns.region   off        off        default  Shows each peer's region, and downloads DB-IP's city file once\n\
+         columns.zone     off        off        default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n"
     );
     let listed = run(&scratch, &["settings", "--json"]);
     assert_eq!(
         (listed.code, listed.output.as_str(), listed.errors.as_str()),
         (
             0,
-            "{\"settings\":[{\"name\":\"capture.adapter\",\"value\":\"automatic\",\"default\":\"automatic\",\"source\":\"default\"},{\"name\":\"capture.device\",\"value\":\"all\",\"default\":\"all\",\"source\":\"default\"},{\"name\":\"line.target\",\"value\":\"9.9.9.9\",\"default\":\"1.1.1.1\",\"source\":\"you\"},{\"name\":\"lookups.enabled\",\"value\":\"on\",\"default\":\"on\",\"source\":\"default\"}]}\n",
+            "{\"settings\":[{\"name\":\"capture.adapter\",\"value\":\"automatic\",\"default\":\"automatic\",\"source\":\"default\"},{\"name\":\"capture.device\",\"value\":\"all\",\"default\":\"all\",\"source\":\"default\"},{\"name\":\"line.target\",\"value\":\"9.9.9.9\",\"default\":\"1.1.1.1\",\"source\":\"you\"},{\"name\":\"lookups.enabled\",\"value\":\"on\",\"default\":\"on\",\"source\":\"default\"},{\"name\":\"columns.city\",\"value\":\"off\",\"default\":\"off\",\"source\":\"default\"},{\"name\":\"columns.region\",\"value\":\"off\",\"default\":\"off\",\"source\":\"default\"},{\"name\":\"columns.zone\",\"value\":\"off\",\"default\":\"off\",\"source\":\"default\"}]}\n",
             ""
         )
     );
@@ -99,7 +103,10 @@ fn says_a_setting_s_value_in_its_own_form() {
          capture.adapter  {ABC}              automatic  you      The adapter that devices, status, watch, check and record use\n\
          capture.device   A4:FC:77:01:02:03  all        you      The device whose packets count, or every device\n\
          line.target      1.1.1.1            1.1.1.1    default  The address your line pings once a second while a capture runs\n\
-         lookups.enabled  off                on         you      Whether Sniffer asks RDAP and reverse DNS about a peer's address\n"
+         lookups.enabled  off                on         you      Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
+         columns.city     off                off        default  Shows each peer's city, and downloads DB-IP's city file once\n\
+         columns.region   off                off        default  Shows each peer's region, and downloads DB-IP's city file once\n\
+         columns.zone     off                off        default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n"
     );
 }
 
@@ -146,7 +153,7 @@ fn refuses_a_setting_it_does_not_have_and_a_wrong_number_of_arguments() {
     assert_eq!(
         unknown.errors,
         format!(
-            "line.targets isn't a setting. The settings are capture.adapter, capture.device, line.target, lookups.enabled.\n{SET_USAGE}"
+            "line.targets isn't a setting. The settings are capture.adapter, capture.device, line.target, lookups.enabled, columns.city, columns.region, columns.zone.\n{SET_USAGE}"
         )
     );
     for arguments in [
@@ -183,7 +190,10 @@ fn choose_remembers_the_first_two_settings_as_yours() {
          capture.adapter  {ABC}              automatic  you      The adapter that devices, status, watch, check and record use\n\
          capture.device   A4:FC:77:01:02:03  all        you      The device whose packets count, or every device\n\
          line.target      1.1.1.1            1.1.1.1    default  The address your line pings once a second while a capture runs\n\
-         lookups.enabled  on                 on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n"
+         lookups.enabled  on                 on         default  Whether Sniffer asks RDAP and reverse DNS about a peer's address\n\
+         columns.city     off                off        default  Shows each peer's city, and downloads DB-IP's city file once\n\
+         columns.region   off                off        default  Shows each peer's region, and downloads DB-IP's city file once\n\
+         columns.zone     off                off        default  Shows each peer's time zone and local time, and downloads DB-IP's city file once\n"
     );
 }
 
@@ -248,7 +258,7 @@ fn run_with_a_peer(
     run_creating(
         arguments,
         move || {
-            test_support::stepped()
+            testing::TestEngine::default()
                 .with_folders(Ok(folders.clone()))
                 .watching(ScriptedNetwork::serving(cloned_pages.clone()))
                 .resolving(cloned_lookups.clone())
@@ -261,7 +271,6 @@ fn run_with_a_peer(
                 .parts()
         },
         "",
-        recording::create,
     )
 }
 

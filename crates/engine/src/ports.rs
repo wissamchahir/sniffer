@@ -211,7 +211,7 @@ impl PortTrail {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::test_support::fixed;
+    use crate::testing::fixed;
     use proptest::prelude::*;
 
     use super::{BETWEEN_LIMIT, Players, PortTrail};

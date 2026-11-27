@@ -1,11 +1,14 @@
 # JSON output
 
 With `--json`, a command prints the JSON in the samples below.
-A command that takes `--json` needs a sample here that parses, and each test that runs it with `--json` calls `assert_documented` to check that every key it prints is in its sample.
+A command that takes `--json` needs a sample here that parses.
+At least one test runs each such command with `--json` and checks that every key it prints is in its sample.
+It checks through `assert_documented`, or through `assert_documented_with_rows` for rows that hold the saved columns.
 
 ## Errors
 
 With `--json`, a failure writes `{"error":{"code":"...","message":"..."}}` and a line break to the error output, and the exit code stays the one the failure has.
+When Sniffer then can't stop its services cleanly, it writes a second such line, with the code `unable`, that says why.
 A test fails when this table and the failures in `CommandFailure` differ.
 
 | Code               | Exit code | Means                                                                              |
@@ -17,7 +20,7 @@ A test fails when this table and the failures in `CommandFailure` differ.
 | `late`             | 1         | A service didn't answer in time, such as a capture that didn't start in 30 seconds |
 | `ambiguous_peer`   | 3         | `--peer` named a label that more than one peer has, and the message lists them     |
 | `interrupted`      | 1         | You pressed Ctrl+C or closed the window before Sniffer was ready                   |
-| `reported`         | 1         | Sniffer couldn't do all of it, and the JSON on the normal output says why          |
+| `reported`         | 1         | Sniffer couldn't do all of it, and the message names what fell short               |
 
 ## Samples
 
@@ -43,7 +46,7 @@ From a test run of `sniffer help watch --json`, cut to one option and one exampl
 {
   "name": "watch",
   "usage": "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--columns (players | all)] [--save FILE] [--process NAME] [--json]",
-  "summary": "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state",
+  "summary": "Captures on an adapter and prints the peer table each time it changes",
   "options": [
     {
       "option": "--for",
@@ -221,6 +224,10 @@ From a test run of `sniffer status --json` on a PC whose Mobile hotspot is on:
 }
 ```
 
+`npcap` is `checking`, `ready`, `missing`, `broken` or `outdated`, and `npcap_access` is `standard_user` or `administrators`.
+`state` is `stopped`, `capturing`, `paused` or `failed`.
+The adapter's `origin` is `this-pc`, `mobile-hotspot`, `internet-connection-sharing` or `chosen`.
+
 ### `sniffer check`
 
 From a test run of `sniffer check --json` on a PC with console sharing off:
@@ -255,6 +262,8 @@ From a test run of `sniffer check --json` where Windows reported a Wi-Fi signal 
   "problems": []
 }
 ```
+
+A problem's `kind` is `npcap`, `adapters_unlisted`, `sharing_off`, `wrong_adapter`, `adapter_went_away`, `capture_failed`, `no_console_seen`, `unread_traffic`, `device_filter`, `every_peer_hidden` or `only_servers`.
 
 ### `sniffer watch`
 
@@ -300,8 +309,8 @@ From a test run of `sniffer list --add Friends --from addresses.txt --check --js
 {
   "list": "Friends",
   "is_check": true,
-  "added": 1,
-  "kept": 1,
+  "added": 0,
+  "kept": 0,
   "replaced": 0,
   "refused_lines": [2]
 }
@@ -324,6 +333,7 @@ From a test run of `sniffer alerts --json` after `sniffer alerts --line-loss on`
   "alerts": [
     { "name": "new-peer", "is_on": false },
     { "name": "listed-peer", "is_on": false },
+    { "name": "listed-rejoin", "is_on": false },
     { "name": "new-device", "is_on": false },
     { "name": "line-loss", "is_on": true }
   ]
@@ -359,6 +369,24 @@ From a test run of `sniffer settings --json` after `sniffer set line.target 9.9.
       "name": "lookups.enabled",
       "value": "on",
       "default": "on",
+      "source": "default"
+    },
+    {
+      "name": "columns.city",
+      "value": "off",
+      "default": "off",
+      "source": "default"
+    },
+    {
+      "name": "columns.region",
+      "value": "off",
+      "default": "off",
+      "source": "default"
+    },
+    {
+      "name": "columns.zone",
+      "value": "off",
+      "default": "off",
       "source": "default"
     }
   ]
@@ -447,10 +475,7 @@ From a test run of `sniffer peer --peer 74.125.250.129 --json` after a capture, 
         "received_gap_lower_quartile": null,
         "received_gap_median": null,
         "received_gap_upper_quartile": null,
-        "received_gap_largest": null,
-        "hop_limit": null,
-        "hops": null,
-        "hops_changes": null
+        "received_gap_largest": null
       }
     ]
   }
@@ -506,7 +531,7 @@ From a test run of `sniffer analyse test.recording --json` on a recording paused
 ```json
 {
   "recording": "test.recording",
-  "observed_seconds": 2,
+  "observed_seconds": 2.7,
   "runs": 2,
   "packets": 2,
   "ending": "ended",
@@ -527,10 +552,13 @@ From a test run of `sniffer analyse test.recording --json` on a recording paused
     }
   ],
   "lobbies": null,
-  "report": "# Recording test.recording\n\n## Recording\n\n- Observed for 2.000000 s, in 2 runs, 2 packets, ended\n",
-  "numbers": "## Session numbers\n\n- Recording: test.recording, 2.000000 s, 2 packets\n"
+  "report": "# Recording test.recording\n\n## Recording\n\n- Observed for 2.700000 s, in 2 runs, 2 packets, ended\n",
+  "numbers": "## Session numbers\n\n- Recording: test.recording, 2.700000 s, 2 packets\n"
 }
 ```
+
+`ending` is `ended`, `cut` or `unended`.
+Each item of `kernel` holds a `run` and the `received` and `dropped` counts the kernel last reported for that run, as in `{"run":1,"received":530,"dropped":2}`.
 
 From a test recording whose numbers run the session model, `lobbies` reads like this:
 
@@ -577,6 +605,8 @@ From a test run of `sniffer details 2001:4860:4860::8888 --json`:
   "lookups_problem": null
 }
 ```
+
+`registration` and `hostname_lookup` are each `found`, `nothing`, `pending`, `offline` or `failed`.
 
 ### `sniffer type`
 
@@ -717,6 +747,8 @@ From a test run of `sniffer lists --try cloudflare --from https://example.com/pa
 }
 ```
 
+A list's `age` is `not_downloaded`, `built_in`, `updated` or `unknown`.
+
 ### `sniffer ping`
 
 From a test run of `sniffer ping 203.0.113.7 --json`:
@@ -730,6 +762,9 @@ From a test run of `sniffer ping 203.0.113.7 --json`:
 {"kind":"tally","sent":4,"answered":3,"lost":1,"smallest_seconds":0,"average_seconds":0.008,"largest_seconds":0.013,"is_interrupted":false}
 ```
 
+A `reply` is `answered`, `hop_limit_exceeded`, `unreachable`, `timed_out` or `failed`.
+An `unreachable` is `network`, `host`, `protocol` or `port`.
+
 ### `sniffer traceroute`
 
 From a test run of `sniffer traceroute 203.0.113.7 --json` that a router stopped at hop 2:
@@ -740,6 +775,8 @@ From a test run of `sniffer traceroute 203.0.113.7 --json` that a router stopped
 {"kind":"hop","hop":2,"replies":[{"reply":"unreachable","from":"198.51.100.9","delay_seconds":0.006,"unreachable":"network","code":null},{"reply":"unreachable","from":"198.51.100.9","delay_seconds":0.006,"unreachable":"network","code":null},{"reply":"timed_out","from":null,"delay_seconds":null,"unreachable":null,"code":null}]}
 {"kind":"end","ending":"unreachable","last_hop":2,"from":"198.51.100.9","unreachable":"network","code":null}
 ```
+
+The `ending` is `reached`, `unreachable`, `failed`, `out_of_hops` or `interrupted`.
 
 ### `sniffer logs`
 
@@ -752,7 +789,8 @@ From a test run of `sniffer logs --json`:
 
 ## Saved columns
 
-The header of the file `watch --save` and `export` write, whose columns a test compares with the engine's:
+Each row of `peers` in `watch` and `types`, of `peers` in `type` and of `sighting` in `peer` has these columns as its keys, and so does each row `watch --save` writes to a .json file.
+The header of the .csv file `watch --save` writes, whose columns a test compares with the engine's:
 
 ```text
 address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,sent_packets_peak,sent_packets_peak_bytes,sent_packets_peak_at,sent_bytes_peak_packets,sent_bytes_peak,sent_bytes_peak_at,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,received_packets_peak,received_packets_peak_bytes,received_packets_peak_at,received_bytes_peak_packets,received_bytes_peak,received_bytes_peak_at,remote_ports_first,remote_ports_last,remote_ports_between,remote_ports_has_more,remote_ports_changes,local_ports_first,local_ports_last,local_ports_between,local_ports_has_more,local_ports_changes,received_gap_count,received_gap_smallest,received_gap_lower_quartile,received_gap_median,received_gap_upper_quartile,received_gap_largest,hop_limit,hops,hops_changes,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,owner,process,session_kind,session_state,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds

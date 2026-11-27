@@ -34,14 +34,14 @@ struct WinHttpHandle(HINTERNET);
 unsafe impl Send for WinHttpHandle {}
 
 impl WinHttpHandle {
-    fn new(handle: HINTERNET) -> Result<Self, String> {
+    fn new(handle: HINTERNET) -> Result<Self, Message> {
         if handle.0.is_null() {
-            return Err(sniffer_bindings::Error::from_thread().to_string());
+            return Err(described(sniffer_bindings::Error::from_thread()));
         }
         Ok(Self(handle))
     }
 
-    fn set_option(&self, option: i32, bytes: Option<&[u8]>) -> Result<(), String> {
+    fn set_option(&self, option: i32, bytes: Option<&[u8]>) -> Result<(), Message> {
         let (buffer, length) = match bytes {
             Some(value_bytes) => (
                 value_bytes.as_ptr().cast_mut().cast(),
@@ -65,11 +65,11 @@ impl Drop for WinHttpHandle {
 struct HttpSession(WinHttpHandle);
 
 impl HttpSession {
-    fn open() -> Result<Self, String> {
+    fn open() -> Result<Self, Message> {
         Self::open_with(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY)
     }
 
-    fn open_with(access: i32) -> Result<Self, String> {
+    fn open_with(access: i32) -> Result<Self, Message> {
         let agent = wide(concat!("Sniffer/", env!("CARGO_PKG_VERSION")));
         let session = Self(WinHttpHandle::new(unsafe {
             WinHttpOpen(
@@ -91,7 +91,7 @@ impl HttpSession {
         Ok(session)
     }
 
-    fn set_timeouts(&self, milliseconds: i32) -> Result<(), String> {
+    fn set_timeouts(&self, milliseconds: i32) -> Result<(), Message> {
         unsafe {
             WinHttpSetTimeouts(
                 self.0.0,
@@ -109,7 +109,7 @@ impl HttpSession {
         )
     }
 
-    fn connect(&self, address: &HttpsAddress) -> Result<HttpConnection, String> {
+    fn connect(&self, address: &HttpsAddress) -> Result<HttpConnection, Message> {
         let host = wide(address.host().text());
         Ok(HttpConnection(WinHttpHandle::new(unsafe {
             WinHttpConnect(
@@ -130,11 +130,11 @@ impl HttpSession {
 struct HttpConnection(WinHttpHandle);
 
 impl HttpConnection {
-    fn get(&self, address: &HttpsAddress) -> Result<ExchangeRequest, String> {
+    fn get(&self, address: &HttpsAddress) -> Result<ExchangeRequest, Message> {
         self.open(address, WINHTTP_FLAG_SECURE)
     }
 
-    fn open(&self, address: &HttpsAddress, flags: i32) -> Result<ExchangeRequest, String> {
+    fn open(&self, address: &HttpsAddress, flags: i32) -> Result<ExchangeRequest, Message> {
         let object = wide(address.object());
         let request = ExchangeRequest(WinHttpHandle::new(unsafe {
             WinHttpOpenRequest(
@@ -172,7 +172,7 @@ impl HttpConnection {
 struct ExchangeRequest(WinHttpHandle);
 
 impl ExchangeRequest {
-    fn send(&self, headers: &[Header]) -> Result<(), String> {
+    fn send(&self, headers: &[Header]) -> Result<(), Message> {
         let encoded_headers: Vec<u16> = headers
             .iter()
             .map(Header::line)
@@ -202,7 +202,7 @@ impl ExchangeRequest {
         .ok()
     }
 
-    fn final_address(&self) -> Result<String, String> {
+    fn final_address(&self) -> Result<String, Message> {
         text(|buffer, length| {
             unsafe {
                 WinHttpQueryOption(self.0.0, WINHTTP_OPTION_URL.cast_unsigned(), buffer, length)
@@ -244,13 +244,13 @@ pub struct WindowsExchange {
 }
 
 impl WindowsExchange {
-    pub fn open() -> Result<Self, String> {
+    pub fn open() -> Result<Self, Message> {
         Ok(Self {
             session: HttpSession::open()?,
         })
     }
 
-    fn send(&self, outgoing: &Outgoing<'_>) -> Result<Exchanged, String> {
+    fn send(&self, outgoing: &Outgoing<'_>) -> Result<Exchanged, Message> {
         self.session.set_timeouts(milliseconds(outgoing.budget()))?;
         let connection = self.session.connect(outgoing.address)?;
         let request = connection.get(outgoing.address)?;
@@ -264,11 +264,11 @@ impl WindowsExchange {
 
 impl Exchange for WindowsExchange {
     fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, Unreached> {
-        let exchanged = self.send(outgoing).map_err(said)?;
+        let exchanged = self.send(outgoing).map_err(Unreached::Said)?;
         let request = &exchanged.request;
         Ok(Incoming {
             status: request.status().ok_or(Unreached::NoStatusCode)?,
-            final_address: request.final_address().map_err(said)?,
+            final_address: request.final_address().map_err(Unreached::Said)?,
             received: SystemTime::now(),
             headers: request.headers(),
             body: Box::new(Body(exchanged)),
@@ -308,10 +308,6 @@ impl Read for Body {
     }
 }
 
-fn said(reason: String) -> Unreached {
-    Unreached::Said(Message::new(reason))
-}
-
 fn text(
     query: impl Fn(Option<*mut c_void>, *mut u32) -> sniffer_bindings::Result<()>,
 ) -> sniffer_bindings::Result<String> {
@@ -327,8 +323,8 @@ fn text(
     ))
 }
 
-fn described(error: impl Display) -> String {
-    error.to_string()
+fn described(error: impl Display) -> Message {
+    Message::new(error.to_string())
 }
 
 fn wide(text: &str) -> Vec<u16> {

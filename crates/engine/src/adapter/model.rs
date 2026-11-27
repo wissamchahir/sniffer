@@ -55,11 +55,23 @@ impl fmt::Display for InterfaceAddress {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Link {
+    #[default]
+    Unread,
+    Disconnected,
+    Connected {
+        is_hardware: bool,
+        is_forwarding: bool,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Adapter {
     pub name: String,
     pub description: String,
     pub addresses: Vec<InterfaceAddress>,
+    pub link: Link,
 }
 
 impl Adapter {
@@ -99,6 +111,30 @@ impl Adapter {
             .find(|interface| IpAddr::V4(interface.address) == wanted)
     }
 
+    pub(super) fn sharing(
+        &self,
+        interface: InterfaceAddress,
+        internet_address: Option<IpAddr>,
+    ) -> Option<Sharing> {
+        match (
+            console_sharing(&self.description, interface.address),
+            self.link,
+        ) {
+            (Some(Sharing::MobileHotspot), Link::Disconnected) => None,
+            (Some(sharing), _) => Some(sharing),
+            (
+                None,
+                Link::Connected {
+                    is_hardware: true,
+                    is_forwarding: true,
+                },
+            ) => (!interface.address.is_link_local()
+                && internet_address.is_some_and(|internet| self.address(internet).is_none()))
+            .then_some(Sharing::Forwarding),
+            (None, Link::Unread | Link::Disconnected | Link::Connected { .. }) => None,
+        }
+    }
+
     pub(super) fn capture(&self, interface: InterfaceAddress, origin: Origin) -> CaptureAdapter {
         CaptureAdapter {
             name: self.name.clone(),
@@ -134,6 +170,7 @@ impl Adapter {
             name,
             description,
             addresses,
+            link: Link::Unread,
         })
     }
 }
@@ -153,7 +190,6 @@ pub enum NetmaskProblem {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListFailure {
-    NotLoaded,
     Npcap(NpcapError),
     ConsoleNetmask {
         adapter: String,
@@ -216,7 +252,7 @@ impl CaptureAdapter {
     }
 }
 
-pub(super) fn console_sharing(description: &str, address: Ipv4Addr) -> Option<Sharing> {
+fn console_sharing(description: &str, address: Ipv4Addr) -> Option<Sharing> {
     if description.starts_with(HOTSPOT_DESCRIPTION) {
         (!address.is_link_local()).then_some(Sharing::MobileHotspot)
     } else {
@@ -276,5 +312,16 @@ fn console_netmask_problem(
 pub fn list(loaded: &NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
     let devices = libpcap::Device::list(loaded)
         .map_err(|error| ListFailure::Npcap(NpcapError::from(error)))?;
-    devices.into_iter().map(Adapter::try_from).collect()
+    let links = super::windows::links();
+    devices
+        .into_iter()
+        .map(|device| {
+            let mut adapter = Adapter::try_from(device)?;
+            adapter.link = links
+                .iter()
+                .find(|(id, _)| *id == adapter.id())
+                .map_or(Link::Unread, |(_, link)| *link);
+            Ok(adapter)
+        })
+        .collect()
 }

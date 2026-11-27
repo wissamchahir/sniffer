@@ -13,6 +13,10 @@ _Avoid_: Player (a peer's kind), host, node
 A peer's kind: a public address that sends and receives, outside every company list or on the game port.
 _Avoid_: User, gamer
 
+**Unconfirmed**:
+A peer's kind: an address outside every company list, or on the game port, that hasn't yet both sent and received.
+_Avoid_: Pending, unknown
+
 **Game port**:
 A console port the game's players use, learned from unlisted peers heard both ways, or a port a peer uses at both ends.
 _Avoid_: Player port
@@ -26,7 +30,7 @@ A peer's kind, shown as "Service": any company server that is not a relay.
 _Avoid_: Server
 
 **Join**:
-One stay of a peer, from its first packet to its last, ended by going away for longer than any player still in the session.
+One stay of a peer, from its first packet to its last, ended by a packet either way of the goodbye size the session numbers measured, while the peer is a player.
 _Avoid_: Connection, visit
 
 **Rejoin**:
@@ -56,12 +60,20 @@ _Avoid_: Attempt
 The model that sorts a capture's peers into kinds and states, from the session numbers.
 _Avoid_: Sniff (a sniff is the saved capture, not the model)
 
+**Peer state**:
+Where the session puts a peer: joined, left, paused or no direct link; in code, one `session::State`.
+_Avoid_: Status
+
+**Lobby**:
+The players the session counts as joined, and the addresses first heard since the previous lobby ended that have no direct link.
+_Avoid_: Room, match
+
 **Session numbers**:
 The times and counts behind the kinds and states, each measured by the analyser from a real recording.
 _Avoid_: Thresholds, constants
 
 **Flow**:
-What a peer's datagrams add up to: the traffic and rates each way, the gaps between received packets and the ports each side used; a peer keeps one for the run, and each of its joins keeps one in history.
+What a peer's datagrams add up to: the traffic and rates each way, the gaps between received packets, the ports each side used, the hop limits it arrives with and the players behind it; a peer keeps one for the run, and each of its joins keeps one in history.
 _Avoid_: Stats, connection
 
 **Recording**:
@@ -75,7 +87,7 @@ Everything you wrote on the PC: labels, notes, lists, hide rules and settings, i
 _Avoid_: Database, profile
 
 **Setting**:
-A value the notebook keeps by name for this PC: the adapter, device and mirroring choices, the line target, the lookups switch and each alert switch; in code, one `SettingValue`.
+A value the notebook keeps by name for this PC: the adapter, device and mirroring choices, the line target, the lookups switch, each place column's switch and each alert switch; in code, one `SettingValue`.
 _Avoid_: Option, preference, config
 
 **History**:
@@ -95,8 +107,16 @@ A rule that takes matching peers out of the watch table, by address, block, netw
 _Avoid_: Filter, block rule
 
 **Rule number**:
-The number a hide rule keeps for life, kept in the stored format.
+The number a hide rule keeps for life, kept in the stored format; in code, `RuleId`.
 _Avoid_: Rule ID shown to users
+
+**Alert**:
+A Windows notification Sniffer raises for a new peer, a listed peer, a new device or your line losing packets, each behind its own switch; in code, one `AlertKind`.
+_Avoid_: Warning, notice
+
+**Mirroring**:
+The capture choice that turns on Npcap's promiscuous mode, so the adapter also hands over frames addressed to other devices.
+_Avoid_: Promiscuous, sniffing mode
 
 **Line**:
 The service that pings your own connection, so you see its lag beside the peers'.
@@ -149,7 +169,7 @@ One thread of the engine that owns one kind of state, such as capturing, lookups
 _Avoid_: Actor, worker (a worker is a thread a service starts)
 
 **Feed**:
-The stream a capture sends every other service: Started, Resumed, Datagram, Paused and Closed.
+The stream a capture sends the services that subscribe to it: Started, Resumed, Datagram, Paused and Closed.
 _Avoid_: Channel, event stream
 
 **Changes**:

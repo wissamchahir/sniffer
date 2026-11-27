@@ -19,6 +19,6 @@ pub use run::{
     CaptureState, Closing, Feed, PauseAnswer, PauseReason, ResumeAnswer, Run, RunNumber,
     StartAnswer,
 };
-pub use service::{CaptureService, CaptureSystem, Command, Event, Subscription};
+pub use service::{CaptureService, CaptureSystem, Command, Event, LoadedCapture, Subscription};
 pub use snapshot::{Adapters, Handled, Snapshot};
 pub use state::Capturing;

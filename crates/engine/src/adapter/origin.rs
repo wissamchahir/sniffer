@@ -2,6 +2,7 @@
 pub enum Sharing {
     MobileHotspot,
     InternetConnectionSharing,
+    Forwarding,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,10 +13,11 @@ pub enum Origin {
 }
 
 impl Origin {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::ThisComputer,
         Self::Console(Sharing::MobileHotspot),
         Self::Console(Sharing::InternetConnectionSharing),
+        Self::Console(Sharing::Forwarding),
         Self::Chosen,
     ];
 
@@ -25,6 +27,7 @@ impl Origin {
             Self::ThisComputer => "this-pc",
             Self::Console(Sharing::MobileHotspot) => "mobile-hotspot",
             Self::Console(Sharing::InternetConnectionSharing) => "internet-connection-sharing",
+            Self::Console(Sharing::Forwarding) => "forwarding",
             Self::Chosen => "chosen",
         }
     }

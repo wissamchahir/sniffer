@@ -1,8 +1,10 @@
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::io;
 use std::mem::size_of;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ptr;
+use std::thread::LocalKey;
 use std::time::Duration;
 
 use sniffer_bindings::as_u16;
@@ -76,6 +78,11 @@ struct EchoBuffer<Answer> {
     tail: [u8; TAIL_BYTES],
 }
 
+thread_local! {
+    static IPV4_HANDLE: RefCell<Option<EchoHandle>> = const { RefCell::new(None) };
+    static IPV6_HANDLE: RefCell<Option<EchoHandle>> = const { RefCell::new(None) };
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WindowsPinger;
 
@@ -131,6 +138,18 @@ impl EchoHandle {
     fn open(created: HANDLE) -> Option<Self> {
         opened(created).map(Self)
     }
+
+    fn kept(
+        slot: &'static LocalKey<RefCell<Option<Self>>>,
+        create: impl FnOnce() -> HANDLE,
+    ) -> Option<Self> {
+        slot.with_borrow_mut(Option::take)
+            .or_else(|| Self::open(create()))
+    }
+
+    fn keep(self, slot: &'static LocalKey<RefCell<Option<Self>>>) {
+        slot.with_borrow_mut(|kept| *kept = Some(self));
+    }
 }
 
 impl Drop for EchoHandle {
@@ -161,7 +180,7 @@ fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
     let request = [0_u8; REQUEST_BYTES];
     let mut reply = EchoBuffer::<EchoReply>::default();
     let options = hop_limit.map(RequestOptions::limiting);
-    let Some(echo_handle) = EchoHandle::open(unsafe { IcmpCreateFile() }) else {
+    let Some(echo_handle) = EchoHandle::kept(&IPV4_HANDLE, || unsafe { IcmpCreateFile() }) else {
         return Reply::Failed { code: last_error() };
     };
     let replies = unsafe {
@@ -181,7 +200,7 @@ fn echo_ipv4(address: Ipv4Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         )
     };
     let error = last_error();
-    drop(echo_handle);
+    echo_handle.keep(&IPV4_HANDLE);
     Heard {
         replies,
         error,
@@ -206,7 +225,7 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         ..SOCKADDR_IN6::default()
     };
     destination.sin6_addr.u.Byte = address.octets();
-    let Some(echo_handle) = EchoHandle::open(unsafe { Icmp6CreateFile() }) else {
+    let Some(echo_handle) = EchoHandle::kept(&IPV6_HANDLE, || unsafe { Icmp6CreateFile() }) else {
         return Reply::Failed { code: last_error() };
     };
     let replies = unsafe {
@@ -226,7 +245,7 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
         )
     };
     let error = last_error();
-    drop(echo_handle);
+    echo_handle.keep(&IPV6_HANDLE);
     let words = reply.reply.Address.sin6_addr;
     Heard {
         replies,
@@ -241,9 +260,11 @@ fn echo_ipv6(address: Ipv6Addr, timeout: Duration, hop_limit: Option<u8>) -> Rep
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::mem::size_of;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ptr;
+    use std::thread::LocalKey;
     use std::time::{Duration, Instant};
 
     use sniffer_bindings::{
@@ -252,11 +273,11 @@ mod tests {
         IP_REQ_TIMED_OUT, IP_SUCCESS, IP_TTL_EXPIRED_TRANSIT,
     };
 
-    use super::{Heard, WindowsPinger, ipv6_from, opened};
+    use super::{EchoHandle, Heard, WindowsPinger, ipv6_from, opened};
     use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger as _, Reply, Unreachable};
     use crate::ping::{INTERVAL, Prober, Request};
     use crate::service::Clock;
-    use crate::test_support;
+    use crate::testing;
 
     const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
     const ERROR_NOT_SUPPORTED: u32 = 50;
@@ -348,11 +369,11 @@ mod tests {
     #[test]
     fn measurements_names_the_echo_payload_and_reply_space() {
         assert_eq!(
-            test_support::measurement("The echo's payload"),
+            testing::measurement("The echo's payload"),
             Some(u64::try_from(super::REQUEST_BYTES).expect("the payload fits a u64"))
         );
         assert_eq!(
-            test_support::measurement("The echo reply's spare room"),
+            testing::measurement("The echo reply's spare room"),
             Some(u64::try_from(super::ICMP_ERROR_MESSAGE_BYTES).expect("the room fits a u64"))
         );
         assert_eq!(
@@ -380,6 +401,27 @@ mod tests {
         let gaps = INTERVAL * (count - 1);
         assert!(elapsed >= gaps, "{elapsed:?}");
         assert!(elapsed < gaps + INTERVAL, "{elapsed:?}");
+    }
+
+    #[test]
+    fn keeps_one_handle_for_each_family_across_the_echoes_of_a_thread() {
+        let kept = |slot: &'static LocalKey<RefCell<Option<EchoHandle>>>| {
+            slot.with_borrow(|handle| handle.as_ref().map(|present_handle| present_handle.0))
+        };
+        let loopbacks = [
+            (IpAddr::V4(Ipv4Addr::LOCALHOST), &super::IPV4_HANDLE),
+            (IpAddr::V6(Ipv6Addr::LOCALHOST), &super::IPV6_HANDLE),
+        ];
+        for (loopback, slot) in loopbacks {
+            assert_eq!(kept(slot), None, "{loopback}");
+            let first = WindowsPinger.echo(loopback, ECHO_TIMEOUT, None);
+            assert_ne!(first.failure_code(), Some(0), "{first:?}");
+            let handle = kept(slot);
+            assert!(handle.is_some(), "{loopback}");
+            let second = WindowsPinger.echo(loopback, ECHO_TIMEOUT, None);
+            assert_ne!(second.failure_code(), Some(0), "{second:?}");
+            assert_eq!(kept(slot), handle, "{loopback}");
+        }
     }
 
     #[test]

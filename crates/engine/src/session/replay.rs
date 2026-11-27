@@ -2,7 +2,7 @@
 mod tests {
     use std::io::Cursor;
     use std::iter;
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::Ipv4Addr;
     use std::ops::Range;
     use std::time::Duration;
 
@@ -18,23 +18,13 @@ mod tests {
     use crate::recording::{self, Entry, Note, Opening, ReadError, RunStatistics};
     use crate::session::numbers::tests::{REPORT, report_with};
     use crate::session::{
-        EveryAddressUnlisted, Kind, Measurement, Numbers, Owner, Owners, Phase, Refusal, Session,
-        State,
+        EveryAddressUnlisted, Kind, Measurement, Numbers, Phase, Refusal, Session, State,
     };
-    use crate::test_support::at;
-    use crate::test_support::{INTERNET_PEER, WI_FI_ID, recording_text};
+    use crate::testing::at;
+    use crate::testing::{INTERNET_PEER, ScriptedOwners, WI_FI_ID, recording_text};
 
     const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.recording");
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
-
-    #[derive(Debug)]
-    struct Listed;
-
-    impl Owners for Listed {
-        fn owner(&self, address: IpAddr) -> Owner {
-            analysis::owner(&recording_text::locate(address))
-        }
-    }
 
     fn opening(run: RunNumber) -> Opening {
         Opening {
@@ -144,7 +134,7 @@ mod tests {
 
     #[test]
     fn the_service_burst_stream_lasts_was_measured_from_is_not_a_relay_stream() {
-        use crate::test_support::recording_text::{RELAY, STARTED, line, packet, recording};
+        use crate::testing::recording_text::{RELAY, STARTED, line, packet, recording};
         let text = recording(&[
             line(0, STARTED),
             line(1000, "note home"),
@@ -183,7 +173,12 @@ mod tests {
             .expect("the recording reads")
             .into_iter()
             .take(5);
-        let session = Session::replay(numbers, at_home, &Listed).expect("the recording replays");
+        let session = Session::replay(
+            numbers,
+            at_home,
+            &ScriptedOwners::answering(|address| analysis::owner(&recording_text::locate(address))),
+        )
+        .expect("the recording replays");
         assert_eq!(
             session.peer(RELAY.into()).map(|peer| peer.kind),
             Some(Kind::Service)

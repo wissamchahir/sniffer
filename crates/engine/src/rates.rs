@@ -203,7 +203,7 @@ fn whole_second(time: SystemTime) -> Option<SystemTime> {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::after_epoch;
+    use crate::testing::after_epoch;
     use std::time::{Duration, SystemTime};
 
     use super::{Factor, Factors, Peak, Peaks, Rate, Rates, factors};

@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use super::list;
 use super::model::ReportedAddress;
 use super::{
-    Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, ListFailure,
+    Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Link, ListFailure,
     NetmaskProblem, Origin, Sharing, choose, chosen, find,
 };
 use crate::block::Subnet;
@@ -18,6 +18,7 @@ const SHARING_OFF: ([u8; 4], [u8; 4]) = ([169, 254, 105, 10], [169, 254, 245, 29
 fn adapter(name: &str, description: &str, address: [u8; 4], prefix_length: u8) -> Adapter {
     let ipv4_address = Ipv4Addr::from(address);
     Adapter {
+        link: Link::Unread,
         name: name.to_owned(),
         description: description.to_owned(),
         addresses: vec![InterfaceAddress {
@@ -66,6 +67,89 @@ fn recorded_computer(hotspot_address: [u8; 4], ethernet_address: [u8; 4]) -> Vec
             24,
         ),
     ]
+}
+
+fn linked(mut listed: Adapter, link: Link) -> Adapter {
+    listed.link = link;
+    listed
+}
+
+fn connected(is_hardware: bool, is_forwarding: bool) -> Link {
+    Link::Connected {
+        is_hardware,
+        is_forwarding,
+    }
+}
+
+fn wired_computer(ethernet_link: Link) -> Vec<Adapter> {
+    let mut hotspot = adapter(
+        "\\Device\\NPF_{773F8938-E387-4C49-8973-E7E249562D55}",
+        "Microsoft Wi-Fi Direct Virtual Adapter #2",
+        [192, 168, 137, 1],
+        24,
+    );
+    hotspot.addresses.push(InterfaceAddress {
+        address: Ipv4Addr::new(169, 254, 105, 10),
+        network: Subnet::try_from("169.254.0.0/16").expect("a block"),
+    });
+    vec![
+        linked(
+            adapter(
+                "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}",
+                "Intel(R) Wi-Fi 6 AX201 160MHz",
+                [192, 168, 18, 17],
+                24,
+            ),
+            connected(true, true),
+        ),
+        linked(hotspot, Link::Disconnected),
+        linked(
+            adapter(
+                "\\Device\\NPF_{5F6D7EB5-C054-4B7F-BDE6-06AD4C77DA12}",
+                "Microsoft Wi-Fi Direct Virtual Adapter",
+                [169, 254, 217, 144],
+                16,
+            ),
+            Link::Disconnected,
+        ),
+        linked(
+            adapter(
+                "\\Device\\NPF_{BDB65D87-5C07-41B0-8525-48A4D0B89D94}",
+                "VirtualBox Host-Only Ethernet Adapter",
+                [192, 168, 56, 1],
+                24,
+            ),
+            connected(false, false),
+        ),
+        linked(
+            adapter(
+                "\\Device\\NPF_{2767E945-4140-4467-88D0-E01EE0481F21}",
+                "Intel(R) Ethernet Connection (10) I219-LM",
+                [192, 168, 50, 1],
+                24,
+            ),
+            ethernet_link,
+        ),
+        linked(
+            adapter(
+                "\\Device\\NPF_{37217669-42DA-4657-A55B-0D995D328250}",
+                "Tailscale Tunnel",
+                [100, 86, 234, 10],
+                32,
+            ),
+            connected(false, false),
+        ),
+        adapter(
+            "\\Device\\NPF_Loopback",
+            "Adapter for loopback traffic capture",
+            [127, 0, 0, 1],
+            8,
+        ),
+    ]
+}
+
+fn wired_internet_address() -> IpAddr {
+    IpAddr::V4(Ipv4Addr::new(192, 168, 18, 17))
 }
 
 fn following(origin: Origin) -> CaptureAdapter {
@@ -281,6 +365,7 @@ fn only_the_origin_this_computer_is_this_computer() {
     assert!(!Origin::Chosen.is_this_computer());
     assert!(!Origin::Console(Sharing::MobileHotspot).is_this_computer());
     assert!(!Origin::Console(Sharing::InternetConnectionSharing).is_this_computer());
+    assert!(!Origin::Console(Sharing::Forwarding).is_this_computer());
 }
 
 #[test]
@@ -431,6 +516,94 @@ fn prefers_the_ethernet_adapter_that_shares_the_connection() {
         chosen.description,
         "Intel(R) Ethernet Connection (10) I219-LM"
     );
+}
+
+#[test]
+fn finds_the_console_on_the_cable_this_computer_forwards_while_the_hotspot_is_off() {
+    let adapters = wired_computer(connected(true, true));
+    let console = CaptureAdapter {
+        name: "\\Device\\NPF_{2767E945-4140-4467-88D0-E01EE0481F21}".to_owned(),
+        description: "Intel(R) Ethernet Connection (10) I219-LM".to_owned(),
+        network: Subnet::try_from("192.168.50.0/24").expect("a block"),
+        origin: Origin::Console(Sharing::Forwarding),
+    };
+    assert_eq!(
+        choose(&adapters, Some(wired_internet_address())),
+        Some(console.clone())
+    );
+    assert_eq!(
+        find(
+            &adapters,
+            &following(Origin::Console(Sharing::Forwarding)),
+            Some(wired_internet_address())
+        ),
+        Some(console)
+    );
+    assert_eq!(
+        find(
+            &adapters,
+            &following(Origin::Console(Sharing::MobileHotspot)),
+            Some(wired_internet_address())
+        ),
+        None
+    );
+}
+
+#[test]
+fn captures_this_computer_when_the_hotspot_is_off_and_no_cable_forwards() {
+    let adapters = wired_computer(connected(true, false));
+    let chosen = choose(&adapters, Some(wired_internet_address())).expect("an adapter");
+    assert_eq!(chosen.origin, Origin::ThisComputer);
+    assert_eq!(chosen.description, "Intel(R) Wi-Fi 6 AX201 160MHz");
+    assert_eq!(
+        choose(
+            &wired_computer(Link::Disconnected),
+            Some(wired_internet_address())
+        )
+        .map(|found| found.origin),
+        Some(Origin::ThisComputer)
+    );
+}
+
+#[test]
+fn forwards_to_a_console_only_on_hardware_that_does_not_carry_the_internet() {
+    assert_eq!(
+        choose(
+            &wired_computer(connected(false, true)),
+            Some(wired_internet_address())
+        )
+        .map(|found| found.origin),
+        Some(Origin::ThisComputer)
+    );
+    assert_eq!(choose(&wired_computer(connected(true, true)), None), None);
+    let mut link_local = wired_computer(connected(true, true));
+    for listed in &mut link_local {
+        if listed.description == "Intel(R) Ethernet Connection (10) I219-LM" {
+            listed.addresses = vec![InterfaceAddress {
+                address: Ipv4Addr::new(169, 254, 30, 2),
+                network: Subnet::try_from("169.254.0.0/16").expect("a block"),
+            }];
+        }
+    }
+    assert_eq!(
+        choose(&link_local, Some(wired_internet_address())).map(|found| found.origin),
+        Some(Origin::ThisComputer)
+    );
+}
+
+#[test]
+fn keeps_a_hotspot_whose_link_windows_reports_connected_or_cannot_read() {
+    let mut adapters = wired_computer(connected(true, true));
+    for link in [connected(false, true), Link::Unread] {
+        if let Some(hotspot) = adapters.get_mut(1) {
+            hotspot.link = link;
+        }
+        assert_eq!(
+            choose(&adapters, Some(wired_internet_address())).map(|found| found.origin),
+            Some(Origin::Console(Sharing::MobileHotspot)),
+            "{link:?}"
+        );
+    }
 }
 
 #[cfg(windows)]

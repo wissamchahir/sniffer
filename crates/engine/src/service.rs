@@ -88,6 +88,7 @@ pub enum Step {
     LookupPeers,
     ListFeed,
     LineFeed,
+    LinePeers,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -418,7 +419,7 @@ where
         })
         .map_err(|error| StartError {
             thread: S::THREAD.to_owned(),
-            failure: StartFailure::Thread(Message::new(error.to_string())),
+            failure: StartFailure::Thread(Message::of_io(&error)),
         })
 }
 

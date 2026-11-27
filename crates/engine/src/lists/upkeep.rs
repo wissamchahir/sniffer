@@ -242,10 +242,9 @@ impl Memory {
 impl Every {
     pub(crate) fn is_due(self, memory: &Memory, now: SystemTime) -> bool {
         let is_waiting = memory.retry().is_some_and(|retry| {
-            retry
-                .not_before
-                .duration_since(now)
-                .is_ok_and(|wait| !wait.is_zero() && wait <= self.period())
+            retry.not_before.duration_since(now).is_ok_and(|wait| {
+                !wait.is_zero() && wait <= self.period().max(retry::LONGEST_RETRY_DELAY)
+            })
         });
         let has_come = match self {
             Self::Lifetime(_) => memory.confirmed.is_none_or(|confirmed| {

@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
-use crate::database::{DatabaseError, DatabaseRefusal};
+use crate::storage::database::{DatabaseError, DatabaseRefusal};
 
 pub(crate) fn saturating(value: impl TryInto<i64>) -> i64 {
     value.try_into().unwrap_or(i64::MAX)
@@ -27,13 +27,13 @@ pub(crate) fn address(text: &str) -> Result<IpAddr, DatabaseError> {
 
 #[cfg(test)]
 mod tests {
-    use crate::database::DatabaseError;
-    use crate::database::DatabaseFailure;
-    use crate::database::DatabaseRefusal;
+    use crate::storage::database::DatabaseError;
+    use crate::storage::database::DatabaseFailure;
+    use crate::storage::database::DatabaseRefusal;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
-    use crate::test_support::fixed;
+    use crate::testing::fixed;
     use proptest::prelude::*;
 
     use super::{address, milliseconds, time};
@@ -66,7 +66,7 @@ mod tests {
         }
         for text in ["203.0.113.7/24", "nowhere", "2001:db8::/32"] {
             assert_eq!(
-                address(text).err().map(|error| error.failure().clone()),
+                address(text).err().map(DatabaseError::into_failure),
                 Some(DatabaseFailure::Refused(DatabaseRefusal::NotAnAddress))
             );
         }

@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use crate::test_support::fixed;
+use crate::testing::fixed;
 use proptest::prelude::*;
 
 use super::RuleKind;

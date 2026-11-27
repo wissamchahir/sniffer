@@ -6,8 +6,8 @@ use crate::block::Subnet;
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched, Typing};
 use crate::location::{AsNumber, Country, Locations, MaxMindDatabase, MaxMindLayout};
-use crate::test_support::GOOGLE;
-use crate::test_support::fixtures::NETWORKS;
+use crate::testing::GOOGLE;
+use crate::testing::fixtures::NETWORKS;
 
 fn block(text: &str) -> Subnet {
     Subnet::try_from(text).expect("a valid block")
@@ -321,7 +321,7 @@ fn warns_before_a_rule_hides_a_game_company_address() {
 
 #[test]
 fn review_finds_the_network_of_an_ipv6_address_or_block_before_a_rule_hides_it() {
-    use crate::test_support::fixtures::NETWORKS_V6;
+    use crate::testing::fixtures::NETWORKS_V6;
     let mut locations = Locations::built_in();
     let networks = MaxMindDatabase::open(NETWORKS_V6.to_vec(), MaxMindLayout::Networks)
         .expect("the fixture is an ASN database");
@@ -340,7 +340,7 @@ fn review_finds_the_network_of_an_ipv6_address_or_block_before_a_rule_hides_it()
 
 #[test]
 fn warns_before_a_rule_hides_an_ipv6_address_or_block_of_a_game_company_network() {
-    use crate::test_support::fixtures::NETWORKS_V6_GAME;
+    use crate::testing::fixtures::NETWORKS_V6_GAME;
     let mut locations = Locations::built_in();
     let networks = MaxMindDatabase::open(NETWORKS_V6_GAME.to_vec(), MaxMindLayout::Networks)
         .expect("the fixture is an ASN database");
@@ -360,7 +360,7 @@ fn warns_before_a_rule_hides_an_ipv6_address_or_block_of_a_game_company_network(
 
 #[test]
 fn warns_before_a_rule_hides_an_ipv6_block_whose_networks_share_a_terminal_record() {
-    use crate::test_support::fixtures::NETWORKS_V6_SHARED_GAME;
+    use crate::testing::fixtures::NETWORKS_V6_SHARED_GAME;
     let mut locations = Locations::built_in();
     let networks = MaxMindDatabase::open(NETWORKS_V6_SHARED_GAME.to_vec(), MaxMindLayout::Networks)
         .expect("the fixture is an ASN database");

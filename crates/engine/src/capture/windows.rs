@@ -20,7 +20,7 @@ fn opened(
     let inactive = libpcap::Capture::from_device(loaded, adapter)?;
     inactive
         .promiscuous(mirroring.is_promiscuous())
-        .immediate_mode(false)
+        .immediate_mode(true)
         .timeout(STATISTICS_INTERVAL)
         .open()
 }
@@ -31,10 +31,10 @@ pub fn start(
     network: Subnet,
     mirroring: Mirroring,
     special: Arc<Registry>,
-    send: impl FnMut(Observation) -> bool + Send + 'static,
+    send: impl FnMut(Vec<Observation>) -> bool + Send + 'static,
 ) -> Result<(), Unopened> {
     start_on(
-        *loaded,
+        loaded.clone(),
         Builder::new().name("capture".to_owned()),
         adapter,
         network,
@@ -51,7 +51,7 @@ fn start_on(
     network: Subnet,
     mirroring: Mirroring,
     special: Arc<Registry>,
-    send: impl FnMut(Observation) -> bool + Send + 'static,
+    send: impl FnMut(Vec<Observation>) -> bool + Send + 'static,
 ) -> Result<(), Unopened> {
     thread
         .spawn(move || {
@@ -73,7 +73,7 @@ fn start_on(
             });
         })
         .map(drop)
-        .map_err(|error| Unopened::Thread(Message::new(error.to_string())))
+        .map_err(|error| Unopened::Thread(Message::of_io(&error)))
 }
 
 #[cfg(test)]

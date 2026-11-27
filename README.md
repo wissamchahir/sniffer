@@ -6,7 +6,7 @@ A P2P sniffer in Rust for Windows 11, for PC and consoles.
 
 Sniffer shows who is in your game session, from your console's traffic passing through the PC.
 It is a command-line program, `sniffer.exe`, that lists each peer your console exchanges UDP with.
-It sees direct IPv4 UDP peers only.
+It sees direct UDP peers over IPv4, over IPv6 when one end is link-local or unique-local, and inside Teredo tunnels.
 
 - Its capture only listens, and never sends, spoofs or redirects traffic.
 - It never looks up usernames.

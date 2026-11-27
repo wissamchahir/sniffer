@@ -10,14 +10,15 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::{opened, start, start_on};
 use crate::adapter::{
-    Adapter, CaptureAdapter, InterfaceAddress, ListFailure, Origin, find, internet_address, list,
+    Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure, Origin, find, internet_address,
+    list,
 };
 use crate::block::Subnet;
 use crate::capture::{
     Conclusion, Fault, Frames, Next, NpcapError, Observation, STATISTICS_INTERVAL, Statistics,
     Unopened,
 };
-use crate::capturing::{CaptureState, CaptureSystem};
+use crate::capturing::{CaptureState, CaptureSystem, LoadedCapture};
 use crate::libpcap;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
@@ -30,8 +31,8 @@ use crate::session::numbers::tests::REPORT;
 use crate::session::{EveryAddressUnlisted, Numbers};
 use crate::sniffer::Sniffer;
 use crate::special::Registry;
-use crate::test_support::{PATIENCE, Scratch, TestEngine};
-use crate::{VariantArray, capture, test_support};
+use crate::testing::{PATIENCE, Scratch, TestEngine};
+use crate::{VariantArray, capture, testing};
 use sniffer_bindings::GetCurrentProcess;
 use sniffer_bindings::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 
@@ -94,27 +95,32 @@ impl Frames for Rewritten {
         libpcap::Linktype(12)
     }
 
-    fn next_frame(&mut self) -> Next<'_> {
-        let packet = match self.live.next_packet() {
-            Ok(packet) => packet,
-            Err(error) => return Next::from(error),
-        };
-        let Some(time) = capture::time_of(packet.header) else {
-            return Next::Idle;
-        };
-        self.frame.clear();
-        self.frame
-            .extend_from_slice(&packet.data[LOOPBACK_HEADER_BYTES..]);
-        self.shape.rewrite(&mut self.frame, self.count);
-        self.count = self.count.wrapping_add(1);
-        Next::Frame {
-            time,
-            bytes: &self.frame,
+    fn read_buffer(&mut self, each: &mut dyn FnMut(Next<'_>)) {
+        let frame = &mut self.frame;
+        let count = &mut self.count;
+        let shape = self.shape;
+        let read = self.live.dispatch(&mut |packet| {
+            let Some(time) = capture::time_of(packet.header) else {
+                each(Next::Idle);
+                return;
+            };
+            frame.clear();
+            frame.extend_from_slice(&packet.data[LOOPBACK_HEADER_BYTES..]);
+            shape.rewrite(frame, *count);
+            *count = count.wrapping_add(1);
+            each(Next::Frame { time, bytes: frame });
+        });
+        if let Err(error) = read {
+            each(Next::from(error));
         }
     }
 
     fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
         Frames::statistics(&mut self.live)
+    }
+
+    fn copy_in_batches(&mut self) -> Result<(), Fault> {
+        Frames::copy_in_batches(&mut self.live)
     }
 }
 
@@ -130,20 +136,25 @@ impl Frames for Endless {
         libpcap::Linktype(12)
     }
 
-    fn next_frame(&mut self) -> Next<'_> {
+    fn read_buffer(&mut self, each: &mut dyn FnMut(Next<'_>)) {
         if self.count == self.total {
-            return Next::Finished;
+            each(Next::Finished);
+            return;
         }
         self.shape.rewrite(&mut self.frame, self.count);
         self.count = self.count.saturating_add(1);
-        Next::Frame {
+        each(Next::Frame {
             time: SystemTime::now(),
             bytes: &self.frame,
-        }
+        });
     }
 
     fn statistics(&mut self) -> Result<Option<Statistics>, Fault> {
         Ok(None)
+    }
+
+    fn copy_in_batches(&mut self) -> Result<(), Fault> {
+        Ok(())
     }
 }
 
@@ -153,7 +164,7 @@ enum Load {
     Memory { total: u32 },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Flood {
     load: Load,
     shape: Shape,
@@ -165,20 +176,10 @@ impl CaptureSystem for Flood {
         Ok(Reading::default())
     }
 
-    fn detect_npcap(&self) -> Result<Npcap, Defect> {
-        detect().map(|loaded| loaded.npcap())
-    }
-
-    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
-        let address = Ipv4Addr::LOCALHOST;
-        Ok(vec![Adapter {
-            name: "\\Device\\NPF_Loopback".to_owned(),
-            description: "Adapter for loopback traffic capture".to_owned(),
-            addresses: vec![InterfaceAddress {
-                address,
-                network: Subnet::new(address, 32).expect("a block"),
-            }],
-        }])
+    fn detect_npcap(&self) -> Result<(Npcap, Box<dyn LoadedCapture>), Defect> {
+        detect().map(|loaded| -> (Npcap, Box<dyn LoadedCapture>) {
+            (loaded.npcap(), Box::new(self.clone()))
+        })
     }
 
     fn internet_address(&self) -> Option<IpAddr> {
@@ -188,21 +189,41 @@ impl CaptureSystem for Flood {
     fn watch_addresses(&self, _changes: Sink<()>, _failures: Sink<Cause>) -> Option<Box<dyn Send>> {
         None
     }
+}
+
+impl LoadedCapture for Flood {
+    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
+        let address = Ipv4Addr::LOCALHOST;
+        Ok(vec![Adapter {
+            link: Link::Unread,
+            name: "\\Device\\NPF_Loopback".to_owned(),
+            description: "Adapter for loopback traffic capture".to_owned(),
+            addresses: vec![InterfaceAddress {
+                address,
+                network: Subnet::new(address, 32).expect("a block"),
+            }],
+        }])
+    }
 
     fn open(
         &self,
         adapter: &CaptureAdapter,
         mirroring: Mirroring,
-        events: Sink<Observation>,
+        events: Sink<Vec<Observation>>,
         special: Arc<Registry>,
     ) -> Result<(), Unopened> {
         let network = adapter.network;
         let delivered = Arc::clone(&self.delivered);
-        let mut send = move |event: Observation| {
-            if matches!(event, Observation::Datagram(_)) {
-                delivered.fetch_add(1, Ordering::Relaxed);
-            }
-            events.has_delivered(event)
+        let mut send = move |observations: Vec<Observation>| {
+            let datagrams = observations
+                .iter()
+                .filter(|observation| matches!(observation, Observation::Datagram(_)))
+                .count();
+            delivered.fetch_add(
+                u64::try_from(datagrams).expect("a count fits a u64"),
+                Ordering::Relaxed,
+            );
+            events.has_delivered(observations)
         };
         let shape = self.shape;
         match self.load {
@@ -408,7 +429,11 @@ fn reports_why_a_capture_could_not_start_with_npcap() {
         Subnet::try_from("192.168.137.0/24").expect("a block"),
         Mirroring::Off,
         Arc::new(Registry::built_in()),
-        move |event| sender.send(event).is_ok(),
+        move |observations: Vec<Observation>| {
+            observations
+                .into_iter()
+                .all(|observation| sender.send(observation).is_ok())
+        },
     )
     .expect("the capture thread starts");
     let event = receiver.recv_timeout(PATIENCE).expect("an event");
@@ -445,7 +470,11 @@ fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_r
         adapter.network,
         Mirroring::Off,
         Arc::new(Registry::built_in()),
-        move |event| sender.send(event).is_ok(),
+        move |observations: Vec<Observation>| {
+            observations
+                .into_iter()
+                .all(|observation| sender.send(observation).is_ok())
+        },
     )
     .expect("the capture thread starts");
     let probe = UdpSocket::bind("0.0.0.0:0").expect("a socket");
@@ -482,7 +511,11 @@ fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link_with_
         Subnet::try_from("127.0.0.0/8").expect("a block"),
         Mirroring::Off,
         Arc::new(Registry::built_in()),
-        move |event| sender.send(event).is_ok(),
+        move |observations: Vec<Observation>| {
+            observations
+                .into_iter()
+                .all(|observation| sender.send(observation).is_ok())
+        },
     )
     .expect("the capture thread starts");
     assert_eq!(
@@ -529,10 +562,10 @@ fn flood_system(load: Load, shape: Shape, delivered: &Arc<AtomicU64>) -> Flood {
 }
 
 fn ready(sniffer: &Sniffer) {
-    assert!(test_support::until(sniffer, || {
+    assert!(testing::until(sniffer, || {
         sniffer.capture().npcap.is_some()
     }));
-    assert!(test_support::has_started(sniffer));
+    assert!(testing::has_started(sniffer));
 }
 
 fn capture_only(shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
@@ -613,7 +646,7 @@ fn flood(shape: Shape) {
     let receiver = UdpSocket::bind((Ipv4Addr::from(LOOPBACK_PEER), 0)).expect("a receiving socket");
     let target = receiver.local_addr().expect("its address");
     let (sniffer, delivered, recorder, scratch) = full_engine(shape);
-    assert!(test_support::until(&sniffer, || {
+    assert!(testing::until(&sniffer, || {
         matches!(
             sniffer.capture().state,
             CaptureState::Capturing {
@@ -686,7 +719,7 @@ fn flood(shape: Shape) {
     }
     let read = delivered.load(Ordering::Relaxed);
     assert!(read > 0, "{shape:?} read no datagram");
-    let is_settled = test_support::until(&sniffer, || {
+    let is_settled = testing::until(&sniffer, || {
         sniffer.handled().total() == read && recorder.progress().datagrams == sniffer.handled().kept
     });
     assert!(
@@ -734,7 +767,7 @@ fn ceiling(shape: Shape) {
     }
     let elapsed = start.elapsed();
     if !is_ended_on_deadline {
-        assert!(test_support::until(&sniffer, || sniffer
+        assert!(testing::until(&sniffer, || sniffer
             .handled()
             .total()
             .saturating_add(sniffer.left_behind())
@@ -864,7 +897,7 @@ fn reports_a_capture_thread_that_windows_cannot_create_with_npcap() {
     assert!(
         matches!(
             &started,
-            Err(Unopened::Thread(message)) if !message.text().is_empty()
+            Err(Unopened::Thread(message)) if *message != Message::new("")
         ),
         "{started:?}"
     );

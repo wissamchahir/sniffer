@@ -110,7 +110,7 @@ impl Shelving {
 enum CourierState {
     NotStarted,
     Running(Courier),
-    Failed(String),
+    Failed(Message),
 }
 
 impl CourierState {
@@ -121,7 +121,7 @@ impl CourierState {
         }
     }
 
-    fn failure(&self) -> Option<String> {
+    fn failure(&self) -> Option<Message> {
         match self {
             Self::Failed(reason) => Some(reason.clone()),
             Self::NotStarted | Self::Running(_) => None,
@@ -245,7 +245,7 @@ impl LookupService {
             if let Some(reason) = self.courier.failure() {
                 self.fail_registration(
                     address.address(),
-                    LookupFailure::Fetch(FetchError::Stack(Message::new(reason))),
+                    LookupFailure::Fetch(FetchError::Stack(reason)),
                 );
             } else {
                 self.registrations.add(address.address(), now.instant, None);

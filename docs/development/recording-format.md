@@ -12,7 +12,7 @@ The number is the format's version, and Sniffer reads versions 1, 2, 3 and 4.
 | ----------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`                                 | The run's number, how Sniffer found the adapter, its network, and the adapter's ID                                                                                           |
 | A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`                                 | The same, for a run that follows the adapter coming back or your resume                                                                                                      |
-| A run paused      | `TIME paused RUN`                                                         | The run's number, for an adapter that goes away, a run that fails or your pause                                                                                              |
+| A run paused      | `TIME paused RUN`                                                         | The run's number, for an adapter that goes away, a chosen program that ends, a run that fails or your pause                                                                    |
 | A run closed      | `TIME closed RUN`                                                         | The run's number                                                                                                                                                             |
 | A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES HARDWARE HOPS DSCP ECN FLAGS`     | Your device's address and port, the peer's address and port, the IP packet's length with its header, the frame's hardware address, and four fields of the packet's IP header |
 | A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES HARDWARE HOPS DSCP ECN FLAGS` | The same, for a packet from the peer                                                                                                                                         |
@@ -30,10 +30,10 @@ The number is the format's version, and Sniffer reads versions 1, 2, 3 and 4.
 - Four dashes in place of the four fields mean the fields are unknown, as in every packet of a version 1, 2 or 3 recording.
 - A `syn` line records a TCP SYN with no ACK that the peer sent to your device after your device had sent that peer a packet.
   A recording holds no SYN from an address before your device sends to it, as it holds no packet from one.
-- `ORIGIN` is `this-pc`, `mobile-hotspot`, `internet-connection-sharing` or `chosen`, and the adapter's ID is in capitals without Npcap's `\Device\NPF_` prefix.
+- `ORIGIN` is `this-pc`, `mobile-hotspot`, `internet-connection-sharing`, `forwarding` or `chosen`, and the adapter's ID is in capitals without Npcap's `\Device\NPF_` prefix.
 - In a note, each control or white-space character becomes a space, and the note is trimmed at both ends.
   The analyser reads the notes `home`, `joining`, `playing`, `idle`, `party on` and `party off`, which are the variants of `recording::Marker`, and `count` with a whole number, which is the players counted in the lobby.
-- Packet lines carry Npcap's packet time and every other line the PC's clock, so a statistics line can come before a packet line with an earlier time.
+- Packet and `syn` lines carry Npcap's packet time and every other line the PC's clock, so a statistics line can come before a packet line with an earlier time.
 - Statistics lines are written only when the counts change, and a run that pauses or closes writes its last statistics before that line.
 - Every run line names its run: `started` and `resumed` open one, and `paused`, `closed` and `statistics` must name the run still open.
   A recording that names any other run is refused.
@@ -69,7 +69,7 @@ It ends with these lines:
 1794063145.274667 ended
 ```
 
-These version 4 packet lines come from `crates/engine/tests/recordings/this-pc.txt`, a real capture of this PC's own traffic:
+These version 4 packet lines are three frames of `crates/engine/tests/recordings/this-pc.txt`, a real capture of this PC's own traffic kept as hexadecimal frames, as a recording writes them:
 
 ```text
 1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 02:00:00:00:00:01 128 0 0 -
@@ -93,7 +93,8 @@ The first answer sets Don't Fragment, and the second has an identification of ze
 ## The session numbers file
 
 `sniffer analyse FILE --save NEW` saves the report's last section alone, and `sniffer watch --numbers NEW` reads it back through `session::Numbers::read`.
-`Facts::section` writes it and asks a `Prose` value for each sentence, so the program words the file and the engine owns its shape.
+`watch --numbers` reads at most `storage::LONGEST_FILE` bytes of the report, the bound of a notebook file, and refuses a larger one before it reads the rest.
+`Facts::section` writes it and calls the program's function with a `Prose` value for each sentence, so the program words the file and the engine owns its shape.
 The file starts with `## Session numbers`, then a `- Recording: NAME, SECONDS s, COUNT packets` line, then one line for each number.
 Each of those lines is `- NAME: VALUE, from COUNT WHAT, HOW`, or `- NAME: not measured, WHY`.
 A value is in `s` with up to six decimals, or in `packets`, `bytes` or `times`.

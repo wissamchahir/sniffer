@@ -1,11 +1,13 @@
 use std::net::IpAddr;
 
+use crate::VariantArray as _;
 use crate::adapter::Choice;
 use crate::alerts::{AlertKind, AlertSettings, switch_of, switch_word};
-use crate::database::{Database, DatabaseError, Value};
+use crate::devices::DeviceChoice;
 use crate::line::DEFAULT_TARGET;
 use crate::mirroring::Mirroring;
-use crate::watching::DeviceChoice;
+use crate::setting::{PlaceColumn, PlaceColumns};
+use crate::storage::database::{Database, DatabaseError, Value};
 
 use super::{EditError, read};
 
@@ -15,6 +17,7 @@ const LINE_TARGET: &str = "line-target";
 const MIRRORING: &str = "mirroring";
 const LOOKUPS: &str = "lookups-enabled";
 const ALERT_PREFIX: &str = "alert-";
+const COLUMN_PREFIX: &str = "column-";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -24,6 +27,7 @@ pub(crate) struct Settings {
     line_target: IpAddr,
     is_lookups_enabled: bool,
     alerts: AlertSettings,
+    columns: PlaceColumns,
 }
 
 impl Default for Settings {
@@ -35,6 +39,7 @@ impl Default for Settings {
             line_target: DEFAULT_TARGET,
             is_lookups_enabled: true,
             alerts: AlertSettings::default(),
+            columns: PlaceColumns::default(),
         }
     }
 }
@@ -47,6 +52,7 @@ pub enum SettingValue {
     LineTarget(IpAddr),
     Lookups(bool),
     Alert { kind: AlertKind, is_enabled: bool },
+    Column { column: PlaceColumn, is_shown: bool },
 }
 
 impl SettingValue {
@@ -58,6 +64,7 @@ impl SettingValue {
             Self::LineTarget(_) => LINE_TARGET.to_owned(),
             Self::Lookups(_) => LOOKUPS.to_owned(),
             Self::Alert { kind, .. } => format!("{ALERT_PREFIX}{}", kind.word()),
+            Self::Column { column, .. } => format!("{COLUMN_PREFIX}{}", column_word(*column)),
         }
     }
 
@@ -67,9 +74,12 @@ impl SettingValue {
             Self::Device(choice) => choice.to_string(),
             Self::Mirroring(mirroring) => mirroring.to_string(),
             Self::LineTarget(target) => target.to_string(),
-            Self::Lookups(is_enabled) | Self::Alert { is_enabled, .. } => {
-                switch_word(*is_enabled).to_owned()
-            }
+            Self::Lookups(is_enabled)
+            | Self::Alert { is_enabled, .. }
+            | Self::Column {
+                is_shown: is_enabled,
+                ..
+            } => switch_word(*is_enabled).to_owned(),
         }
     }
 
@@ -80,6 +90,14 @@ impl SettingValue {
             MIRRORING => Mirroring::parse(text).map(Self::Mirroring),
             LINE_TARGET => text.parse().ok().map(Self::LineTarget),
             LOOKUPS => switch_of(text).map(Self::Lookups),
+            _ if name.starts_with(COLUMN_PREFIX) => {
+                let word = name.strip_prefix(COLUMN_PREFIX)?;
+                let column = PlaceColumn::VARIANTS
+                    .iter()
+                    .copied()
+                    .find(|&column| column_word(column) == word)?;
+                switch_of(text).map(|is_shown| Self::Column { column, is_shown })
+            }
             _ => {
                 let kind = AlertKind::parse(name.strip_prefix(ALERT_PREFIX)?)?;
                 switch_of(text).map(|is_enabled| Self::Alert { kind, is_enabled })
@@ -91,9 +109,10 @@ impl SettingValue {
 impl Settings {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
         let alerts = format!("{ALERT_PREFIX}%");
+        let columns = format!("{COLUMN_PREFIX}%");
         let found = read(
             database,
-            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?, ?) OR name LIKE ?",
+            "SELECT name, value FROM settings WHERE name IN (?, ?, ?, ?, ?) OR name LIKE ? OR name LIKE ?",
             &[
                 Value::Text(ADAPTER),
                 Value::Text(DEVICE),
@@ -101,6 +120,7 @@ impl Settings {
                 Value::Text(LINE_TARGET),
                 Value::Text(LOOKUPS),
                 Value::Text(&alerts),
+                Value::Text(&columns),
             ],
             |row| Ok((row.required_text(0)?, row.required_text(1)?)),
         )?;
@@ -122,6 +142,9 @@ impl Settings {
             SettingValue::Lookups(is_enabled) => self.is_lookups_enabled = is_enabled,
             SettingValue::Alert { kind, is_enabled } => {
                 self.alerts = self.alerts.with(kind, is_enabled);
+            }
+            SettingValue::Column { column, is_shown } => {
+                self.columns = self.columns.with(column, is_shown);
             }
         }
     }
@@ -148,6 +171,18 @@ impl Settings {
 
     pub(crate) fn alerts(&self) -> AlertSettings {
         self.alerts
+    }
+
+    pub(crate) fn columns(&self) -> PlaceColumns {
+        self.columns
+    }
+}
+
+const fn column_word(column: PlaceColumn) -> &'static str {
+    match column {
+        PlaceColumn::City => "city",
+        PlaceColumn::Region => "region",
+        PlaceColumn::Zone => "zone",
     }
 }
 

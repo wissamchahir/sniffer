@@ -12,22 +12,22 @@ use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::message::Message;
 use sniffer_engine::sniffer::Parts;
 use sniffer_engine::storage::refuse_setting;
-use sniffer_engine::test_support::{
+use sniffer_engine::testing::{
     CONSOLE, FRIEND, GOOGLE, STEADY_DELAY, ScriptedNeighbours, ScriptedPinger, reply_after,
 };
 
 use crate::command::tests::reference;
-use crate::recording;
-use crate::test_support::{
+use crate::testing::{
     self, Opening, Outcome, Scratch, TestCapture, hotspot, run_creating, run_notifying, wi_fi,
 };
 use crate::toast::{Blocker, Notice, Refusal, Step};
 
-const NONE_ON: &str = "Alert        State  Tells you when\n\
-    new-peer     off    a new peer appears\n\
-    listed-peer  off    a peer on one of your lists joins\n\
-    new-device   off    a new device appears on the console's network\n\
-    line-loss    off    your line starts losing packets\n";
+const NONE_ON: &str = "Alert          State  Tells you when\n\
+    new-peer       off    a new peer appears\n\
+    listed-peer    off    a peer on one of your lists joins\n\
+    listed-rejoin  off    a peer on one of your lists leaves the session and comes back\n\
+    new-device     off    a new device appears on the console's network\n\
+    line-loss      off    your line starts losing packets\n";
 
 const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
@@ -38,12 +38,11 @@ fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
     run_creating(
         arguments,
         move || {
-            test_support::stepped()
+            testing::TestEngine::default()
                 .with_folders(Ok(folders.clone()))
                 .parts()
         },
         "",
-        recording::create,
     )
 }
 
@@ -87,7 +86,7 @@ fn lists_or_switches_alerts_as_one_json_object() {
     let listed = run(&scratch, &["alerts", "--json"]);
     assert_eq!(
         listed.output,
-        "{\"alerts\":[{\"name\":\"new-peer\",\"is_on\":false},{\"name\":\"listed-peer\",\"is_on\":false},{\"name\":\"new-device\",\"is_on\":false},{\"name\":\"line-loss\",\"is_on\":true}]}\n"
+        "{\"alerts\":[{\"name\":\"new-peer\",\"is_on\":false},{\"name\":\"listed-peer\",\"is_on\":false},{\"name\":\"listed-rejoin\",\"is_on\":false},{\"name\":\"new-device\",\"is_on\":false},{\"name\":\"line-loss\",\"is_on\":true}]}\n"
     );
     reference::assert_documented("alerts", &listed.output);
 }
@@ -112,8 +111,8 @@ fn turns_alerts_on_and_off_and_remembers_them_in_the_notebook() {
     assert_eq!(
         listed.output,
         NONE_ON
-            .replace("listed-peer  off", "listed-peer  on ")
-            .replace("line-loss    off", "line-loss    on ")
+            .replace("listed-peer    off", "listed-peer    on ")
+            .replace("line-loss      off", "line-loss      on ")
     );
     let off = run(&scratch, &["alerts", "--line-loss", "off"]);
     assert_eq!(
@@ -125,7 +124,7 @@ fn turns_alerts_on_and_off_and_remembers_them_in_the_notebook() {
     );
     assert_eq!(
         run(&scratch, &["alerts"]).output,
-        NONE_ON.replace("listed-peer  off", "listed-peer  on ")
+        NONE_ON.replace("listed-peer    off", "listed-peer    on ")
     );
 }
 
@@ -145,7 +144,7 @@ fn refuses_a_word_other_than_on_or_off_and_saves_nothing() {
         (
             2,
             "",
-            "--new-peer takes on or off, not maybe.\nUsage: sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]\n"
+            "--new-peer takes on or off, not maybe.\nUsage: sniffer alerts [--new-peer (on | off)] [--listed-peer (on | off)] [--listed-rejoin (on | off)] [--new-device (on | off)] [--line-loss (on | off)] [--json]\n"
         )
     );
     assert_eq!(run(&scratch, &["alerts"]).output, NONE_ON);
@@ -210,7 +209,7 @@ fn watching(
     pinger: ScriptedPinger,
 ) -> impl Fn() -> Parts + Send + 'static {
     move || {
-        test_support::stepped()
+        testing::TestEngine::default()
             .capturing(capture.clone())
             .naming(neighbours.clone())
             .pinging(pinger.clone())
@@ -220,7 +219,7 @@ fn watching(
 }
 
 fn watched(parts: impl Fn() -> Parts + Send + 'static) -> Vec<String> {
-    let outcome = run_creating(&["watch", "--for", "2"], parts, "", recording::create);
+    let outcome = run_creating(&["watch", "--for", "2"], parts, "");
     assert_eq!(outcome.code, 0, "{}", outcome.errors);
     outcome
         .output
@@ -268,7 +267,7 @@ fn watch_prints_a_new_device_and_a_line_loss_once_in_the_frame_that_first_sees_t
     ]);
     let parts = watching(
         scratch.folders(),
-        TestCapture::with(vec![hotspot()], Opening::Delivers(Vec::new())),
+        TestCapture::with(vec![hotspot()], Opening::Delivers(vec![peer(GOOGLE)])),
         neighbours,
         ScriptedPinger::replying([
             reply_after(DEFAULT_TARGET, Some(STEADY_DELAY)),
@@ -302,8 +301,7 @@ fn notified_with(
         arguments,
         parts,
         "",
-        recording::create,
-        test_support::is_never_interrupted,
+        testing::is_never_interrupted,
         move |notice: &Notice| {
             recorded.lock().recovered().push(notice.clone());
             answer.clone()

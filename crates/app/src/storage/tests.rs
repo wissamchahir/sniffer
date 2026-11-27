@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
 use std::path::Path;
@@ -7,30 +7,32 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use crate::test_support::fixed;
+use crate::testing::fixed;
 use proptest::prelude::*;
 
 use sniffer_engine::capture::Observation;
 use sniffer_engine::datagram::{Datagram, Direction, Ports};
 use sniffer_engine::hiding::RuleId;
-use sniffer_engine::storage::VERSION;
+use sniffer_engine::storage::{LONGEST_LIST_NAME, SavedFile, VERSION};
 
-use sniffer_engine::sniffer::{Parts, Sniffer};
+use sniffer_engine::sniffer::Parts;
 
 use sniffer_engine::export;
+use sniffer_engine::folders::FolderError;
+use sniffer_engine::message::Message;
 use sniffer_engine::network::ScriptedNetwork;
 use sniffer_engine::sightings::Sightings;
-use sniffer_engine::test_support::{
-    PATIENCE, Page, Scratch, ServedPages, WI_FI_ID, after_epoch, clock,
+use sniffer_engine::testing::{
+    PATIENCE, Page, Scratch, ServedPages, TestEngine, WI_FI_ID, after_epoch, clock,
     hold_storage_until_asked_to_stop, json_paths,
 };
 
 use crate::command::tests::reference;
 use crate::command::{self, CommandFailure, PEER_FLAG, options, with_engine};
 use crate::storage::address;
-use crate::test_support::{self, Opening, TestCapture, wi_fi};
-use crate::test_support::{Outcome, run_creating};
-use crate::{recording, wording};
+use crate::testing::{self, Opening, TestCapture, wi_fi};
+use crate::testing::{NUMBERS_REPORT, Outcome, run_creating};
+use crate::wording;
 
 const SONY: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
 const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
@@ -41,36 +43,6 @@ const HEARD_AT_SECONDS: u64 = 1_762_524_985;
 
 const OLDER_PEER: &str = "74.125.250.129";
 const NEWER_PEER: &str = "74.125.250.130";
-
-const REPORT: &str = "## Session numbers\n\n\
-    - Recording: synthetic.recording, 60 s, 900 packets\n\
-    - Goodbye size: 67 bytes, from 9 players' last packets from the console, of a test, the game's goodbye\n\
-    - Sends before an answer: 8 packets, from 9 peers, of a test, before their first answer\n\
-    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
-    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
-    - Voice smallest: not measured, no party chat\n\
-    - Voice largest: not measured, no party chat\n\
-    - Relaying above: not measured, no peer relay\n";
-
-struct Refusing {
-    is_write_refused: bool,
-}
-
-impl Write for Refusing {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.is_write_refused {
-            Err(io::Error::from(ErrorKind::PermissionDenied))
-        } else {
-            Ok(bytes.len())
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Err(io::Error::from(ErrorKind::PermissionDenied))
-    }
-}
-
-type Creator = fn(&str) -> io::Result<Box<dyn Write + Send>>;
 
 fn heard_at() -> SystemTime {
     after_epoch(Duration::from_secs(HEARD_AT_SECONDS))
@@ -96,18 +68,19 @@ fn own_label_note_and_list_for_a_peer(scratch: &Scratch) {
     }
 }
 
+fn engine_of(scratch: &Scratch) -> TestEngine {
+    TestEngine::default()
+        .watching(ScriptedNetwork::offline())
+        .capturing(TestCapture::with(
+            vec![wi_fi()],
+            Opening::Delivers(Vec::new()),
+        ))
+        .keeping(scratch)
+}
+
 fn parts_of(scratch: &Scratch) -> impl Fn() -> Parts + Send + 'static {
-    let folders = scratch.folders();
-    move || {
-        test_support::stepped()
-            .watching(ScriptedNetwork::offline())
-            .capturing(TestCapture::with(
-                vec![wi_fi()],
-                Opening::Delivers(Vec::new()),
-            ))
-            .with_folders(Ok(folders.clone()))
-            .parts()
-    }
+    let kept = scratch.clone();
+    move || engine_of(&kept).parts()
 }
 
 fn run_on(scratch: &Scratch, arguments: &[&str], events: Vec<Observation>) -> Outcome {
@@ -115,7 +88,7 @@ fn run_on(scratch: &Scratch, arguments: &[&str], events: Vec<Observation>) -> Ou
     run_creating(
         arguments,
         move || {
-            test_support::stepped()
+            TestEngine::default()
                 .watching(ScriptedNetwork::offline())
                 .capturing(TestCapture::with(
                     vec![wi_fi()],
@@ -125,7 +98,6 @@ fn run_on(scratch: &Scratch, arguments: &[&str], events: Vec<Observation>) -> Ou
                 .parts()
         },
         "",
-        recording::create,
     )
 }
 
@@ -171,11 +143,11 @@ fn assert_peer(outcome: &Outcome, address: &str, lines: &[&str]) {
     );
 }
 
-fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> Observation {
+fn from_device(remote: &str, hardware: [u8; 6]) -> Observation {
     Observation::Datagram(Datagram {
         sender_hardware: Some(hardware),
         local_hardware: Some(hardware),
-        direction,
+        direction: Direction::Sent,
         bytes: 48,
         time: heard_at(),
         ..Datagram::sample(remote.parse().expect("an address"))
@@ -185,8 +157,8 @@ fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> Observa
 fn watch_parts(scratch: &Scratch, events: Vec<Observation>) -> impl Fn() -> Parts + Send + 'static {
     let folders = scratch.folders();
     move || {
-        test_support::stepped()
-            .watching(test_support::served_network())
+        TestEngine::default()
+            .watching(testing::served_network())
             .capturing(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(events.clone()),
@@ -194,6 +166,10 @@ fn watch_parts(scratch: &Scratch, events: Vec<Observation>) -> impl Fn() -> Part
             .with_folders(Ok(folders.clone()))
             .parts()
     }
+}
+
+fn run_watching(scratch: &Scratch, arguments: &[&str]) -> Outcome {
+    run_creating(arguments, watch_parts(scratch, Vec::new()), "")
 }
 
 #[test]
@@ -213,7 +189,7 @@ fn a_notebook_command_starts_only_the_storage_service() {
     let parts = move || {
         let mut computer = TestCapture::with(vec![wi_fi()], Opening::Panics);
         computer.touched = Arc::clone(&is_touched);
-        test_support::engine(computer).parts()
+        testing::engine(computer).parts()
     };
     for arguments in [
         &["label", "--peer", "203.0.113.7", "--text", "Friend"][..],
@@ -223,7 +199,7 @@ fn a_notebook_command_starts_only_the_storage_service() {
         &["export", &exported_text],
         &["import", &notebook_text],
     ] {
-        let outcome = run_creating(arguments, parts.clone(), "", recording::create);
+        let outcome = run_creating(arguments, parts.clone(), "");
         assert_eq!(outcome.code, 0, "{}{}", outcome.output, outcome.errors);
     }
     assert!(
@@ -452,7 +428,7 @@ fn each_notebook_edit_prints_one_json_object_with_json() {
         said(&checked),
         (
             1,
-            "{\"list\":\"Friends\",\"is_check\":true,\"added\":1,\"kept\":1,\"replaced\":0,\"refused_lines\":[2]}\n",
+            "{\"list\":\"Friends\",\"is_check\":true,\"added\":0,\"kept\":0,\"replaced\":0,\"refused_lines\":[2]}\n",
             format!(
                 "{{\"error\":{{\"code\":\"unable\",\"message\":{}}}}}\n",
                 export::json_text(&format!(
@@ -535,6 +511,49 @@ fn import_prints_added_kept_and_replaced_and_replace_wins() {
             "Lists: Friends, Watch",
             "Never seen.",
         ],
+    );
+}
+
+#[test]
+fn import_with_replace_prints_json_that_says_so() {
+    let scratch = Scratch::new();
+    own_label_note_and_list_for_a_peer(&scratch);
+    let path = scratch.path().join("notebook.json");
+    fs::write(
+        &path,
+        r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"File"},"notes":{},"lists":{}}"#,
+    )
+    .expect("a notebook file");
+    let path_text = path.to_str().expect("a text path");
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["import", path_text, "--replace", "--json"]
+        )),
+        (
+            0,
+            "{\"is_check\":false,\"is_replace\":true,\"labels\":{\"added\":0,\"kept\":0,\"replaced\":1},\"notes\":{\"added\":0,\"kept\":0,\"replaced\":0},\"list_entries\":{\"added\":0,\"kept\":0,\"replaced\":0}}\n",
+            ""
+        )
+    );
+}
+
+#[test]
+fn list_from_without_check_prints_json_that_says_so() {
+    let scratch = Scratch::new();
+    let path = scratch.path().join("addresses.txt");
+    fs::write(&path, "203.0.113.7\n").expect("an address list");
+    let path_text = path.to_str().expect("a text path");
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["list", "--add", "Friends", "--from", path_text, "--json"]
+        )),
+        (
+            0,
+            "{\"list\":\"Friends\",\"is_check\":false,\"added\":1,\"kept\":0,\"replaced\":0,\"refused_lines\":[]}\n",
+            ""
+        )
     );
 }
 
@@ -740,13 +759,21 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
         )),
         (
             1,
-            "For Friends: would add 1, keep 1 and replace 0.\n",
+            "For Friends: would add 0, keep 0 and replace 0.\n",
             format!(
                 "Sniffer couldn't read {addresses_text}: line 2 isn't an IPv4 or IPv6 address\n\
                  Sniffer couldn't read {addresses_text}: line 4 isn't an IPv4 or IPv6 address\n"
             )
             .as_str()
         )
+    );
+    assert_eq!(
+        run(
+            &scratch,
+            &["list", "--add", "Friends", "--from", addresses_text]
+        )
+        .code,
+        1
     );
     assert_peer(
         &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
@@ -765,42 +792,39 @@ fn check_reports_what_import_and_list_from_would_do_and_refuses_a_bad_line_witho
     );
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "a command creates its file through a fallible function"
-)]
-fn unwritable(_path: &str) -> io::Result<Box<dyn Write + Send>> {
-    Ok(Box::new(Refusing {
-        is_write_refused: true,
-    }))
-}
-
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "a command creates its file through a fallible function"
-)]
-fn unflushed(_path: &str) -> io::Result<Box<dyn Write + Send>> {
-    Ok(Box::new(Refusing {
-        is_write_refused: false,
-    }))
-}
-
 #[test]
-fn says_why_an_export_file_cannot_be_written() {
+fn leaves_no_export_file_when_its_write_fails_so_the_next_export_succeeds() {
     let scratch = Scratch::new();
-    let creators: [(Creator, &str); 2] = [(unwritable, "writes"), (unflushed, "flushes")];
-    for (create, word) in creators {
-        let outcome = run_creating(&["export", "notebook.json"], parts_of(&scratch), "", create);
-        assert_eq!(outcome.code, 1, "{word}");
-        assert_eq!(outcome.output, "");
-        assert!(
-            outcome
-                .errors
-                .starts_with("Sniffer couldn't write notebook.json: "),
-            "{}",
-            outcome.errors
-        );
-    }
+    let path = scratch.path().join("notebook.json");
+    let path_text = path.to_str().expect("a text path");
+    let parts = parts_of(&scratch);
+    let host = testing::host()
+        .assembling(&parts)
+        .saving(&SavedFile::save_cut_short);
+    let (mut output, mut errors) = (Vec::new(), Vec::new());
+    let arguments = ["export".to_owned(), path_text.to_owned()];
+    assert_eq!(command::run(&arguments, &mut output, &mut errors, &host), 1);
+    assert_eq!(output, Vec::<u8>::new());
+    assert_eq!(
+        String::from_utf8(errors).ok(),
+        Some(format!(
+            "Sniffer couldn't write {path_text}: {}\n",
+            io::Error::from(ErrorKind::StorageFull)
+        ))
+    );
+    let left: Vec<String> = fs::read_dir(scratch.path())
+        .expect("the scratch folder reads")
+        .filter_map(|entry| Some(entry.ok()?.file_name().to_string_lossy().into_owned()))
+        .filter(|name| name.starts_with("notebook.json"))
+        .collect();
+    assert_eq!(left, Vec::<String>::new());
+    let retried = run(&scratch, &["export", path_text]);
+    assert_eq!(retried.code, 0, "{}", retried.errors);
+    assert!(
+        fs::read_to_string(&path)
+            .expect("the exported notebook")
+            .starts_with("{\"format\":\"sniffer-notebook\""),
+    );
 }
 
 #[test]
@@ -970,6 +994,57 @@ fn refuses_a_list_name_before_it_reads_the_file() {
 }
 
 #[test]
+fn refuses_a_blank_list_name_without_opening_the_notebook() {
+    for flag in ["--add", "--remove"] {
+        let refused = run_creating(
+            &["list", "--peer", "203.0.113.7", flag, " "],
+            || {
+                TestEngine::default()
+                    .with_folders(Err(FolderError::Windows(Message::new(
+                        "Element not found.",
+                    ))))
+                    .parts()
+            },
+            "",
+        );
+        assert_eq!(said(&refused), (1, "", "A list needs a name.\n"), "{flag}");
+    }
+}
+
+#[test]
+fn refuses_a_list_name_longer_than_it_keeps_when_adding_or_removing_a_peer() {
+    let scratch = Scratch::new();
+    let long_name = "a".repeat(LONGEST_LIST_NAME + 1);
+    for flag in ["--add", "--remove"] {
+        assert_eq!(
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", flag, &long_name]
+            )),
+            (1, "", "A list name holds at most 256 bytes.\n"),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn adds_a_peer_to_a_list_whose_name_is_as_long_as_it_keeps() {
+    let scratch = Scratch::new();
+    let longest_name = "a".repeat(LONGEST_LIST_NAME);
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["list", "--peer", "203.0.113.7", "--add", &longest_name]
+        )),
+        (
+            0,
+            format!("Added 203.0.113.7 to {longest_name}.\n").as_str(),
+            ""
+        )
+    );
+}
+
+#[test]
 fn saves_an_ipv6_peers_label_and_lists() {
     let scratch = Scratch::new();
     let peer = "2001:4860:4860::8888";
@@ -1106,35 +1181,24 @@ fn status_and_watch_capture_on_the_remembered_adapter() {
 }
 
 #[test]
-fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
+fn refuses_a_mirror_word_other_than_on_or_off() {
     let scratch = Scratch::new();
-    let prepared = run_creating(
-        &["lists"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
-    assert_eq!(prepared.code, 0, "{}", prepared.errors);
-    let refused = run_creating(
-        &["choose", "--mirror", "maybe"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
     assert_eq!(
-        said(&refused),
+        said(&run(&scratch, &["choose", "--mirror", "maybe"])),
         (
             2,
             "",
             "--mirror takes on or off, not maybe.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off)) [--json]\n"
         )
     );
-    let chosen = run_creating(
-        &["choose", "--mirror", "on"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
+}
+
+#[test]
+fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
+    let scratch = Scratch::new();
+    let prepared = run_watching(&scratch, &["lists"]);
+    assert_eq!(prepared.code, 0, "{}", prepared.errors);
+    let chosen = run_watching(&scratch, &["choose", "--mirror", "on"]);
     assert_eq!(
         said(&chosen),
         (
@@ -1143,12 +1207,7 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
             ""
         )
     );
-    let watched = run_creating(
-        &["watch", "--for", "1"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
+    let watched = run_watching(&scratch, &["watch", "--for", "1"]);
     assert_eq!(watched.code, 0, "{}", watched.errors);
     assert!(
         watched
@@ -1157,12 +1216,7 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
         "{}",
         watched.output
     );
-    let off = run_creating(
-        &["choose", "--mirror", "OFF"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
+    let off = run_watching(&scratch, &["choose", "--mirror", "OFF"]);
     assert_eq!(
         said(&off),
         (
@@ -1171,12 +1225,7 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
             ""
         )
     );
-    let quiet_watched = run_creating(
-        &["watch", "--for", "1"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
+    let quiet_watched = run_watching(&scratch, &["watch", "--for", "1"]);
     assert_eq!(quiet_watched.code, 0, "{}", quiet_watched.errors);
     assert!(
         !quiet_watched.output.contains("Mirroring"),
@@ -1188,19 +1237,9 @@ fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
 #[test]
 fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
     let scratch = Scratch::new();
-    let prepared = run_creating(
-        &["lists"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
+    let prepared = run_watching(&scratch, &["lists"]);
     assert_eq!(prepared.code, 0, "{}", prepared.errors);
-    let chosen = run_creating(
-        &["choose", "--device", "28-6f-b9-01-02-03"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
+    let chosen = run_watching(&scratch, &["choose", "--device", "28-6f-b9-01-02-03"]);
     assert_eq!(
         said(&chosen),
         (
@@ -1209,12 +1248,7 @@ fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
             ""
         )
     );
-    let watched = run_creating(
-        &["watch", "--for", "1"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
+    let watched = run_watching(&scratch, &["watch", "--for", "1"]);
     assert_eq!(watched.code, 0, "{}", watched.errors);
     assert!(
         watched
@@ -1223,22 +1257,12 @@ fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
         "{}",
         watched.output
     );
-    let all = run_creating(
-        &["choose", "--device", "ALL"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
+    let all = run_watching(&scratch, &["choose", "--device", "ALL"]);
     assert_eq!(
         said(&all),
         (0, "Sniffer will count every device's packets.\n", "")
     );
-    let quiet_watched = run_creating(
-        &["watch", "--for", "1"],
-        watch_parts(&scratch, Vec::new()),
-        "",
-        recording::create,
-    );
+    let quiet_watched = run_watching(&scratch, &["watch", "--for", "1"]);
     assert_eq!(quiet_watched.code, 0, "{}", quiet_watched.errors);
     assert!(
         !quiet_watched.output.contains("Watching"),
@@ -1264,7 +1288,7 @@ fn the_watching_line_cannot_send_an_escape_sequence_to_the_terminal() {
     let scratch = Scratch::new();
     let folders = scratch.folders();
     let parts = move || {
-        test_support::stepped()
+        TestEngine::default()
             .watching(hostile_registry())
             .capturing(TestCapture::with(
                 vec![wi_fi()],
@@ -1273,7 +1297,7 @@ fn the_watching_line_cannot_send_an_escape_sequence_to_the_terminal() {
             .with_folders(Ok(folders.clone()))
             .parts()
     };
-    let run = |arguments: &[&str]| run_creating(arguments, parts.clone(), "", recording::create);
+    let run = |arguments: &[&str]| run_creating(arguments, parts.clone(), "");
     assert_eq!(run(&["lists"]).code, 0);
     assert_eq!(run(&["choose", "--device", "28-6f-b9-01-02-03"]).code, 0);
     let watched = run(&["watch", "--for", "1"]);
@@ -1325,8 +1349,8 @@ fn leaves_another_devices_peers_out_of_the_watch_and_history() {
         &scratch,
         &["watch", "--for", "1"],
         vec![
-            from_device("74.125.250.129", SONY, Direction::Sent),
-            from_device("203.0.113.9", PHONE, Direction::Sent),
+            from_device("74.125.250.129", SONY),
+            from_device("203.0.113.9", PHONE),
         ],
     );
     assert_eq!(watched.code, 0, "{}", watched.errors);
@@ -1425,6 +1449,15 @@ fn peer_json_writes_every_traffic_field_of_a_stored_session() {
     );
 }
 
+fn heard_from_google(direction: Direction, bytes: u16) -> Observation {
+    Observation::Datagram(Datagram {
+        direction,
+        bytes,
+        time: heard_at(),
+        ..Datagram::sample("74.125.250.129".parse().expect("an address"))
+    })
+}
+
 #[test]
 fn watch_records_history_and_shows_labels() {
     let scratch = Scratch::new();
@@ -1440,18 +1473,13 @@ fn watch_records_history_and_shows_labels() {
         .code,
         0
     );
-    let event = |direction, bytes| {
-        Observation::Datagram(Datagram {
-            direction,
-            bytes,
-            time: heard_at(),
-            ..Datagram::sample("74.125.250.129".parse().expect("an address"))
-        })
-    };
     let watched = run_on(
         &scratch,
         &["watch", "--columns", "all", "--for", "1"],
-        vec![event(Direction::Sent, 48), event(Direction::Received, 60)],
+        vec![
+            heard_from_google(Direction::Sent, 48),
+            heard_from_google(Direction::Received, 60),
+        ],
     );
     assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
     assert!(
@@ -1492,6 +1520,24 @@ fn watch_records_history_and_shows_labels() {
         )
     );
     reference::assert_documented("history", &history.output);
+}
+
+#[test]
+fn peer_json_prints_one_documented_line_with_the_column_names_of_watch_save() {
+    let scratch = Scratch::new();
+    run_cleanly(
+        &scratch,
+        &["label", "--peer", "74.125.250.129", "--text", "Google"],
+    );
+    let watched = run_on(
+        &scratch,
+        &["watch", "--columns", "all", "--for", "1"],
+        vec![
+            heard_from_google(Direction::Sent, 48),
+            heard_from_google(Direction::Received, 60),
+        ],
+    );
+    assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
     let peer_json = run(&scratch, &["peer", "--peer", "74.125.250.129", "--json"]);
     assert_eq!(peer_json.code, 0, "{}", peer_json.errors);
     for part in [
@@ -1749,7 +1795,7 @@ fn peer_prints_how_many_sessions_it_shared_in_each_period() {
 fn peer_prints_last_session_beside_all_time() {
     let scratch = Scratch::new();
     let report = scratch.path().join("report.md");
-    fs::write(&report, REPORT).expect("the report is written");
+    fs::write(&report, NUMBERS_REPORT).expect("the report is written");
     let address = "74.125.250.129";
     let base = heard_at();
     let sized = |seconds: u64, direction, bytes| {
@@ -2150,7 +2196,8 @@ fn unhide_removes_the_kept_rule_it_names() {
     ] {
         let hidden = run(&scratch, &[&["types", "--for", "1"][..], hiding].concat());
         assert_eq!(hidden.code, 0, "{}", hidden.errors);
-        assert_eq!(run(&scratch, &["unhide", "type", named]).code, 0);
+        let unhidden = run(&scratch, &["unhide", "type", named]);
+        assert_eq!(unhidden.code, 0, "{named}: {}", unhidden.errors);
     }
     for wrong in [
         &["unhide", "colour", "red"][..],
@@ -2165,7 +2212,7 @@ fn unhide_removes_the_kept_rule_it_names() {
 fn a_command_that_fails_lets_go_of_the_storage_before_it_returns() {
     let scratch = Scratch::new();
     let parts = parts_of(&scratch);
-    let host = test_support::host().assembling(&parts);
+    let host = testing::host().assembling(&parts);
     let outcome = with_engine(&host, |sniffer| {
         hold_storage_until_asked_to_stop(sniffer)
             .started
@@ -2178,7 +2225,7 @@ fn a_command_that_fails_lets_go_of_the_storage_before_it_returns() {
         Err(CommandFailure::Unable("the work failed.".to_owned()))
     );
     drop(host);
-    let second = Sniffer::assemble(parts(), None).expect("the storage was let go");
+    let second = engine_of(&scratch).build().expect("the storage was let go");
     assert_eq!(second.stop(), Ok(()));
 }
 
@@ -2189,7 +2236,7 @@ fn types_switches_a_switched_off_rule_back_on_and_keeps_its_number() {
     let hiding = ["types", "--for", "1", "--hide-address", hidden];
     let added = run(&scratch, &hiding);
     assert_eq!(added.code, 0, "{}", added.errors);
-    let sniffer = Sniffer::assemble(parts_of(&scratch)(), None).expect("the engine opens");
+    let sniffer = engine_of(&scratch).build().expect("the engine opens");
     sniffer.turn_rule_off(RuleId(1)).expect("the rule exists");
     assert_eq!(sniffer.stop(), Ok(()));
     let event = Observation::Datagram(Datagram {
@@ -2212,7 +2259,9 @@ fn types_switches_a_switched_off_rule_back_on_and_keeps_its_number() {
 #[test]
 fn says_when_another_sniffer_holds_the_storage() {
     let scratch = Scratch::new();
-    let holder = Sniffer::assemble(parts_of(&scratch)(), None).expect("the first Sniffer starts");
+    let holder = engine_of(&scratch)
+        .build()
+        .expect("the first Sniffer starts");
     let held = "Another Sniffer is using your storage. Close it and try again.\n";
     assert_eq!(
         said(&run(
@@ -2240,13 +2289,13 @@ fn says_when_another_sniffer_holds_the_storage() {
 #[test]
 fn watch_ends_saying_why_when_its_output_closes() {
     let parts = || {
-        test_support::engine(TestCapture::with(
+        testing::engine(TestCapture::with(
             vec![wi_fi()],
             Opening::Delivers(Vec::new()),
         ))
         .parts()
     };
-    let host = test_support::host().assembling(&parts);
+    let host = testing::host().assembling(&parts);
     let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
     let arguments = ["watch".to_owned(), "--for".to_owned(), "1".to_owned()];
     let code = command::run(&arguments, &mut closed, &mut errors, &host);
@@ -2305,13 +2354,6 @@ fn empty_text_clears_and_odd_text_prints_on_one_line() {
         (1, "", "A list needs a name.\n")
     );
     assert_eq!(
-        said(&run(
-            &scratch,
-            &["list", "--peer", "203.0.113.7", "--remove", "Never"]
-        )),
-        (1, "", "That peer isn't on that list.\n")
-    );
-    assert_eq!(
         run(
             &scratch,
             &["label", "--peer", "203.0.113.7", "--text", "a\nLabel: Fake"]
@@ -2336,6 +2378,18 @@ fn empty_text_clears_and_odd_text_prints_on_one_line() {
             "Lists: Odd\\tList",
             "Never seen.",
         ],
+    );
+}
+
+#[test]
+fn refuses_to_take_a_peer_off_a_list_it_is_not_on() {
+    let scratch = Scratch::new();
+    assert_eq!(
+        said(&run(
+            &scratch,
+            &["list", "--peer", "203.0.113.7", "--remove", "Never"]
+        )),
+        (1, "", "That peer isn't on that list.\n")
     );
 }
 

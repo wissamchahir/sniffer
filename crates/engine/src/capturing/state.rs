@@ -8,14 +8,13 @@ use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::arp::{self, Claim};
 use crate::capture::{Conclusion, Fault, Observation};
 use crate::datagram::{Datagram, Syn, Unread};
-use crate::devices::Devices;
+use crate::devices::{DeviceChoice, DeviceMatch, Devices};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::{Defect, Npcap};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::processes::ProcessName;
 use crate::service::Cause;
-use crate::watching::{DeviceChoice, DeviceMatch};
 
 use super::discovery::{Discovery, Listing, Source, StartRefusal};
 use super::run::{
@@ -501,6 +500,22 @@ impl Capturing {
     #[cfg(test)]
     pub(crate) fn captured(&mut self, number: RunNumber, event: &Observation) -> Option<Admission> {
         self.captured_from(number, event, None)
+    }
+
+    pub(crate) fn is_changed_by(&self, number: RunNumber, event: &Observation) -> bool {
+        match event {
+            Observation::Idle => false,
+            Observation::Statistics(latest) => !matches!(
+                &self.state,
+                CaptureState::Capturing { run, statistics }
+                    if run.number == number && statistics.as_ref() == Some(latest)
+            ),
+            Observation::Datagram(_)
+            | Observation::Arp(_)
+            | Observation::Unread(_)
+            | Observation::Syn(_)
+            | Observation::Ended(_) => true,
+        }
     }
 
     pub(crate) fn captured_from(

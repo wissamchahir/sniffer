@@ -271,6 +271,7 @@ pub struct Lists {
     pub(super) is_idle: bool,
     pub(super) problem: Option<ListsProblem>,
     pub(super) trial: Option<Trial>,
+    pub(super) should_load_cities: bool,
     #[cfg(test)]
     snapshots: Arc<AtomicUsize>,
 }
@@ -283,6 +284,7 @@ impl Default for Lists {
             is_idle: false,
             problem: None,
             trial: None,
+            should_load_cities: false,
             #[cfg(test)]
             snapshots: Arc::default(),
         }
@@ -314,6 +316,21 @@ impl Lists {
         self.shelved
             .iter()
             .map(|shelved| (shelved.entry(), shelved.memory()))
+    }
+
+    pub(super) fn wanted_memories(
+        &self,
+    ) -> impl Iterator<Item = (&'static catalogue::Entry, &Memory)> {
+        self.memories()
+            .filter(|(entry, _)| self.should_load_cities || !matches!(entry.kind, ListKind::Cities))
+    }
+
+    #[must_use]
+    pub fn is_loading_cities(&self) -> bool {
+        self.should_load_cities
+            && !self.shelved.iter().any(|shelved| {
+                matches!(shelved.entry().kind, ListKind::Cities) && shelved.index().is_some()
+            })
     }
 
     #[must_use]

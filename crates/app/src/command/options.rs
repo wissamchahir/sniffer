@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,13 @@ impl<'given> Options<'given> {
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&'given str, &'given str)> + '_ {
         self.values.iter().copied()
     }
+}
+
+pub(crate) fn address_argument(given: &str) -> Result<IpAddr, CommandFailure> {
+    given
+        .parse()
+        .ok()
+        .ok_or_else(|| CommandFailure::Usage(wording::not_an_ip_address(given)))
 }
 
 pub(crate) fn positional(arguments: &[String]) -> Option<(&str, &[String])> {

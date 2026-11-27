@@ -7,19 +7,18 @@ use std::time::{Duration, Instant};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::alerts::Alert;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
+use sniffer_engine::devices::DeviceChoice;
 use sniffer_engine::export;
-use sniffer_engine::lock::Recovered as _;
 use sniffer_engine::recorder::Recording;
 use sniffer_engine::sniffer::{Need, Sniffer};
-use sniffer_engine::watch::{Revision, View, Watcher};
-use sniffer_engine::watching::DeviceChoice;
+use sniffer_engine::watch::{NEW_PEER_WAIT, Revision, View, Watcher};
 
 use super::screen::Screen;
 use super::stopped;
-use crate::command::{CommandFailure, Format, Host, deadline_at, rendered};
+use crate::command::{CommandFailure, Format, Host, Shortfall, deadline_at, rendered};
 use crate::export::Save;
 use crate::json::Json;
-use crate::sightings::{self, ColumnSet, Layout, WatchTable};
+use crate::sightings::{self, ColumnSet, Layout, Places, WatchTable};
 use crate::{display, toast, waiting, wording};
 
 pub(super) enum Typed {
@@ -37,7 +36,7 @@ pub(crate) struct Recorded<'recording> {
 pub(crate) struct Frames<'save> {
     pub(crate) format: Format,
     pub(crate) columns: ColumnSet,
-    pub(crate) save: Option<&'save mut Save>,
+    pub(crate) save: Option<&'save Save>,
 }
 
 #[derive(Clone, Copy)]
@@ -48,20 +47,41 @@ pub(crate) struct Following<'run> {
     pub(crate) recorded: Option<&'run Recorded<'run>>,
 }
 
-struct Shown {
-    revision: Revision,
-    at: Instant,
+pub(super) struct Shown {
+    pub(super) revision: Revision,
+    pub(super) at: Instant,
+    pub(super) peer_count: usize,
+}
+
+impl Shown {
+    const fn has_new_peers(&self, peer_count: usize) -> bool {
+        peer_count > self.peer_count
+    }
+
+    const fn interval(&self, peer_count: usize) -> Duration {
+        if self.has_new_peers(peer_count) {
+            NEW_PEER_WAIT
+        } else {
+            STATISTICS_INTERVAL
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Limit {
+    deadline: Instant,
+    duration: Duration,
 }
 
 struct Run<'run> {
     following: Following<'run>,
-    typed: Option<Receiver<Typed>>,
-    deadline: Option<Instant>,
-    duration: Option<Duration>,
+    typed: Receiver<Typed>,
+    limit: Option<Limit>,
     watcher: Watcher,
     screen: Screen,
     shown: Option<Shown>,
     has_ended: bool,
+    has_heard_change: bool,
 }
 
 impl Run<'_> {
@@ -80,13 +100,13 @@ impl Run<'_> {
         self.show_when_due(output)?;
         stopped(sniffer)?;
         if self.has_ended {
-            return Err(CommandFailure::Reported);
+            return Err(self.ended());
         }
-        if let Some(present_typed) = &self.typed {
-            obey(sniffer, present_typed, recorded);
-        }
-        let until_deadline = self.deadline.map(|present_deadline| {
-            present_deadline.saturating_duration_since(sniffer.now().instant)
+        obey(sniffer, &self.typed, recorded);
+        let until_deadline = self.limit.map(|present_limit| {
+            present_limit
+                .deadline
+                .saturating_duration_since(sniffer.now().instant)
         });
         if until_deadline.is_some_and(|left| left.is_zero()) {
             self.reach_deadline(output)?;
@@ -110,37 +130,68 @@ impl Run<'_> {
     fn show_when_due(&mut self, output: &mut dyn Write) -> Result<(), CommandFailure> {
         let sniffer = self.following.sniffer;
         let now = sniffer.now().instant;
-        let is_due = until_frame(self.shown.as_ref(), now).is_zero();
+        let peer_count = sniffer.peer_count();
+        let is_due = self.until_next_frame(now, peer_count).is_zero();
         if !(is_due || self.has_ended || sniffer.died().is_some()) {
             return Ok(());
         }
         let at = if is_due {
-            due_at(self.shown.as_ref(), now)
+            due_at(self.shown.as_ref(), now, peer_count)
         } else {
             now
         };
         let revision = self.write_frame(output)?;
-        self.shown = Some(Shown { revision, at });
+        self.shown = Some(Shown {
+            revision,
+            at,
+            peer_count,
+        });
+        self.has_heard_change = false;
         Ok(())
+    }
+
+    fn until_next_frame(&self, now: Instant, peer_count: usize) -> Duration {
+        let is_still = !self.has_heard_change
+            && peer_count == 0
+            && self.following.recorded.is_none()
+            && self
+                .shown
+                .as_ref()
+                .is_some_and(|present_shown| present_shown.peer_count == 0);
+        if is_still {
+            Duration::MAX
+        } else {
+            until_frame(self.shown.as_ref(), now, peer_count)
+        }
+    }
+
+    fn ended(&self) -> CommandFailure {
+        CommandFailure::Reported(Shortfall::ended(&self.following.sniffer.capture()))
     }
 
     fn reach_deadline(&mut self, output: &mut dyn Write) -> Result<(), CommandFailure> {
         self.has_ended = self.following.sniffer.capture().has_ended();
-        if self.duration == Some(Duration::ZERO) && !self.has_ended {
+        if self
+            .limit
+            .is_some_and(|present_limit| present_limit.duration.is_zero())
+            && !self.has_ended
+        {
             return Ok(());
         }
         self.write_frame(output)?;
         if self.has_ended {
-            return Err(CommandFailure::Reported);
+            return Err(self.ended());
         }
         Ok(())
     }
 
     fn wait(&mut self, until_deadline: Option<Duration>) -> ControlFlow<()> {
         let Following { sniffer, host, .. } = self.following;
-        let until_next_frame = until_frame(self.shown.as_ref(), sniffer.now().instant);
+        let until_next_frame = self.until_next_frame(sniffer.now().instant, sniffer.peer_count());
         let wait = until_deadline.map_or(until_next_frame, |left| until_next_frame.min(left));
-        sniffer.wait(wait);
+        if sniffer.has_changed_within(wait) {
+            self.has_heard_change = true;
+        }
         if (host.is_interrupted)() {
             return ControlFlow::Break(());
         }
@@ -209,17 +260,22 @@ pub(super) fn show(
         columns: frames.columns,
         width,
         shown: &screen.shown,
+        places: Places::of(sniffer),
     };
     let frame = rendered(
         frames.format,
         || text_frame(&view, &refusals, recorded, table),
         || json_frame(&view),
     );
-    if let Some(save) = frames.save.as_deref() {
+    if let Some(save) = frames.save {
         save.save(&view.sightings, view.now)?;
     }
     screen.shown.remember(&view.sightings);
-    screen.write(output, &frame, frames.format, width.is_some())?;
+    if width.is_some() {
+        screen.draw(output, &frame)?;
+    } else {
+        screen.append(output, &frame, frames.format)?;
+    }
     Ok(view.revision)
 }
 
@@ -263,7 +319,7 @@ fn json_frame(view: &View) -> Json {
         ),
         (
             "lobby",
-            Json::optional(view.sightings.lobby.as_ref(), |lobby| {
+            Json::optional(view.sightings.lobby().as_ref(), |lobby| {
                 Json::Object(vec![
                     ("since", Json::Time(lobby.since)),
                     ("players", Json::count(lobby.players)),
@@ -325,24 +381,24 @@ pub(crate) fn follow(
     )?;
     let has_ended = sniffer.capture().has_ended();
     let doorbell = sniffer.doorbell();
-    let typed = host
-        .typed
-        .lock()
-        .recovered()
-        .take()
-        .map(|lines| typed_lines(lines, move || doorbell.ring()));
-    let deadline = duration
-        .map(|present_duration| deadline_at(sniffer.now().instant, present_duration))
+    let typed = typed_lines((host.typed)(), move || doorbell.ring());
+    let limit = duration
+        .map(|present_duration| {
+            deadline_at(sniffer.now().instant, present_duration).map(|deadline| Limit {
+                deadline,
+                duration: present_duration,
+            })
+        })
         .transpose()?;
     let mut run = Run {
         following,
         typed,
-        deadline,
-        duration,
+        limit,
         watcher: Watcher::default(),
         screen: Screen::default(),
         shown: None,
         has_ended,
+        has_heard_change: false,
     };
     let outcome = run.until_done(output);
     let closed = run.screen.close(output);
@@ -367,15 +423,18 @@ fn obey(sniffer: &Sniffer, typed: &Receiver<Typed>, recorded: Option<&Recorded<'
     }
 }
 
-fn due_at(shown: Option<&Shown>, now: Instant) -> Instant {
+pub(super) fn due_at(shown: Option<&Shown>, now: Instant, peer_count: usize) -> Instant {
     shown
+        .filter(|present_shown| !present_shown.has_new_peers(peer_count))
         .and_then(|present_shown| present_shown.at.checked_add(STATISTICS_INTERVAL))
         .filter(|due| now.saturating_duration_since(*due) < STATISTICS_INTERVAL)
         .unwrap_or(now)
 }
 
-fn until_frame(shown: Option<&Shown>, now: Instant) -> Duration {
+pub(super) fn until_frame(shown: Option<&Shown>, now: Instant, peer_count: usize) -> Duration {
     shown.map_or(Duration::ZERO, |present_shown| {
-        STATISTICS_INTERVAL.saturating_sub(now.saturating_duration_since(present_shown.at))
+        present_shown
+            .interval(peer_count)
+            .saturating_sub(now.saturating_duration_since(present_shown.at))
     })
 }

@@ -5,7 +5,7 @@ use sniffer_engine::analysis::{Facts, Packet, Series, gather};
 use sniffer_engine::datagram::{Direction, Fragmentation, Header, Ports};
 use sniffer_engine::location::Location;
 use sniffer_engine::session::{Measurement, Owner};
-use sniffer_engine::test_support::recording_text::{
+use sniffer_engine::testing::recording_text::{
     PLAYER, RELAY, STARTED, VOICE, line, locate, packet, packet_between, packet_with_header,
     recording,
 };

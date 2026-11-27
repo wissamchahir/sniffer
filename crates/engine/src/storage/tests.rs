@@ -1,6 +1,7 @@
 mod alone;
+mod stopping;
 
-use crate::database::{Database, DatabaseFailure};
+use crate::storage::database::{Database, DatabaseFailure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -13,9 +14,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{
     AddressList, Command, Contents, Counts, Edit, EditError, Event, ExportFailure, File,
-    FileFailure, ImportFailure, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, LastSave, ListName,
-    NonEmptyText, NotebookFile, Problem, ProblemFailure, SettingValue, StorageReply,
-    StorageService, Stored, TextKind, ask, refuse_rule,
+    FileFailure, ImportFailure, ImportMode, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE,
+    LastSave, ListName, NonEmptyText, NotebookFile, Problem, ProblemFailure, SettingValue,
+    StorageReply, StorageService, Stored, TextKind, ask, refuse_rule,
 };
 use crate::VariantArray as _;
 use crate::adapter::{AdapterId, Choice};
@@ -37,11 +38,13 @@ use crate::storage::history;
 use crate::storage::history::tests::datagram_at;
 #[cfg(unix)]
 use crate::storage::service::open_file;
-use crate::test_support::{self, FRIEND, ManualClock, TestCapture, TestEngine, approved};
-use crate::test_support::{PATIENCE, has_started, settle, until};
-use crate::test_support::{Scratch, ScriptedPinger};
+use crate::testing::{self, FRIEND, ManualClock, TestCapture, TestEngine, approved};
+use crate::testing::{PATIENCE, has_started, settle, until};
+use crate::testing::{Scratch, ScriptedPinger};
 
 const KILLED_FOLDER: &str = "SNIFFER_KILLED_FOLDER";
+
+const SQLITE_DEFAULT_PAGE_SIZE: usize = 4096;
 
 pub(crate) fn refuse_joins(folders: &Folders) {
     let database = File::History.open(folders.local()).expect("history opens");
@@ -125,13 +128,19 @@ fn reads_each_setting_as_it_prints_once_it_is_saved() {
     let scratch = Scratch::new();
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage opens");
     for setting in Setting::VARIANTS {
-        assert_eq!(storage.setting(*setting), setting.default_text());
+        assert_eq!(
+            storage.setting(*setting),
+            setting.default_text(),
+            "{setting:?}"
+        );
     }
     let edits = [
         (Setting::CaptureAdapter, "{ABC}"),
         (Setting::CaptureDevice, "a4-fc-77-01-02-03"),
         (Setting::LineTarget, "9.9.9.9"),
         (Setting::LookupsEnabled, "off"),
+        (Setting::CityColumn, "on"),
+        (Setting::ZoneColumn, "on"),
     ];
     for (setting, text) in edits {
         let edit = setting.edit(text).expect("a value of the right kind");
@@ -141,8 +150,24 @@ fn reads_each_setting_as_it_prints_once_it_is_saved() {
         .iter()
         .map(|setting| storage.setting(*setting))
         .collect();
-    assert_eq!(saved, ["{ABC}", "A4:FC:77:01:02:03", "9.9.9.9", "off"]);
+    assert_eq!(
+        saved,
+        [
+            "{ABC}",
+            "A4:FC:77:01:02:03",
+            "9.9.9.9",
+            "off",
+            "on",
+            "off",
+            "on"
+        ]
+    );
     assert_eq!(storage.stop(), Ok(()));
+    let reopened = StorageOnly::open(Ok(scratch.folders())).expect("the storage opens again");
+    assert_eq!(reopened.setting(Setting::CityColumn), "on");
+    assert_eq!(reopened.setting(Setting::RegionColumn), "off");
+    assert_eq!(reopened.setting(Setting::ZoneColumn), "on");
+    assert_eq!(reopened.stop(), Ok(()));
 }
 
 #[test]
@@ -506,22 +531,29 @@ fn a_saved_label_is_published_before_the_reply_and_kept_after_a_restart() {
     );
     let at_reply = heard.recv_timeout(PATIENCE).expect("the reply arrives");
     assert_eq!(at_reply, Some("Friend".to_owned()));
-    let refused = ask(first.storage_handle(), |edit_reply| {
-        Command::Edit(
-            Edit::AddToList {
-                list: String::new(),
-                peer: FRIEND.into(),
-            },
-            edit_reply,
-        )
-    });
-    assert_eq!(refused, Err(Problem::Edit(EditError::EmptyListName)));
     assert_eq!(first.stop(), Ok(()));
     let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
     let kept = second
         .storage_handle()
         .read(|stored| stored.label(FRIEND.into()).map(str::to_owned));
     assert_eq!(kept, Some("Friend".to_owned()));
+}
+
+#[test]
+fn the_storage_service_refuses_to_take_a_peer_off_a_list_it_is_not_on() {
+    let scratch = Scratch::new();
+    let opened = sniffer(Ok(scratch.folders()), TestCapture::opened());
+    let refused = ask(opened.storage_handle(), |edit_reply| {
+        Command::Edit(
+            Edit::RemoveFromList {
+                list: ListName::parse("Never").expect("a list name"),
+                peer: FRIEND.into(),
+            },
+            edit_reply,
+        )
+    });
+    assert_eq!(refused, Err(Problem::Edit(EditError::NotOnList)));
+    assert_eq!(opened.stop(), Ok(()));
 }
 
 #[test]
@@ -641,11 +673,11 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
             text: NonEmptyText::parse("Caf\u{e9} six"),
         },
         Edit::AddToList {
-            list: "Friends".to_owned(),
+            list: ListName::parse("Friends").expect("a list name"),
             peer: FRIEND.into(),
         },
         Edit::AddToList {
-            list: "Watch".to_owned(),
+            list: ListName::parse("Watch").expect("a list name"),
             peer: IpAddr::V6(FRIEND6),
         },
         Edit::from(SettingValue::Adapter(Choice::Chosen(AdapterId::of(
@@ -674,7 +706,7 @@ fn exports_imports_and_reimports_a_notebook_with_ipv4_ipv6_and_escaped_text() {
     let second = Scratch::new();
     let second_storage = StorageOnly::open(Ok(second.folders())).expect("the storage starts");
     let report = second_storage
-        .import(exported.clone(), false)
+        .import(exported.clone(), ImportMode::KeepExisting)
         .expect("it imports");
     assert_eq!(
         report,
@@ -733,14 +765,14 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
             text: NonEmptyText::parse("Own note"),
         },
         Edit::AddToList {
-            list: "Friends".to_owned(),
+            list: ListName::parse("Friends").expect("a list name"),
             peer: FRIEND.into(),
         },
     ] {
         storage.edit(edit).expect("the edit is saved");
     }
     let merged = storage
-        .import(import_file(), false)
+        .import(import_file(), ImportMode::KeepExisting)
         .expect("the import merges");
     assert_eq!(
         merged,
@@ -782,7 +814,7 @@ fn import_keeps_the_pcs_own_and_replace_makes_the_file_win() {
     );
 
     let replaced = storage
-        .import(import_file(), true)
+        .import(import_file(), ImportMode::Replace)
         .expect("the import replaces");
     assert_eq!(
         replaced,
@@ -825,11 +857,11 @@ fn importing_one_file_twice_with_replace_reports_nothing_replaced() {
     let scratch = Scratch::new();
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
     storage
-        .import(import_file(), true)
+        .import(import_file(), ImportMode::Replace)
         .expect("the first import adds");
     let before = read_back(&storage);
     let again = storage
-        .import(import_file(), true)
+        .import(import_file(), ImportMode::Replace)
         .expect("the second import keeps");
     assert_eq!(
         again,
@@ -875,7 +907,7 @@ fn a_bad_entry_changes_nothing() {
 
 #[test]
 fn a_check_reports_the_counts_its_import_then_makes() {
-    for is_replace in [false, true] {
+    for mode in [ImportMode::KeepExisting, ImportMode::Replace] {
         let scratch = Scratch::new();
         let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
         for edit in [
@@ -885,7 +917,7 @@ fn a_check_reports_the_counts_its_import_then_makes() {
                 text: NonEmptyText::parse("File note"),
             },
             Edit::AddToList {
-                list: "Friends".to_owned(),
+                list: ListName::parse("Friends").expect("a list name"),
                 peer: FRIEND.into(),
             },
         ] {
@@ -893,13 +925,9 @@ fn a_check_reports_the_counts_its_import_then_makes() {
         }
         let file = import_file();
         let checked = storage
-            .check_import(&file, is_replace)
+            .check_import(&file, mode)
             .expect("the import checks");
-        assert_eq!(
-            storage.import(file, is_replace),
-            Ok(checked),
-            "is_replace: {is_replace}"
-        );
+        assert_eq!(storage.import(file, mode), Ok(checked), "{mode:?}");
         let addresses = AddressList::check(Cursor::new("203.0.113.7\n198.51.100.20\n"))
             .expect("the list checks");
         let friends = ListName::parse("Friends").expect("a list name");
@@ -909,9 +937,9 @@ fn a_check_reports_the_counts_its_import_then_makes() {
         assert_eq!(
             storage.add_to_list(friends, addresses),
             Ok(checked_again),
-            "is_replace: {is_replace}"
+            "{mode:?}"
         );
-        assert_eq!(storage.stop(), Ok(()), "is_replace: {is_replace}");
+        assert_eq!(storage.stop(), Ok(()), "{mode:?}");
     }
 }
 
@@ -922,13 +950,13 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
     storage.edit(label("Own")).expect("the edit is saved");
     storage
         .edit(Edit::AddToList {
-            list: "Friends".to_owned(),
+            list: ListName::parse("Friends").expect("a list name"),
             peer: FRIEND.into(),
         })
         .expect("the peer is on the list");
     let before = read_back(&storage);
     assert_eq!(
-        storage.check_import(&import_file(), false),
+        storage.check_import(&import_file(), ImportMode::KeepExisting),
         Ok(super::ImportReport {
             labels: Counts {
                 added: 1,
@@ -948,7 +976,7 @@ fn checking_an_import_or_a_list_file_reports_counts_and_refused_lines_without_sa
         })
     );
     assert_eq!(
-        storage.check_import(&import_file(), true),
+        storage.check_import(&import_file(), ImportMode::Replace),
         Ok(super::ImportReport {
             labels: Counts {
                 added: 1,
@@ -995,7 +1023,7 @@ fn adds_every_address_to_a_list_once_and_keeps_one_already_on_it() {
     let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
     storage
         .edit(Edit::AddToList {
-            list: "Friends".to_owned(),
+            list: ListName::parse("Friends").expect("a list name"),
             peer: FRIEND.into(),
         })
         .expect("the edit is saved");
@@ -1081,7 +1109,7 @@ fn an_import_that_fails_half_way_writes_nothing() {
         lists: BTreeMap::from([(IpAddr::from(FRIEND), BTreeSet::from(["Friends".to_owned()]))]),
     };
     assert!(matches!(
-        storage.import(file, false),
+        storage.import(file, ImportMode::KeepExisting),
         Err(Problem::Failed(_))
     ));
     assert_eq!(storage.stop(), Ok(()));
@@ -1098,6 +1126,27 @@ fn an_import_that_fails_half_way_writes_nothing() {
         })
         .expect("its answer");
     assert_eq!(rows, 0);
+}
+
+#[test]
+fn an_import_refuses_a_list_name_the_file_reader_refuses_and_writes_nothing() {
+    let scratch = Scratch::new();
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+    let file = NotebookFile {
+        labels: BTreeMap::from([(IpAddr::from(FRIEND), "Friend".to_owned())]),
+        lists: BTreeMap::from([(IpAddr::from(FRIEND), BTreeSet::from([" ".to_owned()]))]),
+        ..NotebookFile::default()
+    };
+    assert_eq!(
+        storage.check_import(&file, ImportMode::KeepExisting),
+        Err(Problem::Edit(EditError::EmptyListName))
+    );
+    assert_eq!(
+        storage.import(file, ImportMode::KeepExisting),
+        Err(Problem::Edit(EditError::EmptyListName))
+    );
+    assert_eq!(read_back(&storage), NotebookFile::default());
+    assert_eq!(storage.stop(), Ok(()));
 }
 
 #[test]
@@ -1140,14 +1189,6 @@ fn a_label_note_or_list_name_past_its_limit_is_refused() {
             },
             TextKind::Note,
             LONGEST_NOTE,
-        ),
-        (
-            Edit::AddToList {
-                list: "a".repeat(LONGEST_LIST_NAME + 1),
-                peer: FRIEND.into(),
-            },
-            TextKind::ListName,
-            LONGEST_LIST_NAME,
         ),
     ];
     for (edit, kind, longest) in cases {
@@ -1322,8 +1363,8 @@ fn sets_aside_a_notebook_whose_tables_are_corrupt_and_starts_a_new_one() {
     drop(notebook);
     let path = folders.local().join("Sniffer.sqlite");
     let mut bytes = fs::read(&path).expect("its bytes");
-    assert!(bytes.len() > 8192);
-    for byte in bytes.iter_mut().skip(4096) {
+    assert!(bytes.len() > 2 * SQLITE_DEFAULT_PAGE_SIZE);
+    for byte in bytes.iter_mut().skip(SQLITE_DEFAULT_PAGE_SIZE) {
         *byte = 0xFF;
     }
     fs::write(&path, bytes).expect("a notebook with corrupt tables");
@@ -1351,8 +1392,8 @@ fn sets_aside_a_history_whose_tables_are_corrupt_and_starts_a_new_one() {
     assert_eq!(first.stop(), Ok(()));
     let path = folders.local().join("History.sqlite");
     let mut bytes = fs::read(&path).expect("its bytes");
-    assert!(bytes.len() > 8192);
-    for byte in bytes.iter_mut().skip(4096) {
+    assert!(bytes.len() > 2 * SQLITE_DEFAULT_PAGE_SIZE);
+    for byte in bytes.iter_mut().skip(SQLITE_DEFAULT_PAGE_SIZE) {
         *byte = 0xFF;
     }
     fs::write(&path, bytes).expect("a history with corrupt tables");
@@ -1426,15 +1467,19 @@ fn leaves_a_newer_sniffers_file_alone_and_says_so() {
     let scratch = Scratch::new();
     let local = scratch.folders().local().to_owned();
     fs::create_dir_all(&local).expect("a folder");
+    let known = i64::try_from(super::notebook::LAYOUTS.len()).expect("a count");
     Database::open(&local.join("Sniffer.sqlite"))
-        .and_then(|future| future.execute("PRAGMA user_version = 9;"))
+        .and_then(|future| future.execute(&format!("PRAGMA user_version = {};", known + 1)))
         .expect("a newer file");
     let opened = sniffer(Ok(scratch.folders()), TestCapture::opened());
     assert_eq!(
         opened
             .storage_handle()
             .read(|stored| stored.notebook_problem.clone()),
-        Some(Problem::Newer { found: 9, known: 5 })
+        Some(Problem::Newer {
+            found: known + 1,
+            known
+        })
     );
     assert_eq!(
         opened
@@ -1782,7 +1827,7 @@ fn a_resumed_capture_keeps_a_failed_history_save_visible() {
         Some(Problem::Failed(_))
     )));
     assert!(events.has_delivered(Event::Feed(Feed::Resumed(run))));
-    assert!(test_support::has_rung(&changes));
+    assert!(testing::has_rung(&changes));
     assert!(matches!(
         watching.read(|stored| stored.history_problem.clone()),
         Some(Problem::Failed(_))

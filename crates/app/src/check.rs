@@ -6,8 +6,8 @@ use sniffer_engine::sniffer::Need;
 use sniffer_engine::uplink::Signal;
 
 use crate::command::{
-    CommandFailure, Host, Subcommand, adapter_choice, chosen_adapter, chosen_format, options,
-    print, seconds, with_engine,
+    CommandFailure, Host, Shortfall, Subcommand, adapter_choice, chosen_adapter, chosen_format,
+    options, print, seconds, with_engine,
 };
 use crate::json::Json;
 use crate::lists::types::collect;
@@ -52,7 +52,9 @@ fn check(
         if check.findings.is_empty() {
             Ok(())
         } else {
-            Err(CommandFailure::Reported)
+            Err(CommandFailure::Reported(Shortfall::Findings(
+                check.findings.len(),
+            )))
         }
     })
 }

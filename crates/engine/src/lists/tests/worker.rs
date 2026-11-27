@@ -17,8 +17,8 @@ use crate::lists::{
 use crate::lookups::AnswerSet;
 use crate::message::Message;
 use crate::service::{FINISH_PATIENCE, Reply};
-use crate::test_support::fixtures::NETWORKS;
-use crate::test_support::{settle, until};
+use crate::testing::fixtures::NETWORKS;
+use crate::testing::{settle, until};
 
 const PROBES: [&str; 6] = [
     "173.245.48.1",

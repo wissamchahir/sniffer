@@ -32,7 +32,7 @@ pub(super) fn watch(
         })
         .transpose()?
         .unwrap_or_default();
-    let mut save = options.get(SAVE_FLAG).map(Save::new).transpose()?;
+    let save = options.get(SAVE_FLAG).map(Save::new).transpose()?;
     with_session(host, session, |sniffer| {
         if process.is_some() {
             let _ignored = sniffer.choose_process(process);
@@ -40,7 +40,7 @@ pub(super) fn watch(
         let frames = Frames {
             format,
             columns,
-            save: save.as_mut(),
+            save: save.as_ref(),
         };
         follow(
             Following {

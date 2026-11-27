@@ -93,7 +93,7 @@ impl Ring {
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::after_epoch;
+    use crate::testing::after_epoch;
     use std::time::{Duration, SystemTime};
 
     use super::{CAPACITY, Gaps};

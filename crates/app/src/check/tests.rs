@@ -1,21 +1,20 @@
 use std::net::Ipv4Addr;
 use std::time::Instant;
 
-use sniffer_engine::adapter::{Adapter, ListFailure, NetmaskProblem};
+use sniffer_engine::adapter::{Adapter, Link, ListFailure, NetmaskProblem};
 use sniffer_engine::capture::{Fault, NpcapError, Observation, STATISTICS_INTERVAL};
 use sniffer_engine::datagram::{Datagram, Direction, Unread};
 use sniffer_engine::devices::{NeighbourRow, NeighbourState};
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::Defect;
 use sniffer_engine::sniffer::Parts;
-use sniffer_engine::test_support::{
+use sniffer_engine::testing::{
     INTERNET_PEER, Scratch, ScriptedNeighbours, ScriptedSurvey, outdated_npcap,
 };
 use sniffer_engine::uplink::{Capability, Signal, Tethering, Uplink};
 
 use crate::command::tests::reference;
-use crate::recording;
-use crate::test_support::{
+use crate::testing::{
     self, Opening, Outcome, TestCapture, WI_FI_ID, fresh, hotspot, kept, now, run_creating, wi_fi,
 };
 
@@ -55,12 +54,11 @@ fn check_with(
     run_creating(
         &full_arguments,
         move || {
-            test_support::engine(computer())
+            testing::engine(computer())
                 .naming(neighbours.clone())
                 .parts()
         },
         "",
-        recording::create,
     )
 }
 
@@ -73,13 +71,12 @@ fn check_reading(
     run_creating(
         &full_arguments,
         move || {
-            test_support::engine(computer())
+            testing::engine(computer())
                 .naming(connected())
                 .surveying(ScriptedSurvey::showing(uplink.clone()))
                 .parts()
         },
         "",
-        recording::create,
     )
 }
 
@@ -89,7 +86,7 @@ fn check(arguments: &[&str], computer: impl Fn() -> TestCapture + Send + 'static
 
 fn check_kept(arguments: &[&str], parts: impl Fn() -> Parts + Send + 'static) -> Outcome {
     let full_arguments: Vec<&str> = ["check"].iter().chain(arguments).copied().collect();
-    run_creating(&full_arguments, parts, "", recording::create)
+    run_creating(&full_arguments, parts, "")
 }
 
 fn problem(number: usize, title: &str, why: &str, remedy: &str) -> String {
@@ -250,12 +247,6 @@ fn says_what_to_do_when_the_adapters_cannot_be_listed() {
     };
     for (failure, why, remedy) in [
         (
-            ListFailure::NotLoaded,
-            "Sniffer couldn't list the network adapters: Sniffer hasn't loaded Npcap yet"
-                .to_owned(),
-            reinstall.clone(),
-        ),
-        (
             ListFailure::Npcap(NpcapError::Said(Message::new(
                 "PacketGetAdapterNames failed",
             ))),
@@ -311,6 +302,7 @@ fn says_when_the_adapter_you_chose_is_not_there() {
 #[test]
 fn says_when_the_adapter_you_chose_has_no_ipv4_address() {
     let bluetooth = Adapter {
+        link: Link::Unread,
         name: "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}".to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),
@@ -532,19 +524,13 @@ fn check_kept_types(root: &Scratch, events: Vec<Observation>) -> Outcome {
         &["types", "--for", "1", "--hide-address", "74.125.250.129"],
         kept(root.clone(), vec![wi_fi(), hotspot()], events),
         "",
-        recording::create,
     )
 }
 
 #[test]
 fn says_when_every_peer_shown_is_a_server_by_type() {
     let root = fresh();
-    let listed = run_creating(
-        &["lists"],
-        kept(root.clone(), Vec::new(), Vec::new()),
-        "",
-        recording::create,
-    );
+    let listed = run_creating(&["lists"], kept(root.clone(), Vec::new(), Vec::new()), "");
     assert_eq!(listed.code, 0, "{}", listed.errors);
     let cloudflare = sent(Ipv4Addr::new(173, 245, 48, 1), CONSOLE);
     let outcome = check_kept(
@@ -575,7 +561,6 @@ fn says_when_a_chosen_device_leaves_out_every_other_devices_packets() {
         &["choose", "--device", "28:6F:B9:01:02:03"],
         kept(root.clone(), Vec::new(), Vec::new()),
         "",
-        recording::create,
     );
     assert_eq!(chosen.code, 0, "{}", chosen.errors);
     let outcome = check_kept(
@@ -608,15 +593,9 @@ fn choosing_a_device_that_sent_nothing() -> (Scratch, Vec<Observation>) {
         &["choose", "--device", "28:6F:B9:01:02:03"],
         kept(root.clone(), Vec::new(), Vec::new()),
         "",
-        recording::create,
     );
     assert_eq!(chosen.code, 0, "{}", chosen.errors);
-    let listed = run_creating(
-        &["lists"],
-        kept(root.clone(), Vec::new(), Vec::new()),
-        "",
-        recording::create,
-    );
+    let listed = run_creating(&["lists"], kept(root.clone(), Vec::new(), Vec::new()), "");
     assert_eq!(listed.code, 0, "{}", listed.errors);
     (root, vec![sent(INTERNET_PEER, OTHER_DEVICE); 20_000])
 }
@@ -649,7 +628,6 @@ fn ends_the_watch_with_the_capture_when_a_chosen_device_leaves_out_every_packet(
         &["watch", "--for", "20"],
         kept(root, vec![wi_fi(), hotspot()], every_packet),
         "",
-        recording::create,
     );
     let watching = watch_started.elapsed();
     assert_eq!(watched.code, 0, "{}", watched.errors);
@@ -698,7 +676,7 @@ fn prints_each_problem_as_json_with_its_kind() {
     );
     assert_eq!(
         outcome.errors,
-        "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer couldn't do all of it, and its output says what went wrong.\"}}\n"
+        "{\"error\":{\"code\":\"reported\",\"message\":\"Sniffer's check found 1 problem. Fix what it lists, and then run sniffer check again.\"}}\n"
     );
     reference::assert_documented("check", &outcome.output);
 }

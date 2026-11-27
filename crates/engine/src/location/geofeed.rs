@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
+use foldhash::HashMap as TextMap;
+
 use crate::block::Subnet;
 use crate::location::Country;
 
@@ -53,13 +55,14 @@ pub(crate) struct Geofeed {
 }
 
 #[derive(Default)]
-pub(crate) struct GeofeedBuilder {
+pub(crate) struct GeofeedBuilder<'text> {
     places: Vec<Stated>,
     known: HashMap<Stated, usize>,
+    read: TextMap<(&'text str, &'text str), Option<usize>>,
     keyed: Vec<Keyed>,
 }
 
-impl GeofeedBuilder {
+impl<'text> GeofeedBuilder<'text> {
     pub(crate) fn with_capacity(rows: usize) -> Self {
         Self {
             keyed: Vec::with_capacity(rows),
@@ -67,14 +70,16 @@ impl GeofeedBuilder {
         }
     }
 
-    pub(crate) fn add(&mut self, block: Subnet, stated: Stated) {
-        let place = if let Some(known_place) = self.known.get(&stated) {
-            *known_place
+    pub(crate) fn add(&mut self, block: Subnet, country: &'text str, city: &'text str) {
+        let place = if let Some(read_place) = self.read.get(&(country, city)) {
+            *read_place
         } else {
-            let new_place = self.places.len();
-            self.places.push(stated.clone());
-            self.known.insert(stated, new_place);
-            new_place
+            let read_place = Stated::read(country, city).map(|stated| self.place_of(stated));
+            self.read.insert((country, city), read_place);
+            read_place
+        };
+        let Some(present_place) = place else {
+            return;
         };
         self.keyed.push(Keyed {
             prefix: Prefix {
@@ -82,8 +87,18 @@ impl GeofeedBuilder {
                 length: block.prefix_length(),
             },
             network: block.first_address(),
-            place,
+            place: present_place,
         });
+    }
+
+    fn place_of(&mut self, stated: Stated) -> usize {
+        if let Some(known_place) = self.known.get(&stated) {
+            return *known_place;
+        }
+        let new_place = self.places.len();
+        self.places.push(stated.clone());
+        self.known.insert(stated, new_place);
+        new_place
     }
 
     pub(crate) fn built(self) -> Geofeed {
@@ -119,10 +134,10 @@ impl GeofeedBuilder {
 
 impl Geofeed {
     #[cfg(test)]
-    pub(crate) fn new(rows: Vec<(Subnet, Stated)>) -> Self {
+    pub(crate) fn new(rows: &[(Subnet, &str, &str)]) -> Self {
         let mut builder = GeofeedBuilder::with_capacity(rows.len());
-        for (block, stated) in rows {
-            builder.add(block, stated);
+        for (block, country, city) in rows {
+            builder.add(*block, country, city);
         }
         builder.built()
     }
@@ -158,15 +173,15 @@ mod tests {
         "2001:19f0:5400::/38,US,US-GA,Atlanta,30318\n2001:19f0:5404::/48,US,US-GA,Atlanta,30318\n";
 
     fn feed(text: &str) -> Geofeed {
-        Geofeed::new(
-            text.lines()
-                .filter_map(|line| {
-                    let fields: Vec<&str> = line.split(',').collect();
-                    let block = Subnet::try_from(*fields.first()?).ok()?;
-                    Some((block, Stated::read(fields.get(1)?, fields.get(3)?)?))
-                })
-                .collect(),
-        )
+        let rows: Vec<(Subnet, &str, &str)> = text
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split(',').collect();
+                let block = Subnet::try_from(*fields.first()?).ok()?;
+                Some((block, *fields.get(1)?, *fields.get(3)?))
+            })
+            .collect();
+        Geofeed::new(&rows)
     }
 
     fn stated(feed: &Geofeed, text: &str) -> Option<(String, Option<String>)> {
@@ -197,6 +212,25 @@ mod tests {
         assert_eq!(Stated::read("US", "").map(|stated| stated.city), Some(None));
         for refused in ["", "ZZ", "USA", "U1"] {
             assert_eq!(Stated::read(refused, "Madrid"), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn keeps_one_place_for_each_spelling_of_it_and_refuses_a_refused_row_again() {
+        let spellings = feed(
+            "1.0.0.0/24,es,, Madrid ,\n1.0.1.0/24,ES,,Madrid,\n1.0.2.0/24,ZZ,,Madrid,\n1.0.3.0/24,ZZ,,Madrid,\n1.0.4.0/24,ES,,Madrid,\n",
+        );
+        assert_eq!(spellings.places.len(), 1);
+        assert_eq!(spellings.records(), 3);
+        for address in ["1.0.0.9", "1.0.1.9", "1.0.4.9"] {
+            assert_eq!(
+                stated(&spellings, address),
+                said("ES", "Madrid"),
+                "{address}"
+            );
+        }
+        for address in ["1.0.2.9", "1.0.3.9"] {
+            assert_eq!(stated(&spellings, address), None, "{address}");
         }
     }
 

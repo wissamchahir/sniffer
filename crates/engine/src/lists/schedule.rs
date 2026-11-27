@@ -88,6 +88,7 @@ pub struct ListsService {
     pub(super) check_every: Duration,
     pub(super) stack: Option<usize>,
     pub(super) trials: Trials,
+    pub(super) should_load_cities: bool,
 }
 
 #[derive(Debug)]
@@ -101,6 +102,7 @@ pub(crate) struct Settings {
     pub(crate) special: Arc<Registry>,
     pub(crate) check_every: Duration,
     pub(crate) stack: Option<usize>,
+    pub(crate) should_load_cities: bool,
 }
 
 impl Default for Settings {
@@ -109,6 +111,7 @@ impl Default for Settings {
             special: Arc::new(Registry::built_in()),
             check_every: CHECK_EVERY,
             stack: None,
+            should_load_cities: false,
         }
     }
 }
@@ -121,6 +124,7 @@ impl ListsService {
         mailbox: Mailbox<Self>,
         subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
         special: Arc<Registry>,
+        should_load_cities: bool,
     ) -> Self {
         Self::with(
             lists,
@@ -129,6 +133,7 @@ impl ListsService {
             subscribe,
             Settings {
                 special,
+                should_load_cities,
                 ..Settings::default()
             },
         )
@@ -168,6 +173,7 @@ impl ListsService {
             check_every: settings.check_every,
             stack: settings.stack,
             trials: Trials::default(),
+            should_load_cities: settings.should_load_cities,
         }
     }
 
@@ -220,7 +226,7 @@ impl ListsService {
         let state = self.download_state();
         let due = self
             .lists
-            .read(|lists| next_to_start(lists.memories(), state, now.wall));
+            .read(|lists| next_to_start(lists.wanted_memories(), state, now.wall));
         match due {
             Some(entry) => self.start(entry, cache, now),
             None => self.rest(),
@@ -485,6 +491,9 @@ impl Service for ListsService {
     const THREAD: &str = "lists";
 
     fn begin(&mut self, now: Moment) {
+        let should_load_cities = self.should_load_cities;
+        self.lists
+            .update(|lists| lists.should_load_cities = should_load_cities);
         self.next_check = now
             .instant
             .checked_add(self.check_every)
@@ -564,7 +573,7 @@ impl Service for ListsService {
         let state = self.download_state();
         let wake = self
             .lists
-            .read(|lists| next_wake(lists.memories(), state, now.wall));
+            .read(|lists| next_wake(lists.wanted_memories(), state, now.wall));
         Some(wake.map_or(self.next_check, |next_wake| {
             let wait = next_wake.duration_since(now.wall).unwrap_or_default();
             now.instant

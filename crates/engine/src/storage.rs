@@ -1,5 +1,6 @@
 mod address_list;
 mod columns;
+mod database;
 mod files;
 mod history;
 mod notebook;
@@ -13,15 +14,15 @@ use std::time::SystemTime;
 
 use crate::adapter::Choice;
 use crate::alerts::{AlertSettings, switch_word};
+use crate::devices::DeviceChoice;
 use crate::mirroring::Mirroring;
-use crate::setting::Setting;
-use crate::watching::DeviceChoice;
+use crate::setting::{PlaceColumns, Setting};
 
-pub use crate::database::{DatabaseFailure, DatabaseRefusal};
 #[cfg(any(test, feature = "testing"))]
 use crate::folders::Folders;
 use crate::hiding::{Rule, RuleBook};
 pub use address_list::{AddressList, AddressListFailure};
+pub use database::{DatabaseFailure, DatabaseRefusal};
 #[cfg(any(test, feature = "testing"))]
 pub(crate) use files::File;
 pub use files::FileFailure;
@@ -34,8 +35,9 @@ pub use notebook::{
     PeerNotes, SettingValue, TextKind, has_words,
 };
 pub use notebook_file::{
-    Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT, ImportFailure, ImportReport,
-    LONGEST_FILE, MOST_ADDRESSES, NotebookFile, Section, VERSION,
+    Contents, Counts, EntryProblem, Export, ExportFailure, FORMAT, ImportFailure, ImportMode,
+    ImportReport, LONGEST_FILE, MOST_ADDRESSES, NotebookFile, ReadProblem, Section, VERSION,
+    read_bounded,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use saved_file::{Policy, SaveFailure, SavedFile};
@@ -107,7 +109,18 @@ impl Stored {
             Setting::CaptureDevice => self.device_choice().to_string(),
             Setting::LineTarget => self.line_target().to_string(),
             Setting::LookupsEnabled => switch_word(self.is_lookups_enabled()).to_owned(),
+            Setting::CityColumn | Setting::RegionColumn | Setting::ZoneColumn => switch_word(
+                setting
+                    .column()
+                    .is_some_and(|column| self.columns().is_shown(column)),
+            )
+            .to_owned(),
         }
+    }
+
+    #[must_use]
+    pub fn columns(&self) -> PlaceColumns {
+        self.settings.columns()
     }
 
     #[must_use]
@@ -179,10 +192,10 @@ impl Stored {
     pub fn check_import(
         &self,
         file: &NotebookFile,
-        is_replace: bool,
+        mode: ImportMode,
     ) -> Result<ImportReport, Problem> {
         self.readable()?;
-        Ok(notebook::check_import(self, file, is_replace)?)
+        Ok(notebook::check_import(self, file, mode)?)
     }
 
     pub fn check_add_to_list(

@@ -3,14 +3,12 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::{
-    Answer, Classification, Evidence, Hostname, IpType, LookupAnswers, Matched, PRECEDENCE,
-    Registered, Typing,
+    Answer, Classification, Evidence, Hostname, IpType, Matched, PRECEDENCE, Registered, Typing,
 };
 use crate::VariantArray as _;
 use crate::block::IpRange;
 use crate::lists::Observed;
-use crate::lists::catalogue::tests::EXCERPTS;
-use crate::lists::catalogue::{CATALOGUE, ListKind};
+use crate::lists::catalogue::{CATALOGUE, ListKind, Role};
 use crate::lists::formats::{addresses, categories, shares};
 use crate::lists::index::{Blocks, Categories, Category, Networks, Share, Shares};
 use crate::lists::refresh::Index;
@@ -20,9 +18,9 @@ use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
 use crate::source::{self, Source};
 use crate::special::SpecialBlocks;
-use crate::test_support::catalogue_entry;
-use crate::test_support::fixtures::{CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6};
-use crate::test_support::{GOOGLE, clock};
+use crate::testing::catalogue_entry;
+use crate::testing::fixtures::{CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6};
+use crate::testing::{GOOGLE, ScriptedAnswers, clock};
 
 const SOME_HOSTING: AsNumber = AsNumber(3_000);
 const HOSTING_UNDER_THE_CAP: AsNumber = AsNumber(3_001);
@@ -34,36 +32,6 @@ const FLAGGED_OVER_ITS_CAP: AsNumber = AsNumber(3_006);
 const COUNTED_BY_APNIC: AsNumber = AsNumber(3_007);
 const ANNOUNCED_BY_GCORE_ON_RIPESTAT: &str = "193.36.180.0/24";
 const ANNOUNCED_BY_MULLVAD_ON_RIPESTAT: &str = "2a10:7402::/32";
-
-const SILENT: Heard = Heard {
-    hostname: Answer::Nothing,
-    registered: Answer::Nothing,
-};
-
-#[derive(Debug)]
-struct Heard {
-    hostname: Answer<Hostname<'static>>,
-    registered: Answer<Box<Registered>>,
-}
-
-impl LookupAnswers for Heard {
-    fn hostname(&self, _address: IpAddr) -> Answer<Hostname<'_>> {
-        self.hostname
-    }
-
-    fn registered(&self, _address: IpAddr) -> Answer<&Registered> {
-        lent(&self.registered)
-    }
-}
-
-fn lent(answer: &Answer<Box<Registered>>) -> Answer<&Registered> {
-    match answer {
-        Answer::Waiting => Answer::Waiting,
-        Answer::Offline => Answer::Offline,
-        Answer::Nothing => Answer::Nothing,
-        Answer::Found(found) => Answer::Found(found),
-    }
-}
 
 fn named(name: &str, is_verified: bool) -> Answer<Hostname<'_>> {
     Answer::Found(Hostname { name, is_verified })
@@ -222,7 +190,7 @@ fn reads_company_networks_from_the_downloaded_tables_once_they_are_held() {
         )
     };
     assert_eq!(
-        shelves(vec![], &[]).classify_on(valve_server, valve, &SILENT),
+        shelves(vec![], &[]).classify_on(valve_server, valve, &ScriptedAnswers::SILENT),
         company(IpType::GameServer)
     );
     let moved = BUILT_IN.replace(
@@ -235,13 +203,13 @@ fn reads_company_networks_from_the_downloaded_tables_once_they_are_held() {
         shelves(vec![("network-tables", downloaded())], &[]).classify_on(
             valve_server,
             valve,
-            &SILENT
+            &ScriptedAnswers::SILENT
         ),
         company(IpType::Hosting)
     );
     assert!(
         shelves(vec![("network-tables", downloaded())], &["network-tables"])
-            .classify_on(valve_server, valve, &SILENT)
+            .classify_on(valve_server, valve, &ScriptedAnswers::SILENT)
             .typing()
             .is_stale
     );
@@ -329,7 +297,7 @@ fn keeps_the_first_row_that_matches_and_names_whose_list_it_was() {
         ([7, 7, 7, 7], None, known(IpType::Unknown, Matched::Nothing)),
     ] {
         assert_eq!(
-            lists.classify_on(Ipv4Addr::from(address), network, &SILENT),
+            lists.classify_on(Ipv4Addr::from(address), network, &ScriptedAnswers::SILENT),
             expected,
             "{address:?} on {network:?}"
         );
@@ -351,7 +319,7 @@ fn keeps_the_first_row_that_matches_and_names_whose_list_it_was() {
             .and_then(|(first, _)| first.parse().ok())
             .expect("a block starts with its first address");
         assert_eq!(
-            lists.classify_on(address, Some(network), &SILENT),
+            lists.classify_on(address, Some(network), &ScriptedAnswers::SILENT),
             expected,
             "{block}"
         );
@@ -379,7 +347,11 @@ fn leaves_telegram_networks_out_of_hosting_since_no_source_says_telegram_hosts()
         ),
     ] {
         assert_eq!(
-            lists.classify_on(Ipv4Addr::from(address), Some(AsNumber(network)), &SILENT),
+            lists.classify_on(
+                Ipv4Addr::from(address),
+                Some(AsNumber(network)),
+                &ScriptedAnswers::SILENT
+            ),
             known(IpType::Unknown, Matched::Nothing),
             "{source}"
         );
@@ -388,37 +360,32 @@ fn leaves_telegram_networks_out_of_hosting_since_no_source_says_telegram_hosts()
 
 #[test]
 fn names_each_vpn_company_from_real_rows_of_its_list() {
-    for (key, owner) in [
-        ("nordvpn", "NordVPN"),
-        ("mullvad", "Mullvad"),
-        ("pia", "Private Internet Access"),
-        ("ivpn", "IVPN"),
-        ("windscribe", "Windscribe"),
-        ("airvpn", "AirVPN"),
-        ("ovpn", "OVPN"),
-        ("google-vpn", "Google"),
-        ("google-fi-vpn", "Google"),
-        ("expressvpn", "ExpressVPN"),
-        ("cyberghost", "CyberGhost"),
-        ("protonvpn", "Proton"),
-        ("surfshark", "Surfshark"),
-        ("purevpn", "PureVPN"),
-        ("privatevpn", "PrivateVPN"),
-        ("privado", "PrivadoVPN"),
-        ("vpnsecure", "VPNSecure"),
-        ("fastestvpn", "FastestVPN"),
-        ("pia-gluetun", "Private Internet Access"),
-    ] {
-        let (_, rows, inside) = EXCERPTS
-            .iter()
-            .find(|(listed, _, _)| *listed == key)
-            .expect("an excerpt of the real list");
-        let lists = shelves(vec![(key, excerpt(key, rows))], &[]);
-        let inside_address: IpAddr = inside.parse().expect("an address");
+    let vpns: Vec<_> = CATALOGUE
+        .iter()
+        .filter_map(|entry| {
+            let ListKind::Addresses {
+                role: Role::Vpn,
+                excerpt,
+                ..
+            } = &entry.kind
+            else {
+                return None;
+            };
+            Some((entry, excerpt))
+        })
+        .collect();
+    assert!(vpns.len() > 1);
+    for (entry, excerpt) in vpns {
+        let lists = shelves(
+            vec![(entry.key, self::excerpt(entry.key, excerpt.text))],
+            &[],
+        );
+        let inside_address: IpAddr = excerpt.inside.parse().expect("an address");
         assert_eq!(
-            lists.classify_on(inside_address, None, &SILENT),
-            known(IpType::Vpn, Matched::List(owner)),
-            "{key}"
+            lists.classify_on(inside_address, None, &ScriptedAnswers::SILENT),
+            known(IpType::Vpn, Matched::List(entry.owner)),
+            "{}",
+            entry.key
         );
     }
 }
@@ -454,7 +421,7 @@ fn says_a_mobile_or_relay_type_shares_one_address_across_a_wide_area() {
         let parsed_address: IpAddr = address.parse().expect("an address");
         assert_eq!(
             lists
-                .classify_on(parsed_address, None, &SILENT)
+                .classify_on(parsed_address, None, &ScriptedAnswers::SILENT)
                 .typing()
                 .is_location_unreliable(),
             is_unreliable,
@@ -538,7 +505,7 @@ fn reads_an_egress_row_as_a_relay_named_by_apple_before_cloudflare() {
     ] {
         let parsed_address: IpAddr = address.parse().expect("an address");
         assert_eq!(
-            lists.classify_on(parsed_address, None, &SILENT),
+            lists.classify_on(parsed_address, None, &ScriptedAnswers::SILENT),
             expected,
             "{parsed_address}"
         );
@@ -608,7 +575,7 @@ fn reads_a_starlink_row_as_satellite_only_on_a_network_starlink_announces() {
     ] {
         let parsed_address: IpAddr = address.parse().expect("an address");
         assert_eq!(
-            lists.classify_on(parsed_address, network, &SILENT),
+            lists.classify_on(parsed_address, network, &ScriptedAnswers::SILENT),
             expected,
             "{parsed_address} on {network:?}"
         );
@@ -666,19 +633,32 @@ fn names_the_list_that_decided_each_type_and_when_it_arrived() {
         ),
         (Ipv4Addr::new(7, 7, 7, 7), Some(SOME_HOSTING), "ipverse"),
     ] {
-        let (_, source) = lists.classify_with_source(&lists.locations(), address, network, &SILENT);
+        let (_, source) = lists.classify_with_source(
+            &lists.locations(),
+            address,
+            network,
+            &ScriptedAnswers::SILENT,
+        );
         assert_eq!(
             source,
             Some(Source::list(catalogue_entry(key), at)),
             "{address} on {network:?}"
         );
     }
-    let (_, source) =
-        lists.classify_with_source(&lists.locations(), Ipv4Addr::new(7, 7, 7, 7), None, &SILENT);
+    let (_, source) = lists.classify_with_source(
+        &lists.locations(),
+        Ipv4Addr::new(7, 7, 7, 7),
+        None,
+        &ScriptedAnswers::SILENT,
+    );
     assert_eq!(source, None);
     let link_local = Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 1);
-    let (_, link_local_source) =
-        lists.classify_with_source(&lists.locations(), link_local, None, &SILENT);
+    let (_, link_local_source) = lists.classify_with_source(
+        &lists.locations(),
+        link_local,
+        None,
+        &ScriptedAnswers::SILENT,
+    );
     assert_eq!(
         link_local_source,
         Some(Source::list(
@@ -718,13 +698,13 @@ fn reads_a_university_network_as_education_but_not_the_networks_ipverse_mislabel
         ),
     ] {
         assert_eq!(
-            lists.classify_on(address, Some(network), &SILENT),
+            lists.classify_on(address, Some(network), &ScriptedAnswers::SILENT),
             expected,
             "{network}"
         );
     }
     assert_eq!(
-        lists.classify_on(ANNOUNCED_BY_MIT_ON_RIPESTAT, None, &SILENT),
+        lists.classify_on(ANNOUNCED_BY_MIT_ON_RIPESTAT, None, &ScriptedAnswers::SILENT),
         known(IpType::Unknown, Matched::Nothing)
     );
 }
@@ -755,7 +735,7 @@ fn reads_a_mobile_only_network_as_mobile_before_the_registered_rules() {
         )],
         &[],
     );
-    let unanswered = Heard {
+    let unanswered = ScriptedAnswers {
         hostname: Answer::Waiting,
         registered: Answer::Waiting,
     };
@@ -788,7 +768,7 @@ fn reads_research_networks_ipverse_files_as_hosting_as_education() {
     let lists = registered_in(IPVERSE_ROWS, APNIC_ROWS);
     for (name, network, address) in ANNOUNCED_ON_RIPESTAT {
         assert_eq!(
-            lists.classify_on(address, Some(network), &SILENT),
+            lists.classify_on(address, Some(network), &ScriptedAnswers::SILENT),
             known(
                 IpType::Education,
                 Matched::Company {
@@ -817,7 +797,7 @@ fn reads_comcast_networks_ipverse_files_as_hosting_as_isp() {
     for (network, address) in ANNOUNCED_ON_RIPESTAT {
         let parsed_address: Ipv6Addr = address.parse().expect("an IPv6 address");
         assert_eq!(
-            lists.classify_on(parsed_address, Some(network), &SILENT),
+            lists.classify_on(parsed_address, Some(network), &ScriptedAnswers::SILENT),
             known(
                 IpType::Isp,
                 Matched::Company {
@@ -842,7 +822,7 @@ fn reads_grain_home_broadband_ipverse_files_as_hosting_as_isp() {
         lists.classify_on(
             "5.133.46.1".parse::<Ipv4Addr>().expect("an address"),
             Some(network),
-            &SILENT
+            &ScriptedAnswers::SILENT
         ),
         known(
             IpType::Isp,
@@ -871,7 +851,7 @@ fn reads_google_and_cloudflare_public_resolvers_as_hosting_though_apnic_counts_u
     for (network, address, company) in ANNOUNCED_ON_RIPESTAT {
         let parsed_address: IpAddr = address.parse().expect("an address");
         assert_eq!(
-            lists.classify_on(parsed_address, Some(network), &SILENT),
+            lists.classify_on(parsed_address, Some(network), &ScriptedAnswers::SILENT),
             known(
                 IpType::Hosting,
                 Matched::Company {
@@ -915,7 +895,11 @@ fn caps_registered_hosting_by_its_share_of_a_country_users() {
         (FLAGGED_ONLY, known(IpType::Unknown, Matched::Nothing)),
     ] {
         assert_eq!(
-            lists.classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(network), &SILENT),
+            lists.classify_on(
+                Ipv4Addr::new(7, 7, 7, 7),
+                Some(network),
+                &ScriptedAnswers::SILENT
+            ),
             expected,
             "{network}"
         );
@@ -931,7 +915,11 @@ fn caps_registered_hosting_by_its_share_of_a_country_users() {
         &[],
     );
     assert_eq!(
-        without_apnic.classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(SOME_HOSTING), &SILENT),
+        without_apnic.classify_on(
+            Ipv4Addr::new(7, 7, 7, 7),
+            Some(SOME_HOSTING),
+            &ScriptedAnswers::SILENT
+        ),
         known(IpType::Unknown, Matched::Nothing)
     );
 }
@@ -1069,7 +1057,7 @@ fn reads_mobile_from_the_answers_and_waits_for_them() {
             Classification::Provisional(by_registration),
         ),
     ] {
-        let heard = Heard {
+        let heard = ScriptedAnswers {
             hostname,
             registered: answer,
         };
@@ -1091,7 +1079,7 @@ fn reads_a_listed_type_before_a_mobile_name() {
         world(&[]).classify_on(
             Ipv4Addr::new(6, 6, 6, 6),
             None,
-            &Heard {
+            &ScriptedAnswers {
                 hostname: named("109.56.0.1.mobile.3.dk", true),
                 registered: Answer::Nothing,
             }
@@ -1104,7 +1092,11 @@ fn reads_a_listed_type_before_a_mobile_name() {
 fn marks_a_registered_network_stale_only_from_the_lists_that_decided_it() {
     let is_stale = |stale: &str, network: AsNumber| {
         world(&[stale])
-            .classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(network), &SILENT)
+            .classify_on(
+                Ipv4Addr::new(7, 7, 7, 7),
+                Some(network),
+                &ScriptedAnswers::SILENT,
+            )
             .typing()
             .is_stale
     };
@@ -1145,7 +1137,7 @@ fn marks_a_match_from_a_stale_list() {
     ] {
         assert!(
             lists
-                .classify_on(Ipv4Addr::from(address), network, &SILENT)
+                .classify_on(Ipv4Addr::from(address), network, &ScriptedAnswers::SILENT)
                 .typing()
                 .is_stale,
             "{address:?}"
@@ -1153,12 +1145,12 @@ fn marks_a_match_from_a_stale_list() {
     }
     assert!(
         !lists
-            .classify_on(Ipv4Addr::new(9, 9, 9, 9), None, &SILENT)
+            .classify_on(Ipv4Addr::new(9, 9, 9, 9), None, &ScriptedAnswers::SILENT)
             .typing()
             .is_stale
     );
     assert_eq!(
-        Lists::default().classify_on(Ipv4Addr::new(10, 0, 0, 1), None, &SILENT),
+        Lists::default().classify_on(Ipv4Addr::new(10, 0, 0, 1), None, &ScriptedAnswers::SILENT),
         known(IpType::Local, Matched::List("IANA"))
     );
 }
@@ -1182,7 +1174,7 @@ fn finds_the_network_of_an_address_in_the_network_list_it_holds() {
     );
     assert_eq!(
         lists
-            .observe(Ipv4Addr::new(1, 2, 3, 4), &SILENT)
+            .observe(Ipv4Addr::new(1, 2, 3, 4), &ScriptedAnswers::SILENT)
             .classification,
         known(IpType::Isp, by("ipverse", AsNumber(64_500)))
     );
@@ -1257,7 +1249,7 @@ fn shows_the_country_city_network_and_type_of_an_ipv6_address() {
         Some("Frankfurt am Main".to_owned())
     );
     assert_eq!(
-        lists.classify_on(address, lists.network(address), &SILENT),
+        lists.classify_on(address, lists.network(address), &ScriptedAnswers::SILENT),
         known(
             IpType::Hosting,
             Matched::Company {
@@ -1266,7 +1258,7 @@ fn shows_the_country_city_network_and_type_of_an_ipv6_address() {
             }
         )
     );
-    let observed = lists.observe(address, &SILENT);
+    let observed = lists.observe(address, &ScriptedAnswers::SILENT);
     assert_eq!(
         observed.classification_source.map(|source| source.origin),
         Some(source::Origin::List(source::Provider::of(catalogue_entry(
@@ -1293,7 +1285,11 @@ fn shows_the_country_city_network_and_type_of_an_ipv6_address() {
     );
     let cloudflare = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
     assert_eq!(
-        lists.classify_on(cloudflare, lists.network(cloudflare), &SILENT),
+        lists.classify_on(
+            cloudflare,
+            lists.network(cloudflare),
+            &ScriptedAnswers::SILENT
+        ),
         known(IpType::Hosting, Matched::List("Cloudflare"))
     );
 }
@@ -1324,21 +1320,29 @@ fn decides_local_from_the_special_list_it_holds() {
         &[],
     );
     assert_eq!(
-        first.observe(GOOGLE, &SILENT).classification,
+        first
+            .observe(GOOGLE, &ScriptedAnswers::SILENT)
+            .classification,
         known(IpType::Local, Matched::List("IANA"))
     );
     assert_eq!(
-        second.observe(GOOGLE, &SILENT).classification,
+        second
+            .observe(GOOGLE, &ScriptedAnswers::SILENT)
+            .classification,
         known(IpType::GameServer, Matched::List("Valve"))
     );
     let reserved = Ipv6Addr::new(0x2001, 0x0DB8, 0, 0, 0, 0, 0, 1);
     assert_eq!(
-        first.observe(reserved, &SILENT).classification,
+        first
+            .observe(reserved, &ScriptedAnswers::SILENT)
+            .classification,
         known(IpType::Local, Matched::List("IANA"))
     );
     let public = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
     assert_eq!(
-        first.observe(public, &SILENT).classification,
+        first
+            .observe(public, &ScriptedAnswers::SILENT)
+            .classification,
         Classification::unknown()
     );
     for tunnel in [
@@ -1346,12 +1350,16 @@ fn decides_local_from_the_special_list_it_holds() {
         Ipv6Addr::new(0x2001, 0, 0x4136, 0xE378, 0x8000, 0x63BF, 0xF7F7, 0xF7F7),
     ] {
         assert_eq!(
-            first.observe(tunnel, &SILENT).classification,
+            first
+                .observe(tunnel, &ScriptedAnswers::SILENT)
+                .classification,
             known(IpType::Local, Matched::List("IANA")),
             "{tunnel}"
         );
         assert_eq!(
-            second.observe(tunnel, &SILENT).classification,
+            second
+                .observe(tunnel, &ScriptedAnswers::SILENT)
+                .classification,
             Classification::unknown(),
             "{tunnel}"
         );

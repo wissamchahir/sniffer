@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
-use crate::database::{Database, DatabaseError, Value};
 use crate::storage::columns::address;
+use crate::storage::database::{Database, DatabaseError, Value};
 
-use super::{EditError, LONGEST_LABEL, LONGEST_NOTE, TextKind, checked, read};
+use super::{EditError, LONGEST_LABEL, LONGEST_NOTE, TextKind, read, within_longest};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Notes {
@@ -98,7 +98,7 @@ pub(crate) fn write_label(
     peer: IpAddr,
     text: Option<&str>,
 ) -> Result<Change, EditError> {
-    let checked_text = checked(text, LONGEST_LABEL, TextKind::Label)?;
+    let checked_text = within_longest(text, LONGEST_LABEL, TextKind::Label)?;
     save_text(database, "label", peer, checked_text)?;
     let owned_text = checked_text.map(str::to_owned);
     Ok(Change::Label {
@@ -112,7 +112,7 @@ pub(crate) fn write_note(
     peer: IpAddr,
     text: Option<&str>,
 ) -> Result<Change, EditError> {
-    let checked_text = checked(text, LONGEST_NOTE, TextKind::Note)?;
+    let checked_text = within_longest(text, LONGEST_NOTE, TextKind::Note)?;
     save_text(database, "note", peer, checked_text)?;
     let owned_text = checked_text.map(str::to_owned);
     Ok(Change::Note {

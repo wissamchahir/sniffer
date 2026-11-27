@@ -8,7 +8,7 @@ use super::{
 use crate::block::Subnet;
 use crate::lists::csv::rows;
 use crate::lookups::Family;
-use crate::test_support::{GOOGLE, INTERNET_PEER};
+use crate::testing::{GOOGLE, INTERNET_PEER};
 
 fn ipv6(text: &str) -> IpAddr {
     IpAddr::V6(text.parse::<Ipv6Addr>().expect("an IPv6 address"))

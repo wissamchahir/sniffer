@@ -1,9 +1,9 @@
 use crate::http::Unreached;
-use crate::test_support::after_epoch;
-use crate::test_support::catalogue_entry;
+use crate::testing::after_epoch;
+use crate::testing::catalogue_entry;
 use std::time::{Duration, SystemTime};
 
-use crate::test_support::fixed;
+use crate::testing::fixed;
 use proptest::prelude::*;
 
 use super::{DownloadState, Memory, Retry, Stamp, file_name, next_to_start, next_wake, retry};
@@ -17,7 +17,7 @@ use crate::lists::month::Month;
 use crate::lookups::Family;
 use crate::message::Message;
 use crate::retry as retry_policy;
-use crate::test_support::NOW;
+use crate::testing::NOW;
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -203,6 +203,31 @@ fn a_failure_backs_off_and_keeps_the_wait_the_server_asked_for() {
 }
 
 #[test]
+fn a_list_due_each_hour_waits_out_a_backoff_longer_than_the_hour() {
+    let hourly = Every::Lifetime(Duration::ZERO);
+    let refused = Failure::TooFew {
+        records: 1,
+        held: 4,
+    };
+    let mut memory = confirmed(NOW - DAY);
+    let mut now = NOW;
+    let mut waits = Vec::new();
+    for _ in 0_u8..12 {
+        assert!(hourly.is_due(&memory, at(now)));
+        memory.failed(&refused, hourly, at(now));
+        let next = memory
+            .retry()
+            .and_then(|retry| retry.not_before.duration_since(at(0)).ok())
+            .map_or(now, |since| since.as_secs());
+        assert!(!hourly.is_due(&memory, at(now + 1)));
+        assert!(!hourly.is_due(&memory, at(next - 1)));
+        waits.push((next - now) / 60);
+        now = next;
+    }
+    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 64, 128, 256, 360, 360, 360]);
+}
+
+#[test]
 fn a_stopped_download_keeps_its_wait_and_says_why_it_stopped() {
     let mut memory = Memory::default().failed_until(waiting(NOW + 60));
     memory.stopped();
@@ -251,6 +276,22 @@ fn is_due_at_the_last_check_before_its_lifetime_ends_and_no_retry_waits() {
         &Memory::default().with_stamp(Stamp::day_named("20261107")),
         now
     ));
+}
+
+#[test]
+fn waits_out_a_backoff_longer_than_the_lists_interval() {
+    let hourly = Every::Lifetime(Duration::from_secs(HOUR));
+    let mut memory = Memory::default();
+    for _ in 0_u32..7 {
+        memory.failed(&Failure::Recorded(FailureKind::Status), hourly, at(NOW));
+    }
+    assert_eq!(
+        memory.retry().map(|retry| retry.not_before),
+        Some(at(NOW + 3_840))
+    );
+    assert!(!hourly.is_due(&memory, at(NOW)));
+    assert!(!hourly.is_due(&memory, at(NOW + 3_839)));
+    assert!(hourly.is_due(&memory, at(NOW + 3_840)));
 }
 
 #[test]

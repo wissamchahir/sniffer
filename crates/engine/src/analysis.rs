@@ -241,11 +241,31 @@ pub struct Pause {
     pub length: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extent {
+    pub first: u64,
+    pub last: u64,
+}
+
+impl Extent {
+    fn reaching(extent: Option<Self>, time: u64) -> Self {
+        extent.map_or(
+            Self {
+                first: time,
+                last: time,
+            },
+            |known| Self {
+                first: known.first.min(time),
+                last: known.last.max(time),
+            },
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
     pub name: RecordingName,
-    pub first: Option<u64>,
-    pub last: Option<u64>,
+    pub extent: Option<Extent>,
     pub observed: u64,
     pub runs: Vec<RunNumber>,
     pub pauses: Vec<Pause>,
@@ -307,8 +327,7 @@ impl<'locate> Tally<'locate> {
         Self {
             facts: Facts {
                 name: RecordingName::parse(name),
-                first: None,
-                last: None,
+                extent: None,
                 observed: 0,
                 runs: Vec::new(),
                 pauses: Vec::new(),
@@ -328,8 +347,8 @@ impl<'locate> Tally<'locate> {
     }
 
     fn finish(mut self) -> Facts {
-        if let Some(last) = self.facts.last {
-            self.close_run(last);
+        if let Some(extent) = self.facts.extent {
+            self.close_run(extent.last);
         }
         for series in &mut self.facts.series {
             series
@@ -347,8 +366,7 @@ impl<'locate> Tally<'locate> {
     fn add(&mut self, entry: Entry) -> Result<(), ReadError> {
         let lifecycle = self.runs.track(&entry)?;
         let time = microseconds_since_epoch(entry.time());
-        self.facts.first = Some(self.facts.first.map_or(time, |first| first.min(time)));
-        self.facts.last = Some(self.facts.last.map_or(time, |last| last.max(time)));
+        self.facts.extent = Some(Extent::reaching(self.facts.extent, time));
         match lifecycle {
             Some(RunLifecycle::Started) => {
                 self.paused_since = None;

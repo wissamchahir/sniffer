@@ -227,7 +227,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         }
         unpacking
             .finish()
-            .map_err(|error| Failure::Unpacked(Message::new(error.to_string())))?;
+            .map_err(|error| Failure::Unpacked(Message::of_io(&error)))?;
         let mut written = staged.written().map_err(unsaved)?;
         let bytes = written.read().map_err(unsaved)?;
         let index = self.keep(&name, written, bytes)?;

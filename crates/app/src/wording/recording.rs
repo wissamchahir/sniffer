@@ -8,7 +8,8 @@ use sniffer_engine::watch::RecordingProgress;
 
 use super::general::{
     ADAPTER_OPTION, FILE_EXISTS, JSON_OPTION, PROCESS_OPTION, RUN_FOR_OPTION, counted,
-    create_reason, shown, shown_path, start_failure, still_running, stopped_text,
+    create_reason, packets_text, said, shown, shown_path, still_running, stopped_text,
+    unable_to_start,
 };
 use crate::command::{CommandOption, CommandText, SAVE_FLAG};
 
@@ -56,7 +57,7 @@ pub(crate) fn save_failure(failure: &SaveFailure) -> String {
 pub(crate) fn recording_to(path: &str, recording: &RecordingProgress) -> String {
     format!(
         "Recording to {path}: {}, {}{}.\nType a note and press Enter, marking what you do with one of: {}. Type pause or resume and press Enter to pause or resume the capture.\n",
-        counted(recording.progress.datagrams, "packet", "packets"),
+        packets_text(recording.progress.datagrams),
         counted(recording.progress.notes, "note", "notes"),
         leaving(recording.left_behind),
         Marker::VARIANTS
@@ -70,7 +71,7 @@ pub(crate) fn recording_to(path: &str, recording: &RecordingProgress) -> String 
 pub(crate) fn saved(path: &str, recording: &RecordingProgress) -> String {
     format!(
         "\nSaved {} and {} to {path}{}.",
-        counted(recording.progress.datagrams, "packet", "packets"),
+        packets_text(recording.progress.datagrams),
         counted(recording.progress.notes, "note", "notes"),
         leaving(recording.left_behind)
     )
@@ -79,7 +80,7 @@ pub(crate) fn saved(path: &str, recording: &RecordingProgress) -> String {
 fn leaving(left_behind: u64) -> String {
     match left_behind {
         0 => String::new(),
-        count => format!(", leaving {} behind", counted(count, "packet", "packets")),
+        count => format!(", leaving {} behind", packets_text(count)),
     }
 }
 
@@ -100,16 +101,10 @@ pub(crate) fn recording_error(error: &RecordingError) -> String {
             format!(
                 "Sniffer couldn't create {}: {}",
                 shown_path(path),
-                create_reason(*kind, reason.text())
+                create_reason(*kind, &said(reason))
             )
         }
-        RecordingError::Start(start_error) => {
-            format!(
-                "Sniffer couldn't start its {} thread: {}",
-                start_error.thread,
-                start_failure(&start_error.failure)
-            )
-        }
+        RecordingError::Start(start_error) => unable_to_start(start_error),
         RecordingError::Stopped(stopped) => stopped_text(stopped),
         RecordingError::StillRunning(thread) => still_running(thread),
         RecordingError::Failed(failure) => recording_failure(failure),
@@ -119,7 +114,7 @@ pub(crate) fn recording_error(error: &RecordingError) -> String {
 pub(crate) fn recording_failure(failure: &RecordingFailure) -> String {
     format!(
         "Sniffer couldn't write the recording: {}",
-        failure.reason.text()
+        said(&failure.reason)
     )
 }
 
@@ -144,7 +139,7 @@ pub(crate) fn read_error(error: &ReadError) -> String {
             format!("The recording names run {named} while no run is open.")
         }
         ReadError::Failed(reason) => {
-            format!("The recording can't be read: {}", shown(reason.text()))
+            format!("The recording can't be read: {}", shown(&said(reason)))
         }
     }
 }

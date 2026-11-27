@@ -297,7 +297,7 @@ impl Recorder {
 
     fn fail(&mut self, error: &io::Error) {
         let failure = RecordingFailure {
-            reason: Message::new(error.to_string()),
+            reason: Message::of_io(error),
         };
         self.output.fail(failure);
         self.publish();
@@ -445,7 +445,7 @@ pub(crate) fn start(
     let output = Output::create(path, create).map_err(|error| RecordingError::Create {
         path: path.to_owned(),
         kind: error.kind(),
-        reason: Message::new(error.to_string()),
+        reason: Message::of_io(&error),
     })?;
     let recorder =
         attach(CaptureLink::of(capture), changes, output).map_err(RecordingError::Start)?;

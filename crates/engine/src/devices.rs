@@ -1,3 +1,4 @@
+mod watching;
 #[cfg(windows)]
 mod windows;
 
@@ -19,6 +20,9 @@ use crate::source::Sourced;
 
 #[cfg(windows)]
 pub use windows::WindowsNeighbours;
+
+pub use watching::DeviceChoice;
+pub(crate) use watching::DeviceMatch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Device {

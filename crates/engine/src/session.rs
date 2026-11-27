@@ -231,7 +231,7 @@ struct Track {
     presence: Presence,
     latest: Join,
     earlier: Vec<Join>,
-    returning: Option<Heard>,
+    returning: Option<Direction>,
 }
 
 impl Track {
@@ -292,10 +292,10 @@ impl Track {
         let heard = self
             .returning
             .map_or(Heard::Only(datagram.direction), |returning| {
-                returning.and(datagram.direction)
+                Heard::Only(returning).and(datagram.direction)
             });
-        if heard != Heard::Both {
-            self.returning = Some(heard);
+        if let Heard::Only(direction) = heard {
+            self.returning = Some(direction);
             return Stay::Outside;
         }
         self.returning = None;
@@ -331,6 +331,17 @@ pub struct Member<'session> {
     pub times: Times,
     pub latest: Join,
     pub earlier: &'session [Join],
+}
+
+impl Member<'_> {
+    #[must_use]
+    pub fn away(&self) -> Option<Duration> {
+        let before = self.earlier.last()?;
+        self.latest
+            .first_packet
+            .duration_since(before.last_packet)
+            .ok()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

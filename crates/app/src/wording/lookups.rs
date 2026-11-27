@@ -10,7 +10,7 @@ use sniffer_engine::lookups::{
 };
 
 use super::general::{
-    JSON_ONLY, UNKNOWN, folder_error, http_stack_failure, shown, source, unreached,
+    JSON_ONLY, UNKNOWN, folder_error, http_stack_failure, said, shown, source, unreached,
 };
 
 pub(crate) const DETAILS_COMMAND: CommandText = CommandText {
@@ -174,7 +174,7 @@ fn address_error(error: AddressError) -> String {
     }
 }
 
-fn lookup_failure(failure: &LookupFailure) -> String {
+pub(super) fn lookup_failure(failure: &LookupFailure) -> String {
     match failure {
         LookupFailure::NoRegistry => "No registry lists this address".to_owned(),
         LookupFailure::BootstrapRefused(refusal) => format!(
@@ -208,7 +208,7 @@ fn fetch_failure(failure: &FetchError) -> String {
             ceiling.0
         ),
         FetchError::Interrupted(reason) => {
-            format!("The registry's answer didn't finish: {}", reason.text())
+            format!("The registry's answer didn't finish: {}", said(reason))
         }
         FetchError::Short { promised, sent } => format!(
             "The registry's answer didn't finish: the server promised {promised} bytes and sent {sent}"
@@ -217,7 +217,7 @@ fn fetch_failure(failure: &FetchError) -> String {
         FetchError::Stopped => "Sniffer stopped the request".to_owned(),
         FetchError::Lost => "The lookup thread stopped before it answered".to_owned(),
         FetchError::Unsaved(reason) => {
-            format!("Sniffer couldn't save the answer: {}", reason.text())
+            format!("Sniffer couldn't save the answer: {}", said(reason))
         }
     }
 }
@@ -249,24 +249,24 @@ pub(crate) fn lookup_problem(problem: &LookupProblem) -> String {
         }
         LookupProblem::KeptListing(reason) => format!(
             "Sniffer couldn't list its kept lookup answers: {}",
-            reason.text()
+            said(reason)
         ),
         LookupProblem::KeptReading(reason) => {
             format!(
                 "Sniffer couldn't read a kept lookup answer: {}",
-                reason.text()
+                said(reason)
             )
         }
         LookupProblem::KeptText(reason) => format!(
             "Sniffer couldn't read a kept lookup answer because it isn't text: {}",
-            reason.text()
+            said(reason)
         ),
         LookupProblem::KeptRemoving(reason) => format!(
             "Sniffer couldn't remove an expired lookup answer: {}",
-            reason.text()
+            said(reason)
         ),
         LookupProblem::KeptSaving(reason) => {
-            format!("Sniffer couldn't keep a lookup answer: {}", reason.text())
+            format!("Sniffer couldn't keep a lookup answer: {}", said(reason))
         }
     }
 }
@@ -304,7 +304,7 @@ mod tests {
     };
     use sniffer_engine::message::Message;
     use sniffer_engine::source::{Origin, Source, Sourced};
-    use sniffer_engine::test_support::clock;
+    use sniffer_engine::testing::clock;
 
     use super::{
         address_error, as_number, hostname, hostname_failure, local_time, local_time_detail,

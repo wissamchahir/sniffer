@@ -195,6 +195,13 @@ fn capture_adapter_json(adapter: &CaptureAdapter) -> Json {
     ])
 }
 
+fn picked<'pick>(
+    automatic: Option<&'pick CaptureAdapter>,
+    adapter: &Adapter,
+) -> Option<&'pick CaptureAdapter> {
+    automatic.filter(|pick| pick.name == adapter.name)
+}
+
 pub(crate) fn adapters_json(
     listed: &[Adapter],
     automatic: Option<&CaptureAdapter>,
@@ -215,7 +222,7 @@ pub(crate) fn adapters_json(
                     ),
                     (
                         "is_automatic",
-                        Json::Flag(automatic.is_some_and(|pick| pick.name == adapter.name)),
+                        Json::Flag(picked(automatic, adapter).is_some()),
                     ),
                 ])
             }),
@@ -231,8 +238,7 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
             adapter.id().to_string(),
             adapter.name(),
             adapter.addresses_text(),
-            automatic
-                .filter(|pick| pick.name == adapter.name)
+            picked(automatic, adapter)
                 .map_or_default(|pick| wording::origin(pick.origin).to_owned()),
         ]
     });

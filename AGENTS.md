@@ -21,7 +21,7 @@ Start with [docs/README.md](docs/README.md), which links every development doc, 
 ## Build and test
 
 How to build Sniffer, and what it needs, is in [docs/development/building.md](docs/development/building.md).
-Run the tests with `cargo test`, as [docs/development/testing.md](docs/development/testing.md) says.
+Run the tests with `cargo test --workspace --locked`, as [docs/development/testing.md](docs/development/testing.md) says.
 
 ## Code
 

@@ -248,8 +248,8 @@ pub(super) enum Saving<'sink> {
 impl Saving<'_> {
     pub(super) fn failure(&self, error: &io::Error) -> FetchError {
         match self {
-            Self::Failed => FetchError::Unsaved(Message::new(error.to_string())),
-            Self::Writing(_) => FetchError::Interrupted(Message::new(error.to_string())),
+            Self::Failed => FetchError::Unsaved(Message::of_io(error)),
+            Self::Writing(_) => FetchError::Interrupted(Message::of_io(error)),
         }
     }
 

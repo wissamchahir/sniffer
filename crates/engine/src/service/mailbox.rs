@@ -305,6 +305,13 @@ impl<T: 'static> Sink<T> {
     }
 }
 
+impl<T: 'static> Sink<Vec<T>> {
+    #[must_use]
+    pub fn one_at_a_time(self) -> Sink<T> {
+        Sink::new(move |submission| self.has_delivered(vec![submission]))
+    }
+}
+
 #[derive(Debug)]
 pub struct Cancel(Arc<AtomicBool>);
 

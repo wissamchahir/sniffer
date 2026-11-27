@@ -546,8 +546,8 @@ mod tests {
 
     use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, WALKS};
     use crate::location::{AsNumber, Country, NetworkName, Place, Zone};
-    use crate::test_support::Scratch;
-    use crate::test_support::fixtures::{
+    use crate::testing::Scratch;
+    use crate::testing::fixtures::{
         CITIES, CITIES_CITY_ONLY, CITIES_NAMELESS, CITIES_V6, CITIES_ZONES, COUNTRIES, NETWORKS,
         NETWORKS_V6,
     };

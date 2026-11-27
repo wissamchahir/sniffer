@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use super::{Letter, Letters, Service};
 use crate::lock::Recovered as _;
-use crate::test_support;
-use crate::test_support::PATIENCE;
+use crate::testing;
+use crate::testing::PATIENCE;
 
 thread_local! {
     static HERE: RefCell<Option<Here>> = const { RefCell::new(None) };
@@ -116,7 +116,7 @@ impl<S: Service> Follower for Followed<S> {
         };
         let is_running = self.letters.has_waited_to_post(Letter::Idle(answered)) && {
             let heard = answer.recv_timeout(PATIENCE);
-            test_support::gives_up_when(
+            testing::gives_up_when(
                 heard == Err(RecvTimeoutError::Timeout),
                 "a service on a stepped clock stayed busy past the tests' patience",
             );

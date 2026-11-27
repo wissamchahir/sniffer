@@ -31,6 +31,11 @@ pub(crate) const fn setting_does(setting: Setting) -> &'static str {
         Setting::LookupsEnabled => {
             "Whether Sniffer asks RDAP and reverse DNS about a peer's address"
         }
+        Setting::CityColumn => "Shows each peer's city, and downloads DB-IP's city file once",
+        Setting::RegionColumn => "Shows each peer's region, and downloads DB-IP's city file once",
+        Setting::ZoneColumn => {
+            "Shows each peer's time zone and local time, and downloads DB-IP's city file once"
+        }
     }
 }
 

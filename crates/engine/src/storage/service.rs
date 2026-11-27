@@ -4,16 +4,16 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::capturing::Feed;
-use crate::database::Database;
 use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{Approved, Outcome, RuleId, Step};
 use crate::service::{Moment, Publisher, Service};
 use crate::session::Stay;
 use crate::storage::address_list::AddressList;
+use crate::storage::database::Database;
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory, PeerSummary};
 use crate::storage::notebook::{Change, Changed, Edit, EditError, ListName, Loaded};
-use crate::storage::notebook_file::{Counts, ImportReport, NotebookFile};
+use crate::storage::notebook_file::{Counts, ImportMode, ImportReport, NotebookFile};
 
 use super::{history, notebook};
 
@@ -26,7 +26,7 @@ pub enum Command {
     Edit(Edit, StorageReply<()>),
     Import {
         file: NotebookFile,
-        is_replace: bool,
+        mode: ImportMode,
         reply: StorageReply<ImportReport>,
     },
     AddToList {
@@ -256,11 +256,9 @@ impl Service for StorageService {
         match command {
             Command::Edit(edit, reply) => reply
                 .send(self.write(|database| notebook::apply(database, &edit).map(Changed::one))),
-            Command::Import {
-                file,
-                is_replace,
-                reply,
-            } => reply.send(self.write(|database| notebook::import(database, &file, is_replace))),
+            Command::Import { file, mode, reply } => {
+                reply.send(self.write(|database| notebook::import(database, &file, mode)));
+            }
             Command::AddToList {
                 list,
                 addresses,

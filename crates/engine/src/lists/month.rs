@@ -80,11 +80,11 @@ impl Day {
 mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use crate::test_support::fixed;
+    use crate::testing::fixed;
     use proptest::prelude::*;
 
     use super::{Day, Month};
-    use crate::test_support::{NOW, after_epoch};
+    use crate::testing::{NOW, after_epoch};
 
     fn at(seconds: u64) -> SystemTime {
         after_epoch(Duration::from_secs(seconds))

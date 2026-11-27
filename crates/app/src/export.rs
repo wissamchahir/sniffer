@@ -63,8 +63,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use sniffer_engine::sightings::Sightings;
-    use sniffer_engine::test_support::Scratch;
-    use sniffer_engine::test_support::clock as now;
+    use sniffer_engine::testing::Scratch;
+    use sniffer_engine::testing::clock as now;
 
     use super::Save;
     use crate::command::CommandFailure;

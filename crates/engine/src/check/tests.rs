@@ -4,12 +4,16 @@ use super::{
     Check, DeviceFilter, Evidence, Finding, HidingRule, Players, Servers, UnreadTraffic,
     WrongAdapter, assess,
 };
-use crate::adapter::{Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, Sharing};
+use crate::adapter::{
+    Adapter, AdapterId, CaptureAdapter, Choice, Link, ListFailure, Origin, Sharing,
+};
 use crate::block::Subnet;
-use crate::capture::{Fault, Observation};
+use crate::capture::{Fault, NpcapError, Observation};
 use crate::capturing::{Adapters, CaptureState, Capturing, PauseReason, Run, RunNumber, Snapshot};
 use crate::datagram::{Datagram, Direction, Unread};
-use crate::devices::{Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState, Reading};
+use crate::devices::{
+    DeviceChoice, Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState, Reading,
+};
 use crate::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
 use crate::message::Message;
@@ -17,12 +21,11 @@ use crate::npcap::Defect;
 use crate::session::Owner;
 use crate::sightings::{Sighting, Sightings};
 use crate::sniffer::{Need, Readiness, Sniffer};
-use crate::test_support::{
+use crate::testing::{
     GOOGLE, HOTSPOT, HOTSPOT_ID, Opening, Scratch, ScriptedNeighbours, ScriptedSurvey, TestCapture,
     TestEngine, WI_FI_DESCRIPTION, WI_FI_ID, adapter, hotspot, outdated_npcap, until, wi_fi,
 };
 use crate::uplink::{Capability, Signal, Tethering, Uplink};
-use crate::watching::DeviceChoice;
 
 const QUAD9: Ipv4Addr = Ipv4Addr::new(9, 9, 9, 9);
 const LEVEL3: Ipv4Addr = Ipv4Addr::new(4, 2, 2, 2);
@@ -134,13 +137,13 @@ fn says_when_npcap_is_missing_broken_or_too_old() {
 
 #[test]
 fn says_when_the_adapters_cannot_be_listed() {
+    let failure = ListFailure::Npcap(NpcapError::Said(Message::new(
+        "PacketGetAdapterNames failed",
+    )));
     let capture = computer(Vec::new());
-    *capture.shared.adapters.lock().expect("the adapters") = Err(ListFailure::NotLoaded);
+    *capture.shared.adapters.lock().expect("the adapters") = Err(failure.clone());
     let check = checked(capture, None);
-    assert_eq!(
-        check.findings,
-        [Finding::AdaptersUnlisted(ListFailure::NotLoaded)]
-    );
+    assert_eq!(check.findings, [Finding::AdaptersUnlisted(failure)]);
 }
 
 #[test]
@@ -244,6 +247,7 @@ fn says_when_the_chosen_adapter_is_not_there() {
 #[test]
 fn says_when_the_chosen_adapter_has_no_ipv4_address() {
     let bluetooth = Adapter {
+        link: Link::Unread,
         name: "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}".to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),

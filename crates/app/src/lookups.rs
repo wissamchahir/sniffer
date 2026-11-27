@@ -12,8 +12,12 @@ use sniffer_engine::sniffer::{Answered, Sniffer};
 
 use sniffer_engine::export::owner_key;
 
-use crate::command::{CommandFailure, Format, Host, Subcommand, chosen_format, print, with_engine};
+use crate::command::{
+    CommandFailure, Format, Host, Missing, Shortfall, Subcommand, address_argument, chosen_format,
+    print, with_engine,
+};
 use crate::json::Json;
+use crate::sightings::Places;
 use crate::waiting;
 use crate::wording;
 
@@ -30,6 +34,7 @@ struct Found<'found> {
     place: Option<&'found Place>,
     peer_time: Option<&'found PeerTime>,
     owner: Owner,
+    places: Places,
 }
 
 impl Found<'_> {
@@ -122,10 +127,7 @@ fn details(
     let [address] = remaining_arguments.as_slice() else {
         return Err(CommandFailure::Usage(wording::DETAILS_ARGUMENTS.to_owned()));
     };
-    let parsed_address: IpAddr = address
-        .parse()
-        .ok()
-        .ok_or_else(|| CommandFailure::Usage(wording::not_an_ip_address(address)))?;
+    let parsed_address = address_argument(address)?;
     with_engine(host, |sniffer| {
         look_up(sniffer, parsed_address, output, format, host)
     })
@@ -155,6 +157,7 @@ fn look_up(
         place: place.as_ref(),
         peer_time: peer_time.as_ref(),
         owner,
+        places: Places::of(sniffer),
     };
     print(
         output,
@@ -167,9 +170,12 @@ fn look_up(
         },
         || found.details_json(address, problem_text.as_deref()),
     )?;
-    (is_answered(&answers.registration) && is_answered(&answers.hostname))
-        .then_some(())
-        .ok_or(CommandFailure::Reported)
+    Missing::of(&answers.registration, &answers.hostname).map_or(Ok(()), |missing| {
+        Err(CommandFailure::Reported(Shortfall::Unlooked {
+            address,
+            missing,
+        }))
+    })
 }
 
 fn lookup_state<T>(lookup: &Lookup<T>) -> &'static str {
@@ -196,31 +202,40 @@ fn render(address: IpAddr, found: &Found<'_>) -> String {
     let registration = |read: fn(&Registration) -> String| {
         wording::lookup(&found.answers.registration, read, wording::NOT_REGISTERED)
     };
+    let loading = || wording::LOADING.to_owned();
     let values = [
-        registration(|block| wording::listed(block.organization())),
-        registration(|block| {
+        Some(registration(|block| wording::listed(block.organization()))),
+        Some(registration(|block| {
             wording::address_block(
                 block.first_address,
                 block.last_address,
                 block.name.as_deref(),
             )
-        }),
-        registration(|block| wording::listed(block.country.as_deref())),
-        wording::place_text(found.place),
-        wording::zone_text(found.peer_time),
-        wording::local_time_text(found.peer_time),
-        registration(|block| wording::listed(block.abuse.as_deref())),
-        wording::lookup(
+        })),
+        Some(registration(|block| {
+            wording::listed(block.country.as_deref())
+        })),
+        found.places.place(found.place),
+        found
+            .places
+            .zone(|| wording::zone_text(found.peer_time), loading()),
+        found
+            .places
+            .zone(|| wording::local_time_text(found.peer_time), loading()),
+        Some(registration(|block| {
+            wording::listed(block.abuse.as_deref())
+        })),
+        Some(wording::lookup(
             &found.answers.hostname,
             wording::hostname,
             wording::NO_HOSTNAME,
-        ),
-        wording::owner(found.owner).to_owned(),
+        )),
+        Some(wording::owner(found.owner).to_owned()),
     ];
     let body: Vec<String> = wording::DETAILS_LABELS
         .iter()
         .zip(values)
-        .map(|(label, text)| format!("  {label:<LABEL_WIDTH$}  {text}"))
+        .filter_map(|(label, text)| Some(format!("  {label:<LABEL_WIDTH$}  {}", text?)))
         .collect();
     format!("{address}\n{}\n", body.join("\n"))
 }

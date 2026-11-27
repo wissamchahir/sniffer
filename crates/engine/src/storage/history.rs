@@ -14,11 +14,11 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::capturing::Feed;
-use crate::database::{Database, DatabaseError, DatabaseRefusal};
 use crate::datagram::Datagram;
 use crate::peers::Flow;
 use crate::service::Moment;
 use crate::session::Stay;
+use crate::storage::database::{Database, DatabaseError, DatabaseRefusal};
 
 use self::query::JoinNumber;
 use self::table::{WrittenRun, write_run};

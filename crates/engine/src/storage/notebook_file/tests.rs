@@ -261,6 +261,8 @@ fn refuses_a_file_past_its_size_and_a_text_past_its_limit() {
     read(&document(Section::Labels, &label)).expect("a label at its longest limit reads");
     let note = format!(r#"{{"203.0.113.7":"{}"}}"#, "a".repeat(LONGEST_NOTE));
     read(&document(Section::Notes, &note)).expect("a note at its longest limit reads");
+    let list = format!(r#"{{"203.0.113.7":["{}"]}}"#, "a".repeat(LONGEST_LIST_NAME));
+    read(&document(Section::Lists, &list)).expect("a list name at its longest limit reads");
 }
 
 fn notes_of(lengths: &[usize]) -> NotebookFile {

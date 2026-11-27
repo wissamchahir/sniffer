@@ -133,7 +133,7 @@ pub(crate) mod tests {
     use crate::block::Subnet;
     use crate::datagram::{Datagram, Direction, FrameReading, LinkLayer};
     use crate::special::Registry;
-    use crate::test_support;
+    use crate::testing;
 
     pub(crate) const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
     pub(crate) const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 20);
@@ -446,7 +446,7 @@ pub(crate) mod tests {
     }
 
     proptest! {
-        #![proptest_config(test_support::fixed(256))]
+        #![proptest_config(testing::fixed(256))]
 
         #[test]
         fn warns_the_same_whether_or_not_each_claim_comes_twice_in_a_row(

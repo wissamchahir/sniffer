@@ -11,7 +11,7 @@ use super::{Kind, Measured, Member, Numbers, Owner, Phase, Session, State, Stay}
 use crate::VariantArray as _;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::recording::RunLifecycle;
-use crate::test_support::at;
+use crate::testing::at;
 
 const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
 const RELAY: [u8; 4] = [185, 56, 65, 10];

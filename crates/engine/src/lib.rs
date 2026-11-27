@@ -10,7 +10,6 @@ pub mod capture;
 pub mod capturing;
 pub mod check;
 mod connectivity;
-mod database;
 pub mod datagram;
 pub mod devices;
 pub mod export;
@@ -58,13 +57,12 @@ pub mod special;
 pub mod storage;
 mod teredo;
 #[cfg(any(test, feature = "testing"))]
-pub mod test_support;
+pub mod testing;
 pub mod text;
 mod time;
 pub mod times;
 pub mod uplink;
 pub mod watch;
-pub mod watching;
 
 pub use connectivity::Reach;
 pub use sizes::Sizes;

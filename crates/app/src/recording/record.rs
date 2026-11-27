@@ -2,6 +2,7 @@ use std::io::Write;
 use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::recorder::RecordingError;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::watch::RecordingProgress;
 
@@ -29,6 +30,10 @@ pub(super) fn record(
     })
 }
 
+fn unrecorded(error: &RecordingError) -> CommandFailure {
+    CommandFailure::Unable(wording::recording_error(error))
+}
+
 fn record_to(
     sniffer: &Sniffer,
     path: &str,
@@ -39,7 +44,7 @@ fn record_to(
 ) -> Result<(), CommandFailure> {
     let recording = sniffer
         .record(path, host.create)
-        .map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
+        .map_err(|error| unrecorded(&error))?;
     let followed = follow(
         Following {
             sniffer,
@@ -57,8 +62,7 @@ fn record_to(
     let left_behind = RecordingProgress::of(&recording, sniffer).left_behind;
     let finished = recording.finish();
     followed?;
-    let progress =
-        finished.map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
+    let progress = finished.map_err(|error| unrecorded(&error))?;
     writeln!(
         output,
         "{}",

@@ -88,7 +88,7 @@ fn insert_unknown<T>(entries: &mut Vec<(Subnet, T)>, block: Subnet, value: T) {
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
-    use crate::test_support::fixed;
+    use crate::testing::fixed;
     use proptest::prelude::*;
 
     use super::Bootstrap;

@@ -1,5 +1,4 @@
 use std::io::Write;
-use std::net::IpAddr;
 use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
@@ -10,8 +9,8 @@ use sniffer_engine::sniffer::{Need, Sniffer};
 use super::hiding::{approvals, confirmations, hide};
 use crate::capture::stopped;
 use crate::command::{
-    CommandFailure, Format, Host, adapter_choice, chosen_format, deadline_at, options, print,
-    rendered, seconds, with_engine, write_text,
+    CommandFailure, Format, Host, Shortfall, adapter_choice, address_argument, chosen_format,
+    deadline_at, options, print, rendered, seconds, with_engine, write_text,
 };
 use crate::json::Json;
 use crate::sightings::{self, Layout};
@@ -25,12 +24,7 @@ pub(super) fn classify(
     let (format, remaining_arguments) = chosen_format(arguments)?;
     let addresses = remaining_arguments
         .iter()
-        .map(|argument| {
-            argument
-                .parse::<IpAddr>()
-                .ok()
-                .ok_or_else(|| CommandFailure::Usage(wording::not_an_ip_address(argument)))
-        })
+        .map(|argument| address_argument(argument))
         .collect::<Result<Vec<_>, _>>()?;
     if addresses.is_empty() {
         return Err(CommandFailure::Usage(wording::NO_ADDRESS_GIVEN.to_owned()));
@@ -110,7 +104,7 @@ pub(super) fn capture_types(
         let capture = collect(sniffer, &choice, longest, host)?;
         report(sniffer, &capture, output, format)?;
         if capture.state.is_over() {
-            Err(CommandFailure::Reported)
+            Err(CommandFailure::Reported(Shortfall::ended(&capture)))
         } else {
             Ok(())
         }

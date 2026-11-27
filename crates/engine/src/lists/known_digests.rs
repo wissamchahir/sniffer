@@ -1,8 +1,8 @@
 use std::fmt::Write as _;
 
 use super::{Hasher, SHA_256_BYTES};
-use crate::test_support;
-use crate::test_support::fixtures::NETWORKS;
+use crate::testing;
+use crate::testing::fixtures::NETWORKS;
 
 const ABC_FROM_FIPS_180_2_APPENDIX_B_1: (&[u8], Digest) = (
     b"abc",
@@ -80,7 +80,7 @@ impl Hasher for KnownDigests {
 
 fn digest_of(bytes: &[u8]) -> Digest {
     let known = KNOWN.iter().find(|(input, _)| *input == bytes);
-    test_support::gives_up_when(
+    testing::gives_up_when(
         known.is_none(),
         "a test hashed bytes whose SHA-256 KnownDigests doesn't hold",
     );

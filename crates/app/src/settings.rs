@@ -23,6 +23,13 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     },
 ];
 
+struct SettingRow {
+    setting: Setting,
+    value: String,
+    default: String,
+    source: &'static str,
+}
+
 fn settings(
     arguments: &[String],
     output: &mut dyn Write,
@@ -31,26 +38,31 @@ fn settings(
     let (format, remaining_arguments) = chosen_format(arguments)?;
     options(&remaining_arguments, wording::JSON_ONLY)?;
     with_storage(host, |storage| {
-        let values: Vec<(Setting, String, String, &str)> = Setting::VARIANTS
+        let values: Vec<SettingRow> = Setting::VARIANTS
             .iter()
             .map(|&setting| {
                 let value = storage.setting(setting);
                 let default = setting.default_text();
                 let source = wording::setting_source(value == default);
-                (setting, value, default, source)
+                SettingRow {
+                    setting,
+                    value,
+                    default,
+                    source,
+                }
             })
             .collect();
         print(
             output,
             format,
             || {
-                let rows = values.iter().map(|(setting, value, default, source)| {
+                let rows = values.iter().map(|row| {
                     vec![
-                        setting.name().to_owned(),
-                        value.clone(),
-                        default.clone(),
-                        (*source).to_owned(),
-                        wording::setting_does(*setting).to_owned(),
+                        row.setting.name().to_owned(),
+                        row.value.clone(),
+                        row.default.clone(),
+                        row.source.to_owned(),
+                        wording::setting_does(row.setting).to_owned(),
                     ]
                 });
                 let lines = table::headed(&wording::SETTING_HEADINGS, rows);
@@ -59,12 +71,12 @@ fn settings(
             || {
                 Json::Object(vec![(
                     "settings",
-                    Json::list(&values, |(setting, value, default, source)| {
+                    Json::list(&values, |row| {
                         Json::Object(vec![
-                            ("name", Json::text(setting.name())),
-                            ("value", Json::text(value)),
-                            ("default", Json::text(default)),
-                            ("source", Json::text(*source)),
+                            ("name", Json::text(row.setting.name())),
+                            ("value", Json::text(&row.value)),
+                            ("default", Json::text(&row.default)),
+                            ("source", Json::text(row.source)),
                         ])
                     }),
                 )])

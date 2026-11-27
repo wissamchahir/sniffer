@@ -6,9 +6,9 @@ use crate::block::Subnet;
 use crate::capture::NpcapError;
 use crate::capture::{Conclusion, Fault, Observation, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction, Syn, Unread};
+use crate::devices::DeviceChoice;
 use crate::message::Message;
 use crate::peers::{Admission, PEER_LIMIT};
-use crate::watching::DeviceChoice;
 
 use super::Source;
 use crate::capturing::Capturing;
@@ -783,6 +783,31 @@ fn a_capture_that_ends_without_failing_is_a_failure() {
             "{end:?}"
         );
     }
+}
+
+#[test]
+fn only_new_statistics_and_traffic_change_the_capture() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    let statistics = Statistics {
+        received: 9,
+        dropped: 7,
+    };
+    let number = RunNumber(1);
+    assert!(!capturing.is_changed_by(number, &Observation::Idle));
+    assert!(capturing.is_changed_by(number, &Observation::Statistics(statistics)));
+    capturing.captured(number, &Observation::Statistics(statistics));
+    assert!(!capturing.is_changed_by(number, &Observation::Statistics(statistics)));
+    assert!(capturing.is_changed_by(RunNumber(2), &Observation::Statistics(statistics)));
+    let more = Statistics {
+        received: 10,
+        ..statistics
+    };
+    assert!(capturing.is_changed_by(number, &Observation::Statistics(more)));
+    assert!(capturing.is_changed_by(
+        number,
+        &Observation::Datagram(Datagram::sample(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))))
+    ));
 }
 
 #[test]

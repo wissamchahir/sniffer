@@ -13,7 +13,7 @@ use std::io::{self, Cursor, Read};
 use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -26,13 +26,13 @@ use proptest::test_runner::{Config, RngSeed};
 
 #[cfg(test)]
 use self::fixtures::{CLOUDFLARE, CLOUDFLARE_NONE, CLOUDFLARE_ONE_NETWORK, COUNTRIES, NETWORKS};
-use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
+use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Link, ListFailure};
 use crate::analysis::NetworkOwners;
 use crate::block::Subnet;
 #[cfg(test)]
 use crate::cache::Shelf;
 use crate::capture::{Conclusion, Fault, Observation, Unopened};
-use crate::capturing::{CaptureSystem, Feed, Subscription};
+use crate::capturing::{CaptureSystem, Feed, LoadedCapture, Subscription};
 use crate::datagram::{Datagram, FrameReading, LinkLayer};
 use crate::devices::{
     Hotspot, NeighbourRow, Neighbours, NoNeighbours, Reading as NeighbourReading,
@@ -49,6 +49,8 @@ use crate::json::{self, Json};
 use crate::line::{Pinger, Reply};
 #[cfg(test)]
 use crate::lists::catalogue::{self, CATALOGUE};
+#[cfg(test)]
+use crate::lists::ip_types::{self, Hostname, LookupAnswers, Registered};
 use crate::lists::{Hasher, KnownDigests};
 use crate::local_time::{NoZoneClock, ZoneClock};
 use crate::location::Locations;
@@ -63,7 +65,7 @@ use crate::npcap::{CaptureAccess, Defect, Npcap, NpcapInstall, Version};
 use crate::processes::Reading;
 use crate::service::Doorbell;
 use crate::service::{Cause, Clock, Moment, Sink, StartError, Stepping};
-use crate::session::{Numbers, Owners};
+use crate::session::{Numbers, Owner, Owners};
 use crate::sniffer::{Need, Parts, Readiness, Sniffer};
 use crate::special::Registry;
 #[cfg(test)]
@@ -148,6 +150,27 @@ impl ManualClock {
         Self {
             stepping: Some(Arc::new(Stepping::new(move |by| advanced.advance(by)))),
             ..clock
+        }
+    }
+
+    #[must_use]
+    pub fn starting_at(wall: SystemTime) -> Self {
+        Self {
+            base: moment_at(wall),
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn at(&self, seconds: u64) -> Moment {
+        let offset = Duration::from_secs(seconds);
+        Moment {
+            instant: self
+                .base
+                .instant
+                .checked_add(offset)
+                .unwrap_or(self.base.instant),
+            wall: self.base.wall.checked_add(offset).unwrap_or(self.base.wall),
         }
     }
 
@@ -247,19 +270,10 @@ impl Drop for ScratchFolder {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct SteadyPinger;
-
-impl Pinger for SteadyPinger {
-    fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        reply_after(target, Some(STEADY_DELAY))
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct ScriptedNeighbours {
     readings: Arc<Mutex<VecDeque<NeighbourReading>>>,
-    reads: Arc<AtomicU32>,
+    asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl ScriptedNeighbours {
@@ -272,7 +286,7 @@ impl ScriptedNeighbours {
     pub fn answering(reading: NeighbourReading) -> Self {
         Self {
             readings: Arc::new(Mutex::new(VecDeque::from([reading]))),
-            reads: Arc::default(),
+            asked: Arc::default(),
         }
     }
 
@@ -287,14 +301,14 @@ impl ScriptedNeighbours {
     }
 
     #[must_use]
-    pub fn reads(&self) -> u32 {
-        self.reads.load(Ordering::Acquire)
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().recovered().clone()
     }
 }
 
 impl Neighbours for ScriptedNeighbours {
-    fn read(&self, _adapter: &CaptureAdapter) -> NeighbourReading {
-        self.reads.fetch_add(1, Ordering::AcqRel);
+    fn read(&self, adapter: &CaptureAdapter) -> NeighbourReading {
+        self.asked.lock().recovered().push(adapter.name.clone());
         let mut readings = self.readings.lock().recovered();
         let reading = if readings.len() > 1 {
             readings.pop_front()
@@ -323,20 +337,19 @@ impl Survey for ScriptedSurvey {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct UnpluggedPinger;
-
-impl Pinger for UnpluggedPinger {
-    fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-        Reply::TimedOut
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Asked {
     pub target: IpAddr,
     pub timeout: Duration,
     pub hop_limit: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum Unscripted {
+    #[default]
+    TimesOut,
+    AnswersSteadily,
+    Breaks,
 }
 
 #[derive(Debug, Default)]
@@ -345,9 +358,17 @@ struct Script {
     asked: Vec<Asked>,
 }
 
+#[derive(Debug)]
+struct Hold {
+    entered: Option<Sender<()>>,
+    release: Receiver<()>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ScriptedPinger {
     script: Arc<Mutex<Script>>,
+    unscripted: Unscripted,
+    hold: Option<Arc<Mutex<Hold>>>,
 }
 
 impl ScriptedPinger {
@@ -358,7 +379,39 @@ impl ScriptedPinger {
                 replies: replies.into_iter().collect(),
                 asked: Vec::new(),
             })),
+            ..Self::default()
         }
+    }
+
+    #[must_use]
+    pub fn steady() -> Self {
+        Self {
+            unscripted: Unscripted::AnswersSteadily,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn broken() -> Self {
+        Self {
+            unscripted: Unscripted::Breaks,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn held_until(self, release: Receiver<()>) -> Self {
+        self.held(None, release)
+    }
+
+    #[must_use]
+    pub fn held_telling(self, entered: Sender<()>, release: Receiver<()>) -> Self {
+        self.held(Some(entered), release)
+    }
+
+    fn held(mut self, entered: Option<Sender<()>>, release: Receiver<()>) -> Self {
+        self.hold = Some(Arc::new(Mutex::new(Hold { entered, release })));
+        self
     }
 
     #[must_use]
@@ -369,13 +422,118 @@ impl ScriptedPinger {
 
 impl Pinger for ScriptedPinger {
     fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
+        if let Some(hold) = &self.hold {
+            let held = hold.lock().recovered();
+            if let Some(entered) = &held.entered {
+                entered.send(()).unwrap_or_default();
+            }
+            waiting_outside(|| held.release.recv()).unwrap_or_default();
+        }
         let mut script = self.script.lock().recovered();
         script.asked.push(Asked {
             target,
             timeout,
             hop_limit,
         });
-        script.replies.pop_front().unwrap_or(Reply::TimedOut)
+        script
+            .replies
+            .pop_front()
+            .unwrap_or_else(|| match self.unscripted {
+                Unscripted::TimesOut => Reply::TimedOut,
+                Unscripted::AnswersSteadily => reply_after(target, Some(STEADY_DELAY)),
+                Unscripted::Breaks => {
+                    gives_up_when(true, "the pinger broke");
+                    Reply::TimedOut
+                }
+            })
+    }
+}
+
+#[derive(Debug)]
+pub struct ScriptedOwners {
+    owner: fn(IpAddr) -> Owner,
+    visits: AtomicUsize,
+    held_at: usize,
+    hold: Mutex<Option<Hold>>,
+}
+
+impl ScriptedOwners {
+    #[must_use]
+    pub fn answering(owner: fn(IpAddr) -> Owner) -> Self {
+        Self {
+            owner,
+            visits: AtomicUsize::new(0),
+            held_at: 0,
+            hold: Mutex::new(None),
+        }
+    }
+
+    #[must_use]
+    pub fn held_until(self, visit: usize, release: Receiver<()>) -> Self {
+        self.held(visit, None, release)
+    }
+
+    #[must_use]
+    pub fn held_telling(self, entered: Sender<()>, release: Receiver<()>) -> Self {
+        self.held(1, Some(entered), release)
+    }
+
+    fn held(mut self, visit: usize, entered: Option<Sender<()>>, release: Receiver<()>) -> Self {
+        self.held_at = visit;
+        self.hold = Mutex::new(Some(Hold { entered, release }));
+        self
+    }
+}
+
+impl Default for ScriptedOwners {
+    fn default() -> Self {
+        Self::answering(|_| Owner::Unlisted)
+    }
+}
+
+impl Owners for ScriptedOwners {
+    fn owner(&self, address: IpAddr) -> Owner {
+        let visit = self.visits.fetch_add(1, Ordering::AcqRel).saturating_add(1);
+        if visit == self.held_at
+            && let Some(hold) = self.hold.lock().recovered().take()
+        {
+            if let Some(entered) = hold.entered {
+                entered.send(()).unwrap_or_default();
+            }
+            waiting_outside(|| hold.release.recv()).unwrap_or_default();
+        }
+        (self.owner)(address)
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct ScriptedAnswers {
+    pub(crate) hostname: ip_types::Answer<Hostname<'static>>,
+    pub(crate) registered: ip_types::Answer<Box<Registered>>,
+}
+
+#[cfg(test)]
+impl ScriptedAnswers {
+    pub(crate) const SILENT: Self = Self {
+        hostname: ip_types::Answer::Nothing,
+        registered: ip_types::Answer::Nothing,
+    };
+}
+
+#[cfg(test)]
+impl LookupAnswers for ScriptedAnswers {
+    fn hostname(&self, _address: IpAddr) -> ip_types::Answer<Hostname<'_>> {
+        self.hostname
+    }
+
+    fn registered(&self, _address: IpAddr) -> ip_types::Answer<&Registered> {
+        match &self.registered {
+            ip_types::Answer::Waiting => ip_types::Answer::Waiting,
+            ip_types::Answer::Offline => ip_types::Answer::Offline,
+            ip_types::Answer::Nothing => ip_types::Answer::Nothing,
+            ip_types::Answer::Found(found) => ip_types::Answer::Found(found),
+        }
     }
 }
 
@@ -405,13 +563,13 @@ impl Default for TestEngine {
             network: Arc::new(Unplugged),
             lookups: Box::new(ScriptedSystem::default()),
             lists: Arc::new(KnownDigests::default()),
-            line: Box::new(SteadyPinger),
+            line: Box::new(ScriptedPinger::steady()),
             neighbours: Box::new(NoNeighbours),
             survey: Box::new(NoSurvey),
             zones: Box::new(NoZoneClock),
             owners: Arc::new(NetworkOwners::built_in()),
             session: None,
-            clock: ManualClock::default().clock(),
+            clock: ManualClock::stepped_by_waits().clock(),
         }
     }
 }
@@ -931,7 +1089,7 @@ pub enum Opening {
 pub struct Shared {
     pub adapters: Mutex<Result<Vec<Adapter>, ListFailure>>,
     pub watch: Mutex<Option<Sink<()>>>,
-    pub captures: Mutex<Vec<Sink<Observation>>>,
+    pub captures: Mutex<Vec<Sink<Vec<Observation>>>>,
     pub endings: Endings,
     pub refusal: Mutex<Option<Unopened>>,
     pub detection: Mutex<Option<Result<Npcap, Defect>>>,
@@ -1149,17 +1307,22 @@ impl TestCapture {
             .lock()
             .recovered()
             .last()
-            .is_some_and(|events| events.has_delivered(event))
+            .is_some_and(|batches| batches.has_delivered(vec![event]))
     }
 
     #[must_use]
     pub fn has_delivered(&self, index: usize, event: Observation) -> bool {
+        self.has_delivered_together(index, vec![event])
+    }
+
+    #[must_use]
+    pub fn has_delivered_together(&self, index: usize, observations: Vec<Observation>) -> bool {
         self.shared
             .captures
             .lock()
             .recovered()
             .get(index)
-            .is_some_and(|events| events.has_delivered(event))
+            .is_some_and(|batches| batches.has_delivered(observations))
     }
 
     #[must_use]
@@ -1187,7 +1350,7 @@ impl CaptureSystem for TestCapture {
         self.shared.processes.lock().recovered().clone()
     }
 
-    fn detect_npcap(&self) -> Result<Npcap, Defect> {
+    fn detect_npcap(&self) -> Result<(Npcap, Box<dyn LoadedCapture>), Defect> {
         self.touched.store(true, Ordering::Release);
         if let Some(gate) = &self.gate {
             waiting_outside(|| gate.lock().recovered().recv()).unwrap_or_default();
@@ -1197,24 +1360,10 @@ impl CaptureSystem for TestCapture {
             "this PC's Npcap check fails",
         );
         let changed = *self.shared.detection.lock().recovered();
-        changed.or(self.npcap).unwrap_or(Err(Defect::Missing))
-    }
-
-    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
-        let call = self.lists.fetch_add(1, Ordering::AcqRel);
-        gives_up_when(
-            self.panics_on_list == Some(call),
-            "the adapter list can't be read",
-        );
-        let probe = self.shared.probe.lock().recovered().clone();
-        if let Some(present_probe) = probe {
-            present_probe();
-        }
-        let adapters = self.shared.adapters.lock().recovered().clone();
-        if let Some(doorbell) = &self.doorbell {
-            doorbell.ring();
-        }
-        adapters
+        changed
+            .or(self.npcap)
+            .unwrap_or(Err(Defect::Missing))
+            .map(|npcap| -> (Npcap, Box<dyn LoadedCapture>) { (npcap, Box::new(self.clone())) })
     }
 
     fn internet_address(&self) -> Option<IpAddr> {
@@ -1238,19 +1387,39 @@ impl CaptureSystem for TestCapture {
             },
         )))
     }
+}
+
+impl LoadedCapture for TestCapture {
+    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
+        let call = self.lists.fetch_add(1, Ordering::AcqRel);
+        gives_up_when(
+            self.panics_on_list == Some(call),
+            "the adapter list can't be read",
+        );
+        let probe = self.shared.probe.lock().recovered().clone();
+        if let Some(present_probe) = probe {
+            present_probe();
+        }
+        let adapters = self.shared.adapters.lock().recovered().clone();
+        if let Some(doorbell) = &self.doorbell {
+            doorbell.ring();
+        }
+        adapters
+    }
 
     fn open(
         &self,
         adapter: &CaptureAdapter,
         mirroring: Mirroring,
-        events: Sink<Observation>,
+        batches: Sink<Vec<Observation>>,
         _special: Arc<Registry>,
     ) -> Result<(), Unopened> {
+        let events = batches.clone().one_at_a_time();
         if let Some(reporter) = &self.opening_reporter {
             reporter.lock().recovered().send(()).unwrap_or_default();
         }
         if let Some(gate) = &self.opening_gate {
-            waiting_outside(|| gate.lock().recovered().recv()).unwrap_or_default();
+            gate.lock().recovered().recv().unwrap_or_default();
         }
         if let Some(reason) = self.shared.refusal.lock().recovered().clone() {
             return Err(reason);
@@ -1267,7 +1436,7 @@ impl CaptureSystem for TestCapture {
             .push(mirroring);
         let is_first = {
             let mut captures = self.shared.captures.lock().recovered();
-            captures.push(events.clone());
+            captures.push(batches);
             captures.len() == 1
         };
         if let Some(doorbell) = &self.doorbell {
@@ -1618,6 +1787,7 @@ pub fn approved(target: Target) -> Vec<Approved> {
 pub fn adapter(name: &str, description: &str, address: Ipv4Addr) -> Adapter {
     let network = Subnet::new(address, PREFIX_LENGTH).unwrap_or(Subnet::MULTICAST);
     Adapter {
+        link: Link::Unread,
         name: name.to_owned(),
         description: description.to_owned(),
         addresses: vec![InterfaceAddress { address, network }],
@@ -1660,7 +1830,7 @@ fn later(work: impl FnOnce() + Send + 'static) -> Result<(), Unopened> {
         .name("test-capture".to_owned())
         .spawn(work)
         .map(drop)
-        .map_err(|error| Unopened::Thread(Message::new(error.to_string())))
+        .map_err(|error| Unopened::Thread(Message::of_io(&error)))
 }
 
 #[must_use]

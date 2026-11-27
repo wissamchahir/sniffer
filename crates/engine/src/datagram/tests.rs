@@ -1,8 +1,8 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime};
 
-use crate::test_support::after_epoch;
-use crate::test_support::fixed;
+use crate::testing::after_epoch;
+use crate::testing::fixed;
 use etherparse::{
     IpDscp, IpEcn, IpHeaders, Ipv4Extensions, Ipv4Header, Ipv6Extensions, Ipv6Header,
     PacketBuilder, PacketBuilderStep, TcpHeader, VlanId,

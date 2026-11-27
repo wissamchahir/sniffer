@@ -2,7 +2,7 @@ use super::super::index::Blocks;
 use super::{ParseError, text};
 use crate::block::{IpRange, Subnet};
 use crate::json::{DEEPEST_NESTING, Part, texts_at};
-use crate::location::{GeofeedBuilder, Stated};
+use crate::location::GeofeedBuilder;
 
 const WIDEST_IPV4_PREFIX_LENGTH: u8 = 8;
 const WIDEST_IPV6_PREFIX_LENGTH: u8 = 12;
@@ -65,9 +65,7 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
                     let mut fields = line.rest.split(',');
                     let country = fields.next().unwrap_or_default();
                     let city = fields.nth(1).unwrap_or_default();
-                    if let Some(stated) = Stated::read(country, city) {
-                        feed.add(line.block, stated);
-                    }
+                    feed.add(line.block, country, city);
                 },
             )?;
             return Ok(Blocks::stating(ranges, feed.built()));

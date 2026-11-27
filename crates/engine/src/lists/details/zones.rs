@@ -6,7 +6,7 @@ mod tests {
     use crate::lists::details::holding;
     use crate::location::Zone;
     use crate::source::{Origin, Provider};
-    use crate::test_support::fixtures::CITIES_ZONES;
+    use crate::testing::fixtures::CITIES_ZONES;
     use crate::text;
 
     #[test]

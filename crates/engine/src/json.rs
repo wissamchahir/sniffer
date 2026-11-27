@@ -82,15 +82,13 @@ struct Tree {
     open: Vec<(Option<String>, Json)>,
     root: Option<Json>,
     values: usize,
-    is_past_ceiling: bool,
 }
 
 impl Tree {
     fn take(&mut self, path: &[Step<'_>], event: JsonEvent<'_>) {
         if !matches!(event, JsonEvent::End) {
             self.values = self.values.saturating_add(1);
-            if self.values > MOST_VALUES {
-                self.is_past_ceiling = true;
+            if self.is_past_ceiling() {
                 return;
             }
         }
@@ -109,6 +107,10 @@ impl Tree {
             }
         };
         self.open.push((key(path), container));
+    }
+
+    const fn is_past_ceiling(&self) -> bool {
+        self.values > MOST_VALUES
     }
 
     fn attach(&mut self, key: Option<String>, node: Json) {
@@ -134,7 +136,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Option<Json> {
         tree.take(path, event);
     })
     .ok()?;
-    if tree.is_past_ceiling {
+    if tree.is_past_ceiling() {
         None
     } else {
         tree.root

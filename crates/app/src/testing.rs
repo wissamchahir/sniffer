@@ -14,21 +14,19 @@ use sniffer_engine::network::{ScriptedNetwork, Unplugged};
 use sniffer_engine::recording::{Entry, entries};
 use sniffer_engine::service::Doorbell;
 use sniffer_engine::sniffer::{Parts, Sniffer};
-use sniffer_engine::test_support::fixtures::{CLOUDFLARE, COUNTRIES};
-use sniffer_engine::test_support::{
-    self, ManualClock, PATIENCE, Page, ScriptedPinger, ServedPages, TestEngine,
-};
+use sniffer_engine::storage::SavedFile;
+use sniffer_engine::testing::fixtures::{CLOUDFLARE, COUNTRIES};
+use sniffer_engine::testing::{self, PATIENCE, Page, ScriptedPinger, ServedPages};
 
 use proptest::test_runner::{self, RngSeed};
 
-use crate::command::{self, Host, Listener};
+use crate::command::{self, Host, Listener, Saver};
 use crate::recording;
 use crate::toast::{Notice, Refusal};
 
-pub(crate) use sniffer_engine::test_support::UnpluggedPinger;
-pub(crate) use sniffer_engine::test_support::clock as now;
-pub(crate) use sniffer_engine::test_support::{
-    Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi,
+pub(crate) use sniffer_engine::testing::clock as now;
+pub(crate) use sniffer_engine::testing::{
+    Opening, Scratch, TestCapture, TestEngine, WI_FI_ID, hotspot, wi_fi,
 };
 
 pub(crate) const CLASSED_PEERS: [Ipv4Addr; 5] = [
@@ -39,7 +37,17 @@ pub(crate) const CLASSED_PEERS: [Ipv4Addr; 5] = [
     Ipv4Addr::new(81, 2, 69, 160),
 ];
 
-static NOTHING_TYPED: Typed = Mutex::new(None);
+static NOBODY_ASKED: Listens = Listens(Mutex::new(Vec::new()));
+
+pub(crate) const NUMBERS_REPORT: &str = "## Session numbers\n\n\
+    - Recording: synthetic.recording, 60 s, 900 packets\n\
+    - Goodbye size: 67 bytes, from 9 players' last packets from the console, of a test, the game's goodbye\n\
+    - Sends before an answer: 8 packets, from 9 peers, of a test, before their first answer\n\
+    - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
+    - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
+    - Voice smallest: not measured, no party chat\n\
+    - Voice largest: not measured, no party chat\n\
+    - Relaying above: not measured, no peer relay\n";
 
 const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
 
@@ -54,20 +62,37 @@ const BOOTSTRAP: &[u8] =
     b"{\"services\":[[[\"8.0.0.0/8\",\"173.245.48.0/20\"],[\"https://rdap.arin.net/registry/\"]]]}";
 
 pub(crate) struct TypedLines {
-    pub(crate) typed: Typed,
+    typed: Typed,
     has_read: Mutex<Option<Receiver<()>>>,
 }
 
 impl TypedLines {
     pub(crate) fn new(text: &str) -> Self {
+        Self::reading(text.as_bytes().to_vec(), Later::Nothing)
+    }
+
+    pub(crate) fn live(lines: Receiver<String>, asking: Sender<()>) -> Self {
+        Self::reading(Vec::new(), Later::Typed { lines, asking })
+    }
+
+    fn reading(text: Vec<u8>, later: Later) -> Self {
         let (is_read, has_read) = mpsc::channel();
         Self {
             typed: Mutex::new(Some(Box::new(Typing {
-                text: Cursor::new(text.to_owned()),
+                pending: Cursor::new(text),
+                later,
                 _is_read: is_read,
             }))),
             has_read: Mutex::new(Some(has_read)),
         }
+    }
+
+    pub(crate) fn take(&self) -> Box<dyn BufRead + Send> {
+        self.typed
+            .lock()
+            .recovered()
+            .take()
+            .unwrap_or_else(nothing_typed)
     }
 
     pub(crate) fn wait_once_taken(&self) {
@@ -82,24 +107,41 @@ impl TypedLines {
     }
 }
 
+enum Later {
+    Nothing,
+    Typed {
+        lines: Receiver<String>,
+        asking: Sender<()>,
+    },
+}
+
 struct Typing {
-    text: Cursor<String>,
+    pending: Cursor<Vec<u8>>,
+    later: Later,
     _is_read: Sender<()>,
 }
 
 impl io::Read for Typing {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.text.read(bytes)
+        let amount = self.fill_buf()?.read(bytes)?;
+        self.consume(amount);
+        Ok(amount)
     }
 }
 
 impl BufRead for Typing {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
-        self.text.fill_buf()
+        let is_read_out = self.pending.position()
+            >= u64::try_from(self.pending.get_ref().len()).unwrap_or(u64::MAX);
+        if is_read_out && let Later::Typed { lines, asking } = &self.later {
+            asking.send(()).unwrap_or_default();
+            self.pending = Cursor::new(lines.recv().unwrap_or_default().into_bytes());
+        }
+        self.pending.fill_buf()
     }
 
     fn consume(&mut self, amount: usize) {
-        self.text.consume(amount);
+        self.pending.consume(amount);
     }
 }
 
@@ -134,14 +176,6 @@ impl io::Write for ClosesAt {
     }
 }
 
-struct ListensToNothing;
-
-impl Listener for ListensToNothing {
-    fn listen(&self, _: &Doorbell) {}
-
-    fn stop_listening(&self) {}
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Moment {
     Listening,
@@ -173,7 +207,7 @@ impl<'host> Host<'host> {
         self
     }
 
-    pub(crate) fn typing(mut self, typed: &'host Typed) -> Self {
+    pub(crate) fn typing(mut self, typed: &'host dyn Fn() -> Box<dyn BufRead + Send>) -> Self {
         self.typed = typed;
         self
     }
@@ -183,6 +217,11 @@ impl<'host> Host<'host> {
         create: &'host dyn Fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
     ) -> Self {
         self.create = create;
+        self
+    }
+
+    pub(crate) fn saving(mut self, save: &'host Saver) -> Self {
+        self.save = save;
         self
     }
 
@@ -255,7 +294,7 @@ pub(crate) fn until(sniffer: &Sniffer, is_done: impl Fn(&Snapshot) -> bool) -> b
 pub(crate) fn recording_of(peers: &[Ipv4Addr]) -> String {
     use sniffer_engine::analysis::NetworkOwners;
     use sniffer_engine::session::{Owner, Owners as _};
-    use sniffer_engine::test_support::recording_text::{STARTED, line, packet_between, recording};
+    use sniffer_engine::testing::recording_text::{STARTED, line, packet_between, recording};
 
     let owners = NetworkOwners::built_in();
     let mut lines = vec![line(0, STARTED)];
@@ -326,31 +365,30 @@ pub(crate) fn column(frame: &str, heading: &str) -> Vec<String> {
 }
 
 pub(crate) fn until_true(sniffer: &Sniffer, is_done: impl Fn() -> bool) -> bool {
-    test_support::until(sniffer, is_done)
+    testing::until(sniffer, is_done)
 }
 
 pub(crate) fn engine(capture: TestCapture) -> TestEngine {
-    engine_on(&ManualClock::stepped_by_waits(), capture)
-}
-
-pub(crate) fn engine_on(clock: &ManualClock, capture: TestCapture) -> TestEngine {
     TestEngine::default()
-        .on(clock)
         .capturing(capture)
         .with_folders(Ok(Scratch::new().folders()))
         .watching(Unplugged)
 }
 
-pub(crate) fn stepped() -> TestEngine {
-    TestEngine::default().on(&ManualClock::stepped_by_waits())
-}
-
 pub(crate) fn pinging_parts(pinger: &ScriptedPinger) -> Parts {
-    stepped().pinging(pinger.clone()).parts()
+    TestEngine::default().pinging(pinger.clone()).parts()
 }
 
 pub(crate) fn no_engine() -> Parts {
     panic!("this test assembles no engine")
+}
+
+fn nothing_typed() -> Box<dyn BufRead + Send> {
+    Box::new(io::empty())
+}
+
+pub(crate) fn is_always_interrupted() -> bool {
+    true
 }
 
 pub(crate) fn is_never_interrupted() -> bool {
@@ -372,13 +410,15 @@ pub(crate) fn is_never_a_terminal() -> Option<usize> {
 pub(crate) fn host() -> Host<'static> {
     Host {
         parts: &no_engine,
-        typed: &NOTHING_TYPED,
+        typed: &nothing_typed,
         create: &recording::create,
+        save: &SavedFile::save,
         is_interrupted: &is_never_interrupted,
         notify: &accepts_notice,
         terminal: &is_never_a_terminal,
-        listener: &ListensToNothing,
+        listener: &NOBODY_ASKED,
         pending_stop: Mutex::new(None),
+        unstopped: Mutex::new(None),
     }
 }
 
@@ -386,29 +426,52 @@ pub(crate) fn run_creating(
     arguments: &[&str],
     parts: impl Fn() -> Parts + Send + 'static,
     typed: &str,
-    create: fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
 ) -> Outcome {
-    run_creating_with(arguments, parts, typed, create, is_never_interrupted)
+    run_creating_with(arguments, parts, typed, is_never_interrupted)
 }
 
 pub(crate) fn run_creating_with(
     arguments: &[&str],
     parts: impl Fn() -> Parts + Send + 'static,
     typed: &str,
-    create: fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
     is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Outcome {
-    run_notifying(
+    run_notifying(arguments, parts, typed, is_interrupted, accepts_notice)
+}
+
+pub(crate) fn run_notifying(
+    arguments: &[&str],
+    parts: impl Fn() -> Parts + Send + 'static,
+    typed: &str,
+    is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
+    notify: impl Fn(&Notice) -> Result<(), Refusal> + Send + Sync + 'static,
+) -> Outcome {
+    run_fully(
         arguments,
         parts,
         typed,
-        create,
+        recording::create,
         is_interrupted,
+        notify,
+    )
+}
+
+pub(crate) fn run_writing(
+    arguments: &[&str],
+    parts: impl Fn() -> Parts + Send + 'static,
+    create: fn(&str) -> io::Result<Box<dyn io::Write + Send>>,
+) -> Outcome {
+    run_fully(
+        arguments,
+        parts,
+        "",
+        create,
+        is_never_interrupted,
         accepts_notice,
     )
 }
 
-pub(crate) fn run_notifying(
+fn run_fully(
     arguments: &[&str],
     parts: impl Fn() -> Parts + Send + 'static,
     typed: &str,
@@ -425,13 +488,14 @@ pub(crate) fn run_notifying(
     thread::spawn(move || {
         let (mut output, mut errors) = (Vec::new(), Vec::new());
         let typed_lines = TypedLines::new(&owned_typed);
+        let typing = || typed_lines.take();
         let is_interrupted_once_read = || {
             typed_lines.wait_once_taken();
             is_interrupted()
         };
         let host = host()
             .assembling(&parts)
-            .typing(&typed_lines.typed)
+            .typing(&typing)
             .creating(&create)
             .interrupted_by(&is_interrupted_once_read)
             .notifying(&notify);
@@ -448,7 +512,7 @@ pub(crate) fn run_notifying(
 }
 
 pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
-    run_creating(arguments, no_engine, "", recording::create)
+    run_creating(arguments, no_engine, "")
 }
 
 pub(crate) fn served_network() -> ScriptedNetwork {
@@ -499,7 +563,7 @@ pub(crate) fn kept_with(
     lookups: ScriptedSystem,
 ) -> impl Fn() -> Parts + Send + 'static {
     move || {
-        stepped()
+        TestEngine::default()
             .keeping(&root)
             .watching(served_network())
             .resolving(lookups.clone())

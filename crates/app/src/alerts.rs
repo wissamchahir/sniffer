@@ -8,8 +8,8 @@ use sniffer_engine::alerts::{AlertKind, AlertSettings, switch_of};
 use sniffer_engine::storage::{Edit, SettingValue};
 
 use crate::command::{
-    CommandFailure, Host, LINE_LOSS_FLAG, LISTED_PEER_FLAG, NEW_DEVICE_FLAG, NEW_PEER_FLAG,
-    Subcommand, chosen_format, options, print, with_storage,
+    CommandFailure, Host, LINE_LOSS_FLAG, LISTED_PEER_FLAG, LISTED_REJOIN_FLAG, NEW_DEVICE_FLAG,
+    NEW_PEER_FLAG, Subcommand, chosen_format, options, print, with_storage,
 };
 use crate::json::Json;
 use crate::{table, wording};
@@ -24,6 +24,7 @@ pub(crate) const fn flag(kind: AlertKind) -> &'static str {
     match kind {
         AlertKind::NewPeer => NEW_PEER_FLAG,
         AlertKind::ListedPeer => LISTED_PEER_FLAG,
+        AlertKind::ListedRejoin => LISTED_REJOIN_FLAG,
         AlertKind::NewDevice => NEW_DEVICE_FLAG,
         AlertKind::LineLoss => LINE_LOSS_FLAG,
     }

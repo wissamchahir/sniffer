@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::io;
 
 use super::super::catalogue;
 use super::super::failure::{Failure, SavedFailure};
@@ -28,6 +28,6 @@ pub(super) fn named(text: &str) -> Result<FileName, Failure> {
     FileName::new(text).ok_or_else(|| Failure::NotAFileName(text.to_owned()))
 }
 
-pub(super) fn unsaved(error: impl Display) -> Failure {
-    Failure::Unsaved(Message::new(error.to_string()))
+pub(super) fn unsaved(error: io::Error) -> Failure {
+    Failure::Unsaved(Message::from(error))
 }

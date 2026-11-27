@@ -72,7 +72,7 @@ mod tests {
     use crate::http::HostName;
     use crate::lookups::Host;
 
-    use crate::test_support::moment as now;
+    use crate::testing::moment as now;
 
     fn host(text: &str) -> HostName {
         HostName::parse(text).expect("a host")

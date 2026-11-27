@@ -9,7 +9,7 @@ use crate::microseconds::Microseconds;
 use crate::session::Measurement;
 use crate::session::Numbers;
 use crate::session::numbers::recording_of;
-use crate::test_support::recording_text::{
+use crate::testing::recording_text::{
     PLAYER, RELAY, STARTED, VOICE, line, packet, packet_between, recording,
 };
 

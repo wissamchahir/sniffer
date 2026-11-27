@@ -10,8 +10,8 @@ use crate::lookups::{
     Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname, ScriptedSystem,
 };
 use crate::message::Message;
-use crate::test_support::ManualClock;
-use crate::test_support::{Scratch, until};
+use crate::testing::ManualClock;
+use crate::testing::{Scratch, until};
 
 fn is_retrying(answers: &Answers, reason: &LookupFailure) -> bool {
     matches!(
@@ -24,11 +24,7 @@ fn is_retrying(answers: &Answers, reason: &LookupFailure) -> bool {
 fn finds_each_peer_registration_once_through_the_bootstrap() {
     let fake = Fake::default();
     bootstrap(&fake);
-    fake.serve(
-        ARIN,
-        200,
-        include_bytes!("../../../../samples/rdap-arin-8.8.8.8.json"),
-    );
+    fake.serve(ARIN, 200, include_bytes!("../../rdap-arin-8.8.8.8.json"));
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
     running.peers.has_delivered(GOOGLE);
@@ -42,7 +38,7 @@ fn finds_each_peer_registration_once_through_the_bootstrap() {
 fn asks_each_peer_for_its_own_registration() {
     let fake = Fake::default();
     bootstrap(&fake);
-    let answer = include_bytes!("../../../../samples/rdap-arin-8.8.8.8.json");
+    let answer = include_bytes!("../../rdap-arin-8.8.8.8.json");
     fake.serve(ARIN, 200, answer);
     let neighbour = ipv4([8, 8, 8, 9]);
     let neighbour_url = "https://rdap.arin.net/registry/ip/8.8.8.9";
@@ -129,7 +125,7 @@ fn keeps_looking_up_ipv4_while_an_ipv6_bootstrap_waits() {
 #[test]
 fn asks_again_for_a_neighbour_after_a_restart() {
     let scratch = Scratch::new();
-    let answer = include_bytes!("../../../../samples/rdap-arin-8.8.8.8.json");
+    let answer = include_bytes!("../../rdap-arin-8.8.8.8.json");
     let first = Fake {
         shelf_root: Some(scratch.path().to_path_buf()),
         ..Fake::default()

@@ -13,10 +13,10 @@ use super::{
 };
 use crate::lock::Recovered as _;
 use crate::message::Message;
-use crate::test_support;
-use crate::test_support::{ManualClock, settle, until};
+use crate::testing;
+use crate::testing::{ManualClock, settle, until};
 
-pub(crate) const PATIENCE: Duration = test_support::PATIENCE;
+pub(crate) const PATIENCE: Duration = testing::PATIENCE;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Tally {
@@ -1325,7 +1325,7 @@ fn says_which_service_could_not_start() {
             Some(StartError {
                 thread,
                 failure: StartFailure::Thread(message),
-            }) if thread == "counter" && !message.text().is_empty()
+            }) if thread == "counter" && *message != Message::new("")
         ),
         "{error:?}"
     );
@@ -1791,17 +1791,17 @@ fn a_write_rings_once_when_announced_and_a_write_that_changes_nothing_never_ring
         Some(())
     );
     publisher.update(|value| *value = 2);
-    assert!(!test_support::has_rung_already(&changes));
+    assert!(!testing::has_rung_already(&changes));
     unannounced.announce();
-    assert!(test_support::has_rung_already(&changes));
+    assert!(testing::has_rung_already(&changes));
     unannounced.announce();
-    assert!(!test_support::has_rung_already(&changes));
+    assert!(!testing::has_rung_already(&changes));
     assert_eq!(
         publisher.update_if(|value| *value != 2, |value| *value = 2),
         None
     );
     unannounced.announce();
-    assert!(!test_support::has_rung_already(&changes));
+    assert!(!testing::has_rung_already(&changes));
     assert_eq!(publisher.read(|value| *value), 2);
 }
 
@@ -1818,14 +1818,11 @@ fn a_flush_answers_only_after_the_ring_for_what_came_before_it() {
     .expect("it starts");
     let sink = arriving.recv_timeout(PATIENCE).expect("the sink arrives");
     assert!(handle.has_flushed());
-    while test_support::has_rung_already(&changes) {}
+    while testing::has_rung_already(&changes) {}
     for round in 0_u8..100_u8 {
         assert!(sink.has_delivered("word".to_owned()), "word {round}");
         assert!(handle.has_flushed(), "flush after word {round}");
-        assert!(
-            test_support::has_rung_already(&changes),
-            "ring for word {round}"
-        );
+        assert!(testing::has_rung_already(&changes), "ring for word {round}");
     }
     assert_eq!(handle.read(Vec::len), 100);
     assert_eq!(handle.stop(), Ok(()));
@@ -1853,16 +1850,16 @@ fn a_batch_rings_once_after_its_last_change_and_never_while_it_runs() {
     )
     .expect("it starts");
     let sink = arriving.recv_timeout(PATIENCE).expect("the sink arrives");
-    while test_support::has_rung_already(&changes) {}
+    while testing::has_rung_already(&changes) {}
     assert!(sink.has_delivered("gated".to_owned()));
     has_updated
         .recv_timeout(PATIENCE)
         .expect("the gated event changes the log");
     assert!(sink.has_delivered("after".to_owned()));
-    assert!(!test_support::has_rung_already(&changes));
+    assert!(!testing::has_rung_already(&changes));
     assert_eq!(handle.read(Clone::clone), ["gated"]);
     gate.send(()).expect("the gate opens");
-    assert!(test_support::has_rung(&changes));
+    assert!(testing::has_rung(&changes));
     assert_eq!(handle.read(Clone::clone), ["gated", "after"]);
     assert_eq!(handle.stop(), Ok(()));
 }
@@ -1871,11 +1868,11 @@ fn a_batch_rings_once_after_its_last_change_and_never_while_it_runs() {
 fn the_doorbell_wakes_a_waiting_front_end_once_for_many_rings() {
     let changes = Changes::default();
     let doorbell = changes.doorbell();
-    assert!(!test_support::has_rung_already(&changes));
+    assert!(!testing::has_rung_already(&changes));
     doorbell.ring();
     doorbell.ring();
-    assert!(test_support::has_rung_already(&changes));
-    assert!(!test_support::has_rung_already(&changes));
+    assert!(testing::has_rung_already(&changes));
+    assert!(!testing::has_rung_already(&changes));
 }
 
 #[test]
@@ -1909,7 +1906,7 @@ fn finish_names_a_thread_that_is_still_running_at_its_deadline() {
 #[test]
 fn measurements_names_the_drain_poll() {
     assert_eq!(
-        test_support::measurement("How often a draining service checks its queue"),
+        testing::measurement("How often a draining service checks its queue"),
         Some(u64::try_from(super::DRAIN_POLL.as_millis()).expect("the drain poll fits a u64"))
     );
 }

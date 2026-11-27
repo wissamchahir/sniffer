@@ -14,11 +14,11 @@ use crate::datagram::{Direction, Ports};
 use crate::location::{AsNumber, Location, Locations, NetworkName};
 use crate::recording::{ReadError, RunStatistics, first_line};
 use crate::session::Owners as _;
-use crate::test_support::recording_text::{
+use crate::testing::recording_text::{
     PLAYER, RELAY, STARTED, VOICE, ipv6_packet, line, locate, packet, packet_between,
     packet_with_header, recording,
 };
-use crate::test_support::{CONSOLE, INTERNET_PEER};
+use crate::testing::{CONSOLE, INTERNET_PEER};
 
 pub(crate) fn prose(prose: Prose) -> String {
     format!("{prose:?}").replace(", ", " ")
@@ -151,7 +151,7 @@ fn says_how_a_recording_ended() {
 
 #[test]
 fn finds_no_first_moment_in_an_empty_recording() {
-    assert_eq!(facts(&recording(&[])).first, None);
+    assert_eq!(facts(&recording(&[])).extent, None);
 }
 
 #[test]
@@ -318,7 +318,7 @@ fn gathers_the_recording_its_notes_and_each_peers_flow() {
             },
         }]
     );
-    let start = gathered.first.expect("a first entry");
+    let start = gathered.extent.expect("a first entry").first;
     assert_eq!(
         gathered
             .notes

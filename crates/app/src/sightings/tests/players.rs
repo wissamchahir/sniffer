@@ -5,11 +5,11 @@ use sniffer_engine::location::{AsNumber, Country, NetworkName};
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::rates::Rates;
 use sniffer_engine::session::{Kind, Lobby, State};
-use sniffer_engine::sightings::{SessionSighting, Sighting, Sightings};
-use sniffer_engine::test_support::{before, clock as now};
+use sniffer_engine::sightings::{Measured, SessionSighting, Sighting, Sightings};
+use sniffer_engine::testing::{before, clock as now};
 
 use super::{capture, sighting};
-use crate::sightings::{ColumnSet, Layout, Shown, WatchTable, render};
+use crate::sightings::{ColumnSet, Layout, Places, Shown, WatchTable, render};
 
 const REAL_NETWORKS: [&str; 27] = [
     "British Telecommunications Limited",
@@ -46,6 +46,7 @@ fn players_table(shown: &Shown, width: Option<usize>) -> WatchTable<'_> {
         columns: ColumnSet::Players,
         width,
         shown,
+        places: Places::default(),
     }
 }
 
@@ -238,11 +239,12 @@ fn fits_a_thirty_player_lobby_with_an_ipv6_peer_in_a_120_column_terminal() {
     }));
     let sightings = Sightings {
         rows,
-        is_measured: true,
-        lobby: Some(Lobby {
-            since: now(),
-            players: 30,
-            no_direct_link: 0,
+        measured: Some(Measured {
+            lobby: Some(Lobby {
+                since: now(),
+                players: 30,
+                no_direct_link: 0,
+            }),
         }),
         ..Sightings::default()
     };
@@ -289,7 +291,7 @@ fn groups_joined_new_left_and_unlinked_peers_marks_each_change_once_and_sums_up_
             row(7, Kind::Unconfirmed, joined),
             row(9, Kind::Player, left),
         ],
-        is_measured: true,
+        measured: Some(Measured::default()),
         ..Sightings::default()
     };
     let mut shown = Shown::default();
@@ -306,7 +308,7 @@ fn groups_joined_new_left_and_unlinked_peers_marks_each_change_once_and_sums_up_
             row(8, Kind::Relay, left),
             row(9, Kind::Player, joined),
         ],
-        is_measured: true,
+        measured: Some(Measured::default()),
         ..Sightings::default()
     };
     let frame = watch_frame(&sightings, players_table(&shown, None));
@@ -379,7 +381,7 @@ fn names_as_many_services_as_the_width_holds_and_counts_the_rest() {
                 )
             })
             .collect(),
-        is_measured: true,
+        measured: Some(Measured::default()),
         ..Sightings::default()
     };
     let shown = Shown::default();

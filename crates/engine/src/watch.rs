@@ -6,7 +6,7 @@ mod tests;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::alerts::Alert;
 use crate::arp;
@@ -17,6 +17,8 @@ use crate::sightings::Sightings;
 use crate::sniffer::Sniffer;
 use crate::storage::Problem;
 use shown::Shown;
+
+pub const NEW_PEER_WAIT: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Revision(u64);

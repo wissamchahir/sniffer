@@ -13,7 +13,7 @@ use super::session::{players, uncounted_lobbies, with_no_direct_link};
 const UNNAMED_RECORDING: &str = "the recording";
 
 pub(crate) fn report(facts: &Facts) -> String {
-    let start = facts.first.unwrap_or_default();
+    let start = facts.extent.map_or_default(|extent| extent.first);
     let mut text = recording_section(facts, start);
     text.push_str(&notes_section(facts, start));
     writeln!(text, "\n## Peers").unwrap_or_default();
@@ -84,7 +84,7 @@ fn notes_section(facts: &Facts, start: u64) -> String {
 }
 
 pub(crate) fn lobbies(facts: &Facts, lobbies: &Result<Vec<LobbyStretch>, Refusal>) -> String {
-    let start = facts.first.unwrap_or_default();
+    let start = facts.extent.map_or_default(|extent| extent.first);
     let mut text = "\n## Lobbies\n\n".to_owned();
     let stretches = match lobbies {
         Ok(stretches) => stretches,

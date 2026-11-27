@@ -11,7 +11,7 @@ use crate::datagram::{Datagram, Direction, Ports};
 use crate::message::Message;
 use crate::peers::PEER_LIMIT;
 use crate::recording::{self, Entry};
-use crate::test_support::after_epoch;
+use crate::testing::after_epoch;
 
 const CONSOLE: [u8; 4] = [192, 168, 137, 23];
 const PHONE: [u8; 4] = [192, 168, 137, 50];

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
-use sniffer_engine::devices::Device;
+use sniffer_engine::devices::{Device, DeviceChoice};
 use sniffer_engine::hiding::{Rule, RuleId, Target};
 use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
 use sniffer_engine::location::{AsNumber, Country, NetworkName, Place};
@@ -18,26 +18,31 @@ use sniffer_engine::ports::PortTrail;
 use sniffer_engine::processes::ProcessName;
 use sniffer_engine::rates::{Factors, Rates};
 use sniffer_engine::session::{Kind, Lobby, Owner, State};
+use sniffer_engine::setting::{PlaceColumn, PlaceColumns};
 use sniffer_engine::sightings::{
-    DeviceSighting, SessionSighting, Sighting, Sightings, TrafficSighting,
+    DeviceSighting, Measured, SessionSighting, Sighting, Sightings, TrafficSighting,
 };
 use sniffer_engine::source::{Origin, Source as ValueSource, Sourced};
 use sniffer_engine::storage::{DatabaseFailure, Problem, ProblemFailure};
-use sniffer_engine::test_support::{Sizes, before, clock as now};
-use sniffer_engine::watching::DeviceChoice;
+use sniffer_engine::testing::{Sizes, before, clock as now};
 
 use super::{
-    ColumnSet, Layout, Shown, WatchTable, classification_rows, rate, render, session_text, since,
-    traffic,
+    ColumnSet, Layout, Places, Shown, WatchTable, classification_rows, rate, render, session_text,
+    since, traffic,
 };
-use crate::test_support::column;
+use crate::testing::column;
 
 fn every_column(shown: &Shown) -> WatchTable<'_> {
     WatchTable {
         columns: ColumnSet::All,
         width: None,
         shown,
+        places: every_place(),
     }
+}
+
+fn every_place() -> Places {
+    Places::every()
 }
 
 fn place(region: Option<&str>, city: Option<&str>) -> Place {
@@ -143,7 +148,7 @@ fn capture() -> Snapshot {
 #[test]
 fn names_the_process_in_a_peers_details_with_where_it_came_from() {
     let mut named = sighting([74, 125, 250, 129], None);
-    let unnamed_details = super::peer_details(&named, None);
+    let unnamed_details = super::peer_details(&named, None, every_place());
     assert!(
         !unnamed_details
             .iter()
@@ -152,7 +157,9 @@ fn names_the_process_in_a_peers_details_with_where_it_came_from() {
     );
     named.process = ProcessName::new("cs2.exe");
     assert_eq!(
-        super::peer_details(&named, None).last().map(String::as_str),
+        super::peer_details(&named, None, every_place())
+            .last()
+            .map(String::as_str),
         Some("Process: cs2.exe, from Windows' table of each UDP port's process")
     );
 }
@@ -211,7 +218,7 @@ fn says_unknown_for_a_peer_without_a_rate_factor_and_skips_an_empty_one() {
     assert_eq!(super::factor(&quiet), "Unknown");
     quiet.rate_factors = None;
     assert_eq!(super::factor(&quiet), "Unknown");
-    let details = super::peer_details(&quiet, None);
+    let details = super::peer_details(&quiet, None, every_place());
     assert!(
         !details.iter().any(|line| line.starts_with("Rate factor")),
         "{details:?}"
@@ -227,7 +234,7 @@ fn names_a_peers_owner_beside_its_ip_type_with_the_watch_columns_wording() {
     ] {
         let mut row = sighting([74, 125, 250, 129], None);
         row.owner = owner;
-        let details = super::peer_details(&row, None);
+        let details = super::peer_details(&row, None, every_place());
         let position = details
             .iter()
             .position(|line| line.starts_with("IP type: "))
@@ -245,7 +252,7 @@ fn names_the_rate_factor_in_a_peers_details_with_what_it_is_measured_against() {
     let mut fast_peer = sighting([74, 125, 250, 129], None);
     fast_peer.rate_factors = Some(fast());
     assert_eq!(
-        super::peer_details(&fast_peer, None)
+        super::peer_details(&fast_peer, None, every_place())
             .iter()
             .find(|line| line.starts_with("Rate factor"))
             .map(String::as_str),
@@ -275,7 +282,7 @@ fn shows_a_peers_zone_and_local_time_each_with_its_source() {
         utc_offset_minutes: -360,
     };
     let lines = |peer_time: Option<PeerTime>| {
-        super::peer_details(&row, peer_time.as_ref())
+        super::peer_details(&row, peer_time.as_ref(), every_place())
             .into_iter()
             .filter(|line| line.starts_with("Time zone") || line.starts_with("Local time"))
             .collect::<Vec<String>>()
@@ -309,7 +316,7 @@ fn shows_the_time_a_peer_stayed_in_its_session() {
     });
     let sightings = Sightings {
         rows: vec![row],
-        is_measured: true,
+        measured: Some(Measured::default()),
         ..Sightings::default()
     };
     let text = render(
@@ -475,11 +482,12 @@ fn words_one_frame_from_the_typed_sightings() {
                 source: value_source(),
             }),
         }],
-        is_measured: false,
-        lobby: Some(Lobby {
-            since: before(now(), Duration::from_secs(95)),
-            players: 22,
-            no_direct_link: 0,
+        measured: Some(Measured {
+            lobby: Some(Lobby {
+                since: before(now(), Duration::from_secs(95)),
+                players: 22,
+                no_direct_link: 0,
+            }),
         }),
         problems: vec![
             Problem::Held,
@@ -505,7 +513,7 @@ fn words_one_frame_from_the_typed_sightings() {
         "48 B, 1 packet",
         "Hosting, Cloudflare",
         "Friend",
-        "Unmeasured",
+        "New      Unknown",
         "1 hidden\n",
         "198.51.100.7     Hosting, Cloudflare, hidden by rule 1: address 198.51.100.7\n",
         "Storage: Another Sniffer is using your storage. Close it and try again.\n",
@@ -710,7 +718,7 @@ fn marks_a_tunnel_address_in_the_details_and_the_watch() {
     let mut row = sighting([74, 125, 250, 129], None);
     row.address = IpAddr::V6("2002:c001:0203::".parse().expect("an IPv6 address"));
     row.is_tunnel = true;
-    let details = super::peer_details(&row, None);
+    let details = super::peer_details(&row, None, every_place());
     assert!(
         details
             .iter()
@@ -756,7 +764,7 @@ fn marks_a_mobile_or_relay_peer_as_located_unreliably_in_the_details_and_the_wat
         matched: Matched::List("iCloud Private Relay"),
         is_stale: false,
     });
-    let details = super::peer_details(&relay, None);
+    let details = super::peer_details(&relay, None, every_place());
     assert!(
         details
             .iter()
@@ -859,7 +867,7 @@ fn keeps_a_lists_text_on_one_line() {
 fn says_new_for_a_peer_a_measured_session_has_not_seen() {
     let sightings = Sightings {
         rows: vec![sighting([8, 8, 8, 8], None)],
-        is_measured: true,
+        measured: Some(Measured::default()),
         ..Sightings::default()
     };
     let text = render(
@@ -928,7 +936,7 @@ fn shows_a_peers_hops_in_the_watch_table_and_its_details_with_the_source_and_cha
 
     let mut shown = sighting([74, 125, 250, 129], None);
     assert_eq!(super::hops_column(&shown), "Unknown");
-    let details = super::peer_details(&shown, None);
+    let details = super::peer_details(&shown, None, every_place());
     assert!(
         !details.iter().any(|line| line.starts_with("Hops")),
         "{details:?}"
@@ -944,7 +952,7 @@ fn shows_a_peers_hops_in_the_watch_table_and_its_details_with_the_source_and_cha
     }
     assert_eq!(super::hops_column(&shown), "12, 1 change");
     assert_eq!(
-        super::peer_details(&shown, None)
+        super::peer_details(&shown, None, every_place())
             .iter()
             .find(|line| line.starts_with("Hops"))
             .map(String::as_str),
@@ -1028,13 +1036,57 @@ fn shows_players_alone_when_the_rate_factor_is_unknown_and_nothing_for_one_playe
 #[test]
 fn names_the_players_in_a_peers_details_only_when_there_are_two_or_more() {
     let line = |players| {
-        super::peer_details(&shared(sighting([203, 0, 113, 34], None), players), None)
-            .into_iter()
-            .find(|line| line.starts_with("Players"))
+        super::peer_details(
+            &shared(sighting([203, 0, 113, 34], None), players),
+            None,
+            every_place(),
+        )
+        .into_iter()
+        .find(|line| line.starts_with("Players"))
     };
     assert_eq!(
         line(2).as_deref(),
         Some("Players: 2 players, the peer kept sending from more than one port at once")
     );
     assert_eq!(line(1), None);
+}
+
+#[test]
+fn shows_the_city_column_only_with_its_setting_and_loading_until_the_file_is_there() {
+    let sightings = Sightings {
+        rows: vec![sighting([74, 125, 250, 129], None)],
+        ..Sightings::default()
+    };
+    let shown = Shown::default();
+    let watch_with = |places: Places| {
+        render(
+            &capture(),
+            &sightings,
+            now(),
+            Layout::Watch {
+                line: None,
+                watching: None,
+                table: WatchTable {
+                    places,
+                    ..every_column(&shown)
+                },
+            },
+        )
+    };
+    let hidden = watch_with(Places::default());
+    assert!(hidden.contains("Country  Address"), "{hidden}");
+    assert!(!hidden.contains("Helsinki"), "{hidden}");
+    let loading = watch_with(Places {
+        is_loading: true,
+        ..every_place()
+    });
+    assert!(loading.contains("Country  City     Address"), "{loading}");
+    assert!(loading.contains("Loading"), "{loading}");
+    assert!(!loading.contains("Helsinki"), "{loading}");
+    let region_only = watch_with(Places {
+        columns: PlaceColumns::default().with(PlaceColumn::Region, true),
+        is_loading: false,
+    });
+    assert!(region_only.contains("Uusimaa"), "{region_only}");
+    assert!(!region_only.contains("Helsinki"), "{region_only}");
 }

@@ -144,7 +144,8 @@ impl Note {
     pub fn new(text: &str) -> Option<Self> {
         let line = one_line(text);
         let trimmed_line = line.trim();
-        (!trimmed_line.is_empty()).then(|| Self(cut(trimmed_line, LONGEST_NOTE).to_owned()))
+        (!trimmed_line.is_empty())
+            .then(|| Self(cut(trimmed_line, LONGEST_NOTE).trim_end().to_owned()))
     }
 }
 
@@ -522,7 +523,7 @@ impl<R: BufRead> Entries<R> {
                 }
                 Some(Ok(Line::Whole(str::from_utf8(line).ok())))
             }
-            Err(error) => Some(Err(ReadError::Failed(Message::new(error.to_string())))),
+            Err(error) => Some(Err(ReadError::Failed(Message::of_io(&error)))),
         }
     }
 

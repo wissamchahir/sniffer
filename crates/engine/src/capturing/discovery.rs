@@ -88,7 +88,7 @@ impl Listing {
     }
 
     pub(super) fn console(&self) -> Option<CaptureAdapter> {
-        adapter::console(&self.adapters)
+        adapter::console(&self.adapters, self.internet_address)
     }
 }
 

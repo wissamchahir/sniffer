@@ -277,8 +277,7 @@ pub(crate) fn load(
     let Some(name) = file_name(entry, stamp) else {
         return Ok(None);
     };
-    let unread =
-        |error: io::Error| unreadable(entry, SavedFailure::File(Message::new(error.to_string())));
+    let unread = |error: io::Error| unreadable(entry, SavedFailure::File(Message::of_io(&error)));
     let index = if let Some(mapping) = entry.kind.mapping() {
         let Some(path) = shelf.found(&name, entry.ceiling()).map_err(unread)? else {
             return Ok(None);

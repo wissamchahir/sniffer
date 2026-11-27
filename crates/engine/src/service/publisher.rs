@@ -66,6 +66,11 @@ impl Changes {
         self.clock.receive(&self.wakes, longest).unwrap_or_default();
     }
 
+    #[must_use]
+    pub fn has_changed_within(&self, longest: Duration) -> bool {
+        self.clock.receive(&self.wakes, longest).is_ok()
+    }
+
     pub(crate) fn has_woken_within(&self, longest: Duration) -> bool {
         self.wakes.recv_timeout(longest).is_ok()
     }

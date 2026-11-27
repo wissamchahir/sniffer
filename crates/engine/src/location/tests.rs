@@ -5,16 +5,16 @@ use std::time::{Duration, SystemTime};
 
 use super::{
     AsNumber, BuiltIn, Cities, Country, GeoIpError, Geofeed, Location, Locations, MaxMindDatabase,
-    MaxMindLayout, NetworkName, PACKED_COUNTRIES, PLAIN_NETWORKS, Place, Stated, Zone, inflate,
+    MaxMindLayout, NetworkName, PACKED_COUNTRIES, PLAIN_NETWORKS, Place, Zone, inflate,
 };
 use crate::block::Subnet;
 use crate::lookups::Family;
 use crate::special::SpecialBlocks;
-use crate::test_support::fixtures::{
+use crate::testing::fixtures::{
     CITIES, CITIES_CITY_ONLY, CITIES_V6, CITIES_ZONES, COUNTRIES, COUNTRIES_V6, NETWORKS,
     NETWORKS_V6, looping,
 };
-use crate::test_support::{INTERNET_PEER, PATIENCE};
+use crate::testing::{INTERNET_PEER, PATIENCE};
 
 fn located(locations: &Locations, address: [u8; 4]) -> (Option<String>, Option<AsNumber>) {
     let location = locations.locate(Ipv4Addr::from(address));
@@ -363,9 +363,10 @@ fn gives_no_zone_where_a_geofeed_row_states_the_place() {
     let mut locations = locations_with_zones();
     locations.add_geofeed(
         "cloudflare-egress",
-        Arc::new(Geofeed::new(vec![(
+        Arc::new(Geofeed::new(&[(
             Subnet::try_from("5.6.7.0/24").expect("a block"),
-            Stated::read("US", "Dallas").expect("a stated place"),
+            "US",
+            "Dallas",
         )])),
     );
     assert_eq!(zoned(&locations, [5, 6, 7, 8]), None);

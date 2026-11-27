@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
-use crate::database::{Database, DatabaseError, Value};
 use crate::storage::columns::address;
+use crate::storage::database::{Database, DatabaseError, Value};
 
-use super::{EditError, LONGEST_LIST_NAME, TextKind, checked, has_words, read};
+use super::{EditError, ListName, read};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PeerLists {
@@ -14,8 +14,8 @@ pub(crate) struct PeerLists {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
-    Added { list: String, peer: IpAddr },
-    Removed { list: String, peer: IpAddr },
+    Added { list: ListName, peer: IpAddr },
+    Removed { list: ListName, peer: IpAddr },
 }
 
 impl PeerLists {
@@ -37,12 +37,13 @@ impl PeerLists {
     pub(crate) fn apply(&mut self, change: Change) {
         match change {
             Change::Added { list, peer } => {
-                self.names.insert(list.clone());
-                self.members.entry(peer).or_default().insert(list);
+                let name = list.into_text();
+                self.names.insert(name.clone());
+                self.members.entry(peer).or_default().insert(name);
             }
             Change::Removed { list, peer } => {
                 let is_empty = self.members.get_mut(&peer).is_some_and(|lists| {
-                    lists.remove(&list);
+                    lists.remove(list.text());
                     lists.is_empty()
                 });
                 if is_empty {
@@ -77,38 +78,32 @@ impl PeerLists {
     }
 }
 
-pub(crate) fn check_name(list: &str) -> Result<(), EditError> {
-    if !has_words(list) {
-        return Err(EditError::EmptyListName);
-    }
-    checked(Some(list), LONGEST_LIST_NAME, TextKind::ListName)?;
-    Ok(())
-}
-
-pub(crate) fn add(database: &Database, list: &str, peer: IpAddr) -> Result<Change, EditError> {
-    check_name(list)?;
+pub(crate) fn add(database: &Database, list: &ListName, peer: IpAddr) -> Result<Change, EditError> {
     database
         .prepare("INSERT OR IGNORE INTO lists(name) VALUES (?)")?
-        .run(&[Value::Text(list)])?;
+        .run(&[Value::Text(list.text())])?;
     database
         .prepare("INSERT OR IGNORE INTO members(list, address) VALUES (?, ?)")?
-        .run(&[Value::Text(list), Value::Text(&peer.to_string())])?;
+        .run(&[Value::Text(list.text()), Value::Text(&peer.to_string())])?;
     Ok(Change::Added {
-        list: list.to_owned(),
+        list: list.clone(),
         peer,
     })
 }
 
-pub(crate) fn remove(database: &Database, list: &str, peer: IpAddr) -> Result<Change, EditError> {
-    check_name(list)?;
+pub(crate) fn remove(
+    database: &Database,
+    list: &ListName,
+    peer: IpAddr,
+) -> Result<Change, EditError> {
     let count = database
         .prepare("DELETE FROM members WHERE list = ? AND address = ?")?
-        .run(&[Value::Text(list), Value::Text(&peer.to_string())])?;
+        .run(&[Value::Text(list.text()), Value::Text(&peer.to_string())])?;
     if count == 0 {
         Err(EditError::NotOnList)
     } else {
         Ok(Change::Removed {
-            list: list.to_owned(),
+            list: list.clone(),
             peer,
         })
     }

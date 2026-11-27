@@ -1,12 +1,12 @@
 use std::time::SystemTime;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice};
+use crate::devices::DeviceChoice;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::{Defect, Npcap};
 use crate::processes::ProcessName;
 use crate::service::Cause;
-use crate::watching::DeviceChoice;
 
 use super::discovery::{Source, StartRefusal};
 use super::run::CaptureState;

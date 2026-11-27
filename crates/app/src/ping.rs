@@ -11,8 +11,9 @@ use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_TIMEOUT, NotOneHost, Request, 
 use sniffer_engine::storage::{PeerNotes, PeerSummary};
 
 use crate::command::{
-    COUNT_FLAG, CommandFailure, Format, Host, Options, PEER_FLAG, Subcommand, TIMEOUT_FLAG,
-    chosen_format, options, positional, print, with_pinging, with_storage,
+    COUNT_FLAG, CommandFailure, Format, Host, Options, PEER_FLAG, Shortfall, Subcommand,
+    TIMEOUT_FLAG, address_argument, chosen_format, options, positional, print, with_pinging,
+    with_storage,
 };
 use crate::json::{Json, KIND_KEY};
 use crate::storage::address;
@@ -63,13 +64,6 @@ impl Pinged<'_> {
             Self::Peer(listed) => peer_lines(listed),
         }
     }
-}
-
-pub(crate) fn echo_address(given: &str) -> Result<IpAddr, CommandFailure> {
-    given
-        .parse()
-        .ok()
-        .ok_or_else(|| CommandFailure::Usage(wording::not_an_ip_address(given)))
 }
 
 fn count(options: &Options<'_>) -> Result<u32, CommandFailure> {
@@ -130,7 +124,7 @@ fn ping(
     let Some((given, rest)) = positional(&remaining_arguments) else {
         return ping_peer(&remaining_arguments, output, format, host);
     };
-    let target = echo_address(given)?;
+    let target = address_argument(given)?;
     let options = options(rest, wording::PING_ADDRESS_OPTIONS)?;
     send(
         request(target, &options)?,
@@ -195,7 +189,7 @@ fn tally_json(tally: &Tally) -> Json {
         ("lost", Json::count(tally.lost())),
         (
             "smallest_seconds",
-            Json::optional(tally.smallest, Json::Seconds),
+            Json::optional(tally.delays.map(|delays| delays.smallest), Json::Seconds),
         ),
         (
             "average_seconds",
@@ -203,7 +197,7 @@ fn tally_json(tally: &Tally) -> Json {
         ),
         (
             "largest_seconds",
-            Json::optional(tally.largest, Json::Seconds),
+            Json::optional(tally.delays.map(|delays| delays.largest), Json::Seconds),
         ),
         ("is_interrupted", Json::Flag(tally.is_interrupted)),
     ])
@@ -277,7 +271,10 @@ fn send(
             || tally_json(&tally),
         )?;
         if tally.answered == 0 {
-            Err(CommandFailure::Reported)
+            Err(CommandFailure::Reported(Shortfall::Unechoed {
+                target,
+                sent: tally.sent,
+            }))
         } else {
             Ok(())
         }

@@ -89,7 +89,11 @@ pub fn lobbies(
             steps.push(Step { at, held });
         }
     }
-    Ok(stretches(&steps, &typed, facts.last.unwrap_or_default()))
+    Ok(stretches(
+        &steps,
+        &typed,
+        facts.extent.map_or_default(|extent| extent.last),
+    ))
 }
 
 fn stretches(steps: &[Step], typed: &[(u64, u32)], end: u64) -> Vec<LobbyStretch> {

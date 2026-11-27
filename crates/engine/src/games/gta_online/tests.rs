@@ -1,32 +1,19 @@
 use std::fs;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
 use crate::analysis::owner;
 use crate::block::Subnet;
 use crate::hiding::{Refusal, Target, approve};
 use crate::lists::Lists;
-use crate::lists::ip_types::{
-    Answer, CompanyNetwork, Hostname, IpType, LookupAnswers, Matched, Registered,
-};
+use crate::lists::ip_types::{CompanyNetwork, IpType, Matched};
 use crate::location::{AsNumber, Location, Locations, NetworkName};
 use crate::session::Owner;
+use crate::testing::ScriptedAnswers;
 
 const RELAY: Ipv4Addr = Ipv4Addr::new(104, 255, 104, 10);
 const TERMS: [&str; 5] = ["gta", "rockstar", "take-two", "take two", "grand theft"];
-const SEARCHED: [&str; 3] = ["crates", "fuzz", "scripts"];
-
-struct Unanswered;
-
-impl LookupAnswers for Unanswered {
-    fn hostname(&self, _address: IpAddr) -> Answer<Hostname<'_>> {
-        Answer::Nothing
-    }
-
-    fn registered(&self, _address: IpAddr) -> Answer<&Registered> {
-        Answer::Nothing
-    }
-}
+const SEARCHED: [&str; 2] = ["crates", "fuzz"];
 
 fn rockstar(network: u32) -> CompanyNetwork {
     CompanyNetwork {
@@ -59,7 +46,7 @@ fn counts_rockstar_s_networks_as_a_game_company() {
 
 #[test]
 fn types_rockstar_s_relay_as_its_game_server() {
-    let observed = Lists::default().observe(RELAY, &Unanswered);
+    let observed = Lists::default().observe(RELAY, &ScriptedAnswers::SILENT);
     let typing = observed.classification.typing();
     assert_eq!(typing.ip_type, IpType::GameServer);
     assert_eq!(

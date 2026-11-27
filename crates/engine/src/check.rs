@@ -1,5 +1,5 @@
 use crate::VariantArray as _;
-use crate::adapter::{self, Absence, AdapterId, CaptureAdapter, ListFailure, Origin};
+use crate::adapter::{Absence, AdapterId, CaptureAdapter, ListFailure, Origin};
 use crate::capture::Fault;
 use crate::capturing::{Adapters, CaptureState, PauseReason, Snapshot, Source};
 use crate::devices::{Neighbour, NeighbourProblem, Neighbourhood};
@@ -176,7 +176,10 @@ fn found(capture: &CaptureAdapter, adapters: &Adapters, uplink: &Uplink) -> Opti
         }),
         Origin::Console(_) => None,
         Origin::Chosen => {
-            let console = adapter::console(&adapters.listed)?;
+            let console = adapters
+                .automatic
+                .clone()
+                .filter(|automatic| matches!(automatic.origin, Origin::Console(_)))?;
             (console.id() != capture.id()).then(|| {
                 Finding::WrongAdapter(WrongAdapter::NotConsole {
                     chosen: capture.clone(),

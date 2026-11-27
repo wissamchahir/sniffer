@@ -12,8 +12,8 @@ use crate::lists::upkeep::file_name;
 use crate::location::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout};
 use crate::lookups::Family;
 use crate::message::Message;
-use crate::test_support::catalogue_entry;
-use crate::test_support::fixtures::{
+use crate::testing::catalogue_entry;
+use crate::testing::fixtures::{
     CITIES, CLOUDFLARE_NONE, COUNTRIES, NETWORKS, NETWORKS_V6, looping,
 };
 

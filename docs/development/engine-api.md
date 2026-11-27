@@ -23,15 +23,20 @@ Its fields are public so tests and previews can build fake ones.
 `assemble` takes `Some(numbers)` to start the session model, or `None` to leave every peer unmeasured.
 It fails with `service::StartError { thread, failure }` when a thread can't start or a service stops before `assemble` joins its feeds.
 No engine error implements `std::error::Error`, so a front end maps each one to words itself, as `wording::start_failure` does.
+A failure that another system reports carries a `message::Message`.
+`Message::Code` holds an operating system error code, and `Message::Kind` holds an `io::ErrorKind` the engine names itself.
+`Message::Text` holds the words a library, a file or a panic gave, unchanged, and `wording::said` turns any of the three into text.
 
 ## Stopping
+
+`Sniffer::died()` answers the first service that stopped, so a front end stops waiting on an engine whose service died.
 
 `Sniffer::stop` stops the capture first, so its last feed reaches every subscriber, then the session, lookups and lists, the line, and storage last.
 Each service handles every queued command and event, and each finish waits up to 30 seconds for its thread.
 When more than one problem applies, `stop` reports `StopError::Save` first, then `StillRunning`, then `Service`.
 `Sniffer::stop_within(longest)` waits `longest` for each service instead.
 `StorageOnly` starts the storage service alone, for a command that reads or writes the notebook and starts no capture, lookups or lists.
-Its `edit`, `everyone` and `history` block until storage answers, so a window calls them off its own thread.
+Its `edit`, `everyone`, `history`, `import` and `add_to_list` block until storage answers, so a window calls them off its own thread.
 
 ## Waiting until it's ready to read
 
@@ -60,12 +65,15 @@ The engine reports a kind for every refusal and failure and never the words a pe
 - `Sniffer::ready(&[Need::Started(choice)], ..)` sets the choice when one is given and starts a run on it with an empty peer list.
 - `Sniffer::choose(choice)` sets the adapter for the next start without restarting a run.
   `assemble` copies the saved choice into the capture once, so a front end saves a choice through `StorageOnly::edit` and calls `choose` too.
+- `Sniffer::choose_device`, `choose_process` and `choose_mirroring` set which device, which program and which mirroring the capture counts, without restarting a run.
+  `assemble` copies the saved device choice and mirroring once, as it does the adapter.
 - `Sniffer::pause()` closes the run, and `Sniffer::resume()` opens a new one on the paused adapter.
   Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.
 - While paused, no packet is read or counted, and a packet during the pause is never seen later.
 - A pause with reason `Adapter` or `Process` ends on its own when the adapter or process comes back, and a pause with reason `You` ends only when you resume.
   A pause during an adapter pause changes its reason to `You`.
-- A capture that fails mid-run pauses the same way and keeps its peers.
+- A capture that fails mid-run sends `Paused` and keeps its peers, but its state is `Failed`, so `resume` answers `NotPaused`.
+  When the adapter list next changes, it reopens on its adapter if the list holds it, and otherwise pauses with reason `Adapter`.
 - A resume while the paused adapter is missing answers `NoAdapter` and keeps the capture paused.
 - A stop while paused closes the paused run, so the feed sends `Closed`.
 
@@ -75,7 +83,8 @@ The engine reports a kind for every refusal and failure and never the words a pe
   A datagram with no hardware address is left out, and `Snapshot::can_tell_devices_apart` turns false.
 - With a process chosen on this PC's own traffic, a datagram whose owner isn't that process is counted in `other_processes` and never reaches the feed or the table.
   A console run ignores the choice, because a console's packets have no process on the PC.
-- The capturing service reads the process owners once a second while a this-PC run is open or paused, and at once when a datagram leaves from a port the last reading lacked.
+- The capturing service reads the process owners once a second while a this-PC run is open or paused.
+  A datagram that leaves from a port no process owns starts one more reading, once for each such port until the next reading of the second.
   A failed reading keeps the last good one and sets `process_failure`.
 
 ### The feed
@@ -123,13 +132,14 @@ A value no list or lookup matched is `None` and has no source.
 - `sniffer.neighbours(&adapter)` merges the neighbour table rows, the Mobile hotspot clients and the captured devices by hardware address, and works while no capture runs.
 - It never sends an ARP request, ping or scan.
 - A multicast address, the broadcast address, the all-zero address and the PC's own hardware addresses are never devices.
-- `arp::Watch` resets with each run and reports `AddressMoved` and `HardwareHoldsTwo` through `Sniffer::arp_warnings`.
+- `arp::Watch` resets with each start, keeps its warnings through a pause and a resume, and reports `AddressMoved` and `HardwareHoldsTwo` through `Sniffer::arp_warnings`.
 
 ## Connectivity, your line and pinging
 
 - `connectivity::Link::can_download` is true only for `Up`, so no list download or lookup starts until Windows reports the network.
   Only `Down` shows a waiting lookup as offline, and `Unsure` shows it as pending.
-- The line service sends one ICMP echo a second to the saved target while a capture runs, never to a peer, a player or any address from the peer table, and sends nothing until the feed says a run started or resumed.
+- The line service sends one ICMP echo every 4 seconds to the saved target while a capture runs, and one a second once the table has kept a peer.
+  It never sends one to a peer, a player or any address from the peer table, and sends nothing until the feed says a run started or resumed.
 - Only an `Answered` echo counts as answered, so a router's time exceeded or a refusal counts as lost.
   `jitter` is the RFC 3550 section 6.4.1 estimate, and it is 0 from the first answer.
 - A start or a resume records its first echo before the line counts the run letter as handled, so `Need::Settled` waits for that echo.
@@ -152,7 +162,7 @@ A value no list or lookup matched is `None` and has no source.
 - A rule is added or turned on only through `Sniffer::hide`, and turned off or removed only through `turn_rule_off` or `remove_rule`, so storage owns the rule book.
 - An export is valid by construction: the engine reads its own text back as an import would.
 - An import's file is untrusted, and `NotebookFile::read_limited` bounds its size and names the entry it refuses.
-  An import is one transaction and never removes an entry, and `is_replace` makes the file win where both hold one and they differ.
+  An import is one transaction and never removes an entry, and `ImportMode::Replace` makes the file win where both hold one and they differ.
 - `StorageOnly::check_import` and `check_add_to_list` answer the same report without changing the notebook.
 - History records itself from the feed, and a window only reads it.
 - `PeerSummary::seen` counts a session once for each period its last packet falls inside, so a session with two joins counts once.
@@ -162,7 +172,8 @@ A value no list or lookup matched is `None` and has no source.
 
 `Sniffer::record(path, create)` creates the file exclusively, writes the first line and flushes it before it takes any packet, and removes the file when the recorder can't start.
 A failed start leaves no name taken, and a kill after the start leaves a readable file.
-The recorder writes every `Feed` item, the kernel's statistics when they change and once more on a pause or a close, and an end line.
+The recorder writes every `Feed` item, the kernel's statistics whenever they differ from the last statistics line, and an end line.
+It compares them every second and again on a pause or a close.
 `Recording::finish` stops the capture, waits for every close to reach the recorder, and returns the last `Progress` or a `RecordingError`, so a recording that failed is never reported saved.
 `Sniffer::left_behind()` counts the letters the capture service left behind, and a front end adds it to `Recording::left_behind()` to say how many packets a recording missed.
 The format is in [Recording format](recording-format.md).
@@ -189,6 +200,9 @@ The lookups service asks RDAP through IANA's bootstrap files and reverse DNS thr
 ## Lists
 
 The lists service loads the built-in data at once, then downloads and refreshes every list in the catalogue on its own schedule, and a list that fails keeps its last good copy.
+It downloads and refreshes DB-IP's city file only while the saved `columns.city`, `columns.region` or `columns.zone` switch is on, and reads the switches once when it starts.
+The three switches are off by default, and turning them off again keeps a city file already downloaded.
+`Lists::is_loading_cities` is true while a switch is on and the city file isn't loaded, and the app then shows each place cell as `Loading`.
 `Need::Lists` waits for the built-in data, and `Need::Refreshed` for no download waiting to start.
 `Failure::kind()` gives the `FailureKind` the ledger keeps, and a failure read back from the ledger is `Failure::Recorded`.
 `lists::credits()` gives each owner and credit its license asks for.
@@ -205,8 +219,9 @@ Hiding changes only what a window lists, and hidden peers are still captured, co
 
 ## One read of a peer
 
-`Sniffer::sightings()` reads the capture, lookups, lists and session once each, then storage for the rules, labels and notes, and joins them into one `Sightings`.
-Every row's traffic comes from the same snapshot, shared and not copied.
+`Sniffer::sightings()` reads storage for the rules and the capture for its peers, then the lookups, the lists, storage for the labels and notes, and the session, and joins them into one `Sightings`.
+Every row's traffic comes from the same snapshot of the peer table, whose chunks are shared and not copied.
+`Sniffer::table_time()` is the moment of the pause while a capture is paused and now otherwise, and every rate in a read is at that time.
 The engine remembers each address's place, network and type until the lists publish a change or the lookups' answers for that address change, and remembers only the addresses of the last read, so the memory never grows past the peers shown.
 `Sniffer::sightings_of(&[IpAddr])` joins the same facts for named addresses with no capture and no hide rule, for `sniffer type`.
 
@@ -214,10 +229,14 @@ The engine remembers each address's place, network and type until the lists publ
 
 `Sniffer::alerts(&sightings)` answers the alerts that happened since its last call, in order, so each reaches a front end once, and an empty list while no alert is switched on.
 
-- A peer is new the first time this run's table keeps its address, so history isn't read, and a peer a hide rule hides raises no alert, now or later.
+- A peer is new the first time this `Sniffer`'s table shows its address, so history isn't read.
+  A peer a hide rule hides raises no alert while the rule hides it, and raises one once the rule goes.
 - `ListedPeer` comes beside `NewPeer` for the same address when both are on, and each answers to its own switch.
-- The first neighbour reading of a run is the devices already there, so only a device that shows up after it is new.
-- Neighbours are read only while `NewDevice` is on and a capture runs on a console adapter.
+- `ListedRejoin` tells a listed peer that comes back to the session after a goodbye, and holds how long it was away.
+  It stays silent when the peer was away for less than `SHORTEST_LEAVING_SILENCE`, because that peer reconnected and never left.
+  [Measurements](measurements.md) gives that time and its source.
+- The first neighbour reading of this `Sniffer` is the devices already there, so only a device that shows up after it is new.
+- Neighbours are read only while `NewDevice` is on and a capture runs on an adapter other than this PC's own.
 - A line loses packets at an echo with no answer after an answered echo, so a line that never answered has no start to tell.
 - No alert has a threshold, and every alert is off in a notebook that has never saved one.
 

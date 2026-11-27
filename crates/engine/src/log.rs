@@ -102,7 +102,7 @@ impl Reader {
             .as_ref()
             .map_err(|error| Trouble::Folder(error.clone()))?;
         let held = newest(path, LOG_CEILING)
-            .map_err(|error| Trouble::Unreadable(Message::new(error.to_string())))?;
+            .map_err(|error| Trouble::Unreadable(Message::of_io(&error)))?;
         Ok(unseen(&held, &[]).to_vec())
     }
 
@@ -200,10 +200,9 @@ mod tests {
     use super::{LOG_CEILING, Log, LogEntry, Reader, Trouble, append, path_in};
     use crate::capturing::RunNumber;
     use crate::folders::FolderError;
-    use crate::message::Message;
     use crate::recording::RunLifecycle;
     use crate::service::{Changes, FinishError, Moment, Service, start};
-    use crate::test_support::{ManualClock, Scratch};
+    use crate::testing::{ManualClock, Scratch};
     use crate::text;
 
     struct Giving;
@@ -340,10 +339,7 @@ mod tests {
         assert_eq!(reader.read().expect("the log reads"), b"one\ntwo\n");
         fs::remove_dir_all(scratch.folders().local()).expect("the folder goes");
         fs::create_dir_all(&path).expect("a folder takes the log's name");
-        assert!(matches!(
-            reader.read(),
-            Err(Trouble::Unreadable(Message { .. }))
-        ));
+        assert!(matches!(reader.read(), Err(Trouble::Unreadable(_))));
     }
 
     #[test]

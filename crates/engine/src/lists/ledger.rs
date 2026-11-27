@@ -76,7 +76,7 @@ impl Ledger {
         let memories = match cache.read(&self.name, longest()) {
             Ok(Some(ledger)) => decode(&ledger),
             Ok(None) => Ok(Vec::new()),
-            Err(error) => Err(UnreadLedger::File(Message::new(error.to_string()))),
+            Err(error) => Err(UnreadLedger::File(Message::of_io(&error))),
         };
         memories.map_err(|reason| {
             self.standing = Standing::Refused(reason.clone());
@@ -96,7 +96,7 @@ impl Ledger {
         let ledger = encode(memories.iter().map(|(key, memory)| (*key, memory)));
         cache
             .put(&self.name, &ledger, Durability::Synced)
-            .map_err(|error| LedgerProblem::Save(Message::new(error.to_string())))
+            .map_err(|error| LedgerProblem::Save(Message::of_io(&error)))
     }
 
     pub(super) fn claim(&mut self, cache: &Shelf) -> Result<(), LedgerProblem> {
@@ -114,7 +114,7 @@ impl Ledger {
             }
             Err(error) => {
                 self.standing = Standing::Unclaimed;
-                Err(LedgerProblem::Save(Message::new(error.to_string())))
+                Err(LedgerProblem::Save(Message::of_io(&error)))
             }
         }
     }

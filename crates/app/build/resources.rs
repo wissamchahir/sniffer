@@ -13,7 +13,7 @@ struct Sdk {
 
 pub(super) fn embed() -> Result<(), Box<dyn Error>> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("windows")
+        .join("build")
         .join("sniffer.exe.manifest");
     let output = PathBuf::from(env::var("OUT_DIR")?);
     let definition = output.join("sniffer.rc");

@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::test_support::fixed;
+use crate::testing::fixed;
 use proptest::prelude::*;
 
 use super::ANSWER_CEILING;
@@ -15,7 +15,7 @@ use crate::VariantArray as _;
 use crate::cache::{Durability, FileName, Shelf};
 use crate::lookups::hostname::HOSTNAME_LIFETIME;
 use crate::lookups::{LookupProblem, Registration, ResolvedHostname, Settled};
-use crate::test_support::{GOOGLE as GOOGLE_IPV4, Scratch};
+use crate::testing::{GOOGLE as GOOGLE_IPV4, Scratch};
 
 const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 const NOW: Duration = Duration::from_mins(29_375_000);

@@ -1,18 +1,17 @@
-use crate::database::DatabaseFailure;
-use crate::database::DatabaseRefusal;
 use crate::ports::tests::trail_parts;
 use crate::session::Stay;
-use crate::test_support::after_epoch;
+use crate::storage::database::DatabaseFailure;
+use crate::storage::database::DatabaseRefusal;
+use crate::testing::after_epoch;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use super::{
     Health, HistoryRecorder, SeenCounts, SniffNumber, StoredJoin, everyone, peer, sessions_before,
 };
 use crate::analysis::Spread;
 use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
-use crate::database::Database;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::peers::Traffic;
 use crate::ports::PortTrail;
@@ -20,37 +19,20 @@ use crate::rates::{Peak, Peaks, Rate};
 use crate::service::{Changes, Moment, start};
 use crate::sizes::Sizes;
 use crate::special::Registry;
+use crate::storage::database::{Database, DatabaseError};
 use crate::storage::files::{File, read_integer};
-use crate::test_support::Scratch;
-use crate::test_support::until;
-use crate::test_support::{FRIEND, TestCapture};
+use crate::testing::until;
+use crate::testing::{FRIEND, TestCapture};
+use crate::testing::{ManualClock, Scratch};
 use crate::text;
 use crate::times::{Overview, Times};
 
 const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
 
-pub(crate) struct Clock(Instant);
-
-impl Clock {
-    pub(crate) fn new() -> Self {
-        Self(Instant::now())
-    }
-
-    pub(crate) fn at(&self, seconds: u64) -> Moment {
-        Moment {
-            instant: self
-                .0
-                .checked_add(Duration::from_secs(seconds))
-                .unwrap_or(self.0),
-            wall: wall(seconds),
-        }
-    }
-}
-
 struct Opened {
     scratch: Scratch,
     history: Database,
-    clock: Clock,
+    clock: ManualClock,
     run: Run,
     recorder: HistoryRecorder,
 }
@@ -125,7 +107,7 @@ fn opened() -> Opened {
     Opened {
         scratch,
         history,
-        clock: Clock::new(),
+        clock: ManualClock::starting_at(wall(0)),
         run: real_run(),
         recorder: HistoryRecorder::default(),
     }
@@ -148,7 +130,7 @@ fn seen_from(first: usize) -> SeenCounts {
 fn saved_session(
     recorder: &mut HistoryRecorder,
     history: &Database,
-    clock: &Clock,
+    clock: &ManualClock,
     run: &Run,
     peer: IpAddr,
     last: SystemTime,
@@ -916,7 +898,7 @@ fn adds_up_each_stay_across_two_sessions_without_the_time_away() {
 fn keeps_unsaved_counts_after_a_failed_save_and_tries_again_later() {
     let scratch = Scratch::new();
     let history = File::History.open(scratch.path()).expect("it opens");
-    let clock = Clock::new();
+    let clock = ManualClock::starting_at(wall(0));
     let mut recorder = HistoryRecorder::default();
     feed(
         &mut recorder,
@@ -958,7 +940,7 @@ fn keeps_unsaved_counts_after_a_failed_save_and_tries_again_later() {
 fn keeps_unsaved_counts_after_the_peer_count_cannot_be_saved() {
     let scratch = Scratch::new();
     let history = File::History.open(scratch.path()).expect("it opens");
-    let clock = Clock::new();
+    let clock = ManualClock::starting_at(wall(0));
     let mut recorder = HistoryRecorder::default();
     feed(
         &mut recorder,
@@ -995,7 +977,7 @@ fn keeps_unsaved_counts_after_the_peer_count_cannot_be_saved() {
 fn keeps_the_join_when_the_peer_count_cannot_be_saved() {
     let scratch = Scratch::new();
     let history = File::History.open(scratch.path()).expect("it opens");
-    let clock = Clock::new();
+    let clock = ManualClock::starting_at(wall(0));
     let mut recorder = HistoryRecorder::default();
     feed(
         &mut recorder,
@@ -1031,7 +1013,7 @@ fn keeps_the_join_when_the_peer_count_cannot_be_saved() {
 fn a_peer_summary_that_cannot_be_written_saves_no_join() {
     let scratch = Scratch::new();
     let history = File::History.open(scratch.path()).expect("it opens");
-    let clock = Clock::new();
+    let clock = ManualClock::starting_at(wall(0));
     let mut recorder = HistoryRecorder::default();
     feed(
         &mut recorder,
@@ -1883,7 +1865,7 @@ fn refused_size(packets: u64, smallest: &str, largest: &str) -> Option<DatabaseF
         .expect("a saved join");
     peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
         .err()
-        .map(|error| error.failure().clone())
+        .map(DatabaseError::into_failure)
 }
 
 #[test]
@@ -1930,7 +1912,7 @@ fn refuses_a_saved_received_packet_size_it_cannot_read() {
     assert_eq!(
         peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .err()
-            .map(|error| error.failure().clone()),
+            .map(DatabaseError::into_failure),
         Some(DatabaseFailure::Refused(
             DatabaseRefusal::SmallestAboveLargest
         ))
@@ -2033,7 +2015,7 @@ fn refuses_a_saved_peer_whose_number_is_not_an_address() {
     assert_eq!(
         everyone(&history, at_now())
             .err()
-            .map(|error| error.failure().clone()),
+            .map(DatabaseError::into_failure),
         Some(DatabaseFailure::Refused(DatabaseRefusal::NotAnAddress))
     );
 }
@@ -2048,7 +2030,7 @@ fn refuses_a_saved_count_below_zero() {
     assert_eq!(
         everyone(&history, at_now())
             .err()
-            .map(|error| error.failure().clone()),
+            .map(DatabaseError::into_failure),
         Some(DatabaseFailure::Refused(DatabaseRefusal::CountBelowZero))
     );
 }
@@ -2063,7 +2045,7 @@ fn refuses_a_saved_time_before_1970() {
     assert_eq!(
         everyone(&history, at_now())
             .err()
-            .map(|error| error.failure().clone()),
+            .map(DatabaseError::into_failure),
         Some(DatabaseFailure::Refused(DatabaseRefusal::UnsavedTime))
     );
 }
@@ -2079,7 +2061,7 @@ fn refuses_a_saved_time_past_windows_range() {
     assert_eq!(
         everyone(&history, at_now())
             .err()
-            .map(|error| error.failure().clone()),
+            .map(DatabaseError::into_failure),
         Some(DatabaseFailure::Refused(DatabaseRefusal::UnsavedTime))
     );
 }
@@ -2100,7 +2082,7 @@ fn refuses_a_saved_join_with_half_a_peak_or_too_many_packets() {
     assert_eq!(
         peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .err()
-            .map(|error| error.failure().clone()),
+            .map(DatabaseError::into_failure),
         Some(DatabaseFailure::Refused(DatabaseRefusal::HalfPeak))
     );
     history
@@ -2115,7 +2097,7 @@ fn refuses_a_saved_join_with_half_a_peak_or_too_many_packets() {
     assert_eq!(
         peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .err()
-            .map(|error| error.failure().clone()),
+            .map(DatabaseError::into_failure),
         Some(DatabaseFailure::Refused(DatabaseRefusal::RateAboveCount))
     );
 }
@@ -2157,7 +2139,7 @@ fn refuses_saved_gaps_that_are_not_a_spread() {
         assert_eq!(
             peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
                 .err()
-                .map(|error| error.failure().clone()),
+                .map(DatabaseError::into_failure),
             Some(DatabaseFailure::Refused(expected))
         );
     }
@@ -2199,7 +2181,7 @@ fn refuses_a_saved_join_whose_ports_do_not_fit_a_trail() {
         assert_eq!(
             peer(&history, address.into(), at_now())
                 .err()
-                .map(|error| error.failure().clone()),
+                .map(DatabaseError::into_failure),
             Some(DatabaseFailure::Refused(message)),
             "{ports}"
         );

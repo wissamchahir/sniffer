@@ -26,8 +26,7 @@ pub(super) fn analyse(
     let (format, remaining_arguments) = chosen_format(arguments)?;
     let (path, rest) = super::first_path(&remaining_arguments, wording::NO_RECORDING_TO_ANALYSE)?;
     let options = options(rest, wording::ANALYSE_COMMAND.options)?;
-    let unable = |reason: &dyn Display| CommandFailure::Unable(wording::unanalysable(path, reason));
-    let file = File::open(path).map_err(|error| unable(&error))?;
+    let file = File::open(path).map_err(|error| unanalysable(path, &error))?;
     let name = Path::new(path)
         .file_name()
         .and_then(OsStr::to_str)
@@ -36,7 +35,7 @@ pub(super) fn analyse(
     let facts = analysis::gather(io::BufReader::new(file), name, &|address| {
         locations.locate(address)
     })
-    .map_err(|error| unable(&wording::read_error(&error)))?;
+    .map_err(|error| unanalysable(path, &wording::read_error(&error)))?;
     let numbers = wording::numbers(&facts);
     let lobbies = read_lobbies(path, &facts, &numbers)?;
     let report = format!(
@@ -53,21 +52,26 @@ pub(super) fn analyse(
     save_if_asked(options.get(SAVE_FLAG), &lobbies, &numbers)
 }
 
+fn unanalysable(path: &str, reason: &dyn Display) -> CommandFailure {
+    CommandFailure::Unable(wording::unanalysable(path, reason))
+}
+
 fn read_lobbies(
     path: &str,
     facts: &Facts,
     numbers: &str,
 ) -> Result<Result<Vec<LobbyStretch>, Refusal>, CommandFailure> {
-    let unable = |reason: &dyn Display| CommandFailure::Unable(wording::unanalysable(path, reason));
     match Numbers::read(numbers) {
         Ok(measured) => {
-            let again = File::open(path).map_err(|error| unable(&error))?;
+            let again = File::open(path).map_err(|error| unanalysable(path, &error))?;
             Ok(Ok(analysis::lobbies(
                 facts,
                 measured,
                 io::BufReader::new(again),
             )
-            .map_err(|error| unable(&wording::read_error(&error)))?))
+            .map_err(|error| {
+                unanalysable(path, &wording::read_error(&error))
+            })?))
         }
         Err(refused) => Ok(Err(refused)),
     }
@@ -186,7 +190,7 @@ fn facts_json(
     report: &str,
     numbers: &str,
 ) -> Json {
-    let start = facts.first.unwrap_or_default();
+    let start = facts.extent.map_or_default(|extent| extent.first);
     Json::Object(vec![
         ("recording", Json::optional(facts.name.text(), Json::text)),
         (
@@ -229,11 +233,11 @@ mod tests {
     use sniffer_engine::export;
     use sniffer_engine::recording::first_line;
     use sniffer_engine::session::Measured;
-    use sniffer_engine::test_support::Scratch;
+    use sniffer_engine::testing::Scratch;
 
     use crate::command::tests::reference;
     use crate::session;
-    use crate::test_support::{Recording, run_without_engine};
+    use crate::testing::{Recording, run_without_engine};
 
     fn evening() -> String {
         format!(

@@ -6,8 +6,8 @@ use std::io;
 use std::path::Path;
 
 use crate::StaticText;
-use crate::database::{Database, DatabaseError};
 use crate::message::Message;
+use crate::storage::database::{Database, DatabaseError};
 use crate::storage::{history, notebook};
 
 const TABLE_NAMES: &str = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
@@ -71,7 +71,7 @@ impl From<io::Error> for FileFailure {
     fn from(error: io::Error) -> Self {
         Self {
             kind: error.kind(),
-            reason: Message::new(error.to_string()),
+            reason: Message::of_io(&error),
         }
     }
 }

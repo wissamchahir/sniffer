@@ -122,7 +122,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::{BUILD_AT, Origin, Provider, Source, Sourced, built_at};
-    use crate::test_support::catalogue_entry;
+    use crate::testing::catalogue_entry;
 
     #[test]
     fn names_a_list_from_the_catalogue_entry_it_was_built_from() {

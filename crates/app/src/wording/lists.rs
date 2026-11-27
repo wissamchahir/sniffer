@@ -13,7 +13,7 @@ use sniffer_engine::{VariantArray as _, lists};
 
 use super::general::{
     AUTOMATIC, HTTP_STACK_NOT_OPENED, JSON_ONLY, JSON_OPTION, ago, counted, folder_error,
-    http_stack_failure, shown, unreached,
+    http_stack_failure, said, shown, unreached,
 };
 use super::lookups::as_number;
 use crate::command::{
@@ -378,19 +378,19 @@ pub(crate) fn list_age(status: &ListStatus, now: SystemTime) -> String {
 fn geoip_error(error: &GeoIpError) -> String {
     match error {
         GeoIpError::Unreadable(reason) => {
-            format!("the file isn't a GeoIP database: {}", reason.text())
+            format!("the file isn't a GeoIP database: {}", said(reason))
         }
         GeoIpError::Loops => "the file isn't a GeoIP database: its search tree loops".to_owned(),
         GeoIpError::BuiltInUnreadable => "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind".to_owned(),
         GeoIpError::WrongDatabase { found, expected } => {
-            format!("the database is {}, not {}", found.text(), expected.text())
+            format!("the database is {}, not {}", said(found), said(expected))
         }
     }
 }
 
 fn parse_error(error: &ParseError) -> String {
     match error {
-        ParseError::NotText(reason) => format!("the list isn't UTF-8 text: {}", reason.text()),
+        ParseError::NotText(reason) => format!("the list isn't UTF-8 text: {}", said(reason)),
         ParseError::NotJson { offset } => format!("not JSON at byte {offset}"),
         ParseError::TooDeep { offset, deepest } => {
             format!("nested deeper than {deepest} levels at byte {offset}")
@@ -471,7 +471,7 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
             format!("the download passed its ceiling of {} bytes", ceiling.0)
         }
         Failure::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason))
-        | Failure::Unsaved(reason) => format!("{DOWNLOAD_UNFINISHED}: {}", reason.text()),
+        | Failure::Unsaved(reason) => format!("{DOWNLOAD_UNFINISHED}: {}", said(reason)),
         Failure::Fetch(FetchError::Short { promised, sent }) => {
             format!("{DOWNLOAD_UNFINISHED}: the server promised {promised} bytes and sent {sent}")
         }
@@ -483,11 +483,11 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
         }
         Failure::UnknownList(key) => format!("no list is named {key}"),
         Failure::Unstarted(reason) => {
-            format!("Sniffer couldn't start the download: {}", reason.text())
+            format!("Sniffer couldn't start the download: {}", said(reason))
         }
         Failure::Saved { list, reason } => {
             let reason_text = match reason {
-                SavedFailure::File(file_reason) => file_reason.text().to_owned(),
+                SavedFailure::File(file_reason) => said(file_reason),
                 SavedFailure::Unparsed(error) => parse_error(error),
                 SavedFailure::Empty => "it holds no records".to_owned(),
             };
@@ -497,7 +497,7 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
         Failure::NoTrial(key) => format!(
             "{key} takes no other address because it is built in or checked against its own files"
         ),
-        Failure::Unpacked(reason) => format!("the download doesn't unpack: {}", reason.text()),
+        Failure::Unpacked(reason) => format!("the download doesn't unpack: {}", said(reason)),
         Failure::Fetch(
             FetchError::RefusedRedirect
             | FetchError::LeftHttps(_)
@@ -535,7 +535,7 @@ pub(crate) fn lists_problem(problem: &ListsProblem) -> String {
 
 fn unread_ledger(reason: &UnreadLedger) -> String {
     match reason {
-        UnreadLedger::File(file_reason) => shown(file_reason.text()),
+        UnreadLedger::File(file_reason) => shown(&said(file_reason)),
         UnreadLedger::UnknownVersion(version) => {
             format!("version {version} is one this Sniffer doesn't know")
         }
@@ -554,7 +554,7 @@ fn ledger_problem(problem: &LedgerProblem) -> String {
         LedgerProblem::Save(reason) => {
             format!(
                 "Sniffer couldn't save its list ledger: {}",
-                shown(reason.text())
+                shown(&said(reason))
             )
         }
         LedgerProblem::Unreadable(reason) => format!(

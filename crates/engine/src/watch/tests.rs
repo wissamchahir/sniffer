@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use super::{RecordingProgress, Revision, View, Watcher};
+use super::{NEW_PEER_WAIT, RecordingProgress, Revision, View, Watcher};
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::Subnet;
 use crate::capture::{Observation, Statistics};
@@ -12,6 +12,7 @@ use crate::capturing::{
     CaptureState, Capturing, PauseAnswer, ResumeAnswer, Run, RunNumber, Snapshot, Source,
 };
 use crate::datagram::Datagram;
+use crate::devices::DeviceChoice;
 use crate::hiding::{Rule, RuleId, Target};
 use crate::hops::HopTrail;
 use crate::line::{DEFAULT_TARGET, Quality};
@@ -26,11 +27,10 @@ use crate::session::Owner;
 use crate::sightings::{Sighting, Sightings, TrafficSighting};
 use crate::sniffer::{Need, Readiness};
 use crate::storage::Problem;
-use crate::test_support::{
-    GOOGLE, ManualClock, Opening, STEADY_DELAY, Scratch, TestCapture, TestEngine, clock, standard,
-    until, wi_fi,
+use crate::testing::{
+    self, GOOGLE, ManualClock, Opening, STEADY_DELAY, Scratch, TestCapture, TestEngine, clock,
+    standard, until, wi_fi,
 };
-use crate::watching::DeviceChoice;
 
 fn capturing(statistics: Option<Statistics>) -> Snapshot {
     let mut snapshot = Capturing::default().snapshot();
@@ -501,7 +501,7 @@ fn hands_over_each_alert_once_and_moves_when_one_comes_with_nothing_else_changed
     use crate::devices::{NeighbourRow, NeighbourState};
     use crate::sniffer::StorageOnly;
     use crate::storage::{Edit, SettingValue};
-    use crate::test_support::{CONSOLE, ScriptedNeighbours, hotspot};
+    use crate::testing::{CONSOLE, ScriptedNeighbours, hotspot};
 
     const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6F, 0xB9, 0x01, 0x02, 0x03];
     const PHONE_HARDWARE: [u8; 6] = [0xB2, 0xE8, 0x59, 0x76, 0x0C, 0x90];
@@ -683,4 +683,12 @@ fn stands_still_while_paused_and_counts_nothing_captured_then() {
     let resumed = watcher.look(&sniffer, None);
     assert_eq!(resumed.now, clock.start() + Duration::from_secs(35));
     assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn measurements_names_how_soon_a_new_peer_is_shown() {
+    assert_eq!(
+        testing::measurement("How soon `watch` shows a new peer"),
+        u64::try_from(NEW_PEER_WAIT.as_millis()).ok()
+    );
 }

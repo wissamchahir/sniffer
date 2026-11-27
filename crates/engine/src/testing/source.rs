@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-const TEST_CODE: [&str; 4] = ["tests", "tests.rs", "test_support", "test_support.rs"];
+const TEST_CODE: [&str; 4] = ["tests", "tests.rs", "testing", "testing.rs"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceFile {
@@ -61,12 +61,12 @@ mod tests {
         let files = source_files(env!("CARGO_MANIFEST_DIR")).expect("the sources read");
         let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
         assert!(paths.contains(&"lib.rs"));
-        assert!(paths.contains(&"test_support/source.rs"));
+        assert!(paths.contains(&"testing/source.rs"));
         assert!(paths.contains(&"local_time/windows.rs"));
         assert!(paths.is_sorted());
         let this = files
             .iter()
-            .find(|file| file.path == "test_support/source.rs")
+            .find(|file| file.path == "testing/source.rs")
             .expect("this file is listed");
         assert_eq!(this.text, include_str!("source.rs"));
     }
@@ -77,8 +77,8 @@ mod tests {
             "tests.rs",
             "lists/tests.rs",
             "lists/tests/fixtures.rs",
-            "test_support.rs",
-            "test_support/wait.rs",
+            "testing.rs",
+            "testing/wait.rs",
             "lists.rs",
             "lists/refresh/testing.rs",
             "network/scripted.rs",
@@ -89,7 +89,7 @@ mod tests {
         .collect();
         assert_eq!(
             test_code,
-            [true, true, true, true, true, false, false, false, false]
+            [true, true, true, true, true, false, true, false, false]
         );
     }
 }

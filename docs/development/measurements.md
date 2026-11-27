@@ -2,7 +2,7 @@
 
 Every number Sniffer uses comes from a real capture, a measurement or a published source.
 A number that comes from none is a defect, so every row that still says it is chosen is in [Numbers still to source](#numbers-still-to-source), with the job that sources it.
-`measurement` in `crates/engine/src/test_support.rs` reads a value from this page by its row's first cell, so a test of a number fails when the page and the code differ.
+`measurement` in `crates/engine/src/testing.rs` reads a value from this page by its row's first cell, so a test of a number fails when the page and the code differ.
 
 ## Capture
 
@@ -11,19 +11,23 @@ A number that comes from none is a defect, so every row that still says it is ch
 | The oldest Npcap Sniffer runs on                          | 1.86                                                     | Npcap's changelog, since 1.84 and 1.85 can freeze in admin-only mode, which 1.86 fixed                                                                                                                |
 | Peers a capture keeps | 20,000 | The largest value Session-Sniffer's setting for disconnected players takes in its wiki. A real session stays far under it: one console met 192 peers in the 900.4-second GTA Online recording `gta-2026-11-17.txt` and 75 in the 1,114.4-second `gta-night-2026-11-17.txt`, both recorded on 2026-11-17, counted with the measuring script `measure.py` as the distinct remote addresses. So the limit only bounds memory against strangers, which the memory row below measures |
 | Gaps a peer keeps | 64 | Each gap is 4 bytes, so 64 are 256 bytes a peer. The latest 64 received gaps of the 163 peers with that many in `gta-2026-11-17.txt` covered 3.47 to 39.68 seconds, median 22.8, and of the 62 in `gta-night-2026-11-17.txt` 3.26 to 230.07 seconds, median 19.28, measured with `measure.py` on 2026-11-18, so the spread covers a peer's latest 3 to 230 seconds, not its whole session; the limits page says it too |
-| Memory of 20,000 peers | 15,272,112 bytes, and 15,292,112 bytes with one snapshot | Measured on a Windows 11 machine with 8 logical cores on 2026-11-18 with `cargo test --workspace --locked -p sniffer-engine --test memory -- --ignored --nocapture measures_the_memory_each_peer_holds`; `keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every test run on Windows and fails above 774 bytes a peer, above 16,035,717 bytes and above 21,000 bytes for the snapshot |
+| Memory of 20,000 peers | 15,272,112 bytes, and 15,292,112 bytes with one snapshot | Measured on a Windows 11 machine with 8 logical cores on 2026-11-18 with `cargo test --workspace --locked -p sniffer-engine --test memory -- --ignored --nocapture measures_the_memory_each_peer_holds`; `keeps_the_measured_memory_of_each_peer` and `keeps_the_measured_memory_of_a_full_table_and_one_snapshot` run in every test run on Windows and fail above 774 bytes a peer, above 16,035,717 bytes and above 21,000 bytes for the snapshot |
 | Ports left out                                            | 53 and 123                                               | DNS and NTP                                                                                                                                                                                           |
 | A first fragment                                          | Fragment offset 0                                        | RFC 791                                                                                                                                                                                               |
 | How often `watch` and the statistics refresh              | 1 second                                                 | Chosen                                                                                                                                                                                                |
-| How Npcap hands packets to Sniffer | In batches: immediate mode off, at most 1 second, the statistics interval, or 16,000 bytes, libpcap's own minimum copy | Npcap's internals guide calls a large minimum copy the low-CPU setting for sniffers. Measured on a Windows 11 machine with 8 logical cores and Npcap 1.88 on 2026-11-18, with a PS5 in a GTA Online lobby of 27 to 33 peers, `sniffer watch` used 3.03 to 5.02% of one core, median 3.97%, in 5 runs in immediate mode, and 0.66 to 1.80%, median 1.42%, in 6 interleaved runs in batches, with 0 Npcap drops in all; the capture thread woke 184 to 331 times a second against 36 to 75. Reading with `pcap_dispatch` instead of `pcap_next_ex` saved nothing more: 1.14 to 2.75%, median 1.66%, in 6 runs. A packet reached Sniffer a median of 163 ms after Npcap stamped it, at most 764 ms, against under a millisecond in immediate mode, and every gap and rate is counted from Npcap's stamp |
+| How soon `watch` shows a new peer | 100 milliseconds after the last frame at the earliest | Jakob Nielsen, *Usability Engineering* (1993), chapter 5: 0.1 second is about the limit for a user to feel that the system reacts at once, so a new peer shows that soon and a frame never comes sooner |
+| How Npcap hands packets to Sniffer | In batches after the first packet: immediate mode until a read holds a packet, then at most 1 second, the statistics interval, or 16,000 bytes, the minimum copy libpcap's `pcap-npf.c` sets with immediate mode off | Npcap's internals guide calls a large minimum copy the low-CPU setting for sniffers. Measured on a Windows 11 machine with 8 logical cores and Npcap 1.88 on 2026-11-18, with a PS5 in a GTA Online lobby of 27 to 33 peers, `sniffer watch` used 3.03 to 5.02% of one core, median 3.97%, in 5 runs in immediate mode, and 0.66 to 1.80%, median 1.42%, in 6 interleaved runs in batches, with 0 Npcap drops in all; the capture thread woke 184 to 331 times a second against 36 to 75. Reading with `pcap_dispatch` instead of `pcap_next_ex` saved nothing more: 1.14 to 2.75%, median 1.66%, in 6 runs. Sniffer reads with `pcap_dispatch` all the same, one buffer a call, so the packets of one buffer reach the capturing service in one letter. A packet reached Sniffer a median of 163 ms after Npcap stamped it, at most 764 ms, against under a millisecond in immediate mode, and every gap and rate is counted from Npcap's stamp. The first packet doesn't wait for a batch: measured on the same machine on 2026-11-26, with 1,000 datagrams a second flowing, the first packet was read 0.4 to 14.5 ms after the capture opened in 5 runs, against about 130 ms for the first 127 datagrams of a 16,000-byte batch, and `watch` showed it 0.201 to 0.234 s after the start in 4 runs, against 0.309 to 0.341 s with immediate mode off |
+| The packet rate Sniffer captures without a drop | About 222,000 datagrams a second | Measured on a Windows 11 machine with 8 logical cores and Npcap 1.88 from 2026-11-26 to 2026-11-27, with 64-byte UDP datagrams sent to the VirtualBox Host-Only adapter, 5 runs at each rate: 0 dropped up to 221,646 a second, the first drop at 227,910 a second, and at most 236,082 counted a second. Npcap sets the ceiling: Sniffer's capture thread read every packet Npcap gave it and its queue left none behind, while `dumpcap` on the same adapter received every datagram. [Rivals](rivals.md#packets-dropped) gives the runs and the command |
+| What Packet Monitor sees of a console's forwarded traffic | Both ways, on the console's adapter and on the adapter with internet | Measured on a Windows 11 machine on 2026-11-26, with a PS5 on Ethernet in a GTA Online session shared over Wi-Fi by WinNAT, with `pktmon filter add GTA -t UDP -p 6672`, `pktmon start --capture --pkt-size 128`, 15 seconds, `pktmon counters` and `pktmon stop`. The Ethernet adapter counted 2,485 packets from the console and 2,252 to it, and `pktmon etl2txt` held lines such as `203.0.113.30.6672 > 192.168.50.10.6672: UDP, length 73`. An address filter, `pktmon filter add PS5 -i 192.168.50.10`, caught only the console's own sent packets, 2,751 in 20 seconds, and none of the replies. So Packet Monitor sees what Npcap sees, given a port filter |
 | How often the processes are read again                    | 1 second                                                 | Chosen, the interval `watch` already refreshes at, so a program that starts or stops shows in the next frame |
 | A rate's whole second                                     | 1 second                                                 | Chosen: a rate is the count inside one whole second of the packets' own time, so no shorter window, average or smoothing is guessed                                                                   |
 | A high rate's cut-off                                     | None                                                     | No source gives one, so Sniffer shows each peer's factor over the mean of the peers that spoke in the last whole second and the user decides what is high |
 | How long a command waits for the capture service to start | 30 seconds                                               | Chosen, so a blocked Npcap call fails with a message instead of hanging                                                                                                                               |
-| How long a test waits for one step                        | 5 seconds, five statistics intervals                     | Chosen, so a slow machine still sees five ticks before a test gives up                                                                                                                                |
+| How long a test waits for one step | 60 seconds, `PATIENCE` in `testing/wait.rs` | Chosen, the one deadline every engine and app test wait shares, so only a stuck step ends a test |
 | How long the flood test drains                            | 10 seconds after the blast                               | Chosen, so the backlog measured at the end has time to clear                                                                                                                                          |
 | The load measurement's deadline                           | 60 seconds                                               | Chosen, above the 1.7 seconds the slowest measured shape took to handle what reached it, so a stuck run still ends                                                                                    |
 | A benchmark replay's deadline                             | 60 seconds                                               | Chosen, the load measurement's deadline, so a stuck replay ends instead of hanging                                                                                                                    |
+| Peers in one shared chunk of the peer table | 16 | Chosen: a snapshot shares each full chunk of 16 peers with the table, and a datagram to a peer in a shared chunk copies that chunk alone |
 | Datagrams a benchmark replay keeps ahead of the engine | 16,382 | Chosen: half the capture queue's ceiling of 32,765 datagrams, so the service's other letters, which count toward that ceiling, always find room; windows of 64, 1,000 and 16,000 replayed `gta-2026-11-17.txt` in the same time on an Apple M1 Pro on 2026-11-18 |
 
 How fast the capture was measured to run is on [the limits page](https://sniffer.rs/docs/reference/limits).
@@ -60,6 +64,7 @@ How fast the capture was measured to run is on [the limits page](https://sniffer
 | -------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------- |
 | The target of your line's echoes       | 1.1.1.1            | Chosen, Cloudflare's public resolver, so the address is public and answers ICMP without a name lookup |
 | How often `watch` and the line refresh | 1 second           | Chosen, the interval `watch` already refreshes at; the line sends an echo at most once in it, and an echo that waits longer holds the next one back until it ends, so two never run at once |
+| How often the line echoes before the capture meets a peer | 4000 milliseconds | How long one echo waits for its answer, the row below, so an idle capture never holds a line result older than one echo's wait. Measured on a Windows 11 machine with 8 logical cores and Npcap 1.88 on 2026-11-19 with `crates/benchmark/rivals.ps1`: `sniffer watch` with no traffic used less processor than tshark only with the echo slowed, as [Rivals](rivals.md) shows. The first peer brings the next echo to one second after the last |
 | How long one echo waits for its answer | 4000 milliseconds  | Microsoft's `ping` page, whose `/w` time-out defaults to 4000 milliseconds; a call without an event or routine returns after its time-out, so no echo overlaps the next, [`IcmpSendEcho2`](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmpsendecho2) and [`Icmp6SendEcho2`](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmp6sendecho2) |
 | Results the line keeps                 | 3,600, one hour    | Chosen, one result for each second of an hour                                                         |
 | The echo's payload                     | 32 bytes of zeroes | Microsoft's `ping` page, whose default data size is 32 bytes                                          |
@@ -85,14 +90,22 @@ Every time and count behind a peer's kind and state comes from an analyser's rep
 | Goodbye size           | 67 bytes, from 143 players in the GTA Online recording of 2026-11-17 and 35 in the night recording                                        |
 | Sends before an answer | 8 packets, from 171 addresses that answered in the day recording, and 4 packets, from 61 in the night recording                           |
 | Party hosts            | AS8075, Microsoft's network, and Sony's AS33353 and AS25562                                                                               |
-| Every other one        | Not yet, since it needs a console recording with the notes recording.md lists                                                             |
+| Away before a rejoin alert | 13,680 milliseconds, the shortest silence before a goodbye in 385 goodbyes of the PS5 recordings of 2026-11-17 to 26 |
+| Every other one        | Not yet, since it needs a console recording with the notes the recording page lists                                                             |
 
 A player joins on one packet each way, which is the meaning of joined and not a count, as [the peers page](https://sniffer.rs/docs/concepts/peers) says.
 
-The party hosts are the three networks of the `party-host` table in [`network-tables.json`](../../crates/engine/src/lists/network-tables.json): Microsoft's AS8075 and Sony's AS33353 and AS25562.
+The `listed-rejoin` alert tells a return only when the peer was away for at least the rejoin time above, from the last packet before its goodbye to its first packet each way after it.
+Before 384 of the 385 goodbyes, the peer had sent nothing for 13.68 seconds or more, and 261 of those silences lasted 15 to 16 seconds.
+The one goodbye with no silence before it came from 104.142.185.192 in `gta-lobby-switch-2026-11-18.txt`, whose other flow kept playing, so it was back after 0.61 seconds and never left.
+That reconnect is in `crates/engine/tests/recordings/reconnect.recording` as 203.0.113.22, and the alert stays silent on it.
+The three rejoins in the recordings came back after 164.75, 172.75 and 236.36 seconds, each with the 201-byte join packets.
+The one at 236.36 seconds, 203.0.113.35 in the same recording, is in `crates/engine/tests/recordings/rejoin.recording` as 203.0.113.21, and the alert tells it.
+
+The party hosts are the three networks of the `party-host` table, which the built-in network tables take from [`xbox.json`](../../crates/engine/src/platforms/xbox.json) for Microsoft's AS8075 and [`playstation.json`](../../crates/engine/src/platforms/playstation.json) for Sony's AS33353 and AS25562.
 Microsoft's party host network is AS8075, which Microsoft's peering page names as its global network for Microsoft online services and Azure, checked on 2026-11-08.
 PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure, so the analyser counts AS8075 as a party host.
-Sony's two networks are in the table because they are Sony Interactive Entertainment's, as the RDAP records in the table's `source` field show, and those records prove the holder's name only: no source says Sony hosts party chat there, and the recordings hold no Sony party chat.
+Sony's two networks are in the table because they are Sony Interactive Entertainment's, as the RDAP records in the `source` field of their rows in `playstation.json` show, and those records prove the holder's name only: no source says Sony hosts party chat there, and the recordings hold no Sony party chat.
 Two addresses in AS33353 played as players in the recordings of 2026-11-17 and 18, so [the peers page](https://sniffer.rs/docs/concepts/peers) counts a Sony or Microsoft address as a player once it answers on the game's port, and the rest of AS33353 and AS25562 stays a party host until a source or a recording says otherwise.
 
 ## Lists
@@ -118,66 +131,14 @@ Two addresses in AS33353 played as players in the recordings of 2026-11-17 and 1
 
 ### Each list's measured size
 
-Each size was measured from the address in `crates/engine/src/lists/catalogue.rs`, and the 4 times ceiling above uses it.
+Each list's measured size is the `Bytes::of` value in its row of `crates/engine/src/lists/catalogue.rs`, and the 4 times ceiling above uses it.
 All were measured on 2026-11-15 with the script below, and 17 of them had drifted from their earlier measurement, the largest Google's VPN feed, up 10%.
 A size is a dated measurement, since each owner updates its list, and PIA's list changes size between two requests.
 A page entry has a size for its page and a size for the file behind it.
 A checksummed entry has a size for its file and one for its checksum.
 DB-IP City Lite's unpacked size was measured by unpacking its download.
 The network-tables size is that of the copy built into the .exe, since its address serves no file yet, and a test fails when the two differ.
-`scripts/check-list-sizes.sh` downloads every list again with GET, on macOS, Linux or Git Bash with `curl`, and prints its live size beside the size recorded here, so anyone can re-measure them.
-
-| List                     | Measured bytes |
-| ------------------------ | -------------- |
-| iana                     | 2,445          |
-| iana-ipv6                | 2,300          |
-| steam                    | 28,790         |
-| icloud-private-relay     | 12,050,243     |
-| cloudflare-egress        | 5,864,535      |
-| tor                      | 17,775         |
-| nordvpn                  | 320,568        |
-| mullvad                  | 296,085        |
-| pia                      | 171,258        |
-| pia-gluetun              | 226,810        |
-| ivpn                     | 74,348         |
-| windscribe               | 233,861        |
-| airvpn                   | 215,061        |
-| ovpn                     | 36,210         |
-| expressvpn               | 40,179         |
-| cyberghost               | 109,876        |
-| protonvpn                | 653,643        |
-| surfshark                | 137,788        |
-| purevpn                  | 86,022         |
-| privatevpn               | 18,916         |
-| privado                  | 32,937         |
-| vpnsecure                | 13,074         |
-| fastestvpn               | 30,927         |
-| google-vpn               | 1,186,032      |
-| google-fi-vpn            | 981            |
-| aws                      | 2,754,476      |
-| google-cloud             | 117,975        |
-| azure page               | 128,298        |
-| azure file               | 4,655,501      |
-| oracle                   | 236,787        |
-| digitalocean             | 53,437         |
-| linode                   | 192,744        |
-| vultr                    | 20,991         |
-| cloudflare               | 505            |
-| fastly                   | 451            |
-| starlink                 | 521,300        |
-| ipverse                  | 70,172,159     |
-| brianhama                | 24,159         |
-| apnic                    | 3,907,689      |
-| origin-asn file          | 10,606,287     |
-| origin-asn checksum      | 82             |
-| network-tables           | 18,262         |
-| dbip-city-lite           | 60,125,343     |
-| dbip-country-lite        | 4,205,904      |
-| dbip-city-lite unpacked  | 126,873,350    |
-| ieee-mas                 | 676,450        |
-| ieee-iab                 | 381,117        |
-| ieee-mam                 | 764,159        |
-| ieee-oui                 | 3,875,121      |
+`crates/engine/check-list-sizes.sh` downloads every list again with GET, on macOS, Linux or Git Bash with `curl`, and prints its live size beside the size in its row, so anyone can re-measure them.
 
 ## Lookups
 
@@ -207,14 +168,14 @@ The network-tables size is that of the copy built into the .exe, since its addre
 | The longest cache file Sniffer reads   | A kept answer 73,904 bytes, a list file its own size ceiling, and the ledger every list's ceiling together       | The RDAP answer's ceiling, the list's size ceiling above, and one ledger line per list                                          |
 | An RDAP request's budget               | 30 seconds                                                                                                       | Microsoft's `WinHttpSetTimeouts` receive default, applied to the whole request, so a registry that trickles packets still ends |
 | An HTTP date's year window             | 1900 to 9999, and a two-digit year more than 50 years ahead reads as the most recent past year                   | RFC 9110 section 5.6.7 for the two-digit rule, and the year window chosen                                                      |
-| A list request's budget                | 1 hour                                                                                                           | Chosen, so the largest list at its 280,393,184-byte ceiling finishes at 0.63 Mbit/s                                            |
+| A list request's budget                | 1 hour                                                                                                           | Chosen, so the largest list at its 280,688,636-byte ceiling finishes at 0.62 Mbit/s                                            |
 | A Windows HTTP stage's patience        | 30 seconds, or the request's shorter budget                                                                      | Microsoft's `WinHttpSetTimeouts` page gives sending and receiving 30 seconds by default, and 30 seconds is chosen for resolving and connecting, where the page gives no limit for resolving and 60 seconds for connecting, and the request's own budget when shorter |
 | The wait for a whole response head     | 30 seconds, or the request's shorter budget                                                                      | The same patience as a Windows HTTP stage, applied to the head in place of Microsoft's 90-second receive-response default     |
 | The periods a peer's seen counts cover | The last 24 hours, the last 7 days, the last 30 days, the last 365 days, and all time, rolled back from the read | Chosen by the maintainer on 2026-11-11, since a calendar week or month starts on a different day in each country               |
 | A notebook label's length              | 256 bytes                                                                                                        | Chosen, so a label fits one table column while a hostile import stays small                                                    |
 | A notebook list name's length          | 256 bytes                                                                                                        | Chosen, so a list name fits one peer's line while a hostile import stays small                                                 |
 | A notebook note's length               | 16,384 bytes                                                                                                     | The recording's longest line, which already holds a note cut at 16,351 bytes                                                   |
-| A notebook export or import file       | 67,108,864 bytes                                                                                                 | Chosen: 4,096 notes at the longest note, so a real notebook fits while a hostile file stays bounded                            |
+| A notebook, address list or report file | 67,108,864 bytes                                                                                                | Chosen: 4,096 notes at the longest note, so a real notebook fits while a hostile file stays bounded                            |
 | A parsed notebook's values             | 2,097,152 values                                                                                                 | The notebook file limit of 67,108,864 bytes divided by the 32 bytes one `Json` value takes, so an import's tree takes no more memory than its file |
 | A plain text address list              | 20,000 addresses                                                                                                 | The peer limit a capture keeps                                                                                                 |
 | An address line in a plain text list   | 64 bytes                                                                                                         | Chosen: the longest IPv6 address in text is 45 characters, so 64 holds one address with room to spare                          |
@@ -224,7 +185,27 @@ The network-tables size is that of the copy built into the .exe, since its addre
 ## IP types
 
 Every mobile and fixed-line word and domain in `crates/engine/src/lists/network-tables.json` cites in its `source` field the DNS answer or registry record that holds it.
+`crates/engine/check-network-tables.sh` reads each row's source again with `curl` and `jq`, and prints every row whose source no longer says what the row holds.
 The 1% and 3% hosting caps are Sniffer's own choice, unmeasured as of 2026-11-15, since the recordings hold no home or mobile peer on a network ipverse calls hosting.
+
+### Sources the recordings judged
+
+Each source below waited for a PS5 recording, and none joins Sniffer, because none types a peer that no other source types without also typing peers wrongly.
+The counts come from six recordings of GTA Online made on a PS5 on 2026-11-17, 2026-11-18 and 2026-11-26, which hold 395 peers that answered the console.
+Sniffer's own `sniffer type --json` typed each peer on 2026-11-26, and a source's label counts as wrong when Sniffer matched that peer to another type by a list, a company, a hostname or a registration, or when the peer's hostname or registry name holds a fixed-line word of `network-tables.json`.
+
+| Source | Peers it types | Typed wrongly | Typed by no stronger source | Why it stays out |
+| --- | --- | --- | --- | --- |
+| The mobile networks known as mobile only by their name: AS51207, AS42863, AS20978, AS16232, AS16299, AS57513, AS38999, AS21928, AS26615, AS60339, AS265540 and AS36522 | 0 | 0 | 0 | No peer sits on them |
+| The networks whose samples left doubt: AS6167, AS22085 and AS20365 | 0 | 0 | 0 | No peer sits on them |
+| NVIDIA's GeForce NOW address list, `ipranges.nvidiangn.net/v1/ips`, read on 2026-11-26 | 0 | 0 | 0 | No peer sits in it |
+| Game companies' networks: Roblox AS22697, Activision AS40551 and AS14588, Demonware AS60229, Epic Games AS4356, Nintendo AS11278 and AS152877, Electronic Arts AS33572 and AS7060, Riot AS62830, Bandai Namco AS207421 and Behaviour AS393304 | 0 | 0 | 0 | No peer sits on them |
+| ipverse's business category, as an Organization type | 23 | 6 | 18 | Four of the six are Take-Two's game servers, one is a Kcell mobile line and one is an FTTH line, and no source names any of the 17 others a business line |
+| ipverse's government category | 0 | 0 | 0 | No peer sits on it |
+| Satellite networks with no users in APNIC's counts: AS12440, AS44795, AS201935 and AS44703 | 0 | 0 | 0 | No peer sits on them |
+| The Hamachi and Radmin blocks, 25.0.0.0/8 and 26.0.0.0/8 | 0 | 0 | 0 | No peer sits in them |
+| The hosting cap band, a hosting network between 1% and 3% of its country's users | 0 of 8 peers on hosting networks | 0 | 0 | No peer sits in the band, so the 1% and 3% caps stay unmeasured |
+| A peer's hop count | 395 | Not judged | Not judged | The received hop counts run from 42 to 56, from 111 to 115 and from 237 to 246, and no peer has a known line type to judge them against |
 
 ## Numbers still to source
 
@@ -241,6 +222,7 @@ The jobs are `sourcing-intervals` for times and how often, `sourcing-size-bounds
 | How long the flood test drains | sourcing-test-deadlines |
 | The load measurement's deadline | sourcing-test-deadlines |
 | A benchmark replay's deadline | sourcing-test-deadlines |
+| Peers in one shared chunk of the peer table | sourcing-size-bounds |
 | Datagrams a benchmark replay keeps ahead of the engine | sourcing-size-bounds |
 | Ports tracked to count the players of one address | sourcing-size-bounds |
 | A service's queue ceiling | sourcing-size-bounds |
@@ -267,7 +249,7 @@ The jobs are `sourcing-intervals` for times and how often, `sourcing-size-bounds
 | The periods a peer's seen counts cover | sourcing-intervals |
 | A notebook label's length | sourcing-size-bounds |
 | A notebook list name's length | sourcing-size-bounds |
-| A notebook export or import file | sourcing-size-bounds |
+| A notebook, address list or report file | sourcing-size-bounds |
 | An address line in a plain text list | sourcing-size-bounds |
 | How often `sniffer logs --follow` reads the log again | sourcing-intervals |
 | The `wireless` word rules of the IP types | sourcing-hosting-caps |

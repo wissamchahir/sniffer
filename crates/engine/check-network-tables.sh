@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/../.." && pwd)
 tables=${1:-"$root/crates/engine/src/lists/network-tables.json"}
 own_choice="Sniffer's own choice, unmeasured"
 scratch=$(mktemp -d)

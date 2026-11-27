@@ -24,12 +24,12 @@ use crate::service::{
 };
 use crate::sniffer::Sniffer;
 use crate::special::Registry;
-use crate::test_support;
-use crate::test_support::after_epoch;
-use crate::test_support::{ManualClock, Opening, Scratch, TestCapture, TestEngine};
-use crate::test_support::{has_started, until};
+use crate::testing;
+use crate::testing::after_epoch;
+use crate::testing::{ManualClock, Opening, Scratch, TestCapture, TestEngine};
+use crate::testing::{has_started, until};
 
-const PATIENCE: Duration = test_support::PATIENCE;
+const PATIENCE: Duration = testing::PATIENCE;
 
 #[derive(Clone, Default)]
 struct File(Arc<Mutex<Vec<u8>>>);
@@ -154,7 +154,7 @@ fn scratch_file() -> PathBuf {
 }
 
 fn delivering(events: Vec<Observation>) -> TestCapture {
-    TestCapture::with(vec![test_support::wi_fi()], Opening::Delivers(events))
+    TestCapture::with(vec![testing::wi_fi()], Opening::Delivers(events))
 }
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -831,7 +831,7 @@ fn reports_a_recording_it_cannot_write_and_counts_nothing_it_lost() {
     assert!(matches!(
         error,
         RecordingError::Failed(RecordingFailure { reason })
-            if reason.text() == "the disk is full"
+            if reason == Message::new("the disk is full")
     ));
     assert_eq!(full.file.text(), "");
 
@@ -848,7 +848,7 @@ fn reports_a_recording_it_cannot_write_and_counts_nothing_it_lost() {
     assert!(matches!(
         short_error,
         RecordingError::Failed(RecordingFailure { reason })
-            if reason.text() == "the disk is full"
+            if reason == Message::new("the disk is full")
     ));
     assert_eq!(short_full.file.text(), header);
 }

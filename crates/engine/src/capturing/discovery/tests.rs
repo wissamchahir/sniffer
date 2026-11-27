@@ -1,4 +1,4 @@
-use crate::adapter::{Absence, Adapter, AdapterId, Choice, ListFailure};
+use crate::adapter::{Absence, Adapter, AdapterId, Choice, Link, ListFailure};
 use crate::capture::NpcapError;
 use crate::message::Message;
 use crate::npcap::Defect;
@@ -28,25 +28,38 @@ fn starts_on_the_console_adapter_before_this_computer() {
 }
 
 #[test]
-fn answers_whether_it_can_start_and_why_not() {
+fn cannot_start_once_npcap_is_found_missing() {
     let mut missing = ready(computer_adapters(HOME, SHARED, IDLE));
     missing.detected(Err(Defect::Missing));
     cannot_start(&mut missing, &Source::Unchecked);
+}
 
+#[test]
+fn cannot_start_before_npcap_is_checked() {
     let mut unchecked = Capturing::default();
     cannot_start(&mut unchecked, &Source::Unchecked);
+}
 
+#[test]
+fn cannot_start_without_an_adapter() {
     let mut nothing = ready(Vec::new());
     cannot_start(&mut nothing, &Source::Absent(Absence::NoAdapter));
+}
 
+#[test]
+fn cannot_start_on_a_chosen_adapter_that_is_not_there() {
     let mut unknown = ready(computer_adapters(HOME, SHARED, IDLE));
     unknown.choose(named("{NOT-THERE}"));
     cannot_start(
         &mut unknown,
         &Source::Absent(Absence::UnknownAdapter(AdapterId::of("{NOT-THERE}"))),
     );
+}
 
+#[test]
+fn cannot_start_on_a_chosen_adapter_without_an_address() {
     let bluetooth = Adapter {
+        link: Link::Unread,
         name: BLUETOOTH.to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),
@@ -57,7 +70,10 @@ fn answers_whether_it_can_start_and_why_not() {
         &mut without_address,
         &Source::Absent(Absence::NoAddress(AdapterId::of(BLUETOOTH))),
     );
+}
 
+#[test]
+fn starts_a_first_new_run_once_npcap_and_the_adapters_are_ready() {
     let mut able = ready(computer_adapters(HOME, SHARED, IDLE));
     assert!(able.can_start());
     assert!(matches!(
@@ -132,6 +148,7 @@ fn answers_why_a_start_was_refused_and_which_run_it_started() {
 
     let wifi_id = AdapterId::of(WIFI);
     let mut addressless = ready(vec![Adapter {
+        link: Link::Unread,
         name: WIFI.to_owned(),
         description: "Bluetooth Device (Personal Area Network)".to_owned(),
         addresses: Vec::new(),

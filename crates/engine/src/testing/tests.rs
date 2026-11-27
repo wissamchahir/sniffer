@@ -12,7 +12,7 @@ use super::{
 use crate::adapter::{CaptureAdapter, Origin};
 use crate::block::Subnet;
 use crate::capture::{Conclusion, Fault, NpcapError, Observation, Unopened};
-use crate::capturing::CaptureSystem as _;
+use crate::capturing::{CaptureSystem as _, LoadedCapture as _};
 use crate::datagram::Datagram;
 use crate::http::{
     Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Unreached,
@@ -46,17 +46,21 @@ fn datagram(remote: Ipv4Addr) -> Observation {
 
 fn opened(computer: &TestCapture) -> (Receiver<Observation>, Sink<Observation>) {
     let (events, heard) = mpsc::channel();
-    let sink = Sink::new(move |event| events.send(event).is_ok());
+    let batches = Sink::new(move |observations: Vec<Observation>| {
+        observations
+            .into_iter()
+            .all(|observation| events.send(observation).is_ok())
+    });
     assert_eq!(
         computer.open(
             &capture(),
             Mirroring::Off,
-            sink.clone(),
+            batches.clone(),
             Arc::new(Registry::built_in())
         ),
         Ok(())
     );
-    (heard, sink)
+    (heard, batches.one_at_a_time())
 }
 
 #[test]
@@ -276,13 +280,14 @@ fn lists_the_adapters_a_capture_announces_at_once() {
 #[test]
 fn says_which_npcap_it_has_and_which_address_is_the_internet() {
     let computer = TestCapture::opened();
-    assert_eq!(computer.detect_npcap(), Ok(standard()));
+    let (npcap, loaded) = computer.detect_npcap().expect("Npcap is detected");
+    assert_eq!(npcap, standard());
     assert!(computer.touched.load(Ordering::Acquire));
     assert_eq!(
         computer.internet_address(),
         Some(IpAddr::V4(super::THIS_COMPUTER))
     );
-    assert_eq!(computer.list_adapters(), Ok(vec![wi_fi()]));
+    assert_eq!(loaded.list_adapters(), Ok(vec![wi_fi()]));
     assert!(!computer.has_delivered(0, datagram(OTHER)));
 }
 

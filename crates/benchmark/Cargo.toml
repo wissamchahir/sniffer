@@ -10,5 +10,12 @@ publish.workspace = true
 sniffer-engine = { path = "../engine", version = "0.1.0" }
 strum = { version = "=0.28.0", features = ["derive"] }
 
+[target."cfg(windows)".dependencies]
+sniffer-bindings = { path = "../bindings", version = "0.1.0" }
+
+[[bin]]
+name = "sniffer-rivals"
+path = "src/rivals/main.rs"
+
 [lints]
 workspace = true

@@ -218,10 +218,18 @@ enum Pinging {
 }
 
 #[derive(Debug)]
+pub enum Event {
+    Feed(Feed),
+    Peer,
+}
+
+#[derive(Debug)]
 pub struct Monitor {
     state: Publisher<Quality>,
     pinger: Box<dyn Pinger>,
     pinging: Pinging,
+    last_echo: Option<Instant>,
+    has_met_peer: bool,
 }
 
 impl Monitor {
@@ -231,6 +239,16 @@ impl Monitor {
             state,
             pinger,
             pinging: Pinging::Stopped,
+            last_echo: None,
+            has_met_peer: false,
+        }
+    }
+
+    fn interval(&self) -> Duration {
+        if self.has_met_peer {
+            ECHO_INTERVAL
+        } else {
+            ECHO_TIMEOUT
         }
     }
 
@@ -238,16 +256,30 @@ impl Monitor {
         let target = self.state.read(|state| state.target);
         let answer = self.pinger.ping(target, ECHO_TIMEOUT);
         self.state.update(|state| state.record(now.wall, answer));
+        self.last_echo = Some(now.instant);
         self.pinging = now
             .instant
-            .checked_add(ECHO_INTERVAL)
+            .checked_add(self.interval())
             .map_or(Pinging::Stopped, Pinging::Due);
+    }
+
+    fn meet_peer(&mut self) {
+        if self.has_met_peer {
+            return;
+        }
+        self.has_met_peer = true;
+        let sooner = self
+            .last_echo
+            .and_then(|last| last.checked_add(ECHO_INTERVAL));
+        if let (Pinging::Due(next), Some(present_sooner)) = (&self.pinging, sooner) {
+            self.pinging = Pinging::Due((*next).min(present_sooner));
+        }
     }
 }
 
 impl Service for Monitor {
     type Command = !;
-    type Event = Feed;
+    type Event = Event;
     type State = Quality;
 
     const THREAD: &str = "line";
@@ -256,8 +288,15 @@ impl Service for Monitor {
         match command {}
     }
 
-    fn event(&mut self, event: Feed, now: Moment) {
-        match event {
+    fn event(&mut self, event: Event, now: Moment) {
+        let feed = match event {
+            Event::Feed(feed) => feed,
+            Event::Peer => {
+                self.meet_peer();
+                return;
+            }
+        };
+        match feed {
             Feed::Started(_) | Feed::Resumed(_) => self.echo(now),
             Feed::Paused(_) | Feed::Closed(_) => self.pinging = Pinging::Stopped,
             Feed::Datagram(_) => return,

@@ -1,5 +1,5 @@
-use crate::database::{DatabaseFailure, DatabaseRefusal};
 use crate::message::Message;
+use crate::storage::database::{DatabaseFailure, DatabaseRefusal};
 #[cfg(windows)]
 use std::ffi::CStr;
 #[cfg(unix)]
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::ptr::NonNull;
 
 use super::{Database, DatabaseError, Value};
-use crate::test_support::Scratch;
+use crate::testing::Scratch;
 
 const SQL_LENGTH_LIMIT: c_int = 1;
 const SHORTER_THAN_ROLLBACK: c_int = 7;
@@ -83,14 +83,14 @@ fn says_what_sqlite_refused_in_its_own_words() {
             .is_constraint()
     );
     assert_eq!(
-        duplicate.failure(),
-        &DatabaseFailure::Said(Message::new("UNIQUE constraint failed: words.number"))
+        duplicate.into_failure(),
+        DatabaseFailure::Said(Message::new("UNIQUE constraint failed: words.number"))
     );
     assert_eq!(
         database
             .execute("LOOK AT words")
             .err()
-            .map(|error| error.failure().clone()),
+            .map(DatabaseError::into_failure),
         Some(DatabaseFailure::Said(Message::new(
             "near \"LOOK\": syntax error"
         )))
@@ -99,7 +99,7 @@ fn says_what_sqlite_refused_in_its_own_words() {
 }
 
 fn refusal<T>(result: Result<T, DatabaseError>) -> Option<DatabaseFailure> {
-    result.err().map(|error| error.failure().clone())
+    result.err().map(DatabaseError::into_failure)
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn refuses_text_that_is_not_utf_8() {
     let mut select = database.prepare("SELECT word FROM words").expect("a query");
     let read = select.rows(&[], |row| row.text(0).map(|_| ()));
     assert_eq!(
-        read.err().map(|error| error.failure().clone()),
+        read.err().map(DatabaseError::into_failure),
         Some(DatabaseFailure::Refused(DatabaseRefusal::NotUtf8))
     );
 }
@@ -454,7 +454,7 @@ fn says_why_a_database_does_not_open() {
     let scratch = Scratch::new();
     let missing = Database::open(&scratch.path().join("missing").join("words.sqlite"));
     assert_eq!(
-        missing.err().map(|error| error.failure().clone()),
+        missing.err().map(DatabaseError::into_failure),
         Some(DatabaseFailure::Said(Message::new(
             "unable to open database file"
         )))
@@ -462,7 +462,7 @@ fn says_why_a_database_does_not_open() {
     assert_eq!(
         Database::open(&not_unicode())
             .err()
-            .map(|error| error.failure().clone()),
+            .map(DatabaseError::into_failure),
         Some(DatabaseFailure::Refused(DatabaseRefusal::NotUnicodePath))
     );
 }

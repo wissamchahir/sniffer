@@ -5,6 +5,7 @@ use super::View;
 use crate::adapter::Choice;
 use crate::capture::Statistics;
 use crate::capturing::{CaptureState, Snapshot, Source};
+use crate::devices::DeviceChoice;
 use crate::hiding::{RuleId, Target};
 use crate::hops::HopTrail;
 use crate::line::{self, Quality};
@@ -16,11 +17,10 @@ use crate::peers::Traffic;
 use crate::processes::ProcessName;
 use crate::rates::{Factors, Rate};
 use crate::recorder::RecordingFailure;
-use crate::session::{Kind, Lobby, Owner, State};
-use crate::sightings::{SessionSighting, Sighting};
+use crate::session::{Kind, Owner, State};
+use crate::sightings::{Measured, SessionSighting, Sighting};
 use crate::source::Sourced;
 use crate::storage::Problem;
-use crate::watching::DeviceChoice;
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Shown {
@@ -49,8 +49,7 @@ struct Table {
     line: Option<ShownLine>,
     devices: Vec<(IpAddr, Option<Sourced<String>>)>,
     rows: Vec<Row>,
-    is_measured: bool,
-    lobby: Option<Lobby>,
+    measured: Option<Measured>,
     problems: Vec<Problem>,
 }
 
@@ -163,8 +162,7 @@ impl Table {
                 .iter()
                 .map(|sighting| Row::of(sighting, view))
                 .collect(),
-            is_measured: sightings.is_measured,
-            lobby: sightings.lobby,
+            measured: sightings.measured,
             problems: sightings.problems.clone(),
         }
     }

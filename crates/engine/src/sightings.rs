@@ -130,9 +130,26 @@ pub struct DeviceSighting {
 pub struct Sightings {
     pub rows: Vec<Sighting>,
     pub devices: Vec<DeviceSighting>,
-    pub is_measured: bool,
-    pub lobby: Option<Lobby>,
+    pub measured: Option<Measured>,
     pub problems: Vec<Problem>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Measured {
+    pub lobby: Option<Lobby>,
+}
+
+impl Sightings {
+    #[must_use]
+    pub const fn is_measured(&self) -> bool {
+        self.measured.is_some()
+    }
+
+    #[must_use]
+    pub fn lobby(&self) -> Option<Lobby> {
+        let measured = self.measured?;
+        measured.lobby
+    }
 }
 
 pub(crate) struct Placings(HashMap<IpAddr, (usize, Located)>);
@@ -482,9 +499,9 @@ mod tests {
     };
     use crate::source::{Source, Sourced};
     use crate::special::{PublicAddress, Registry};
-    use crate::test_support::GOOGLE;
-    use crate::test_support::clock;
-    use crate::test_support::fixtures::{CITIES, COUNTRIES};
+    use crate::testing::GOOGLE;
+    use crate::testing::clock;
+    use crate::testing::fixtures::{CITIES, COUNTRIES};
 
     const HELSINKI_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
 

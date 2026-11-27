@@ -16,7 +16,7 @@ pub use crate::libpcap::Linktype;
 use crate::special::Registry;
 use crate::teredo::{self, TunnelReading};
 #[cfg(any(test, feature = "testing"))]
-use crate::test_support::THIS_COMPUTER;
+use crate::testing::THIS_COMPUTER;
 
 const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;

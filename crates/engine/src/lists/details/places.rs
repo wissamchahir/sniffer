@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use super::holding;
 use crate::lists::Lists;
 use crate::location::Place;
-use crate::test_support::fixtures::{CITIES, CLOUDFLARE_ONE_NETWORK, COUNTRIES};
+use crate::testing::fixtures::{CITIES, CLOUDFLARE_ONE_NETWORK, COUNTRIES};
 
 #[test]
 fn places_an_address_in_its_region_and_city() {

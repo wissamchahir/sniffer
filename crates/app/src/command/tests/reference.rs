@@ -6,9 +6,9 @@ use sniffer_engine::VariantArray as _;
 use sniffer_engine::alerts::AlertKind;
 use sniffer_engine::hiding::RuleKind;
 use sniffer_engine::ping::{DEFAULT_COUNT, DEFAULT_MAXIMUM_HOPS, DEFAULT_TIMEOUT};
-use sniffer_engine::test_support::{json_paths, source_files};
+use sniffer_engine::testing::{json_paths, source_files};
 
-use super::super::{CommandFailure, CommandOption, Subcommand, commands};
+use super::super::{CommandFailure, CommandOption, Shortfall, Subcommand, commands};
 use crate::alerts;
 use crate::command::tests::run_without_engine;
 use crate::json::JSON_FLAG;
@@ -136,6 +136,11 @@ fn the_hide_options_are_the_engine_s_rule_options() {
     for &kind in RuleKind::VARIANTS {
         assert!(registered.contains(&kind.option()), "{}", kind.option());
     }
+    let hiding: Vec<&str> = registered
+        .into_iter()
+        .filter(|flag| flag.starts_with("--hide-"))
+        .collect();
+    assert_eq!(hiding.len(), RuleKind::VARIANTS.len(), "{hiding:?}");
 }
 
 #[test]
@@ -331,7 +336,7 @@ fn the_error_table_names_every_failure_code_and_its_exit_code() {
         CommandFailure::Late(String::new()),
         CommandFailure::Ambiguous(String::new()),
         CommandFailure::Interrupted,
-        CommandFailure::Reported,
+        CommandFailure::Reported(Shortfall::Findings(0)),
     ];
     let documented: Vec<(String, String)> = error_codes(&reference())
         .into_iter()

@@ -2,4 +2,6 @@
 mod windows;
 
 #[cfg(windows)]
-pub(crate) use windows::{AddressChanges, ConnectivityChanges, DnsOutcome, QUERY_TIMEOUT, query};
+pub(crate) use windows::{
+    AddressChanges, ConnectivityChanges, Deadlines, DnsOutcome, QUERY_TIMEOUT, query,
+};
